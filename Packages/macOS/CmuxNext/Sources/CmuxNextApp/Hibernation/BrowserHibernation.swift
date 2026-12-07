@@ -21,6 +21,11 @@ import os
 /// (`BrowserHibernationSetting.discardsAutomatically`). Every discard and every restore is logged
 /// at notice level with its cause, so a reload in the field can be traced.
 ///
+/// A page an agent opened is the exception (`discardsOnItsOwn`): hidden and idle
+/// `HibernationPlanner.agentPageMinutes`, it is discarded on the same probe, ranking and pace, so the
+/// pages agents open for web tasks stay in the strip but stop holding a renderer, and restore when
+/// shown (Leo, 2026-12-07: "i still see these running tho they may be usefl but").
+///
 /// Triggers are events only: a page hides (a one-shot deadline for the
 /// earliest page to reach its threshold), the memory pressure dispatch
 /// source, a settings change, or the user's Hibernate Tab action. There is
@@ -450,6 +455,15 @@ final class BrowserHibernation {
         setting.isEnabled && !discardedByUser.contains(key) && (setting.discardsAutomatically || hover && workspaceDue.contains(key))
     }
 
+    /// An agent opened tab `key` (`TabAgentMarks.opened`): with no `browser.hibernation` written its hidden,
+    /// idle page is still discarded (`HibernationPlanner.agentPageMinutes`), the person's pages only freeze.
+    func isAgentOpened(_ key: String) -> Bool { cache?.agentOpenedTabs.contains(key) ?? false }
+
+    /// Hidden page `key` may be discarded by the timeout or memory pressure: every page once cmux.json sets
+    /// `browser.hibernation`, else only a page an agent opened (Leo, 2026-12-07: "i still see these running
+    /// tho they may be usefl but"; 2026-10-26: "why does cmux-next's browser keep refreshing and reloading?").
+    func discardsOnItsOwn(_ key: String) -> Bool { setting.discardsAutomatically || isAgentOpened(key) }
+
     /// Seconds until the hover grace of `key` ends; nil when it is not hovered (or it ended).
     private func hoverLeft(_ key: String, now: ContinuousClock.Instant) -> Double? {
         guard let at = hoveredAt[key] else { return nil }
@@ -494,7 +508,7 @@ final class BrowserHibernation {
             // discard. It stays a hover restore until that ends (discarded, shown, or kept by its own page).
             // Only while a discard can go through (the gate `discardCheck` applies), so a kept page is not
             // probed again on every replan.
-            let mayDiscard = !leased.contains(key) && setting.isEnabled && (setting.discardsAutomatically || workspaceDue.contains(key))
+            let mayDiscard = !leased.contains(key) && setting.isEnabled && (discardsOnItsOwn(key) || workspaceDue.contains(key))
             if hoverRestores.graceEnded(key, mayDiscard: mayDiscard), prepare(key, cause: "hover-grace") { return nil }
             var facts = candidate(key, entry: entry, hiddenFor: (now - at).seconds, now: now)
             if let kept = probeKeptAt[key] {
@@ -639,6 +653,7 @@ final class BrowserHibernation {
         candidate.isDownloading = isDownloading(key)
         candidate.hasAgentLease = leased.contains(key)
         candidate.allowsNotifications = (tab as? any BrowserHibernationSource)?.allowsNotifications ?? false
+        candidate.agentOpened = isAgentOpened(key)
         return candidate
     }
 
@@ -825,7 +840,7 @@ final class BrowserHibernation {
         // The setting changed while the probe ran: an automatic discard started under a timeout
         // the person has since removed (or turned off) does not happen.
         if !setting.isEnabled { return .keep(.disabled) }
-        if !setting.discardsAutomatically { return .keep(.keepsState) }
+        if !discardsOnItsOwn(key) { return .keep(.keepsState) }
         if let used = agentUsedAt[key], (now() - used).seconds < Self.agentGrace { return .keep(.agentDriving) }
         return .go
     }

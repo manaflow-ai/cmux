@@ -6,6 +6,9 @@ public import CmuxNextDaemon
 /// (plans/cmux-next/passwords.md, section 3.4). Everything for a tab ends when the tab closes.
 public struct TabAgentMarks {
     public var tabs: Set<String> = []
+    /// Tabs an agent opened (their surface or split was an agent's): hidden and idle, their pages are discarded
+    /// even with no `browser.hibernation` written (`HibernationPlanner.agentPageMinutes`). Ends with the tab.
+    public var opened: Set<String> = []
     public var surfaces: Set<SurfaceID> = []
     public var extensionOverrides: Set<String> = []
     /// The agent session that last drove each tab (RFD 0125 D5: every agent visit names its session), by tab key.
@@ -22,6 +25,7 @@ public struct TabAgentMarks {
 
     public mutating func forget(_ key: String) {
         tabs.remove(key)
+        opened.remove(key)
         extensionOverrides.remove(key)
         sessions.removeValue(forKey: key)
     }
@@ -64,6 +68,8 @@ public struct TabAgentMarks {
         let bySettledSplit = settled.remove(Self.surfaceKey(machine, surface)) != nil
         let bySurface = surfaces.remove(surface) != nil
         let session = surfaceSessions.removeValue(forKey: surface)
+        // The agent opened it even when its page already exists (the agent's first call rebuilds that page).
+        if bySurface || bySettledSplit { opened.insert(key) }
         guard bySurface || bySettledSplit || byPane, !hasPage else { return }
         if byPane, let paneKey { panes[paneKey]?.insert(surface) }
         tabs.insert(key)

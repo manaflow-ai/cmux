@@ -2,6 +2,8 @@
 import CmuxNextHibernation
 import CmuxNextBridge
 import CmuxNextCompat
+import CmuxNextDaemon
+import CmuxNextDaemonService
 @testable import CmuxNextSettings
 import Foundation
 import Testing
@@ -105,6 +107,58 @@ import Testing
     @Test func leasedPagesDoNotFreeze() {
         let plan = HibernationPlanner.freezePlan(.fallback, candidates: [page("agent", minutes: 5, lease: true)])
         #expect(plan.due.isEmpty)
+    }
+
+    /// Leo, 2026-12-07: "i still see these running tho they may be usefl but". With no `browser.hibernation`
+    /// written the person's hidden pages only freeze, while a page an agent opened is discarded after
+    /// `agentPageMinutes` hidden and idle, so it stays in the strip without a renderer.
+    @Test func anAgentsPageIsDiscardedWhenThePersonsPagesOnlyFreeze() {
+        var agent = page("agent", minutes: HibernationPlanner.agentPageMinutes + 1)
+        agent.agentOpened = true
+        var young = page("agent-young", minutes: HibernationPlanner.agentPageMinutes - 1)
+        young.agentOpened = true
+        let plan = HibernationPlanner.plan(.fallback, pressure: .normal, candidates: [agent, young, page("mine", minutes: 500)])
+        #expect(plan.due == ["agent"])
+        #expect(plan.exemptions["mine"] == .keepsState)
+        #expect(plan.nextCheck != nil, "the young agent page is looked at again")
+    }
+
+    /// What keeps any page keeps an agent's: its lease, a download, a pinned tab, an excluded site.
+    @Test func anAgentsPageKeepsTheUsualExemptions() {
+        var leased = page("leased", minutes: 500, lease: true)
+        leased.agentOpened = true
+        var downloading = page("dl", minutes: 500, downloading: true)
+        downloading.agentOpened = true
+        let plan = HibernationPlanner.plan(.fallback, pressure: .normal, candidates: [leased, downloading])
+        #expect(plan.due.isEmpty)
+        #expect(plan.exemptions["leased"] == .agentLease)
+        #expect(plan.exemptions["dl"] == .downloading)
+    }
+
+    /// "off" stays off for an agent's page too; a shorter written timeout is not lengthened.
+    @Test func anAgentsPageFollowsOffAndAShorterTimeout() {
+        var agent = page("agent", minutes: 500)
+        agent.agentOpened = true
+        #expect(HibernationPlanner.plan(BrowserHibernationSetting(mode: .off), pressure: .normal, candidates: [agent]).due.isEmpty)
+        var setting = BrowserHibernationSetting.fallback
+        setting.mode = .minutes(3)
+        #expect(HibernationPlanner.agentPageSetting(setting).hiddenMinutes == 3)
+        #expect(HibernationPlanner.agentPageSetting(.fallback).hiddenMinutes == HibernationPlanner.agentPageMinutes)
+    }
+
+    /// The tab of a surface an agent opened is marked opened (even when its page was made first); a pane
+    /// mark alone (a split's stand-in, which may be the person's tab) is not, and the mark ends with the tab.
+    @Test func aSurfaceAnAgentOpenedMarksItsTabOpened() {
+        var marks = TabAgentMarks()
+        marks.mark(surface: SurfaceID(rawValue: 41), session: nil)
+        marks.claim(surface: SurfaceID(rawValue: 41), key: "made", pane: nil, machine: "", hasPage: true)
+        #expect(marks.opened.contains("made"))
+        marks.mark(pane: "pane_1", machine: "")
+        marks.claim(surface: SurfaceID(rawValue: 42), key: "split", pane: "pane_1", machine: "", hasPage: false)
+        #expect(marks.tabs.contains("split"))
+        #expect(!marks.opened.contains("split"))
+        marks.forget("made")
+        #expect(!marks.opened.contains("made"))
     }
 
     /// "Never Hibernate This Site" adds the page's host once.

@@ -34,6 +34,10 @@ package struct HibernationPlanner {
         /// The page's site may show notifications (its permission is Allow): the timeout keeps it,
         /// memory pressure does not (Chrome's kNotificationsEnabled, proactive discards only).
         package var allowsNotifications = false
+        /// An agent opened the page (`TabAgentMarks.opened`). With no `browser.hibernation` written it is
+        /// still discarded once hidden and idle `agentPageMinutes`, while the person's own pages only freeze
+        /// (Leo, 2026-12-07: "i still see these running tho they may be usefl but").
+        package var agentOpened = false
 
         package init(key: String, hiddenFor: Double, host: String? = nil, isPinned: Bool = false, hasDevTools: Bool = false,
                      isCapturing: Bool = false, canRestore: Bool = true, showsFormSubmission: Bool = false,
@@ -176,6 +180,19 @@ package struct HibernationPlanner {
     /// tab shown 15 times in the last hour (4 doublings) hibernates 20 minutes later than one
     /// never shown. A share, not a fixed time, so a short timeout stays short.
     package static let focusCreditPerDoubling: Double = 1.0 / 6
+
+    /// Minutes a page an agent opened stays loaded while hidden and idle when `browser.hibernation` is not
+    /// written (an agent's call or lease restarts its clock; the person's shows count as focus credit).
+    package static let agentPageMinutes: Double = 10
+
+    /// The setting a page an agent opened is planned with when the person's pages are not discarded: the
+    /// same exclusions, pinned rule and pace, discarding after `agentPageMinutes` (or a shorter timeout).
+    package static func agentPageSetting(_ setting: BrowserHibernationSetting) -> BrowserHibernationSetting {
+        var agents = setting
+        agents.discardsAutomatically = true
+        agents.mode = .minutes(min(setting.hiddenMinutes ?? agentPageMinutes, agentPageMinutes))
+        return agents
+    }
     /// Seconds a page's memory counts as extra idleness under memory pressure: one minute per
     /// 100 MB, at most 10. Without pressure memory is not scarce, so it does not count.
     package static func memoryCredit(_ bytes: UInt64?) -> Double {
@@ -198,12 +215,18 @@ package struct HibernationPlanner {
     /// hidden at least `Pace.minimumHidden` goes anyway, to relieve it. Each pass takes at most
     /// `Pace.perPass` pages and looks again after `Pace.interval` while more are waiting.
     ///
-    /// Without `discardsAutomatically` no page is due, at any memory pressure: a discarded page
-    /// reloads when it wakes, which the person did not ask for.
+    /// Without `discardsAutomatically` none of the person's pages is due, at any memory pressure: a
+    /// discarded page reloads when it wakes, which the person did not ask for. A page an agent opened
+    /// (`Candidate.agentOpened`) still goes after `agentPageMinutes` (`agentPageSetting`), on the same
+    /// ranking, pace and exemptions: it stays in the strip and restores when shown.
     package static func plan(_ setting: BrowserHibernationSetting, pressure: MemoryPressureLevel, candidates: [Candidate]) -> Plan {
         var plan = Plan()
         if setting.isEnabled, !setting.discardsAutomatically {
-            for candidate in candidates { plan.exemptions[candidate.key] = exemption(candidate, setting: setting) ?? .keepsState }
+            let agents = candidates.filter(\.agentOpened)
+            if !agents.isEmpty { plan = self.plan(agentPageSetting(setting), pressure: pressure, candidates: agents) }
+            for candidate in candidates where !candidate.agentOpened {
+                plan.exemptions[candidate.key] = exemption(candidate, setting: setting) ?? .keepsState
+            }
             return plan
         }
         guard let threshold = threshold(setting, pressure: pressure == .critical ? .warning : pressure) else {

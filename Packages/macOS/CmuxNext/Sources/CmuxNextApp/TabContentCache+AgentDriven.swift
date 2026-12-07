@@ -55,6 +55,9 @@ extension TabContentCache {
         set { agentMarks.tabs = newValue }
     }
 
+    /// Tabs an agent opened (``TabAgentMarks/opened``): `BrowserHibernation` discards them hidden and idle.
+    var agentOpenedTabs: Set<String> { agentMarks.opened }
+
     var agentDrivenSurfaces: Set<SurfaceID> {
         get { agentMarks.surfaces }
         set { agentMarks.surfaces = newValue }
