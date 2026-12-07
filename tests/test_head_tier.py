@@ -670,7 +670,7 @@ class IdleTests(BranchRepo):
         env = git_fixture_env.fixture_env()
         env.update(GIT_COMMITTER_NAME="GitHub", GIT_COMMITTER_EMAIL="noreply@github.com",
                    GIT_COMMITTER_DATE=f"{self.now - 10} +0000", GIT_AUTHOR_DATE=f"{self.now - 10} +0000")
-        subprocess.run(["git", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
                         "Merge branch 'feat-cmux-next' into lane/x", "feat-cmux-next"],
                        cwd=self.dir, env=env, check=True, capture_output=True)
         head = self.git("rev-parse", "HEAD")
@@ -991,7 +991,7 @@ class LandCarryTests(BranchRepo):
         env = git_fixture_env.fixture_env()
         env.update(GIT_COMMITTER_NAME="GitHub", GIT_COMMITTER_EMAIL="noreply@github.com",
                    GIT_COMMITTER_DATE=f"{self.now - 10} +0000", GIT_AUTHOR_DATE=f"{self.now - 10} +0000")
-        subprocess.run(["git", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
                         "Merge branch 'feat-cmux-next' into lane/x", "feat-cmux-next"],
                        cwd=self.dir, env=env, check=True, capture_output=True)
         facts = head_tier.head_facts(self.event(self.git("rev-parse", "HEAD")))
@@ -1010,7 +1010,7 @@ class LandCarryTests(BranchRepo):
         env = git_fixture_env.fixture_env()
         env.update(GIT_COMMITTER_NAME="GitHub", GIT_COMMITTER_EMAIL="noreply@github.com",
                    GIT_COMMITTER_DATE=f"{self.now - 10} +0000", GIT_AUTHOR_DATE=f"{self.now - 10} +0000")
-        subprocess.run(["git", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m",
                         "Merge branch 'feat-cmux-next' into lane/x", "feat-cmux-next"],
                        cwd=self.dir, env=env, check=True, capture_output=True)
         facts = head_tier.head_facts(self.event(self.git("rev-parse", "HEAD")))
@@ -1232,7 +1232,28 @@ KEEP_ON_EVERY_HEAD = {("backend.yml", "preview-cleanup"), ("cmux-next-guards.yml
                       # workflow-start-lint (#56527): a workflow-only diff ends after its checkout; it gates the heads it
                       # lints, so a land-tier gate on it would skip exactly the pull requests it guards.
                       # Its egress-new-sites step (a job of its own until 2026-11-30) inherits this.
-                      ("cmux-next-guards.yml", "workflow-start-lint")}
+                      ("cmux-next-guards.yml", "workflow-start-lint"),
+                      # bash32-syntax (#75974): land-tier gated, it skipped every feat-cmux-next head, so #75676 merged a
+                      # script macOS /bin/bash 3.2 cannot parse and the base went red; its paths keep it to *.sh diffs.
+                      ("signing-keychain-macos.yml", "bash32-syntax")}
+# The per-push compile tier (#67763, RFD 0200's per-push tier): compile-route reads the merge's two parents and starts
+# only the compile a head's diff can break, on every head, so a land-tier gate would move those breaks to land. Its
+# fail-fast and merged-past-red jobs follow the compiles they report on.
+KEEP_ON_EVERY_HEAD |= {("cmux-next-fast-gates.yml", job) for job in (
+    "compile-route",
+    "static-checks",
+    "compile-swift",
+    "compile-swift-tests",
+    "compile-rust",
+    "cargo-locks",
+    "compile-ts",
+    "compile-swift-fail-fast",
+    "compile-swift-tests-fail-fast",
+    "compile-rust-fail-fast",
+    "cargo-locks-fail-fast",
+    "compile-ts-fail-fast",
+    "merged-past-red",
+)}
 # The full-ci base merge carry job (head_tier.full_carry): runs only on the full-ci or ready-to-land label event the
 # land tier itself runs on, before that tier's jobs, so it carries the label condition instead of the land condition. It runs only
 # where those jobs would (full-ci or CI_LAND_FULL_PER_PR; ios-e2e's PR tailnet gate too), or its runner decides nothing.
@@ -1814,6 +1835,16 @@ class SameHeadRerunTests(unittest.TestCase):
         self.assertEqual(self.carry(ev, {}, runs=[_run(5, "ci.yml", "success")]), set())
         self.assertEqual(self.carry(ev, {}, runs=[]), set())
 
+    def test_skipped_workflows_do_not_evict_the_last_verdict(self) -> None:
+        ev = _pr_event((), "reopened")
+        green = [self.job("compile preflight / web bundle build")]
+        skipped = [_run(i, "pr-router.yml", "skipped") for i in range(501, 505)]
+        prior = self.router_run(500)
+        self.assertEqual(self.carry(ev, {500: green}, runs=[prior, *skipped]),
+                         {"cmux-next-compile-preflight.yml"})
+        unread = _run(505, "pr-router.yml", None, "in_progress")
+        self.assertEqual(self.carry(ev, {500: green}, runs=[prior, *skipped, unread]), set())
+
     def test_a_moved_workflow_file_or_unread_history_runs_it(self) -> None:
         ev = _pr_event((), "ready_for_review")
         green = {500: [self.job("compile preflight / web bundle build")]}
@@ -1933,12 +1964,10 @@ class RustWorkspacesTierTests(unittest.TestCase):
         self.assertLess(names.index("CI tier of this head"), names.index("Plan the workspaces this change reaches"))
 
     def test_only_none_skips_the_lock_check_and_the_plan(self) -> None:
-        # #61781 also skips them when the diff touches no Cargo manifest, lock or toolchain file. The post-merge
-        # tier's none still checks the locks: #67155 left cmux-tui/Cargo.lock stale under it.
+        # The lock check follows the diff alone, whatever the tier (#68223, after #67155 left cmux-tui/Cargo.lock
+        # stale under the post-merge tier's none); #61781 skips it when no manifest, lock or toolchain file moved.
         for name in ("Set up pinned Rust (lock check)", "Every Cargo.lock matches its manifests"):
-            self.assertEqual(self.steps[name].get("if"),
-                             "${{ (steps.tier.outputs.tier != 'none' || startsWith(steps.tier.outputs.reason, "
-                             "'post-merge tier')) && steps.diff.outputs.locks != 'false' }}", name)
+            self.assertEqual(self.steps[name].get("if"), "${{ steps.diff.outputs.locks != 'false' }}", name)
         plan = self.steps["Plan the workspaces this change reaches"]
         self.assertEqual(plan["env"]["TIER"], "${{ steps.tier.outputs.tier }}")
         self.assertIn('if [[ "$TIER" == none ]]; then\n  echo "jobs=[]" >> "$GITHUB_OUTPUT"', plan["run"])
@@ -2457,6 +2486,17 @@ class RouterReadBudgetTests(unittest.TestCase):
         got, reads = self.carry(ev, {500: self.every_callee_jobs()}, candidates=set())
         self.assertEqual((got, reads["runs"], reads["jobs"], reads["moved"]), (set(), 0, [], []))
 
+    def test_a_path_irrelevant_callee_reads_no_receipts(self) -> None:
+        ev = _pr_event((), "reopened")
+        callee = "classic-api-guard.yml"
+        config = {"types": ["reopened"], "draft": True, "paths": ["Sources/**"]}
+        start, why, wanted = pr_router.route_candidates(ev, {callee: config}, ["docs/x.md"],
+                                                         decided=("full", "ready"))
+        got, reads = self.carry(ev, {500: self.every_callee_jobs()}, candidates=wanted)
+        self.assertEqual(start, [])
+        self.assertEqual(why[callee], "its path filter admits no changed file")
+        self.assertEqual((got, reads["runs"], reads["jobs"], reads["moved"]), (set(), 0, [], []))
+
     def test_the_router_workflow_history_is_asked_once_per_run(self) -> None:
         ev = _pr_event((), "reopened")
         got, reads = self.carry(ev, {500: self.every_callee_jobs()})
@@ -2466,21 +2506,16 @@ class RouterReadBudgetTests(unittest.TestCase):
         got_moved, _ = self.carry(ev, {500: self.every_callee_jobs()}, moved=lambda path: path == router)
         self.assertEqual(got_moved, set())
 
-    def test_candidates_never_change_the_route(self) -> None:
-        """Offering only same_head_candidates gives route() the same start and reasons as offering every callee."""
-        callees = pr_router.load_manifest()
-        events = [_pr_event((), "reopened"), _pr_event(("ready-to-land",), "synchronize"),
-                  {**_pr_event(("ready-to-land",), "labeled"), "label": {"name": "ready-to-land"}},
-                  _pr_event((), "ready_for_review")]
-        for ev in events:
-            for files in (None, ["docs/x.md"], ["web/src/a.ts"], ["Sources/A.swift", "scripts/ci/pr_router.py"]):
-                for decided in (("full", "ready-to-land"), ("cheap", "draft"), ("none", "carried")):
-                    with self.subTest(action=ev["action"], files=files, decided=decided):
-                        wanted = pr_router.same_head_candidates(ev, callees, files, decided, False, set())
-                        every = set(callees)
-                        self.assertEqual(
-                            pr_router.route(ev, callees, files, decided=decided, same_head=every),
-                            pr_router.route(ev, callees, files, decided=decided, same_head=every & wanted))
+    def test_explicit_label_and_step_table_routes_do_not_offer_reuse(self) -> None:
+        ev = {**_pr_event((), "labeled"), "label": {"name": "verify"}}
+        callees = {"check.yml": {"types": ["labeled"], "labels": ["verify"]},
+                   "pr-pipeline.yml": {"types": ["labeled"]},
+                   "ordinary.yml": {"types": ["labeled"]}}
+        start, _, wanted = pr_router.route_candidates(ev, callees, None, decided=("full", "ready"))
+        self.assertEqual(set(start), set(callees))
+        self.assertEqual(wanted, {"ordinary.yml"})
+        start, _ = pr_router.route(ev, callees, None, decided=("full", "ready"), same_head=set(callees))
+        self.assertEqual(start, ["check.yml", "pr-pipeline.yml"])
 
     def test_decide_reads_the_previous_heads_runs_once(self) -> None:
         ev = {"action": "synchronize", "pull_request": {

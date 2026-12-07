@@ -965,12 +965,18 @@ export function currentTurn(
 /// bubble is on screen: our turns have no block above the bubble.
 ///
 /// `first` to `last` is where the reader is: the rail keeps that band in its own view. `lit` is the
-/// first of them whose own message is in the view, and the rail lights `lit` to `last`: a reader deep
+/// first of them whose own message is in the view, and the rail lights `lit` to `end`: a reader deep
 /// in a long reply sees no prompt, so no tick is lit (`lit` is past `last`). A message counts until
 /// its box (`RowTops.end`) leaves the view's top, `cover` px of which are under a floating tab row.
 /// So `first` can be out (with every prompt below the view too), and a prompt before `first` can be
 /// in: two short prompts sent one after the other both show above the landing line.
-export type TurnBand = { first: number; last: number; lit: number };
+///
+/// `end` is the last lit tick: the last prompt whose box starts above the view's foot, `seen` px under
+/// the scroller's top (the bottom stack's top). That is not `last`: the band ends above the room under
+/// the last row, which is more than the stack, so a prompt shows just above the composer before the
+/// band holds it; and a stack that grew covers a prompt the band still holds. No tick is lit when
+/// `lit` is past `end`.
+export type TurnBand = { first: number; last: number; lit: number; end: number };
 export function visibleTurns(
   turns: Pick<ReadonlyArray<MinimapTurn>, "length" | "at">,
   tops: RowTops,
@@ -979,12 +985,20 @@ export function visibleTurns(
   viewportHeight: number,
   firstLoaded = 0,
   cover = 0,
+  seen = viewportHeight,
 ): TurnBand {
-  if (firstLoaded >= turns.length) return { first: 0, last: 0, lit: 0 };
+  // No turn is loaded: no prompt is in the view, so no tick is lit.
+  if (firstLoaded >= turns.length) return { first: 0, last: 0, lit: 0, end: -1 };
   const bottom = scrollTop + viewportHeight - THREAD_PADDING_TOP;
   const first = currentTurn(turns, tops, scrollTop + LANDING_OFFSET, 0, firstLoaded);
+  const topOf = (at: number) => tops(turns.at(at)!.index) ?? totalHeight;
   let last = first;
-  while (last + 1 < turns.length && (tops(turns.at(last + 1)!.index) ?? totalHeight) < bottom) last += 1;
+  while (last + 1 < turns.length && topOf(last + 1) < bottom) last += 1;
+  // A row draws THREAD_PADDING_TOP under its layout top, so it starts in the view that much later.
+  const foot = scrollTop + seen - THREAD_PADDING_TOP;
+  let end = last;
+  while (end + 1 < turns.length && topOf(end + 1) < foot) end += 1;
+  while (end > first && topOf(end) >= foot) end -= 1;
   const row = turns.at(first)!.index;
   // As `currentTurn` reads a top: a turn newer than the rows is below them, a held one not placed yet is above.
   const top = tops(row) ?? (row < 0 ? Infinity : 0);
@@ -994,15 +1008,23 @@ export function visibleTurns(
     const index = turns.at(at)!.index;
     return ((index < 0 ? undefined : (tops.end?.(index) ?? tops(index + 1))) ?? totalHeight) > edge;
   };
-  if (top >= bottom || !endsInView(first)) return { first, last, lit: first + 1 };
+  if (top >= foot || !endsInView(first)) return { first, last, lit: first + 1, end };
   let lit = first;
   while (lit > firstLoaded && endsInView(lit - 1)) lit -= 1;
-  return { first, last, lit };
+  return { first, last, lit, end };
 }
+
+/// The rows the rail's own list keeps in its view, clear of its fades (`railScrollTop`): the band, and
+/// a lit tick past either end of it. A prompt shows above the bottom stack before the band holds it,
+/// and its lit tick is not left in the list's bottom fade.
+export const keptBand = (band: TurnBand): { first: number; last: number } =>
+  band.lit > band.end
+    ? { first: band.first, last: band.last }
+    : { first: Math.min(band.first, band.lit), last: Math.max(band.last, band.end) };
 
 /// Whether two bands draw the same rail: the same place and the same lit ticks.
 export const sameBand = (a: TurnBand, b: TurnBand): boolean =>
-  a.first === b.first && a.last === b.last && a.lit === b.lit;
+  a.first === b.first && a.last === b.last && a.lit === b.lit && a.end === b.end;
 
 /// The scroll offset that lands a turn's prompt row (images, else bubble) LANDING_OFFSET below the viewport top.
 export function turnScrollTop(turn: MinimapTurn, tops: RowTops): number {

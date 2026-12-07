@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxMobileAuth
 import CmuxMobileFeed
 import CmuxMobileModel
@@ -7,7 +8,6 @@ import Testing
 import UIKit
 @testable import CmuxMobileShell
 
-#if os(iOS)
 /// A link, a notification or a Feed event that shows a workspace while another workspace's page
 /// is up puts the new page in the path in the same change: the path never empties on the way.
 ///
@@ -32,8 +32,12 @@ import UIKit
         return shell
     }
 
-    /// The path now and after the next turns (where the old code pushed).
+    /// The path once the shell's move has run and after the next turns (where the old code
+    /// pushed). The move runs at once unless another suite has a shell on screen
+    /// (`navigationSettled`); the old code's push came on a later turn, outside the move, so an
+    /// emptied path still shows here.
     func paths(_ shell: ShellModel) async -> [[String]] {
+        await shell.navigationSettled()
         let now = shell.workspacesPath.map(\.id)
         for _ in 0..<5 { await Task.yield() }
         return [now, shell.workspacesPath.map(\.id)]

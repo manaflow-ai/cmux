@@ -144,8 +144,8 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var showsTimestamps = false
     /// `sidebar.showColors`: off, a row draws no workspace color (`WorkspaceIcon.uncolored`).
     public var showsColors = true
-    /// `workspaceColors.indicatorStyle`: a colored row's dot, leading rail or full-row fill (#25653).
-    public var colorIndicator: WorkspaceColorIndicatorStyle = .leftRail
+    /// `workspaceColors.indicatorStyle`: a colored row's glass tint, dot, leading rail or full-row fill (#25653).
+    public var colorIndicator: WorkspaceColorIndicatorStyle = .glass
     /// The start of today: the last-activity element shows a time for today,
     /// else a date. A day, not the current time, so options stay equal.
     /// With `relativeTimes`, the current minute instead.
@@ -236,7 +236,7 @@ nonisolated extension SidebarLayoutOptions {
         if !showsColors {
             content.icon = content.icon?.uncolored
         } else if colorIndicator != .dot, let color = ws.color ?? ws.icon?.color {
-            // The rail or the fill says the color, so a bare swatch would say it twice; a symbol or emoji stays.
+            // The glass, the rail or the fill says the color, so a bare swatch would say it twice; a symbol or emoji stays.
             (content.rowColor, content.colorStyle) = (color, colorIndicator)
             if case .swatch? = content.icon { content.icon = nil }
         }

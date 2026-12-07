@@ -31,6 +31,7 @@ import {
   scrollRunning,
 } from "./scrollMotion";
 import { RAIL_SCROLLS_ATTRIBUTE } from "./railWheel";
+import { hideOnReaderWheel, ReaderQuiet } from "./readerWheel";
 import type { MoverRide, TranscriptMover } from "./transcriptMover";
 import { wheelPixels } from "../wheelPassThrough";
 import { retryIndexWhileOpen } from "./indexRetry";
@@ -86,6 +87,7 @@ import {
   tickLength,
   tickProgress,
   turnScrollTop,
+  keptBand,
   sameBand,
   visibleTurns,
   foldIncoming,
@@ -322,8 +324,8 @@ function ThreadMinimapView({
   sessionId?: string;
   scroller: React.RefObject<HTMLElement | null>;
   viewportHeight: number;
-  /// Where the transcript's mask ends its view (the bottom stack's top), when above
-  /// `viewportHeight`: rows stay above the mask's bottom band (model.ts railRoom).
+  /// Where the transcript's mask ends its view (the bottom stack's top): rows stay above the mask's
+  /// bottom band (model.ts railRoom), and the lit ticks end there (model.ts `visibleTurns`, `seen`).
   foot?: number;
   /// The rail's own vertical box, if the transcript gives one: scroller height and the foot of its
   /// resting bottom stack (VirtualTranscript `railBox`). The top reads only this, so a growing
@@ -609,6 +611,8 @@ function ThreadMinimapView({
   /// A press is under way: the focus it brings is not keyboard focus.
   const pressing = useRef(false);
   const scrub = useRef<{ pointer: number; y: number; moved: boolean; at?: number } | undefined>(undefined);
+  /// The card a wheel of the transcript put away stays away until the pointer moves (readerWheel.ts).
+  const [readerQuiet] = useState(() => new ReaderQuiet());
   /// Last clientY of the pointer over the list while on the rail: when the list scrolls under a
   /// still pointer, the row now under it is the hovered one.
   const pointerY = useRef<number | undefined>(undefined);
@@ -639,7 +643,11 @@ function ThreadMinimapView({
     restoring.current = { from: seen, by: (tops(anchored.index) ?? 0) - anchor.current!.layoutTop };
   const shift = restoring.current && restoring.current.from === seen ? restoring.current.by : 0;
   const top = (seen ?? scrollTop) + shift;
-  const onScreen = visibleTurns(turns, tops, layout.totalHeight, top, viewportHeight, loadedStart, topInset);
+  /// The view's foot for the lit ticks: the bottom stack's top, from the scroller's top.
+  const litFoot = foot ?? viewportHeight;
+  const onScreen = visibleTurns(turns, tops, layout.totalHeight, top, viewportHeight, loadedStart, topInset, litFoot);
+  /// The rows the rail's own list keeps in its view: the band and a lit tick past it (model.ts keptBand).
+  const { first: keptFirst, last: keptLast } = keptBand(onScreen);
   const boxHeight = railBox?.height ?? viewportHeight;
   const boxFoot = railBox?.foot ?? foot;
   /// The window the rail's 92% cap reads. Without a layout, the rail's own box stands in, not
@@ -745,6 +753,7 @@ function ThreadMinimapView({
     total: layout.totalHeight,
     marks,
     viewportHeight,
+    litFoot,
     onScreen,
     top,
     sessionId,
@@ -761,6 +770,7 @@ function ThreadMinimapView({
       total: layout.totalHeight,
       marks,
       viewportHeight,
+      litFoot,
       onScreen,
       top,
       sessionId,
@@ -807,7 +817,16 @@ function ThreadMinimapView({
       restoring.current = undefined;
       // The full-height map moves its own bar; no band here.
       if (!live.current.shown) return;
-      const next = visibleTurns(all, tops, total, top, height, live.current.loadedStart, topInsetNow.current);
+      const next = visibleTurns(
+        all,
+        tops,
+        total,
+        top,
+        height,
+        live.current.loadedStart,
+        topInsetNow.current,
+        live.current.litFoot,
+      );
       // Synchronous: a frame callback is outside React's batch and would draw the band after this
       // frame paints. Only a scroll that moves the band renders.
       if (!sameBand(next, drawn)) flushSync(() => setBandMoves((count) => count + 1));
@@ -895,7 +914,16 @@ function ThreadMinimapView({
       const first = held && all.at(held.index);
       if (held && first) held.layoutTop = tops(first.index) ?? 0;
       if (!live.current.shown) return;
-      const next = visibleTurns(all, tops, total, top, height, live.current.loadedStart, topInsetNow.current);
+      const next = visibleTurns(
+        all,
+        tops,
+        total,
+        top,
+        height,
+        live.current.loadedStart,
+        topInsetNow.current,
+        live.current.litFoot,
+      );
       if (!sameBand(next, drawn)) setBandMoves((count) => count + 1);
     };
     return () => {
@@ -956,6 +984,7 @@ function ThreadMinimapView({
         height,
         start,
         topInsetNow.current,
+        live.current.litFoot,
       );
       return !sameBand(at, band);
     };
@@ -1295,6 +1324,8 @@ function ThreadMinimapView({
   const cardTurn: MinimapTurn | undefined = cardRow === undefined ? undefined : turns.at(cardRow);
   // A pending tick (model.ts pendingCount) has no prompt yet: its card shows a blank line, and the words fade in once the index or a page names it (PreviewCard `pending`).
   const showCard = railVisible && cardOpen && cardTurn !== undefined;
+  const cardShown = useRef(false);
+  cardShown.current = showCard;
   // A card open on a pending tick asks for the prompt index, naming every pending tick in one read; the rail's one ask per chat (askPromptIndex) bounds it, and nothing runs per token.
   // An ask that did not name them is asked again with capped backoff while the card stays open (RFD 0199 §5, indexRetry.ts).
   const cardPending = showCard && cardTurn?.pending === true;
@@ -1437,6 +1468,30 @@ function ThreadMinimapView({
     node.addEventListener("wheel", wheeled, { capture: true, passive: true });
     return () => node.removeEventListener("wheel", wheeled, { capture: true });
   }, [scroller]);
+  // The reader wheeling the transcript puts the card away: with the pointer parked on the rail, the
+  // card used to follow the row the ticks moved under it and sat over the lines being read (Leo: "bro
+  // the text getting overly hidden bug is here again"). It comes back when the pointer moves on the
+  // rail (readerWheel.ts). The wheel over the strip browses the rail; keyboard focus keeps its card.
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    return hideOnReaderWheel(
+      node,
+      (at) => {
+        if (scrub.current?.moved || (!cardShown.current && pointerY.current === undefined)) return;
+        const active = node.ownerDocument.activeElement;
+        const keyHeld =
+          active instanceof HTMLElement &&
+          (rail.current?.contains(active) || card.current?.contains(active)) &&
+          keyboardFocused(active);
+        if (keyHeld) return;
+        readerQuiet.hold(at);
+        setHovered(undefined);
+        dismiss();
+      },
+      (target) => target instanceof Node && strip.current?.contains(target) === true,
+    );
+  }, [scroller, readerQuiet, dismiss]);
   useLayoutEffect(() => {
     const node = list.current;
     // A hidden rail unmounts its list and the next mounts at its top, so the cached offset goes too and the new list is placed from 0.
@@ -1469,9 +1524,10 @@ function ThreadMinimapView({
     railBrowsing.current = undefined;
     // While the chat flings, leave the list alone: its offset write was the frame's first forced layout after the transcript mounted new rows, paying their style and layout every fling frame (bench/transcript-scroll-up.bench.ts: 95 s of a 222 s profile). Nothing here writes or reads list geometry then (followPointer reads a rect); the band still lights its ticks, and the list catches up once at rest, where railScrollTop puts it.
     const was = bandMotion.current;
+    const kept = { first: keptFirst, last: keptLast };
     // A wheel in the chat shown before is not this chat's fling.
     if (was && was.sessionId !== sessionId) wheelAt.current = Number.NEGATIVE_INFINITY;
-    if (!was || was.sessionId !== sessionId || was.first !== onScreen.first || was.last !== onScreen.last) {
+    if (!was || was.sessionId !== sessionId || was.first !== kept.first || was.last !== kept.last) {
       const now = performance.now();
       const reader = live.current.top;
       const since = was && was.sessionId === sessionId ? now - was.at : Infinity;
@@ -1482,7 +1538,7 @@ function ThreadMinimapView({
         Math.abs(reader - was.top) >= FLING_SPEED * Math.max(1, since)
           ? was.fast + 1
           : 0;
-      bandMotion.current = { first: onScreen.first, last: onScreen.last, top: reader, at: now, fast, sessionId };
+      bandMotion.current = { ...kept, top: reader, at: now, fast, sessionId };
       if (fast >= FLING_MOVES) {
         restTimer.push(FLING_REST_MS);
         return;
@@ -1493,13 +1549,7 @@ function ThreadMinimapView({
       // A wheel over the rail between this commit and the frame is the person browsing it: their offset wins.
       if (railBrowsing.current && railBrowsing.current.sessionId === sessionId) return;
       const current = listOffset.current;
-      const next = railScrollTop(
-        { first: onScreen.first, last: onScreen.last },
-        turns.length,
-        height,
-        current,
-        rowPitch,
-      );
+      const next = railScrollTop(kept, turns.length, height, current, rowPitch);
       if (Math.abs(next - current) < 0.5) return;
       // scroll-writer-ok: the prompt rail's own list, not the transcript.
       node.scrollTop = next;
@@ -1518,8 +1568,8 @@ function ThreadMinimapView({
     return () => cancelAnimationFrame(frame);
   }, [
     shown,
-    onScreen.first,
-    onScreen.last,
+    keptFirst,
+    keptLast,
     turns.length,
     overflow,
     height,
@@ -1557,7 +1607,8 @@ function ThreadMinimapView({
   const actions = useMemo<TickActions>(
     () => ({
       enter(index) {
-        if (scrub.current?.moved) return;
+        // Ticks a wheel of the transcript moved under a still pointer: the card stays away.
+        if (scrub.current?.moved || readerQuiet.quiet) return;
         setReduce(reducedMotion());
         setHovered(index);
         setCardRow(index);
@@ -1608,7 +1659,7 @@ function ThreadMinimapView({
         jump(index, "click");
       },
     }),
-    [intend, dismiss, jump],
+    [intend, dismiss, jump, readerQuiet],
   );
 
   /// Each tick's row by its prompt's key, built once per change of the ticks (new prompt, older turns, a cut), never per token.
@@ -1730,7 +1781,13 @@ function ThreadMinimapView({
     if (node.hasPointerCapture?.(state.pointer)) node.releasePointerCapture(state.pointer);
   };
   const browsing = railBrowsing.current && railBrowsing.current.sessionId === sessionId;
-  const fades = railFades(browsing ? undefined : onScreen, turns.length, height, listTop, rowPitch);
+  const fades = railFades(
+    browsing ? undefined : { first: keptFirst, last: keptLast },
+    turns.length,
+    height,
+    listTop,
+    rowPitch,
+  );
   const fadeReach = railFadeReach(turns.length, height, listTop, rowPitch);
   const inTickContent = (event: React.PointerEvent<HTMLElement>, node: HTMLElement) => {
     const y = event.clientY - listOrigin(node);
@@ -1823,6 +1880,7 @@ function ThreadMinimapView({
           onPointerLeave={(event) => {
             if (scrub.current?.moved) return;
             pointerY.current = undefined;
+            readerQuiet.clear();
             wave?.release();
             setHovered(undefined);
             // Into the card keeps it; elsewhere it goes this frame.
@@ -1946,6 +2004,11 @@ function ThreadMinimapView({
             }}
             onPointerMove={(event) => {
               pointerY.current = event.clientY;
+              // After a wheel of the transcript put the card away, only a real move brings it back.
+              if (readerQuiet.quiet && !scrub.current) {
+                if (!readerQuiet.moved(event.clientX, event.clientY)) return;
+                if (inTickContent(event, event.currentTarget)) actions.enter(indexAt(event.clientY));
+              }
               const state = scrub.current;
               if (!inTickContent(event, event.currentTarget)) {
                 if (!state?.moved) {
@@ -1985,7 +2048,7 @@ function ThreadMinimapView({
               focused={focused}
               active={active}
               first={onScreen.lit}
-              last={onScreen.last}
+              last={onScreen.end}
               listFirst={listFirst}
               described={showCard ? cardRow : undefined}
               cardId={cardId}
@@ -2074,7 +2137,7 @@ const TickList = memo(function TickList({
   hovered: number | undefined;
   focused: number | undefined;
   active: number | undefined;
-  /// The lit band: the prompts whose message is on screen (model.ts `visibleTurns`, `lit` to `last`). None when `first` is past `last`.
+  /// The lit band: the prompts whose message is on screen (model.ts `visibleTurns`, `lit` to `end`). None when `first` is past `last`.
   first: number;
   last: number;
   /// The first row in the list's view; a tick's entrance place counts from it (Tick `place`). Moves with scroll like `ranges`, so renders no more often.

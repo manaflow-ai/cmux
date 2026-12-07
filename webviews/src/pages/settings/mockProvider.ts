@@ -6,6 +6,7 @@
 //
 // `createMockClient` connects a page client to it over the protocol's in-memory transport
 // pair, so the page's calls cross the real envelope (call/ok/err/sub/ev).
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { runMockAgentKeys } from "./mockAgentKeys";
 import { mockAutocloudState, runMockAutocloud } from "./mockAutocloud";
 import { mockHubState, runMockHub } from "./mockHub";
@@ -956,6 +957,26 @@ export class MockSettingsProvider {
         if (!this.billing) throw new ProtocolError("cmux.settings.unavailable", "this host has no Billing part");
         return this.billing;
       },
+      "cmux.settings.cloud.inference.get": () => {
+        if (!this.inference)
+          throw new ProtocolError("cmux.settings.unavailable", "this host has no Included models part");
+        return this.inference;
+      },
+      "cmux.settings.cloud.inference.set": (params) => {
+        const r = this.inference?.retention;
+        if (!this.inference || !r)
+          throw new ProtocolError("cmux.settings.unavailable", "this host has no Included models part");
+        if (this.inferenceRefuses) throw new ProtocolError("cmux.settings.failed", "the backend refused");
+        const { change } = params as { change: string };
+        const next = { ...r };
+        if (change === "agree") next.consented_at = 1;
+        if (change === "revoke") next.consented_at = null;
+        if (change === "team:on") next.team_enabled = true;
+        if (change === "team:off") next.team_enabled = false;
+        next.active = next.consented_at !== null && (!next.team_required || next.team_enabled);
+        this.inference = { ...this.inference, tier: next.active ? "retained" : "zdr", retention: next };
+        return this.inference;
+      },
       "cmux.settings.cloud.allotment.get": () => {
         if (!this.allotment) throw new ProtocolError("cmux.settings.unavailable", "this host has no Compute part");
         return this.allotment;
@@ -1341,6 +1362,8 @@ export class MockSettingsProvider {
       "cmux.settings.models.state",
       "cmux.settings.models.run",
       "cmux.settings.billing.summary",
+      "cmux.settings.cloud.inference.get",
+      "cmux.settings.cloud.inference.set",
       "cmux.settings.cloud.allotment.get",
       "cmux.settings.cloud.allotment.set",
       "cmux.settings.cloud.plan.get",
@@ -1461,6 +1484,9 @@ export class MockSettingsProvider {
   /** Settings > Accounts > Billing as `cmux billing usage --json` answers it (mockBilling.ts); null is a
    * host without the part (the switch off, signed out, or a failed read). */
   billing: BillingSummary | null = structuredClone(mockBilling.midUsage);
+  /** Settings > Models > Included models; null: this host has no such part (the section is hidden). */
+  inference: InferenceTiers | null = null;
+  inferenceRefuses = false;
 
   /** Settings > Team > Compute as the backend serves it (mockAllotments.ts); null is a host without it. */
   allotment: AllotmentView | null = structuredClone(mockAllotments.proposalUp);

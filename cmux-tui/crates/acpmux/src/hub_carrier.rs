@@ -1199,7 +1199,6 @@ impl HubCarrierSlot {
 pub(crate) struct Incoming {
     carrier: Arc<HubCarrier>,
     websocket: SocketAddr,
-    allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
 }
 
 /// A connection to this machine's own cmux-tui session socket: a unix socket, or on Windows the

@@ -139,6 +139,11 @@ jobs:
           workspaces: cmux-tui
           # rust-cache deletes ~/.cargo/bin otherwise (tests/test_ci_rust_cache_keeps_runner_bin.py).
           cache-bin: false
+          # Keyed on the pinned toolchain and the lockfile, not rust-cache's environment hash: that hashes every
+          # toolchain the runner keeps, which differs per pool runner, so each run missed and saved a new 667 MB
+          # `v0-rust-journey-...` entry that nothing read (tests/test_ci_no_run_scoped_cache_keys.py).
+          shared-key: journey-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          add-rust-environment-hash-key: false
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         if: env.SELECTED == 'true'

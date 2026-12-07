@@ -57,6 +57,11 @@ on:
           - default
           - prod
           - staging
+      worker:
+        description: "Run only on this fleet worker (a name from cmux-ci status); empty = any display Mac"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -78,9 +83,19 @@ jobs:
       name: cmux-next-cloud-journey
       deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
-    # Up to 3 h for a display Mac, then the step's 90 min (a build at build_at plus the scenarios).
-    timeout-minutes: 290
+    # Bounded at 2x the measured p95 of this job (110 min over 14 runs, 2026-12): a hung step stops here, not at 290 min.
+    timeout-minutes: 220
     steps:
+      # This runner's workspace is reused: run 47583277018's checkout found a full tree with changed files a job
+      # left and git refused 8 of them ("not uptodate; will not remove from working tree"). Back to the last commit
+      # with nothing extra before the checkout, so it starts clean every time. (The matrix script itself runs on the
+      # display Mac at this run's commit, --ref below, not from this tree.)
+      - name: Start from a clean checkout
+        run: |
+          if git -C "$GITHUB_WORKSPACE" rev-parse --git-dir >/dev/null 2>&1; then
+            git -C "$GITHUB_WORKSPACE" reset -q --hard
+            git -C "$GITHUB_WORKSPACE" clean -ffdxq
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -101,6 +116,7 @@ jobs:
           SCENARIOS: ${{ inputs.scenarios }}
           HARNESS: ${{ inputs.harness }}
           BACKEND: ${{ inputs.backend }}
+          WORKER: ${{ inputs.worker }}
           REF_SHA: ${{ github.sha }}
           CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
@@ -122,11 +138,17 @@ jobs:
           fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! [[ -x "$client" ]]; then
-            echo "::error::$client is not installed on runner $RUNNER_NAME; nothing ran."; exit 1
+            echo "::error::$client is not installed on runner $RUNNER_NAME; nothing ran."
+            exit 1
           fi
           out="$RUNNER_TEMP/cloud-move-matrix"
           mkdir -p "$out"
+          if [ -n "$WORKER" ] && ! printf '%s' "$WORKER" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9.-]{0,62}'; then
+            echo "::error::worker takes one fleet worker name"; exit 1
+          fi
           args=("--arg=scenarios=$SCENARIOS" "--arg=harness=$HARNESS" "--arg=backend=$BACKEND")
+          # A pinned worker never moves: the run measures that Mac or waits for it (cmux-ci --pin-strict).
+          if [ -n "$WORKER" ]; then args+=(--target-worker "$WORKER" --pin-strict); fi
           if [ -n "$BUILD_AT" ]; then args+=("--arg=build-at=$BUILD_AT")
           elif [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
           args+=(--urgent --reason "Cloud move matrix (${BUILD_AT:-${BUILD:-newest NIGHTLY}}): a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
