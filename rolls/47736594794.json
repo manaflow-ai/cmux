@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47736594794",
+  "recorded_at": "2026-12-07T02:52:58Z",
+  "reason": "cmux-tui 3a5ae39139f0 changes the image's cmux-tui (pinned 4c0fe8cd66dc)",
+  "dry_run": false,
+  "cmux_tui": "3a5ae39139f0549a6750226de00689f2a0eaf899",
+  "fixes": [
+    {
+      "sha": "3a5ae39139f0549a6750226de00689f2a0eaf899",
+      "mergedAt": "2026-12-07T01:45:42Z",
+      "subject": "Partial folder note shown to the agent in the repo-sync PreToolUse callback (RFD 0206) (#68440)"
+    },
+    {
+      "sha": "b99ddd2b018057887a9e2a6bfbd32a0de095d165",
+      "mergedAt": "2026-12-07T01:36:19Z",
+      "subject": "inference gateway: a refused call's line names its Retry-After (#71615)"
+    },
+    {
+      "sha": "38098a79a699e08e2e51372f1afdc0039d251054",
+      "mergedAt": "2026-12-07T01:34:21Z",
+      "subject": "ci: fix feat-cmux-next linux base red (acpmux shard gates, daemon member routes) (#75344)"
+    },
+    {
+      "sha": "b9f552ee5597fd150a22a5742e665bbd92951779",
+      "mergedAt": "2026-12-07T01:30:50Z",
+      "subject": "coord-sim fanin: workers_ab.sh, host runtime workers A/B with an h00 profile (sessions-2000) (#71714)"
+    },
+    {
+      "sha": "3b0be0148b46b80991686cf4a9eae18e98b13bb6",
+      "mergedAt": "2026-12-06T17:17:42-08:00",
+      "subject": "iPhone link: the tunnel starts over on a route change and holds repair on a reordering route, for this link only (#76079)"
+    },
+    {
+      "sha": "c7d6208558e90c7ea740a255e0303a7a379e50eb",
+      "mergedAt": "2026-12-07T01:08:01Z",
+      "subject": "acpmux hub carrier: make-before-break across a daemon take-over (RFD 0082 path 5) (#75483)"
+    },
+    {
+      "sha": "5bd15bed8d90c7f4445bcbb193e4958635c78c94",
+      "mergedAt": "2026-12-06T16:50:01-08:00",
+      "subject": "fix(next): expose workspace pin state to agents (#75683)"
+    },
+    {
+      "sha": "b127c73c25b4883874b47ef706c5530ceb5ae717",
+      "mergedAt": "2026-12-06T16:42:09-08:00",
+      "subject": "acpmux: the view answer carries the person's read cursor, so a return read on another client draws no line (#75990)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T02:52:58Z",
+    "snapshot_id": "sh-d97d20a349974b8da96cf014e234afcc",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47736594794): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "328e248d3b0e55269fa0984276c11427afcad5f2",
+    "image": "cloud-native-auto-3a5ae391-47736594794-1",
+    "revision": "ci-47736594794-1",
+    "at": "2026-12-07T02:52:58Z"
+  },
+  "rolled_back": false
+}
