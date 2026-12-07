@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 // The Vercel CLI filters its upload with ignore@4.0.6 (bundled in the vercel
 // package); the vercel-cli-ignore devDependency pins the same version, so this test sees the
@@ -9,18 +11,21 @@ import { fileURLToPath } from "node:url";
 import ignore from "vercel-cli-ignore";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const execFileAsync = promisify(execFile);
 
-/** The tracked files `vercel deploy` uploads from the repository root. */
-function uploadedFiles(): string[] {
-  const listed = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: repoRoot });
-  expect(listed.exitCode).toBe(0);
-  const tracked = listed.stdout.toString().split("\0").filter(Boolean);
-  const matcher = ignore().add(readFileSync(resolve(repoRoot, ".vercelignore"), "utf8"));
-  return tracked.filter((file) => !matcher.ignores(file));
+/** The tracked files under `paths` (the whole repository when empty). */
+async function trackedFiles(...paths: string[]): Promise<string[]> {
+  const { stdout } = await execFileAsync("git", ["ls-files", "-z", ...paths], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return stdout.split("\0").filter(Boolean);
 }
 
-test("vercel deploy uploads every file the web build reads, under the CLI's file limit", () => {
-  const uploaded = uploadedFiles();
+test("vercel deploy uploads every file the web build reads, under the CLI's file limit", async () => {
+  const matcher = ignore().add(readFileSync(resolve(repoRoot, ".vercelignore"), "utf8"));
+  const uploaded = (await trackedFiles()).filter((file: string) => !matcher.ignores(file));
   const kept = new Set(uploaded);
 
   // Inputs outside web/ (the shared_inputs of tools/vercel-ignore-build.sh).
@@ -33,11 +38,9 @@ test("vercel deploy uploads every file the web build reads, under the CLI's file
   }
 
   // Every web/ file except its tests: the docs pages import web/scripts.
-  const listed = Bun.spawnSync(["git", "ls-files", "-z", "web"], { cwd: repoRoot });
-  const missing = listed.stdout
-    .toString()
-    .split("\0")
-    .filter((file) => file && !file.startsWith("web/tests/") && !kept.has(file));
+  const missing = (await trackedFiles("web")).filter(
+    (file: string) => !file.startsWith("web/tests/") && !kept.has(file),
+  );
   expect(missing).toEqual([]);
   expect(kept.has("web/scripts/export-next-docs.ts")).toBe(true);
 
