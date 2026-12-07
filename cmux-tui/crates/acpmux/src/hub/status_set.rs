@@ -1,7 +1,5 @@
 //! Status-transition entrypoints on [`Hub`], split out of `hub/mod.rs`.
 
-use std::sync::atomic::Ordering;
-
 use super::{Hub, NotWaiting, Session, SessionStatus, WaitReason};
 
 impl Hub {
@@ -27,6 +25,7 @@ impl Hub {
 
     #[cfg(test)]
     pub(crate) fn test_reopen(&self, id: &str) -> bool {
+        use std::sync::atomic::Ordering;
         let Ok(session) = self.resolve(id) else { return false };
         let stops = session.stops.load(Ordering::SeqCst);
         self.reopen(&session, stops)

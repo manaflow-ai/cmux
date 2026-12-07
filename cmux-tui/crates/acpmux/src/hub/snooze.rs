@@ -124,7 +124,7 @@ where
             return Ok(SnoozeUntil::AtMs(now_ms.saturating_add(3_600_000)));
         }
         "tonight" | "evening" => {
-            let today_evening = local_day_at(now.clone(), 0, 18, 0)
+            let today_evening = local_day_at(now, 0, 18, 0)
                 .ok_or_else(|| "could not resolve tonight".to_owned())?;
             if today_evening > now_ms {
                 return Ok(SnoozeUntil::AtMs(today_evening));

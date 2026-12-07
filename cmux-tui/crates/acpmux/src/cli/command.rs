@@ -996,7 +996,11 @@ pub enum Command {
     #[command(hide = true)]
     UnsettleCmd { session: String },
     #[command(hide = true)]
-    AutoSettleCmd { session: String, never: bool },
+    AutoSettleCmd {
+        session: String,
+        #[arg(long)]
+        never: bool,
+    },
     #[command(hide = true)]
     SnoozeCmd { session: String, until: String },
     #[command(hide = true)]
