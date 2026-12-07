@@ -1,6 +1,6 @@
 import { authenticate } from "../auth.ts"
 import type { Env } from "../env.ts"
-import { timingSafeEqual } from "../ingress/verify.ts"
+import { readRawBody, timingSafeEqual } from "../ingress/verify.ts"
 import { handleAdminFlags } from "./admin.ts"
 import { evaluateAll } from "./evaluate.ts"
 import { forwardExposuresToPostHog, MAX_EXPOSURE_BODY_BYTES, parseExposureBatch } from "./exposures.ts"
@@ -12,7 +12,7 @@ import { envFromWorker, type EvaluationContext, type JsonValue } from "./types.t
  *
  * Public client endpoints (zero DB queries on warm isolates):
  *   POST /v1/flags/evaluate       evaluate flags for client traits (+ verified bearer identity when signed in)
- *   GET  /v1/flags/evaluate       anonymous/query-param evaluation with strong ETag + 304
+ *   GET  /v1/flags/evaluate       anonymous/query-param evaluation with exact result ETag + 304
  *   POST /v1/flags/exposures      lazy exposure batch forwarded non-blocking to PostHog `/batch/`
  *
  * Internal control-plane endpoints (`FEATURE_FLAGS_ADMIN_TOKEN`):
@@ -47,11 +47,11 @@ const optString = (v: unknown, max = 128): string | undefined =>
 
 const sanitizeTraits = (raw: unknown): Record<string, JsonValue> | undefined => {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
-  const out: Record<string, JsonValue> = {}
+  const out: Record<string, JsonValue> = Object.create(null)
   let count = 0
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (count >= 32) break
-    if (k.length === 0 || k.length > 64) continue
+    if (k.length === 0 || k.length > 64 || k === "__proto__" || k === "constructor" || k === "prototype") continue
     if (typeof v === "string") out[k] = v.slice(0, 256)
     else if (typeof v === "number" && Number.isFinite(v)) out[k] = v
     else if (typeof v === "boolean" || v === null) out[k] = v
@@ -67,18 +67,27 @@ const buildContextFromRequest = async (
   raw: Record<string, unknown>
 ): Promise<EvaluationContext> => {
   // Never trust client-claimed auth identity fields; resolve them only from a verified Bearer token.
+  // Emails and email domains are populated only when verified (Principal.email_verified === true).
   const authHeader = request.headers.get("authorization") ?? ""
   const token = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : undefined
   const principal = token ? await authenticate(env, token).catch(() => undefined) : undefined
+  const verifiedEmail = principal?.email_verified === true && typeof principal.email === "string" && principal.email.trim().length > 0
+    ? principal.email.trim()
+    : undefined
+  const verifiedDomain = principal?.email_verified === true
+    ? (principal.email_domain ?? (verifiedEmail?.includes("@") ? verifiedEmail.split("@")[1]?.toLowerCase() : undefined))
+    : undefined
   const cfCountry = optString((request as Request & { cf?: { country?: string } }).cf?.country, 8)?.toUpperCase()
+  const installId = optString(raw.installId, 128)
+  const rawDistinct = optString(raw.distinctId, 200)
   return {
-    distinctId: optString(raw.distinctId, 200) ?? principal?.user ?? optString(raw.installId, 128) ?? "anonymous",
-    installId: optString(raw.installId, 128),
+    distinctId: rawDistinct ?? principal?.user ?? installId,
+    installId,
     deviceId: optString(raw.deviceId, 128),
     userId: principal?.user,
     teamId: principal?.team,
-    email: principal?.email,
-    emailDomain: principal?.email_domain ?? (principal?.email?.includes("@") ? principal.email.split("@")[1]?.toLowerCase() : undefined),
+    email: verifiedEmail,
+    emailDomain: verifiedDomain,
     channel: optString(raw.channel, 32),
     platform: optString(raw.platform, 32),
     appVersion: optString(raw.appVersion, 64) ?? optString(request.headers.get("x-cmux-client-version"), 64),
@@ -96,17 +105,23 @@ const handleEvaluate = async (env: Env, request: Request): Promise<Response> => 
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
   if (request.method !== "GET" && request.method !== "POST") return fail(405, "method.not_allowed", "GET or POST only", CORS)
   const flagEnv = envFromWorker(env.ENVIRONMENT)
-  const snapshot = await readCompiledSnapshot(env, flagEnv)
+  let snapshot
+  try {
+    snapshot = await readCompiledSnapshot(env, flagEnv)
+  } catch (err) {
+    console.error(JSON.stringify({ msg: "feature_flags.snapshot_failed", env: flagEnv, error: String(err).slice(0, 200) }))
+    return fail(503, "flags.unavailable", "feature flags store temporarily unavailable", CORS)
+  }
   if (!snapshot) return fail(503, "flags.unavailable", "feature flags store unavailable", CORS)
 
   let rawBody: Record<string, unknown> = {}
   let keys: Array<string> | undefined
   if (request.method === "POST") {
-    const text = await request.text()
-    if (text.length > MAX_EVAL_BODY_BYTES) return fail(413, "validation.too_large", "request body too large", CORS)
-    if (text.trim().length > 0) {
+    const raw = await readRawBody(request, MAX_EVAL_BODY_BYTES)
+    if (!raw.ok) return fail(raw.status, "validation.too_large", raw.message, CORS)
+    if (raw.text.trim().length > 0) {
       try {
-        const parsed = JSON.parse(text) as unknown
+        const parsed = JSON.parse(raw.text) as unknown
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fail(400, "validation.invalid", "JSON object body required", CORS)
         rawBody = parsed as Record<string, unknown>
       } catch {
@@ -134,33 +149,33 @@ const handleEvaluate = async (env: Env, request: Request): Promise<Response> => 
 
   const evalCtx = await buildContextFromRequest(env, request, rawBody)
   const hasBearer = !!(request.headers.get("authorization") ?? "").trim()
+  const result = await evaluateAll(snapshot, evalCtx, { keys })
   const headers: Record<string, string> = {
     ...CORS,
-    etag: snapshot.etag,
+    etag: result.etag,
+    vary: "Authorization, X-Cmux-Client-Version",
     "x-cmux-flags-env": flagEnv,
     "x-content-type-options": "nosniff",
     "cache-control": hasBearer ? "private, no-store" : "private, max-age=60"
   }
-  // Safe 304 when caller holds the exact compiled ruleset ETag and sends GET with same parameters.
-  if (request.method === "GET" && !hasBearer && matchesEtag(request.headers.get("if-none-match"), snapshot.etag)) {
+  if (request.method === "GET" && !hasBearer && matchesEtag(request.headers.get("if-none-match"), result.etag)) {
     return new Response(null, { status: 304, headers })
   }
-  const result = await evaluateAll(snapshot, evalCtx, { keys })
   return Response.json(result, { status: 200, headers })
 }
 
 const handleExposures = async (env: Env, request: Request, ctx: ExecutionContext): Promise<Response> => {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
   if (request.method !== "POST") return fail(405, "method.not_allowed", "POST only", CORS)
-  const text = await request.text()
-  if (text.length > MAX_EXPOSURE_BODY_BYTES) return fail(413, "validation.too_large", "body too large", CORS)
-  let raw: unknown
+  const raw = await readRawBody(request, MAX_EXPOSURE_BODY_BYTES)
+  if (!raw.ok) return fail(raw.status, "validation.too_large", raw.message, CORS)
+  let body: unknown
   try {
-    raw = JSON.parse(text)
+    body = JSON.parse(raw.text)
   } catch {
     return fail(400, "validation.invalid", "invalid JSON", CORS)
   }
-  const parsed = parseExposureBatch(raw)
+  const parsed = parseExposureBatch(body)
   if (typeof parsed === "string") return fail(400, "validation.invalid", parsed, CORS)
   ctx.waitUntil(forwardExposuresToPostHog(env, parsed))
   return json(202, { accepted: parsed.exposures.length }, CORS)

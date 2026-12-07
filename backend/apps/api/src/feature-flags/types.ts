@@ -233,11 +233,17 @@ export interface FlagEvaluation {
   readonly bucket?: number
 }
 
-const FLAG_KEY_RE = /^[a-z0-9]+(-[a-z0-9]+)*-(release|experiment|permission|ops)$/
+const FLAG_KEY_RE = /^[a-z0-9]+(-[a-z0-9]+)*-(release|experiment|permission)$/
 const NEGATION_RE = /(^|-)(not|no|disable|disabled|hide|hidden)(-|$)/
 const SEGMENT_KEY_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/
 const OWNER_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const ASCII_RE = /^[\x20-\x7e]+$/
+const REDOS_NESTED_QUANTIFIER_RE = /(\+|\*|\{\d+,?\d*\})[^)]*\)\s*(\+|\*|\?|\{\d+)/
+const REDOS_BACKREF_RE = /\\[1-9]/
+
+export const isAsciiString = (v: unknown, max: number): v is string =>
+  typeof v === "string" && v.length > 0 && v.length <= max && ASCII_RE.test(v)
 
 export const isValidFlagKey = (key: unknown): key is string =>
   typeof key === "string" && key.length <= 128 && FLAG_KEY_RE.test(key) && !NEGATION_RE.test(key)
@@ -284,9 +290,21 @@ export const envFromWorker = (raw: string | undefined): FlagEnv => {
 export const validatePredicate = (p: unknown): string | null => {
   if (!p || typeof p !== "object" || Array.isArray(p)) return "predicate must be an object"
   const rec = p as Record<string, unknown>
-  if (typeof rec.attr !== "string" || rec.attr.length === 0 || rec.attr.length > 128) return "predicate.attr must be a non-empty string"
   if (!isValidOperator(rec.op)) return `unknown operator: ${String(rec.op)}`
-  if (rec.op === "regex" && (typeof rec.value !== "string" || rec.value.length > 128)) return "regex value must be a string <= 128 chars"
+  if (rec.op === "in_segment") {
+    if (!isValidSegmentKey(rec.value)) return "in_segment value must be a valid segment key"
+    return null
+  }
+  if (typeof rec.attr !== "string" || rec.attr.length === 0 || rec.attr.length > 128) return "predicate.attr must be a non-empty string"
+  if (rec.op === "regex") {
+    if (typeof rec.value !== "string" || rec.value.length === 0 || rec.value.length > 128) return "regex value must be a non-empty string <= 128 chars"
+    if (REDOS_NESTED_QUANTIFIER_RE.test(rec.value) || REDOS_BACKREF_RE.test(rec.value)) return "regex pattern rejected (nested quantifiers or backreferences are not allowed)"
+    try {
+      new RegExp(rec.value)
+    } catch {
+      return "invalid regex syntax"
+    }
+  }
   return null
 }
 

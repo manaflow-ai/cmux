@@ -210,6 +210,12 @@ const assertWritable = (env: FlagEnv) => {
   }
 }
 
+const reqStr = (args: Record<string, unknown>, field: string): string => {
+  const v = args[field]
+  if (typeof v !== "string" || !v.trim()) throw new Error(`'${field}' (non-empty string) is required`)
+  return v.trim()
+}
+
 export const callMcpTool = async (
   name: string,
   args: Record<string, unknown>,
@@ -226,7 +232,7 @@ export const callMcpTool = async (
         status: typeof args.status === "string" ? args.status : undefined
       })
     case "flags_get":
-      return client.getFlag(String(args.key))
+      return client.getFlag(reqStr(args, "key"))
     case "flags_simulate":
       return client.simulate(
         env,
@@ -235,53 +241,85 @@ export const callMcpTool = async (
         typeof args.now === "string" ? args.now : undefined
       )
     case "flags_history":
-      return client.history(String(args.key), env, typeof args.limit === "number" ? args.limit : 30)
+      return client.history(reqStr(args, "key"), env, typeof args.limit === "number" ? args.limit : 30)
     case "flags_create":
       assertWritable(env)
       return client.createFlag(args)
     case "flags_rollout":
       assertWritable(env)
-      return client.rollout(String(args.key), env, {
+      return client.rollout(reqStr(args, "key"), env, {
         enabled: typeof args.enabled === "boolean" ? args.enabled : undefined,
         percentage: typeof args.percentage === "number" ? args.percentage : undefined,
         salt: typeof args.salt === "string" ? args.salt : undefined,
-        reason: String(args.reason ?? "")
+        reason: reqStr(args, "reason")
       })
     case "flags_set_config": {
       assertWritable(env)
-      const { key, env: _e, ...rest } = args
-      return client.setConfig(String(key), env, rest)
+      const key = reqStr(args, "key")
+      const { key: _k, env: _e, ...rest } = args
+      return client.setConfig(key, env, rest)
     }
     case "flags_override": {
       assertWritable(env)
       const expiresAt = typeof args.ttl === "string" ? parseTtlToIso(args.ttl) : null
-      return client.setOverride(String(args.key), env, {
-        subjectType: args.subjectType,
-        subjectId: args.subjectId,
+      return client.setOverride(reqStr(args, "key"), env, {
+        subjectType: reqStr(args, "subjectType"),
+        subjectId: reqStr(args, "subjectId"),
         value: args.value,
         variant: args.variant ?? null,
         payload: args.payload ?? null,
-        reason: args.reason,
+        reason: reqStr(args, "reason"),
         expiresAt
       })
     }
     case "flags_unoverride":
       assertWritable(env)
-      return client.deleteOverride(String(args.key), env, String(args.subjectType), String(args.subjectId))
+      return client.deleteOverride(reqStr(args, "key"), env, reqStr(args, "subjectType"), reqStr(args, "subjectId"))
     case "flags_rollback":
       assertWritable(env)
-      return client.rollback(String(args.key), env, Number(args.revision), String(args.reason ?? ""))
+      return client.rollback(reqStr(args, "key"), env, Number(args.revision), reqStr(args, "reason"))
     case "flags_promote": {
-      const fromEnv = normalizeEnv(String(args.fromEnv))
-      const toEnv = normalizeEnv(String(args.toEnv))
+      const key = reqStr(args, "key")
+      const fromEnv = normalizeEnv(reqStr(args, "fromEnv"))
+      const toEnv = normalizeEnv(reqStr(args, "toEnv"))
+      const reason = reqStr(args, "reason")
       assertWritable(toEnv)
-      return client.promote(String(args.key), fromEnv, toEnv, String(args.reason ?? ""))
+      const srcClient = new FlagsClient({ env: fromEnv, origin: deps.origin, token: deps.token, actorKind: "mcp", fetcher: deps.fetcher })
+      const dstClient = new FlagsClient({ env: toEnv, origin: deps.origin, token: deps.token, actorKind: "mcp", fetcher: deps.fetcher })
+      const detail = (await srcClient.getFlag(key)) as { flag: Record<string, unknown>; configs: Record<string, Record<string, unknown>> }
+      const srcCfg = detail.configs?.[fromEnv]
+      if (!srcCfg) throw new Error(`flag '${key}' has no config in ${fromEnv}`)
+      try {
+        await dstClient.createFlag({
+          key,
+          kind: detail.flag.kind,
+          description: detail.flag.description,
+          owner: detail.flag.owner,
+          reviewBy: detail.flag.reviewBy,
+          tags: detail.flag.tags,
+          defaultValue: detail.flag.defaultValue,
+          reason: `${reason} (ensure flag exists for promote from ${fromEnv})`
+        })
+      } catch (e) {
+        if (!String(e).includes("409")) throw e
+      }
+      return dstClient.setConfig(key, toEnv, {
+        enabled: srcCfg.enabled,
+        offValue: srcCfg.offValue,
+        bucketingUnit: srcCfg.bucketingUnit,
+        salt: srcCfg.salt,
+        rules: srcCfg.rules,
+        fallthrough: srcCfg.fallthrough,
+        prerequisites: srcCfg.prerequisites,
+        schedule: srcCfg.schedule,
+        reason: `${reason} (promoted from ${fromEnv} rev ${srcCfg.revision})`
+      })
     }
     case "flags_segment_list":
       return client.listSegments()
     case "flags_segment_set":
       assertWritable(env)
-      return client.setSegment(String(args.key), String(args.description), (args.rules ?? {}) as Record<string, unknown>)
+      return client.setSegment(reqStr(args, "key"), reqStr(args, "description"), (args.rules ?? {}) as Record<string, unknown>)
     default:
       throw new Error(`unknown tool '${name}'`)
   }
@@ -291,9 +329,11 @@ export const handleJsonRpc = async (
   msg: Record<string, unknown>,
   deps: { fetcher?: typeof fetch; origin?: string; token?: string } = {}
 ): Promise<Record<string, unknown> | null> => {
+  const hasId = Object.hasOwn(msg, "id") && msg.id !== undefined
   const id = msg.id
   const method = msg.method
-  if (method === "notifications/initialized") return null
+  if (!hasId) return null
+  if (method === "ping") return { jsonrpc: "2.0", id, result: {} }
   if (method === "initialize") {
     return {
       jsonrpc: "2.0",
@@ -336,14 +376,16 @@ if (import.meta.main) {
   rl.on("line", async (line) => {
     const trimmed = line.trim()
     if (!trimmed) return
-    let parsed: Record<string, unknown>
     try {
-      parsed = JSON.parse(trimmed) as Record<string, unknown>
+      const parsed = JSON.parse(trimmed) as unknown
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } })}\n`)
+        return
+      }
+      const reply = await handleJsonRpc(parsed as Record<string, unknown>)
+      if (reply) process.stdout.write(`${JSON.stringify(reply)}\n`)
     } catch {
       process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } })}\n`)
-      return
     }
-    const reply = await handleJsonRpc(parsed)
-    if (reply) process.stdout.write(`${JSON.stringify(reply)}\n`)
   })
 }

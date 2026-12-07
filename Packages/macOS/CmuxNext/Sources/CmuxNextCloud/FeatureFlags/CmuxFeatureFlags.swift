@@ -216,36 +216,46 @@ public final class CmuxFeatureFlagsStore {
         }
     }
 
-    /// Evaluates a boolean flag and emits a lazy deduped exposure if telemetry consent is on.
+    /// Reads a boolean flag without emitting an exposure event (e.g. for state hydration before a screen is reached).
+    public func peekBool(_ flag: CmuxFeatureFlag) -> Bool {
+        if let override = localOverrides[flag.key]?.boolValue {
+            return override
+        }
+        return snapshot.flags[flag.key]?.value.boolValue ?? flag.defaultBool
+    }
+
+    /// Evaluates a boolean flag and emits a lazy deduped exposure once remote or cached flag data is present.
     public func bool(_ flag: CmuxFeatureFlag) -> Bool {
         if let override = localOverrides[flag.key]?.boolValue {
             return override
         }
         let evaluated = snapshot.flags[flag.key]
         let value = evaluated?.value.boolValue ?? flag.defaultBool
-        recordExposureIfNeeded(key: flag.key, value: .bool(value), evaluated: evaluated)
+        if hasLoadedRemote || evaluated != nil {
+            recordExposureIfNeeded(key: flag.key, value: .bool(value), evaluated: evaluated)
+        }
         return value
     }
 
-    /// Evaluates a string/multivariate flag and emits a lazy deduped exposure if telemetry consent is on.
+    /// Evaluates a string/multivariate flag and emits a lazy deduped exposure once remote or cached flag data is present.
     public func string(_ flag: CmuxFeatureFlag) -> String? {
         if let override = localOverrides[flag.key]?.stringValue {
             return override
         }
         let evaluated = snapshot.flags[flag.key]
         let value = evaluated?.variant ?? evaluated?.value.stringValue ?? flag.defaultString
-        if let value {
+        if let value, hasLoadedRemote || evaluated != nil {
             recordExposureIfNeeded(key: flag.key, value: .string(value), evaluated: evaluated)
         }
         return value
     }
 
-    /// Registers a callback fired whenever a fresh remote snapshot lands; returns an unsubscribe handle.
+    /// Registers a callback fired whenever a fresh remote snapshot lands; returns a MainActor unsubscribe handle.
     @discardableResult
-    public func observeUpdates(_ handler: @escaping @MainActor () -> Void) -> () -> Void {
+    public func observeUpdates(_ handler: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
         let id = UUID()
         onUpdateHooks[id] = handler
-        return { [weak self] in self?.onUpdateHooks.removeValue(forKey: id) }
+        return { @MainActor [weak self] in self?.onUpdateHooks.removeValue(forKey: id) }
     }
 
     /// Fires a non-blocking background refresh against `POST /v1/flags/evaluate`.
@@ -256,14 +266,20 @@ public final class CmuxFeatureFlagsStore {
         }
     }
 
+    private static func isAllowedOrigin(_ url: URL) -> Bool {
+        if url.scheme == "https" { return true }
+        return url.scheme == "http" && (url.host == "127.0.0.1" || url.host == "localhost")
+    }
+
     /// Fetches fresh evaluations from Cloudflare Workers and caches them to `UserDefaults`.
     @discardableResult
     public func refresh() async -> Bool {
-        guard let base = apiBaseURL(), base.scheme == "https" || base.host == "127.0.0.1" || base.host == "localhost" else {
+        guard let base = apiBaseURL(), Self.isAllowedOrigin(base) else {
             return false
         }
         let url = base.appending(path: "v1/flags/evaluate")
         let token = await accessToken()
+        guard !Task.isCancelled else { return false }
         struct EvalBody: Encodable {
             let distinctId: String
             let installId: String
@@ -293,8 +309,10 @@ public final class CmuxFeatureFlagsStore {
 
         do {
             let (data, http) = try await transport.send(request)
+            guard !Task.isCancelled else { return false }
             guard (200..<300).contains(http.statusCode) else { return false }
             let decoded = try JSONDecoder().decode(CmuxFeatureFlagsSnapshot.self, from: data)
+            guard !Task.isCancelled else { return false }
             snapshot = decoded
             hasLoadedRemote = true
             if let encoded = try? JSONEncoder().encode(decoded) {
@@ -309,7 +327,7 @@ public final class CmuxFeatureFlagsStore {
 
     private func recordExposureIfNeeded(key: String, value: CmuxEvaluatedFlag.Value, evaluated: CmuxEvaluatedFlag?) {
         guard telemetryAllowed() else { return }
-        guard let base = apiBaseURL(), base.scheme == "https" || base.host == "127.0.0.1" || base.host == "localhost" else { return }
+        guard let base = apiBaseURL(), Self.isAllowedOrigin(base) else { return }
         let dedupeKey = "\(key)|\(evaluated?.revision ?? 0)|\(value)"
         guard reportedExposures.insert(dedupeKey).inserted else { return }
 
@@ -352,9 +370,10 @@ public final class CmuxFeatureFlagsStore {
         )
         guard let body = try? JSONEncoder().encode(batch) else { return }
         request.httpBody = body
+        let frozenRequest = request
         let transport = self.transport
         Task.detached(priority: .utility) {
-            _ = try? await transport.send(request)
+            _ = try? await transport.send(frozenRequest)
         }
     }
 

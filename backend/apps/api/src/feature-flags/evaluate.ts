@@ -21,17 +21,20 @@ import type {
 
 const BUCKET_MODULO = 10_000
 const OVERRIDE_PRECEDENCE: ReadonlyArray<SubjectType> = ["user", "email", "install", "team", "cohort"]
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"])
+
+const ownGet = <T>(record: Readonly<Record<string, T>>, key: string): T | undefined =>
+  !UNSAFE_KEYS.has(key) && Object.hasOwn(record, key) ? record[key] : undefined
 
 /** Deterministic integer in [0, 9999] from SHA-256(key:salt:subject). */
 export const computeBucket = async (flagKey: string, salt: string, subject: string): Promise<number> => {
   const bytes = new TextEncoder().encode(`${flagKey}:${salt}:${subject}`)
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
-  // First 4 bytes big-endian unsigned mod 10_000 (uniform to < 1e-6).
   const num = (((digest[0]! << 24) | (digest[1]! << 16) | (digest[2]! << 8) | digest[3]!) >>> 0)
   return num % BUCKET_MODULO
 }
 
-/** Parse a semver-like string (`v1.2.3-nightly.4` -> `[1, 2, 3, "nightly.4"]`), null if invalid. */
+/** Parse a semver-like string (`v1.2.3-nightly.4` -> `{ major, minor, patch, pre }`), null if invalid. */
 export const parseSemver = (raw: unknown): { major: number; minor: number; patch: number; pre: string } | null => {
   if (typeof raw !== "string") return null
   const m = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(raw.trim())
@@ -39,7 +42,7 @@ export const parseSemver = (raw: unknown): { major: number; minor: number; patch
   return { major: Number(m[1]), minor: Number(m[2] ?? 0), patch: Number(m[3] ?? 0), pre: m[4] ?? "" }
 }
 
-/** Standard semver ordering: -1 if a < b, 0 if equal, 1 if a > b, null if either is unparseable. */
+/** Standard SemVer 2.0 ordering (numeric prerelease identifiers compare numerically). */
 export const compareSemver = (a: unknown, b: unknown): number | null => {
   const pa = parseSemver(a)
   const pb = parseSemver(b)
@@ -50,7 +53,41 @@ export const compareSemver = (a: unknown, b: unknown): number | null => {
   if (pa.pre === pb.pre) return 0
   if (!pa.pre) return 1
   if (!pb.pre) return -1
-  return pa.pre < pb.pre ? -1 : 1
+  const aParts = pa.pre.split(".")
+  const bParts = pb.pre.split(".")
+  const len = Math.max(aParts.length, bParts.length)
+  for (let i = 0; i < len; i++) {
+    const ai = aParts[i]
+    const bi = bParts[i]
+    if (ai === undefined) return -1
+    if (bi === undefined) return 1
+    if (ai === bi) continue
+    const aNum = /^\d+$/.test(ai)
+    const bNum = /^\d+$/.test(bi)
+    if (aNum && bNum) return Number(ai) < Number(bi) ? -1 : 1
+    if (aNum !== bNum) return aNum ? -1 : 1
+    return ai < bi ? -1 : 1
+  }
+  return 0
+}
+
+/** Key-order-independent deep equality for JSON values (safe across MySQL JSON column rewrites). */
+export const jsonEqual = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) if (!jsonEqual(a[i], b[i])) return false
+    return true
+  }
+  const ak = Object.keys(a as Record<string, unknown>)
+  const bk = Object.keys(b as Record<string, unknown>)
+  if (ak.length !== bk.length) return false
+  for (const k of ak) {
+    if (!Object.hasOwn(b, k)) return false
+    if (!jsonEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) return false
+  }
+  return true
 }
 
 const resolveAttr = (ctx: EvaluationContext, attr: string): JsonValue | undefined => {
@@ -69,9 +106,11 @@ const resolveAttr = (ctx: EvaluationContext, attr: string): JsonValue | undefine
     case "os_version": return ctx.osVersion
     case "country": return ctx.country
     case "cohort": return ctx.cohort
-    default:
-      if (attr.startsWith("traits.")) return ctx.traits?.[attr.slice(7)]
-      return ctx.traits?.[attr]
+    default: {
+      if (!ctx.traits) return undefined
+      const key = attr.startsWith("traits.") ? attr.slice(7) : attr
+      return ownGet(ctx.traits, key)
+    }
   }
 }
 
@@ -87,14 +126,12 @@ const subjectValue = (ctx: EvaluationContext, type: SubjectType): string | undef
 
 const bucketingSubject = (ctx: EvaluationContext, unit: BucketingUnit): string | undefined => {
   switch (unit) {
-    case "install_id": return ctx.installId ?? ctx.distinctId ?? ctx.deviceId ?? ctx.userId
-    case "user_id": return ctx.userId ?? ctx.distinctId ?? ctx.installId
-    case "team_id": return ctx.teamId ?? ctx.userId ?? ctx.distinctId
-    case "device_id": return ctx.deviceId ?? ctx.installId ?? ctx.distinctId
+    case "install_id": return ctx.installId ?? ctx.distinctId ?? ctx.deviceId
+    case "user_id": return ctx.userId
+    case "team_id": return ctx.teamId
+    case "device_id": return ctx.deviceId ?? ctx.installId
   }
 }
-
-const jsonEqual = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 const matchSegment = (
   segment: FeatureFlagSegmentRecord | undefined,
@@ -127,7 +164,7 @@ const matchPredicate = (
 ): boolean => {
   if (pred.op === "in_segment") {
     const segKey = typeof pred.value === "string" ? pred.value : ""
-    return matchSegment(segments[segKey], ctx, segments, new Set(seenSegments))
+    return matchSegment(ownGet(segments, segKey), ctx, segments, new Set(seenSegments))
   }
   const actual = resolveAttr(ctx, pred.attr)
   if (pred.op === "exists") return Boolean(pred.value) ? actual !== undefined && actual !== null : actual === undefined || actual === null
@@ -252,6 +289,11 @@ const resolveServe = async (
   return { value: cfg.offValue }
 }
 
+interface InternalEval {
+  readonly result: FlagEvaluation
+  readonly cyclic?: boolean
+}
+
 const evaluateOne = async (
   snapshot: CompiledSnapshot,
   flagKey: string,
@@ -259,51 +301,48 @@ const evaluateOne = async (
   nowMs: number,
   stack: Set<string>,
   memo: Map<string, FlagEvaluation>
-): Promise<FlagEvaluation> => {
+): Promise<InternalEval> => {
   const cached = memo.get(flagKey)
-  if (cached) return cached
-  const flag = snapshot.flags[flagKey]
-  if (!flag) return { key: flagKey, value: false, reason: "not_found", revision: 0 }
-  const cfg = snapshot.configs[flagKey]
+  if (cached) return { result: cached }
+  const flag = ownGet(snapshot.flags, flagKey)
+  if (!flag) return { result: { key: flagKey, value: false, reason: "not_found", revision: 0 } }
+  const cfg = ownGet(snapshot.configs, flagKey)
   const rev = cfg?.revision ?? 0
   if (flag.status !== "active") {
     const res: FlagEvaluation = { key: flagKey, value: flag.defaultValue, reason: "archived", revision: rev }
     memo.set(flagKey, res)
-    return res
+    return { result: res }
   }
   if (!cfg || !cfg.enabled) {
     const res: FlagEvaluation = { key: flagKey, value: cfg ? cfg.offValue : flag.defaultValue, reason: "disabled", revision: rev }
     memo.set(flagKey, res)
-    return res
+    return { result: res }
   }
-  // Schedule window check (startsAt / endsAt).
   if (cfg.schedule?.startsAt && Date.parse(cfg.schedule.startsAt) > nowMs) {
     const res: FlagEvaluation = { key: flagKey, value: cfg.offValue, reason: "schedule_inactive", revision: rev }
     memo.set(flagKey, res)
-    return res
+    return { result: res }
   }
   if (cfg.schedule?.endsAt && Date.parse(cfg.schedule.endsAt) <= nowMs) {
     const res: FlagEvaluation = { key: flagKey, value: cfg.offValue, reason: "schedule_inactive", revision: rev }
     memo.set(flagKey, res)
-    return res
+    return { result: res }
   }
-  // Cycle-safe prerequisite checks.
   if (stack.has(flagKey)) {
-    return { key: flagKey, value: cfg.offValue, reason: "prerequisite_failed", revision: rev }
+    return { result: { key: flagKey, value: cfg.offValue, reason: "prerequisite_failed", revision: rev }, cyclic: true }
   }
   stack.add(flagKey)
   for (const prereq of cfg.prerequisites) {
     const dep = await evaluateOne(snapshot, prereq.flagKey, ctx, nowMs, stack, memo)
-    if (!jsonEqual(dep.value, prereq.equals)) {
+    if (dep.cyclic || !jsonEqual(dep.result.value, prereq.equals)) {
       stack.delete(flagKey)
       const res: FlagEvaluation = { key: flagKey, value: cfg.offValue, reason: "prerequisite_failed", revision: rev }
-      memo.set(flagKey, res)
-      return res
+      if (!dep.cyclic) memo.set(flagKey, res)
+      return { result: res, cyclic: dep.cyclic }
     }
   }
   stack.delete(flagKey)
-  // Explicit subject override wins after enabled/schedule/prereq checks.
-  const hit = findOverride(snapshot.overrides[flagKey], ctx, nowMs)
+  const hit = findOverride(ownGet(snapshot.overrides, flagKey), ctx, nowMs)
   if (hit) {
     const res: FlagEvaluation = {
       key: flagKey,
@@ -314,31 +353,29 @@ const evaluateOne = async (
       revision: rev
     }
     memo.set(flagKey, res)
-    return res
+    return { result: res }
   }
-  // Ordered targeting rules.
   for (const rule of cfg.rules) {
     if (rule.clauses.every((p) => matchPredicate(p, ctx, snapshot.segments, new Set()))) {
       const served = await resolveServe(flagKey, cfg, rule.serve, ctx)
       const res: FlagEvaluation = { key: flagKey, ...served, reason: "rule_match", ruleId: rule.id, revision: rev }
       memo.set(flagKey, res)
-      return res
+      return { result: res }
     }
   }
-  // Fallthrough (with optional progressive ramp override).
   const rampPct = activeRampPercentage(cfg, nowMs)
   const served = await resolveServe(flagKey, cfg, cfg.fallthrough, ctx, rampPct)
   const res: FlagEvaluation = { key: flagKey, ...served, reason: "fallthrough", revision: rev }
   memo.set(flagKey, res)
-  return res
+  return { result: res }
 }
 
-export const evaluateFlag = (
+export const evaluateFlag = async (
   snapshot: CompiledSnapshot,
   flagKey: string,
   ctx: EvaluationContext,
   nowMs = Date.now()
-): Promise<FlagEvaluation> => evaluateOne(snapshot, flagKey, ctx, nowMs, new Set(), new Map())
+): Promise<FlagEvaluation> => (await evaluateOne(snapshot, flagKey, ctx, nowMs, new Set(), new Map())).result
 
 export interface BatchEvaluationResult {
   readonly env: string
@@ -352,6 +389,13 @@ export interface BatchEvaluationResult {
   readonly featureFlagPayloads: Record<string, JsonValue>
 }
 
+export const computeResultEtag = async (env: string, flags: Record<string, FlagEvaluation>): Promise<string> => {
+  const bytes = new TextEncoder().encode(JSON.stringify({ env, flags }))
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
+  const b64 = btoa(String.fromCharCode(...digest)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  return `"${b64}"`
+}
+
 export const evaluateAll = async (
   snapshot: CompiledSnapshot,
   ctx: EvaluationContext,
@@ -360,13 +404,13 @@ export const evaluateAll = async (
   const nowMs = opts.nowMs ?? Date.now()
   const memo = new Map<string, FlagEvaluation>()
   const targetKeys = opts.keys?.length
-    ? opts.keys
-    : Object.keys(snapshot.flags).filter((k) => snapshot.flags[k]?.status === "active").sort()
-  const flags: Record<string, FlagEvaluation> = {}
-  const featureFlags: Record<string, boolean | string> = {}
-  const featureFlagPayloads: Record<string, JsonValue> = {}
+    ? opts.keys.filter((k) => !UNSAFE_KEYS.has(k))
+    : Object.keys(snapshot.flags).filter((k) => ownGet(snapshot.flags, k)?.status === "active").sort()
+  const flags: Record<string, FlagEvaluation> = Object.create(null)
+  const featureFlags: Record<string, boolean | string> = Object.create(null)
+  const featureFlagPayloads: Record<string, JsonValue> = Object.create(null)
   for (const key of targetKeys) {
-    const res = await evaluateOne(snapshot, key, ctx, nowMs, new Set(), memo)
+    const { result: res } = await evaluateOne(snapshot, key, ctx, nowMs, new Set(), memo)
     flags[key] = res
     if (typeof res.value === "boolean" || typeof res.value === "string") {
       featureFlags[key] = res.value
@@ -381,9 +425,10 @@ export const evaluateAll = async (
       featureFlagPayloads[key] = res.value
     }
   }
+  const etag = await computeResultEtag(snapshot.env, flags)
   return {
     env: snapshot.env,
-    etag: snapshot.etag,
+    etag,
     evaluatedAt: new Date(nowMs).toISOString(),
     ttlSeconds: opts.ttlSeconds ?? 300,
     flags,

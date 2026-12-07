@@ -1,8 +1,10 @@
 import type { Env } from "../env.ts"
+import { readRawBody } from "../ingress/verify.ts"
 import { evaluateAll } from "./evaluate.ts"
 import { invalidateFlagSnapshotCache, readCompiledSnapshot, type ActorMeta, type FeatureFlagsStore } from "./store.ts"
 import {
   envFromWorker,
+  isAsciiString,
   isValidActorKind,
   isValidBucketingUnit,
   isValidEnv,
@@ -40,26 +42,45 @@ const json = (status: number, body: unknown) =>
 const fail = (status: number, code: string, message: string) =>
   json(status, { error: { code, message } })
 
-const readJson = async (request: Request): Promise<Record<string, unknown> | null> => {
-  const text = await request.text()
-  if (text.length > MAX_ADMIN_BODY_BYTES) return null
+type JsonReadResult =
+  | { readonly ok: true; readonly body: Record<string, unknown> }
+  | { readonly ok: false; readonly response: Response }
+
+const readJson = async (request: Request): Promise<JsonReadResult> => {
+  const raw = await readRawBody(request, MAX_ADMIN_BODY_BYTES)
+  if (!raw.ok) return { ok: false, response: fail(raw.status, "validation.too_large", raw.message) }
   try {
-    const parsed = JSON.parse(text) as unknown
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null
+    const parsed = JSON.parse(raw.text) as unknown
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, response: fail(400, "validation.invalid", "JSON object body required") }
+    }
+    return { ok: true, body: parsed as Record<string, unknown> }
+  } catch {
+    return { ok: false, response: fail(400, "validation.invalid", "invalid JSON body") }
+  }
+}
+
+const safeDecode = (s: string): string | null => {
+  try {
+    return decodeURIComponent(s)
   } catch {
     return null
   }
 }
 
+const headerActor = (request: Request, body?: Record<string, unknown>): string => {
+  const raw = typeof body?.actor === "string" && body.actor.trim()
+    ? body.actor.trim()
+    : (request.headers.get("x-cmux-actor") ?? "admin").trim()
+  return raw.slice(0, 128) || "admin"
+}
+
 const actorFrom = (request: Request, body: Record<string, unknown>): ActorMeta | string => {
   const reason = typeof body.reason === "string" ? body.reason.trim() : ""
   if (reason.length < 3 || reason.length > 512) return "reason (3 to 512 characters) is required"
-  const rawActor = typeof body.actor === "string" && body.actor.trim()
-    ? body.actor.trim()
-    : (request.headers.get("x-cmux-actor") ?? "admin").trim()
   const rawKind = typeof body.actorKind === "string" ? body.actorKind.trim() : (request.headers.get("x-cmux-actor-kind") ?? "api").trim()
   const actorKind = isValidActorKind(rawKind) ? rawKind : "api"
-  return { actor: rawActor.slice(0, 128) || "admin", actorKind, reason }
+  return { actor: headerActor(request, body), actorKind, reason }
 }
 
 const validateRules = (raw: unknown): string | null => {
@@ -80,13 +101,14 @@ const validateRules = (raw: unknown): string | null => {
   return null
 }
 
-const validatePrerequisites = (raw: unknown): string | null => {
+const validatePrerequisites = (raw: unknown, selfKey: string): string | null => {
   if (!Array.isArray(raw)) return "prerequisites must be an array"
   if (raw.length > 16) return "at most 16 prerequisites"
   for (const p of raw) {
     if (!p || typeof p !== "object" || Array.isArray(p)) return "each prerequisite must be an object"
     const rec = p as Record<string, unknown>
     if (!isValidFlagKey(rec.flagKey)) return `invalid prerequisite flagKey: ${String(rec.flagKey)}`
+    if (rec.flagKey === selfKey) return "a flag cannot depend on itself as a prerequisite"
     if (rec.equals === undefined) return "prerequisite.equals is required"
   }
   return null
@@ -99,7 +121,7 @@ const validateSegmentRules = (raw: unknown): string | null => {
     if (def[listName] !== undefined) {
       if (!Array.isArray(def[listName])) return `rules.${listName} must be an array`
       for (const item of def[listName] as Array<Record<string, unknown>>) {
-        if (!item || !isValidSubjectType(item.subjectType) || typeof item.subjectId !== "string" || !item.subjectId.trim()) {
+        if (!item || !isValidSubjectType(item.subjectType) || !isAsciiString(item.subjectId, 191)) {
           return `invalid entry in rules.${listName}`
         }
       }
@@ -149,16 +171,17 @@ export const handleAdminFlags = async (
 
   // POST /internal/v1/flags
   if (path === "/internal/v1/flags" && method === "POST") {
-    const body = await readJson(request)
-    if (!body) return fail(400, "validation.invalid", "JSON object body required")
-    if (!isValidFlagKey(body.key)) return fail(400, "validation.invalid", "key must be positive kebab-case ending in -release, -experiment, -permission, or -ops")
+    const parsed = await readJson(request)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
+    if (!isValidFlagKey(body.key)) return fail(400, "validation.invalid", "key must be positive kebab-case ending in -release, -experiment, or -permission")
     if (!isValidKind(body.kind)) return fail(400, "validation.invalid", "kind must be boolean, multivariate, or json")
     if (typeof body.description !== "string" || !body.description.trim() || body.description.length > 512) return fail(400, "validation.invalid", "description (1..512 chars) required")
     if (!isValidOwner(body.owner)) return fail(400, "validation.invalid", "valid owner handle required")
     if (!isValidReviewDate(body.reviewBy)) return fail(400, "validation.invalid", "reviewBy must be YYYY-MM-DD")
     if (body.defaultValue === undefined) return fail(400, "validation.invalid", "defaultValue is required")
     if (body.bucketingUnit !== undefined && !isValidBucketingUnit(body.bucketingUnit)) return fail(400, "validation.invalid", "invalid bucketingUnit")
-    const tags = Array.isArray(body.tags) ? body.tags.filter((t): t is string => typeof t === "string" && t.trim().length > 0).slice(0, 20) : []
+    const tags = Array.isArray(body.tags) ? body.tags.filter((t): t is string => typeof t === "string" && t.trim().length > 0 && t.length <= 64).slice(0, 20) : []
     const meta = actorFrom(request, body)
     if (typeof meta === "string") return fail(400, "validation.invalid", meta)
     try {
@@ -186,16 +209,16 @@ export const handleAdminFlags = async (
   }
   const segMatch = path.match(/^\/internal\/v1\/flags\/segments\/([^/]+)$/)
   if (segMatch) {
-    const segKey = decodeURIComponent(segMatch[1]!)
-    if (!isValidSegmentKey(segKey)) return fail(400, "validation.invalid", "segment key must be lowercase kebab-case")
+    const segKey = safeDecode(segMatch[1]!)
+    if (!segKey || !isValidSegmentKey(segKey)) return fail(400, "validation.invalid", "segment key must be lowercase kebab-case")
     if (method === "PUT") {
-      const body = await readJson(request)
-      if (!body) return fail(400, "validation.invalid", "JSON body required")
-      if (typeof body.description !== "string" || body.description.length > 512) return fail(400, "validation.invalid", "description required")
+      const parsed = await readJson(request)
+      if (!parsed.ok) return parsed.response
+      const body = parsed.body
+      if (typeof body.description !== "string" || !body.description.trim() || body.description.length > 512) return fail(400, "validation.invalid", "description (1..512 chars) required")
       const err = validateSegmentRules(body.rules)
       if (err) return fail(400, "validation.invalid", err)
-      const actor = typeof body.actor === "string" && body.actor.trim() ? body.actor.trim().slice(0, 128) : (request.headers.get("x-cmux-actor") ?? "admin")
-      const segment = await store.upsertSegment(segKey, body.description.trim(), body.rules as SegmentDefinition, actor)
+      const segment = await store.upsertSegment(segKey, body.description.trim(), body.rules as SegmentDefinition, headerActor(request, body))
       invalidateFlagSnapshotCache()
       return json(200, { segment })
     }
@@ -209,8 +232,9 @@ export const handleAdminFlags = async (
 
   // POST /internal/v1/flags/simulate
   if (path === "/internal/v1/flags/simulate" && method === "POST") {
-    const body = await readJson(request)
-    if (!body) return fail(400, "validation.invalid", "JSON body required")
+    const parsed = await readJson(request)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const targetEnv: FlagEnv = body.env === undefined ? defaultEnv : isValidEnv(body.env) ? body.env : ("" as FlagEnv)
     if (!isValidEnv(targetEnv)) return fail(400, "validation.invalid", "invalid env")
     const snap = await readCompiledSnapshot(env, targetEnv, true)
@@ -224,8 +248,9 @@ export const handleAdminFlags = async (
 
   // POST /internal/v1/flags/promote
   if (path === "/internal/v1/flags/promote" && method === "POST") {
-    const body = await readJson(request)
-    if (!body) return fail(400, "validation.invalid", "JSON body required")
+    const parsed = await readJson(request)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     if (!isValidFlagKey(body.key)) return fail(400, "validation.invalid", "invalid flag key")
     if (!isValidEnv(body.fromEnv) || !isValidEnv(body.toEnv) || body.fromEnv === body.toEnv) return fail(400, "validation.invalid", "valid distinct fromEnv and toEnv required")
     const meta = actorFrom(request, body)
@@ -249,7 +274,8 @@ export const handleAdminFlags = async (
   // Per-flag routes: /internal/v1/flags/:key[/...]
   const keyMatch = path.match(/^\/internal\/v1\/flags\/([^/]+)(?:\/(.*))?$/)
   if (!keyMatch) return fail(404, "not_found", "not found")
-  const flagKey = decodeURIComponent(keyMatch[1]!)
+  const flagKey = safeDecode(keyMatch[1]!)
+  if (!flagKey) return fail(400, "validation.invalid", "malformed flag key encoding")
   const rest = keyMatch[2] ?? ""
 
   if (!rest) {
@@ -258,17 +284,25 @@ export const handleAdminFlags = async (
       return detail ? json(200, detail) : fail(404, "flag.not_found", "flag not found")
     }
     if (method === "PATCH") {
-      const body = await readJson(request)
-      if (!body) return fail(400, "validation.invalid", "JSON body required")
+      const parsed = await readJson(request)
+      if (!parsed.ok) return parsed.response
+      const body = parsed.body
+      if (body.description !== undefined && (typeof body.description !== "string" || !body.description.trim() || body.description.length > 512)) {
+        return fail(400, "validation.invalid", "description must be 1..512 chars")
+      }
       if (body.owner !== undefined && !isValidOwner(body.owner)) return fail(400, "validation.invalid", "invalid owner")
       if (body.reviewBy !== undefined && !isValidReviewDate(body.reviewBy)) return fail(400, "validation.invalid", "reviewBy must be YYYY-MM-DD")
       if (body.status !== undefined && !isValidStatus(body.status)) return fail(400, "validation.invalid", "invalid status")
+      const tags = body.tags !== undefined
+        ? (Array.isArray(body.tags) ? body.tags.filter((t): t is string => typeof t === "string" && t.trim().length > 0 && t.length <= 64).slice(0, 20) : null)
+        : undefined
+      if (tags === null) return fail(400, "validation.invalid", "tags must be an array of strings")
       const updated = await store.updateFlag(flagKey, {
-        description: typeof body.description === "string" ? body.description.trim().slice(0, 512) : undefined,
+        description: typeof body.description === "string" ? body.description.trim() : undefined,
         owner: body.owner,
         reviewBy: body.reviewBy,
         status: body.status,
-        tags: Array.isArray(body.tags) ? body.tags.filter((t): t is string => typeof t === "string") : undefined,
+        tags,
         defaultValue: body.defaultValue !== undefined ? (body.defaultValue as JsonValue) : undefined
       })
       invalidateFlagSnapshotCache()
@@ -282,17 +316,19 @@ export const handleAdminFlags = async (
   if (cfgMatch && method === "PUT") {
     const targetEnv = cfgMatch[1]!
     if (!isValidEnv(targetEnv)) return fail(400, "validation.invalid", "invalid env")
-    const body = await readJson(request)
-    if (!body) return fail(400, "validation.invalid", "JSON body required")
+    const parsed = await readJson(request)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     if (typeof body.enabled !== "boolean") return fail(400, "validation.invalid", "enabled (boolean) required")
     if (body.offValue === undefined) return fail(400, "validation.invalid", "offValue required")
     const bucketingUnit = body.bucketingUnit ?? "install_id"
     if (!isValidBucketingUnit(bucketingUnit)) return fail(400, "validation.invalid", "invalid bucketingUnit")
+    if (body.salt !== undefined && !isAsciiString(body.salt, 64)) return fail(400, "validation.invalid", "salt must be ASCII (1..64 chars)")
     const rulesErr = validateRules(body.rules ?? [])
     if (rulesErr) return fail(400, "validation.invalid", rulesErr)
     const fallErr = validateServe(body.fallthrough)
     if (fallErr) return fail(400, "validation.invalid", `fallthrough: ${fallErr}`)
-    const prereqErr = validatePrerequisites(body.prerequisites ?? [])
+    const prereqErr = validatePrerequisites(body.prerequisites ?? [], flagKey)
     if (prereqErr) return fail(400, "validation.invalid", prereqErr)
     const schedErr = validateSchedule(body.schedule ?? null)
     if (schedErr) return fail(400, "validation.invalid", schedErr)
@@ -318,19 +354,21 @@ export const handleAdminFlags = async (
   if (rolloutMatch && method === "POST") {
     const targetEnv = rolloutMatch[1]!
     if (!isValidEnv(targetEnv)) return fail(400, "validation.invalid", "invalid env")
-    const body = await readJson(request)
-    if (!body) return fail(400, "validation.invalid", "JSON body required")
+    const parsed = await readJson(request)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const meta = actorFrom(request, body)
     if (typeof meta === "string") return fail(400, "validation.invalid", meta)
-    const detail = await store.getFlagDetail(flagKey)
-    if (!detail) return fail(404, "flag.not_found", "flag not found")
-    const cur = detail.configs[targetEnv]
+    if (body.salt !== undefined && !isAsciiString(body.salt, 64)) return fail(400, "validation.invalid", "salt must be ASCII (1..64 chars)")
+    if (body.percentage !== undefined && (typeof body.percentage !== "number" || !Number.isFinite(body.percentage) || body.percentage < 0 || body.percentage > 100)) {
+      return fail(400, "validation.invalid", "percentage must be a finite number in [0, 100]")
+    }
+    const flag = await store.getFlag(flagKey)
+    if (!flag) return fail(404, "flag.not_found", "flag not found")
+    const cur = await store.getConfig(flagKey, targetEnv)
     const enabled = typeof body.enabled === "boolean" ? body.enabled : (cur?.enabled ?? true)
     let fallthrough: FlagServe = cur?.fallthrough ?? { rollout: { percentage: 0, onValue: true, offValue: false } }
     if (typeof body.percentage === "number") {
-      if (!Number.isFinite(body.percentage) || body.percentage < 0 || body.percentage > 100) {
-        return fail(400, "validation.invalid", "percentage must be in [0, 100]")
-      }
       fallthrough = {
         rollout: {
           percentage: body.percentage,
@@ -342,7 +380,7 @@ export const handleAdminFlags = async (
     }
     const config = await store.upsertConfig(flagKey, targetEnv, {
       enabled,
-      offValue: cur?.offValue ?? detail.flag.defaultValue,
+      offValue: cur?.offValue ?? flag.defaultValue,
       bucketingUnit: isValidBucketingUnit(body.bucketingUnit) ? body.bucketingUnit : (cur?.bucketingUnit ?? "install_id"),
       salt: typeof body.salt === "string" ? body.salt : cur?.salt,
       rules: cur?.rules ?? [],
@@ -359,17 +397,18 @@ export const handleAdminFlags = async (
   if (ovPutMatch && method === "PUT") {
     const targetEnv = ovPutMatch[1]!
     if (!isValidEnv(targetEnv)) return fail(400, "validation.invalid", "invalid env")
-    const body = await readJson(request)
-    if (!body) return fail(400, "validation.invalid", "JSON body required")
+    const parsed = await readJson(request)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     if (!isValidSubjectType(body.subjectType)) return fail(400, "validation.invalid", "invalid subjectType")
-    if (typeof body.subjectId !== "string" || !body.subjectId.trim() || body.subjectId.length > 191) return fail(400, "validation.invalid", "subjectId required (<= 191 chars)")
+    if (!isAsciiString(body.subjectId, 191)) return fail(400, "validation.invalid", "subjectId must be ASCII (1..191 chars)")
+    if (body.variant !== undefined && body.variant !== null && !isAsciiString(body.variant, 64)) return fail(400, "validation.invalid", "variant must be ASCII (1..64 chars)")
     if (body.value === undefined) return fail(400, "validation.invalid", "value required")
     const reason = typeof body.reason === "string" ? body.reason.trim() : ""
     if (reason.length < 3 || reason.length > 256) return fail(400, "validation.invalid", "reason (3..256 chars) required")
     if (body.expiresAt !== undefined && body.expiresAt !== null && (typeof body.expiresAt !== "string" || Number.isNaN(Date.parse(body.expiresAt)))) {
       return fail(400, "validation.invalid", "expiresAt must be ISO-8601 or null")
     }
-    const actor = typeof body.actor === "string" && body.actor.trim() ? body.actor.trim().slice(0, 128) : (request.headers.get("x-cmux-actor") ?? "admin")
     const override = await store.upsertOverride(flagKey, targetEnv, {
       subjectType: body.subjectType,
       subjectId: body.subjectId.trim(),
@@ -378,7 +417,7 @@ export const handleAdminFlags = async (
       payload: body.payload !== undefined ? (body.payload as JsonValue) : null,
       reason,
       expiresAt: (body.expiresAt as string | null | undefined) ?? null
-    }, actor)
+    }, headerActor(request, body))
     if (!override) return fail(404, "flag.not_found", "flag not found")
     invalidateFlagSnapshotCache(targetEnv)
     return json(200, { override })
@@ -389,8 +428,8 @@ export const handleAdminFlags = async (
   if (ovDelMatch && method === "DELETE") {
     const targetEnv = ovDelMatch[1]!
     const subjectType = ovDelMatch[2]!
-    const subjectId = decodeURIComponent(ovDelMatch[3]!)
-    if (!isValidEnv(targetEnv) || !isValidSubjectType(subjectType)) return fail(400, "validation.invalid", "invalid env or subjectType")
+    const subjectId = safeDecode(ovDelMatch[3]!)
+    if (!subjectId || !isValidEnv(targetEnv) || !isValidSubjectType(subjectType)) return fail(400, "validation.invalid", "invalid env, subjectType, or subjectId")
     const deleted = await store.deleteOverride(flagKey, targetEnv, subjectType as SubjectType, subjectId)
     invalidateFlagSnapshotCache(targetEnv)
     return deleted ? json(200, { deleted: true }) : fail(404, "override.not_found", "override not found")
@@ -411,8 +450,9 @@ export const handleAdminFlags = async (
   if (rbMatch && method === "POST") {
     const targetEnv = rbMatch[1]!
     if (!isValidEnv(targetEnv)) return fail(400, "validation.invalid", "invalid env")
-    const body = await readJson(request)
-    if (!body) return fail(400, "validation.invalid", "JSON body required")
+    const parsed = await readJson(request)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const revision = Number(body.revision)
     if (!Number.isInteger(revision) || revision < 1) return fail(400, "validation.invalid", "positive integer revision required")
     const meta = actorFrom(request, body)

@@ -77,4 +77,4 @@ CREATE TABLE `feature_flag_revisions` (
 	CONSTRAINT `feature_flag_revisions_pkey` PRIMARY KEY(`id`)
 );
 --> statement-breakpoint
-CREATE INDEX `feature_flag_revisions_lookup` ON `feature_flag_revisions` (`flag_key`,`env`,`revision`);
+CREATE UNIQUE INDEX `feature_flag_revisions_lookup` ON `feature_flag_revisions` (`flag_key`,`env`,`revision`);

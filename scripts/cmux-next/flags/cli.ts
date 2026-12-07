@@ -21,6 +21,8 @@ export interface ParsedArgs {
   readonly bools: Set<string>
 }
 
+const BOOL_FLAGS = new Set(["on", "off", "stale", "help", "json"])
+
 export const parseArgs = (argv: ReadonlyArray<string>): ParsedArgs => {
   const positionals: Array<string> = []
   const flags: Record<string, Array<string>> = {}
@@ -38,6 +40,10 @@ export const parseArgs = (argv: ReadonlyArray<string>): ParsedArgs => {
       continue
     }
     const k = a.slice(2)
+    if (BOOL_FLAGS.has(k)) {
+      bools.add(k)
+      continue
+    }
     const next = argv[i + 1]
     if (next === undefined || next.startsWith("--")) {
       bools.add(k)
@@ -181,8 +187,13 @@ export const runCli = async (
     const reason = req(p, "reason")
     const input: { enabled?: boolean; percentage?: number; salt?: string; reason: string } = { reason }
     if (p.bools.has("on")) { input.enabled = true; input.percentage = 100 }
-    else if (p.bools.has("off")) { input.enabled = true; input.percentage = 0 }
-    else if (opt(p, "percent") !== undefined) { input.enabled = true; input.percentage = Number(opt(p, "percent")) }
+    else if (p.bools.has("off")) { input.enabled = false }
+    else if (opt(p, "percent") !== undefined) {
+      const pct = Number(opt(p, "percent"))
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw new Error(`--percent must be a number in [0, 100] (got: ${opt(p, "percent")})`)
+      input.enabled = true
+      input.percentage = pct
+    }
     else throw new Error("specify --on, --off, or --percent <0..100>")
     if (opt(p, "salt")) input.salt = opt(p, "salt")
     out(JSON.stringify(await client.rollout(key, env, input), null, 2))
@@ -270,7 +281,42 @@ export const runCli = async (
   if (cmd === "promote") {
     const key = p.positionals[1]
     if (!key) throw new Error("usage: cmux-flags promote <key> --from <env> --to <env> --reason ...")
-    out(JSON.stringify(await client.promote(key, normalizeEnv(req(p, "from")), normalizeEnv(req(p, "to")), req(p, "reason")), null, 2))
+    const fromEnv = normalizeEnv(req(p, "from"))
+    const toEnv = normalizeEnv(req(p, "to"))
+    const reason = req(p, "reason")
+    // Each environment maps to its own PlanetScale branch (development / staging / main), so read
+    // the authoritative config from `fromEnv`'s Worker and write it to `toEnv`'s Worker.
+    const srcClient = new FlagsClient({ env: fromEnv, origin: opt(p, "from-origin"), token: opt(p, "token"), actor: opt(p, "actor"), actorKind: "cli", fetcher: deps.fetcher })
+    const dstClient = new FlagsClient({ env: toEnv, origin: opt(p, "origin"), token: opt(p, "token"), actor: opt(p, "actor"), actorKind: "cli", fetcher: deps.fetcher })
+    const detail = (await srcClient.getFlag(key)) as { flag: Record<string, unknown>; configs: Record<string, Record<string, unknown>> }
+    const srcCfg = detail.configs?.[fromEnv]
+    if (!srcCfg) throw new Error(`flag '${key}' has no config in ${fromEnv}`)
+    try {
+      await dstClient.createFlag({
+        key,
+        kind: detail.flag.kind,
+        description: detail.flag.description,
+        owner: detail.flag.owner,
+        reviewBy: detail.flag.reviewBy,
+        tags: detail.flag.tags,
+        defaultValue: detail.flag.defaultValue,
+        reason: `${reason} (ensure flag exists for promote from ${fromEnv})`
+      })
+    } catch (e) {
+      if (!String(e).includes("409")) throw e
+    }
+    const res = await dstClient.setConfig(key, toEnv, {
+      enabled: srcCfg.enabled,
+      offValue: srcCfg.offValue,
+      bucketingUnit: srcCfg.bucketingUnit,
+      salt: srcCfg.salt,
+      rules: srcCfg.rules,
+      fallthrough: srcCfg.fallthrough,
+      prerequisites: srcCfg.prerequisites,
+      schedule: srcCfg.schedule,
+      reason: `${reason} (promoted from ${fromEnv} rev ${srcCfg.revision})`
+    })
+    out(JSON.stringify(res, null, 2))
     return 0
   }
   if (cmd === "segment") {

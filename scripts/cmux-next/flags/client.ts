@@ -27,8 +27,9 @@ const readSecretFile = (filePath: string): Record<string, string> => {
   if (!existsSync(filePath)) return {}
   const out: Record<string, string> = {}
   for (const line of readFileSync(filePath, "utf8").split("\n")) {
-    const trimmed = line.trim()
+    let trimmed = line.trim()
     if (!trimmed || trimmed.startsWith("#")) continue
+    if (trimmed.startsWith("export ")) trimmed = trimmed.slice(7).trim()
     const eq = trimmed.indexOf("=")
     if (eq <= 0) continue
     const k = trimmed.slice(0, eq).trim()
@@ -47,11 +48,13 @@ export const resolveToken = (env: FlagEnv, explicitToken?: string): string => {
   const envKey = `FEATURE_FLAGS_ADMIN_TOKEN_${env.toUpperCase()}`
   if (process.env[envKey]?.trim()) return process.env[envKey]!.trim()
   if (process.env.FEATURE_FLAGS_ADMIN_TOKEN?.trim()) return process.env.FEATURE_FLAGS_ADMIN_TOKEN.trim()
-  const secrets = {
-    ...readSecretFile(join(homedir(), ".secrets", `cmux-next-api-${env}.env`)),
-    ...readSecretFile(join(homedir(), ".secrets", "cmux-next-flags.env"))
-  }
-  const found = secrets[envKey] ?? secrets.FEATURE_FLAGS_ADMIN_TOKEN
+  const apiSecrets = readSecretFile(join(homedir(), ".secrets", `cmux-next-api-${env}.env`))
+  const flagSecrets = readSecretFile(join(homedir(), ".secrets", "cmux-next-flags.env"))
+  const found =
+    flagSecrets[envKey] ??
+    apiSecrets[envKey] ??
+    apiSecrets.FEATURE_FLAGS_ADMIN_TOKEN ??
+    flagSecrets.FEATURE_FLAGS_ADMIN_TOKEN
   if (!found) {
     throw new Error(`missing FEATURE_FLAGS_ADMIN_TOKEN for ${env} (set env var or ~/.secrets/cmux-next-flags.env)`)
   }
@@ -134,7 +137,7 @@ export class FlagsClient {
   }
 
   createFlag(input: Record<string, unknown>) {
-    return this.request("POST", "/internal/v1/flags", { actor: this.actor, actorKind: this.actorKind, ...input })
+    return this.request("POST", "/internal/v1/flags", { ...input, actor: this.actor, actorKind: this.actorKind })
   }
 
   updateFlag(key: string, patch: Record<string, unknown>) {
@@ -143,24 +146,24 @@ export class FlagsClient {
 
   setConfig(key: string, env: FlagEnv, config: Record<string, unknown>) {
     return this.request("PUT", `/internal/v1/flags/${encodeURIComponent(key)}/config/${env}`, {
+      ...config,
       actor: this.actor,
-      actorKind: this.actorKind,
-      ...config
+      actorKind: this.actorKind
     })
   }
 
   rollout(key: string, env: FlagEnv, input: { enabled?: boolean; percentage?: number; salt?: string; reason: string }) {
     return this.request("POST", `/internal/v1/flags/${encodeURIComponent(key)}/rollout/${env}`, {
+      ...input,
       actor: this.actor,
-      actorKind: this.actorKind,
-      ...input
+      actorKind: this.actorKind
     })
   }
 
   setOverride(key: string, env: FlagEnv, input: Record<string, unknown>) {
     return this.request("PUT", `/internal/v1/flags/${encodeURIComponent(key)}/overrides/${env}`, {
-      actor: this.actor,
-      ...input
+      ...input,
+      actor: this.actor
     })
   }
 

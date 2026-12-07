@@ -137,10 +137,10 @@ final class AppServices {
     private(set) lazy var featureFlags: CmuxFeatureFlagsStore = CmuxFeatureFlagsStore(
         apiBaseURL: { [weak self] in
             guard let cfg = self?.cloud.configuration, cfg != .unavailable else { return nil }
-            return cfg.apiBaseURL
+            return cfg.ownerAPIBaseURL()
         },
         accessToken: { [weak self] in
-            try? await self?.cloud.auth.accessToken()
+            await self?.cloud.auth.restoredAccessToken()
         },
         telemetryAllowed: {
             CrashReportingPolicy.telemetryOptIn(in: .standard)

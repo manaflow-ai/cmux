@@ -83,6 +83,7 @@ export interface FeatureFlagsStore {
   compileSnapshot(flagEnv: FlagEnv): Promise<CompiledSnapshot>
   listFlags(filter?: { status?: FlagStatus; tag?: string; staleAsOf?: string }): Promise<Array<FeatureFlagRecord>>
   getFlag(key: string): Promise<FeatureFlagRecord | null>
+  getConfig(key: string, flagEnv: FlagEnv): Promise<FeatureFlagConfigRecord | null>
   getFlagDetail(key: string): Promise<{
     flag: FeatureFlagRecord
     configs: Record<string, FeatureFlagConfigRecord>
@@ -140,6 +141,24 @@ const withMysql = async <T>(target: MysqlTarget, fn: (c: MysqlClient) => Promise
   } finally {
     await c.end().catch(() => c.destroy())
   }
+}
+
+const withMysqlTx = async <T>(target: MysqlTarget, fn: (c: MysqlClient) => Promise<T>): Promise<T> =>
+  withMysql(target, async (c) => {
+    await c.query("START TRANSACTION")
+    try {
+      const res = await fn(c)
+      await c.query("COMMIT")
+      return res
+    } catch (err) {
+      await c.query("ROLLBACK").catch(() => undefined)
+      throw err
+    }
+  })
+
+const clampReason = (base: string, suffix: string): string => {
+  const maxBase = Math.max(1, 512 - suffix.length)
+  return `${base.slice(0, maxBase)}${suffix}`
 }
 
 const mapFlagRow = (r: Record<string, unknown>): FeatureFlagRecord => ({
@@ -255,6 +274,13 @@ export class MysqlFeatureFlagsStore implements FeatureFlagsStore {
     })
   }
 
+  async getConfig(key: string, flagEnv: FlagEnv): Promise<FeatureFlagConfigRecord | null> {
+    return withMysql(this.rw, async (c) => {
+      const [rows] = (await c.query("SELECT * FROM feature_flag_configs WHERE flag_key = ? AND env = ?", [key, flagEnv])) as [Array<Record<string, unknown>>]
+      return rows[0] ? mapConfigRow(rows[0]) : null
+    })
+  }
+
   async getFlagDetail(key: string) {
     return withMysql(this.ro, async (c) => {
       const [flagRows] = (await c.query("SELECT * FROM feature_flags WHERE flag_key = ?", [key])) as [Array<Record<string, unknown>>]
@@ -276,7 +302,7 @@ export class MysqlFeatureFlagsStore implements FeatureFlagsStore {
   async createFlag(input: CreateFlagInput, meta: ActorMeta): Promise<FeatureFlagRecord> {
     const now = nowMysql()
     const envs: ReadonlyArray<FlagEnv> = input.initialEnvs?.length ? input.initialEnvs : ["development", "staging", "production"]
-    return withMysql(this.rw, async (c) => {
+    return withMysqlTx(this.rw, async (c) => {
       await c.query(
         "INSERT INTO feature_flags (flag_key, kind, description, owner, review_by, status, tags, default_value, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)",
         [input.key, input.kind, input.description, input.owner, input.reviewBy, JSON.stringify(input.tags ?? []), JSON.stringify(input.defaultValue), now, now]
@@ -307,7 +333,7 @@ export class MysqlFeatureFlagsStore implements FeatureFlagsStore {
         )
         await c.query(
           "INSERT INTO feature_flag_revisions (id, flag_key, env, revision, snapshot, actor, actor_kind, reason, created_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)",
-          [`rev_${randomHex(12)}`, cfg.flagKey, cfg.env, JSON.stringify(cfg), meta.actor, meta.actorKind, meta.reason, now]
+          [`rev_${randomHex(12)}`, cfg.flagKey, cfg.env, JSON.stringify(cfg), meta.actor, meta.actorKind, meta.reason.slice(0, 512), now]
         )
       }
       const [rows] = (await c.query("SELECT * FROM feature_flags WHERE flag_key = ?", [input.key])) as [Array<Record<string, unknown>>]
@@ -343,10 +369,10 @@ export class MysqlFeatureFlagsStore implements FeatureFlagsStore {
   }
 
   async upsertConfig(key: string, flagEnv: FlagEnv, input: UpsertConfigInput, meta: ActorMeta): Promise<FeatureFlagConfigRecord | null> {
-    return withMysql(this.rw, async (c) => {
+    return withMysqlTx(this.rw, async (c) => {
       const [flagRows] = (await c.query("SELECT flag_key FROM feature_flags WHERE flag_key = ?", [key])) as [Array<Record<string, unknown>>]
       if (!flagRows[0]) return null
-      const [curRows] = (await c.query("SELECT revision, salt FROM feature_flag_configs WHERE flag_key = ? AND env = ?", [key, flagEnv])) as [Array<Record<string, unknown>>]
+      const [curRows] = (await c.query("SELECT revision, salt FROM feature_flag_configs WHERE flag_key = ? AND env = ? FOR UPDATE", [key, flagEnv])) as [Array<Record<string, unknown>>]
       const nextRev = curRows[0] ? Number(curRows[0].revision) + 1 : 1
       const salt = input.salt?.trim() || (curRows[0] ? String(curRows[0].salt) : randomHex(12))
       const now = nowMysql()
@@ -377,7 +403,7 @@ export class MysqlFeatureFlagsStore implements FeatureFlagsStore {
       )
       await c.query(
         "INSERT INTO feature_flag_revisions (id, flag_key, env, revision, snapshot, actor, actor_kind, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [`rev_${randomHex(12)}`, key, flagEnv, nextRev, JSON.stringify(nextCfg), meta.actor, meta.actorKind, meta.reason, now]
+        [`rev_${randomHex(12)}`, key, flagEnv, nextRev, JSON.stringify(nextCfg), meta.actor, meta.actorKind, meta.reason.slice(0, 512), now]
       )
       return nextCfg
     })
@@ -429,8 +455,13 @@ export class MysqlFeatureFlagsStore implements FeatureFlagsStore {
   }
 
   async rollbackConfig(key: string, flagEnv: FlagEnv, toRevision: number, meta: ActorMeta): Promise<FeatureFlagConfigRecord | null> {
-    const history = await this.listHistory(key, flagEnv, 200)
-    const target = history.find((r) => r.revision === toRevision)
+    const target = await withMysql(this.rw, async (c) => {
+      const [rows] = (await c.query(
+        "SELECT * FROM feature_flag_revisions WHERE flag_key = ? AND env = ? AND revision = ? LIMIT 1",
+        [key, flagEnv, toRevision]
+      )) as [Array<Record<string, unknown>>]
+      return rows[0] ? mapRevisionRow(rows[0]) : null
+    })
     if (!target) return null
     const snap = target.snapshot
     return this.upsertConfig(key, flagEnv, {
@@ -442,12 +473,11 @@ export class MysqlFeatureFlagsStore implements FeatureFlagsStore {
       fallthrough: snap.fallthrough,
       prerequisites: snap.prerequisites,
       schedule: snap.schedule
-    }, { ...meta, reason: `${meta.reason} (rollback to rev ${toRevision})` })
+    }, { ...meta, reason: clampReason(meta.reason, ` (rollback to rev ${toRevision})`) })
   }
 
   async promoteConfig(key: string, fromEnv: FlagEnv, toEnv: FlagEnv, meta: ActorMeta): Promise<FeatureFlagConfigRecord | null> {
-    const detail = await this.getFlagDetail(key)
-    const src = detail?.configs[fromEnv]
+    const src = await this.getConfig(key, fromEnv)
     if (!src) return null
     return this.upsertConfig(key, toEnv, {
       enabled: src.enabled,
@@ -458,7 +488,7 @@ export class MysqlFeatureFlagsStore implements FeatureFlagsStore {
       fallthrough: src.fallthrough,
       prerequisites: src.prerequisites,
       schedule: src.schedule
-    }, { ...meta, reason: `${meta.reason} (promoted from ${fromEnv} rev ${src.revision})` })
+    }, { ...meta, reason: clampReason(meta.reason, ` (promoted from ${fromEnv} rev ${src.revision})`) })
   }
 
   async listSegments(): Promise<Array<FeatureFlagSegmentRecord>> {
@@ -520,6 +550,7 @@ export class MemoryFeatureFlagsStore implements FeatureFlagsStore {
   }
 
   async getFlag(key: string) { return this.flags.get(key) ?? null }
+  async getConfig(key: string, flagEnv: FlagEnv) { return this.configs.get(this.cfgKey(key, flagEnv)) ?? null }
 
   async getFlagDetail(key: string) {
     const flag = this.flags.get(key)
@@ -643,12 +674,14 @@ export class MemoryFeatureFlagsStore implements FeatureFlagsStore {
 }
 
 const snapshotCache = new Map<FlagEnv, { at: number; snapshot: CompiledSnapshot }>()
+const pendingSnapshots = new Map<FlagEnv, Promise<CompiledSnapshot | null>>()
 let testStoreOverride: FeatureFlagsStore | null = null
 
 /** Test hook: inject a MemoryFeatureFlagsStore and clear isolate cache. */
 export const setFeatureFlagsStoreForTest = (store: FeatureFlagsStore | null) => {
   testStoreOverride = store
   snapshotCache.clear()
+  pendingSnapshots.clear()
 }
 
 export const invalidateFlagSnapshotCache = (flagEnv?: FlagEnv) => {
@@ -667,13 +700,27 @@ export const readCompiledSnapshot = async (
   flagEnv: FlagEnv,
   fresh = false
 ): Promise<CompiledSnapshot | null> => {
+  const existing = snapshotCache.get(flagEnv)
+  if (!fresh && existing && Date.now() - existing.at < ISOLATE_TTL_MS) return existing.snapshot
   if (!fresh) {
-    const hit = snapshotCache.get(flagEnv)
-    if (hit && Date.now() - hit.at < ISOLATE_TTL_MS) return hit.snapshot
+    const inFlight = pendingSnapshots.get(flagEnv)
+    if (inFlight) return inFlight
   }
   const store = storeFromEnv(env)
   if (!store) return null
-  const snapshot = await store.compileSnapshot(flagEnv)
-  snapshotCache.set(flagEnv, { at: Date.now(), snapshot })
-  return snapshot
+  const work = (async () => {
+    try {
+      const snapshot = await store.compileSnapshot(flagEnv)
+      if (!fresh) snapshotCache.set(flagEnv, { at: Date.now(), snapshot })
+      return snapshot
+    } catch (err) {
+      // Serve stale cached snapshot on transient DB outage when non-fresh.
+      if (!fresh && existing) return existing.snapshot
+      throw err
+    } finally {
+      pendingSnapshots.delete(flagEnv)
+    }
+  })()
+  if (!fresh) pendingSnapshots.set(flagEnv, work)
+  return work
 }

@@ -35,7 +35,7 @@ final class OnboardingService {
     var controller: OnboardingWindowController? { presenter.controller }
     private(set) var immersiveController: ImmersiveOnboardingController?
     private var immersiveHost: ImmersiveOnboardingHostImpl?
-    private var immersiveFlagsUnsubscribe: (() -> Void)?
+    private var immersiveFlagsUnsubscribe: (@MainActor () -> Void)?
     let opticalScalerRegistry = OpticalScalerRegistry()
     weak var immersivePinnedController: WindowController?
     var immersiveCursorDemo = AgentCursorDemo()
@@ -244,9 +244,9 @@ final class OnboardingService {
         let syncFlags: @MainActor () -> Void = { [weak self, weak controller] in
             guard let self, let controller else { return }
             controller.state.featureFlags = OnboardingFeatureFlags(
-                pricingWall: self.services.featureFlags.bool(.onboardingPricingWall),
-                mobileQR: self.services.featureFlags.bool(.onboardingMobileQR),
-                cloud: self.services.featureFlags.bool(.onboardingCloud)
+                pricingWall: self.services.featureFlags.peekBool(.onboardingPricingWall),
+                mobileQR: self.services.featureFlags.peekBool(.onboardingMobileQR),
+                cloud: self.services.featureFlags.peekBool(.onboardingCloud)
             )
         }
         syncFlags()

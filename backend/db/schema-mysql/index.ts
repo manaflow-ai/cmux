@@ -350,4 +350,4 @@ export const featureFlagRevisions = mysqlTable("feature_flag_revisions", {
   actorKind: ascii("actor_kind", 16).notNull(),
   reason: label("reason", 512).notNull(),
   createdAt: at("created_at").notNull().default(now3)
-}, (t) => [index("feature_flag_revisions_lookup").on(t.flagKey, t.env, t.revision)])
+}, (t) => [uniqueIndex("feature_flag_revisions_lookup").on(t.flagKey, t.env, t.revision)])

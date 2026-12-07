@@ -58,6 +58,7 @@ describe("cmux-flags CLI and MCP server", () => {
           key: "onboarding-mobile-qr-release",
           env: "staging",
           percentage: 50,
+          actorKind: "cli", // must not spoof MCP actorKind
           reason: "half of staging"
         }
       }
@@ -65,5 +66,9 @@ describe("cmux-flags CLI and MCP server", () => {
     expect((callRes?.result as any).isError).toBeUndefined()
     expect(calls[0]!.url).toBe("https://cloud-api-staging.cmux.dev/internal/v1/flags/onboarding-mobile-qr-release/rollout/staging")
     expect(calls[0]!.body.actorKind).toBe("mcp")
+
+    // Notifications without id receive null (no response), and ping succeeds
+    expect(await handleJsonRpc({ jsonrpc: "2.0", method: "notifications/cancelled" })).toBeNull()
+    expect(await handleJsonRpc({ jsonrpc: "2.0", id: 9, method: "ping" })).toEqual({ jsonrpc: "2.0", id: 9, result: {} })
   })
 })

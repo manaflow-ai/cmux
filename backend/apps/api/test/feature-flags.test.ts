@@ -213,6 +213,24 @@ describe("cmux-next feature flags", () => {
 
     const hist = await call("GET", "/internal/v1/flags/onboarding-pricing-wall-release/history/development", { auth: ADMIN })
     expect(hist.json().revisions.map((r: any) => r.revision)).toEqual([3, 2, 1])
+
+    // Reject ReDoS regex patterns and handle unsafe prototype keys safely
+    const redos = await call("PUT", "/internal/v1/flags/onboarding-pricing-wall-release/config/development", {
+      auth: ADMIN,
+      body: {
+        enabled: true, offValue: false, bucketingUnit: "install_id",
+        rules: [{ id: "bad", clauses: [{ attr: "channel", op: "regex", value: "(a+)+" }], serve: { value: true } }],
+        fallthrough: { value: false }, prerequisites: [], schedule: null, reason: "test redos"
+      }
+    })
+    expect(redos.status).toBe(400)
+
+    const protoEval = await call("POST", "/v1/flags/evaluate", {
+      body: { installId: "inst_1", keys: ["toString", "constructor", "__proto__", "onboarding-pricing-wall-release"] }
+    })
+    expect(protoEval.status).toBe(200)
+    expect(Object.keys(protoEval.json().flags)).toEqual(["toString", "onboarding-pricing-wall-release"])
+    expect(protoEval.json().flags.toString.reason).toBe("not_found")
   })
 
   it("supports progressive ramp schedules and prerequisites in simulate", async () => {
