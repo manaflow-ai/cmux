@@ -93,13 +93,10 @@ jobs:
     if: github.event_name != 'pull_request'
     name: PagedList under load (iPhone simulator)
     # No secret in this job: the lab's mock data drives the list.
-    # CI v2 grants one simulator, 6 cores and 16 GiB on a Mac with the Xcode required by Select Xcode.
-    # A simulator slot alone can still be on a host with only Xcode 26.6.
+    # Keep the per-run grant so the controller can recover a dead label. Require Xcode 27.2
+    # as well as the simulator slot so Select Xcode cannot land on a 26.6-only Mac.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g","xcode-27.2"]', github.run_id, github.run_attempt)) }}
     timeout-minutes: 150
-    env:
-      # Both suites build for the simulator. A cold Mac needs only the simulator slice and bindings.
-      CMUX_CI_IOS_SIM_FFI_ONLY: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -108,9 +105,12 @@ jobs:
           persist-credentials: false
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
-      # The step builds CmuxMobileLinkFFI.xcframework itself when no cache has it.
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Enable the iOS FFI cache
+        # The simulator driver otherwise skips the FFI cache on GitHub runners. Give it a
+        # root so either suite can restore the input-matched framework from the shared seed.
+        run: printf 'CMUX_CI_CACHE_DIR=%s\n' "${CMUX_CI_CACHE_DIR:-$RUNNER_TEMP/cmux-ci-cache}" >> "$GITHUB_ENV"
       - name: Install xcodegen
         run: |
           set -euo pipefail

@@ -345,16 +345,14 @@ class FFICacheTest(FFIRepoCase):
 
     def ffi_block(self):
         text = SCRIPT.read_text()
-        start = text.index('if [[ "${CMUX_CI_IOS_SIM_FFI_ONLY:-0}" == 1 ]]')
+        start = text.index("ffi_cache=(python3 -I scripts/ci/ios_ffi_cache.py)")
         end = text.index('note "- FFI: ', start)
         return text[start:text.index("\n", end) + 1]
 
-    def run_block(self, helper_body, build_body='mkdir -p "$(dirname "$0")/../../CmuxMobileKit/Frameworks"; echo built >> "$OUT"',
-                  simulator_only=False):
+    def run_block(self, helper_body, build_body='mkdir -p "$(dirname "$0")/../../CmuxMobileKit/Frameworks"; echo built >> "$OUT"'):
         """The script's FFI section in a fake checkout: a stub helper and a stub build script."""
         fake = pathlib.Path(tempfile.mkdtemp(dir=self.tmp, prefix="fake."))
         write(fake / "scripts/ci/ios_ffi_cache.py", helper_body)
-        write(fake / "scripts/ci/ios_link_ffi.sh", 'printf "%s\\n" "$@" >> "$OUT"\necho "building simulator library"\n')
         write(fake / "cmux-next-ios/rust/scripts/build-xcframework.sh", build_body + "\n")
         work = fake / ".build/ios-sim"
         work.mkdir(parents=True)
@@ -364,20 +362,10 @@ class FFICacheTest(FFIRepoCase):
                 "note() { printf '%s\\n' \"$*\" | tee -a \"$summary\"; }\n" + self.ffi_block()
                 + 'echo "HOW=$ffi_how"\n')
         env = dict(self.env, OUT=str(out))
-        if simulator_only:
-            env.update(CMUX_CI_IOS_SIM_FFI_ONLY="1", JOBS="6")
         p = subprocess.run(["bash", "-c", prog], cwd=fake, env=env, capture_output=True, text=True)
         calls = out.read_text() if out.exists() else ""
         summary = (work / "SUMMARY.md").read_text() if (work / "SUMMARY.md").exists() else ""
         return p, calls, summary
-
-    def test_stress_builds_the_simulator_ffi_and_streams_progress(self):
-        helper = "import os; open(os.environ['OUT'], 'a').write('full FFI cache called\\n')"
-        p, calls, summary = self.run_block(helper, simulator_only=True)
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(calls.splitlines(), ["6", "--simulator-only"])
-        self.assertIn("building simulator library", p.stdout)
-        self.assertIn("simulator consumer", summary)
 
     def test_broken_helper_is_loud_and_the_step_builds(self):
         p, calls, summary = self.run_block("import sys; sys.stderr.write('Traceback: boom\\n'); sys.exit(7)\n")
