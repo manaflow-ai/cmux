@@ -215,6 +215,22 @@ extension DebugNewTab {
         }
     }
 
+    /// The daemon's pane and tab replaced the stand-ins in the focused pane.
+    private static func stageAcked(_ controller: WindowController) -> Bool {
+        guard let pane = controller.content?.focusedPane else { return true }
+        if ProvisionalPane.isStandIn(pane.pane.handle) { return false }
+        guard let tab = pane.currentTabKey else { return true }
+        return !ProvisionalTab.isProvisional(tab)
+    }
+
+    /// A picture where content belongs: the window or the focused pane keeping what showed before, or a launch image.
+    private static func stageStandIn(_ controller: WindowController) -> String? {
+        if controller.root.paintHold.kept != nil { return "window_kept_picture" }
+        guard let view = controller.content?.focusedPane?.view else { return nil }
+        if view.paintHold.kept != nil { return "pane_kept_picture" }
+        return view.launchImageView != nil ? "launch_image" : nil
+    }
+
     /// The focus model names the focused pane, and AppKit's first responder (or a Chromium page's own window) is in it.
     private static func stageFocused(_ controller: WindowController) -> Bool {
         guard let pane = controller.content?.focusedPane, controller.focus.state.resolved.pane == pane.paneKey else { return false }
@@ -233,18 +249,17 @@ extension DebugNewTab {
         let traced = mode == "prompt" && NewTerminalTrace.shared.begin(), prompted = OSAllocatedUnfairLock(initialState: false)
         if traced { NewTerminalTrace.shared.markAction() }
         // task-owner: waits for the traced terminal's first prompt (or the trace's end below), then sets the flag the content probe reads.
-        let prompt = traced ? Task { if await NewTerminalTrace.shared.waitForPrompt(timeout: .seconds(30)) { prompted.withLock { $0 = true } } } : nil
+        let prompt: Task<Void, Never>? = traced ? Task { if await NewTerminalTrace.shared.waitForPrompt(timeout: .seconds(30)) { prompted.withLock { $0 = true } } } : nil
         services.cache.cef.benchMarks.arm { _, _ in }
         BenchSpans.begin()
         var dispatch = JSONValue.null
-        let probes = ActionStageRun.Probes(
-            changed: { stageChanged(expect, before, StageShot(controller)) },
-            acked: { controller.content?.focusedPane.map { !ProvisionalPane.isStandIn($0.pane.handle) && !($0.currentTabKey.map { ProvisionalTab.isProvisional($0) } ?? false) } ?? true },
-            content: mode == "none" ? nil : { stageContentReady(controller, services, prompted: traced ? prompted.withLock { $0 } : nil) },
-            focused: params["focus"]?.boolValue == false ? nil : { stageFocused(controller) },
-            dispatchedAt: { services.actionBudget.recent(16).last { $0.sequence >= runs }?.startUptimeNanos },
-            // A picture where content belongs: the window or the pane keeping what showed before, or a launch image.
-            standIn: { controller.root.paintHold.kept != nil ? "window_kept_picture" : controller.content?.focusedPane.flatMap { $0.view.paintHold.kept != nil ? "pane_kept_picture" : $0.view.launchImageView != nil ? "launch_image" : nil } })
+        let changed: @MainActor () -> Bool = { stageChanged(expect, before, StageShot(controller)) }
+        let sawPrompt: @MainActor () -> Bool? = { traced ? prompted.withLock { $0 } : nil }
+        let content: (@MainActor () -> Bool)? = mode == "none" ? nil : { stageContentReady(controller, services, prompted: sawPrompt()) }
+        let focused: (@MainActor () -> Bool)? = params["focus"]?.boolValue == false ? nil : { stageFocused(controller) }
+        let dispatchedAt: @MainActor () -> UInt64? = { services.actionBudget.recent(16).last(where: { $0.sequence >= runs })?.startUptimeNanos }
+        let probes = ActionStageRun.Probes(changed: changed, acked: { stageAcked(controller) }, content: content, focused: focused,
+                                           dispatchedAt: dispatchedAt, standIn: { stageStandIn(controller) })
         let reply = await ActionStageRun().run(id: params["id"]?.stringValue ?? params["run"]?.stringValue ?? "key", sentAt: params["sent_at"]?.doubleValue,
                                        timeoutMilliseconds: params["timeout_ms"]?.doubleValue ?? 10_000, probes: probes) {
             var ran = true
@@ -264,19 +279,25 @@ extension DebugNewTab {
             }.work
             return ran ? work : nil
         }
-        let spans = BenchSpans.end(), sample = services.actionBudget.recent(16).last { $0.sequence >= runs }
+        let spans = BenchSpans.end(), sample = services.actionBudget.recent(16).last(where: { $0.sequence >= runs })
         services.cache.cef.benchMarks.arm(nil)
         prompt?.cancel()
         let terminal = traced ? NewTerminalTrace.shared.finish(timedOut: !prompted.withLock { $0 }) : nil
         guard case .object(var result) = reply else { return reply }
+        let kind: String? = controller.content?.focusedPane?.currentContent?.kind.rawValue
         result["expect"] = .string(expect)
         result["dispatch"] = dispatch
-        result["content_kind"] = controller.content?.focusedPane?.currentContent.map { .string($0.kind.rawValue) } ?? .null
-        result["action"] = sample.map { .string($0.id.rawValue) } ?? .null
-        result["action_commit_ms"] = sample.map { .number($0.milliseconds) } ?? .null
-        result["action_committed"] = sample.map { .bool($0.outcome == .committed) } ?? .null
-        result["terminal_ms"] = terminal.map { record in .object(Dictionary(uniqueKeysWithValues: NewTerminalTrace.Mark.allCases.map { ($0.name, record.milliseconds($0).map(JSONValue.number) ?? .null) })) } ?? .null
-        result["spans"] = .array(spans.prefix(96).map { .object(["name": .string($0.name), "at": .number($0.start), "ms": .number($0.milliseconds)]) })
+        result["content_kind"] = kind.map { JSONValue.string($0) } ?? JSONValue.null
+        result["action"] = sample.map { JSONValue.string($0.id.rawValue) } ?? JSONValue.null
+        result["action_commit_ms"] = sample.map { JSONValue.number($0.milliseconds) } ?? JSONValue.null
+        result["action_committed"] = sample.map { JSONValue.bool($0.outcome == .committed) } ?? JSONValue.null
+        if let terminal {
+            var marks: [String: JSONValue] = [:]
+            for mark in NewTerminalTrace.Mark.allCases { marks[mark.name] = terminal.milliseconds(mark).map { JSONValue.number($0) } ?? JSONValue.null }
+            result["terminal_ms"] = JSONValue.object(marks)
+        }
+        let rows: [JSONValue] = spans.prefix(96).map { span in JSONValue.object(["name": JSONValue.string(span.name), "at": JSONValue.number(span.start), "ms": JSONValue.number(span.milliseconds)]) }
+        result["spans"] = JSONValue.array(rows)
         return .object(result)
     }
 }
