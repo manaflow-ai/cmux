@@ -1847,8 +1847,7 @@ jobs:
           key: ios-reliability-matrix-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
-      # The compile step's name carries the receipt the CI dashboard reads (cmuxterm-hq build-fleet/ci-dash/fleet_use.py
-      # warm_of_steps): the restore step runs under the 10 s that timing records keep, so its own name never reaches them.
+      # The compile step's name carries the receipt CI timing reads: the restore step runs under the 10 s that timing records keep, so its own name never reaches them.
       # warm: the exact key; seeded: an older entry left a target dir; cold: nothing restored.
       - name: Read the cargo cache state
         id: ios-rust-state

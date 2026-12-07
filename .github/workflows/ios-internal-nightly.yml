@@ -351,7 +351,7 @@ jobs:
         id: stamp
         run: python3 scripts/ci/ios_internal_builder.py stamp --project-yml cmux-next-ios/project.yml
 
-      # The name carries the receipt the CI dashboard reads (cmuxterm-hq build-fleet/ci-dash/fleet_use.py warm_of_steps):
+      # The name carries the receipt CI timing reads (warm, seeded or cold):
       # seeded when Xcode's compilation cache is on (CMUX_MOBILE_COMPILATION_CACHE below), cold when it is off.
       - name: Archive (${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && 'cold, no compilation cache' || 'seeded from the Xcode compilation cache' }})
         working-directory: ${{ steps.kept.outputs.directory || steps.source.outputs.remote }}
