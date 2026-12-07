@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Make {view} the default"
+            "value" : "Make {view} the Default"
           }
         },
         "es" : {

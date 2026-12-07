@@ -168,7 +168,7 @@ final class TabContentCache {
         io.carry(heldInput)
         let session = makeSession(io: io, tab: tab, daemon: daemon, initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(identity, carrying: carried)
-        let entry = TerminalEntry(validity: validity, session: session, io: io, themeKey: TerminalThemeKey(machine: daemon.machineID, tab: tab),
+        let entry = TerminalEntry(validity: validity, session: session, io: io,
                                   store: daemon.store, surface: tab.surface, gate: gate)
         terminals[tab.id] = entry
         // The delegate builds a machine-aware link filter. Install it only
@@ -300,7 +300,7 @@ final class TabContentCache {
     /// Re-creates Chromium page `key` in the other remote-localhost store
     /// with `url` (its navigation left the store; `BrowserTabIntent.rerouteStore`).
     /// The daemon record keeps the tab; the new page writes its URL back.
-    func reroute(_ key: String, to url: URL) {
+    func reroute(_ key: String, to url: URL?) {
         guard let tab = tabModel(key), let entry = browsers[key], entry.tab.engineKind == .cef,
               pendingBrowsers.insert(key).inserted else { return }
         browserTabs.untrack(key)
