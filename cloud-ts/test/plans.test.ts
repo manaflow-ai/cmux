@@ -336,7 +336,7 @@ test("cmux signed out: the bridge says not_signed_in, the code the card offers S
   try {
     const sessionId = await b.open();
     expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
-    expect(b.text()).toContain("Sign in to cmux to use Cloud v2");
+    expect(b.text()).toContain("Sign in to cmux to use Cloud");
     expect(b.refusal()).toMatchObject({ code: "not_signed_in" });
   } finally {
     b.stop();

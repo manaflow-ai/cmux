@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { accountAuth, parseMinted, tokenCommand } from "../apps/cmux-bridge/src/auth.ts";
+import { TERM_WIPE, termWipes } from "../apps/cmux-bridge/src/cli.ts";
 import { terminalCommand } from "../apps/cmux-bridge/src/config.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
@@ -139,7 +140,7 @@ test("cmux signed out: the chat says to sign in, in words", async () => {
     const sessionId = await b.open();
     // The chat's answer, in words (and `not_signed_in` on the chat for the page's card: plans.test.ts).
     expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
-    expect(b.text()).toContain("Sign in to cmux to use Cloud v2");
+    expect(b.text()).toContain("Sign in to cmux to use Cloud");
   } finally {
     b.stop();
   }
@@ -151,7 +152,7 @@ test("an account the control plane does not know is told so, not asked for a tok
   try {
     const sessionId = await b.open();
     expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
-    expect(b.text()).toContain("Cloud v2 did not accept this cmux account");
+    expect(b.text()).toContain("Cloud did not accept this cmux account");
   } finally {
     b.stop();
   }
@@ -178,7 +179,7 @@ test("the bridge tells cmux where the chat's thread is: status, machine and its 
     expect(last.status).toBe("idle");
     expect(last.stage).toBeNull();
     expect(typeof last.machineId).toBe("string");
-    expect(last.terminal).toContain(`term --thread ${String(last.threadId)}`);
+    expect(last.terminal).toContain(`term --clear --thread ${String(last.threadId)}`);
     expect(last.terminal).toContain("CMUX_CLOUD_V2_TOKEN_COMMAND=");
     expect(JSON.stringify(said)).not.toContain(token);
     expect(said.some((m) => m.status === "running" || m.status === "starting")).toBe(true);
@@ -189,7 +190,7 @@ test("the bridge tells cmux where the chat's thread is: status, machine and its 
 
 test("the terminal command: where and how to sign in, quoted for a shell, and none for a fixed token", () => {
   expect(terminalCommand({ CMUX_CLOUD_V2_URL: "http://127.0.0.1:1", CMUX_CLOUD_V2_TOKEN_COMMAND: `["it's","x"]` }, "/b un")).toBe(
-    `env CMUX_CLOUD_V2_URL='http://127.0.0.1:1' CMUX_CLOUD_V2_TOKEN_COMMAND='["it'\\''s","x"]' BUN_OPTIONS= '/b un' '${resolve(import.meta.dir, "../apps/cmux-bridge/src/cli.ts")}' term`,
+    `env CMUX_CLOUD_V2_URL='http://127.0.0.1:1' CMUX_CLOUD_V2_TOKEN_COMMAND='["it'\\''s","x"]' BUN_OPTIONS= '/b un' '${resolve(import.meta.dir, "../apps/cmux-bridge/src/cli.ts")}' term --clear`,
   );
   expect(terminalCommand({ CMUX_CLOUD_V2_TOKEN: "secret" })).toBeUndefined();
   expect(terminalCommand({ CMUX_CLOUD_V2_TOKEN: "secret", CMUX_CLOUD_V2_TERM_COMMAND: "my-term" })).toBe("my-term");
@@ -228,4 +229,28 @@ test("a fixed token wins and is left alone; a command's token is asked for once 
   expect(seen.at(-1)).toBe("Bearer t2");
   expect(opts.token).toBe("t2");
   auth.close();
+});
+
+test("a chat's terminal wipes the tab before the machine's first output, and only on a terminal", () => {
+  // The command a chat's Terminal button types asks for it; one typed by hand does not.
+  expect(terminalCommand({ CMUX_CLOUD_V2_URL: "http://127.0.0.1:1", CMUX_CLOUD_V2_TOKEN_COMMAND: `["x"]` }, "/b", true)).toEndWith(" term --clear");
+  expect(termWipes({ clear: true, thread: "th_1" }, true)).toBe(true);
+  expect(termWipes({ clear: true, thread: "th_1" }, false)).toBe(false); // piped output stays byte-exact
+  expect(termWipes({ thread: "th_1" }, true)).toBe(false);
+  expect(TERM_WIPE).toBe("\x1b[H\x1b[2J\x1b[3J"); // home, screen, scrollback
+});
+
+test("the move commands sign in as the bridge does: by the account's token command when no token is set", async () => {
+  const { moveClient } = await import("../apps/cmux-bridge/src/cli-moves");
+  const seen: Array<string | null> = [];
+  const server = Bun.serve({ port: 0, fetch: (req) => (seen.push(req.headers.get("authorization")), Response.json({ ok: true })) });
+  try {
+    const url = `http://127.0.0.1:${server.port}`;
+    const command = JSON.stringify(["sh", "-c", `printf '{"token":"minted-by-command"}'`]);
+    await moveClient({ CMUX_CLOUD_V2_URL: url, CMUX_CLOUD_V2_TOKEN_COMMAND: command }).call("GET", "/v1/machines");
+    await moveClient({ CMUX_CLOUD_V2_URL: url, CMUX_CLOUD_V2_TOKEN: "fixed", CMUX_CLOUD_V2_TOKEN_COMMAND: command }).call("GET", "/v1/machines");
+    expect(seen).toEqual(["Bearer minted-by-command", "Bearer fixed"]);
+  } finally {
+    server.stop(true);
+  }
 });

@@ -42,7 +42,7 @@ it reads cmux-rd-host's macOS fmt, clippy and tests (configuration "rd-host-maco
 
 Reasons go to stderr. Usage:
   fleet_compile_result.py --sha SHA --repo OWNER/NAME [--pr N] [--phase app-debug|rd-host-macos|scheme-debug|test-compile
-                          [--packages A,B]] [--job-out F] [--wait 1500] [--no-record 600]
+                          [--packages A,B]] [--job-out F] [--wait 1500] [--no-record 600] [--queued-max S]
 """
 import argparse
 import json
@@ -70,7 +70,9 @@ CONFIGURATION = "release-onone"
 # rd-host-macos: cmux-rd-host's macOS fmt, clippy and tests (cmux-tui-rust-check.sh rd-host on a fleet Mac) for a
 # feat-cmux-next push or same-repository pull request head; the read submits it (fleet-rd-host-macos.yml).
 PHASES = {"": CONFIGURATION, "app-debug": "debug", "test-compile": "test-compile", "scheme-debug": "scheme-debug",
-          "rd-host-macos": "rd-host-macos"}
+          "rd-host-macos": "rd-host-macos", "fast-static-checks": "fast-static-checks",
+          "fast-compile-rust": "fast-compile-rust", "fast-clippy-changed": "fast-clippy-changed"}
+BASE_REQUIRED_PHASES = {"fast-static-checks", "fast-compile-rust", "fast-clippy-changed"}
 
 
 def judge(record, sha, repo, configuration=CONFIGURATION):
@@ -141,8 +143,10 @@ def fetch(url, timeout):
 
 def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetch, now=time.monotonic,
          sleep=time.sleep, gap=30, down_after=DOWN_AFTER, phase="", packages="", seen=None, tier=False,
-         handoff=False):
-    """Wait up to `wait` s for this head's verdict; (word, reason). `seen`, a dict, gets the last record's job_id."""
+         handoff=False, base_sha="", queued_max=0):
+    """Wait up to `wait` s for this head's verdict; (word, reason). `seen`, a dict, gets the last record's job_id.
+    With `queued_max`, a record still queued (not started) that long since it was first read queued is no verdict:
+    the caller compiles itself instead of holding its runner for the rest of `wait`."""
     start = now()
     deadline = start + wait
     q = {"repo": repo}
@@ -152,6 +156,8 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
         q["phase"] = phase
     if packages:
         q["packages"] = packages
+    if base_sha:
+        q["base"] = base_sha
     if tier:
         q["tier"] = "1"  # the controller may answer awaiting_land for an unlabeled head (cmux_next_tip_land_tier.go)
     if handoff:
@@ -161,6 +167,7 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
     gone_since = None  # the first of the 404s in a row since a record was seen
     down_unanswered = None  # every failed read since down_since was the controller not answering
     busy_since = None
+    queued_since = None  # the first read, in a row, whose record was queued and not yet running
     seen_record = False
     running = False  # the newest read was a record still queued or running
     last = "no read"
@@ -190,6 +197,15 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
             if word != "pending":
                 return word, last
             running = True
+            if isinstance(body, dict) and (body.get("state") or "queued") == "queued":
+                queued_since = queued_since if queued_since is not None else asked
+                # 2026-12-06/07: the landing dispatch's compile (changed cmux-tui crates) read "pending (no verdict in
+                # 1200 s (tip check queued))" and then compiled on Actions anyway (jobs 146371866618, 146370968799):
+                # 20 of its 33 runner minutes held idle on a check the fleet never started.
+                if queued_max and now() - queued_since >= queued_max:
+                    return "none", f"the tip check stayed queued for {now() - queued_since:.0f} s; the fleet has not started it"
+            else:
+                queued_since = None
             if handoff and body.get("status_poster") == "controller":
                 return "handed_off", f"{last}; the controller posts cmux-next/test-compile"
             if after:
@@ -238,10 +254,13 @@ def main(argv=None):
     p.add_argument("--no-record", type=int, default=600)
     p.add_argument("--phase", default="", choices=sorted(PHASES))
     p.add_argument("--packages", default="", help="comma or space separated; phase test-compile only")
+    p.add_argument("--base", default="", help="40-hex base commit sha; required for fast-static-checks, fast-compile-rust, and fast-clippy-changed")
     p.add_argument("--tier", action="store_true",
                    help="accept awaiting_land: an unlabeled pull request head is compiled at land, not now")
     p.add_argument("--handoff", action="store_true",
                    help="phase test-compile with --pr: accept handed_off, the controller posts the verdict as a status")
+    p.add_argument("--queued-max", type=int, default=0,
+                   help="seconds a record may stay queued (not started) before the answer is none; 0 waits all of --wait")
     p.add_argument("--job-out", default="", help="write the matching record's fleet job id to this file")
     a = p.parse_args(argv)
     if len(a.sha) != 40 or any(c not in "0123456789abcdef" for c in a.sha):
@@ -253,10 +272,16 @@ def main(argv=None):
         print("fleet compile result: --phase test-compile needs --packages", file=sys.stderr)
         print("none")
         return 0
+    base_sha = a.base.strip().lower()
+    if a.phase in BASE_REQUIRED_PHASES and (len(base_sha) != 40 or any(c not in "0123456789abcdef" for c in base_sha)):
+        print(f"fleet compile result: --phase {a.phase} needs a 40-hex --base sha", file=sys.stderr)
+        print("none")
+        return 0
     seen = {}
     word, why = read(a.sha, a.repo, a.pr if a.pr.isdigit() else "", a.wait, a.no_record, phase=a.phase,
                      packages=packages if a.phase == "test-compile" else "", seen=seen, tier=a.tier,
-                     handoff=a.handoff and a.phase == "test-compile" and a.pr.isdigit())
+                     handoff=a.handoff and a.phase == "test-compile" and a.pr.isdigit(),
+                     base_sha=base_sha if a.phase in BASE_REQUIRED_PHASES else "", queued_max=max(a.queued_max, 0))
     if a.job_out:
         with open(a.job_out, "w") as f:
             f.write(seen.get("job_id", "") + "\n")

@@ -192,11 +192,17 @@ START_LOGIN = ("--login", args.login) if args.login and claude_chat(args.agent) 
 CLAUDE_LOGIN_SETTING = ("cloud", "useMyClaudeLoginOnMyCloudMachines")
 CONFIG_DIR = None
 CONFIG_FILE = None
-if args.grant_claude_login:
+# A Codex chat's imported connection (below) is listed only from its route, which acpmux keeps beside the settings
+# file: the import daemon and the app must name the same one (codex_chatgpt_import.py). A DEV build left on its own
+# settings file reads routes from its own folder, never where the import wrote, so a Codex run gets a scratch file too.
+CODEX_IMPORTS = (not claude_chat(args.agent) and not args.cleanup_machine and not args.cleanup_tag
+                 and not args.paused_capture)
+if args.grant_claude_login or CODEX_IMPORTS:
     CONFIG_DIR = os.path.realpath(tempfile.mkdtemp(prefix="cmux-proof-config-"))
     CONFIG_FILE = Path(CONFIG_DIR, "cmux-next.json")
     CONFIG_FILE.touch(mode=0o600)
-    CONFIG_FILE.write_text(json.dumps({CLAUDE_LOGIN_SETTING[0]: {CLAUDE_LOGIN_SETTING[1]: True}}, indent=2) + "\n")
+    settings = {CLAUDE_LOGIN_SETTING[0]: {CLAUDE_LOGIN_SETTING[1]: True}} if args.grant_claude_login else {}
+    CONFIG_FILE.write_text(json.dumps(settings, indent=2) + "\n")
     ENV["CMUX_NEXT_CONFIG_FILE"] = str(CONFIG_FILE)
 BROWSER_PROOF_NONCE = secrets.token_hex(8)
 BROWSER_PROOF_URL = f"https://example.com/?cmux_browser_proof={BROWSER_PROOF_NONCE}"
@@ -250,7 +256,7 @@ evidence = {
     "agent": args.agent,
     "from_folder": bool(FOLDER_PROOF_DIR) and not args.empty_folder,
     "empty_folder": bool(args.empty_folder),
-    "claude_login": {"consent_granted": bool(CONFIG_FILE), "login": START_LOGIN[1] if START_LOGIN else None,
+    "claude_login": {"consent_granted": bool(args.grant_claude_login), "login": START_LOGIN[1] if START_LOGIN else None,
                      "cached": False},
     "prompt_sha256": hashlib.sha256(args.prompt.encode("utf-8")).hexdigest(),
     "prompt_bytes": len(args.prompt.encode("utf-8")),
@@ -481,6 +487,14 @@ def failure_text(err: str, out: str = "") -> str:
     error = error_object(err, out)
     code = error.get("code") if isinstance(error.get("code"), str) else ""
     message = error.get("message") if isinstance(error.get("message"), str) else ""
+    if not code and not message:
+        # A plain-text refusal (no JSON error) is still the cause: run 47666839264 recorded "" for the NIGHTLY's
+        # "cmux cloud start-chat is not available" (Cloud v1 off, #75040). Its last non-empty stderr line, scrubbed.
+        lines = [line.strip() for line in (err or "").splitlines() if line.strip()]
+        message = lines[-1] if lines else ""
+        if "start-chat is not available" in message:
+            code = "cloud_v1_off"
+            return clean(f"{code}: {message} (Cloud v1 is off since #75040; this proof still drives v1)", 1000)
     for cut in ("Run the same command again", "cmux cloud start-chat", "cmux cloud start-session"):
         message = message.split(cut, 1)[0]
     for prompt in (BROWSER_PROOF_PROMPT, args.prompt):
@@ -939,11 +953,11 @@ launch.extend(["--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"])
 # A Codex chat starts only on a Cloud-serving Codex connection ("No Cloud connection serves codex yet", runs
 # 45999014551 and 46040021553). Import the agent account's Codex login as a chatgpt-plan connection into a fresh
 # acpmux home before the launch, and run the app (and this proof's CLI calls) on that home.
-if (not claude_chat(args.agent) and not args.cleanup_machine and not args.cleanup_tag
-        and not args.paused_capture):
+if CODEX_IMPORTS:
     CODEX_IMPORT = codex_chatgpt_import.Import()
     started = time.monotonic()
-    imported = CODEX_IMPORT.prepare(Path(args.app).resolve(), CODEX_AUTH)
+    # The app's own settings file: the import writes the connection's route beside it, where the app's daemon reads.
+    imported = CODEX_IMPORT.prepare(Path(args.app).resolve(), CODEX_AUTH, CONFIG_FILE)
     record("import codex chatgpt connection", 1 if imported.get("error") else 0, "", imported.get("error", ""),
            elapsed_ms=round((time.monotonic() - started) * 1000), error_code=imported.get("error_code"),
            connection=imported.get("connection"))

@@ -8,6 +8,7 @@ import type { StringTable } from "../shared/i18n";
 import { MockOnboardingProvider } from "./mockProvider";
 import { OnboardingPage } from "./Onboarding";
 import { OnboardingStore } from "./store";
+import { ImmersiveOnboardingRoot, type ImmersivePayload } from "./immersive/ImmersiveOnboarding";
 import "../../ui/ui.css";
 import "../shared/pageBase.css";
 import "./styles.css";
@@ -39,4 +40,12 @@ function defaultClient(): PageClient | null {
   );
 }
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "onboarding") mountOnboarding(root);
+if (root && document.documentElement.dataset.cmuxPage === "onboarding") {
+  const client = defaultClient();
+  const probe = client ? await client.call("cmux.onboarding.state", {}).catch(() => null) : null;
+  if (client && probe && typeof probe === "object" && (probe as { immersive?: boolean }).immersive === true) {
+    createRoot(root).render(<ImmersiveOnboardingRoot client={client} initial={probe as ImmersivePayload} />);
+  } else {
+    mountOnboarding(root, client);
+  }
+}
