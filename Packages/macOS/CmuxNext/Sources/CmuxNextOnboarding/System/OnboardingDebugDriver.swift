@@ -7,7 +7,8 @@ public import CmuxNextSettings
 /// from `debug.onboarding` control-socket commands without keeping action dispatch and
 /// state serialization inside `CmuxNextApp`.
 @MainActor
-public enum OnboardingDebugDriver {
+public struct OnboardingDebugDriver {
+    public init() {}
     public static func run(action: String, params: [String: JSONValue],
                            controller: OnboardingWindowController?,
                            defaultApps: any DefaultAppRegistering) -> JSONValue {
