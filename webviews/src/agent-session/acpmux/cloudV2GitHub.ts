@@ -10,7 +10,9 @@
 ///   github.status      ready with the active account's name when gh has one; else not connected, with how to
 ///   github.repos.list  the repositories read (a search reads further and finds `owner/name` by name)
 ///   github.connect     nothing to open: `opened: false` when gh has an account, else how to add one
-/// Off (no `cloud-v2` harness), and whenever the bridge has never answered, each call goes to the host as before.
+/// Off (no `cloud-v2` harness), whenever the bridge has never answered, and whenever the gh login is not carried
+/// (`cloud.useMyGitHubLogin`, off by default: cmux#76200) or gh has no account, each call goes to the host: the cmux
+/// GitHub App's connection, its repositories and its install.
 import { translate } from "./i18n";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -134,26 +136,33 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
     if (!port.on()) return host(method, params);
     if (method === "github.status") {
       const picker = await read(null);
-      return picker ? cloudV2GitHubStatus(picker) : host(method, params);
+      return ownLogin(picker) ? cloudV2GitHubStatus(picker) : host(method, params);
     }
     if (method === "github.repos.list") {
       const query = typeof params.query === "string" && params.query.trim() ? params.query.trim() : null;
       const picker = await read(query);
-      if (!picker) return host(method, params);
-      if (!picker.accounts.length || !picker.carried) throw refusal("github.not_connected", "");
+      if (!ownLogin(picker)) return host(method, params);
       if (picker.error && !picker.repos.length)
         throw refusal(/rate limit/i.test(picker.error) ? "github.rate_limited" : "github.unavailable", picker.error);
       return { repos: picker.repos, truncated: picker.truncated };
     }
     if (method === "github.connect") {
+      // Known not carried (the default): Connect is the App's install at once, with no fresh read of the bridge first.
+      if (last && !ownLogin(last.picker)) return host(method, params);
       const picker = await read(null, true);
-      if (!picker) return host(method, params);
-      if (!picker.accounts.length) throw refusal("github.connect_failed", translate("cloudV2.github.noLogin"));
-      if (!picker.carried) throw refusal("github.connect_failed", translate("cloudV2.github.notCarried"));
+      if (!ownLogin(picker)) return host(method, params);
       // Connected already, and nothing of cmux's opens on GitHub: one more account is one more gh login on this
       // Mac, and a repository the accounts do not reach is GitHub's to share with them.
       return { opened: false };
     }
     return host(method, params);
   };
+}
+
+/// Whether the bridge's answer is the picker's connection: this Mac's gh login, carried (`cloud.useMyGitHubLogin`
+/// on) with an account. Otherwise (the setting is off by default, cmux#76200, or gh has no account) the cmux GitHub
+/// App is the connection: status, repositories and Connect are the app's own calls, so an installed App's
+/// repositories list in Add project's GitHub page and Connect opens its install.
+function ownLogin(picker: CloudV2Picker | undefined): picker is CloudV2Picker {
+  return picker !== undefined && picker.carried && picker.accounts.length > 0;
 }

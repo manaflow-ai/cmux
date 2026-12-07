@@ -140,29 +140,46 @@ test("a search is the words over the list; past it the bridge reads on only with
   expect(whole.asks).toEqual([]);
 });
 
-test("no gh account, or the login not carried: not connected, saying what to do; Connect says the same", async () => {
-  const none = rig(() => [answer({})]);
-  expect(await none.call("github.status", {})).toEqual({
-    state: "not_connected",
-    repos_scope: null,
-    own_login: true,
-    message: translate("cloudV2.github.noLogin"),
-  });
-  await expect(none.call("github.repos.list", { query: null })).rejects.toMatchObject({ code: "github.not_connected" });
-  await expect(none.call("github.connect", {})).rejects.toMatchObject({
-    code: "github.connect_failed",
-    message: translate("cloudV2.github.noLogin"),
-  });
-  expect(none.hosted).toEqual([]);
+// cmux#76200: sharing this Mac's gh login is off by default, so the cmux GitHub App is the picker's connection then:
+// an installed App's repositories list in Add project's GitHub page, and Connect opens its install.
+test("no gh account, or the login not carried: the cmux GitHub App's status, repositories and Connect", async () => {
+  for (const said of [answer({}), answer({ accounts: [me], carried: false })]) {
+    const r = rig(() => [said]);
+    expect(await r.call("github.status", {})).toEqual({ state: "not_connected", repos_scope: null });
+    expect(await r.call("github.repos.list", { query: null })).toEqual({ repos: [], truncated: false });
+    expect(await r.call("github.repos.list", { query: "acme" })).toEqual({ repos: [], truncated: false });
+    await r.call("github.connect", {});
+    expect(r.hosted).toEqual(["github.status", "github.repos.list", "github.repos.list", "github.connect"]);
+    // The bridge's own read is never a press: a search for more is not asked of it.
+    expect(r.asks).toEqual([]);
+  }
+});
 
-  const off = rig(() => [answer({ accounts: [me], carried: false })]);
-  expect(await off.call("github.status", {})).toMatchObject({
-    state: "not_connected",
-    message: translate("cloudV2.github.notCarried"),
-  });
-  await expect(off.call("github.connect", {})).rejects.toMatchObject({
-    message: translate("cloudV2.github.notCarried"),
-  });
+test("the login not carried: an installed App's repositories reach the folder menu's GitHub page", async () => {
+  const hosted: string[] = [];
+  const call = cloudV2GitHubCall(
+    {
+      on: () => true,
+      told: async (heard) => void heard(answer({ accounts: [me], carried: false })._meta),
+      ask: async () => {
+        throw new Error("permission.person_required");
+      },
+    },
+    async (method) => {
+      hosted.push(method);
+      return method === "github.status"
+        ? { state: "ready", repos_scope: "selected" }
+        : { repos: [repo("acme/app", true), repo("acme/site")], truncated: false };
+    },
+  );
+  const picker = createGitHubPicker(call);
+  picker.open();
+  for (let i = 0; i < 20 && !picker.snapshot().repos; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  const state = picker.snapshot();
+  expect(state.status).toMatchObject({ state: "ready", reposScope: "selected" });
+  expect(state.status?.ownLogin).toBeFalsy();
+  expect(state.repos?.map((item) => item.fullName)).toEqual(["acme/app", "acme/site"]);
+  expect(hosted).toEqual(["github.status", "github.repos.list"]);
 });
 
 test("Connect with an account reads again and opens nothing", async () => {
