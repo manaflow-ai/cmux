@@ -46,11 +46,6 @@ EXEMPT: dict[str, dict[str, str]] = {
         "build-nightly-app": "macOS nightly on owned minis with a kept ~/.cache/zig; nightly changes go "
         "through the nightly lane",
     },
-    "cloud-journey-prod.yml": {
-        "journey": "checks out feat-cmux-next (or a journey_ref on it), whose tree has no "
-        "ghostty-zig-packages action to call",
-        "preclaim": "checks out feat-cmux-next, whose tree has no ghostty-zig-packages action to call",
-    },
 }
 
 
