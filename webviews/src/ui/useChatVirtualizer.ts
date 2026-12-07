@@ -99,24 +99,30 @@ function remeasureMountedInInstance(instance: Virtualizer<HTMLDivElement, Elemen
 
 class StableKeyHolder {
   private version: string | number | undefined;
+  private box: { read: (index: number) => string | number };
   private fn: (index: number) => string | number;
-  private read: (index: number) => string | number;
 
   constructor(initialRead: (index: number) => string | number, initialVersion: string | number | undefined) {
-    this.read = initialRead;
+    this.box = { read: initialRead };
     this.version = initialVersion;
-    this.fn = (index: number) => this.read(index);
+    const box = this.box;
+    this.fn = (index: number) => box.read(index);
   }
 
   resolve(
     read: (index: number) => string | number,
     version: string | number | undefined,
   ): (index: number) => string | number {
-    this.read = read;
     if (version === undefined) return read;
     if (this.version !== version) {
+      // Keep each version's own `{ read }` box so `prevOptions.getItemKey` still reads the previous
+      // row keys while `Virtualizer.setOptions()` computes prepend/trim anchors.
       this.version = version;
-      this.fn = (index: number) => this.read(index);
+      const box = { read };
+      this.box = box;
+      this.fn = (index: number) => box.read(index);
+    } else {
+      this.box.read = read;
     }
     return this.fn;
   }

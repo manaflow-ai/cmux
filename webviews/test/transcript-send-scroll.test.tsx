@@ -619,13 +619,86 @@ test("in-place mid-list row ID replacement updates virtualizer keys and measurem
       scroller().dispatchEvent(new dom.window.Event("scroll"));
     });
     const swapped = rows.slice();
-    const targetIdx = 4;
+    const targetIdx = rows.findIndex((r, i) => i >= 2 && i < rows.length - 3 && r.kind === "assistant");
+    expect(targetIdx).toBeGreaterThanOrEqual(2);
     const oldId = swapped[targetIdx]!.id;
-    swapped[targetIdx] = { ...swapped[targetIdx]!, id: `${oldId}-replaced`, text: "Replaced mid-list row" };
+    const nextId = swapped[targetIdx + 1]!.id;
+    const nextTopBefore = parseFloat(
+      scroller().querySelector<HTMLElement>(`.acpmux-row[data-row-id="${nextId}"]`)!.style.top,
+    );
+    swapped[targetIdx] = {
+      ...swapped[targetIdx]!,
+      id: `${oldId}-replaced`,
+      text: Array.from({ length: 10 }, (_, i) => `Taller replacement paragraph ${i + 1}.`).join("\n\n"),
+    };
     rows = swapped;
     await render();
     expect(scroller().querySelector(`.acpmux-row[data-row-id="${oldId}-replaced"]`)).not.toBeNull();
     expect(scroller().querySelector(`.acpmux-row[data-row-id="${oldId}"]`)).toBeNull();
+    const nextTopAfter = parseFloat(
+      scroller().querySelector<HTMLElement>(`.acpmux-row[data-row-id="${nextId}"]`)!.style.top,
+    );
+    expect(nextTopAfter).toBeGreaterThan(nextTopBefore + 100);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("useChatVirtualizer preserves prepend anchor after measuring top row with versioned itemKeyVersion", async () => {
+  const { useChatVirtualizer } = await import("../src/ui/useChatVirtualizer");
+  const { useRef } = await import("react");
+  let latestApi: ReturnType<typeof useChatVirtualizer>["api"] | undefined;
+  let scrollEl: HTMLDivElement | null = null;
+  let ids = Array.from({ length: 20 }, (_, i) => `row-${i + 10}`);
+  let version = 1;
+
+  function PrependHarness({ items, ver }: { items: string[]; ver: number }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const v = useChatVirtualizer({
+      count: items.length,
+      getScrollElement: () => ref.current,
+      estimateSize: () => 50,
+      getItemKey: (index) => items[index] ?? index,
+      itemKeyVersion: ver,
+      measureElement: () => 60,
+      followOnAppend: false,
+      scrollEndThreshold: -1,
+      overscan: 2,
+      paddingStart: 0,
+      paddingEnd: 0,
+      initialOffset: 0,
+      initialRect: { width: 760, height: 600 },
+    });
+    latestApi = v.api;
+    return (
+      <div
+        ref={(node) => {
+          ref.current = node;
+          scrollEl = node;
+        }}
+      >
+        <div className="acpmux-spacer" style={{ height: v.totalSize }} />
+      </div>
+    );
+  }
+
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  try {
+    await act(async () => root.render(<PrependHarness items={ids} ver={version} />));
+    expect(scrollEl!.scrollTop).toBe(0);
+
+    // Measure row 0 (bumps itemSizeCacheVersion) right before prepending 10 older rows.
+    const node0 = dom.window.document.createElement("div");
+    node0.setAttribute("data-index", "0");
+    dom.window.document.body.appendChild(node0);
+    await act(async () => latestApi!.measureElement(node0));
+    node0.remove();
+
+    ids = [...Array.from({ length: 10 }, (_, i) => `row-${i}`), ...ids];
+    version += 1;
+    await act(async () => root.render(<PrependHarness items={ids} ver={version} />));
+    // Prepending 10 x 50px rows must shift scrollTop by +500px so `row-10` stays anchored at 0.
+    expect(scrollEl!.scrollTop).toBe(500);
   } finally {
     await act(async () => root.unmount());
   }

@@ -80,7 +80,7 @@ import { type ListGlide } from "./listEngine";
 import { ListEstimator } from "./listEstimate";
 import { jumpGlide } from "./listGlide";
 import { OlderAsk } from "./listOlderAsk";
-import { type OlderRoom, olderRoom } from "./listOlderRoom";
+import { type OlderRoom, mayGiveRoom, olderRoom } from "./listOlderRoom";
 import { useListArrivals } from "./useListArrivals";
 import { KeepFrom, SeenRows, unloadedTurns } from "./useListClient";
 import { useListJumpUp, useListSince } from "./useListJumpUp";
@@ -1226,7 +1226,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
     // Fast-path O(1): whole chats with no older/newer reserve skip allocating Float64Array(N) on every
     // streamed token while keeping `newerStateRef.total` current for any later jump into older history.
-    const o1BareRowsHeight = Math.max(0, totalSize - contentStart - origin - paddingEnd);
+    // `totalSize` from `virtualizer.getTotalSize()` subtracts `holdOffset`, so add it back for layout height.
+    const o1BareRowsHeight = Math.max(0, totalSize + holdOffset - contentStart - origin - paddingEnd);
     if (
       !loadsOlder &&
       !canLoadNewer &&
@@ -1246,13 +1247,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       return;
     }
     // Fast-path O(1): tail-only streamed tokens on a long chat do not alter `olderRoom` when layout
-    // width, row count, top row, and the older-reserve pin's top are unchanged; still refresh
+    // width, row count, top row, and the older-reserve pin's top are unchanged (and the chat is not
+    // in `mayGiveRoom` short-tail territory); still refresh `olderStateRef.reserve.height` and
     // `newerStateRef.total` in O(1) as the tail grows.
-    const existingPin = olderStateRef.current?.reserve;
+    const existingOlder = olderStateRef.current;
+    const existingPin = existingOlder?.reserve;
     const pinIdx = existingPin && rows[existingPin.pinIndex]?.id === existingPin.pinId ? existingPin.pinIndex : -1;
     const pinItem =
       pinIdx >= 0 && pinIdx < virtualizer.measurementsCache.length ? virtualizer.measurementsCache[pinIdx] : undefined;
-    const pinTop = pinItem ? Math.round((pinItem.start - contentStart - origin - holdOffset) * 10) : -1;
+    // `measurementsCache[pinIdx].start` is layout start (unshifted by `holdOffset`).
+    const pinTop = pinItem ? Math.round((pinItem.start - contentStart - origin) * 10) : -1;
+    const o1ContentWithRoom = contentStart + (existingOlder?.room ?? 0) + o1BareRowsHeight + baseBottomPadding;
     const meta = {
       sessionId,
       firstId: rows[0]?.id,
@@ -1271,9 +1276,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (
       !canLoadNewer &&
       rows.length > 2 &&
-      olderStateRef.current !== undefined &&
+      existingOlder !== undefined &&
       newerStateRef.current !== undefined &&
       pinTop >= 0 &&
+      !mayGiveRoom(existingOlder, o1ContentWithRoom, box.height) &&
       prevMeta !== null &&
       prevMeta.sessionId === meta.sessionId &&
       prevMeta.firstId === meta.firstId &&
@@ -1288,9 +1294,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       prevMeta.dragging === meta.dragging &&
       prevMeta.pinTop === meta.pinTop
     ) {
+      if (existingPin) {
+        olderStateRef.current = {
+          ...existingOlder,
+          reserve: { ...existingPin, height: existingPin.room + o1BareRowsHeight },
+        };
+      }
       newerStateRef.current = newerReserve(newerStateRef.current, {
         sessionId,
-        height: contentStart + Math.max(olderStateRef.current.room, footRoom) + o1BareRowsHeight + baseBottomPadding,
+        height: contentStart + Math.max(existingOlder.room, footRoom) + o1BareRowsHeight + baseBottomPadding,
         canLoadNewer: false,
       });
       reserveDirtyRef.current = false;
