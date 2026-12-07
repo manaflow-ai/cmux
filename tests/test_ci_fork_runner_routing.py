@@ -193,7 +193,7 @@ PR_CONTROL_JIT_LINE = re.compile(
 # literal (OWNED_EPHEMERAL_LABELS, checked where it is used), and no variable.
 LITERAL_EPHEMERAL_LINE = re.compile(
     r"^\s*runs-on:\s*" + re.escape("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ")
-    + r"'(blacksmith-\d+vcpu-ubuntu-2404|cmux-linux-\d+vcpu|cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*|cmux-gcp-gate-jit-x64|cmux-gcp-pr-control-jit-x64)' \}\}\s*(?:#.*)?$")
+    + r"'(blacksmith-\d+vcpu-ubuntu-2404|cmux-linux-\d+vcpu|cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*|cmux-gcp-pr-control-jit-x64)' \}\}\s*(?:#.*)?$")
 # Merge-gating checks: a ruleset requires them, so they must not depend on one runner provider.
 TRUSTED_RUNNER_JOBS = (
     ("backend-migrations.yml", "plan"),
@@ -290,9 +290,6 @@ OWNED_EPHEMERAL_LABELS = frozenset({
     # The required merge gates' label (GATE_JIT_LABEL): the same one-job JIT VMs, which backend-migrations' trusted
     # jobs now name as a literal.
     "cmux-need-gate",
-    # The same gate carriers under the gate's old name: cla.yml and cla-policy-guard.yml keep it until a reviewed CLA
-    # policy PR moves them (scripts/ci/validate-cla-policy.rb pins both files byte for byte from base).
-    "cmux-gcp-gate-jit-x64",
     # web-complexity-trusted.yml's control label: a trusted policy file the complexity gate lets move only in its own
     # reviewed update.
     "cmux-gcp-pr-control-jit-x64",
