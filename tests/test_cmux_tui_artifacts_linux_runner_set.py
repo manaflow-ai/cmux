@@ -100,8 +100,8 @@ NIGHTLY_TAIL_JOBS = ("next-feat-build", "fixit-handoff", "record-input-pass", "p
                      "point-machine-channel", "point-mac-live-channel", "request-image-roll", "request-nightly-next",
                      "notify-unpublished-tree", "drop-build-artifacts")
 NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS + NIGHTLY_TAIL_JOBS
-# #75617: vars.CMUX_TUI_NIGHTLY_RUNNER overrides the pin's label; unset, the pin is the nightly label.
-NIGHTLY_ARM = "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && (vars.CMUX_TUI_NIGHTLY_RUNNER || 'cmux-gcp-nightly-x64') || "
+# #75673: the nightly path's pin is the nightly label itself on every attempt (the workflow reads no override).
+NIGHTLY_ARM = "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || "
 # #75561: a compound cmux-linux route reads the Linux overflow switch ahead of its one label.
 OVERFLOW_READ = "vars.CI_OVERFLOW_LINUX || "
 # Runner variables these routes read that the repository leaves unset: the overrides (#75617) and the overflow

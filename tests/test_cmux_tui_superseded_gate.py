@@ -110,16 +110,16 @@ class SupersededGateTest(unittest.TestCase):
         # The one Linux label (scripts/ci/one_linux_label.py), never GitHub-hosted for an own-branch push (its
         # queue waited hours on 2026-11-18).
         self.assertEqual(gate["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && "
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                          "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
                          "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == "
                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-                         "'ubuntu-24.04' || 'cmux-linux' }}")
+                         "'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
         self.assertNotIn("environment", gate, "the gate must hold no secret")
         self.assertEqual(gate.get("continue-on-error"), "true", "a failed gate must not fail the run")
         mine, theirs = step(gate, "stale"), step(preflight, "stale")
         self.assertIn(SCRIPT, mine["run"])
-        # tree-preflight's step adds the coalescing-window arguments (#51879); the gate asks the same question.
+        # tree-preflight asks the gate's question (run to completion dropped its coalescing-window arguments).
         self.assertTrue(theirs["run"].startswith(mine["run"]), (mine["run"], theirs["run"]))
         # Same inputs, but tree-preflight's REST reads go out on a CI pool token first (the gate holds no secret).
         token_keys = {"GH_TOKEN", "GH_TOKEN_SPARES"}
