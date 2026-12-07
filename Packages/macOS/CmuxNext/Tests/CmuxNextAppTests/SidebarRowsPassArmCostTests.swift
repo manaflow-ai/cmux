@@ -107,12 +107,12 @@ struct SidebarRowsPassArmCostTests {
         /// The pass with its two halves timed: the tracked sections walk, and the fill (a walk of every row, by design).
         func timedPass(cached: Bool = true, context: Int = 0, onChange: @escaping @Sendable () -> Void = {}) -> (sections: [SidebarRowSection], sectionsMs: Double, fillMs: Double) {
             let start = ContinuousClock.now
-            let mapped = withObservationTracking {
+            let mapped = withObservationTracking({
                 feed.beginPass(inputs: [0] as [AnyHashable])
                 return SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: window.profileID,
                                               rows: feed.rowSource, listing: feed.listingSource,
                                               remote: cached ? RemoteSectionCache.Use(feed: feed, context: context) : nil)
-            } onChange: onChange
+            }, onChange: onChange)
             let filled = ContinuousClock.now
             let sections = feed.fill(mapped)
             return (sections, SidebarRowsPassArmCostTests.ms(filled - start), SidebarRowsPassArmCostTests.ms(.now - filled))
