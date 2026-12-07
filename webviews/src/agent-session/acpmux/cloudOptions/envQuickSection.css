@@ -74,8 +74,7 @@
   flex: none;
   font-size: var(--text-control);
   line-height: var(--text-control--line-height);
-  font-weight: 500;
-  letter-spacing: -0.005em;
+  font-weight: 400;
   color: var(--ds-color-fg, var(--agent-text));
 }
 
@@ -316,13 +315,11 @@
 
 .cloud-options-envq-input-value.ui-input[type="password"] {
   color: var(--cmux-text-secondary, var(--agent-muted));
-  letter-spacing: 0.08em;
 }
 
 .cloud-options-envq-input-value.ui-input[type="password"]:focus,
 .cloud-options-envq-input-value.ui-input[type="text"] {
   color: var(--ds-color-fg, var(--agent-text));
-  letter-spacing: normal;
 }
 
 /* Slightly quieter surface on the trailing blank add row to separate saved rows from the add slot. */
