@@ -668,7 +668,7 @@ impl Mux {
                     self.emit(MuxEvent::TreeSelectionChanged(None));
                 }
             }
-            ResourceCloseTreePublication::Published => {}
+            ResourceCloseTreePublication::Published | ResourceCloseTreePublication::Unchanged => {}
         }
         if let Some(workspace) = effects.presentation_changed {
             self.emit(MuxEvent::WorkspacePresentationChanged(workspace));
@@ -910,8 +910,8 @@ impl Mux {
                 || kept.is_some_and(|kept| workspace_selection_moved(state, &projected, kept))
         };
         let presentation_changed = kept.filter(|kept| {
-            crate::tree_wire::workspace_tab_rollups(state, notifications, *kept)
-                != crate::tree_wire::workspace_tab_rollups(&projected, notifications, *kept)
+            crate::tree_wire::workspace_derived_fields(state, notifications, *kept)
+                != crate::tree_wire::workspace_derived_fields(&projected, notifications, *kept)
         });
         // The workspace revision is filled from the atomic registry commit.
         if let Some(delta) = &mut delta {
