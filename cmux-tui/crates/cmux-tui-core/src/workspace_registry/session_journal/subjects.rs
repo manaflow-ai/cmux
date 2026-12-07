@@ -2,10 +2,28 @@
 
 use super::*;
 
-pub(super) fn collect_patch_subjects(
-    patch: &ResourcePatch,
+/// The subjects of one resource record, before their ancestors: the
+/// resources of the commit's patch and each public id in its result and its
+/// changes, where `documents` names what a document of the changes gives
+/// ([`DocumentSubjects`]).
+pub(super) fn collect_record_subjects(
+    patch: Option<&ResourcePatch>,
+    result: &Value,
+    changes: &Value,
+    documents: Option<&DocumentSubjects>,
     subjects: &mut BTreeSet<JournalSubject>,
 ) {
+    if let Some(patch) = patch {
+        collect_patch_subjects(patch, subjects);
+    }
+    collect_subjects(result, subjects);
+    match documents {
+        Some(documents) => collect_change_subjects(changes, documents, subjects),
+        None => collect_subjects(changes, subjects),
+    }
+}
+
+fn collect_patch_subjects(patch: &ResourcePatch, subjects: &mut BTreeSet<JournalSubject>) {
     for change in &patch.changes {
         match change {
             ResourceChange::UpsertWorkspace { workspace, active_screen, .. } => {
@@ -143,6 +161,102 @@ pub(super) fn collect_subjects(value: &Value, subjects: &mut BTreeSet<JournalSub
             }
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+/// What a commit says about the subjects of a document that its changes
+/// state whole: a window record (`state/window_records.rs`).
+///
+/// A resource record names every public id of its changes as a subject
+/// ([`collect_subjects`]), and each subject is a row of
+/// `journal_subject_index` and an entry of its by-subject index, on a page of
+/// its own (the ids are random). A document that its owner stores whole on
+/// each change holds far more ids than one write changes: a window record
+/// holds the selected tab of each pane the window showed, so each put named
+/// about 100 tabs and, with their panes, screens and workspaces, 190 to 300
+/// subjects (about 340 pages of the write-ahead log for one put, measured on
+/// a registry of 1,449 workspaces).
+///
+/// So the `state_upsert` values of `resource` give no subject, and the record
+/// names the ids in `changed` in their place: the ids that the write put
+/// into the document or took out of it ([`changed_public_ids`]). An object
+/// that the document only keeps is no subject of the write, as a workspace
+/// is no subject of an order change that only moves it.
+pub(crate) struct DocumentSubjects {
+    pub(crate) resource: &'static str,
+    pub(crate) changed: BTreeSet<String>,
+}
+
+/// The public ids that a write of a document changed: those `new` holds at a
+/// place where `old` does not hold them, and those `old` held at a place
+/// where `new` no longer holds them (a move names its source and its
+/// destination). A place is the object keys on the way to a value. A position
+/// in an array is no place: an array whose items only moved gives nothing.
+/// With no `old`, each id of `new`.
+pub(crate) fn changed_public_ids(old: Option<&Value>, new: &Value) -> BTreeSet<String> {
+    let mut changed = BTreeSet::new();
+    collect_changed_ids(old, Some(new), &mut changed);
+    changed
+}
+
+fn collect_changed_ids(old: Option<&Value>, new: Option<&Value>, changed: &mut BTreeSet<String>) {
+    if old == new {
+        return;
+    }
+    if let (Some(Value::Object(old)), Some(Value::Object(new))) = (old, new) {
+        for (key, value) in new {
+            collect_changed_ids(old.get(key), Some(value), changed);
+        }
+        for (key, value) in old {
+            if !new.contains_key(key) {
+                collect_changed_ids(Some(value), None, changed);
+            }
+        }
+        return;
+    }
+    // A string, an array, a value of another kind, or a value that one side
+    // lacks: the ids that one side holds and the other does not.
+    let ids = |value: Option<&Value>| {
+        let mut subjects = BTreeSet::new();
+        if let Some(value) = value {
+            collect_subjects(value, &mut subjects);
+        }
+        subjects.into_iter().map(|subject| subject.id).collect::<BTreeSet<_>>()
+    };
+    let (before, now) = (ids(old), ids(new));
+    changed.extend(before.symmetric_difference(&now).cloned());
+}
+
+/// [`collect_subjects`] of a record's changes, where the `state_upsert`
+/// values of `documents.resource` give no subject and `documents.changed`
+/// gives the subjects of those documents ([`DocumentSubjects`]).
+fn collect_change_subjects(
+    changes: &Value,
+    documents: &DocumentSubjects,
+    subjects: &mut BTreeSet<JournalSubject>,
+) {
+    let Some(changes) = changes.as_array() else {
+        collect_subjects(changes, subjects);
+        return;
+    };
+    for change in changes {
+        let document = change.get("kind").and_then(Value::as_str) == Some("state_upsert")
+            && change.get("resource").and_then(Value::as_str) == Some(documents.resource);
+        match change.as_object() {
+            Some(fields) if document => {
+                for (key, value) in fields {
+                    if key != "value" {
+                        collect_subjects(value, subjects);
+                    }
+                }
+            }
+            _ => collect_subjects(change, subjects),
+        }
+    }
+    for id in &documents.changed {
+        if let Some(kind) = public_id_kind(id) {
+            subjects.insert(JournalSubject { kind: kind.into(), id: id.clone() });
+        }
     }
 }
 
