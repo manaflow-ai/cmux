@@ -16,7 +16,21 @@ final class OnboardingPageImages {
 
     private var drawn: [String: Image] = [:]
     @ObservationIgnored private var pending: Set<String> = []
+    @ObservationIgnored private var installedBrowserCache: [String: URL?] = [:]
     @ObservationIgnored private let grantIcons = ComputerUseGrantIcon.Cache()
+
+    /// Resolves the installed `.app` bundle for `browser` using the same bundle-id and
+    /// `/Applications` + `~/Applications` lookup as `BrowserSourceDetector`; returns nil when
+    /// only a leftover profile folder exists on disk.
+    func installedBrowserURL(_ browser: ImportBrowser, appURL: URL?) -> URL? {
+        if let appURL { return appURL }
+        if let cached = installedBrowserCache[browser.rawValue] { return cached }
+        let resolved = browser.bundleIDs.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
+            ?? browser.appNames.lazy.compactMap(ImportEnvironment.applicationNamed).first
+            ?? ImportEnvironment.applicationNamed(browser.displayName)
+        installedBrowserCache[browser.rawValue] = resolved
+        return resolved
+    }
 
     /// The agent's mark (`AgentSignInSource.agentIcon`, a template image at 24 pt); the generic glyph without one.
     func agent(_ agent: OnboardingAgent, source: (any AgentSignInSource)?) -> Image? {
@@ -29,12 +43,13 @@ final class OnboardingPageImages {
         return encode(key, side: 24, template: mark == nil || image.isTemplate) { NSImage(cgImage: bitmap, size: .zero) }
     }
 
-    /// The browser's app icon at 30 pt: its app, else one with its bundle id, else the generic glyph.
+    /// The browser's app icon at 30 pt: its app, else one with its bundle id or app name, else the generic glyph.
     func browser(_ browser: ImportBrowser, appURL: URL?) -> Image? {
         let key = "browser:\(browser.rawValue):\(appURL?.path ?? "")"
         if let image = drawn[key] { return image }
         guard !pending.contains(key) else { return nil }
         let bundleIDs = browser.bundleIDs
+        let appNames = browser.appNames
         let name = browser.displayName
         let generic = Self.bitmap(NSImage.icon(.browser, size: 30), side: 30)
         return encode(key, side: 30) {
@@ -44,8 +59,11 @@ final class OnboardingPageImages {
                     return NSWorkspace.shared.icon(forFile: url.path)
                 }
             }
-            let conventional = "/Applications/\(name).app"
-            if FileManager.checked.fileExists(atPath: conventional) { return NSWorkspace.shared.icon(forFile: conventional) }
+            for candidate in appNames + [name] {
+                if let url = ImportEnvironment.applicationNamed(candidate) {
+                    return NSWorkspace.shared.icon(forFile: url.path)
+                }
+            }
             return generic.map { NSImage(cgImage: $0, size: .zero) }
         }
     }

@@ -1,0 +1,26 @@
+{
+  "id": "workspaces-large-type",
+  "title": "Workspaces at every text size up to AX5: the connection pill takes its own room over the list (it never covers the \"Needs You\" title or the first row), and a workspace's name wraps only between words",
+  "source": [
+    "regression:workspaces-large-type"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspacesBannerReaderTests",
+    "CmuxMobileWorkspacesTests/WorkspaceRowLargeTypeTests",
+    "CmuxMobileWorkspacesTests/WorkspaceRowBlankLineTests",
+    "CmuxMobileShellTests/BannerContentInsetTests"
+  ],
+  "ui": [
+    "WorkspacesLargeTypeUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/BannerContentInset.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListColumn.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Screens.swift",
+    "cmux-next-ios/UITests/WorkspacesLargeTypeUITests.swift"
+  ]
+}

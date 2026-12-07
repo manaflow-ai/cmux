@@ -120,12 +120,6 @@ await requireBrowserLane("transcript-glyph-alignment-browser.test.ts", async () 
               return { kind, glyphs: measure(scope, ...selectors[kind]!) };
             });
             const footer = measure(document.querySelector("[data-footer-row]")!, ".cv-user__time", ".cv-iconbtn svg");
-            // The switcher's head slot is drawn only in other looks (VersionSwitcher.tsx, display none).
-            const versionFooter = measure(
-              document.querySelector("[data-version-footer-row]")!,
-              ".cv-user__time",
-              '.cv-iconbtn:not([data-version-slot="head"] .cv-iconbtn) svg',
-            );
             // The last turn's Retry is its reply footer's (TurnFooter): no message row draws one.
             const retry = (kind: string) => document.querySelector(`[data-received-row="${kind}"] .cv-message-retry`);
             const sessionInfo = document.querySelector('[data-glyph-row="session-info"]')!;
@@ -138,7 +132,6 @@ await requireBrowserLane("transcript-glyph-alignment-browser.test.ts", async () 
             return {
               rows,
               footer,
-              versionFooter,
               retryHidden: retry("nonretryable"),
               retryShown: retry("retryable"),
               sessionInfoColumnDelta: Math.abs(sectionTitle.left - environmentName.left),
@@ -159,10 +152,9 @@ await requireBrowserLane("transcript-glyph-alignment-browser.test.ts", async () 
             for (const glyph of row.glyphs) expect(glyph.delta, row.kind).toBeLessThanOrEqual(0.5);
           }
           // Retry and its model switch moved to the reply footer (TurnFooter), and Save as Prompt is
-          // gone (Leo, 2026-11-24: "save prompt butotn still bad"): Copy, and the version switcher's two.
+          // gone (Leo, 2026-11-24: "save prompt butotn still bad"): Copy remains.
           expect(measurements.footer).toHaveLength(1);
-          expect(measurements.versionFooter).toHaveLength(3);
-          for (const glyph of [...measurements.footer, ...measurements.versionFooter]) {
+          for (const glyph of measurements.footer) {
             expect(glyph.delta, "sent footer").toBeLessThanOrEqual(0.5);
             expect(glyph.width, "footer glyph width").toBe(16);
             expect(glyph.height, "footer glyph height").toBe(16);

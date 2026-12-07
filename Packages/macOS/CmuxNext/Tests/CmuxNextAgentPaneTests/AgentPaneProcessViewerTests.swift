@@ -90,6 +90,14 @@ struct AgentPaneProcessViewerTests {
             #expect(info.isBackgroundTaskViewer)
             #expect(info.programATabCloseAsksAbout == nil, "\(foreground)")
         }
+        // A Cloud v2 machine's terminal runs the bridge's `term` as its program: the machine's shell, which asks nothing.
+        let bridge = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux-cloud-v2-bridge"
+        let cloud = TerminalProcessInfoRequest.Response(pid: 1, command: "/usr/bin/env CMUX_CLOUD_V2_URL=https://api.example/v1/cloud/v2 BUN_OPTIONS= \(bridge) term --thread th_1", foregroundExecutable: bridge)
+        #expect(cloud.isCloudMachineTerminal)
+        #expect(cloud.programATabCloseAsksAbout == nil)
+        #expect(cloud.runningProgram == "cmux-cloud-v2-bridge", "a workspace or window close still asks")
+        let other = TerminalProcessInfoRequest.Response(pid: 1, command: "zsh", foregroundExecutable: bridge)
+        #expect(other.programATabCloseAsksAbout == "cmux-cloud-v2-bridge", "the bridge run by hand in a shell still asks")
         let build = TerminalProcessInfoRequest.Response(pid: 1, command: "npm run dev", foregroundExecutable: "/opt/homebrew/bin/node")
         #expect(build.programATabCloseAsksAbout == "node", "another program still asks")
         let editor = TerminalProcessInfoRequest.Response(pid: 1, command: "vim process show --follow --session notes", foregroundExecutable: "/usr/bin/vim")

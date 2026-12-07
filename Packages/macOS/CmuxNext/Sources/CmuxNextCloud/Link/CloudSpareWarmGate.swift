@@ -19,20 +19,28 @@ import Foundation
         self.now = now
     }
 
-    /// True when `account`'s warm may start now; it then counts as running until ``ended(_:)``.
-    public func admit(_ account: String) -> Bool {
+    private static func key(_ account: String, size: (cpu: Int, memoryMb: Int, diskMb: Int)?) -> String {
+        guard let size else { return account }
+        return "\(account)|\(size.cpu)x\(size.memoryMb)x\(size.diskMb)"
+    }
+
+    /// True when `account`'s warm for `size` may start now; it then counts as running until ``ended(_:size:)``.
+    /// A warm for a different concrete `size` has its own slot so picking a size in Cloud options right after
+    /// an activation or default warm still pre-warms that size.
+    public func admit(_ account: String, size: (cpu: Int, memoryMb: Int, diskMb: Int)? = nil) -> Bool {
+        let slot = Self.key(account, size: size)
         let at = now()
-        if running.contains(account) || started[account].map({ at - $0 < Self.gap }) == true {
+        if running.contains(slot) || started[slot].map({ at - $0 < Self.gap }) == true {
             skipped += 1
             return false
         }
-        running.insert(account)
-        started[account] = at
+        running.insert(slot)
+        started[slot] = at
         return true
     }
 
-    /// `account`'s warm ended (answered, refused, or never asked).
-    public func ended(_ account: String) {
-        running.remove(account)
+    /// `account`'s warm for `size` ended (answered, refused, or never asked).
+    public func ended(_ account: String, size: (cpu: Int, memoryMb: Int, diskMb: Int)? = nil) {
+        running.remove(Self.key(account, size: size))
     }
 }

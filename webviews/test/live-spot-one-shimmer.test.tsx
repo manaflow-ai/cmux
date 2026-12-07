@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture prompts and tool titles, not shipped UI.
 // The live spot (the running turn's "Thinking" line, Thinking.tsx) draws every status under ONE shimmer, and a turn the agent runs on its own
 // (a helper finished, a message to send) has that line too. Leo, 2026-11-22: "these situations,
-// there's no glimmer because... well shit i dont know. you sending messages or whatever aren't being
+// there's no glimmer because... well stuff i dont know. you sending messages or whatever aren't being
 // accounted properly a la the "thinking" thing." and "the "waiting" also shouldnt be special cased as
 // white. all in the "thinking" spot should glimmer like that". Scenarios ST-03 and ST-04.
 import { afterEach, expect, test } from "bun:test";

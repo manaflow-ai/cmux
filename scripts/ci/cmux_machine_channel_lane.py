@@ -18,6 +18,11 @@ unfinished), and takes:
 
 A read that fails prints run_number % LANES, the old rule. Read-only: one runs read and one jobs read per in-flight
 run (at most MAX_RUNS), on the plan job's App token (tests/test_ci_no_github_token_polling.py).
+
+QUOTA_FALLBACK: the App's hourly quota runs out in bursts (4 of 34 plan jobs, 04:47-04:50Z 2026-12-01: "API rate
+limit exceeded for installation"), and run 46394397070 (09:51Z 2026-11-30) then fell back to run_number % 3 and
+queued 12.7 min behind a busy lane. A 403 or 429 on the App token is asked once more on GH_FALLBACK_TOKEN, the
+run's own GITHUB_TOKEN: a handful of reads, no loop, so it polls nothing on the shared budget.
 """
 
 from __future__ import annotations
@@ -51,14 +56,27 @@ def log(msg: str) -> None:
     print(f"lane: {msg}", file=sys.stderr)
 
 
-def github_api(repo: str, token: str) -> Api:
-    def get(path: str) -> object:
+def github_api(repo: str, token: str, fallback: str = "") -> Api:
+    """GET on TOKEN; on a rate-limit refusal, once more on FALLBACK (QUOTA_FALLBACK, see the module doc)."""
+    def once(path: str, tok: str, tries: int) -> object:
         req = urllib.request.Request(
             f"https://api.github.com/repos/{repo}/{path}",
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+            headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
         )
-        _, body, _ = gh_http.request(req, 20, raise_errors=True)
+        _, body, _ = gh_http.request(req, 20, raise_errors=True, tries=tries, rate_budget_s=None if tries > 1 else 0)
         return json.loads(body)
+
+    def get(path: str) -> object:
+        if not fallback:
+            return once(path, token, gh_http.TRIES)
+        try:
+            # One try, no sleep on a spent App quota: the run token's own budget answers now.
+            return once(path, token, 1)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (403, 429):
+                raise
+            log(f"{path}: HTTP {exc.code} on the App token; asking once on the run token")
+            return once(path, fallback, 1)
 
     return get
 
@@ -129,7 +147,8 @@ def main(argv: list[str]) -> int:
         log(f"no token: run_number % {args.lanes}")
         print(run_number % args.lanes)
         return 0
-    api = github_api(os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"), token)
+    api = github_api(os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"), token,
+                     os.environ.get("GH_FALLBACK_TOKEN", ""))
     ref = os.environ.get("GITHUB_REF_NAME", "feat-cmux-next")
     print(pick(api, ref, int(os.environ.get("GITHUB_RUN_ID", "0") or 0), run_number, args.lanes))
     return 0

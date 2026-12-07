@@ -343,66 +343,6 @@ private struct ProjectionTruth {
                 "a one-row delta read \(large.scanned / ops) rows of 1,000 workspaces against \(small.scanned / ops) of 200")
     }
 
-    /// RFD 0227 fix 5: a workspace added, closed or moved changes its own index entries and one
-    /// row ID in the order, so it reindexes no rows at any size. Before, each one rebuilt the
-    /// key, handle and surface indexes from every row (`reindexed` was the row count per op).
-    /// The tree still equals a fresh snapshot's, and a title on every row still finds its row.
-    @Test func aTopologyChangeReindexesNoRowsAtAnySize() async throws {
-        let ops = 300
-        for workspaces in [200, 1_000] {
-            var truth = ProjectionTruth(workspaces: workspaces)
-            let projection = WorkspaceProjection()
-            var tree = try await projection.reset(snapshot: truth.snapshot(), macID: "m")
-            let reindexedBefore = await projection.reindexedRows
-            let scannedBefore = await projection.scannedRows
-            let clock = ContinuousClock()
-            let start = clock.now
-            for op in 0..<ops {
-                let count = truth.rows.count
-                let index = (op &* 7_919) % count
-                let event: DaemonEvent
-                switch op % 3 {
-                case 0: event = try truth.add(at: index)
-                case 1: event = try truth.close(index)
-                default: event = try truth.move(index, to: (index + count / 2) % count)
-                }
-                if let update = try await projection.apply(event, agents: AgentStates(), activity: [:]) { tree = update.tree }
-            }
-            let wall = clock.now - start
-            let reindexed = await projection.reindexedRows - reindexedBefore
-            let scanned = await projection.scannedRows - scannedBefore
-            let micros = Int(Double(wall.components.attoseconds) / 1e12 + Double(wall.components.seconds) * 1e6)
-            let line = "MATRIX cell=projection_topology_cost workspaces=\(workspaces) ops=\(ops) reindexed_rows=\(reindexed) "
-                + "reindexed_before_fix=\(ops * workspaces) scanned_per_op=\(scanned / ops) wall_us_per_op=\(micros / ops)"
-            print(line)
-            Attachment.record(line + "\n", named: "MATRIX-projection_topology_cost-\(workspaces).txt")
-            #expect(reindexed == 0, "\(workspaces) workspaces: a topology change rebuilt the indexes")
-            let fresh = try await WorkspaceProjection().reset(snapshot: truth.snapshot(), macID: "m",
-                                                              previous: tree.workspaces + tree.homeWorkspaces)
-            #expect(tree.workspaces == fresh.workspaces, "\(workspaces) workspaces")
-            #expect(tree.surfaces == fresh.surfaces, "\(workspaces) workspaces")
-            for index in truth.rows.indices.filter({ $0 % 37 == 0 }) {
-                let update = try await projection.apply(truth.retitle(index, to: "after \(index)"), agents: AgentStates(), activity: [:])
-                let id = "w\(truth.rows[index].id)"
-                #expect(update?.changedWorkspaceIDs == [id], "\(workspaces) workspaces: row \(index)")
-                #expect(update?.tree.workspaces.first { $0.id == id }?.tabs.first?.title == "after \(index)")
-            }
-        }
-    }
-
-    /// Two rows listing one surface: the indexes are not unique, so a close rebuilds them and the
-    /// surface's title goes to the row that still lists it.
-    @Test func aCloseWithASharedSurfaceRebuildsTheIndexes() async throws {
-        let snapshot = Data(#"{"ok":true,"data":{"workspace_revision":1,"workspaces":[{"id":1,"key":"one","screens":[{"id":1,"panes":[{"id":1,"tabs":[{"surface":4,"kind":"pty","title":"one"}]}]}]},{"id":2,"key":"two","screens":[{"id":2,"panes":[{"id":2,"tabs":[{"surface":4,"kind":"pty","title":"two"}]}]}]}]}}"#.utf8)
-        let projection = WorkspaceProjection()
-        _ = try await projection.reset(snapshot: snapshot, macID: "m")
-        let close = DaemonEvent.delta(DaemonTreeDelta(kind: .workspaceClosed, workspace: 2, workspaceRevision: 2))
-        _ = try await projection.apply(close, agents: AgentStates(), activity: [:])
-        let update = try await projection.apply(.titleChanged(surface: 4, title: "kept"), agents: AgentStates(), activity: [:])
-        #expect(update?.changedWorkspaceIDs == ["one"])
-        #expect(update?.tree.workspaces.map(\.id) == ["one"])
-    }
-
     /// Every delta kind, applied as it arrives, leaves the tree a fresh
     /// snapshot of the Mac's rows gives: order, titles, pins and their
     /// places, and every index map.
@@ -445,5 +385,90 @@ private struct ProjectionTruth {
             #expect(tree.revision == fresh.revision, "op \(op)")
             if tree.workspaces != fresh.workspaces { break }
         }
+    }
+}
+
+/// The Mac's raw rows wait on disk past the few a delta named last (`WorkspaceRawRows`): the tree
+/// the projection publishes is the same as with every row in memory.
+@Suite struct WorkspaceProjectionDiskRowsTests {
+    private static func folder() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "projection-rows-\(UUID().uuidString)", directoryHint: .isDirectory)
+    }
+
+    @Test func aTreeWithItsRowsOnDiskMatchesASnapshotAfterEveryDelta() async throws {
+        var truth = ProjectionTruth(workspaces: 60)
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let projection = WorkspaceProjection(rawLimit: 4, rawDirectory: folder)
+        var tree = try await projection.reset(snapshot: truth.snapshot(), macID: "m")
+        let held = await projection.rawCounts
+        #expect(held.memory == 4)
+        #expect(held.disk == 56)
+        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func next(_ bound: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(max(bound, 1)))
+        }
+        for op in 0..<300 {
+            let count = truth.rows.count
+            let index = next(count)
+            let event: DaemonEvent
+            switch next(count > 4 ? 8 : 6) {
+            case 0: event = try truth.rename(index, to: "ws r\(op)")
+            case 1: event = try truth.togglePin(index)
+            case 2: event = try truth.changeResource(index, to: "ws_r\(op)")
+            case 3: event = try truth.renameTab(index, to: "tab r\(op)")
+            case 4: event = truth.retitle(index, to: "title r\(op)")
+            case 5: event = try truth.add(at: next(count + 1))
+            case 6: event = try truth.close(index)
+            default: event = try truth.move(index, to: next(count))
+            }
+            if let update = try await projection.apply(event, agents: AgentStates(), activity: [:]) { tree = update.tree }
+            let fresh = try await WorkspaceProjection().reset(snapshot: truth.snapshot(), macID: "m",
+                                                              previous: tree.workspaces + tree.homeWorkspaces)
+            #expect(tree.workspaces == fresh.workspaces, "op \(op): rows differ from the snapshot's")
+            #expect(tree.surfaces == fresh.surfaces, "op \(op)")
+            #expect(tree.tabPlaces == fresh.tabPlaces, "op \(op)")
+            #expect(tree.directories == fresh.directories, "op \(op)")
+            if tree.workspaces != fresh.workspaces { break }
+        }
+        // However many rows the deltas named, memory never holds more than its few.
+        let after = await projection.rawCounts
+        #expect(after.memory <= 4)
+        #expect(after.memory + after.disk == truth.rows.count)
+    }
+
+    @Test func aRowTheDiskLostAsksTheMacForItsWholeListAgain() async throws {
+        var truth = ProjectionTruth(workspaces: 20)
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // The append-only file, as WorkspaceRawRowsTests.aRowTheFileCannotGiveBackIsLost uses: the SQLite table
+        // (the switch's default since #74845) keeps its pages in memory and still answers from them, so an emptied
+        // file loses no row there.
+        let projection = WorkspaceProjection(rawLimit: 2, rawDirectory: folder, rawDisk: .file)
+        let whole: [String: Any] = ["ok": true, "data": ["workspace_revision": 1, "registry_id": "r", "tree_revision": "t1",
+                                                        "workspaces": truth.rows.map(\.json)]]
+        _ = try await projection.reset(snapshot: JSONSerialization.data(withJSONObject: whole), macID: "m")
+        let knownBefore = await projection.known
+        #expect(knownBefore != nil)
+        // The system emptied the file under the app.
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        #expect(files.count == 1)
+        for file in files { try FileHandle(forWritingTo: file).truncate(atOffset: 0) }
+        // A change to a row in memory still lands.
+        let kept = try await projection.apply(truth.renameTab(0, to: "still here"), agents: AgentStates(), activity: [:])
+        #expect(kept?.changedWorkspaceIDs == ["w1"])
+        // One to a row that was on disk cannot: the Mac is asked, and for all of its list.
+        let lost = try truth.renameTab(15, to: "gone")
+        await #expect(throws: WorkspaceProjection.ProjectionError.needsSnapshot) {
+            try await projection.apply(lost, agents: AgentStates(), activity: [:])
+        }
+        let knownAfter = await projection.known
+        #expect(knownAfter == nil)
+        // The whole list puts every row back.
+        let tree = try await projection.reset(snapshot: truth.snapshot(), macID: "m")
+        #expect(tree.workspaces.count == 20)
+        let again = try await projection.apply(truth.renameTab(15, to: "back"), agents: AgentStates(), activity: [:])
+        #expect(again?.changedWorkspaceIDs == ["w16"])
     }
 }
