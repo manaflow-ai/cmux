@@ -618,6 +618,11 @@ impl Hub {
                 value = kept;
             } else if live_update {
                 note_live_tool(&tap_session, value.pointer("/params/update"));
+                // An ACP agent's command past its foreground wait, logged first
+                // (`acp_background.rs`).
+                if let Some(params) = value.get("params") {
+                    tap_hub.acp_background(&tap_session, params);
+                }
             }
             // A state update that repeats what the log last kept is not logged again; the
             // session's meta took it already (`update_repeats.rs`).

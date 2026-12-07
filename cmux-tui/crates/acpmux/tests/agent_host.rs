@@ -12,6 +12,8 @@ mod answer_after_reattach;
 mod carried_hold;
 #[path = "agent_host/claude_record.rs"]
 mod claude_record;
+#[path = "agent_host/codex_pool_keeper.rs"]
+mod codex_pool_keeper;
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
 #[path = "agent_host/managed_suggestions.rs"]

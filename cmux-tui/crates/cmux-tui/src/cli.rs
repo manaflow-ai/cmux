@@ -142,6 +142,8 @@ mod cloud_start_chat;
 #[cfg(unix)]
 mod cloud_team_keys;
 #[cfg(unix)]
+mod cloud_watch;
+#[cfg(unix)]
 mod cloud_web_session;
 #[cfg(unix)]
 mod cloud_wire_watch;
@@ -1254,8 +1256,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_hands::run_if_requested(args))
         .or_else(|| cloud_apps_relay::run_if_requested(args))
         .or_else(|| cloud_automation_relay::run_if_requested(args))
-        .or_else(|| cloud_pair_invite_watch::run_if_requested(args))
-        .or_else(|| cloud_wire_watch::run_if_requested(args))
+        .or_else(|| cloud_watch::run_if_requested(args))
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
         .or_else(|| cloud_install_post::run_if_requested(args))
         .or_else(|| cloud_web_session::run_if_requested(args))
@@ -1832,12 +1833,15 @@ fn scan_globals(
     Ok((global, command))
 }
 
-/// `machine add|revoke|rotate|vault`'s value-less switches (`machine_join::own_switch`) and
-/// the chat commands' (`chat_start::own_switch`); none on Windows, where those verbs do not exist.
+/// `machine add|revoke|rotate|vault`'s value-less switches (`machine_join::own_switch`), the
+/// chat commands' (`chat_start::own_switch`) and `move|teleport|evacuate`'s
+/// (`agent_move::own_switch`); none on Windows, where those verbs do not exist.
 fn own_switch(command: &[String], flag: &str) -> bool {
     #[cfg(unix)]
     {
-        machine_join::own_switch(command, flag) || chat_start::own_switch(command, flag)
+        machine_join::own_switch(command, flag)
+            || chat_start::own_switch(command, flag)
+            || agent_move::own_switch(command, flag)
     }
     #[cfg(not(unix))]
     {
