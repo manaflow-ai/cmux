@@ -62,7 +62,7 @@ public struct MobilePlansView: View {
             billing.paywallViewed(entryPoint: entryPoint)
             await billing.refresh()
         }
-        .refreshable { await billing.refresh() }
+        .cmuxRefreshable { await billing.refresh() }
         .manageSubscriptionsSheet(isPresented: $showingManageSubscriptions)
         // StoreKit's refund sheet keeps the transaction ID it was first built
         // with, so a sheet built before the tap asked Apple about transaction 0

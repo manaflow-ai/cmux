@@ -3,6 +3,7 @@ import enum CmuxMobileModel.UserFacingError
 import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileMarkdown
+import CmuxMobileSupport
 import CmuxSpinner
 import Observation
 import SwiftUI
@@ -68,7 +69,7 @@ struct SessionInfoScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: copied)
         .task { await reload() }
-        .refreshable { await reload() }
+        .cmuxRefreshable { await reload() }
         .chatDemoReceiver(store: store, surface: surface)
     }
 
@@ -164,7 +165,7 @@ struct SessionInfoScreen: View {
             } else if case .failed(let message) = permissions {
                 Text(message)
             } else {
-                Text("Allow for This Chat is given on the Mac. Revoke it here and the agent asks again before each change.")
+                Text("Revoke Allow for This Chat and the agent asks again before each change.")
             }
         }
         .tint(.primary)

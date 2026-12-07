@@ -89,8 +89,8 @@ public struct SpinnerLab: View {
     }
 }
 
-/// Each role: what it waits for, its style (the `ui.spinner.<role>` switch's) and two others, each
-/// drawn in the role's usual place.
+/// Each role: what it waits for, its style (the `ui.spinner.<role>` switch's) and the other style the
+/// phone draws, each in the role's usual place.
 struct SpinnerLabRoles: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -98,7 +98,7 @@ struct SpinnerLabRoles: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(verbatim: role.title.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     HStack(spacing: 8) {
-                        // visible-only: three candidates, fixed
+                        // visible-only: two candidates, fixed
                         ForEach(Self.candidates(role), id: \.self) { style in
                             VStack(spacing: 6) {
                                 SpinnerLabSample(role: role, style: style)
@@ -117,14 +117,10 @@ struct SpinnerLabRoles: View {
         }
     }
 
-    /// The role's style first, then the two others worth weighing there.
+    /// The role's style first, then the other style the phone draws (spokes or dots; the arc is gone,
+    /// Aziz 2026-12-04: "too heavy").
     static func candidates(_ role: CmuxSpinnerRole) -> [CmuxSpinnerStyle] {
-        let others: [CmuxSpinnerStyle] = switch role {
-        case .page, .inline: [.arc, .dots]
-        case .button, .connecting: [.spokes, .dots]
-        case .thinking: [.spokes, .arc]
-        }
-        return [role.standard] + others
+        [role.standard] + [CmuxSpinnerStyle.spokes, .dots].filter { $0 != role.standard }
     }
 }
 

@@ -62,18 +62,18 @@ public struct CmuxSpinner: View {
         let side = size ?? Self.side(for: controlSize)
         if let label {
             VStack(spacing: 8) {
-                arc(side).frame(width: side, height: side).accessibilityHidden(true)
+                spinner(side).frame(width: side, height: side).accessibilityHidden(true)
                 label.foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
         } else {
-            arc(side).frame(width: side, height: side)
+            spinner(side).frame(width: side, height: side)
         }
     }
 
     /// The moving spinner; in a still picture (`ImageRenderer`, which draws a UIKit or AppKit view
     /// as a yellow square with a red sign) the same style at rest, drawn in SwiftUI.
-    @ViewBuilder private func arc(_ side: CGFloat) -> some View {
+    @ViewBuilder private func spinner(_ side: CGFloat) -> some View {
         if still {
             CmuxSpinnerStill(style: resolvedStyle, side: side, ink: tint ?? Color.secondary)
         } else {
@@ -85,7 +85,8 @@ public struct CmuxSpinner: View {
 extension EnvironmentValues {
     /// The view is drawn once into a still picture (`ImageRenderer`): a spinner draws its arc at
     /// rest in SwiftUI, not its UIKit or AppKit view, which the picture would show as the system's
-    /// cannot-draw mark. Set with the rest of a still picture's environment (`drawnAsStillPicture`).
+    /// cannot-draw mark. Set with the rest of a still picture's environment (the iPhone app's
+    /// `View.stillDrawing(containerWidth:)`).
     @Entry public var cmuxSpinnerDrawsStill = false
 }
 

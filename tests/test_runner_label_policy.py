@@ -139,6 +139,15 @@ class ForbiddenLabelsAreCaught(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertIsNotNone(forbidden_reason(label))
 
+    def test_a_per_run_grant_label_and_its_size_units_are_allowed(self) -> None:
+        # CI v2 (RFD 0106 steps 8/9): the controller grants cmux-<run>-<attempt>-mac with the job's units beside it
+        # (hq build-fleet/internal/sched grant.go SizeOf). None names a host; a fleet label beside them still does.
+        for label in ("cmux-46000000001-1-mac", "cmux-46000000001-2-linux", "cmux-size-6c", "cmux-mem-16g",
+                      "cmux-sim-1", "cmux-disk-80g"):
+            with self.subTest(label=label):
+                self.assertIsNone(forbidden_reason(label))
+        self.assertIsNotNone(forbidden_reason("cmux-46000000001-1-mac,glaeda-mini-7"))
+
     def test_an_approved_label_does_not_mask_a_forbidden_one(self) -> None:
         # Stripping the allow-list first is what lets blacksmith-6vcpu-macos-26
         # through; it must not also launder a fleet label sitting beside it.
@@ -219,7 +228,9 @@ HEALTH_REPORT_WORKFLOW = ROOT / ".github" / "workflows" / "ci-health-report.yml"
 # RUNNER_POOLS is a JSON map of pool -> label, read as fromJSON(vars.RUNNER_POOLS).<pool>; its labels are
 # checked by runner_pools.py --check on main, which writes it (as main's copy of this test says).
 # CI_RUNNER_STATE is an encoded observation, never a runs-on label.
-NON_LABEL_RUNNER_VARIABLES = {"CI_SEED_KEEP_LOCAL_RUNNERS", "RUNNER_POOLS", "CI_RUNNER_STATE"}
+# CMUX_TUI_UNASKED_PUSH_NO_RUNNER is a 0/1 switch in cmux-tui-artifacts.yml job conditions, not a label.
+NON_LABEL_RUNNER_VARIABLES = {"CI_SEED_KEEP_LOCAL_RUNNERS", "RUNNER_POOLS", "CI_RUNNER_STATE",
+                              "CMUX_TUI_UNASKED_PUSH_NO_RUNNER"}
 
 
 def reported_runner_variables() -> set[str]:

@@ -89,7 +89,7 @@ final class AppReviewGateUITests: XCTestCase {
     // MARK: - Onboarding
 
     /// The first run after sign-in, with no Mac: setup's team, Connect your
-    /// Mac and notifications pages each offer a way on, and they end on Home
+    /// Mac and notifications pages each offer a way on, and they end on Chief
     /// (2.1(a)/(b), 2026-11-07: no way past the connect page).
     @MainActor
     func testOnboardingHasAWayForwardWithoutAMac() throws {
@@ -134,7 +134,7 @@ final class AppReviewGateUITests: XCTestCase {
             }
         }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10),
-                      "onboarding must end on Home without a Mac (pages seen: \(seen)); on screen: \(onScreen(app))")
+                      "onboarding must end on Chief without a Mac (pages seen: \(seen)); on screen: \(onScreen(app))")
         if !seen.contains("pair-mac") {
             gateNote("onboarding-pair-mac-unjudged", "setup showed no Connect your Mac page with the mock account (pages seen: \(seen))")
         }
@@ -154,22 +154,26 @@ final class AppReviewGateUITests: XCTestCase {
         XCTAssertTrue(dead.isEmpty, "dead controls in onboarding: \(dead.joined(separator: "; "))")
     }
 
-    // MARK: - Home and Chief
+    // MARK: - Chief
 
-    /// Signed in with no Mac, the reviewer lands on Home, and Home shows the
-    /// Cloud Chief, which needs no Mac (the 2026-10 and 2026-11-07
-    /// rejections: features unreachable without a Mac).
+    /// Signed in with no Mac, the reviewer lands on the Chief tab, whose root is Chief's
+    /// conversation with its message box (the 2026-10 and 2026-11-07 rejections: features
+    /// unreachable without a Mac). The shots keep their `home-` names so the gate's screen diff
+    /// pairs them with the Home tab's before it became Chief (2026-12-06). The method keeps its
+    /// name: AppStoreReview's common-rejections.json and rejection-history.json name it as the
+    /// detector, and the gate's lint blocks a detector that is gone.
     @MainActor
     func testSignedInReviewerReachesHomeWithoutAMac() throws {
-        let app = launch(arguments: ["-cmux-mobile-tab", "home"])
+        let app = launch(arguments: ["-cmux-mobile-tab", "chief"])
         defer { app.terminate() }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "the shell must show; on screen: \(onScreen(app))")
-        let home = app.tabBars.buttons["Home"]
-        XCTAssertTrue(home.exists, "the tab bar must have Home")
-        XCTAssertTrue(home.isSelected, "a launch on Home must show Home")
+        let chiefTab = app.tabBars.buttons["Chief"]
+        XCTAssertTrue(chiefTab.exists, "the tab bar must have Chief")
+        XCTAssertTrue(chiefTab.isSelected, "a launch on Chief must show Chief")
+        XCTAssertFalse(app.tabBars.buttons["Home"].exists, "the first tab is Chief now, never Home")
         capture("home-01", app)
         // Feed is hidden as v1 ships (FeedGate, 2026-12-03): judged only when the build shows it.
-        for tab in ["Workspaces", "Feed", "Settings", "Home"] {
+        for tab in ["Workspaces", "Feed", "Settings", "Chief"] {
             let button = app.tabBars.buttons[tab]
             if tab == "Feed", !button.exists { continue }
             XCTAssertTrue(button.exists, "the tab bar must have \(tab); on screen: \(onScreen(app))")
@@ -178,30 +182,19 @@ final class AppReviewGateUITests: XCTestCase {
             XCTAssertTrue(button.isSelected, "\(tab) must open when tapped")
             capture("home-02-tab-\(tab)", app)
         }
-        let chief = element("home.chief", in: app)
-        let macChief = element("home.chief.mac", in: app)
-        XCTAssertTrue(waitForAny([chief, macChief], timeout: 20),
-                      "Home must show Chief with no Mac paired; on screen: \(onScreen(app))")
+        XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 20),
+                      "the Chief tab must show Chief's conversation with no Mac paired; on screen: \(onScreen(app))")
     }
 
-    /// Chief opens from Home and a message sends; with the mock Chief a reply
-    /// shows.
+    /// The Chief tab opens on Chief's conversation and a message sends; with the mock Chief a
+    /// reply shows.
     @MainActor
     func testChiefOpensAndAMessageSendsWithAReply() throws {
-        var app = launch(arguments: ["-cmux-mobile-tab", "home"])
+        // The reviewer has not agreed to Chief's AI sharing yet (5.1.2(i)): the first send asks.
+        let unasked = ["-cmuxMobile.chief.aiSharingConsent", "NO"]
+        let app = launch(arguments: ["-cmux-mobile-tab", "chief"] + unasked)
         defer { app.terminate() }
-        let chief = element("home.chief", in: app)
-        let macChief = element("home.chief.mac", in: app)
         let field = app.textViews["conversation.composer.text"]
-        if waitForAny([chief, macChief], timeout: 20) {
-            tapWhenReady(chief.exists ? chief : macChief, in: app)
-        } else {
-            // Home did not list Chief (the Home test fails for that); judge
-            // the conversation itself from its own launch.
-            gateNote("chief-from-home-unjudged", "Home listed no Chief row, so Chief was opened with -cmux-mobile-demo chief-open")
-            app.terminate()
-            app = launch(arguments: ["-cmux-mobile-demo", "chief-open"])
-        }
         XCTAssertTrue(field.waitForExistence(timeout: 20), "Chief must open with a message box; on screen: \(onScreen(app))")
         capture("chief-01-open", app)
         guard field.exists else { return }
@@ -219,10 +212,29 @@ final class AppReviewGateUITests: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout: 5), "Chief must have a Send button")
         XCTAssertTrue(send.isEnabled, "Send must be enabled with a draft")
         send.tap()
-        capture("chief-02-sent", app)
+        // 5.1.2(i): before anything goes to an AI provider, Chief names the providers and
+        // asks; Agree and Send sends the draft.
+        let consent = app.alerts.firstMatch
+        XCTAssertTrue(consent.waitForExistence(timeout: 5),
+                      "the first send to Chief must ask to share with the AI providers (5.1.2(i)); on screen: \(onScreen(app))")
+        if consent.exists {
+            let text = consent.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
+            // The mock Chief reports Chief's default engine, Claude Code: the question names its company.
+            XCTAssertTrue(text.contains("Anthropic"),
+                          "the AI sharing question must name the provider of Chief's engine (5.1.2(i)); it says: \(text)")
+            // v1 shows no Cloud anywhere: the question must not send the reviewer looking for one.
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("cloud"),
+                           "the AI sharing question must not name cmux Cloud (hidden in v1); it says: \(text)")
+            capture("chief-01b-ai-consent", app)
+            let agree = consent.buttons["Agree and Send"]
+            XCTAssertTrue(agree.exists, "the AI sharing question must offer Agree and Send; buttons: \(consent.buttons.allElementsBoundByIndex.map(\.label))")
+            XCTAssertTrue(consent.buttons["Not Now"].exists, "the AI sharing question must offer Not Now")
+            if agree.exists { agree.tap() }
+        }
         let mine = messages.matching(NSPredicate(format: "label CONTAINS %@", draft)).firstMatch
         XCTAssertTrue(mine.waitForExistence(timeout: 10),
                       "the sent message must show; app alert: \(app.alerts.firstMatch.exists ? app.alerts.firstMatch.label : "none"); transcript: \(transcript(messages)); on screen: \(onScreen(app))")
+        capture("chief-02-sent", app)
         // The mock Chief reads, types, then replies within about 4 s: a
         // message from Chief below the one sent.
         let fromChief = messages.matching(NSPredicate(format: "label BEGINSWITH %@", "Chief"))
@@ -237,16 +249,18 @@ final class AppReviewGateUITests: XCTestCase {
         gateNote("chief-live-reply-unjudged", "the reply came from the mock Chief; a live Chief reply needs the reviewer's live account")
     }
 
-    /// Home: every control does something. Destructive row actions are not
-    /// tapped.
+    /// The Chief tab: every control of its chrome does something (Teams, the header, its "…"
+    /// menu, the tab bar). The conversation's messages and message box are judged by their own
+    /// suites (a tap on a message is meant to do nothing, as in Messages). The method keeps its
+    /// Home name: AppStoreReview's detectors name it (the gate's lint blocks one that is gone).
     @MainActor
     func testHomeHasNoDeadControls() throws {
         let dead = walkControls(screen: "home", reach: {
-            let app = self.launch(arguments: ["-cmux-mobile-tab", "home"])
+            let app = self.launch(arguments: ["-cmux-mobile-tab", "chief"])
             XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "the shell must show; on screen: \(self.onScreen(app))")
             return app
-        }, skip: ["home.row.delete"], skipPrefixes: ["home.row.swipe."])
-        XCTAssertTrue(dead.isEmpty, "dead controls on Home: \(dead.joined(separator: "; "))")
+        }, skipPrefixes: ["conversation.message.", "conversation.composer."])
+        XCTAssertTrue(dead.isEmpty, "dead controls on the Chief tab: \(dead.joined(separator: "; "))")
     }
 
     // MARK: - Settings
@@ -407,6 +421,8 @@ final class AppReviewGateUITests: XCTestCase {
         let email = app.buttons["Continue with email"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "sign-in must show; on screen: \(onScreen(app))")
         capture("type-xxxl-signin", app)
+        // The screen the reviewer first sees, before any scroll.
+        assertNothingOffscreen(app, step: "type-xxxl-signin")
         for label in ["Continue with Apple", "Continue with Google", "Continue with GitHub", "Continue with email"] {
             let button = app.buttons[label]
             scrollTo(button, in: app)
@@ -513,12 +529,34 @@ final class AppReviewGateUITests: XCTestCase {
         let bar = app.tabBars.firstMatch
         let window = surface(app)
         // A bottom bar only: iPad's tab bar sits at the top.
-        guard bar.exists, bar.frame.minY > window.frame.midY else { return }
+        if bar.exists, bar.frame.minY > window.frame.midY {
+            for _ in 0..<3 {
+                let overlap = target.frame.maxY - bar.frame.minY
+                guard overlap > -8 else { break }
+                let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(overlap + 48))))
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            }
+        }
+        scrollClearOfNavigationBar(target, in: app)
+    }
+
+    /// The same at the top: the walk's "settings-bottom" screen is Settings scrolled to its end,
+    /// where the Developer section's top rows rest under the glass navigation bar. XCUITest still
+    /// calls such a row hittable, so its tap landed on the bar and the row read as dead
+    /// (settings.developer.switches in run 47510666020, settings.developer.performance in run
+    /// 47678297730; carried from #75145). A person scrolls the row down into view first; so
+    /// does the walk.
+    @MainActor
+    private func scrollClearOfNavigationBar(_ target: XCUIElement, in app: XCUIApplication) {
+        let bar = app.navigationBars.firstMatch
+        let window = surface(app)
+        guard bar.exists, bar.frame.maxY < window.frame.midY else { return }
         for _ in 0..<3 {
-            let overlap = target.frame.maxY - bar.frame.minY
+            let overlap = bar.frame.maxY - target.frame.minY
             guard overlap > -8 else { return }
             let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(overlap + 48))))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: overlap + 48)))
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         }
     }
@@ -621,11 +659,14 @@ final class AppReviewGateUITests: XCTestCase {
         return app
     }
 
-    /// Signed in: the shell's tab bar, or setup's team picker (the step after
-    /// sign-in on a first run).
+    /// Signed in: the shell's tab bar, or a first run's setup: its intro strip (the page sign-in
+    /// opens on since the first-run onboarding came back, #73735) or its team picker. The iPad
+    /// leg's first run lands on the intro, so all four providers read as "not signed in" there
+    /// though each signed in (run 47678297730: on screen setup.intro.skip after every provider).
     @MainActor
     private func waitForSignedIn(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
-        waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"]], timeout: timeout)
+        waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"],
+                    app.buttons["setup.intro.continue"], app.buttons["setup.intro.skip"]], timeout: timeout)
     }
 
     /// What the reviewer would see, short enough for a failure message: the
@@ -747,6 +788,14 @@ final class AppReviewGateUITests: XCTestCase {
             guard button.exists, button.isHittable else { continue }
             let frame = button.frame
             if keyboards.contains(where: { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) }) { continue }
+            // A row the list has scrolled past the top edge is half gone like one past the
+            // bottom, and on iPad its frame is not in screen space: the iPhone app's scaled
+            // compatibility window reported such a row in what reads as the app's own unscaled
+            // points (run 47678297730, iPad Air 11-inch, the leg #75026 moved to: Continue with
+            // Apple at (20, -148, 335, 217.5) in a window at (79, 0, 663, 1180), while the
+            // same check passed on iPhone and on the rows wholly on screen). Rows wholly on screen are judged; the screen is also judged before any
+            // scroll, where nothing is cut at the top.
+            if frame.minY < window.minY - 1 { continue }
             // A row of a scrolling list may run past the bottom edge; a
             // control cut off at the sides is a layout glitch.
             XCTAssertTrue(

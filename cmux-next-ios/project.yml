@@ -41,6 +41,14 @@ configs:
   # classic app keeps its Keychain items and settings: ClassicLeftovers
   # (CmuxMobileLive) deletes them once at the first launch.
   AppStore: release
+  # Beta: the public TestFlight beta, App Store Connect app "cmux β" (bundle
+  # com.cmux.app.beta, app id 6843544087). The AppStore configuration's feature
+  # set, backend (production Stack project, Worker and Cloud), signing, push and
+  # Sign in with Apple, under its own bundle id, name, version and Keychain
+  # groups. TestFlight only: never an App Store submission. Built only by
+  # `scripts/testflight-build.sh --config Beta`, from the dispatch-only RC
+  # workflow (.github/workflows/ios-beta-testflight.yml); verify/public-beta.md.
+  Beta: release
 options:
   bundleIdPrefix: dev.cmux.mobile
   deploymentTarget:
@@ -56,6 +64,11 @@ settings:
     # ".prod", Release, TestFlight, TestFlightStaging and AppStore send none either.
     CMUX_MOBILE_DEV_TAG: ""
     CMUX_MOBILE_SOURCE_COMMIT: ""
+    # The DSN of the iPhone app's Sentry project (Info.plist CmuxSentryDSN; docs/OBSERVABILITY.md, "Sentry").
+    # Empty is Sentry OFF: the app links the SDK but never starts it. Never commit a real DSN: the build
+    # supplies it (testflight-build.sh passes the CMUX_SENTRY_DSN environment value as a build setting). A
+    # DSN set in an xcconfig must be written `https:/$()/key@host/id`: a bare `//` starts a comment there.
+    CMUX_SENTRY_DSN: ""
     # Whether the app's Info.plist asks for the microphone and speech recognition and declares the
     # `audio` background mode (CmuxMobileApp's "Voice purpose strings" phase). Only the DEV builds
     # (Debug and Demo, which define DEBUG) compile voice in; every other configuration compiles it
@@ -65,8 +78,8 @@ settings:
     # How this build names the phone to the account's Macs (Info.plist CmuxMobileInstanceLabel,
     # CmuxMobileLive DeviceInstanceName): the phone's name plus this label in parentheses. Each build
     # on a phone is its own device, so the label tells them apart. The App Store build has none (the
-    # phone's name alone); every other configuration sets its own. A future BETA configuration
-    # (dev.cmux.app.beta) sets BETA.
+    # phone's name alone); every other configuration sets its own. The Beta configuration (cmux β,
+    # com.cmux.app.beta) sets BETA.
     CMUX_MOBILE_INSTANCE_LABEL: DEV
     # The cmux-mobile-api base URL baked into Info.plist (CmuxMobileAPIBase). DEBUG
     # builds fall back to the dev Worker when it is empty; a non-DEBUG build
@@ -209,6 +222,28 @@ settings:
       CMUX_MOBILE_APP_PROFILE: cmux App Store CI
       CMUX_MOBILE_CONTENT_EXTENSION_PROFILE: cmux App Store CI Notification Content
       CMUX_MOBILE_SERVICE_EXTENSION_PROFILE: cmux App Store CI Notification Service
+    Beta:
+      CMUX_MOBILE_INSTANCE_LABEL: BETA
+      # The AppStore configuration's compile conditions: no code tells the beta apart at compile
+      # time. What differs at run time (the connectivity report's `config`) reads the bundle id.
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: CMUX_MOBILE_PRODUCTION CMUX_MOBILE_APPSTORE
+      SWIFT_OPTIMIZATION_LEVEL: -O
+      CMUX_MOBILE_TAG: ""
+      # The extensions are com.cmux.app.beta.notification-content and
+      # com.cmux.app.beta.notification-service; the Keychain groups are
+      # 7WLXT3NR37.com.cmux.app.beta and 7WLXT3NR37.com.cmux.app.beta.push.
+      CMUX_MOBILE_APP_BUNDLE_ID: com.cmux.app.beta
+      # The App Store Connect record's name.
+      CMUX_MOBILE_DISPLAY_NAME: cmux β
+      # cmux β's own version, independent of cmux INTERNAL's base MARKETING_VERSION and the App
+      # Store's. Each RC dispatch names its version (never below the highest one cmux β holds);
+      # this is the version a build that names none gets. 1.0.0: the first public beta (Aziz, 2026-12-06).
+      MARKETING_VERSION: 1.0.0
+      CMUX_MOBILE_API_BASE: $(CMUX_MOBILE_PROD_API_BASE)
+      CMUX_MOBILE_CLOUD_API_BASE: $(CMUX_MOBILE_PROD_CLOUD_API_BASE)
+      CMUX_MOBILE_APP_PROFILE: cmux Beta CI
+      CMUX_MOBILE_CONTENT_EXTENSION_PROFILE: cmux Beta CI Notification Content
+      CMUX_MOBILE_SERVICE_EXTENSION_PROFILE: cmux Beta CI Notification Service
 packages:
   CmuxMobileKit:
     path: CmuxMobileKit
@@ -231,6 +266,11 @@ targets:
         product: CmuxMobileAuth
       - package: CmuxMobileKit
         product: CmuxMobileModel
+      # Crashes, app hangs and out-of-memory terminations to Sentry, only with a DSN and the policy's say-so.
+      - package: CmuxMobileKit
+        product: CmuxMobileSentry
+      - package: CmuxMobileKit
+        product: CmuxMobileResources
       - package: CmuxMobileKit
         product: CmuxMobileTerminal
       - package: CmuxMobileKit
@@ -328,6 +368,17 @@ targets:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_APP_PROFILE)
+        Beta:
+          # AppStore's entitlements with com.cmux.app.beta's values: push, Time Sensitive
+          # notifications, Sign in with Apple, $(AppIdentifierPrefix)com.cmux.app.beta and the .push
+          # group, signed with the "cmux Beta CI" profile (scripts/asc_ensure_signing.py makes it).
+          CMUX_MOBILE_ENTITLEMENTS_NO: $(CMUX_MOBILE_DISTRIBUTION_ENTITLEMENTS_$(CMUX_MOBILE_ASSOCIATED_DOMAINS))
+          CMUX_MOBILE_ENTITLEMENTS_YES: $(CMUX_MOBILE_DISTRIBUTION_GROUP_ENTITLEMENTS_$(CMUX_MOBILE_ASSOCIATED_DOMAINS))
+          CMUX_MOBILE_PUSH: "YES"
+          CMUX_MOBILE_APPLE_SIGN_IN: "YES"
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_APP_PROFILE)
     postBuildScripts:
       # I56 (Aziz 2026-12-03: voice is removed from the iPhone app's v1). Release, Production,
       # TestFlight, TestFlightStaging and AppStore compile every microphone and speech API out
@@ -371,6 +422,8 @@ targets:
         # The commit an archive was built from (testflight-build.sh sets it;
         # --from-archive refuses an archive of another commit).
         CmuxMobileSourceCommit: $(CMUX_MOBILE_SOURCE_COMMIT)
+        # The iPhone Sentry project's DSN; empty (every build that was given none) starts no Sentry.
+        CmuxSentryDSN: $(CMUX_SENTRY_DSN)
         CmuxMobilePush: $(CMUX_MOBILE_PUSH)
         CmuxMobileAppleSignIn: $(CMUX_MOBILE_APPLE_SIGN_IN)
         # The App Group the notification content extension shares (when signed with it).
@@ -401,7 +454,7 @@ targets:
           - CFBundleURLName: dev.cmux.mobile.link
             CFBundleURLSchemes: [cmux, cmux-nightly, cmux-rc, cmux-dev]
         NSPhotoLibraryAddUsageDescription: Save images from your sessions to Photos.
-        NSPhotoLibraryUsageDescription: Attach photos to messages for Chief and your agents.
+        NSPhotoLibraryUsageDescription: Attach photos and videos to messages for Chief and your agents.
         # No NSMicrophoneUsageDescription, NSSpeechRecognitionUsageDescription or UIBackgroundModes
         # audio here: Release builds link no recording or speech API (I56). DEV builds get them
         # from the "Voice purpose strings" phase below.
@@ -465,6 +518,10 @@ targets:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_CONTENT_EXTENSION_PROFILE)
+        Beta:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_CONTENT_EXTENSION_PROFILE)
     info:
       path: NotificationContent/Info.plist
       properties:
@@ -524,6 +581,10 @@ targets:
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_SERVICE_EXTENSION_PROFILE)
         AppStore:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_SERVICE_EXTENSION_PROFILE)
+        Beta:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_SERVICE_EXTENSION_PROFILE)

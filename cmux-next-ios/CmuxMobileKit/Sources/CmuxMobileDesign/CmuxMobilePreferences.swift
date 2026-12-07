@@ -33,7 +33,7 @@ public enum CmuxMobilePreferences {
         /// Workspaces → one line per workspace (the Mac's Compact Workspace List).
         public static let compactWorkspaceList = "cmuxMobile.settings.compactWorkspaceList"
         /// Settings → Horizontal Tabs (on by default in this dogfood lane): a workspace's top bar shows the
-        /// active tab's pane's tabs as a paged strip of chips (Conductor's iPhone toolbar) in place of the
+        /// workspace's tabs, pane by pane, as a paged strip of chips (Conductor's iPhone toolbar) in place of the
         /// title capsule. The tab grid stays.
         public static let horizontalTabs = "cmuxMobile.settings.horizontalTabs"
         /// Developer switch: how the horizontal tabs' strip jumps many tabs at once (a quick
@@ -149,7 +149,7 @@ public enum CmuxMobilePreferences {
     }
 
     /// Whether a message sent while the agent works steers it, as the Mac's composer decides:
-    /// Send and Return steer the turn (Leo, 2026-11-05: "WHY THE F*** ARE MY MESSAGES BEING
+    /// Send and Return steer the turn (Leo, 2026-11-05: "Why are my messages being
     /// QUEUED INSTEAD OF STEERING"); only Queue (send after this turn), the Mac's ⌘Return, waits
     /// for the turn, and with queueing off it steers too. An agent that cannot steer still runs
     /// it after the turn.
@@ -193,7 +193,7 @@ public enum CmuxMobileMenuCustomization {
     public static let menus: [Menu] = [
         Menu(id: "workspaceRow", title: String(localized: "Workspace rows"), items: [
             Item(id: "workspaceRow.tabs", title: String(localized: "Tabs"), systemImage: "square.on.square"),
-            Item(id: "workspaceRow.sendMessage", title: String(localized: "Send Message…"), systemImage: "paperplane"),
+            Item(id: "workspaceRow.sendMessage", title: String(localized: "Mention in Chief…"), systemImage: "paperplane"),
             Item(id: "workspaceRow.arrange", title: String(localized: "Pin, Appearance, Options, Group and Move"), systemImage: "pin"),
             Item(id: "workspaceRow.rename", title: String(localized: "Rename"), systemImage: "pencil"),
             Item(id: "workspaceRow.duplicate", title: String(localized: "Duplicate Workspace"), systemImage: "plus.square.on.square"),

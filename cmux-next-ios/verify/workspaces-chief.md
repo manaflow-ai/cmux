@@ -49,8 +49,8 @@ Shell edits are limited to `Screens.swift` (Home and Workspaces stacks),
   2. The system left-edge swipe. SwiftUI disables it while the bar is
      hidden, so `InteractivePopEnabler` turns it back on.
   3. A glass back circle in the grid's top row, with the workspace name and
-     its Mac's name in the middle (the tab count is the bottom bar's "N Tabs"
-     only). TabsKit's More button sits on the trailing side at the same height.
+     "Mac · N tabs" in the middle. TabsKit's More button sits on the trailing
+     side at the same height.
   4. "All Workspaces" in the page menu.
 
 ### Chief (`CmuxMobileChief`)

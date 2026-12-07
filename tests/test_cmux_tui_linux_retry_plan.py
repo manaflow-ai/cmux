@@ -252,7 +252,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("needs.linux-retry-plan.outputs.target_set != ''", job)
         self.assertIn("target_set: ${{ needs.linux-retry-plan.outputs.target_set }}", job)
         self.assertIn("linux_retry_now: true", job)
-        self.assertRegex(job, r"linux_retry_runner: \$\{\{[^\n]*cmux-gcp-nightly-jit-x64")
+        self.assertRegex(job, r"linux_retry_runner: \$\{\{[^\n]*cmux-need-secret-nightly")
         package = PACKAGE.read_text()
         self.assertIn("linux_retry_now:", package)
         runs_on = next(line for line in package.splitlines() if line.startswith("    runs-on:") and "linux_retry_runner" in line)

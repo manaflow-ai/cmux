@@ -13,24 +13,32 @@ struct HostSizePolicyEditor: View {
     let model: HostSizePolicyModel
     /// Who is on the terminal now (the Connected Devices sheet), for names.
     var presentation: TerminalSizingPresentation?
-    /// Names the picker's section. Off on a Mac's page in Settings, which
-    /// opens from Terminal Size When Shared and so already says it.
-    var titlesSection = true
 
     var body: some View {
         switch model.load {
         case .loading:
             Section {
-                HStack(spacing: 10) {
+                CmuxMobileGutterRow {
                     CmuxSpinner()
+                } content: {
                     Text("Asking the Mac…").foregroundStyle(theme.colors.label2)
                 }
             }
         case .failed(let message):
             Section {
-                Text(message).foregroundStyle(theme.colors.label2)
-                Button("Try Again") { Task { await model.reload() } }
-                    .accessibilityIdentifier("sizing.retry")
+                // The settings pages' failed-load row: the reason, and Try Again beside it.
+                CmuxMobileGutterRow {
+                    SettingsIcon("exclamationmark.triangle").foregroundStyle(theme.colors.label2).accessibilityHidden(true)
+                } content: {
+                    HStack {
+                        Text(message).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                        Spacer(minLength: 8)
+                        Button("Try Again") { Task { await model.reload() } }
+                            .font(theme.type.rowTitle.weight(.medium))
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("sizing.retry")
+                    }
+                }
             }
         case .loaded(let info):
             loaded(info)
@@ -65,7 +73,7 @@ struct HostSizePolicyEditor: View {
             .pickerStyle(.menu)
             .accessibilityIdentifier("sizing.mode")
         } header: {
-            if titlesSection { Text("Terminal Size When Shared") }
+            Text("Terminal Size When Shared")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(info.policy.mode.explanation)
@@ -104,6 +112,7 @@ struct HostSizePolicyEditor: View {
 /// Settings → Terminal → Terminal Size When Shared: the phone's Macs.
 struct TerminalSizingMacsPage: View {
     let store: AppStore
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var macs: [MacDevice] {
         MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)
@@ -114,17 +123,35 @@ struct TerminalSizingMacsPage: View {
             Section {
                 if macs.isEmpty, store.awaitsAccountData {
                     // The account's Macs are still on their way: not "No Macs.".
-                    CmuxSpinner(label: Text("Loading Macs…"))
+                    CmuxMobileGutterRow {
+                        CmuxSpinner()
+                    } content: {
+                        Text("Loading Macs…").foregroundStyle(theme.colors.label2)
+                    }
                 } else if macs.isEmpty {
-                    Text("No Macs.").foregroundStyle(theme.colors.label2)
+                    Text("No Macs.").foregroundStyle(theme.colors.label2).cmuxMobileTextColumn()
                 }
+                // Same-name Macs carry their ID tags, as on the Devices page.
+                let sameNames = MacNameDisambiguation(account: store.teams)
                 ForEach(macs) { mac in
                     NavigationLink(value: SettingsRoute.terminalSizingMac(mac.id)) {
-                        SettingsLabel("\(mac.name)", symbol: "laptopcomputer")
+                        HStack(spacing: CmuxMobileListColumn.groupedGap) {
+                            SettingsIcon("laptopcomputer").foregroundStyle(theme.colors.label)
+                            // The tag under the name at accessibility sizes, as on Devices: beside it,
+                            // it would squeeze the name.
+                            let layout = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                : AnyLayout(HStackLayout(spacing: 6))
+                            layout {
+                                UnbrokenText(mac.name).foregroundStyle(theme.colors.label)
+                                if let tag = sameNames.tag(for: mac.id) { MacNameTag(tag) }
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                 }
             } footer: {
-                Text(String(localized: "mobile.settings.terminalSizing.footer", defaultValue: "Each Mac keeps its own setting.", bundle: .module))
+                Text("How a terminal is sized when this iPhone and other devices show it at once. Each Mac keeps its own setting.")
             }
         }
         .settingsPage("Terminal Size When Shared")
@@ -149,7 +176,7 @@ struct TerminalSizingMacPage: View {
 
     var body: some View {
         List {
-            HostSizePolicyEditor(model: model, titlesSection: false)
+            HostSizePolicyEditor(model: model)
         }
         .settingsPage("\(title)")
         // Asked again when the Mac's link comes up.
@@ -214,6 +241,9 @@ public struct TerminalConnectedDevicesSheet: View {
                 HostSizePolicyEditor(model: model, presentation: presentation)
             }
             .listStyle(.insetGrouped)
+            .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
+            .scrollContentBackground(.hidden)
+            .background(theme.colors.bgGrouped.color.ignoresSafeArea())
             .navigationTitle("Connected Devices")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

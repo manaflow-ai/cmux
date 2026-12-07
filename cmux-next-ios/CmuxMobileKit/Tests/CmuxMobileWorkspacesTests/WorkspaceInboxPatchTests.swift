@@ -329,4 +329,40 @@ import Testing
         #expect(inbox.workspace("w11")?.title == "b")
         #expect(inbox == WorkspaceInbox(scope: .all, macs: Self.macs, workspaces: store.workspaces))
     }
+
+    /// A busy Mac changes dozens of rows in one frame (40 agents' spinners): one update writes
+    /// them all, in every list they are in, and is the inbox a whole build makes. Each changed row
+    /// was found by its own scan of the list before: rows changed x rows listed per update.
+    @Test(arguments: [false, true]) func manyRowsChangedAtOnceAreOneUpdate(_ macOrder: Bool) {
+        var rows = Self.rows(600, macOrder: macOrder)
+        for index in stride(from: 0, to: 600, by: 50) { rows[index].isPinned = true; rows[index].pinIndex = index }
+        let store = Self.store(rows)
+        let memo = WorkspaceInbox.Memo()
+        _ = memo.inbox(Self.input(store, memo))
+        let whole = memo.wholeBuilds, read = memo.rowsEvaluated
+        var changed: [String: [Workspace]] = [:]
+        for index in stride(from: 0, to: 600, by: 15) {
+            var row = store.workspaces[index]
+            row.title = "agent \(index) (spinner)"
+            changed[row.macID, default: []].append(row)
+        }
+        // One Mac's rows in one write, as a frame's publication is.
+        let mac = "m1"
+        store.updateWorkspaces(macID: mac, rows: changed[mac] ?? [])
+        let ids = Set((changed[mac] ?? []).map(\.id))
+        let inbox = memo.inbox(Self.input(store, memo))
+        #expect(ids.count == 20)
+        #expect(memo.wholeBuilds == whole, "rows changed in place built the whole inbox")
+        #expect(memo.rowsEvaluated - read == ids.count)
+        #expect(memo.lastPatchedRows == ids, "every row kept its place: the list redraws those alone")
+        #expect(inbox == WorkspaceInbox(scope: .all, macs: Self.macs, workspaces: store.workspaces))
+        for id in ids { #expect(inbox.workspace(id)?.title.hasSuffix("(spinner)") == true) }
+        // The next update starts from this one (the memo holds the updated inbox, not a copy).
+        var again = store.workspaces[30]
+        again.title = "agent 30 (next)"
+        store.updateWorkspaces(macID: again.macID, rows: [again])
+        let next = memo.inbox(Self.input(store, memo))
+        #expect(memo.wholeBuilds == whole)
+        #expect(next == WorkspaceInbox(scope: .all, macs: Self.macs, workspaces: store.workspaces))
+    }
 }

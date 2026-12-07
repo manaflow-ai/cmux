@@ -22,16 +22,26 @@ public import WebKit
 public final class AgentPaneView: NSView {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.webview")
     public let model: AgentPaneModel
-    private let ownWebView: WKWebView?
+    /// The web view this pane draws in: its own WebKit view (legacy host) or the page host's page.
+    private enum WebHost {
+        case own(WKWebView)
+        case page(PageWebView)
+    }
+    private let webHost: WebHost
+    private var ownWebView: WKWebView? {
+        if case .own(let webView) = webHost { return webView }
+        return nil
+    }
     /// The underlying WebKit view if owned directly (legacy host) or already materialized by `page`.
     /// Nil on healthy Chromium page-host views, avoiding eager `WKWebView` construction.
     public var webKitViewIfLoaded: WKWebView? { ownWebView ?? page?.webKitViewIfLoaded }
     /// The underlying WebKit view; on Chromium page-host views this materializes WebKit lazily
     /// only if a caller explicitly accesses it.
     public var webView: WKWebView {
-        if let ownWebView { return ownWebView }
-        if let page { return page.webKitView }
-        preconditionFailure("AgentPaneView requires either ownWebView or page")
+        switch webHost {
+        case .own(let webView): webView
+        case .page(let page): page.webKitView
+        }
     }
     /// Opens a link the user clicked in the transcript with the click's `modifiers`: the shared
     /// link rule (``LinkRouter``, `browser.openLinksInCmuxBrowser`; Shift-Command the other target,
@@ -294,6 +304,7 @@ public final class AgentPaneView: NSView {
             pageEvents = provider
             model.mediaOrigin = AgentPaneMediaGrants.pageOrigin
             madeOwnWebView = nil
+            webHost = .page(page)
             inputReadiness = page.inputReadiness
             dictation = AgentPaneDictation(send: { [weak provider] update in
                 if let event = AgentPageEvent.dictation(update), provider?.publish(event) == false {
@@ -336,9 +347,9 @@ public final class AgentPaneView: NSView {
             page = nil
             pageEvents = nil
             madeOwnWebView = legacyWebView
+            webHost = .own(legacyWebView)
             dictation = AgentPaneDictation(evaluate: { [weak legacyWebView] script in legacyWebView?.evaluateJavaScript(script, completionHandler: nil) })
         }
-        ownWebView = madeOwnWebView
         super.init(frame: .zero)
         if let legacyWebView = madeOwnWebView {
             WebBundleServedViews.shared.coverReloads(of: legacyWebView, with: self) // a web update swaps in under a picture
@@ -438,9 +449,8 @@ public final class AgentPaneView: NSView {
         installContextMenu()
         ground.install(in: self); performWithTheme { ground.paint(AgentPaneTheme.pageBackground(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds)) }
         if page == nil {
-            navigation.view = self
-            webView.navigationDelegate = navigation
-            webView.uiDelegate = fileChooser
+            navigation.view = self; webView.navigationDelegate = navigation; webView.uiDelegate = fileChooser
+            performWithTheme { AgentPaneTheme.refreshLegacyDocumentStartTheme(in: webView, tokens: themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }
             addSubview(webView)
             model.pageStamps.mark("webview_load")
             source.load(into: webView)
@@ -566,7 +576,7 @@ public final class AgentPaneView: NSView {
     public let renderRate: AgentPaneRenderRate
     /// The display's refresh rate when the pane has no window screen to ask
     /// (tests set it).
-    var displayFramesPerSecond: () -> Int = { NSScreen.main?.maximumFramesPerSecond ?? 60 }
+    var displayFramesPerSecond: () -> Int = { WindowlessScreen { $0.maximumFramesPerSecond }.value ?? 60 }
 
     /// The re-apply of the last rate change, while it runs.
     var rateReapply: Task<Void, Never>?
@@ -722,9 +732,9 @@ public final class AgentPaneView: NSView {
         themeFollower.rebind(); if superview != nil { applyTheme() }; redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
-        // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket
-        // hears whether anyone sees it (``AgentPaneFramePacer/parkedAway(_:)``).
-        transportPacer?.visibilityChanged()
+        // Parked or back in a pane, in the same window (no window move tells the probe or the page): the socket hears whether anyone sees it
+        // (``AgentPaneFramePacer/parkedAway(_:)``), Chromium whether it shows (a drawn-away chat must not stay hidden).
+        transportPacer?.visibilityChanged(); if let page { PageWebView.syncChromiumVisibility(in: page) }
         onNativeToolOwnerChange?()
     }
 
@@ -810,9 +820,9 @@ public final class AgentPaneView: NSView {
                 model.transport.close(connection: connection)
             }
         } else {
+            AgentPaneTheme.refreshLegacyDocumentStartTheme(in: webView, tokens: tokens, surface: surface, backgrounds: themeScope.surfaceBackgrounds)
             if let script = AgentPaneTheme.script(tokens, surface: surface), force || script != deliveredThemeScript {
-                deliveredThemeScript = script
-                evaluateScript(script)
+                deliveredThemeScript = script; evaluateScript(script)
             }
             // After the theme, which sets `data-glass`; a forced push is a new document or its handshake.
             glassFeed.refresh(newDocument: force)
