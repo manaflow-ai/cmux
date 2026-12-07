@@ -389,8 +389,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     /// The strip's scope follows the pane's (a workspace theme).
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        // Cmd-N's panes are built outside the window: the New Tab page moves in now, never out of the window.
-        if let view = windowEntry.entered(contentHost), view === content { show(view) }
+        // Cmd-N's panes are built outside the window: the page moves in now, and Chromium hears it shows (the show's refresh read it parked, cmux#76216).
+        if let view = windowEntry.entered(contentHost), view === content { show(view); refreshChromiumVisibility() }
         // The pins need both views in one window (v4 note 1).
         updateBand()
         reparentRootedThemeScope()
