@@ -25,6 +25,15 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
+/// The version of the lines a pack is made of (what `display_logged` and the record's serde form
+/// write for a stored record). Kept trust holds across builds with the same format: it used to
+/// hold only for the same build, and a NIGHTLY that relaunches every few minutes then
+/// re-rendered and re-hashed a multi-GB chat's whole log at each launch, a core of the daemon
+/// for minutes (a loaded Mac, 2026-12-06: the pack-grow thread was 100% of two 10 s samples).
+/// BUMP THIS whenever those lines change for an existing record, so the next seal checks every
+/// segment again.
+pub(super) const PACK_LINES_FORMAT: u32 = 1;
+
 /// The kept trust's file in a chat's pack store.
 const TRUST_FILE: &str = "checked.json";
 
@@ -34,8 +43,11 @@ const TRUST_FILE: &str = "checked.json";
 struct KeptTrust {
     /// The log's stamp the segments were checked at.
     stamp: u64,
-    /// The build that checked them.
+    /// The build that checked them (information; trust does not depend on it).
     build: String,
+    /// [`PACK_LINES_FORMAT`] when they were checked; 0 for a file written before it existed.
+    #[serde(default)]
+    format: u32,
     /// How many of the manifest's first segments, all sealed, were checked.
     sealed: usize,
     /// SHA-256 of their `raw_hash`es, one a line.
@@ -74,7 +86,7 @@ impl Hub {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<KeptTrust>(&bytes).ok());
         let Some(kept) = kept else { return false };
-        if kept.stamp != stamp || build_kept() != Some(kept.build.as_str()) {
+        if kept.stamp != stamp || build_kept().is_none() || kept.format != PACK_LINES_FORMAT {
             return false;
         }
         let Ok(Some(manifest)) = pack::Manifest::load(store, id) else { return false };
@@ -98,7 +110,7 @@ impl Hub {
         let path = store.root().join(TRUST_FILE);
         let sealed = manifest.segments.iter().take_while(|s| s.sealed).count();
         let kept = build_kept().zip(sealed_hash(manifest, sealed)).map(|(build, sealed_hash)| {
-            KeptTrust { stamp, build: build.to_owned(), sealed, sealed_hash }
+            KeptTrust { stamp, build: build.to_owned(), format: PACK_LINES_FORMAT, sealed, sealed_hash }
         });
         let written = match kept {
             Some(kept) => serde_json::to_vec(&kept)
