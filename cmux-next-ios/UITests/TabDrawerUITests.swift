@@ -6,8 +6,8 @@ import XCTest
 /// and that every row it lists does its job (Aziz, 2026-12-05: "keep only valuable ones and cut the
 /// item count by about half ... make sure every remaining item works fully").
 ///
-/// - `test<Kind>Rows…`: on the mock strip workspace's agent, terminal and web tabs, the drawer's rows
-///   are exactly the expected ones, in order (so a row added later is a choice someone made here),
+/// - `test<Kind>Rows…`: on the mock strip workspace's agent, terminal and web tabs, the drawer's bar
+///   and rows are exactly the expected ones, in order (so a row added later is a choice someone made here),
 ///   every row the drawer cut is still in the Command Palette, and each row is tapped and shows its
 ///   result.
 /// - `testMergedRows…`: the choosers and the question the merged rows open.
@@ -20,8 +20,8 @@ import XCTest
 ///
 /// The runner's environment picks a variant (`TEST_RUNNER_…` from xcodebuild):
 /// `CMUX_DRAWER_TEXT_SIZE` (a content size category's name, e.g. `UICTContentSizeCategoryAccessibilityL`)
-/// `CMUX_DRAWER_LANDSCAPE=1`, and `CMUX_DRAWER_APP_SHOTS=1` (pictures of the app's own display, for
-/// a phone with two).
+/// `CMUX_DRAWER_LANDSCAPE=1` (an unfolded foldable only: the app stays portrait on a phone's
+/// screen), and `CMUX_DRAWER_APP_SHOTS=1` (pictures of the app's own display, for a phone with two).
 final class TabDrawerUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -69,30 +69,41 @@ final class TabDrawerUITests: XCTestCase {
     ]
 
     /// The drawer's rows for each kind on the mock workspace (three panes, one screen, other
-    /// workspaces on the Mac, no tab groups yet), by identifier, quick buttons first.
+    /// workspaces on the Mac, no tab groups yet), by identifier: the bar's three buttons, then the
+    /// rows. The bar is the one the drawer had before the cut (Aziz, 2026-12-06).
     static let expected: [String: [String]] = [
         "agent": [
-            "Find in Chat…", "Agent Edits", "Files and Artifacts",
-            "chat.sessionInfo", "chat.subagents", "Checkpoints", "chat.copy",
+            "Agent Edits", "chat.sessionInfo", "chat.copy",
+            "Files and Artifacts",
+            "chat.subagents", "Checkpoints", "Find in Chat…",
             "fork-conversation", "Continue in…", "agentChat.toggleNotificationMute", "Archive",
             "Rename Tab…", "Pin Tab", "New Tab Group", "tab.move",
             "panes", "palette.open",
             "Close Tab",
         ],
+        // No Panes row on a terminal (Aziz, 2026-12-06).
         "terminal": [
-            "Paste", "Find…", "Select Text…",
-            "Files and Links", "Clear",
+            "Paste", "Find…", "Clear",
+            "Files and Links", "Select Text…",
             "Rename Tab…", "Pin Tab", "Duplicate Tab", "New Tab Group", "tab.move",
-            "panes", "palette.open",
+            "palette.open",
             "Close Tab",
         ],
         "browser": [
-            // The mock's page is this iPhone's own web view: Find… is a mirrored page's row.
-            "Copy Link", "Open in Safari",
+            // The mock's page is this iPhone's own web view: Find… and Hard Reload are a mirrored
+            // page's rows.
+            "Copy Link", "Reload", "Open in Safari",
             "Rename Tab…", "Pin Tab", "Duplicate Tab", "New Tab Group", "tab.move",
             "panes", "palette.open",
             "Close Tab",
         ],
+    ]
+
+    /// The bar's buttons for each kind, by title: the first three of `expected`.
+    static let bar: [String: [String]] = [
+        "agent": ["Agent Edits", "Session Info", "Copy…"],
+        "terminal": ["Paste", "Find…", "Clear"],
+        "browser": ["Copy Link", "Reload", "Open in Safari"],
     ]
 
     /// Rows the drawer left to the Command Palette, by the title the palette lists them under.
@@ -101,8 +112,8 @@ final class TabDrawerUITests: XCTestCase {
                   "New Tab to the Right", "Duplicate Tab", "Move Tab to New Workspace", "Reopen Saved Tab Group…", "All Workspaces",
                   "Reveal in Workspaces List", "Stop Agent"],
         "terminal": ["Select All", "Send Text…", "Scroll to Top", "Scroll to Bottom", "Copy Directory", "Copy Tab Link",
-                     "New Tab to the Right", "Move Tab to Workspace…", "Delete Saved Tab Group…", "Reveal in Workspaces List"],
-        "browser": ["Reload", "Copy Tab ID", "New Tab at End", "Move Tab to New Workspace", "All Workspaces", "Reveal in Workspaces List"],
+                     "New Tab to the Right", "Move Tab to Workspace…", "Delete Saved Tab Group…", "Reveal in Workspaces List", "Panes"],
+        "browser": ["Copy Tab ID", "New Tab at End", "Move Tab to New Workspace", "All Workspaces", "Reveal in Workspaces List"],
     ]
 
     // MARK: Capture (before and after)
@@ -154,6 +165,13 @@ final class TabDrawerUITests: XCTestCase {
             guard select(app, id), openDrawer(app) else { XCTFail("\(appearance) \(kind): no drawer for \(id)\n\(app.debugDescription)"); continue }
             let ids = rowIDs(app)
             XCTAssertEqual(ids, Self.expected[kind] ?? [], "\(appearance) \(kind): the drawer's rows")
+            // The bar: three buttons side by side under the header, with their own titles.
+            let buttons = rowElements(app).prefix(3)
+            XCTAssertEqual(buttons.map(\.label), Self.bar[kind] ?? [], "\(appearance) \(kind): the bar's buttons")
+            if let first = buttons.first, let last = buttons.last, buttons.count == 3 {
+                XCTAssertEqual(first.frame.midY, last.frame.midY, accuracy: 1, "\(appearance) \(kind): the bar is one line")
+                XCTAssertLessThan(first.frame.maxX, last.frame.minX, "\(appearance) \(kind): the bar reads left to right")
+            }
             // Half of what the tab's whole list holds, or fewer; the rest is the palette's.
             XCTAssertLessThanOrEqual(ids.count, 20, "\(appearance) \(kind): the drawer stays short")
             closeDrawer(app)
@@ -282,6 +300,8 @@ final class TabDrawerUITests: XCTestCase {
         "browser.find": { app, _ in exists(app, "browser.find.field") },
         // Nothing to see: the link is on the pasteboard (`testCopyLink` leaves it there to be read).
         "Copy Link": { _, _ in nil },
+        // The page is there again once it reloaded.
+        "Reload": { app, _ in app.webViews.firstMatch.waitForExistence(timeout: 8) ? nil : "no page after Reload" },
         "Open in Safari": { _, _ in
             let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
             return safari.wait(for: .runningForeground, timeout: 8) ? nil : "Safari did not come to the front"

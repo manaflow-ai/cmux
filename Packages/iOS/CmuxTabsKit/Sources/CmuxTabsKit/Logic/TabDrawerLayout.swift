@@ -12,8 +12,9 @@ struct TabDrawerLayout: Equatable {
     static let maxWidth: CGFloat = 430
     /// The open card's corner radius; the chip's own is half its height.
     static let radius: CGFloat = 24
-    /// The quick buttons under the header: at most this many.
-    static let quickCount = 4
+    /// The quick buttons under the header: at most this many, each a title this short.
+    static let quickCount = 3
+    static let quickTitleLimit = 14
 
     /// The chip's capsule, in the screen's coordinates.
     var chip: CGRect
@@ -37,12 +38,16 @@ struct TabDrawerLayout: Equatable {
     /// The card's frame when `expanded`, the chip's when not.
     func frame(expanded: Bool) -> CGRect { expanded ? card : chip }
 
-    /// The rows the menu marked as quick buttons (`TabsKitMenuItem.quickTitle`), in the menu's
-    /// order, and the rows left in each group. At most `quickCount` buttons: a marked row past
-    /// them stays a row. Fewer than two marked rows: no buttons, every row stays a row (one button
-    /// alone would be a row drawn wide).
-    static func split<Item>(_ groups: [[Item]], isQuick: (Item) -> Bool, id: (Item) -> String) -> (quick: [Item], rows: [[Item]]) {
-        let quick = Array(groups.joined().filter(isQuick).prefix(quickCount))
+    /// The menu's first rows that become the quick buttons, and the rows left in each group: the
+    /// first `quickCount` rows of the leading two groups whose titles fit a third of the card. Fewer
+    /// than two such rows: no buttons, every row stays a row.
+    static func split<Item>(_ groups: [[Item]], title: (Item) -> String, id: (Item) -> String) -> (quick: [Item], rows: [[Item]]) {
+        var quick: [Item] = []
+        for group in groups.prefix(2) {
+            for item in group where quick.count < quickCount && title(item).count <= quickTitleLimit {
+                quick.append(item)
+            }
+        }
         guard quick.count >= 2 else { return ([], groups.filter { !$0.isEmpty }) }
         let taken = Set(quick.map(id))
         let rows = groups.map { $0.filter { !taken.contains(id($0)) } }.filter { !$0.isEmpty }

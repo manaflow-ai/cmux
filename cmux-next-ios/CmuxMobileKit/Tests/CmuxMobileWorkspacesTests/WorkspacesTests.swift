@@ -888,10 +888,9 @@ import SwiftUI
         let store = AppStore.mock(tabMemory: .inMemory(["ws-cmux": "t-zsh"]))
         let source = WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", terminal: content)
         let kit = try #require(source.tabs.first { $0.id == "t-zsh" })
-        // The tab's menu: the terminal's own rows it keeps (Paste among its quick buttons), Command
+        // The tab's menu: the terminal's own rows it keeps, in the terminal's order, Command
         // Palette…, which lists the rest, and Close Tab.
-        #expect(source.pageMenu(for: kit).map { $0.map(\.title) } == [["Paste"], ["Files and Links"], ["Command Palette…"], ["Close Tab"]])
-        #expect(source.pageMenu(for: kit).first?.first?.quickTitle == "Paste")
+        #expect(source.pageMenu(for: kit).map { $0.map(\.title) } == [["Files and Links", "Paste"], ["Command Palette…"], ["Close Tab"]])
         let groups = source.allTabActions(for: kit)
         #expect(groups.first?.map(\.title) == ["Files and Links", "Paste"])
         // Design/terminal P1: Back leaves the workspace, so no "All Workspaces". Command Palette…

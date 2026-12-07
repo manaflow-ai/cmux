@@ -168,6 +168,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// and the menu opened late while an agent worked. A menu shows what was true when
     /// it opened, as UIKit's do.
     @State private var menuGroups: [[TabsKitMenuItem]] = []
+    /// The open drawer's bar, when the source names it.
+    @State private var drawerBar: [TabsKitMenuItem]?
     /// The capsule a page's own row opened the page menu from (`TabsKitContentContext.openPageMenu`):
     /// the menu grows up from it. Nil: the bar's capsule.
     @State private var menuAnchor: CGRect?
@@ -344,7 +346,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
             // The tab's drawer, out of its chip in the top bar.
             if let drawerChip, !overviewVisible {
-                TabDrawer(tab: activeTab, groups: menuGroups, chip: drawerChip, screen: size,
+                TabDrawer(tab: activeTab, groups: menuGroups, bar: drawerBar, chip: drawerChip, screen: size,
                           bottomLimit: size.height - max(keyboard, safeBottom) - 8,
                           expanded: menuExpanded, contentVisible: menuContent,
                           onDismiss: { closeDrawer() }, onSelect: { item in
@@ -889,6 +891,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         guard !chrome.menuOpen, activeTab != nil else { return }
         menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
         guard !menuGroups.isEmpty else { return }
+        drawerBar = activeTab.flatMap { source.drawerBar(for: $0) }
         menuExpanded = false
         menuContent = false
         drawerChip = chip

@@ -388,24 +388,23 @@ extension WorkspaceTabsSource {
     /// the menu's own Command Palette… row opens. What left, and why:
     ///
     /// - Said twice on the screen: All Workspaces (Back), the four New Tab rows (the strip's +),
-    ///   Stop Agent (the composer's stop button), a page's Reload (its address row's button), Send
-    ///   Text… (the terminal's composer), Scroll to Top / Bottom (a drag, and the page's own jump
-    ///   button).
+    ///   Stop Agent (the composer's stop button), Send Text… (the terminal's composer), Scroll to
+    ///   Top / Bottom (a drag, and the page's own jump button).
     /// - About the workspace or the app, not this tab: Search Agent Chats, Reopen / Delete Saved
     ///   Tab Group…, Turn On / Off Prompt Queueing (Settings › Composer), Reveal in Workspaces
     ///   List, Send Message…, Open Chat Folder in Terminal.
     /// - Plumbing: Copy Tab Link, Copy Tab ID, Copy Pane Link, Copy Pane ID, Copy IDs, Copy
     ///   Directory.
-    /// - Rare from a phone: Jump to Turn…, Text and Width…, Hard Reload, Select All, Close Tabs to
-    ///   the Left / Right (also on a card in the grid), an agent tab's Duplicate Tab (Fork
-    ///   Conversation… copies a chat).
-    /// - Only where they have something to show: Panes and Screens with two or more, Subagents
-    ///   with one or more.
+    /// - Rare from a phone: Jump to Turn…, Text and Width…, Select All, Close Tabs to the Left /
+    ///   Right (also on a card in the grid), an agent tab's Duplicate Tab (Fork Conversation…
+    ///   copies a chat).
+    /// - Only where they have something to show: Panes and Screens with two or more (Panes never
+    ///   on a terminal), Subagents with one or more.
     /// - Merged: Move Tab to Workspace… and Move Tab to New Workspace are one row, Move Tab…,
     ///   whose chooser starts with New Workspace; New Tab Group joins Add Tab to Group…'s chooser;
     ///   Clear Tab Name is a button of Rename Tab…'s question.
     ///
-    /// The rows marked quick are the drawer's buttons under its header.
+    /// The drawer's bar under its header is not this menu's to change: `drawerBar(for:)`.
     public func pageMenu(for kit: TabsKitTab) -> [[TabsKitMenuItem]] {
         if kit.id == Self.screenSharingTabID { return screenSharingPageMenu }
         guard let workspace, let tab = workspaceTab(kit.id) else { return [] }
@@ -420,7 +419,8 @@ extension WorkspaceTabsSource {
             return item
         }
         // Show Chat / Show Terminal leads on half of a pair, as the Mac's tab right-click leads with Toggle.
-        let face = row("tab.toggleTerminalChat").map { $0.quick($0.title == "Show Chat" ? "Chat" : "Terminal") }
+        // The tab's own rows keep the whole list's order.
+        let face = row("tab.toggleTerminalChat")
         let own: [[TabsKitMenuItem?]]
         var duplicates = true
         switch tab.kind {
@@ -428,37 +428,44 @@ extension WorkspaceTabsSource {
             // A chat is copied with Fork Conversation…, which asks where the copy opens.
             duplicates = false
             own = [
-                [face, row("Find in Chat…")?.quick("Find"), row("Agent Edits")?.quick("Edits"), row("Files and Artifacts")?.quick("Files")],
-                // Four buttons at most: Session Info is the fourth where the tab has no other face.
-                [face == nil ? row("chat.sessionInfo")?.quick("Info") : row("chat.sessionInfo"),
-                 counted(Self.subagentsItemID, "Subagents", chatStore(tab, workspace).subagents.count, least: 1),
-                 row("Checkpoints"), row("chat.copy")],
+                [face],
+                [row("Agent Edits"), row("Files and Artifacts"), row("chat.sessionInfo"), row("chat.copy")],
+                [counted(Self.subagentsItemID, "Subagents", chatStore(tab, workspace).subagents.count, least: 1),
+                 row("Checkpoints"), row("Find in Chat…")],
                 [row("fork-conversation"), row("Continue in…"), row("agentChat.toggleNotificationMute"), row("Archive")],
             ]
         case .terminal:
             // Restart Shell Here leads an ended shell's menu, as on the Mac.
             own = [
+                [face],
                 [row(Self.restartShellTitle)],
-                [face, row("Paste")?.quick("Paste"), row("Find…")?.quick("Find"), row("Select Text…")?.quick("Select")],
-                [row("Files and Links"), row("Clear"), row("Connected Devices…")],
+                [row("Connected Devices…"), row("Files and Links"), row("Paste"), row("Find…"), row("Clear"), row("Select Text…")],
             ]
         case .browser:
-            // No Reload: the page's own address row has the button.
             own = [
-                [row("browser.find")?.quick("Find"), row("Copy Link")?.quick("Copy Link"), row("Open in Safari")?.quick("Safari")],
+                [row("Copy Link"), row("Reload"), row("Hard Reload"), row("browser.find"), row("Open in Safari")],
                 [row("browser.mirrorFromMac", "browser.openOnPhone")],
             ]
         case .simulator:
-            own = [[row("Home")?.quick("Home"), row("Lock")?.quick("Lock")]]
+            own = [[row("Home"), row("Lock")]]
         }
         let edit: [TabsKitMenuItem?] = [row("Rename Tab…"), row("Pin Tab", "Unpin Tab"), duplicates ? row("Duplicate Tab") : nil]
             + drawerGroupItems(tab) + drawerMoveItems(tab)
         let places: [TabsKitMenuItem?] = [
-            counted("panes", "Panes", layout?.panes.count ?? 0, least: 2),
+            // Not on a terminal (Aziz, 2026-12-06); the palette still lists Panes there.
+            tab.kind == .terminal ? nil : counted("panes", "Panes", layout?.panes.count ?? 0, least: 2),
             counted("screens", "Screens", workspace.screens.count, least: 2),
             row(Self.paletteItemID),
         ]
         return (own + [edit, places, [row("Close Tab")]]).map { $0.compactMap(\.self) }.filter { !$0.isEmpty }
+    }
+
+    /// The drawer's bar under its header: the buttons the tab's whole list gives it by the
+    /// drawer's rule, which are the ones it had before the menu was cut (Aziz, 2026-12-06: "dont
+    /// change the top horizontal bar"). An agent: Agent Edits, Session Info, Copy…; a terminal:
+    /// Paste, Find…, Clear; a web page: Copy Link, Reload, Open in Safari.
+    public func drawerBar(for kit: TabsKitTab) -> [TabsKitMenuItem]? {
+        TabsKitMenuItem.drawerBar(of: allTabActions(for: kit))
     }
 
     /// The drawer's group rows. A tab in no group: one row, Add Tab to Group…, whose chooser

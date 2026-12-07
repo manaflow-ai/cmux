@@ -4,7 +4,7 @@ import Testing
 @testable import CmuxMobileWorkspaces
 
 #if os(iOS)
-import CmuxTabsKit
+@testable import CmuxTabsKit
 
 /// The tab's menu (the drawer out of its chip, and the page menu) holds about half of the tab's
 /// whole list (Aziz, 2026-12-05: "keep only valuable ones and cut the item count by about half").
@@ -56,15 +56,33 @@ import CmuxTabsKit
         }
     }
 
-    /// The drawer's buttons under its header are the rows marked quick, a word each.
-    @Test func theQuickButtons() throws {
-        func quick(_ tab: String) throws -> [String] {
-            let (source, kit) = try make(tab)
-            return source.pageMenu(for: kit).flatMap { $0 }.compactMap(\.quickTitle)
-        }
-        #expect(try quick("t-claude") == ["Find", "Edits", "Files", "Info"])
-        #expect(try quick("t-zsh") == ["Paste"])
-        #expect(try quick("t-docs") == ["Copy Link", "Safari"])
+    /// The drawer's bar under its header is as it was before the cut (Aziz, 2026-12-06: "dont
+    /// change the top horizontal bar"): the buttons the tab's whole list gives it by the drawer's
+    /// rule, whatever the menu's rows are.
+    @Test(arguments: ["t-claude", "t-zsh", "t-docs"])
+    func theBarIsAsItWas(_ tab: String) throws {
+        let (source, kit) = try make(tab)
+        let all = source.allTabActions(for: kit)
+        let before = TabDrawerLayout.split(all, title: \.title, id: \.id).quick.map(\.id)
+        let bar = try #require(source.drawerBar(for: kit)).map(\.id)
+        #expect(bar == before)
+        #expect(bar.count <= TabDrawerLayout.quickCount)
+        #expect(Set(bar).isSubset(of: Set(all.joined().map(\.id))))
+    }
+
+    /// An agent's bar: Agent Edits, Session Info and Copy…, after Show Terminal on half of a pair.
+    @Test func anAgentsBar() throws {
+        let (source, kit) = try make("t-claude")
+        let bar = try #require(source.drawerBar(for: kit)).map(\.id).filter { $0 != "tab.toggleTerminalChat" }
+        #expect(bar == Array(["Agent Edits", "chat.sessionInfo", "chat.copy"].prefix(bar.count)))
+        #expect(bar.count >= 2)
+    }
+
+    /// A terminal's menu has no Panes row, however many panes the workspace has; the palette
+    /// still lists it.
+    @Test func aTerminalHasNoPanesRow() throws {
+        let (source, kit) = try make("t-zsh")
+        #expect(!source.pageMenu(for: kit).flatMap { $0 }.contains { $0.id == "panes" })
     }
 
     /// Move Tab to Workspace… and Move Tab to New Workspace are one row, whose chooser offers both.
@@ -112,7 +130,7 @@ import CmuxTabsKit
 
     /// Panes and Screens are rows only where there are two or more to choose from.
     @Test func noPanesOrScreensRowForOne() throws {
-        let (source, kit) = try make("t-zsh")
+        let (source, kit) = try make("t-claude")
         let ids = source.pageMenu(for: kit).flatMap { $0 }.map(\.id)
         #expect(!ids.contains("panes") && !ids.contains("screens"))
     }

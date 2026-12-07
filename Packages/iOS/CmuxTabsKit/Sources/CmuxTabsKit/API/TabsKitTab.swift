@@ -173,32 +173,30 @@ public struct TabsKitMenuItem: Identifiable {
     public var systemImage: String
     public var isEnabled: Bool
     public var isDestructive: Bool
-    /// The label of this row's button when it is one of the tab drawer's quick buttons, the row of
-    /// buttons under the drawer's header (`TabDrawer`); nil: an ordinary row. The page menu, which
-    /// has no buttons, lists it as a row under its title.
-    public var quickTitle: String?
     /// A short value at the row's trailing edge: a count ("3").
     public var detail: String?
     /// Runs after the menu starts closing.
     public var action: @MainActor () -> Void
 
     public init(id: String? = nil, title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
-                quickTitle: String? = nil, detail: String? = nil, action: @escaping @MainActor () -> Void) {
+                detail: String? = nil, action: @escaping @MainActor () -> Void) {
         self.id = id ?? title
         self.title = title
         self.systemImage = systemImage
         self.isEnabled = isEnabled
         self.isDestructive = isDestructive
-        self.quickTitle = quickTitle
         self.detail = detail
         self.action = action
     }
+}
 
-    /// This row as one of the tab drawer's quick buttons, labeled `title` (a word or two).
-    public func quick(_ title: String) -> TabsKitMenuItem {
-        var item = self
-        item.quickTitle = title
-        return item
+public extension TabsKitMenuItem {
+    /// The tab drawer's bar for a menu, by the drawer's own rule: the first three rows of the
+    /// menu's leading two groups whose titles are short enough for a third of the card; none when
+    /// fewer than two are. A source whose page menu is a part of a longer list gives the drawer
+    /// the longer list's bar with this (`TabsDataSource.drawerBar(for:)`).
+    static func drawerBar(of groups: [[TabsKitMenuItem]]) -> [TabsKitMenuItem] {
+        TabDrawerLayout.split(groups, title: \.title, id: \.id).quick
     }
 }
 

@@ -35,26 +35,16 @@ import Testing
         #expect(card.height == chip.height)
     }
 
-    @Test func quickButtonsAreTheMarkedRows() {
-        // The marked rows (here: a trailing "!") become the buttons, in the menu's order, from any group.
-        let groups = [["Show Terminal!", "Find!"], ["Agent Edits!", "Session Info", "Copy…"], ["Close Tab"]]
-        let split = TabDrawerLayout.split(groups, isQuick: { $0.hasSuffix("!") }, id: { $0 })
-        #expect(split.quick == ["Show Terminal!", "Find!", "Agent Edits!"])
-        // The first group gave every row to the buttons: it is gone, not an empty group.
-        #expect(split.rows == [["Session Info", "Copy…"], ["Close Tab"]])
+    @Test func quickButtonsAreTheFirstShortRows() {
+        let groups = [["Show Terminal"], ["Agent Edits", "Files and Artifacts", "Session Info", "Copy…"], ["Close Tab"]]
+        let split = TabDrawerLayout.split(groups, title: { $0 }, id: { $0 })
+        #expect(split.quick == ["Show Terminal", "Agent Edits", "Session Info"])
+        #expect(split.rows == [["Files and Artifacts", "Copy…"], ["Close Tab"]])
     }
 
-    @Test func atMostFourButtons() {
-        let groups = [["a!", "b!", "c!"], ["d!", "e!", "f"]]
-        let split = TabDrawerLayout.split(groups, isQuick: { $0.hasSuffix("!") }, id: { $0 })
-        #expect(split.quick == ["a!", "b!", "c!", "d!"])
-        // The fifth marked row stays a row.
-        #expect(split.rows == [["e!", "f"]])
-    }
-
-    @Test func fewerThanTwoMarkedRowsKeepsEveryRow() {
-        let groups = [["Paste!"], ["Files and Links"], ["Close Tab"]]
-        let split = TabDrawerLayout.split(groups, isQuick: { $0.hasSuffix("!") }, id: { $0 })
+    @Test func fewerThanTwoShortRowsKeepsEveryRow() {
+        let groups = [["Open the Chat Folder in Terminal"], ["Reveal in Workspaces List", "Rename"]]
+        let split = TabDrawerLayout.split(groups, title: { $0 }, id: { $0 })
         #expect(split.quick.isEmpty)
         #expect(split.rows == groups)
     }
