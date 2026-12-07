@@ -171,23 +171,24 @@ def _is_main_guard(node: ast.If) -> bool:
 
 
 def supports_unittest_shard(path: Path) -> bool:
-    """True when `path` invokes `unittest_shard.main()` inside its `if __name__ == '__main__':` block."""
+    """True when `path` invokes `unittest_shard.main()` inside its `if __name__ == '__main__':` body."""
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, SyntaxError):
+    except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
         return False
     for node in tree.body:
         if not isinstance(node, ast.If) or not _is_main_guard(node):
             continue
-        for sub in ast.walk(node):
-            if (
-                isinstance(sub, ast.Call)
-                and isinstance(sub.func, ast.Attribute)
-                and isinstance(sub.func.value, ast.Name)
-                and sub.func.value.id == "unittest_shard"
-                and sub.func.attr == "main"
-            ):
-                return True
+        for stmt in node.body:
+            for sub in ast.walk(stmt):
+                if (
+                    isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Attribute)
+                    and isinstance(sub.func.value, ast.Name)
+                    and sub.func.value.id == "unittest_shard"
+                    and sub.func.attr == "main"
+                ):
+                    return True
     return False
 
 

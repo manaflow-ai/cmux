@@ -300,7 +300,7 @@ class ShardedFileFanoutTests(unittest.TestCase):
         head_out.write_text(rendered, encoding="utf-8")
         self.assertEqual(step.head_failed_paths(head_out), {"tests/test_sharded_fail.py"})
 
-    def test_jobs_one_and_serial_entries_do_not_fan_out(self) -> None:
+    def test_jobs_one_does_not_fan_out(self) -> None:
         root = self._make_lane({
             "test_serial_sharded": (SHARDED_LANE_TEST, True),
             "test_conc_sharded": (SHARDED_LANE_TEST, False),
@@ -317,6 +317,54 @@ class ShardedFileFanoutTests(unittest.TestCase):
         shards = [line.split()[1] for line in log.read_text().splitlines() if line.startswith("shard ")]
         self.assertEqual(shards, ["none", "none"])
 
+    def test_serial_entry_does_not_fan_out_even_under_parallel_jobs(self) -> None:
+        root = self._make_lane({
+            "test_serial_sharded": (SHARDED_LANE_TEST, True),
+            "test_conc_sharded": (SHARDED_LANE_TEST, False),
+        })
+        log = root / "lane.log"
+        log.touch()
+        output = io.StringIO()
+        with mock.patch.object(runner, "ROOT", root), \
+                mock.patch.object(runner, "recorded_seconds", return_value={}), \
+                mock.patch.dict(runner.os.environ, {"LANE_LOG": str(log), "PYTHONPATH": str(root / "tests")}), \
+                mock.patch.object(runner.sys, "stdout", output):
+            code = runner.main(["--lane", "lane-a", "--jobs", "4"])
+        self.assertEqual(code, 0, output.getvalue())
+        lines = [line.split()[1] for line in log.read_text().splitlines() if line.startswith("shard ")]
+        self.assertEqual(lines[0], "none", lines)
+        self.assertEqual(sorted(lines[1:]), ["1/4", "2/4", "3/4", "4/4"])
+
+    def test_real_unittest_shard_single_case_file_passes_under_four_shards(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="cmux-lane-real-shard-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "tests").mkdir()
+        shutil.copy2(ROOT / "tests" / "unittest_shard.py", root / "tests" / "unittest_shard.py")
+        (root / "tests" / "test_single.py").write_text(
+            "import importlib.util, unittest\n"
+            "from pathlib import Path\n"
+            "class Only(unittest.TestCase):\n"
+            "    def test_one(self):\n"
+            "        self.assertTrue(True)\n"
+            "if __name__ == '__main__':\n"
+            "    _s = importlib.util.spec_from_file_location('unittest_shard', Path(__file__).resolve().parent / 'unittest_shard.py')\n"
+            "    unittest_shard = importlib.util.module_from_spec(_s)\n"
+            "    _s.loader.exec_module(unittest_shard)\n"
+            "    unittest_shard.main()\n",
+            encoding="utf-8",
+        )
+        (root / "tests" / "test-execution.toml").write_text(
+            'version = 1\n\n[[test]]\npath = "tests/test_single.py"\nlane = "lane-a"\n',
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        with mock.patch.object(runner, "ROOT", root), \
+                mock.patch.object(runner, "recorded_seconds", return_value={}), \
+                mock.patch.object(runner.sys, "stdout", output):
+            code = runner.main(["--lane", "lane-a", "--jobs", "4"])
+        self.assertEqual(code, 0, output.getvalue())
+        self.assertIn("==> tests/test_single.py ok", output.getvalue())
+
     def test_supports_unittest_shard_detects_main_guard_and_rejects_helpers_or_docstrings(self) -> None:
         root = Path(tempfile.mkdtemp(prefix="cmux-shard-detect-"))
         self.addCleanup(shutil.rmtree, root, True)
@@ -331,11 +379,20 @@ class ShardedFileFanoutTests(unittest.TestCase):
             "    unittest_shard.main()\n",
             encoding="utf-8",
         )
+        orelse_only = root / "test_orelse_only.py"
+        orelse_only.write_text(
+            "if __name__ == '__main__':\n"
+            "    pass\n"
+            "else:\n"
+            "    unittest_shard.main()\n",
+            encoding="utf-8",
+        )
         helper_only = root / "test_helper_only.py"
         helper_only.write_text(HELPER_ONLY_SHARD_TEST, encoding="utf-8")
         plain = root / "test_plain.py"
         plain.write_text("import unittest\nif __name__ == '__main__':\n    unittest.main()\n", encoding="utf-8")
         self.assertTrue(runner.supports_unittest_shard(real_shape))
+        self.assertFalse(runner.supports_unittest_shard(orelse_only))
         self.assertFalse(runner.supports_unittest_shard(helper_only))
         self.assertFalse(runner.supports_unittest_shard(plain))
         self.assertFalse(runner.supports_unittest_shard(root / "missing.py"))
