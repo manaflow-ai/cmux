@@ -95,9 +95,9 @@ class DaemonPrMemberSteps(unittest.TestCase):
         # one-directory globs, so each directory needs its own line. The failure must print that line.
         step = self.steps["cmux-next-tui-core"]
         fake = "cmux-tui/crates/cmux-tui-core/src/mux/zz_fake_new_dir/sink.rs"
-        self.assertEqual(input_lines_to_add(step.inputs, [fake]),
+        self.assertEqual(ci_steps.input_lines_to_add(step.inputs, [fake]),
                          ['  "cmux-tui/crates/cmux-tui-core/src/mux/zz_fake_new_dir/*",'])
-        self.assertEqual(input_lines_to_add(step.inputs, tracked("cmux-tui/crates/cmux-tui-core")), [])
+        self.assertEqual(ci_steps.input_lines_to_add(step.inputs, tracked("cmux-tui/crates/cmux-tui-core")), [])
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -134,7 +134,8 @@ class DaemonPrMemberSteps(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertTrue(tracked(member_dir))
                 missed = [f for f in files if not any(p.match(f) for p in named)]
-                self.assertEqual(missed, [], f"add each file's directory as `DIR/*` to [step.{name}] inputs")
+                self.assertEqual(missed, [], f"add these lines to [step.{name}] inputs in ci/steps.toml (sorted among "
+                                 f"its siblings):\n" + "\n".join(ci_steps.input_lines_to_add(step.inputs, missed)))
 
     def test_the_fixture_scan_finds_the_known_reads(self) -> None:
         self.assertIn("cmux-tui/persisted-formats/agent-host-record", fixtures("cmux-tui/crates/acpmux"))
