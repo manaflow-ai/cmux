@@ -177,7 +177,8 @@ fn a_continuation_of_a_big_transcript_reads_only_its_tail() {
     let c = continuation_claude(&f, NEW, TAIL_MAX_BYTES).unwrap();
     let took = started.elapsed();
     assert_eq!(c.records, 3);
-    assert!(c.from_bytes > 80 << 20 && c.bytes < 4096, "{c:?}");
+    // Past the tail looked at: what is before it is never read.
+    assert!(c.from_bytes > TAIL_MAX_BYTES && c.bytes < 4096, "{c:?}");
     eprintln!("continuation of {} MiB took {took:?}", c.from_bytes >> 20);
     let _ = std::fs::remove_dir_all(&d);
 }
