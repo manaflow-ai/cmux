@@ -54,8 +54,8 @@
 //! - A changed token (refresh, rotation) or account replaces the old one.
 //! - Without the `repo` scope nothing is carried: the App serves instead.
 //!
-//! Flagged off: the verb answers `{"ok": false, "error_code": "disabled"}`
-//! unless `CMUX_GITHUB_LOGIN_SYNC=1`.
+//! Enabled by default (RFD 0241); set `CMUX_GITHUB_LOGIN_SYNC=0` or `false`
+//! to disable (`{"ok": false, "error_code": "disabled"}`).
 
 use std::io::Read as _;
 use std::io::Write as _;
@@ -63,8 +63,22 @@ use std::io::Write as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// The env flag that turns the verb on.
+/// The env flag that can disable the lifecycle op (`0` or `false`).
 pub(super) const FLAG: &str = "CMUX_GITHUB_LOGIN_SYNC";
+
+/// Whether the lifecycle op is enabled here: on by default unless
+/// `CMUX_GITHUB_LOGIN_SYNC` is set to `"0"` or `"false"` (case-insensitive).
+pub(super) fn is_enabled() -> bool {
+    is_enabled_value(std::env::var(FLAG).ok().as_deref())
+}
+
+/// Pure check for [`is_enabled`], for tests.
+pub(super) fn is_enabled_value(value: Option<&str>) -> bool {
+    !matches!(
+        value.map(str::trim),
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false")
+    )
+}
 
 /// The most stdin read: a plan for a few thousand machines.
 const MAX_REQUEST_BYTES: usize = 1 << 20;
@@ -409,29 +423,12 @@ fn observe(pinned: Option<&str>) -> (Local, Option<Vec<String>>) {
 
 /// [`observe`], with the token kept when GitHub accepted it (`Local::Valid`),
 /// for the one caller that carries it (`cmux carrier secrets`,
-/// `sync-github-login`).
+/// `sync-github-login`). Reads only `gh`, never git's credential helper or
+/// macOS Keychain.
 pub(super) fn observe_with_token(
     pinned: Option<&str>,
 ) -> (Local, Option<Vec<String>>, Option<zeroize::Zeroizing<String>>) {
-    with_git_login(pinned, observe_gh(pinned), super::git_login::login_here)
-}
-
-/// gh's word, or, when this Mac has no gh login (no gh, or gh signed out) and
-/// no account is pinned, the GitHub token git itself keeps for github.com once
-/// GitHub accepted it (`git_login`, cmux#73991). A git token GitHub refuses, or
-/// none, leaves gh's word as it was: only a login that works replaces it.
-pub(super) fn with_git_login(
-    pinned: Option<&str>,
-    gh: (Local, Option<Vec<String>>, Option<zeroize::Zeroizing<String>>),
-    git: impl FnOnce() -> Option<(Local, zeroize::Zeroizing<String>)>,
-) -> (Local, Option<Vec<String>>, Option<zeroize::Zeroizing<String>>) {
-    if pinned.is_some() || !matches!(gh.0, Local::NoGh | Local::SignedOut) {
-        return gh;
-    }
-    match git() {
-        Some((local @ Local::Valid { .. }, token)) => (local, gh.1, Some(token)),
-        _ => gh,
-    }
+    observe_gh(pinned)
 }
 
 /// gh alone: [`observe_with_token`] before git's login was a source.
@@ -503,7 +500,7 @@ pub(super) fn answer_text(enabled: bool, text: &str) -> Value {
 
 /// `cmux carrier github-login-plan` from `carrier::run`: the exit code.
 pub(super) fn run(args: &[String]) -> i32 {
-    let enabled = std::env::var(FLAG).is_ok_and(|v| v == "1");
+    let enabled = is_enabled();
     let line = if args.len() != 1 {
         json!({"ok": false, "error_code": "bad_request"})
     } else {

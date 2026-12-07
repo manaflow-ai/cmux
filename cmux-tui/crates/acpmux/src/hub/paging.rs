@@ -145,6 +145,9 @@ pub struct EventFilter {
     /// A tool call record past this many bytes goes with its output cut to its head
     /// (`_acpmux/events` `toolOutputMaxBytes`, `hub/tool_output_cut.rs`): the phone's pages.
     tool_output_max: Option<usize>,
+    /// Runs of a streamed reply's chunks go joined, one record a run (`_acpmux/events`
+    /// `joinChunks`, `hub/chunk_join.rs`): the phone's open and its older pages.
+    join_chunks: bool,
     /// A durable watch's `match` text (`_acpmux/events` `match`): a stub of a reply chunk says
     /// whether its whole text held it, since the stub no longer holds that text.
     pattern: Option<String>,
@@ -203,6 +206,12 @@ impl EventFilter {
     /// sends every record's output whole.
     pub fn cutting_tool_output(mut self, bytes: Option<usize>) -> Self {
         self.tool_output_max = bytes.filter(|b| *b > 0);
+        self
+    }
+
+    /// A newest-first page joins each run of streamed chunks into one record (``chunk_join``).
+    pub fn joining_chunks(mut self, on: bool) -> Self {
+        self.join_chunks = on;
         self
     }
 
@@ -849,7 +858,25 @@ impl Hub {
             if !matches {
                 return true;
             }
-            let (rec, rec_bytes) = filter.shape(rec, sized, over);
+            let (mut rec, rec_bytes) = filter.shape(rec, sized, over);
+            // A chunk of the stream the record after it goes on with joins it, within what the
+            // page and one record may still hold (`chunk_join.rs`); it takes no slot of `limit`.
+            if filter.join_chunks
+                && moot.is_none()
+                && let Some(Some((newer, newer_bytes))) = found.last_mut()
+            {
+                let page_room = max_bytes.map_or(usize::MAX, |max| max.saturating_sub(bytes));
+                let room = page_room
+                    .min(super::chunk_join::JOINED_TEXT_BYTES.saturating_sub(*newer_bytes));
+                match super::chunk_join::join(rec, newer, room) {
+                    Ok(grew) => {
+                        *newer_bytes += grew;
+                        bytes += grew;
+                        return true;
+                    }
+                    Err(back) => rec = back,
+                }
+            }
             let moot_bytes = moot.and_then(|slot| found.get(slot)?.as_ref()).map_or(0, |(_, b)| *b);
             let kept = held + 1 - usize::from(moot.is_some());
             let size = bytes + rec_bytes - moot_bytes;
