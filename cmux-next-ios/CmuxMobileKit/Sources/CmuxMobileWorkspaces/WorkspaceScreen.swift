@@ -427,6 +427,9 @@ struct WorkspaceHostBar: ViewModifier {
     let source: WorkspaceTabsSource
     let shown: Bool
     @Binding var showsGrid: Bool
+    /// The kit's page menu, tab drawer or address field covers its top row: Back and Tabs step
+    /// aside, as the kit's own circles fade under them (the drawer's close sits where Back is).
+    @State private var covered = false
 
     func body(content: Content) -> some View {
         if shown {
@@ -441,9 +444,14 @@ struct WorkspaceHostBar: ViewModifier {
                 // The strip, and the grid's More, sit in the bar's row: the bar keeps only its own
                 // controls' touches while this page is on top (`NavigationBarPassThrough`).
                 .background(NavigationBarPassThroughMarker())
-                .navigationBarBackButtonHidden(showsGrid && source.isSelectingTabs)
+                .navigationBarBackButtonHidden((showsGrid && source.isSelectingTabs) || covered)
+                .onTabsKitTopRowCoveredChange { value in
+                    withAnimation(.easeOut(duration: 0.18).unlessReduceMotion) { covered = value }
+                }
                 .toolbar {
-                    if showsGrid {
+                    if covered {
+                        // Nothing over the kit's menu.
+                    } else if showsGrid {
                         ToolbarItem(placement: .principal) {
                             WorkspaceGridTitle(source: source, shown: true)
                         }

@@ -787,6 +787,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                    ? theme.motion.resolve(theme.motion.reflow) : nil, value: tabs.map(\.id))
         .accessibilityHidden(!settled)
         .tabsKitStatusBarStyle(overviewVisible ? nil : activeTab?.statusBarStyle)
+        .preference(key: TabsKitTopRowCoveredPreferenceKey.self,
+                    value: !overviewVisible && (chrome.menuOpen || chrome.drawerOpen || chrome.editing))
     }
 
     /// The active tab's card in the grid's content coordinates.
