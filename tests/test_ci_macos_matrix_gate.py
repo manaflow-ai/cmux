@@ -223,6 +223,72 @@ class AwaitVerdictTest(unittest.TestCase):
         self.assertIn("502", why)
 
 
+class DownloadResumeTest(unittest.TestCase):
+    """Run 47727630581: the macOS 26 leg's DMG download stalled mid-file three times and started over from byte 0
+    each time, so the leg gave up and the nightly waited on the fallback host. A stalled read resumes from the byte
+    it reached."""
+
+    BODY = bytes(range(256)) * 4096  # 1 MiB
+
+    def serve(self, stalls: int, honor_range: bool = True) -> tuple[str, list]:
+        body, seen = self.BODY, []
+        left = {"stalls": stalls}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:  # noqa: N802
+                rng = self.headers.get("Range")
+                seen.append(rng)
+                start = int(rng.split("=")[1].rstrip("-")) if rng and honor_range else 0
+                self.send_response(206 if start else 200)
+                self.send_header("Content-Length", str(len(body) - start))
+                self.end_headers()
+                if left["stalls"] > 0:
+                    left["stalls"] -= 1
+                    # A quarter of what is left, then nothing: the client's read times out.
+                    self.wfile.write(body[start:start + (len(body) - start) // 4])
+                    self.wfile.flush()
+                    threading.Event().wait(1.0)
+                    return
+                self.wfile.write(body[start:])
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}/dmg.zip", seen
+
+    def download(self, url: str, digest: str = "") -> Path:
+        out = Path(tempfile.mkdtemp()) / "dmg.zip"
+        old = gate.DOWNLOAD_STALL_S
+        gate.DOWNLOAD_STALL_S = 0.3
+        self.addCleanup(setattr, gate, "DOWNLOAD_STALL_S", old)
+        gate.download_artifact("o/r", "t", "1", out, digest, locate=lambda: url, sleep=lambda _s: None)
+        return out
+
+    def test_a_stalled_download_resumes_where_it_stopped(self) -> None:
+        import hashlib
+        url, seen = self.serve(stalls=2)
+        out = self.download(url, "sha256:" + hashlib.sha256(self.BODY).hexdigest())
+        self.assertEqual(out.read_bytes(), self.BODY)
+        self.assertIsNone(seen[0])
+        self.assertTrue(all(r and r.startswith("bytes=") for r in seen[1:]), seen)
+        self.assertEqual(len(seen), 3, "one request per stall plus the last, never a restart from byte 0")
+
+    def test_a_store_that_ignores_range_gets_the_whole_file_again(self) -> None:
+        url, _ = self.serve(stalls=1, honor_range=False)
+        self.assertEqual(self.download(url).read_bytes(), self.BODY)
+
+    def test_a_download_that_never_moves_gives_up(self) -> None:
+        url, _ = self.serve(stalls=10_000)
+        old = gate.DOWNLOAD_MAX_RESUMES
+        gate.DOWNLOAD_MAX_RESUMES = 3
+        self.addCleanup(setattr, gate, "DOWNLOAD_MAX_RESUMES", old)
+        with self.assertRaisesRegex(RuntimeError, "stopped at byte"):
+            self.download(url)
+
+
 class AwaitDmgTest(unittest.TestCase):
     """The matrix job waits for the handed-over DMG, and stops waiting when no job of the run can still hand it over."""
 
