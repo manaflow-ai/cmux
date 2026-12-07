@@ -5,7 +5,8 @@ import Foundation
 /// each between 75 and 125 percent of that), stopping before the waits would pass ``bound``, then
 /// rethrowing the last failure for the caller's one quiet line. A video that will not play and an
 /// iCloud video that will not download use it.
-public enum ConversationRetry {
+public struct ConversationRetry {
+    public init() {}
     /// The shared quiet bound (schemas/notice-timing/notice-timing.json `connectionQuietMs`): a
     /// network blip heals under it, and a read still failing past it has failed.
     public static let bound: Duration = .milliseconds(10_000)
