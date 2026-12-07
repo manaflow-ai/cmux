@@ -50,6 +50,11 @@ export type InlineOptions = {
   overBudget?: Set<string>;
   /** The workspace's GitHub `owner/repo`, used for bare issue references. */
   githubRepository?: string;
+  /** The repository this message names most (bareReferences.ts dominantRepository): a bare `#N`
+   *  asks it before the folder's (rule 7). */
+  messageRepository?: string;
+  /** The version of this machine's repository names (githubReferences.ts): only read by memos. */
+  namesVersion?: number;
   /** Link GitHub references in prose; labels of an outer link disable this. */
   linkGithubReferences?: boolean;
   /** Link a bare `#N` too (default). Off in a quote: quoted words are someone else's, whose `#1`

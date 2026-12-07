@@ -21,8 +21,25 @@
 //    #19225" drawn as cmux#19225): one this machine's folders have (githubReferences.ts
 //    rememberRepositories), else the one of that name the folder or the chat names
 //    (repositoryNamed). A name no repository, or two, has is text, never the folder's link.
+// 6. A repository's short name written before a number (`hq#50346`, `cmux-infra#1470`; Leo
+//    2026-12-07: "how come we lost more links here", "i feel like the chat should be able to
+//    predict them tho") is a repository this machine, the folder or the chat has by that name or
+//    its abbreviation (githubReferences.ts abbreviations: `cmuxterm-hq` is `hq`); else the one
+//    repository of that name, under the owners the person works in (ownerCandidates), that has
+//    the pull request. None that has it: text.
+// 7. A bare `#N` the transcript names no repository for asks, before the folder's: the repository
+//    of the nearest named reference before it in the same paragraph or list item (proseIds.ts
+//    `near`), then the one its message names most (dominantRepository). These link only when that
+//    repository has pull request N, so `hq#50346 then #74561` never draws hq's #74561; with none
+//    that has it, the folder's stands as rule d only when nothing named another repository.
 import { createContext } from "react";
-import { githubReferences, isGithubOwner } from "../../../githubReferences";
+import {
+  abbreviations,
+  githubReferences,
+  isGithubOwner,
+  KNOWN_REPOSITORIES,
+  machineRepositoryList,
+} from "../../../githubReferences";
 import type { AcpmuxRow } from "../model";
 import { RowMemo } from "../../shared/rowMemo";
 
@@ -45,7 +62,7 @@ export type ReferenceScope = { evidence: ReferenceEvidence; turn: ReadonlyMap<nu
 export const ReferenceScopeContext = createContext<ReferenceScope | null>(null);
 
 /** The most candidates rule c asks about for one number, the folder's included. */
-export const MAX_CANDIDATES = 3;
+export const MAX_CANDIDATES = 4;
 
 type Named = { number?: number; repo: string };
 
@@ -281,10 +298,17 @@ export function inNamedRange(number: number, repo: string, scope: ReferenceScope
   return smallest === undefined || String(number).length >= String(smallest).length;
 }
 
-/** Rule c's candidates: `fallback` (rule d's) first, then the chat's repositories, latest first,
- *  each only if `number` is in its range (rule 4). */
-export function candidateRepositories(fallback: string, scope: ReferenceScope | null, number: number): string[] {
-  const out = [fallback];
+/** Rule c's candidates: the message's hints first (rule 7), then `fallback` (rule d's), then the
+ *  chat's repositories, latest first, each only if `number` is in its range (rule 4). */
+export function candidateRepositories(
+  fallback: string | undefined,
+  scope: ReferenceScope | null,
+  number: number,
+  hints: readonly (string | undefined)[] = [],
+): string[] {
+  const out: string[] = [];
+  for (const repo of [...hints, fallback])
+    if (repo && !out.some((kept) => kept.toLowerCase() === repo.toLowerCase())) out.push(repo);
   for (const repo of scope?.evidence.linked ?? []) {
     if (out.length >= MAX_CANDIDATES) break;
     if (!out.some((kept) => kept.toLowerCase() === repo.toLowerCase())) out.push(repo);
@@ -294,15 +318,16 @@ export function candidateRepositories(fallback: string, scope: ReferenceScope | 
 
 /** Rules c and d: the first candidate with pull request N, and the others that have it too;
  *  `existing` is undefined (or has none) until the cache answers, and then rule d stands when
- *  `fallback` (the folder's repository) is still a candidate; without it, N is text. */
+ *  `fallback` (the folder's repository) is still the first candidate; without it, N is text.
+ *  `null`: no fallback, only a repository the cache confirms (rules 6 and 7). */
 export function chooseRepository(
   candidates: readonly string[],
   existing: readonly boolean[] | undefined,
-  fallback = candidates[0],
+  fallback: string | null = candidates[0] ?? null,
 ): { repository: string; alternatives: string[] } | undefined {
   const found = existing ? candidates.filter((_, index) => existing[index]) : [];
   if (found.length) return { repository: found[0]!, alternatives: found.slice(1) };
-  return fallback !== undefined && candidates[0] === fallback ? { repository: fallback, alternatives: [] } : undefined;
+  return fallback !== null && candidates[0] === fallback ? { repository: fallback, alternatives: [] } : undefined;
 }
 
 /** The one repository named `name` (`dev-notes #12`, githubReferences.ts `named`) among the
@@ -314,8 +339,43 @@ export function repositoryNamed(
   scope: ReferenceScope | null,
 ): string | undefined {
   const key = name.toLowerCase();
-  const found = new Map<string, string>();
-  for (const repo of [...(fallback ? [fallback] : []), ...(scope?.evidence.linked ?? [])])
-    if (repo.slice(repo.indexOf("/") + 1).toLowerCase() === key) found.set(repo.toLowerCase(), repo);
-  return found.size === 1 ? [...found.values()][0] : undefined;
+  const repos = [...(fallback ? [fallback] : []), ...(scope?.evidence.linked ?? [])];
+  const own = (repo: string) => repo.slice(repo.indexOf("/") + 1);
+  // A repository's own name first; only with none, the one it abbreviates (rule 6).
+  for (const matches of [
+    (repo: string) => own(repo).toLowerCase() === key,
+    (repo: string) => abbreviations(own(repo)).includes(key),
+  ]) {
+    const found = new Map<string, string>();
+    for (const repo of repos) if (matches(repo)) found.set(repo.toLowerCase(), repo);
+    if (found.size) return found.size === 1 ? [...found.values()][0] : undefined;
+  }
+  return undefined;
+}
+
+/** Rule 6's candidates for a name no known repository has (`cmux-infra#1470`): `owner/name` under
+ *  the owners the person works in, cmux's first, then the folder's, this machine's and the chat's;
+ *  each links only when the App's cache says it has the pull request. */
+export function ownerCandidates(name: string, fallback: string | undefined, scope: ReferenceScope | null): string[] {
+  if (!/^[A-Za-z0-9][\w.-]*$/.test(name)) return [];
+  const owners: string[] = [];
+  for (const repo of [...KNOWN_REPOSITORIES, fallback, ...machineRepositoryList(), ...(scope?.evidence.linked ?? [])]) {
+    const owner = repo?.slice(0, repo.indexOf("/"));
+    if (owner && isGithubOwner(owner) && !owners.some((kept) => kept.toLowerCase() === owner.toLowerCase()))
+      owners.push(owner);
+  }
+  return owners.slice(0, MAX_CANDIDATES).map((owner) => `${owner}/${name}`);
+}
+
+/** Rule 7: the repository a message names most (`owner/repo#N`, `hq#N`, its addresses), when one
+ *  is named more often than every other; a tie names none. */
+export function dominantRepository(text: string): string | undefined {
+  const counts = new Map<string, { repo: string; count: number }>();
+  for (const { repo } of namedReferences(text)) {
+    const key = repo.toLowerCase();
+    const kept = counts.get(key);
+    counts.set(key, { repo: kept?.repo ?? repo, count: (kept?.count ?? 0) + 1 });
+  }
+  const ranked = [...counts.values()].sort((a, b) => b.count - a.count);
+  return ranked[0] && (ranked.length === 1 || ranked[0].count > ranked[1]!.count) ? ranked[0].repo : undefined;
 }

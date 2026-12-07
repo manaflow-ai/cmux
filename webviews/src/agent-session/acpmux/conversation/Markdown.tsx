@@ -6,7 +6,19 @@ import { BlockTail, InlineTail } from "./InlineTail";
 // code blocks rendered by @pierre/diffs (see CodeBlock.tsx), vega-lite charts (DiagramBlock.tsx), live
 // ```cmux-render pages (RenderCard.tsx), and `$…$`, `$$…$$`, `\(…\)`
 // and `\[…\]` math typeset by KaTeX (see Math.tsx).
-import { Fragment, memo, useId, useMemo, useRef, type CSSProperties, type ReactNode, useLayoutEffect } from "react";
+import { dominantRepository } from "./bareReferences";
+import { repositoryNamesVersion, subscribeRepositoryNames } from "../../../githubReferences";
+import {
+  Fragment,
+  memo,
+  useId,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+  useLayoutEffect,
+  useSyncExternalStore,
+} from "react";
 
 import { CodeBlock } from "./CodeBlock";
 import { InlinePreview } from "./InlinePreview";
@@ -534,6 +546,15 @@ export function Markdown({
   const budgetSource = children.length > MAX_REPLY_DATA_URLS ? children : "";
   const overBudget = useMemo(() => dataUrlsOverBudget(budgetSource), [budgetSource]);
   const notePrefix = useId();
+  // The repository the message names most, for its bare `#N` (bareReferences.ts rule 7): read
+  // once the message is whole, so a streaming chunk reads nothing more.
+  const messageRepository = useMemo(
+    () => (streaming || !children.includes("#") ? undefined : dominantRepository(children)),
+    [streaming, children],
+  );
+  // This machine's repository names (`hq#12`, githubReferences.ts) may arrive after the message
+  // drew: their version is part of `opts`, so a drawn message, history too, links them then.
+  const namesVersion = useSyncExternalStore(subscribeRepositoryNames, repositoryNamesVersion, repositoryNamesVersion);
   const startedContext = useStartedMentions();
   const started = startedContext.mentions.length ? startedContext : undefined;
   const opts = useMemo<InlineOptions>(() => {
@@ -542,6 +563,8 @@ export function Markdown({
     return {
       linkIcon,
       githubRepository,
+      ...(messageRepository ? { messageRepository } : {}),
+      namesVersion,
       notes: { numbers, anchor: (id) => `${notePrefix}fn-${id}` },
       overBudget,
       ...(started ? { started } : {}),
@@ -555,6 +578,8 @@ export function Markdown({
   }, [
     commits,
     githubRepository,
+    messageRepository,
+    namesVersion,
     linkIcon,
     noteIds,
     notePrefix,
