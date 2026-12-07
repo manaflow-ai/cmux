@@ -19,18 +19,28 @@ struct HomeAgentGlances {
     func glances(in workspace: WorkspaceModel) -> [HomeAgentGlance] {
         workspace.screens.flatMap(\.panes).flatMap(\.tabs).compactMap { tab -> HomeAgentGlance? in
             let isChat = tab.agentSession != nil
-            guard isChat ? !RestoredNewTabPages.shows(tab, in: services.agentTabs) : tab.agent != nil && !tab.dead else { return nil }
+            guard isChat ? !RestoredNewTabPages.shows(tab, in: services.agentTabs, workspace: workspace.handle) : tab.agent != nil && !tab.dead else { return nil }
             let glance = TabItemMapping.shared.glance(tab, fallbackTitle: isChat ? AgentChatTabTitle.untitled(tab.agentSession, workspaceName: AgentChatTabTitle.workspaceName(workspace)) : Strings.untitledTerminal)
             let status = glanceStatus(glance.status, working: StatusMapping.shared.isWorking(tabs: [tab]))
             return HomeAgentGlance(id: tab.id, title: glance.title, icon: isChat ? .agentChat : .terminal, status: status, indicator: glance.indicator, indicatorStyle: glance.style)
         }
     }
 
-    /// Each workspace's agents while `shows`, machine by machine in each store's workspace order (nil while not: then no
-    /// tab is read). One observation for each workspace: a tab that comes, goes or changes reads its own workspace again.
-    func feed(while shows: @escaping @MainActor @Sendable () -> Bool) -> ObservedItemsFeed<WorkspaceModel, [HomeAgentGlance]> {
-        ObservedItemsFeed(list: { [services] in shows() ? services.machines.allWorkspaces.map { $0.0 } : nil },
-                          id: { "\(ObjectIdentifier($0))" }, item: { [services] in HomeAgentGlances(services: services).glances(in: $0) })
+    /// Current glances across all connected machines from each store's O(1) sparse glance index
+    /// (zero per-workspace `ObservedItemsFeed` Tasks).
+    func currentGlances() -> [HomeAgentGlance] {
+        var result: [HomeAgentGlance] = []
+        for daemon in services.machines.daemons {
+            for entry in daemon.store.sparse.agentGlanceTabs {
+                let (tab, workspace) = (entry.tab, entry.workspace)
+                let isChat = tab.agentSession != nil
+                guard isChat ? !RestoredNewTabPages.shows(tab, in: services.agentTabs, workspace: workspace.handle) : tab.agent != nil && !tab.dead else { continue }
+                let glance = TabItemMapping.shared.glance(tab, fallbackTitle: isChat ? AgentChatTabTitle.untitled(tab.agentSession, workspaceName: AgentChatTabTitle.workspaceName(workspace)) : Strings.untitledTerminal)
+                let status = glanceStatus(glance.status, working: StatusMapping.shared.isWorking(tabs: [tab]))
+                result.append(HomeAgentGlance(id: tab.id, title: glance.title, icon: isChat ? .agentChat : .terminal, status: status, indicator: glance.indicator, indicatorStyle: glance.style))
+            }
+        }
+        return result
     }
 
     /// The strip's status of an agent's tab as the glance's word: waiting

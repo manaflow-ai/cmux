@@ -24,6 +24,10 @@ public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
     @ObservationIgnored private var values: [Key: Value] = [:]
     /// Each key's key path, made once: a read then allocates nothing. Dropped with the key (`removeSlot`, `compact`).
     @ObservationIgnored private var paths: [Key: KeyPath<ObservedMap, Value?>] = [:]
+    /// Fixed bucket key paths for sparse absent-key tracking: zero per-key allocation while avoiding
+    /// waking all 2,800+ absent readers when one unrelated key appears or disappears.
+    @ObservationIgnored private var sparseBuckets: [Int: KeyPath<ObservedMap, UInt8>] = [:]
+    private static let sparseBucketMask = 255
     /// Bumped when a key gets its first value or loses it.
     public private(set) var keysRevision: UInt64 = 0
 
@@ -43,6 +47,15 @@ public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
 
     /// The key path a reader of `key` observes and a write of `key` notifies.
     private subscript(observed key: Key) -> Value? { values[key] }
+    private subscript(sparseBucket bucket: Int) -> UInt8 { 0 }
+
+    private func sparseBucketPath(for key: Key) -> KeyPath<ObservedMap, UInt8> {
+        let bucket = Int(bitPattern: UInt(bitPattern: key.hashValue) & UInt(Self.sparseBucketMask))
+        if let path = sparseBuckets[bucket] { return path }
+        let path = \ObservedMap.[sparseBucket: bucket]
+        sparseBuckets[bucket] = path
+        return path
+    }
 
     private func path(_ key: Key) -> KeyPath<ObservedMap, Value?> {
         if let path = paths[key] { return path }
@@ -52,7 +65,10 @@ public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
     }
 
     private func read(_ key: Key) -> Value? {
-        if sparse, paths[key] == nil, values[key] == nil { _ = keysRevision; return nil }
+        if sparse, paths[key] == nil, values[key] == nil {
+            access(keyPath: sparseBucketPath(for: key))
+            return nil
+        }
         access(keyPath: path(key))
         return values[key]
     }
@@ -64,7 +80,10 @@ public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
         withMutation(keyPath: path(key)) {
             if let newValue { values[key] = newValue } else { values.removeValue(forKey: key) }
         }
-        if presence { keysRevision &+= 1 }
+        if presence {
+            keysRevision &+= 1
+            if sparse { withMutation(keyPath: sparseBucketPath(for: key)) {} }
+        }
     }
 
     /// The value of `key`; observes `key` only.

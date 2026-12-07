@@ -16,8 +16,8 @@ struct WorkspaceAutoNameWiring {
     var reader: WorkspaceAutoNameReader {
         let known: @MainActor (AppServices) -> Bool? = { [workspace] s in workspace.map { s.windows.isIncognito(workspace: $0) } }
         return WorkspaceAutoNameReader(
-            enabled: { [weak services] in services?.settings?.snapshot.sidebarSections.autoNamesWorkspaces ?? true },
-            isNewTabPage: { [weak services] tab in services.map { RestoredNewTabPages.shows(tab, in: $0.agentTabs) } ?? false },
+            enabled: { [weak services] in services?.settings?.prefs.slice(\.sidebarSections).autoNamesWorkspaces ?? true },
+            isNewTabPage: { [weak services, workspace] tab in services.map { RestoredNewTabPages.shows(tab, in: $0.agentTabs, workspace: workspace?.handle) } ?? false },
             livePage: { [weak services] tab in services?.cache.existingBrowser(tab.id).map { ($0.tab.state.title, $0.tab.state.url) } },
             incognitoTitle: { [weak services] tab in services.flatMap { s -> String?? in known(s) ?? s.cache.browserTabs.isIncognitoTab(tab.id) ? .some(s.cache.incognitoDisplay(tab).title) : nil } },
             terminal: { [weak services] tab in services.map { TabMoves.nameInput(tab, services: $0, incognito: known($0)) } ?? .init(kind: .terminal, userName: nil, title: nil, pageTitle: nil, url: nil, cwd: nil) },

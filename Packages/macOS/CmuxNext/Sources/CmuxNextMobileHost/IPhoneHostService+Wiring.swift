@@ -135,6 +135,7 @@ extension IPhoneHostService {
                 return (chats.roots + chats.managedRoots).map { $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
             },
             workspaces: { [weak daemon] in daemon?.store.workspaces ?? [] },
+            folderStore: { [weak daemon] in daemon?.store },
             agentTabHost: agentTabHost,
             newChatPicks: newChatPicks,
             // Each build is its own device on the phone: the Stable lane by the computer's name

@@ -48,7 +48,17 @@ public nonisolated enum SidebarWorkspaceKind: String, Codable, Hashable, Sendabl
 
 /// One workspace row.
 public nonisolated struct SidebarWorkspace: Identifiable, Hashable, Sendable {
+    /// Monotonic version stamped by `SidebarRowFeed` when a row's visible fields change.
+    /// Ignored by `SidebarWorkspace` equality/hashing so `RowContentCache` can key lookups
+    /// by `(WorkspaceID, version)` in O(1) without hashing 50+ fields.
+    public nonisolated struct ContentVersion: Hashable, Sendable {
+        public var value: UInt64
+        public init(_ value: UInt64 = 0) { self.value = value }
+        public static func == (_: Self, _: Self) -> Bool { true }
+        public func hash(into _: inout Hasher) {}
+    }
     public var id: WorkspaceID
+    public var contentVersion = ContentVersion()
     /// The machine whose daemon owns this workspace. Workspaces never move
     /// between machines; drops across machine sections are refused.
     public var machineID: MachineID

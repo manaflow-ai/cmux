@@ -1,5 +1,5 @@
-import AppKit
-import CmuxNextCompat
+public import AppKit
+public import CmuxNextCompat
 
 /// Pauses chrome-token observation tasks while a view's workspace is parked off screen and
 /// checks `DesignSettings.shared.chromeTokenEpoch` on unpark so density/token changes do zero

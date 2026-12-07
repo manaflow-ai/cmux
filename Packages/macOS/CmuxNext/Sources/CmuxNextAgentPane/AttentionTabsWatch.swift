@@ -77,6 +77,47 @@ public final class AttentionTabsWatch {
     /// The observation loop. AppServices owns the watch; releasing it cancels the stream.
     private let task: Task<Void, Never>
 
+    /// Internal initializer for a custom observation task (``live(tabs:machines:onChange:)``).
+    private init(task: Task<Void, Never>) { self.task = task }
+
+    /// Zero-per-workspace-Task watch driven directly from each store's O(1) sparse `attentionTabs` index.
+    public static func live(tabs: AgentPaneAttentionTabs,
+                            machines: @escaping @MainActor () -> [Machine]?,
+                            onChange: @escaping @MainActor ([AgentPaneAttentionTabs.Item], Set<String>) -> Void) -> AttentionTabsWatch {
+        let task = Task {
+            var last: [Snapshot]?
+            var baseline = SnapshotBaseline()
+            for await snapshots in ObservationStream({ () -> [Snapshot]? in
+                guard let listed = machines() else { return nil }
+                return listed.map { machine, store in
+                    let header = Header(machine: machine, store: store)
+                    let marked = store.sparse.attentionTabs
+                    var items: [AgentPaneAttentionTabs.Item] = []
+                    var base: Set<String> = []
+                    for entry in marked {
+                        guard let attention = entry.tab.attention, let requestID = attention.requestID else { continue }
+                        items.append(AgentPaneAttentionTabs.Item(
+                            tabId: key(machine: machine, tab: entry.tab.resourceID?.rawValue ?? entry.tab.id, requestID: requestID),
+                            reason: attention.reason, workspaceTitle: entry.workspace.displayName,
+                            tabTitle: entry.tab.displayTitle, atMs: attention.atMs))
+                        if let resource = entry.tab.resourceID, let baseReq = store.session.snapshotAttention[resource] {
+                            base.insert(key(machine: machine, tab: resource.rawValue, requestID: baseReq))
+                        }
+                    }
+                    return Snapshot(header: header, marks: items.isEmpty ? [] : [WorkspaceMarks(items: items, baseline: base)])
+                }
+            }) {
+                guard let snapshots else { return }
+                guard snapshots != last else { continue }
+                last = snapshots
+                let marked = snapshots.flatMap(\.items).sorted { $0.atMs > $1.atMs }
+                tabs.items = marked
+                onChange(marked, baseline.eligibleRequests(snapshots))
+            }
+        }
+        return AttentionTabsWatch(task: task)
+    }
+
     /// Nil machines means the composition-root owner is gone. Every list reaches the lifecycle
     /// callback, with posting disabled while loading and for each connection's initial baseline.
     public init(tabs: AgentPaneAttentionTabs,

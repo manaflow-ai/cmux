@@ -70,7 +70,7 @@ public final class IPhoneHostService {
         var fileRoots: @MainActor () -> [String]
         /// The workspaces this Mac's daemon lists now: a phone may start agent chats in their tabs' folders
         /// (``MobileHostWorkspaceFolders``, ``MobileHostApproverSync/updateWorkspaceRoots(_:)``).
-        var workspaces: @MainActor @Sendable () -> [WorkspaceModel] = { [] }
+        var workspaces: @MainActor @Sendable () -> [WorkspaceModel] = { [] }; var folderStore: (@MainActor @Sendable () -> DaemonStore?)? = nil
         /// This Mac's agent tab host (`install:<id>`), for agent tabs a phone creates.
         var agentTabHost: @MainActor () -> String? = { nil }
         /// The agent and model this Mac's New Tab page picked last (``NewChatPicks``):
@@ -418,16 +418,16 @@ public final class IPhoneHostService {
     /// Hands acpmux the folders of this Mac's workspaces while iPhone connections are allowed
     /// for a signed-in account (none otherwise), so a phone's agent chat starts there.
     func followWorkspaceFolders() {
-        folders.follow({ [weak self] in
-            guard let self, allowed, account != nil else { return nil }
-            return dependencies?.workspaces() ?? []
-        }, send: { [weak self] folders in
+        let onSend: @MainActor ([String]) -> Void = { [weak self] folders in
             guard let self else { return }
-            if approverSync == nil, !folders.isEmpty, let environment = dependencies?.acpmuxEnvironment {
-                approverSync = makeApproverSync(environment)
-            }
+            if approverSync == nil, !folders.isEmpty, let environment = dependencies?.acpmuxEnvironment { approverSync = makeApproverSync(environment) }
             approverSync?.updateWorkspaceRoots(folders)
-        })
+        }
+        if let store = dependencies?.folderStore {
+            folders.follow(store: store, enabled: { [weak self] in guard let self else { return false }; return allowed && account != nil }, send: onSend)
+            return
+        }
+        folders.follow({ [weak self] in guard let self, allowed, account != nil else { return nil }; return dependencies?.workspaces() ?? [] }, send: onSend)
     }
 
     /// Registers this build's daemon while its existing remote-connection setting permits it.

@@ -31,6 +31,28 @@ import CmuxNextDaemon
 
     init() {}
 
+    /// Follows `store`'s O(1) sparse folder index (zero per-workspace Tasks) while `enabled` returns true.
+    func follow(store: @escaping @MainActor @Sendable () -> DaemonStore?,
+                enabled: @escaping @MainActor @Sendable () -> Bool,
+                send: @escaping @MainActor ([String]) -> Void) {
+        stop()
+        self.send = send
+        listTask = Task { [weak self] in
+            var lastSent: Set<String>?
+            for await folders in ObservationStream({ () -> [String]? in
+                guard enabled() else { return nil }
+                return store()?.sparse.folders ?? []
+            }) {
+                guard self != nil else { return }
+                let list = folders ?? []
+                let nextSet = Set(list)
+                guard lastSent != nextSet else { continue }
+                lastSent = nextSet
+                send(list)
+            }
+        }
+    }
+
     /// Follows `workspaces` (nil: iPhone connections are off or nobody is signed in, so no folders) and hands `send`
     /// the folders each time they change.
     func follow(_ workspaces: @escaping @MainActor @Sendable () -> [WorkspaceModel]?, send: @escaping @MainActor ([String]) -> Void) {

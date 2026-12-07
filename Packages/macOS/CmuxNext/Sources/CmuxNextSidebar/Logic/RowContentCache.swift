@@ -21,8 +21,20 @@ nonisolated final class RowContentCache: Hashable, Sendable {
         var relative: Bool
     }
 
+    private struct FastKey: Hashable {
+        var workspaceID: WorkspaceID
+        var version: UInt64
+        var machine: String?
+        var asTabs: Bool
+        var preferences: WorkspaceRowPreferences
+        var expanded: Bool
+        var now: Date
+        var relative: Bool
+    }
+
     // OSAllocatedUnfairLock: layout runs off the main actor too; a short dictionary read or write, never held across work.
     private let contents = OSAllocatedUnfairLock(initialState: [Key: WorkspaceRowContent]())
+    private let fastContents = OSAllocatedUnfairLock(initialState: [FastKey: WorkspaceRowContent]())
     /// Twice a large list: a list's rows and one pass's changed rows fit; the cache starts over past it.
     static let limit = 4_096
     private let made = OSAllocatedUnfairLock(initialState: 0)
@@ -35,6 +47,20 @@ nonisolated final class RowContentCache: Hashable, Sendable {
 
     /// The content for `key`, made by `make` the first time.
     func content(_ key: Key, make: () -> WorkspaceRowContent) -> WorkspaceRowContent {
+        let version = key.workspace.contentVersion.value
+        if version != 0 {
+            let fast = FastKey(workspaceID: key.workspace.id, version: version, machine: key.machine,
+                               asTabs: key.asTabs, preferences: key.preferences, expanded: key.expanded,
+                               now: key.now, relative: key.relative)
+            if let hit = fastContents.withLock({ $0[fast] }) { return hit }
+            let content = make()
+            made.withLock { $0 += 1 }
+            fastContents.withLock {
+                if $0.count >= Self.limit { $0.removeAll(keepingCapacity: true) }
+                $0[fast] = content
+            }
+            return content
+        }
         if let hit = contents.withLock({ $0[key] }) { return hit }
         let content = make()
         made.withLock { $0 += 1 }

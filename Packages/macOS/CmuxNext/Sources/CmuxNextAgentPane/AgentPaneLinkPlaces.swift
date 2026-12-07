@@ -29,6 +29,7 @@ public final class AgentPaneLinkPlaces {
     /// The places, in the order the App walked them (local machine first), at most ``maximumPlaces``:
     /// the workspaces' lists, joined on the first read after a change.
     public var places: [Place] {
+        if lazyDirty { refreshLazy() }
         if let joined { return joined }
         let list = Array(slices.joined().prefix(Self.maximumPlaces))
         joined = list
@@ -59,6 +60,11 @@ public final class AgentPaneLinkPlaces {
     private var listed: [WorkspaceModel] = []
     private var hosts: [ObjectIdentifier: String] = [:]
     private var titles = Titles.records
+    /// Lazy bus-driven mode (`followLazy`): zero eager per-workspace Tasks; refreshes on demand or bus delta.
+    private var lazyStores: (@MainActor () -> [(store: DaemonStore, host: String?)]?)?
+    private var busTokens: [ObjectIdentifier: DaemonBusToken] = [:]
+    private var lazyDirty = false
+    private var lazySliceIndex: [String: Int] = [:]
 
     /// Most places one push carries (the page keeps as many, `MAX_PLACES`).
     public static let maximumPlaces = 4_096
@@ -114,6 +120,72 @@ public final class AgentPaneLinkPlaces {
                 return workspace.isUnnamed ? (front.flatMap { $0.isEmpty ? nil : $0 } ?? workspace.displayName) : workspace.displayName
             }, tabs: { { _, tab in tab.displayTitle } })
         }
+    }
+
+    /// Zero-eager-Task follow driven by ``DaemonEntityBus`` deltas: does zero work while no agent page
+    /// is attached, and patches only changed workspaces on bus deltas when pages are open.
+    public func followLazy(stores: @escaping @MainActor () -> [(store: DaemonStore, host: String?)]?, titles: Titles) {
+        watch?.cancel(); watch = nil
+        observed?.cancelAll(); observed = nil
+        busTokens.removeAll()
+        self.titles = titles
+        self.lazyStores = stores
+        followGeneration &+= 1
+        let generation = followGeneration
+        lazyDirty = true
+        watch = Task { [weak self] in
+            for await trigger in ObservationStream({ ObservationTrigger(stores()) }) {
+                guard let self, self.followGeneration == generation, let current = trigger.value else {
+                    self?.busTokens.removeAll()
+                    return
+                }
+                self.rebindLazyBuses(current, generation: generation)
+            }
+        }
+    }
+
+    private func rebindLazyBuses(_ current: [(store: DaemonStore, host: String?)], generation: UInt64) {
+        let keep = Set(current.map { ObjectIdentifier($0.store) })
+        for key in Array(busTokens.keys) where !keep.contains(key) { busTokens[key] = nil }
+        for entry in current where busTokens[ObjectIdentifier(entry.store)] == nil {
+            busTokens[ObjectIdentifier(entry.store)] = entry.store.bus.onDeltas { [weak self] batch in
+                self?.handleLazyDelta(batch, store: entry.store, host: entry.host, generation: generation)
+            }
+        }
+        lazyDirty = true
+        if !views.allObjects.isEmpty { refreshLazy() }
+    }
+
+    private func handleLazyDelta(_ batch: DaemonDeltaBatch, store: DaemonStore, host: String?, generation: UInt64) {
+        guard generation == followGeneration else { return }
+        guard !views.allObjects.isEmpty else { lazyDirty = true; return }
+        guard !lazyDirty, !batch.touchesWorkspaceList else { lazyDirty = true; refreshLazy(); return }
+        var renamed: [Place] = [], structural = false
+        for wsID in batch.workspacesChanged {
+            guard let pos = lazySliceIndex[wsID], slices.indices.contains(pos), listed.indices.contains(pos) else { structural = true; break }
+            let next = Self.places(of: listed[pos], host: host, titles: titles), old = slices[pos]
+            guard next != old else { continue }
+            slices[pos] = next
+            if let delta = Self.renamedSlice(from: old, to: next) { renamed.append(contentsOf: delta) } else { structural = true }
+        }
+        if structural { publish(renamed: nil) } else if !renamed.isEmpty { publish(renamed: renamed) }
+    }
+
+    private func refreshLazy() {
+        lazyDirty = false
+        guard let current = lazyStores?() else { return }
+        var nextListed: [WorkspaceModel] = [], nextHosts: [ObjectIdentifier: String] = [:], nextSlices: [[Place]] = [], nextIndex: [String: Int] = [:]
+        for (store, host) in current {
+            for ws in store.workspaces {
+                nextIndex[ws.id] = nextListed.count; nextListed.append(ws)
+                if let host { nextHosts[ObjectIdentifier(ws)] = host }
+                nextSlices.append(Self.places(of: ws, host: host, titles: titles))
+            }
+        }
+        let renamed = Self.renamed(from: slices, to: nextSlices)
+        listed = nextListed; hosts = nextHosts; slices = nextSlices; lazySliceIndex = nextIndex
+        if let renamed, renamed.isEmpty { return }
+        publish(renamed: renamed)
     }
 
     /// Keeps ``places`` on `workspaces` (every machine's workspaces, each with its machine's name when it

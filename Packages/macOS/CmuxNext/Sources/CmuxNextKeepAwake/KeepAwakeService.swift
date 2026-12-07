@@ -22,16 +22,6 @@ public final class KeepAwakeService {
     private let power = PowerSourceMonitor()
     /// The setting and agent-work observation; app lifetime, cancelled never.
     private var observation: Task<Void, Never>?
-    /// Each workspace's agent work and running commands, one observation per workspace: a tab that comes, goes or
-    /// changes re-reads its own workspace only, never the session (a New Tab in a 60-workspace session cancelled
-    /// and re-armed one tracking of every tab of the session in the key's turn, CMD-T BUDGET 2026-11-10).
-    private var work: ObservedItemsFeed<WorkspaceModel, WorkspaceWork>?
-
-    /// What one workspace's tabs add to the hold.
-    nonisolated struct WorkspaceWork: Equatable, Sendable {
-        var agentsWorking: Bool
-        var commands: [KeepAwakeCommands.Command]
-    }
     /// The running commands last seen, planned again when `recheck` fires.
     private var commands = KeepAwakeCommands()
     /// One deadline at a time: a young command comes of age or a counting one goes quiet
@@ -52,31 +42,17 @@ public final class KeepAwakeService {
         apply()
         observation = Task { [weak self] in
             await settings.waitForLoad(atLeast: 1)
-            let work = ObservedItemsFeed<WorkspaceModel, WorkspaceWork>(
-                list: { [weak store] in store?.workspaces },
-                // By object: a workspace the store replaced is a new model.
-                id: { "\(ObjectIdentifier($0))" },
-                item: { workspace in
-                    let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
-                    // The command facts are read only while the setting is on, so off, no tab wakes this.
-                    let commands = settings.prefs.slice(\.sessions).keepAwakeForCommands ? KeepAwakeCommands.of(tabs) : KeepAwakeCommands()
-                    return WorkspaceWork(agentsWorking: StatusMapping.shared.isWorking(tabs: tabs), commands: commands.commands)
-                })
-            self?.work = work
-            work.start()
-            // Three cells: the settings, the acpmux sessions (a chat with no tab showing it) and the feed's items.
-            for await (sessions, chatWorks, facts) in ObservationStream({
-                (settings.prefs.slice(\.sessions), AgentTurnStateStore.shared.hasWorkingSession, work.observedItems ?? [])
+            // Driven directly from `store.sparse.activeWorkTabs` (0 per-workspace Tasks; inspects only active tabs).
+            for await (sessions, chatWorks, _) in ObservationStream({
+                (settings.prefs.slice(\.sessions), AgentTurnStateStore.shared.hasWorkingSession, store.sparse.activeWorkRevision)
             }) {
                 guard let self else { return }
-                self.commands = KeepAwakeCommands(commands: facts.flatMap(\.commands))
-                // One write, so the hold never drops between the fields.
+                let activeTabs = store.sparse.activeWorkTabs
+                self.commands = sessions.keepAwakeForCommands ? KeepAwakeCommands.of(activeTabs) : KeepAwakeCommands()
                 var next = self.policy
                 (next.agents, next.phone) = (sessions.keepAwake, sessions.phoneKeepAwake)
                 next.phoneWhileConnected = sessions.phoneKeepsAwakeWhileConnected
-                // Some local agent runs a turn: an acpmux session works (with or without a tab showing it), or a tab
-                // has agent hooks or an OSC 7501 `working` record. Other machines' agents keep that machine awake.
-                next.agentsWorking = chatWorks || facts.contains(where: \.agentsWorking)
+                next.agentsWorking = chatWorks || StatusMapping.shared.isWorking(tabs: activeTabs)
                 next.commands = sessions.keepAwakeForCommands
                 next.commandsRunning = self.planCommands()
                 self.policy = next

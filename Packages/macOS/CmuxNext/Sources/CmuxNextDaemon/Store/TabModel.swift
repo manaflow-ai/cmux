@@ -18,17 +18,17 @@ public final class TabModel: Identifiable {
     public internal(set) var terminalID: TerminalID?
     public internal(set) var terminalIncarnation: TerminalIncarnation?
     /// Public terminal id (`term_…`) used by `attach-identity-v1`.
-    public internal(set) var terminalResourceID: ResourceID?
-    public internal(set) var kind: TabKind { didSet { refreshUnread() } }
-    public internal(set) var name: String?
+    public internal(set) var terminalResourceID: ResourceID? { didSet { sparseIndex?.tabDidMutate(self) } }
+    public internal(set) var kind: TabKind { didSet { refreshUnread(); sparseIndex?.tabDidMutate(self) } }
+    public internal(set) var name: String? { didSet { sparseIndex?.tabDidMutate(self, notifyAttentionContent: true) } }
     /// The title's text as the daemon split it: a terminal's without its leading status glyphs, a page's as is
     /// (plans/cmux-next/main-thread-scheduling.md, D2). Assigned only when the words change. There is no raw title
     /// here: a spinner frame changes nothing the app holds, and the daemon does not send it.
-    public internal(set) var titleText: String
+    public internal(set) var titleText: String { didSet { sparseIndex?.tabDidMutate(self, notifyAttentionContent: true) } }
     /// What a terminal title's leading glyph said (a spinner: working); nil for none.
-    public internal(set) var titleActivity: TerminalTitle.Activity?
+    public internal(set) var titleActivity: TerminalTitle.Activity? { didSet { sparseIndex?.tabDidMutate(self, notifyActiveWorkContent: true) } }
     public internal(set) var size: CellSize?
-    public internal(set) var dead: Bool
+    public internal(set) var dead: Bool { didSet { sparseIndex?.tabDidMutate(self) } }
     /// Whether the terminal's shell runs (R41); nil for browsers and older daemons.
     public internal(set) var terminalState: TerminalTabState?
     /// How a dead terminal ended (R41): the banner names this reason.
@@ -37,28 +37,28 @@ public final class TabModel: Identifiable {
     /// Quit's End Sessions, Keep Layout and this launch restarts it.
     public internal(set) var relaunch: TabRelaunch?
     public internal(set) var notification: TabNotification? { didSet { refreshUnread() } }
-    public internal(set) var url: String?
+    public internal(set) var url: String? { didSet { sparseIndex?.tabDidMutate(self) } }
     public internal(set) var pinned: Bool
     /// The page a pinned browser tab was pinned on (Back to Pinned Page).
     public internal(set) var pinnedURL: String?
     /// The daemon's cwd, else the folder the shell last reported to this
     /// app's surface (`noteTerminalDirectory`): the pinned daemon clears its
     /// own on a `kitty-shell-cwd://` report.
-    public internal(set) var cwd: String?
+    public internal(set) var cwd: String? { didSet { sparseIndex?.tabDidMutate(self) } }
     public internal(set) var gitBranch: String?
     public internal(set) var gitDetached: Bool
     public internal(set) var browserEngine: String?
     /// A frontend browser tab's browser profile (`frontend-browser-tab-profile-v1` moves it in place).
     public internal(set) var browserProfileID: String?
-    public internal(set) var faviconURL: String?
+    public internal(set) var faviconURL: String? { didSet { sparseIndex?.tabDidMutate(self) } }
     public internal(set) var isFrontendOwned: Bool
     public internal(set) var tabGroup: TabGroupID?
-    public internal(set) var agent: AgentStatus?
+    public internal(set) var agent: AgentStatus? { didSet { sparseIndex?.tabDidMutate(self, notifyActiveWorkContent: true) } }
     /// ``agent``'s state alone, written only when it changes: a reader that needs only the state
     /// (the backdrop's agent glow) is not told of every hook report's time or prompt.
     public private(set) var agentState: AgentState?
     /// What the tab's agent is touching now; nil when it is not acting (`agent-presence-v1`).
-    public internal(set) var presence: AgentPresence?
+    public internal(set) var presence: AgentPresence? { didSet { sparseIndex?.tabDidMutate(self, notifyActiveWorkContent: true) } }
     /// Browser page zoom or terminal font scale saved on the tab record;
     /// nil = 1 (daemon state resources).
     public internal(set) var zoom: Double?
@@ -103,7 +103,7 @@ public final class TabModel: Identifiable {
     /// `tab.update {attention}`, tab-attention-v1. It shows as the tab's unread dot and the
     /// workspace row's dot like ``markedUnread``, but viewing the tab keeps it: the agent's clear,
     /// a browser tab's navigation to another page, or the tab's close drops it in the daemon.
-    public private(set) var attention: TabAttention?
+    public private(set) var attention: TabAttention? { didSet { sparseIndex?.tabDidMutate(self, notifyAttentionContent: true) } }
     @ObservationIgnored private var recordAttention: TabAttention?
     @ObservationIgnored private var pendingAttentionClear: TabAttention?
 
@@ -152,10 +152,10 @@ public final class TabModel: Identifiable {
     /// not (`TerminalSnapshot.extra.progress`).
     public internal(set) var progress: TerminalProgressReport?
     /// The terminal's OSC 7501 program status records (`extra.program_status`).
-    public internal(set) var programStatus: [ProgramStatusRecord] = []
+    public internal(set) var programStatus: [ProgramStatusRecord] = [] { didSet { sparseIndex?.tabDidMutate(self, notifyActiveWorkContent: true) } }
     /// When the terminal's running shell command started (`extra.busy.since_ms`: the daemon's
     /// OSC 133 C..D fact), nil at a prompt. How long it must run to show is the client's call.
-    public internal(set) var commandSinceMs: UInt64?
+    public internal(set) var commandSinceMs: UInt64? { didSet { sparseIndex?.tabDidMutate(self, notifyActiveWorkContent: true) } }
     /// This clock's time when `commandSinceMs` arrived: another machine's daemon may run ahead.
     @ObservationIgnored public private(set) var commandSeenAt: Date?
     /// Bumped when `recheckCommand(after:)` fires: whoever read the command's age reads it again.
@@ -174,7 +174,7 @@ public final class TabModel: Identifiable {
     public internal(set) var remote: RemoteTerminalRef?
     /// What a `.conversation` tab shows (`TabSnapshot.conversation`). Stored and observed: a
     /// chat picked in an open tab changes only this, and the control snapshot must hear it (cx-sy3w1).
-    public internal(set) var conversation: ConversationTabRef? { didSet { refreshUnread() } }
+    public internal(set) var conversation: ConversationTabRef? { didSet { refreshUnread(); sparseIndex?.tabDidMutate(self) } }
     /// The app an app tab shows (`TabSnapshot.app`), observed like ``conversation``.
     public internal(set) var app: AppTabRef?
     /// Last snapshot, for fields the record does not surface. Views should
@@ -256,7 +256,7 @@ public final class TabModel: Identifiable {
     /// What this tab adds to its pane's unread count (``UnreadTally``), as last counted.
     @ObservationIgnored private(set) var unreadMark: UnreadTally.Mark = .none
     /// The pane that counts this tab (the last one whose tabs held it).
-    @ObservationIgnored weak var unreadPane: PaneModel?
+    @ObservationIgnored weak var unreadPane: PaneModel?; @ObservationIgnored weak var sparseIndex: StoreSparseIndex?
 
     private func currentUnreadMark() -> UnreadTally.Mark {
         guard hasUnread else { return .none }
@@ -290,7 +290,7 @@ public final class TabModel: Identifiable {
     }
     /// Its store's ``DaemonStore/formerLocalHosts`` (written on a change only): observed, so a reader
     /// of ``agentSession`` hears ids read after the tree arrived.
-    var formerLocalHosts: [String: String] = [:]
+    var formerLocalHosts: [String: String] = [:] { didSet { sparseIndex?.tabDidMutate(self) } }
 
     /// The app an app tab shows (a frontend tab of an app workspace, `app-screens-v1`).
     public var appTab: AppTabRef? {

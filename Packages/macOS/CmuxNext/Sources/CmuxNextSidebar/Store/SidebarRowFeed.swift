@@ -176,7 +176,7 @@ public final class SidebarRowFeed {
     private let listingFlips = SidebarListingFlips()
     private var dirty: Set<WorkspaceID> = []
     private var flushScheduled = false
-    private var pass: UInt64 = 0
+    private var pass: UInt64 = 0; private var contentVersionSeq: UInt64 = 1
     /// The by-value inputs of the last pass, and whether a pass since the last `fill` changed them.
     private var inputs: AnyHashable?
     private var inputsChanged = false
@@ -331,7 +331,7 @@ public final class SidebarRowFeed {
         // and sends it as a patch. Mapped here, a tick's status would ride this pass as a structural set (hitch17:
         // a sidebar reload and an anchored offset shift every 1-2 s under 50 ticking terminals).
         let due = named.filter { id in entries[id].map { remap || (!$0.armed && !dirty.contains(id)) } ?? false }
-        for (entry, row) in map(due) { entry.row = row }
+        for (entry, var row) in map(due) { row.contentVersion = .init(contentVersionSeq); contentVersionSeq &+= 1; entry.row = row }
         for id in named {
             guard let entry = entries[id] else { continue }
             // The pass holds this row already, unless it was a stub or was mapped again since.
@@ -519,10 +519,7 @@ public final class SidebarRowFeed {
         SidebarPerfCounters.timed {
             let mapped = map(ids.filter { id in entries[id].map { !$0.armed } ?? false })
             SidebarPerfCounters.add(.rowFlushes)
-            for (entry, row) in mapped where row != entry.row {
-                entry.row = row
-                changed.append(row)
-            }
+            for (entry, var row) in mapped where row != entry.row { row.contentVersion = .init(contentVersionSeq); contentVersionSeq &+= 1; entry.row = row; changed.append(row) }
             SidebarPerfCounters.add(.rowMapsUnchanged, mapped.count - changed.count)
         }
         if !changed.isEmpty { onChange?(changed) }
