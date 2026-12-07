@@ -25,9 +25,10 @@ and scroll ticks go to the chat's page window, which exists only with them off (
 reports another mode is not measured. Runs on a fleet mini, never a laptop:
   agent-engine-bench.py --tag TAG --app BUNDLE [--modes own,page,chromium] [--chats 10] [--json FILE]
 """
-import argparse, glob, hashlib, json, math, os, signal, socket, statistics, subprocess, sys, tempfile, time
+import argparse, glob, hashlib, json, math, os, signal, statistics, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_debug_rpc import debug_rpc  # noqa: E402
 import bench_memory  # noqa: E402
 from bench_launch import LaunchError, launch_app, bundle_id, require_no_person_mac  # noqa: E402
 from state_wait import wait_until, wait_stable, StateWaitTimeout  # noqa: E402
@@ -75,22 +76,7 @@ app = None
 
 
 def rpc(method, params=None, timeout=30):
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(SOCKET)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 20)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
-        reply = json.loads(buf)
-        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
-    except (OSError, ValueError) as error:
-        return {"error": str(error)}
+    return debug_rpc(SOCKET, method, params, timeout)
 
 
 def pane(action, timeout=30, **params):
