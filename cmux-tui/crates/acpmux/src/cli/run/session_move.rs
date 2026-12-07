@@ -75,6 +75,8 @@ mod peer;
 mod interrupts;
 #[path = "session_move_preflight.rs"]
 mod preflight;
+#[path = "session_move_progress.rs"]
+mod progress;
 use link::SLOW_COPY;
 #[path = "session_move_cleanup.rs"]
 mod cleanup;
@@ -119,8 +121,10 @@ const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// step it waits on: no step of a move is silent for longer (a `--cwd --after-turn` move once
 /// sat 12 minutes with no output).
 async fn waiting<T>(chat: &str, step: &str, fut: impl std::future::Future<Output = T>) -> T {
-    progress_every(PROGRESS_EVERY, fut, |secs| eprintln!("{}", progress_line(chat, step, secs)))
-        .await
+    progress_every(PROGRESS_EVERY, fut, |secs| {
+        eprintln!("{}{}", progress_line(chat, step, secs), progress::suffix());
+    })
+    .await
 }
 
 /// `move: CHAT: STEP (Ns so far)`.
@@ -1113,11 +1117,14 @@ fn unbundle_folder(
     let out = if host.is_empty() {
         run_here(UNBUNDLE_SCRIPT, &input)?
     } else {
-        crate::cli::hosts::Remote::exec(
+        progress::begin("the checkout's bundle", input.len() as u64);
+        let out = crate::cli::hosts::Remote::exec(
             &crate::cli::hosts::SshRemote(host),
             UNBUNDLE_SCRIPT,
             Some(&input),
-        )?
+        );
+        progress::end();
+        out?
     };
     let host = if host.is_empty() { "this machine" } else { host };
     if !out.ok {
