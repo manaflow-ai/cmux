@@ -659,7 +659,7 @@ async fn upload_pack(
     }
     let bound = state.cfg.mirror_bound;
     let peers = state.peer_urls(route);
-    // cosmic-gray, 2026-12-07: fetches served in 103-713 s. Each small fetch of a new tip waited on
+    // Fetches were served in minutes on a busy host: each small fetch of a new tip waited on
     // the mirror's own upstream fetch (up to `bound`), then on another clone's kept pack (up to
     // `KEEP_WAIT`, 10 min), before github.com answered it. Only whole clones wait now.
     let whole = pkt::whole_clone(&decoded, v2);
