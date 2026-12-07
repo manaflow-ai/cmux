@@ -23,13 +23,16 @@ public extension ThemeScope {
     /// rests: the theme's opacity, or over a background picture how much of the desktop the
     /// picture and its tint hide together (1 while the picture covers it).
     var shownWindowOpacity: Double {
-        guard let backdrop = shownPictureBackdrop else { return input.backgroundOpacity }
-        return backdrop.isOpaque ? input.backgroundOpacity : backdrop.windowOpacity
+        guard let backdrop = shownPictureBackdrop else { return Self.wholePercent(input.backgroundOpacity) }
+        return Self.wholePercent(backdrop.isOpaque ? input.backgroundOpacity : backdrop.windowOpacity)
     }
 
     /// How strongly this scope's picture shows over the theme color, where Settings' unset Picture
     /// Opacity slider rests; nil without a picture.
-    var shownPictureOpacity: Double? { shownPictureBackdrop?.pictureOpacity }
+    var shownPictureOpacity: Double? { shownPictureBackdrop?.pictureOpacity.map(Self.wholePercent) }
+
+    /// Settings shows both as percents: a theme's derived tint (0.59996) read "40.004 %".
+    private static func wholePercent(_ value: Double) -> Double { (value * 100).rounded() / 100 }
 
     /// The backdrop this scope's window draws while it shows a picture; nil without one.
     private var shownPictureBackdrop: WindowBackdrop? {
