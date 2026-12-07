@@ -1,0 +1,4 @@
+title: Subagents open in their own pane
+category: fixed
+
+Click a subagent in a chat’s activity list to see its task and status in the pane on the right.

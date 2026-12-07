@@ -625,14 +625,16 @@ final class AgentTabStore {
             newTab: local || record.host.hasPrefix(AgentTabRemoteStart.registryPrefix) ? newTabPages[tabKey].map { $0.page.listing($0.handler.listsAtViewMake(tabKey.key)) } : nil,
             allowsTabConversion: local
         )
-        model.pendingRevealTurn = pendingTurns.removeValue(forKey: tabKey) ?? seed?.revealTurn
+        let revealTurn = pendingTurns.removeValue(forKey: tabKey)
+        model.pendingRevealTurn = revealTurn ?? seed?.revealTurn
         model.pendingWake = wakeStates.removeValue(forKey: tabKey)
         relaunchWake.hand(tabKey.relaunchKeyCandidates, to: model)
         (model.onCloudRepositoryLocal, model.miniUnreachable) = (cloudRepositoryLocal, kind != .local) // the mini sends through this Mac's acpmux
         wire(model, key: key, machine: tabKey.machine)
         if !local { wireRemote(model, tabKey: tabKey) }
         guard let view = makeView(model) else {
-            // The next page made for the tab still gets it.
+            // Preserve the tab's initial state for the next attempt to build its page.
+            if let revealTurn { pendingTurns[tabKey] = revealTurn }
             if let wake = model.pendingWake { wakeStates[tabKey] = wake }
             return nil
         }
