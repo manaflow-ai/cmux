@@ -341,7 +341,7 @@ impl Mux {
         };
         if !due.is_empty() {
             candidates.retain(|candidate| due.contains(&candidate.host));
-            pty_reclaim::read_children(&mut candidates);
+            self.read_children(&mut candidates);
             let rules = ParkRules { agents, running_commands: false, unused_before_prompt: false };
             let surfaces: Vec<SurfaceId> = candidates
                 .iter()

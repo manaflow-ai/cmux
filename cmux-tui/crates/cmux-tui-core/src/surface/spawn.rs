@@ -172,7 +172,8 @@ impl Surface {
         let pending_responses: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
         let title_changed = Arc::new(AtomicBool::new(false));
         let pending_bells = PendingBells::default();
-        let terminal_metadata = crate::terminal_metadata::TerminalMetadata::default();
+        let mut terminal_metadata = crate::terminal_metadata::TerminalMetadata::default();
+        terminal_metadata.activity.note_watch_start_now();
 
         let callbacks = Callbacks {
             on_pty_write: Some(Box::new({
