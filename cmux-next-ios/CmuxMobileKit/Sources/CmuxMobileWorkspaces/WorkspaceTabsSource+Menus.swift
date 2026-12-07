@@ -31,7 +31,7 @@ extension WorkspaceTabsSource {
         guard let workspace, let creator, let tab = workspaceTab(id) else { return }
         do {
             let groups = try await creator.backend.savedTabGroups(on: workspace.macID)
-            if groups.isEmpty { return show("No saved tab groups on \(macName). Pin Group saves one.") }
+            if groups.isEmpty { return show("No saved tab groups on \(macName). Pin Group saves one.", symbol: ToastSymbol.info) }
             savedGroupsChooser = SavedGroupsChooser(action: action, tab: tab, groups: groups)
         } catch {
             savedGroupFailed(error, action)
@@ -46,7 +46,7 @@ extension WorkspaceTabsSource {
         if saved.isOpen { return show(SavedTabGroupAction.alreadyOpen) }
         do {
             try await creator.backend.reopenSavedTabGroup(saved, besides: tab, in: workspace)
-            show("Reopened \(saved.displayName).")
+            show("Reopened \(saved.displayName).", symbol: ToastSymbol.done)
             CmuxMobileTheme.standard.haptics.success()
         } catch {
             savedGroupFailed(error, .reopen)
@@ -60,7 +60,7 @@ extension WorkspaceTabsSource {
         guard let workspace, let creator else { return }
         do {
             try await creator.backend.deleteSavedTabGroup(saved, on: workspace.macID)
-            show("Deleted \(saved.displayName).")
+            show("Deleted \(saved.displayName).", symbol: ToastSymbol.done)
         } catch {
             savedGroupFailed(error, .delete)
         }
