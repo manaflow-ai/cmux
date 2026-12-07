@@ -725,12 +725,10 @@ class Arm:
                 out["not_created"][name] = row["create"]["error"]
             else:
                 out["rows"][name] = row
-        # Named here so the report says what this run did not make, never silently.
-        for name, why in (("settings, markdown, diff, file viewer pages", "no `new.<kind>.tab` action lists them; each needs its own open action and a file or repo"),
-                          ("extension panes", "need an installed extension"), ("cloud and remote machine tabs", "need a signed-in account"),
-                          ("tab groups, pinned tabs, pinned and archived workspaces, zoomed panes, docked columns, a second screen",
-                           "not driven yet: the seed makes sidebar groups only")):
-            out["not_created"][name] = why
+        # The kinds no `new.<kind>.tab` lists (pages on a file or a repository, pinned and grouped tabs, zoom, docks,
+        # screens, windows, sidebar groups, pinned and archived workspaces, an extension): large_session_kinds.py.
+        import large_session_kinds
+        large_session_kinds.run(self, entries, out, rounds)
         self.note_agents("kinds")
 
     def lanes(self):
@@ -821,6 +819,8 @@ class Arm:
         sidebar = {"fling_down": [("sidebar_fling", wheel(-400, 12))] * 6, "fling_up": [("sidebar_fling", wheel(400, 12))] * 6,
                    "jump": [("sidebar_jump", wheel(-4000, 40)), ("sidebar_jump", wheel(4000, 40))],
                    "scroll": [("sidebar_scroll", wheel(-40, 3))] * 8 + [("sidebar_scroll", wheel(40, 3))] * 8}
+        import large_session_kinds
+        keys.update(large_session_kinds.combos(self))  # pin, zoom, dock, and the pages the kinds phase made
         return keys, sidebar
 
     def resize_combo(self):
@@ -1013,6 +1013,7 @@ class Arm:
             seen = self.fixture.hangs(self.app)
             self.report["probe"] = {"stall_ms": PROBE_MS, "seen_ms": max(seen.get("max_gap_ms") or 0, seen.get("max_ms") or 0)}
             self.seed()
+            self.report["seed"]["mix"] = __import__("large_session_kinds").seed_mix(self)  # other kinds, across the session
             self.report["idle"] = self.doctor(self.opts.idle_seconds, "idle")
             self.say(f"idle: {json.dumps({k: self.report['idle'].get(k) for k in ('app_cpu_pct', 'daemon_cpu_pct', 'disk_write_bytes_per_s', 'stall_ms_per_min', 'processes')})}")
             self.note_agents("idle")
