@@ -50,7 +50,7 @@ struct SidebarWorkspaceItems {
 
     /// A workspace's band item (`SidebarItemInfo(workspaceRow:color:)`) with the row's status; the selection marks it
     /// active (SidebarModel.selectedItem).
-    static func workspaceInfo(_ workspace: WorkspaceModel, machine: MachineID, autoNames: Bool = true,
+    static func workspaceInfo(_ workspace: WorkspaceModel, machine: MachineID, autoNames: Bool = true, showsUnread: Bool = true,
                               pageFace: @escaping (WorkspaceModel, TabModel, TabModel?) -> SidebarMapping.PageFace = { _, _, _ in .init() }) -> SidebarItemInfo {
         SidebarMapping.shared.tileInfos([(workspace, machine)], pageFace: pageFace, homeShellTitle: homeShellTitle(autoNames)).first
             ?? SidebarItemInfo(workspaceRow: SidebarMapping.unmapped(workspace, machine: machine), color: nil)
