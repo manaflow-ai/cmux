@@ -30,6 +30,27 @@ finish the provider step or the 2FA code in the tab, then confirm with
 `cmux browser "$TAB" state`, or wait for the return URL with
 `wait --url-contains`.
 
+## Passkeys
+
+A passkey, security key or Touch ID step is the person's: they touch the
+sensor. Start it for them with no selector:
+
+```bash
+cmux browser "$TAB" passkey --agent "<your name>" --reason "Sign in to github.com to open the PR"
+cmux browser "$TAB" wait --url-contains /dashboard --timeout-ms 120000
+```
+
+With no selector the app clicks the page's own passkey control ("Sign in
+with a passkey", "Use a security key", "Touch ID", or a button whose id or
+label names a passkey), else focuses the passkey autofill field
+(`autocomplete="username webauthn"`), else leaves a page that already called
+WebAuthn to ask by itself. Help and setup links ("Learn more about
+passkeys") are never clicked. `triggered` means the tab was in front and the
+step started; `pending` means the person gets a banner and the step starts
+on their click (it lapses after 5 minutes). If the page has more than one
+passkey control and you need a specific one, pass its selector or snapshot
+ref: `cmux browser "$TAB" passkey e7`.
+
 ## Hand the tab back to the person
 
 A password you were not given, a 2FA code, a CAPTCHA, a payment or any

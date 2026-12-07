@@ -4,7 +4,7 @@
 // a message on that new model"). The model menu holds it (ComposerPickers), the chip draws it with a
 // fork mark, and the composer's send forks the chat onto it in the same pane (App.tsx `chat.switchModel`,
 // Leo 2026-11-11: "it should just be able to seamlesly within the same pane do stuff and stop
-// asking so much bullshit"). Nothing forks until then.
+// asking so much nonsense"). Nothing forks until then.
 // Kept per chat in this page only: a pick in one chat never forks another, and leaving the chat
 // drops it (ComposerPickers).
 import { useCallback, useSyncExternalStore } from "react";
@@ -62,7 +62,7 @@ export function useHeldFork(sessionId: string | undefined): HeldFork | undefined
 /// The composer's send in a chat with a held pick (Leo 2026-11-06: "it should only need to
 /// necessarily fork when you enter a message on that new model"; Leo 2026-11-11: "if i switch to a
 /// different model in a chat, it should just be able to seamlesly within the same pane do stuff and
-/// stop asking so much bullshit ... across any and all conditions of
+/// stop asking so much nonsense ... across any and all conditions of
 /// workspaces/folders/models/provides/harnesses"): the message forks the chat onto the pick's
 /// harness and model in this same pane (`chat.switchModel`, App.tsx: acpmux `acp.session.fork {live,
 /// harness, model}`), with no review, no question and no new tab, and goes to the fork as its first

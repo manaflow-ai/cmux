@@ -80,7 +80,7 @@ fn admits(mux: &Mux, client: u64, message: &str) -> bool {
             let Ok(request) = serde_json::from_str::<Request>(message) else { return false };
             match request.cmd {
                 Command::NewConversationTab(params) => params.native_agent_tab(mux),
-                Command::CloseSurface { surface } => {
+                Command::CloseSurface { surface, .. } => {
                     unbound_agent_tab(mux, surface)
                         || mux.control_clients().started_tab(client, surface)
                 }

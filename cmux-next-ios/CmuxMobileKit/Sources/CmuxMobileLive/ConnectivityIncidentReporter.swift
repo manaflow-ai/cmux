@@ -13,7 +13,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "connectivity-i
 public struct ConnectivityIncidentApp: Sendable, Equatable, Codable {
     public var version: String
     public var build: String
-    /// `AppStore`, `TestFlight`, `Production` or `Debug` (from the bundle id).
+    /// `AppStore`, `Beta`, `TestFlight`, `Production` or `Debug` (from the bundle id, ``config(bundleIdentifier:)``).
     public var config: String
     public var simulator: Bool
     public var model: String
@@ -28,16 +28,23 @@ public struct ConnectivityIncidentApp: Sendable, Equatable, Codable {
         self.os = os
     }
 
-    /// This process's build and phone.
-    public static func current(bundle: Bundle = .main) -> ConnectivityIncidentApp {
-        let info = bundle.infoDictionary ?? [:]
-        let id = bundle.bundleIdentifier ?? ""
-        let config = switch id {
+    /// The build configuration a bundle id ships from. A shipping build's report goes to the team's
+    /// channel; only `Debug` goes to the test channel (the service's `audienceOf`). cmux β
+    /// (`com.cmux.app.beta`, the public TestFlight beta) is a shipping build: `Beta`.
+    public static func config(bundleIdentifier id: String) -> String {
+        switch id {
         case "com.cmux.app": "AppStore"
+        case "com.cmux.app.beta": "Beta"
         case "dev.cmux.app.internal": "TestFlight"
         case let id where id.hasSuffix(".prod"): "Production"
         default: "Debug"
         }
+    }
+
+    /// This process's build and phone.
+    public static func current(bundle: Bundle = .main) -> ConnectivityIncidentApp {
+        let info = bundle.infoDictionary ?? [:]
+        let config = Self.config(bundleIdentifier: bundle.bundleIdentifier ?? "")
         #if targetEnvironment(simulator)
         let simulator = true
         let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? "Simulator"

@@ -70,17 +70,23 @@ public struct BrowserTabSplitCommand: Sendable {
                           settled: (@MainActor (_ paneID: String, _ surface: SurfaceID?) -> Void)? = nil,
                           shownStandIn: (@MainActor (_ surface: SurfaceID) -> Void)? = nil)
         -> @MainActor (_ create: (ConversationTabSplit) async throws -> SurfaceID) async throws -> SurfaceID? {
-        let changes = insertion?.sizing ?? layout?.splitSizingChanges(splitting: shown, axis: direction == .right ? .horizontal : .vertical) ?? []
-        let sizing = layout?.showSplitSizing(changes)
+        let atomicPolicy: SplitSizingPolicy? = insertion == nil && daemon.supports(DaemonCapability.splitSizingPolicy.rawValue)
+            ? layout.map { $0.splitSizing == .even ? .even : .halve }
+            : nil
+        let changes = atomicPolicy != nil ? []
+            : (insertion?.sizing ?? layout?.splitSizingChanges(splitting: shown, axis: direction == .right ? .horizontal : .vertical) ?? [])
+        let sizing = changes.isEmpty ? nil : layout?.showSplitSizing(changes)
         let tab = ProvisionalTab(), handOver = engine == nil ? nil : handOver
-        let provisional = ProvisionalPane(holding: tab.browser(url, engine: engine, profile: profile)).wrapping(insertion?.around)
+        let provisional = ProvisionalPane(holding: tab.browser(url, engine: engine, profile: profile))
+            .wrapping(insertion?.around)
+            .sized(atomicPolicy)
         minted?(provisional.paneID)
         let transaction = ClientTransactionID.generate(), store = daemon.store
         store.intend(.splitPane(pane: pane, direction: direction, ratio: 0.5, provisional: provisional), transaction: transaction)
         shownStandIn?(tab.surface)
         let request = ConversationTabSplit(direction: direction, paneID: provisional.paneID,
                                            splitID: daemon.supports(DaemonCapability.splitClientSplitID.rawValue) ? provisional.splitID : nil,
-                                           around: insertion?.around)
+                                           around: insertion?.around, sizing: atomicPolicy)
         return { create in
             let surface: SurfaceID
             do { surface = try await create(request) } catch {
@@ -97,23 +103,36 @@ public struct BrowserTabSplitCommand: Sendable {
             } else {
                 store.noteSettledAtNextSnapshot(transaction)
             }
-            let cancelled = store.creations.wasCancelled(transaction)
-            if let sizing { if cancelled { layout?.cancelSplitSizing(sizing) } else { layout?.commitSplitSizing(sizing) } }
-            if cancelled { handOver?(tab.id, nil); return nil }
-            // The reply can come before the pane's events: the next open beside this pane must find the
-            // daemon's pane, not the provisional one (a create aimed at it is refused), as the move did.
-            let made = await Self.listed(surface, in: store) ? surface : nil
+            if store.creations.wasCancelled(transaction) {
+                if let sizing { layout?.cancelSplitSizing(sizing) }
+                handOver?(tab.id, nil)
+                return nil
+            }
+            // The reply can come before the pane's events: wait for the daemon's pane to arrive before
+            // committing split sizing or handing over so handles never see a stale stand-in (`PaneNotReady`).
+            // Also wake immediately on cancellation so a cancelled split never hangs 30 s.
+            let listed = await Self.listed(surface, in: store, transaction: transaction)
+            let made: SurfaceID? = listed && !store.creations.wasCancelled(transaction) ? surface : nil
+            if let sizing { if made != nil { layout?.commitSplitSizing(sizing) } else { layout?.cancelSplitSizing(sizing) } }
             handOver?(tab.id, made)
             return made
         }
     }
 
     /// Whether `store` lists the daemon's tab `surface` (its pane arrived), heard as it appears and given
-    /// up after 30 s, as LinkOpener's move waits for a made tab.
-    @MainActor static func listed(_ surface: SurfaceID, in store: DaemonStore) async -> Bool {
+    /// up after 30 s (or immediately when `transaction` is cancelled), as LinkOpener's move waits for a made tab.
+    @MainActor static func listed(_ surface: SurfaceID, in store: DaemonStore, transaction: ClientTransactionID? = nil) async -> Bool {
+        if let transaction, store.creations.wasCancelled(transaction) { return false }
         if store.tab(surface: surface) != nil { return true }
         let wait = Task { @MainActor () -> Bool in
-            for await found in ObservationStream({ _ = store.tabListRevision; return store.tab(surface: surface) != nil }) where found { return true }
+            for await state in ObservationStream({
+                _ = store.tabListRevision
+                if let transaction, store.creations.wasCancelled(transaction) { return Optional(false) }
+                if store.tab(surface: surface) != nil { return Optional(true) }
+                return nil
+            }) {
+                if let resolved = state { return resolved }
+            }
             return false
         }
         let bound = DemandTimer(owner: "BrowserTabSplitCommand.listed")

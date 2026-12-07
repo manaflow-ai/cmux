@@ -154,6 +154,94 @@
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
     },
+    "cloud::edit_echo::Hold": {
+      "swift": "HomeRules.EchoHold",
+      "access": "internal"
+    },
+    "cloud::edit_echo::Holds": {
+      "swift": "HomeRules.EchoHolds",
+      "access": "internal"
+    },
+    "cloud::edit_echo::Event": {
+      "swift": "HomeRules.EchoEvent",
+      "access": "internal"
+    },
+    "cloud::edit_echo::Effect": {
+      "swift": "HomeRules.EchoEffect",
+      "access": "internal"
+    },
+    "cloud::edit_echo::StepRequest": {
+      "swift": "HomeRules.EchoStepRequest",
+      "access": "internal"
+    },
+    "cloud::edit_echo::StepReply": {
+      "swift": "HomeRules.EchoStepReply",
+      "access": "internal"
+    },
+    "cloud::subscriptions::Target": {
+      "swift": "HomeRules.SubsTarget",
+      "access": "internal"
+    },
+    "cloud::subscriptions::Subs": {
+      "swift": "HomeRules.SubsState",
+      "access": "internal"
+    },
+    "cloud::subscriptions::Subscribe": {
+      "swift": "HomeRules.SubsSubscribeReply",
+      "access": "internal"
+    },
+    "cloud::subscriptions::Replied": {
+      "swift": "HomeRules.SubsRepliedReply",
+      "access": "internal"
+    },
+    "cloud::subscriptions::Editable": {
+      "swift": "HomeRules.SubsEditable",
+      "access": "internal"
+    },
+    "cloud::home_ops::SubscribeRequest": {
+      "swift": "HomeRules.SubsSubscribeRequest",
+      "access": "internal",
+      "fields": {
+        "state": {
+          "type": "HomeRules.SubsState"
+        }
+      }
+    },
+    "cloud::home_ops::RepliedRequest": {
+      "swift": "HomeRules.SubsRepliedRequest",
+      "access": "internal",
+      "fields": {
+        "state": {
+          "type": "HomeRules.SubsState"
+        }
+      }
+    },
+    "cloud::home_ops::FailedRequest": {
+      "swift": "HomeRules.SubsFailedRequest",
+      "access": "internal",
+      "fields": {
+        "state": {
+          "type": "HomeRules.SubsState"
+        }
+      }
+    },
+    "cloud::home_ops::EditableRequest": {
+      "swift": "HomeRules.SubsEditableRequest",
+      "access": "internal"
+    },
+    "cloud::source::EventAccount": {
+      "swift": "HomeRules.SourceEventAccount",
+      "access": "internal"
+    },
+    "cloud::ForAccountRequest": {
+      "swift": "HomeRules.SourceForAccountRequest",
+      "access": "internal",
+      "fields": {
+        "event": {
+          "type": "HomeRules.SourceEventAccount"
+        }
+      }
+    },
     "dock::chief_tab_key::KeyState": {
       "swift": "HomeRules.ChiefTabKeyState",
       "access": "internal"
