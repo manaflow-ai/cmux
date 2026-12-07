@@ -144,7 +144,8 @@ import Testing
         let played = try await backend.videoData(for: received)
         #expect(played == recording)
         #expect(daemon.reads.contains { $0.hash == hash && $0.variant == "original" })
-        await #expect(throws: ConversationBackendError.self) {
+        // An id the owner never stored fails at once (the store retries every other failure).
+        await #expect(throws: ConversationVideoUnavailable.self) {
             _ = try await backend.videoData(for: ConversationAttachment(id: "local:1", kind: .video, width: 0, height: 0, url: nil))
         }
         backend.close()

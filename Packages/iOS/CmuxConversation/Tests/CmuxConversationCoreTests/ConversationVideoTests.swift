@@ -58,6 +58,45 @@ private final class PlainBackend: ConversationBackend, @unchecked Sendable {
     func close() {}
 }
 
+/// A backend whose video read fails `failures` times, then returns two bytes.
+private final class FlakyVideoBackend: ConversationVideoBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _reads = 0
+    private let failures: Int
+    var reads: Int { lock.withLock { _reads } }
+
+    init(failures: Int) { self.failures = failures }
+
+    func videoData(for attachment: ConversationAttachment) async throws -> Data {
+        let read = lock.withLock { _reads += 1; return _reads }
+        if read <= failures { throw ConversationBackendError(code: -4, message: "the video could not be read") }
+        return Data([4, 2])
+    }
+
+    func uploadVideoAttachment(_ data: Data, info: ConversationFileInfo, video: ConversationVideoInfo) async throws -> ConversationAttachment {
+        throw ConversationBackendError(code: -1, message: "unused")
+    }
+
+    func events() -> AsyncStream<ConversationBackendEvent> { AsyncStream { _ in } }
+    func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage { ConversationHistoryPage(messages: [], hasMore: false) }
+    func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage { throw ConversationBackendError(code: -1, message: "unused") }
+    func react(messageID: String, reaction: ConversationReaction?) async throws -> ConversationMessage { throw ConversationBackendError(code: -1, message: "unused") }
+    func edit(messageID: String, text: String) async throws -> ConversationMessage { throw ConversationBackendError(code: -1, message: "unused") }
+    func unsend(messageID: String) async throws -> ConversationMessage { throw ConversationBackendError(code: -1, message: "unused") }
+    func setTyping(_ isTyping: Bool) async {}
+    func markRead(upToSeq: Int) async {}
+    func uploadImage(_ data: Data, mimeType: String) async throws -> ConversationAttachment { throw ConversationBackendError(code: -1, message: "unused") }
+    func close() {}
+}
+
+/// The waits a retry asked for (or one entry per attempt).
+private final class WaitLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _all: [Duration] = []
+    var all: [Duration] { lock.withLock { _all } }
+    func add(_ wait: Duration) { lock.withLock { _all.append(wait) } }
+}
+
 @MainActor
 @Suite struct ConversationVideoTests {
     private static let poster = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02])
@@ -225,9 +264,61 @@ private final class PlainBackend: ConversationBackend, @unchecked Sendable {
         let store = ConversationStore(backend: backend, pageSize: 30)
         let local = ConversationAttachment(id: "v", kind: .video, width: 0, height: 0, url: nil, localData: Data([9, 9]))
         #expect(try await store.videoData(for: local) == Data([9, 9]))
-        // ScriptedBackend keeps the default: a received video it cannot read fails visibly.
+        // ScriptedBackend keeps the default: a received video it cannot read fails at once, unretried.
         let remote = ConversationAttachment(id: "att:remote", kind: .video, width: 0, height: 0, url: nil)
-        await #expect(throws: ConversationBackendError.self) { _ = try await store.videoData(for: remote) }
+        await #expect(throws: ConversationVideoUnavailable.self) { _ = try await store.videoData(for: remote) }
+    }
+
+    /// A read that fails once (the link blinked) plays on the next try, with no prompt in between.
+    @Test func playingRetriesAFailedReadOnItsOwn() async throws {
+        let backend = FlakyVideoBackend(failures: 1)
+        let store = ConversationStore(backend: backend, pageSize: 30)
+        let remote = ConversationAttachment(id: "att:remote", kind: .video, width: 0, height: 0, url: nil)
+        #expect(try await store.videoData(for: remote) == Data([4, 2]))
+        #expect(backend.reads == 2)
+    }
+
+    @Test func retryBacksOffAndStopsAtTheSharedBound() async throws {
+        let waits = WaitLog()
+        let attempts = WaitLog()
+        await #expect(throws: ConversationBackendError.self) {
+            _ = try await ConversationRetry.run(jitter: { 1 }, sleep: { waits.add($0) }) { () async throws -> Int in
+                attempts.add(.zero)
+                throw ConversationBackendError(code: -4, message: "the video could not be read")
+            }
+        }
+        // 0.5 + 1 + 2 + 4 s fit the 10 s bound; the next wait (8 s) would pass it, so the 5th failure stands.
+        #expect(waits.all == [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4)])
+        #expect(attempts.all.count == 5)
+        #expect(ConversationRetry.bound == .seconds(10))
+    }
+
+    @Test func retryReturnsTheFirstSuccessAndSkipsWhatItIsToldNotToRetry() async throws {
+        let waits = WaitLog()
+        let attempts = WaitLog()
+        let value = try await ConversationRetry.run(sleep: { waits.add($0) }) { () async throws -> String in
+            attempts.add(.zero)
+            if attempts.all.count < 3 { throw ConversationBackendError(code: -4, message: "blip") }
+            return "played"
+        }
+        #expect(value == "played")
+        // Jittered: each wait is 75 to 125 percent of 0.5 s, then of 1 s.
+        #expect(waits.all.count == 2)
+        #expect(waits.all.first.map { $0 >= .milliseconds(375) && $0 <= .milliseconds(625) } == true)
+        #expect(waits.all.last.map { $0 >= .milliseconds(750) && $0 <= .milliseconds(1_250) } == true)
+
+        let refused = WaitLog()
+        await #expect(throws: ConversationVideoUnavailable.self) {
+            _ = try await ConversationRetry.run(retrying: { !($0 is ConversationVideoUnavailable) }, sleep: { refused.add($0) }) { () async throws -> Int in
+                throw ConversationVideoUnavailable()
+            }
+        }
+        #expect(refused.all.isEmpty)
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await ConversationRetry.run(sleep: { refused.add($0) }) { () async throws -> Int in throw CancellationError() }
+        }
+        #expect(refused.all.isEmpty)
     }
 
     @Test func accessibilityReadsTheVideosLength() {

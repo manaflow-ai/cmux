@@ -129,7 +129,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
 
     /// A video's bytes, read from the owner when it is played: a message carries its poster only.
     public func videoData(for attachment: ConversationAttachment) async throws -> Data {
-        guard attachment.id.hasPrefix("att:") else { throw ConversationBackendError(code: -4, message: "no such video") }
+        guard attachment.id.hasPrefix("att:") else { throw ConversationVideoUnavailable() }
         guard let data = await core.read(hash: String(attachment.id.dropFirst(4)), variant: "original") else {
             throw ConversationBackendError(code: -4, message: "the video could not be read")
         }

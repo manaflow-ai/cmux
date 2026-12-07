@@ -119,7 +119,8 @@ final class ChiefVideoUITests: XCTestCase {
         step(app, "\(name)-1-preparing")
         let alert = app.alerts["Video Too Large"]
         try require(alert.waitForExistence(timeout: 90), "the Video Too Large alert", app)
-        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS 'up to'")).firstMatch.exists)
+        // The alert names the limit in force (the lowered 100 KB here, 100 MB in the app).
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS '100 KB'")).firstMatch.exists)
         step(app, "\(name)-2-refused")
         alert.buttons["OK"].tap()
         let cards = app.descendants(matching: .any).matching(identifier: "conversation.composer.attachment")

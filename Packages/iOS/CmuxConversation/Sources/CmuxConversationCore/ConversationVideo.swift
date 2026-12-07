@@ -102,8 +102,14 @@ public protocol ConversationVideoBackend: ConversationBackend {
 
 extension ConversationVideoBackend {
     public func videoData(for attachment: ConversationAttachment) async throws -> Data {
-        throw ConversationBackendError(code: -1, message: "the video is not available")
+        throw ConversationVideoUnavailable()
     }
+}
+
+/// A video no read can produce (a backend that reads no videos, an id the owner never stored): playing
+/// it fails at once instead of retrying.
+public struct ConversationVideoUnavailable: Error, Sendable, Equatable {
+    public init() {}
 }
 
 extension ConversationBackend {
@@ -121,12 +127,19 @@ extension ConversationBackend {
 
 extension ConversationStore {
     /// A video's bytes to play: the copy a message sent from here keeps, else its URL's, else the
-    /// backend's (``ConversationVideoBackend/videoData(for:)``).
+    /// backend's (``ConversationVideoBackend/videoData(for:)``). A failed read is retried on its own
+    /// (``ConversationRetry``, while the tile's play disc spins); only ``ConversationVideoUnavailable``
+    /// fails at once.
     public func videoData(for attachment: ConversationAttachment) async throws -> Data {
         if let local = attachment.localData { return local }
-        if let url = attachment.url { return try await URLSession.shared.data(from: url).0 }
-        if let videos = backend as? any ConversationVideoBackend { return try await videos.videoData(for: attachment) }
-        throw ConversationBackendError(code: -1, message: "the video is not available")
+        let retrying: (any Error) -> Bool = { !($0 is ConversationVideoUnavailable) }
+        if let url = attachment.url {
+            return try await ConversationRetry.run(retrying: retrying) { try await URLSession.shared.data(from: url).0 }
+        }
+        if let videos = backend as? any ConversationVideoBackend {
+            return try await ConversationRetry.run(retrying: retrying) { try await videos.videoData(for: attachment) }
+        }
+        throw ConversationVideoUnavailable()
     }
 }
 

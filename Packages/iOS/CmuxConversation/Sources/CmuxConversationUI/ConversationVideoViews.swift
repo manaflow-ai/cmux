@@ -22,10 +22,12 @@ enum ConversationVideoStrings {
         String(localized: "conversation.video.tooLarge.title", defaultValue: "Video Too Large", bundle: .module)
     }
 
+    /// Names the limit (``ConversationVideoPolicy/maxBytes``: 100 MB, lower in a test run).
     static var tooLargeMessage: String {
-        String(localized: "conversation.video.tooLarge.message",
-               defaultValue: "Videos up to 100 MB can be sent. This one is still larger after it was made smaller. Trim it in Photos, then attach it again.",
-               bundle: .module)
+        String(format: String(localized: "conversation.video.tooLarge.message",
+                              defaultValue: "This video is over %@ even at a smaller size. Trim it in Photos, then attach it again.",
+                              bundle: .module),
+               ByteCountFormatter.string(fromByteCount: ConversationVideoPolicy.maxBytes, countStyle: .file))
     }
 
     static var unreadableTitle: String {
@@ -34,7 +36,7 @@ enum ConversationVideoStrings {
 
     static var unreadableMessage: String {
         String(localized: "conversation.video.unreadable.message",
-               defaultValue: "This video couldn’t be read. If it is in iCloud, check your connection and try again.", bundle: .module)
+               defaultValue: "This video couldn’t be read or downloaded from iCloud.", bundle: .module)
     }
 
     static var unplayableTitle: String {
@@ -43,7 +45,7 @@ enum ConversationVideoStrings {
 
     static var unplayableMessage: String {
         String(localized: "conversation.video.unplayable.message",
-               defaultValue: "The video couldn’t be loaded. Check your connection and try again.", bundle: .module)
+               defaultValue: "The video couldn’t be loaded.", bundle: .module)
     }
 
     static var ok: String { String(localized: "conversation.video.ok", defaultValue: "OK", bundle: .module) }
