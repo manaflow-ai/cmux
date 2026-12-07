@@ -247,7 +247,6 @@ class Workflow(unittest.TestCase):
         roll = jobs["request-image-roll"]["steps"][-1]
         self.assertEqual(roll["env"]["COMMIT"], "${{ needs.point-x86_64.outputs.commit || github.sha }}")
         self.assertIn('-f commit="$COMMIT"', roll["run"])
-        self.assertIn("needs.plan.outputs.twin_run != ''", jobs["machine-channel-journey-baseline"]["if"])
 
     def test_point_x86_64_needs_its_own_build_not_a_waiter(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-machine-channel.yml").read_text())["jobs"]

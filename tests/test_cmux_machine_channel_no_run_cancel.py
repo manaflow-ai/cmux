@@ -15,12 +15,10 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CHANNEL = ROOT / ".github/workflows/cmux-machine-channel.yml"
-JOURNEY = ROOT / ".github/workflows/cloud-machine-channel-journey.yml"
 POINT = ROOT / "scripts/ci/cmux-machine-channel-point.sh"
 
 # Jobs that run after a build has started (or beside it) on a push, where a cancel costs the run's builds.
 CHANNEL_JOBS = ("point-x86_64", "point-linux")
-JOURNEY_JOBS = ("machine-channel-journey-baseline", "machine-channel-journey", "machine-channel-settle")
 
 
 def shared_group(job: dict) -> str | None:
@@ -38,10 +36,11 @@ class NoRunCancel(unittest.TestCase):
         for name in CHANNEL_JOBS:
             self.assertIsNone(shared_group(jobs[name]), name)
 
-    def test_the_called_journey_jobs_share_no_group_across_runs(self):
-        jobs = yaml.safe_load(JOURNEY.read_text())["jobs"]
-        for name in JOURNEY_JOBS:
-            self.assertIsNone(shared_group(jobs[name]), name)
+    def test_no_machine_journey_runs_on_a_channel_push(self):
+        # #75518: no Cloud machine is created on a deploy path; the channel's journey and settle left with it.
+        jobs = yaml.safe_load(CHANNEL.read_text())["jobs"]
+        self.assertEqual([n for n in jobs if "journey" in n], [])
+        self.assertFalse((ROOT / ".github/workflows/cloud-machine-channel-journey.yml").exists())
 
     def test_the_point_script_still_writes_by_compare_and_swap(self):
         # What keeps two points apart now: the channel is replaced only over the bytes this run read, and forward.

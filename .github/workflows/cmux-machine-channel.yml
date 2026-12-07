@@ -634,35 +634,3 @@ jobs:
           GH_BUDGET_WAIT_MAX_SECONDS: 3600
           COMMIT: ${{ needs.point-x86_64.outputs.commit || github.sha }}
         run: bash scripts/ci/gh_budget_wait.sh workflow run cloud-vm-image-roll.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$COMMIT"
-
-  # The Cloud machine channel's journey verdict, minutes after point-x86_64 moves it, and its rollback to the
-  # last proven build: .github/workflows/cloud-machine-channel-journey.yml (a baseline while this commit builds,
-  # the verdict once the channel names it, then the settle). Its own file keeps the journey's leaked-machine age
-  # bound off this workflow's jobs. A delivery step, not a gate: both callee jobs are continue-on-error.
-  machine-channel-journey-baseline:
-    needs: plan
-    if: ${{ github.event_name == 'push' && (needs.plan.outputs.build == 'true' || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_run != '') }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/cloud-machine-channel-journey.yml
-    with:
-      phase: baseline
-    secrets:
-      CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-      CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-
-  machine-channel-journey:
-    needs: [point-x86_64, machine-channel-journey-baseline]
-    if: ${{ !cancelled() && needs.point-x86_64.result == 'success' }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/cloud-machine-channel-journey.yml
-    with:
-      phase: after
-    secrets:
-      CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-      CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-      CF_R2_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
-      CF_R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
-      CF_R2_ACCOUNT_ID: ${{ secrets.CF_R2_ACCOUNT_ID }}
-      CMUX_WEB_OTA_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}

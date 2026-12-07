@@ -125,14 +125,11 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
     # scripts/ci/backend_push_scope.py skips the Worker shards when only these change.
     "backend.yml": (
         "paths",
-        frozenset({
-            "cmux-tui/**", "ghostty", "ghostty-next", "scripts/ci/api_workerd_key.py",
-            "scripts/ci/backend_push_scope.py", "scripts/ci/cargo-mem-env.sh", "scripts/cmux-next/release/**",
-        }),
-        "the staging journey and the production promote run on base pushes only and build from cmux-tui, Ghostty, "
-        "cargo-mem-env.sh and the release scripts, and the push-scope test holds every script a job runs "
-        "(backend_push_scope.py, api_workerd_key.py); a pull request runs no staging deploy, so these would start "
-        "the Worker tests for nothing (#71268)",
+        frozenset({"scripts/ci/api_workerd_key.py", "scripts/ci/backend_push_scope.py", "scripts/cmux-next/release/**"}),
+        "the production promote runs on base pushes only and builds from the release scripts, and the push-scope test "
+        "holds every script a job runs (backend_push_scope.py, api_workerd_key.py); a pull request runs no staging "
+        "deploy, so these would start pull-request runs that do nothing (the staging journey's cmux-tui, Ghostty and "
+        "cargo-mem-env.sh inputs left with it, #75518)",
     ),
 }
 
