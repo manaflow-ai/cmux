@@ -74,4 +74,16 @@ struct OmnibarRowEmphasisTests {
         #expect(labels.first.map(bold) == "")
         #expect(labels.first?.string == "cmux git – Google Search")
     }
+
+    /// A typed address bolds the part of a page row's host it names, as Chrome bolds the typed prefix of a URL match.
+    @Test func aTypedAddressBoldsTheHostItNames() async throws {
+        let page = BrowserSuggestion(kind: .history, title: "manaflow-ai/cmux", detail: "github.com/manaflow-ai/cmux",
+                                     url: try #require(URL(string: "https://github.com/manaflow-ai/cmux")), score: 900)
+        let engine = OmniboxSuggestionEngine(providers: [Pages([page])])
+        let (labels, window) = try await card("github.com/man", engine: engine)
+        defer { window.closeAfterTest() }
+        let row = try #require(labels.first { $0.string.hasPrefix("manaflow-ai/cmux") })
+        #expect(row.string == "manaflow-ai/cmux – github.com")
+        #expect(bold(row) == "github.com")
+    }
 }
