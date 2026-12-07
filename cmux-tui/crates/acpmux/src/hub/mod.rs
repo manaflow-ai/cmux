@@ -975,10 +975,10 @@ pub struct TurnInfo {
     /// once every check that can refuse it has passed (`run_prompt`). Only from then on does a
     /// second copy of the prompt hear this turn (`turns.rs` `pending_turn`).
     pub accepted: bool,
-    /// The paired device that sent this Web turn, while every Web prompt and steer in it came
-    /// from that one device (`Hub::owner_phone_full_access` reads it again); None for a Local
-    /// turn, one another client touched and one recovered after a restart. Set with the turn
-    /// and narrowed beside `control`, under the turn lock (review of cmux#43251, P1-F1).
+    /// The paired device that sent this Web turn while every Web prompt and steer in it came from
+    /// it (`Hub::owner_phone_full_access` reads it again), or the app-pane phone that started this
+    /// Local turn (`Hub::turn_device`); None for another Local turn, one another client touched and
+    /// one recovered after a restart. Narrowed beside `control`, under the turn lock (P1-F1).
     pub device: Option<String>,
 }
 
