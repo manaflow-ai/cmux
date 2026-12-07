@@ -539,11 +539,16 @@ fn reexecuted(
 /// Whether `who`'s executable is the file `w` names: the same path, or the same file once both
 /// are canonical (a symlinked install, `/private/var` for `/var`). Only an absolute `w` is
 /// canonicalized: a relative one would resolve in acpmux's folder (`resolved` holds a server's in
-/// the harness's).
+/// the harness's). Or `who` was started from `w` (its exec path, which the kernel recorded at
+/// exec and argv cannot change), and an update moved the file since: sr2's renames the binary it
+/// replaces (`sr2` runs as `sr2.prev`), Claude Code's points its launcher link at a new version.
+/// Before, each such harness stayed up idle for good (107 resident on one Mac, cap 16).
 #[cfg(unix)]
 fn runs_file(who: &crate::agent_host::tree::Identity, w: &str) -> bool {
     let w = Path::new(w);
-    w == who.exe || (w.is_absolute() && same_file(w, &who.exe))
+    w == who.exe
+        || (w.is_absolute()
+            && (same_file(w, &who.exe) || who.exec.as_deref().is_some_and(|exec| exec == w)))
 }
 
 /// Whether `a` and `b` are one file once both are canonical; false when either is not there.
