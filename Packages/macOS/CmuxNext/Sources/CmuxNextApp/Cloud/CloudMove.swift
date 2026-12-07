@@ -1,10 +1,7 @@
 import AppKit
-import CmuxNextActions
-import CmuxNextAgentPane
-import CmuxNextBridge
-import CmuxNextCloud
-import CmuxNextCloudPlace
-import CmuxNextCloudUI
+import CmuxNextActions; import CmuxNextAgentPane
+import CmuxNextBridge; import CmuxNextCloud
+import CmuxNextCloudPlace; import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -419,6 +416,7 @@ struct CloudMove {
             try await connection.request(NewConversationTabRequest(agentSession: record, workspace: result.workspace,
                                                                    origin: AgentTabStore.createOrigin, mutationID: mutation + shown.key))
         }
+        await drawFirst(created.tabResourceID?.rawValue ?? "surface:\(created.surface.rawValue)", on: daemon, leaving: tab, services: services) // no blank blink (c-17e4ae3662)
         let pane = services.locateTab(model: tab)?.1
         let keeping = services.windows.controllers.filter { window in pane.map { window.showsOnScreen(tab.id, in: $0) } == true }.map(\.state.id)
         if keeping.isEmpty { services.windows.reveal(workspaceID: workspace.rawValue) }
@@ -428,6 +426,8 @@ struct CloudMove {
         return created.surface.rawValue
     }
 
+    /// The moved chat's page draws out of sight before its workspace takes the window (``AgentPaneDrawFirst``, as a Cloud start's), so the tab it leaves keeps its transcript on screen until the moved tab shows drawn, never the loading cover; a page not painted within the bound shows as it is. Austin (2026-11-28, c-17e4ae3662): "when we do a “transition” to a cloud chat it likes blinks out and then changes the chat".
+    static func drawFirst(_ opened: String, on daemon: DaemonService, leaving tab: TabModel, services: AppServices) async { let tabs = services.agentTabs; guard let shown = tabs.existingView(tab.id, machine: services.machines.daemon(forTab: tab).machineID), let window = shown.window else { return }; let key = tabs.tabKey(opened, machine: daemon.machineID); let drawn = await AgentPaneDrawFirst.draw({ tabs.view(for: key.key, machine: key.machine) }, makeable: { [weak tabs] in tabs.map { $0.existingView(key.key, machine: key.machine) != nil || ($0.record(for: key) != nil && $0.host(for: key) != nil) } ?? true }, in: window, size: shown.frame.size); if drawn != .painted { services.cloud.logger.notice("cloud move: the moved chat shows before its page painted (\(drawn.rawValue, privacy: .public))") } }
     /// A moved chat's workspace name: its workspace's here, but never Home's (a machine's "Home" hid the chat): its folder's.
     static func movedName(_ workspace: WorkspaceModel?, folder: String) -> String? {
         workspace?.kind == SidebarMapping.homeKind ? (folder as NSString).lastPathComponent : workspace?.name
