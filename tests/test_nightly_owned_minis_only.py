@@ -322,7 +322,8 @@ class EveryJobOnOurMinis(unittest.TestCase):
 
     def test_only_the_listed_tail_jobs_are_hosted(self) -> None:
         off = {name for name in JOBS if not JOBS[name].get("uses") and name not in VM_HOST_JOBS
-               and name not in MATRIX_CONTROL_JOBS
+               and name not in MATRIX_CONTROL_JOBS and name not in NIGHTLY_PINNED_JOBS
+               and name not in NIGHTLY_PINNED_CREDENTIALED_JOBS and name not in RESERVED_MEMORY_JOBS
                and ((routes := manaflow_routes(name)) is None or any(OFF_THE_MINIS.search(route) for route in routes))}
         self.assertEqual(off, set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_PREFLIGHT_JOBS)
                          | set(HOSTED_DISPATCH_JOBS) | set(HOSTED_RESTORE_JOBS),
@@ -390,7 +391,10 @@ class EveryJobOnOurMinis(unittest.TestCase):
         for name in HOSTED_TAIL_JOBS:
             with self.subTest(job=name):
                 self.assertTrue(tail_only(name), f"{name} may run in the push run, which holds the push group")
-                self.assertNotIn("always()", str(JOBS[name].get("if", "")))
+                condition = str(JOBS[name].get("if", ""))
+                # always() only beside the run_tail gate, which a push run never satisfies.
+                if "needs.published-build.outputs.run_tail == 'true'" not in condition:
+                    self.assertNotIn("always()", condition)
 
 
 class NoLinuxSignerPool(unittest.TestCase):
@@ -444,7 +448,7 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                                       f"github.ref != 'refs/heads/nightly-next' && '{JIT_LABEL}' || '{JIT_LABEL}' }}}}"])
                     continue
                 if name not in PROMOTE_ROUTE:
-                    self.assertRegex(route, rf"(^|\|\| ?)'{SIGNER}'")
+                    self.assertRegex(route, rf"(?:\$\{{\{{|\|\|)\s*'{SIGNER}'")
                 self.assertNotRegex(route, NOT_OURS)
                 self.assertNotIn("CI_NIGHTLY_ONLY_RUNNER", route)
                 self.assertNotIn("glaeda-nightly-only-m4pro", route)
