@@ -577,7 +577,7 @@ public final class AgentPaneModel {
     /// When this tab's page got each step of opening (``AgentPageStamps``), reported by `agent.chat.perf` as `page_stamps`.
     public var pageStamps = AgentPageStamps()
     /// What a new chat inherits from the tab it was opened from.
-    @ObservationIgnored private(set) var seed: AgentPaneSeedSource?; @ObservationIgnored var seedAdoptionPending = false // a new chat adopted this spare and its seed is not handed yet (AgentPaneSeedAdopter): the New Tab screen's late paint report is no chat's
+    @ObservationIgnored private(set) var seed: AgentPaneSeedSource?; @ObservationIgnored var seedAdoptionPaint = AgentPaneSeedAdoptionPaint() // a new chat adopted this spare (AgentPaneSeedAdopter): the New Tab screen's late paint report is no chat's
 
     public init(
         host: any AgentPaneHostProviding,
@@ -673,7 +673,7 @@ public final class AgentPaneModel {
     @discardableResult
     public func adoptSpareSession(_ session: String?, seed: AgentPaneSeedSource? = nil) -> Bool {
         guard sessionId == nil, newTab != nil, hasHandshake, !userTouched, !remoteChat, !neverPooled else { return false }
-        (sessionId, self.seed, seedAdoptionPending) = (session, seed ?? self.seed, session == nil)
+        (sessionId, self.seed, seedAdoptionPaint.phase) = (session, seed ?? self.seed, session == nil ? .pending : .none)
         if let session { transport.sessions.add(session) }
         newTab = nil
         // The spare's start folder was no tab's; the chat's folder comes with its session.
@@ -772,7 +772,7 @@ public final class AgentPaneModel {
             if newTab == nil { AgentPaneLaunchTimings.shared.inputEchoed(at: echoedAt) }
             return AgentPaneReply.success()
         case .painted(let fromKeptTail, let settled, let copy, let live, let newTabDrawn, let boot):
-            if newTab != nil ? newTabDrawn == false : seedAdoptionPending { return AgentPaneReply.success() }
+            if newTab != nil ? newTabDrawn == false : seedAdoptionPaint.ignores(newTabDrawn: newTabDrawn) { return AgentPaneReply.success() }
             if boot { if let newTab, newTab.parked != true { AgentPaneLaunchTimings.shared.mark("agent_pane.newtab_boot_painted"); bootPaint.mark() }; return AgentPaneReply.success() }
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
             if newTab == nil { pageStamps.mark("first_frame") }

@@ -62,6 +62,22 @@ struct AgentPaneSpareBoundTests {
         #expect(!adopts(revealsTurn: true))
     }
 
+    /// Which paint reports of an adopted page are still its New Tab screen's (AgentPaneSeedAdoptionPaint).
+    @Test func anAdoptedPagesNewTabPaintReportsAreNotTheChats() {
+        var paint = AgentPaneSeedAdoptionPaint()
+        // No adoption: every report counts.
+        #expect(!paint.ignores(newTabDrawn: true) && !paint.ignores(newTabDrawn: nil))
+        // Until the seed was handed, no report is the chat's.
+        paint.phase = .pending
+        #expect(paint.ignores(newTabDrawn: true) && paint.ignores(newTabDrawn: nil))
+        // Handed: a report that says New Tab was on its way; the first without it is the chat's and ends the watch.
+        paint.phase = .handed
+        #expect(paint.ignores(newTabDrawn: true))
+        #expect(paint.ignores(newTabDrawn: false))
+        #expect(!paint.ignores(newTabDrawn: nil))
+        #expect(paint.phase == .none)
+    }
+
     /// Which seeds a page that answered its handshake already can take (AgentPaneSeedSource.handsAfterHandshake).
     @MainActor @Test func whichSeedsALoadedPageCanTake() {
         func hands(_ seed: AgentPaneSeed) -> Bool { AgentPaneSeedSource(seed).handsAfterHandshake }

@@ -91,7 +91,9 @@ struct SeedSpareAdoptionTests {
         #expect(adopt.contains("\"promptTicket\":{"), "\(adopt)")
         #expect(!adopt.contains("\"newTab\""), "the event told the page it is a New Tab page: \(adopt)")
         #expect(scripts.all.filter { $0.contains(AgentPaneSeedAdopter.event) }.count == 1)
-        #expect(!view.model.seedAdoptionPending)
+        // A report that still says New Tab was on its way when the event went: it is not the chat's either.
+        _ = await view.model.respond(to: AgentPaneRequest(body: ["method": "pane.painted", "params": ["newTabDrawn": true]]))
+        #expect(!view.model.hasPainted && view.holdsPageAway, "a New Tab report after the seed was handed showed the page")
 
         // The page drew the chat: it is back in place and the loading state went.
         _ = await view.model.respond(to: AgentPaneRequest(body: ["method": "pane.painted"]))
@@ -99,6 +101,7 @@ struct SeedSpareAdoptionTests {
         #expect(!view.holdsPageAway)
         #expect(view.pageContent.frame.minX >= 0 && view.pageContent.frame.minY >= 0, "\(view.pageContent.frame)")
         #expect(view.loadingView.superview == nil, "the loading state stayed over the drawn chat")
+        #expect(view.model.seedAdoptionPaint.phase == .none)
 
         // The seed handed its draft and prompt out once: a page that loads again gets the folder, never those.
         let reload = await view.model.respond(to: AgentPaneRequest(body: ["method": "ready"]))
@@ -130,7 +133,7 @@ struct SeedSpareAdoptionTests {
             #expect(view.model.seed != nil, "\(tab)'s own page lost its seed")
         }
         #expect(taken == 0, "an excluded new chat asked for the spare")
-        #expect(spare.model.newTab != nil && !spare.model.seedAdoptionPending)
+        #expect(spare.model.newTab != nil && spare.model.seedAdoptionPaint.phase == .none)
     }
 
     /// A spare that is no untouched New Tab page any more refuses: the tab builds its own page with the same seed,
@@ -148,7 +151,7 @@ struct SeedSpareAdoptionTests {
         #expect(view !== spare)
         #expect(view.model.seed === seed, "the tab's own page did not get the seed the spare refused")
         #expect(recycled.count == 1 && recycled.first === spare)
-        #expect(spare.model.newTab != nil && spare.model.seed == nil && !spare.model.seedAdoptionPending)
+        #expect(spare.model.newTab != nil && spare.model.seed == nil && spare.model.seedAdoptionPaint.phase == .none)
         // Its own handshake carries the draft: the refusal took nothing from the seed.
         let ready = await view.model.respond(to: AgentPaneRequest(body: ["method": "ready"]))
         let value = try #require(ready["value"] as? [String: Any], "\(ready)")

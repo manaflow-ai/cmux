@@ -14,8 +14,8 @@ import Foundation
 /// What the pane shows is what a new chat's own page shows: its loading state until the page reports the chat
 /// drawn (`pane.painted`), with the page laid out outside the window meanwhile, as a spare that adopts an existing
 /// chat is (``AgentPaneView/adoptSession(_:tab:revealTurn:place:moved:)``). The New Tab screen never shows in the
-/// chat's pane: a paint report of that screen that comes before the seed was handed is no chat's
-/// (``AgentPaneModel/seedAdoptionPending``).
+/// chat's pane: a paint report of that screen (one that comes before the seed was handed, or that says New Tab) is
+/// no chat's (``AgentPaneSeedAdoptionPaint``).
 ///
 /// ```swift
 /// if AgentPaneSeedAdopter(spare).adopt(seed, moved: pagesMoved) { views[tab] = spare }
@@ -48,8 +48,12 @@ public struct AgentPaneSeedAdopter {
         // task-owner: one hand-over per adoption; it ends once the page was told, or it closed or became another chat
         Task { [view] in
             let handshake = await AgentPaneHandshakeReply.seedAdoption(in: model)
-            model.seedAdoptionPending = false
-            guard !model.pageClosed, model.sessionId == nil, model.newTab == nil, let detail = Self.eventDetail(handshake) else { return }
+            guard model.seedAdoptionPaint.phase == .pending else { return } // it became another chat or page meanwhile
+            guard !model.pageClosed, model.sessionId == nil, model.newTab == nil, let detail = Self.eventDetail(handshake) else {
+                model.seedAdoptionPaint.phase = .none
+                return
+            }
+            model.seedAdoptionPaint.phase = .handed
             view.evaluateScript("window.dispatchEvent(new CustomEvent('\(Self.event)', {detail: \(detail)}))")
         }
         return true
@@ -61,6 +65,28 @@ public struct AgentPaneSeedAdopter {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return (try? encoder.encode(handshake)).flatMap { String(data: $0, encoding: .utf8) }
+    }
+}
+
+/// Which of an adopted page's paint reports (`pane.painted`) are still its New Tab screen's. From the adoption until
+/// the seed was handed to the page every report is: the page has not been told it is a chat. After that a report that
+/// says New Tab (the page sends `newTabDrawn` only while it shows that screen) was on its way when the event went:
+/// the first report without it is the chat's, and ends the watch.
+nonisolated struct AgentPaneSeedAdoptionPaint: Sendable, Equatable {
+    enum Phase: Sendable { case none, pending, handed }
+
+    var phase = Phase.none
+
+    /// Whether the report is the New Tab screen's (it marks nothing painted). `newTabDrawn`: the report's own field.
+    mutating func ignores(newTabDrawn: Bool?) -> Bool {
+        switch phase {
+        case .none: return false
+        case .pending: return true
+        case .handed:
+            if newTabDrawn != nil { return true }
+            phase = .none
+            return false
+        }
     }
 }
 
