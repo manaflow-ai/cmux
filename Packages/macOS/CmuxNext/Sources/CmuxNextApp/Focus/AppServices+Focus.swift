@@ -20,17 +20,16 @@ extension AppServices {
     /// to its terminal while the palette holds the keyboard (input-spec.md
     /// W5, W6, and F1's "an overlay is the keyboard target").
     func observePaletteForFocus() {
-        palette.onVisibilityChange = { [weak self] open, host in
+        let onChange: (Bool, NSWindow?) -> Void = { [weak self] open, host in
             guard let self else { return }
-            if open {
-                let over = host.flatMap { windows.owner(of: $0) } ?? windows.active
-                over?.focus.send(.overlayOpened(.palette))
-            } else {
-                for controller in windows.controllers where controller.focus.state.overlays.contains(.palette) {
-                    controller.focus.send(.overlayClosed(.palette))
-                }
+            if open { return (host.flatMap { windows.owner(of: $0) } ?? windows.active)?.focus.send(.overlayOpened(.palette)) ?? () }
+            let target = host.flatMap { windows.owner(of: $0) }
+            for c in windows.controllers where c.focus.state.overlays.contains(.palette) && (target == nil || c === target) {
+                let over: (Bool, NSWindow?) -> Bool = { $0 && ($1 == nil || self.windows.owner(of: $1!) === c) }
+                if !over(palette.isVisible, palette.visiblePanel?.parent) && !over(newTabOverlay.isVisible, newTabOverlay.visibleParentWindow) { c.focus.send(.overlayClosed(.palette)) }
             }
         }
+        palette.onVisibilityChange = onChange; newTabOverlay.onVisibilityChange = onChange
     }
 
     /// Keyboard focus left page `key` (Tab past its last element, Shift-Tab

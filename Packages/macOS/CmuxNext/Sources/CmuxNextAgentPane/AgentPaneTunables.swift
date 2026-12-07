@@ -352,6 +352,7 @@ public nonisolated struct AgentPaneTunables {
             harnessPlacement.descriptor,
             needsYou.descriptor,
             needsYouPill.descriptor,
+            newTabOverlay.descriptor,
             newTabPicksFollowLinks.descriptor,
             openOutsideChatsViewOnly.descriptor,
             pageHost.descriptor,

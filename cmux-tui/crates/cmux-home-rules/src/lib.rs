@@ -25,6 +25,7 @@
 //! - [`welcome`]: first run (the welcome script and its timing, intros, switch keys, mascot picks, pet
 //!   notices, Chief views' feeds, usage and memory tools, chat colors).
 //! - [`mapping`]: owner, cloud and live wire rows mapped to Home rows (the projection the Mac and iOS share).
+//! - [`newtab`]: New Tab search, filtering, ranking, and intent classification (`newtab.install`, `newtab.query`, `newtab.rank`, `newtab.drop`).
 
 pub mod chief_brain;
 pub mod chief_home;
@@ -34,6 +35,7 @@ pub mod compose;
 pub mod dock;
 pub mod inbox;
 pub mod mapping;
+pub mod newtab;
 pub mod ops;
 pub mod welcome;
 

@@ -134,14 +134,15 @@ public final class NativeNewTabView: NSView, NSTextFieldDelegate {
 
     /// Reads the model: the switch, the field's text (when the model changed it) and the rows.
     func render() {
-        if let index = AgentPaneTabKind.allCases.firstIndex(of: model.kind), kinds.selectedSegment != index {
+        let result = model.queryResult()
+        if let index = AgentPaneTabKind.allCases.firstIndex(of: result.resolvedKind), kinds.selectedSegment != index {
             kinds.selectedSegment = index
         }
         if field.stringValue != model.text { field.stringValue = model.text }
         // Set only on a change: a font write while the field is editing can touch marked (IME) text.
         let font = Typography.search
         if field.font != font { field.font = font }
-        let rows = model.rows
+        let rows = result.rows
         // The model's `selectedIndex`, from the rows read once.
         let selected = rows.isEmpty ? nil : min(model.highlighted ?? 0, rows.count - 1)
         while rowViews.count < rows.count {

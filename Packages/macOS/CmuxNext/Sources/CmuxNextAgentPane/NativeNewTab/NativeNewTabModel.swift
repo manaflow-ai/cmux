@@ -30,6 +30,16 @@ public final class NativeNewTabModel {
     public var chats: [AgentPaneDeviceChat] = []
     @ObservationIgnored private var actions: NativeNewTabActions
     @ObservationIgnored private let ranker: NativeNewTabRanker
+    @ObservationIgnored private let rustEngine: NativeNewTabRustEngine
+    private struct QueryCacheKey: Equatable {
+        var text: String
+        var kind: AgentPaneTabKind
+        var omnibar: AgentPaneOmnibar
+        var sources: NativeNewTabSources
+    }
+    @ObservationIgnored private var cachedQuery: (key: QueryCacheKey, result: NativeNewTabRustEngine.QueryResult)?
+    /// Called to close a floating overlay before executing a pick or on Esc.
+    @ObservationIgnored public var onDismiss: (@MainActor () -> Void)?
     /// Asks for the palette's actions once, at the first keystroke or ``loadPaletteActions()``; they come later
     /// (the host reads them as budgeted background work, ``AgentPaneNewTabActions``), never in the keystroke's turn.
     /// `(wanted, deliver)`: `wanted` says whether the page still waits (false once it is gone), asked when the read starts.
@@ -63,6 +73,7 @@ public final class NativeNewTabModel {
         self.kind = page.kind
         self.actions = actions
         self.ranker = ranker
+        self.rustEngine = NativeNewTabRustEngine(fallbackRanker: ranker)
         self.paletteActions = paletteActions
         self.paletteRefresh = paletteRefresh
         self.favicons = favicons
@@ -98,8 +109,45 @@ public final class NativeNewTabModel {
         })
     }
 
+    /// The dropdown's rows and resolved kind from Rust (`cmux-home-rules::newtab`), memoized per
+    /// `(text, kind, omnibar, sources)` so arrow navigation and double observation passes do not
+    /// repeat the FFI call.
+    func queryResult() -> NativeNewTabRustEngine.QueryResult {
+        let currentSources = sources
+        let key = QueryCacheKey(text: text, kind: kind, omnibar: page.omnibar, sources: currentSources)
+        if let cached = cachedQuery, cached.key == key { return cached.result }
+        let result = rustEngine.query(text: text, kind: kind, omnibar: page.omnibar, sources: currentSources,
+                                      limit: ranker.limit, emptyLimit: ranker.emptyLimit)
+        cachedQuery = (key, result)
+        return result
+    }
+
     /// The dropdown's rows for the current text and kind.
-    public var rows: [NativeNewTabRow] { ranker.rows(for: text, kind: kind, omnibar: page.omnibar, sources: sources) }
+    public var rows: [NativeNewTabRow] { queryResult().rows }
+
+    /// The effective kind after intent overrides such as `!` terminal commands.
+    public var resolvedKind: AgentPaneTabKind { queryResult().resolvedKind }
+
+    /// Cycles the selected kind (`Tab` forward, `Shift-Tab` backward).
+    public func cycleKind(reverse: Bool = false) {
+        let all = AgentPaneTabKind.allCases
+        guard let current = all.firstIndex(of: kind) else { return }
+        let step = reverse ? -1 : 1
+        kind = all[(current + step + all.count) % all.count]
+    }
+
+    /// Drops the active Rust search session and closes the floating overlay if hosted in one.
+    public func dismiss() {
+        cachedQuery = nil
+        rustEngine.dropSession()
+        onDismiss?()
+    }
+
+    /// Drops the active Rust search session without triggering `onDismiss`.
+    func dismissSessionOnly() {
+        cachedQuery = nil
+        rustEngine.dropSession()
+    }
 
     /// The chats and the start folders and agents the rows draw from: the page's projects (this
     /// Mac's, most recent first), its last agent and home folder.
@@ -153,17 +201,32 @@ public final class NativeNewTabModel {
 
     /// Down (`1`) or Up (`-1`): moves the highlight, wrapping at the ends.
     public func move(_ step: Int) {
-        let count = rows.count
+        let count = queryResult().rows.count
         guard count > 0 else { return }
-        highlighted = ((selectedIndex ?? 0) + step + count) % count
+        let current = min(highlighted ?? 0, count - 1)
+        highlighted = (current + step + count) % count
     }
 
     /// Return: the highlighted row, or for an empty field the selected kind as it is (the open
     /// tabs listed under an empty field run only once Up or Down highlights one). `event`: the Return key press.
     public func commit(event: NSEvent? = nil) {
-        if text.isEmpty, highlighted == nil { return actions.submit("", kind, false, event) }
-        if let index = selectedIndex { return activate(rows[index], event: event) }
-        actions.submit("", kind, false, event)
+        let result = queryResult()
+        if text.isEmpty, highlighted == nil {
+            return submitDismissing(text: "", kind: kind, search: false, event: event)
+        }
+        if !result.rows.isEmpty {
+            let index = min(highlighted ?? 0, result.rows.count - 1)
+            return activate(result.rows[index], event: event)
+        }
+        submitDismissing(text: "", kind: result.resolvedKind, search: false, event: event)
+    }
+
+    private func submitDismissing(text: String, kind: AgentPaneTabKind, search: Bool, event: NSEvent?) {
+        let actions = self.actions
+        if let canSubmit = actions.canSubmit, !canSubmit(text, kind, search, event) { return }
+        let dismiss = self.onDismiss
+        dismiss?()
+        actions.submit(text, kind, search, event)
     }
 
     /// Runs `row`, as Return or a click on it does. Only a palette action's row is a first use that asks for the
@@ -171,19 +234,35 @@ public final class NativeNewTabModel {
     /// the host runs an action only when the palette still lists it under the title the row shows. `event`: the key
     /// or click that ran it (``NativeNewTabActions/submit``), nil for an accessibility press.
     public func activate(_ row: NativeNewTabRow, event: NSEvent? = nil) {
+        let actions = self.actions
+        let dismiss = self.onDismiss
         switch row {
-        case .ask(let text): actions.submit(text, .agent, false, event)
-        case .run(let text): actions.submit(text, .terminal, false, event)
-        case .open(let text): actions.submit(text, .browser, false, event)
-        case .tab(let tab): actions.jump(.tab, tab.id)
-        case .workspace(let workspace): actions.jump(.workspace, workspace.id)
-        case .page(let page): actions.submit(page.url, .browser, false, event)
-        case .bookmark(let page): actions.submit(page.url, .browser, false, event)
+        case .ask(let text):
+            submitDismissing(text: text, kind: .agent, search: false, event: event)
+        case .run(let text):
+            submitDismissing(text: text, kind: .terminal, search: false, event: event)
+        case .open(let text):
+            submitDismissing(text: text, kind: .browser, search: false, event: event)
+        case .tab(let tab):
+            dismiss?()
+            actions.jump(.tab, tab.id)
+        case .workspace(let workspace):
+            dismiss?()
+            actions.jump(.workspace, workspace.id)
+        case .page(let page):
+            submitDismissing(text: page.url, kind: .browser, search: false, event: event)
+        case .bookmark(let page):
+            submitDismissing(text: page.url, kind: .browser, search: false, event: event)
         case .action(let action):
             used()
+            dismiss?()
             actions.action(action.id, action.title)
-        case .chat(let chat): actions.openChat(chat.key)
-        case .start(let start): actions.start(start.harness, start.folder)
+        case .chat(let chat):
+            dismiss?()
+            actions.openChat(chat.key)
+        case .start(let start):
+            dismiss?()
+            actions.start(start.harness, start.folder)
         }
     }
 }

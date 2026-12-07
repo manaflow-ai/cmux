@@ -399,7 +399,7 @@ final class AppServices {
     /// Where this Mac's Chief runs and its running move (the Chief card's Runs On row; Home's header
     /// has no location chip); `ChiefMoveHandlers` wires its menu to `chief.moveTo` and `chief.moveRollback`.
     private(set) lazy var chiefTeleport = ChiefTeleportModel(home: ChiefHome.resolve(tag: environment.tag).root)
-    let newTabTypeAhead = NewTabTypeAhead()
+    let newTabTypeAhead = NewTabTypeAhead(); let newTabOverlay = NativeNewTabOverlayController()
     /// Home's first-run Switching card: Hide memory and the Mission Control check.
     let homeSwitchKeys = HomeSwitchKeysSource()
     /// The app's memory pressure level, its one owner (the kernel's source; a test passes its own), shared by every owner that reacts to pressure.

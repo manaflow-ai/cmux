@@ -19,6 +19,9 @@ public struct NativeNewTabActions {
     /// Start harness `harness`'s chat in absolute folder `folder`, with no prompt (as New chat there;
     /// the agent tab asks about a folder not trusted yet); the page closes, as at a submit.
     public var start: @MainActor (_ harness: String, _ folder: String) -> Void
+    /// Optional pre-flight check before a floating overlay dismisses for a submit; returning `false`
+    /// keeps the overlay and typed text open (for example, a pairing link refusal).
+    public var canSubmit: (@MainActor (_ text: String, _ kind: AgentPaneTabKind, _ search: Bool, _ event: NSEvent?) -> Bool)?
 
     /// Creates the bundle.
     /// - Parameters:
@@ -27,15 +30,18 @@ public struct NativeNewTabActions {
     ///   - action: Runs a Commands palette action whose row showed a title.
     ///   - openChat: Opens a device chat.
     ///   - start: Starts an agent's chat in a folder.
+    ///   - canSubmit: Optional pre-flight validator run before an overlay dismisses for a submit.
     public init(submit: @escaping @MainActor (String, AgentPaneTabKind, Bool, NSEvent?) -> Void = { _, _, _, _ in },
                 jump: @escaping @MainActor (AgentPaneJumpTarget, String) -> Void = { _, _ in },
                 action: @escaping @MainActor (String, String) -> Void = { _, _ in },
                 openChat: @escaping @MainActor (String) -> Void = { _ in },
-                start: @escaping @MainActor (String, String) -> Void = { _, _ in }) {
+                start: @escaping @MainActor (String, String) -> Void = { _, _ in },
+                canSubmit: (@MainActor (String, AgentPaneTabKind, Bool, NSEvent?) -> Bool)? = nil) {
         self.submit = submit
         self.jump = jump
         self.action = action
         self.openChat = openChat
         self.start = start
+        self.canSubmit = canSubmit
     }
 }

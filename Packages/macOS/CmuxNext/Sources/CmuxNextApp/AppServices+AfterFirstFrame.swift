@@ -100,7 +100,7 @@ extension AppServices {
 
     /// The New Tab spare page and the page host pool's spare: pages nobody sees, once the open workspace is live (CMUX-629).
     func startHiddenPageSpares() {
-        newTabSpares.prewarm(); newTabSpares.start()
+        newTabSpares.prewarm(); newTabSpares.start(); if AgentPaneTunables.newTabOverlay.value { newTabOverlay.prepare() }
         pageHostPool.start(isMainWindow: { [weak self] window in self?.windows.controllers.contains { $0.window === window } == true },
                            fallback: { [weak self] window in self?.windows.controllers.compactMap(\.window).first { $0 !== window && $0.isVisible } })
         pageHostPool.noteLikely()

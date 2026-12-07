@@ -37,7 +37,10 @@ extension NewTabPage {
                      then: (@MainActor (String) -> Void)? = nil) {
         let start = ContinuousClock.now
         let services = pane.services
-        // `tabs.nativeNewTabPage` on: the native page instead (an alternative; the web page stays the default).
+        // Swift floating overlay (`newTab.overlay` tunable) or in-tab native page (`tabs.nativeNewTabPage`).
+        if seed == nil, services.newTabOverlay.openOrToggle(enabled: AgentPaneTunables.newTabOverlay.value && pane.daemon.isLocal, reusingShown: reusingShown, window: pane.view.window, anchor: pane.view, makeModel: { nativeViewModel(nil, in: pane) }, afterPresent: { _ in }) {
+            return services.newTabSpares.record(.init(spare: false, crossWindow: false, milliseconds: NewTabSparePool.milliseconds(since: start), refit: false))
+        }
         if seed == nil, let key = openNative(in: pane, reusingShown: reusingShown) {
             services.newTabSpares.record(.init(spare: false, crossWindow: false, milliseconds: NewTabSparePool.milliseconds(since: start), refit: false))
             return then?(key) ?? ()
@@ -295,57 +298,47 @@ extension NewTabPage {
         // Shown in this turn, as the web page's spare is, not on the next presentation frame (skip if `reveal` already showed it).
         if pane.currentTabKey != opened || !pane.view.hostsContent { _ = services.presentation.showNow(pane) }
         if let token { input.acknowledge(token, in: pane.view.window) }
-        if spare != nil {
-            // Its field exists already: the keys held since Cmd-T go there now.
-            input.didShow(in: pane.view.window)
-            input.flush(in: pane.view.window)
-        }
+        if spare != nil { input.didShow(in: pane.view.window); input.flush(in: pane.view.window) }
         return opened
     }
 
-    /// Tab `key`'s native page in `pane`: the web page's context (``page(_:selected:window:pane:paletteActions:)``), no web view.
-    /// The palette's actions (the slow part of that context) load on the frame after the one that shows the page, or at
-    /// the first keystroke if that comes first, so Cmd-T shows the page without waiting for them; while the last list holds, the page shows with it (``NativeNewTabList``).
+    /// Builds (or adopts into `spare`) a `NativeNewTabModel` for the floating overlay (`key == nil`) or tab `key`.
+    private static func nativeViewModel(_ key: String?, in pane: PaneController, adopting spare: NativeNewTabModel? = nil) -> NativeNewTabModel {
+        let services = pane.services, list = NativeNewTabList(services.newTabActions), excluded = key ?? pane.selectedTab?.id
+        let page = BenchSpans.measure("newTab.nativeContext") { Self.page(services, selected: pane.selectedTab, window: pane.view.window, pane: pane, paletteActions: false) }
+        let actions = nativeActions(key, cwd: page.cwd, pane: pane, list: list), chats = services.agentTabs.pageChats.chats
+        let favicons = NativeNewTabFavicons(revision: { [weak services] in services.map { $0.favicons.revision &+ $0.bookmarks.generation &+ $0.faviconURLs.revision } ?? 0 },
+                                            page: { [weak services] current in services.map { current.refreshingSuggestions(Self.omnibar($0, excluding: excluded, paletteActions: false)) } ?? current })
+        let model = spare.map { $0.adopt(page: page, actions: actions, list: list, chats: chats, favicons: favicons); return $0 }
+            ?? NativeNewTabModel(page: page, actions: actions, list: list, chats: chats, favicons: favicons)
+        closeFrame.scheduleFrame { closeFrame.scheduleFrameFromMain { [weak model] in model?.loadPaletteActions() } }
+        return model
+    }
+
+    /// Tab `key`'s native page in `pane`: palette actions load after first paint unless a kept list holds.
     private static func nativeView(_ key: String, in pane: PaneController) -> NSView {
         let services = pane.services
-        let page = BenchSpans.measure("newTab.nativeContext") {
-            Self.page(services, selected: pane.selectedTab, window: pane.view.window, pane: pane, paletteActions: false)
-        }
-        let list = NativeNewTabList(services.newTabActions)
-        let actions = nativeActions(key, cwd: page.cwd, pane: pane, list: list)
-        let favicons = NativeNewTabFavicons(revision: { [weak services] in services.map { $0.favicons.revision &+ $0.bookmarks.generation &+ $0.faviconURLs.revision } ?? 0 }, page: { [weak services] current in services.map { current.refreshingSuggestions(Self.omnibar($0, excluding: key, paletteActions: false)) } ?? current })
-        // Cmd-T took the prepared page: it takes this tab's context, already laid out.
-        if let spare = services.newTabSpares.claimNative(key), let model = spare.model {
-            model.adopt(page: page, actions: actions, list: list, chats: services.agentTabs.pageChats.chats, favicons: favicons)
-            closeFrame.scheduleFrame { closeFrame.scheduleFrameFromMain { [weak model] in model?.loadPaletteActions() } }
-            return spare
-        }
-        let model = NativeNewTabModel(page: page, actions: actions, list: list, chats: services.agentTabs.pageChats.chats, favicons: favicons)
-        closeFrame.scheduleFrame { closeFrame.scheduleFrameFromMain { [weak model] in model?.loadPaletteActions() } }
-        let host = NativeNewTabView.hosted(model)
-        // The page counts as shown (leaving it ends the hold) only once its field exists: until then
-        // the pane may not name the page's tab yet, and the hold must keep the keys.
-        host.onFieldReady = { [weak services, weak host] in
-            guard let input = services?.keyRouter.newTabInputCoordinator else { return }
-            input.didShow(in: host?.window)
-            input.flush(in: host?.window)
-        }
+        if let spare = services.newTabSpares.claimNative(key), let model = spare.model { _ = nativeViewModel(key, in: pane, adopting: model); return spare }
+        let host = NativeNewTabView.hosted(nativeViewModel(key, in: pane))
+        host.onFieldReady = { [weak services, weak host] in guard let input = services?.keyRouter.newTabInputCoordinator else { return }; input.didShow(in: host?.window); input.flush(in: host?.window) }
         return host
     }
 
-    /// The native page's requests, over the web page's paths: `newTab.submit`'s table for typed text,
-    /// the palette's switchers for jumps, the palette's own run for an action. A submit replaces the page.
-    private static func nativeActions(_ key: String, cwd: String?, pane: PaneController, list: NativeNewTabList) -> NativeNewTabActions {
-        NativeNewTabActions(
+    /// Host actions for both the floating Swift overlay (`key == nil`) and in-tab native page (`key != nil`).
+    private static func nativeActions(_ key: String?, cwd: String?, pane: PaneController, list: NativeNewTabList) -> NativeNewTabActions {
+        let cloud = key == nil ? CloudFrontedChats.cloudChat(shownBy: pane.selectedTab, services: pane.services) : nil
+        return NativeNewTabActions(
             submit: { [weak pane] text, kind, search, event in
-                if let pane, Self.submitNativeOnCloud(key, text: text, kind: kind, search: search, cwd: cwd, in: pane) { return }
-                if let pane, submitNative(text, kind: kind, search: search, cwd: cwd, in: pane, page: key, event: event) { closingPage(key, in: pane)() }
+                guard let pane else { return }
+                if let key, Self.submitNativeOnCloud(key, text: text, kind: kind, search: search, cwd: cwd, in: pane) { return }
+                if let cloud, let req = NewTabSubmit.nativeRequest(text: text.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, search: search, cwd: cwd, resolver: pane.services.cache.suggestionEngine.resolver), Self.opensOnCloud(req, chat: cloud, in: pane, services: pane.services, close: {}) { return }
+                if submitNative(text, kind: kind, search: search, cwd: cwd, in: pane, page: key, event: event), let key { closingPage(key, in: pane)() }
             },
             jump: { [weak pane] target, id in if let services = pane?.services { jump(target, id: id, services: services) } },
-            // A row the palette refuses now (it cannot run, or its title is not the shown one any more): the page's list reads the actions again (a pane that is gone refuses nothing).
             action: list.action { [weak pane] id, shown in pane?.services.palette.runCommand(ActionID(rawValue: id), shown: shown, relativeTo: pane?.view.window) ?? true },
-            openChat: { [weak pane] chat in pane?.services.agentTabs.pageChats.open?(chat) }, start: { [weak pane] harness, folder in
-                if let pane, pane.openAgentTab(seed: AgentPaneSeedSource(AgentPaneSeed(cwd: folder, harness: harness))) { closingPage(key, in: pane)() } })
+            openChat: { [weak pane] chat in pane?.services.agentTabs.pageChats.open?(chat) },
+            start: { [weak pane] harness, folder in if let pane, pane.openAgentTab(seed: AgentPaneSeedSource(AgentPaneSeed(cwd: folder, harness: harness))), let key { closingPage(key, in: pane)() } },
+            canSubmit: { [weak pane] text, _, _, _ in if let pane, let refusal = MacScreenPages.pairingLinkRefusal(for: text.trimmingCharacters(in: .whitespacesAndNewlines)) { pane.services.registry.refuse(refusal); return false }; return true })
     }
 
     /// What a native submit opens: an empty field makes the kind as it is; a terminal runs the text; a

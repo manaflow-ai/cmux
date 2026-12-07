@@ -34,6 +34,7 @@ pub const AREAS: &[&str] = &[
     "dock",
     "welcome",
     "mapping",
+    "newtab",
 ];
 
 /// Runs the op `op` (`AREA.NAME`) on `request`.
@@ -52,6 +53,7 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         "dock" => crate::dock::call(name, request),
         "welcome" => crate::welcome::call(name, request),
         "mapping" => crate::mapping::call(name, request),
+        "newtab" => crate::newtab::call(name, request),
         _ => Err(OpError::Unknown),
     }
 }
@@ -70,6 +72,7 @@ pub fn op_names() -> Vec<String> {
             "dock" => crate::dock::OPS.to_vec(),
             "welcome" => crate::welcome::OPS.to_vec(),
             "mapping" => crate::mapping::OPS.to_vec(),
+            "newtab" => crate::newtab::OPS.to_vec(),
             _ => Vec::new(),
         };
         own.sort_unstable();
@@ -98,6 +101,11 @@ pub fn parse<T: DeserializeOwned>(request: &Value) -> Result<T, OpError> {
 pub fn call_json(op: &str, bytes: &[u8]) -> Result<Vec<u8>, OpError> {
     if let Some(("mapping", name)) = op.split_once('.')
         && let Some(reply) = crate::mapping::call_bytes(name, bytes)
+    {
+        return reply;
+    }
+    if let Some(("newtab", name)) = op.split_once('.')
+        && let Some(reply) = crate::newtab::call_bytes(name, bytes)
     {
         return reply;
     }
