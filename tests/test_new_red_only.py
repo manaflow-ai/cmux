@@ -7,6 +7,7 @@ holds and exits red when it holds a line, and runs the wrapper in it.
 import fnmatch
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -96,6 +97,40 @@ class WrapperTest(unittest.TestCase):
         rc, out = self.run_pair("a: bad\n", "a: bad\nb: bad\n", {"NEW_RED_ONLY_EXIT_ONLY": "output has random order"})
         self.assertEqual(rc, 0)
         self.assertIn("output has random order", out)
+
+    def test_base_run_receives_head_output_path_and_head_run_clears_inherited_value(self):
+        d = Path(tempfile.mkdtemp(prefix="nro-head-out."))
+        self.addCleanup(shutil.rmtree, d, True)
+        git(d, "init", "-q")
+        head_marker = d / "head-saw-env.txt"
+        base_marker = d / "seen-head-out.txt"
+        script = (
+            "#!/usr/bin/env bash\n"
+            "if [[ -n \"${CMUX_NEW_RED_ONLY_HEAD_OUT:-}\" ]]; then\n"
+            f"  cat \"$CMUX_NEW_RED_ONLY_HEAD_OUT\" > {shlex.quote(str(base_marker))}\n"
+            "  echo 'FAIL: test_a (m.C)'\n"
+            "  exit 1\n"
+            "fi\n"
+            f"echo clear > {shlex.quote(str(head_marker))}\n"
+            "echo 'FAIL: test_a (m.C)'\n"
+            "echo 'FAILED: tests/test_a.py (exit 1)'\n"
+            "exit 1\n"
+        )
+        (d / "check.sh").write_text(script)
+        git(d, "add", "-A")
+        git(d, "commit", "-q", "-m", "base")
+        git(d, "commit", "-q", "--allow-empty", "-m", "head")
+        p = subprocess.run(
+            ["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"],
+            cwd=d,
+            capture_output=True,
+            text=True,
+            env={**ENV, "CMUX_NEW_RED_ONLY_HEAD_OUT": "/stale/outer/head.out"},
+        )
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue(head_marker.is_file(), "head pass must unset inherited CMUX_NEW_RED_ONLY_HEAD_OUT")
+        self.assertTrue(base_marker.is_file(), "expected CMUX_NEW_RED_ONLY_HEAD_OUT to be passed to the base run")
+        self.assertIn("FAILED: tests/test_a.py (exit 1)", base_marker.read_text())
 
 
 class OptOutsTest(unittest.TestCase):
