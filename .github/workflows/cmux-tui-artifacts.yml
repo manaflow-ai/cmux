@@ -2617,6 +2617,57 @@ jobs:
           d="$GITHUB_WORKSPACE"
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
+  # LINUX_CROSS_CLEARS: darwin-fallback-plan posts the non-required cmux-tui/linux-cross red when the Linux cross
+  # build of the macOS targets fails, and nothing posted anything else on that context. A rerun whose build then
+  # passed skipped the plan, so the head kept the red beside its green checks for good. A later attempt whose build
+  # passed reads the context once and posts success over a failure that this run posted (its target_url names this
+  # run): a red of another run on the same commit (a main push builds x86_64 too) stays. Attempt 1 starts no job: its
+  # own run posted no earlier red, and a push's first attempt is nearly every run. "Re-run all jobs" after the
+  # fallback published the tree skips the build (reuse_hit), so only a failed-jobs rerun reaches this job.
+  clear-linux-cross:
+    name: clear a stale linux-cross red
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.tree-preflight.outputs.darwin_builder == 'linux' && github.run_attempt != '1' }}
+    needs: [tree-preflight, build]
+    # One API read and at most one post: the shared pool, never the nightly's reserved label.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 2
+    permissions:
+      statuses: write # read and post the non-required cmux-tui/linux-cross status
+    steps:
+      - name: Post success over an earlier linux-cross failure
+        id: clear
+        # A status that blocks nothing never fails the run, and never waits on the rate limit.
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_BUDGET_WAIT_MAX_SECONDS: '0'
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          context=cmux-tui/linux-cross
+          # The commit's statuses, newest first: the first of the context is its current state, with the url of the
+          # run that posted it (the red names its failed job's page or its run, both under /actions/runs/<id>/).
+          latest="$(gh api "repos/$REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" \
+            --jq "[.[] | select(.context == \"$context\")][0] // {} | [(.state // \"\"), (.target_url // \"\")] | @tsv")"
+          state="${latest%%$'\t'*}"; url="${latest#*$'\t'}"
+          if [[ "$state" != failure && "$state" != error ]]; then
+            echo "$context on $HEAD_SHA is '${state:-unset}': nothing to clear"
+            exit 0
+          fi
+          if [[ "$url" != */actions/runs/"$RUN_ID"/* && "$url" != */actions/runs/"$RUN_ID" ]]; then
+            echo "$context on $HEAD_SHA is $state from another run ($url): left as it is"
+            exit 0
+          fi
+          description="linux-cross: passed on attempt $RUN_ATTEMPT"
+          gh api --method POST "repos/$REPOSITORY/statuses/$HEAD_SHA" -f state=success \
+            -f context="$context" -f target_url="$RUN_URL" -f description="${description:0:140}" >/dev/null
+          echo "posted $context=success on $HEAD_SHA over $state: $description ($RUN_URL)"
+
   build-darwin-fallback:
     if: ${{ !cancelled() && needs.tree-preflight.outputs.reuse_hit != 'true' && needs.darwin-fallback-plan.outputs.target_set != '' }}
     needs: [tree-preflight, darwin-fallback-plan]
