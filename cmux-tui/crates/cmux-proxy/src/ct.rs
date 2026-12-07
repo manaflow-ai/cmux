@@ -175,16 +175,19 @@ fn read_tlv(input: &[u8]) -> Result<DerTlv<'_>, CtPolicyError> {
         (len_byte as usize, 2usize)
     } else {
         let count = (len_byte & 0x7f) as usize;
-        if count == 0 || count > 4 || rest.len() < count {
+        if count == 0 || count > 4 {
             return Err(CtPolicyError::MalformedCertificate("invalid DER length"));
         }
-        if rest[0] == 0 {
+        let Some((len_bytes, _)) = rest.split_at_checked(count) else {
+            return Err(CtPolicyError::MalformedCertificate("invalid DER length"));
+        };
+        if len_bytes.first() == Some(&0) {
             return Err(CtPolicyError::MalformedCertificate(
                 "non-canonical DER length leading zero",
             ));
         }
         let mut len: usize = 0;
-        for &b in &rest[..count] {
+        for &b in len_bytes {
             len = (len << 8) | (b as usize);
         }
         if len < 128 {
@@ -196,15 +199,13 @@ fn read_tlv(input: &[u8]) -> Result<DerTlv<'_>, CtPolicyError> {
     let value_end = value_start
         .checked_add(val_len)
         .ok_or(CtPolicyError::MalformedCertificate("DER length overflow"))?;
-    if value_end > input.len() {
+    let Some((full, rest)) = input.split_at_checked(value_end) else {
         return Err(CtPolicyError::MalformedCertificate("truncated DER value"));
-    }
-    Ok(DerTlv {
-        tag,
-        full: &input[..value_end],
-        value: &input[value_start..value_end],
-        rest: &input[value_end..],
-    })
+    };
+    let Some(value) = full.get(value_start..) else {
+        return Err(CtPolicyError::MalformedCertificate("truncated DER value"));
+    };
+    Ok(DerTlv { tag, full, value, rest })
 }
 
 /// Parses an X.509 Certificate DER through `subjectPublicKeyInfo`, returning
@@ -300,7 +301,7 @@ pub fn extract_embedded_sct_log_ids_at(
         if ext.first() == Some(&0x01) {
             let crit = read_tlv(ext)
                 .map_err(|_| CtPolicyError::MalformedSctList("truncated critical BOOLEAN"))?;
-            if crit.value.len() != 1 || (crit.value[0] != 0x00 && crit.value[0] != 0xff) {
+            if !matches!(crit.value, [0x00] | [0xff]) {
                 return Err(CtPolicyError::MalformedSctList(
                     "invalid DER BOOLEAN in SCT extension",
                 ));
@@ -332,79 +333,82 @@ pub fn parse_serialized_sct_list(data: &[u8]) -> Result<HashSet<[u8; 32]>, CtPol
     parse_serialized_sct_list_at(data, None)
 }
 
+fn take_sct_bytes<'a>(
+    cursor: &mut &'a [u8],
+    len: usize,
+    err: &'static str,
+) -> Result<&'a [u8], CtPolicyError> {
+    let (head, tail) = cursor.split_at_checked(len).ok_or(CtPolicyError::MalformedSctList(err))?;
+    *cursor = tail;
+    Ok(head)
+}
+
+fn take_sct_u16_be(cursor: &mut &[u8], err: &'static str) -> Result<usize, CtPolicyError> {
+    let bytes = take_sct_bytes(cursor, 2, err)?;
+    let arr: [u8; 2] = bytes.try_into().map_err(|_| CtPolicyError::MalformedSctList(err))?;
+    Ok(u16::from_be_bytes(arr) as usize)
+}
+
 pub fn parse_serialized_sct_list_at(
     data: &[u8],
     now_unix_secs: Option<u64>,
 ) -> Result<HashSet<[u8; 32]>, CtPolicyError> {
-    if data.len() < 2 {
-        return Err(CtPolicyError::MalformedSctList("SCT list shorter than 2-byte length"));
-    }
-    let list_len = u16::from_be_bytes([data[0], data[1]]) as usize;
-    if list_len == 0 || data.len() != 2 + list_len {
+    let mut cursor = data;
+    let list_len = take_sct_u16_be(&mut cursor, "SCT list shorter than 2-byte length")?;
+    if list_len == 0 || cursor.len() != list_len {
         return Err(CtPolicyError::MalformedSctList("SCT list length mismatch"));
     }
     let max_ts_ms =
         now_unix_secs.map(|s| s.saturating_mul(1000).saturating_add(MAX_FUTURE_SKEW_MS));
-    let mut cursor = &data[2..];
     let mut log_ids = HashSet::new();
     while !cursor.is_empty() {
-        if cursor.len() < 2 {
-            return Err(CtPolicyError::MalformedSctList("truncated SCT entry length"));
-        }
-        let sct_len = u16::from_be_bytes([cursor[0], cursor[1]]) as usize;
-        cursor = &cursor[2..];
-        if sct_len == 0 || cursor.len() < sct_len {
+        let sct_len = take_sct_u16_be(&mut cursor, "truncated SCT entry length")?;
+        if sct_len == 0 {
             return Err(CtPolicyError::MalformedSctList("truncated SCT entry"));
         }
-        let sct = &cursor[..sct_len];
-        cursor = &cursor[sct_len..];
-        let version = sct[0];
+        let mut sct = take_sct_bytes(&mut cursor, sct_len, "truncated SCT entry")?;
+        let (&version, rest) =
+            sct.split_first().ok_or(CtPolicyError::MalformedSctList("truncated SCT entry"))?;
+        sct = rest;
         if version != 0 {
             // Forward-compatibility: skip unknown future SCT versions (even if
             // shorter than v1's 47-byte minimum) without counting them as v1 logs.
             continue;
         }
-        // RFC 6962 v1 SerializedSCT:
-        // version (1) + log_id (32) + timestamp (8) + ext_len (2) + extensions +
+        // RFC 6962 v1 SerializedSCT (after 1-byte version):
+        // log_id (32) + timestamp (8) + ext_len (2) + extensions +
         // hash_alg (1) + sig_alg (1) + sig_len (2) + sig
-        if sct.len() < 1 + 32 + 8 + 2 + 4 {
+        if sct.len() < 32 + 8 + 2 + 4 {
             return Err(CtPolicyError::MalformedSctList("v1 SCT entry too short"));
         }
-        let timestamp_ms = u64::from_be_bytes([
-            sct[33], sct[34], sct[35], sct[36], sct[37], sct[38], sct[39], sct[40],
-        ]);
+        let log_id: [u8; 32] = take_sct_bytes(&mut sct, 32, "v1 SCT entry too short")?
+            .try_into()
+            .map_err(|_| CtPolicyError::MalformedSctList("v1 SCT entry too short"))?;
+        let ts_bytes: [u8; 8] = take_sct_bytes(&mut sct, 8, "v1 SCT entry too short")?
+            .try_into()
+            .map_err(|_| CtPolicyError::MalformedSctList("v1 SCT entry too short"))?;
+        let timestamp_ms = u64::from_be_bytes(ts_bytes);
         if let Some(limit) = max_ts_ms
             && timestamp_ms > limit
         {
             return Err(CtPolicyError::MalformedSctList("SCT timestamp is in the future"));
         }
-        let ext_len = u16::from_be_bytes([sct[41], sct[42]]) as usize;
-        let sig_offset = 43usize
-            .checked_add(ext_len)
-            .ok_or(CtPolicyError::MalformedSctList("SCT extensions length overflow"))?;
-        let sig_header_end = sig_offset
-            .checked_add(4)
-            .ok_or(CtPolicyError::MalformedSctList("SCT signature header overflow"))?;
-        if sig_header_end > sct.len() {
-            return Err(CtPolicyError::MalformedSctList("SCT extensions/signature truncated"));
-        }
-        let hash_alg = sct[sig_offset];
-        let sig_alg = sct[sig_offset + 1];
+        let ext_len = take_sct_u16_be(&mut sct, "SCT extensions/signature truncated")?;
+        let _extensions = take_sct_bytes(&mut sct, ext_len, "SCT extensions/signature truncated")?;
+        let sig_hdr: [u8; 4] = take_sct_bytes(&mut sct, 4, "SCT extensions/signature truncated")?
+            .try_into()
+            .map_err(|_| CtPolicyError::MalformedSctList("SCT extensions/signature truncated"))?;
+        let [hash_alg, sig_alg, sig_len_hi, sig_len_lo] = sig_hdr;
         // RFC 6962 §3.2: CT v1 uses SHA-256 (4) with RSA (1) or ECDSA (3).
         if hash_alg != 4 || (sig_alg != 1 && sig_alg != 3) {
             return Err(CtPolicyError::MalformedSctList(
                 "unsupported RFC 6962 v1 SCT hash/signature algorithm",
             ));
         }
-        let sig_len = u16::from_be_bytes([sct[sig_offset + 2], sct[sig_offset + 3]]) as usize;
-        let sig_end = sig_header_end
-            .checked_add(sig_len)
-            .ok_or(CtPolicyError::MalformedSctList("SCT signature length overflow"))?;
-        if sig_end != sct.len() || sig_len == 0 {
+        let sig_len = u16::from_be_bytes([sig_len_hi, sig_len_lo]) as usize;
+        if sig_len == 0 || sct.len() != sig_len {
             return Err(CtPolicyError::MalformedSctList("SCT signature length mismatch"));
         }
-        let mut log_id = [0u8; 32];
-        log_id.copy_from_slice(&sct[1..33]);
         log_ids.insert(log_id);
     }
     Ok(log_ids)
@@ -438,19 +442,27 @@ fn sha256_hex(data: &[u8]) -> String {
     padded.extend_from_slice(&bit_len.to_be_bytes());
     for chunk in padded.chunks_exact(64) {
         let mut w = [0u32; 64];
-        for (i, word) in chunk.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (dst, word) in w.iter_mut().zip(chunk.chunks_exact(4)) {
+            if let Ok(bytes) = <[u8; 4]>::try_from(word) {
+                *dst = u32::from_be_bytes(bytes);
+            }
         }
         for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            let w15 = w.get(i - 15).copied().unwrap_or(0);
+            let w2 = w.get(i - 2).copied().unwrap_or(0);
+            let w16 = w.get(i - 16).copied().unwrap_or(0);
+            let w7 = w.get(i - 7).copied().unwrap_or(0);
+            let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+            let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+            if let Some(slot) = w.get_mut(i) {
+                *slot = w16.wrapping_add(s0).wrapping_add(w7).wrapping_add(s1);
+            }
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-        for i in 0..64 {
+        for (&ki, &wi) in K.iter().zip(w.iter()) {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
-            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(ki).wrapping_add(wi);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let t2 = s0.wrapping_add(maj);
