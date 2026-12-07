@@ -26,7 +26,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case protocolVersion, transport, sessionId, newSession, newTab, cwd, draft, prompt, promptAttachments, promptTicket, harness, model, effort, peer, adopt, surface,
              linkScheme, sessionMustExist, revealTurn, subagentPane, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake, place,
-             workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudStartHandoff, autoCloudStartKey
+             workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudRepositoryAvailable, cloudStartHandoff, autoCloudStartKey
     }
 
     public var protocolVersion: Int
@@ -128,6 +128,8 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     public var cloudMachineID: String?
     /// Account and team that own this Cloud chat; absence never proves deletion.
     public var cloudAccount: [String?]?
+    /// True when this pane has an authenticated cmux-tui route for Cloud repository actions.
+    public var cloudRepositoryAvailable: Bool?
     /// This Mac's name (System Settings > General > Sharing), for the composer's location row.
     /// Pages that predate it ignore it.
     public var machineName: String?

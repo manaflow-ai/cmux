@@ -233,6 +233,37 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onOpenPreview: (@MainActor (URL) -> Bool)?
     /// Opens an authenticated Cloud preview for this chat's machine.
     @ObservationIgnored public var onOpenCloudPreview: (@MainActor (Int) async throws -> Bool)?
+    /// Reads the Mac-local Cloud repository catalog through the local cmux daemon frame protocol.
+    @ObservationIgnored public var onCloudRepositoryLocal: (@MainActor () async throws -> Data)?
+    /// Signs into the app's Cloud account (`cloud.signIn`); nil when Cloud sign-in is unavailable.
+    @ObservationIgnored public var onCloudSignIn: (@MainActor () async -> Bool)?
+    /// Whether the app's Cloud account is signed in now (`cloud.signIn` skips the browser when true).
+    @ObservationIgnored public var onCloudSignedIn: (@MainActor () -> Bool)?
+    /// Runs the Set up Cloud card's or picker's action and waits for a connection serving the family (`cloud.setUp`).
+    @ObservationIgnored public var onCloudSetUp: (@MainActor (CloudSetup.Action, String, String?, String?) async -> Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>)?
+    /// Per-family Cloud readiness and disconnected reason (`cloud.setup.state`).
+    @ObservationIgnored public var onCloudServed: (@MainActor (String?, String?) async -> CloudSetup.Readiness)?
+    /// Opens Settings > Cloud > Cloud models for the picker's Connect (`cloud.connect`).
+    @ObservationIgnored public var onCloudConnect: (@MainActor (String, String?, String?, String?) -> Void)?
+    /// Bumped by `cloud.signInCancel` so an older in-flight sign-in/setup ends cancelled.
+    @ObservationIgnored var cloudSignInGeneration = 0
+    /// This pane's browser sign-in while a `cloud.signIn` waits on it; an expired `cloud.signInCancel` cancels it.
+    @ObservationIgnored var cloudSignInBrowser: Task<Bool, Never>?
+    /// This pane's Set up Cloud wait while a keyed `cloud.setUp` waits on it; `cloud.signInCancel` cancels it.
+    @ObservationIgnored var cloudSetUpWait: Task<Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>, Never>?
+    /// The model picker's set up wait (`cloud.setUp` with no key), apart from ``cloudSetUpWait``.
+    @ObservationIgnored var pickerSetUpWait: Task<Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>, Never>?
+
+    /// Wires Cloud setup readiness, setup wait, and Settings > Cloud > Cloud models destination.
+    public func useCloudSetup(_ setup: CloudSetup?) {
+        guard let setup else {
+            (onCloudSetUp, onCloudServed, onCloudConnect) = (nil, nil, nil)
+            return
+        }
+        onCloudSetUp = { await setup.setUpResult($0, family: $1, machine: $2, environment: $3) }
+        onCloudServed = { await setup.served(machine: $0, environment: $1) }
+        onCloudConnect = { setup.connect(family: $0, machine: $1, environment: $2, recoverySession: $3) }
+    }
     /// Claude's automatic sign-in page of a Cloud chat (``AgentPaneSignInPage/callbackPort(_:)``),
     /// in a Chromium tab whose localhost is the chat's machine: the open, or nil when no such tab
     /// can be made here (the card then opens the page that gives a code to paste). Asked before any
@@ -559,6 +590,7 @@ public final class AgentPaneModel {
         case .featureTips(.claim), .featureTips(.keep(id: _, state: "closed")): break
         case .reply(let reply) where reply.isPassive: break
         case .cloudEnvironment(let request) where request.action != "update": break
+        case .cloudFolderEnv: break
         case .imessage(let action) where action.isPassive: break
         default:
             let name = String(String(describing: request).prefix { $0 != "(" })
@@ -763,6 +795,12 @@ public final class AgentPaneModel {
         case .chatsPage(let query): return await respondToChatsPage(query)
         case .environment(let request): return await request.reply(store: startFolders.environments, newTabPage: newTab != nil && sessionId == nil)
         case .sandboxRun(let task, let agent, let key): return await runSandbox(task: task, agent: agent, key: key)
+        case .cloudSignIn(let key): return await signInToCloud(key: key)
+        case .cloudSetUp(let key, let action, let family, let machine, let environment):
+            return await setUpCloud(key: key, action: action, family: family, machine: machine, environment: environment)
+        case .cloudSetupState(let machine, let environment): return await cloudSetupState(machine: machine, environment: environment)
+        case .cloudConnect(let family, let machine, let environment): return await connectCloud(family: family, machine: machine, environment: environment)
+        case .cloudSignInCancel(let expired): return cancelCloudSignIn(expired: expired)
         // Opens the plan's checkout in the browser on the person's click (one gesture).
         case .cloudPlanSubscribe(let plan): return subscribeToCloudPlan(plan)
         // The shared-data consent in the app's own dialog: the view asks and answers (a ticket only on the
@@ -773,6 +811,12 @@ public final class AgentPaneModel {
         case .sandboxState(let wait):
             return await sandboxRuns.state(wait: wait)
         case .cloudMachine(let request): return await request.reply(cloudMachines, gestures: transport.gestures)
+        case .cloudRepository(let request):
+            return await request.reply(remoteChat: remoteChat, sessionID: sessionId,
+                                       request: transport.cloudRepository ?? { [host] method, params, timeout in
+                                           try await host.cloudRepository(method: method, params: params, timeout: timeout)
+                                       },
+                                       localRequest: onCloudRepositoryLocal)
         case .cloudEnvironment(let request):
             guard let onCloudEnvironment else { return Self.unsupported("cloud.environment.\(request.action)") }
             // The person's own click; or, on a Mac whose administrator's profile forces "Computer use can act
@@ -782,6 +826,9 @@ public final class AgentPaneModel {
                 return Self.transportFailure(.gestureRequired)
             }
             return await onCloudEnvironment(request)
+        case .cloudFolderEnv(let request):
+            // Names only, never a value (AgentPaneCloudFolderEnv); two small files at most.
+            return await request.reply()
         case .imessage(let action):
             guard let onIMessage else { return Self.unsupported("imessage") }
             guard action.isPassive || userGesture || transport.gestures.consume() else {

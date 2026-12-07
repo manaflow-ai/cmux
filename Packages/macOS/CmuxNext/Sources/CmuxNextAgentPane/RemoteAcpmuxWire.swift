@@ -67,10 +67,13 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// Whether the chat's machine is the person's own right now (a Cloud VM: the Cloud API's owner answer on its link, read
     /// at each note and never kept). A wire with none notes for any machine it attaches to (an SSH machine the person added).
     public typealias ChatOwned = @Sendable () async -> Bool
+    /// A one-shot Cloud repository request on the tab's owning daemon connection.
+    public typealias CloudRepository = @Sendable (String, [String: any Sendable], Duration?) async throws -> Data
     /// Runs one allowed call an agent in the chat made on its machine (``CloudCallerPolicy``,
     /// cmux#66086) on the workspace and tab that show the chat here; answers its JSON result.
     /// It throws an ``AgentSessionRemoteError`` the agent reads when the write fails.
     public typealias HostCall = @Sendable (CloudCallerPolicy.Action) async throws -> [String: String]
+    public typealias CloudRepositoryStart = @Sendable (UInt64, String, [String: any Sendable], Duration?) async throws -> Data
 
     /// `agent-session-start-owner-cloud-v1`: on a Cloud VM, `vm_kind: "owner"` starts any agent (the
     /// person's own disposable VM is the boundary). Only a Cloud VM's daemon serves it, so it is no
@@ -138,6 +141,8 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private let machineLogin: MachineLogin?
     /// Tells the App that the machine completed a Claude sign-in.
     private let claudeSignedIn: (@Sendable () async -> Void)?
+    private let cloudRepositoryRequest: CloudRepository?
+    private let cloudRepositoryStart: CloudRepositoryStart?
     private let host: String?
     private let chatNoted: ChatNoted?
     private let chatOwned: ChatOwned?
@@ -153,7 +158,8 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
 
     /// The wire of the chat `session` (its store record), through `client`.
     public init(client: any AgentSessionRemoteClient, session: String, host: String? = nil, linksAlias: String? = nil,
-                trust: Trust? = nil, ownerCloud: OwnerCloud? = nil, servesLogin: Bool = false, servesSide: Bool = false,
+                trust: Trust? = nil, ownerCloud: OwnerCloud? = nil, cloudRepository: CloudRepository? = nil,
+                cloudRepositoryStart: CloudRepositoryStart? = nil, servesLogin: Bool = false, servesSide: Bool = false,
                 servesFork: Bool = false, knownCapabilities: Bool = false, machineSignIn: Bool = true,
                 claudeSignedIn: (@Sendable () async -> Void)? = nil, chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil,
                 hostCall: HostCall? = nil, beforePrompt: (@Sendable () async -> Void)? = nil) {
@@ -171,13 +177,16 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         self.linksAlias = linksAlias
         self.trust = trust
         self.ownerCloud = ownerCloud
+        self.cloudRepositoryRequest = cloudRepository
+        self.cloudRepositoryStart = cloudRepositoryStart
         // carve-out: the wire's callbacks are synchronous (AcpmuxPaneWire), so its state is a Mutex, not an actor.
         state = Mutex(State(client: client, session: session))
     }
 
     /// The wire of a new chat that has no session yet: the page's first `session/new` runs `start`.
     public init(start: @escaping Start, host: String? = nil, linksAlias: String? = nil, trust: Trust? = nil,
-                ownerCloud: OwnerCloud? = nil, servesLogin: Bool = false, servesSide: Bool = false,
+                ownerCloud: OwnerCloud? = nil, cloudRepository: CloudRepository? = nil,
+                cloudRepositoryStart: CloudRepositoryStart? = nil, servesLogin: Bool = false, servesSide: Bool = false,
                 servesFork: Bool = false, machineSignIn: Bool = true, machineLogin: MachineLogin? = nil,
                 claudeSignedIn: (@Sendable () async -> Void)? = nil, milestone: Milestone? = nil,
                 chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil, hostCall: HostCall? = nil) {
@@ -195,6 +204,8 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         self.linksAlias = linksAlias
         self.trust = trust
         self.ownerCloud = ownerCloud
+        self.cloudRepositoryRequest = cloudRepository
+        self.cloudRepositoryStart = cloudRepositoryStart
         // carve-out: the wire's callbacks are synchronous (AcpmuxPaneWire), so its state is a Mutex, not an actor.
         state = Mutex(State())
     }
@@ -612,6 +623,16 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         default:
             return nil
         }
+    }
+
+    public func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data {
+        if let cloudRepositoryRequest {
+            return try await cloudRepositoryRequest(method, params, timeout)
+        }
+        guard let cloudRepositoryStart, let surface = state.withLock({ $0.surface }) else {
+            throw AgentSessionRemoteError(code: Self.unsupported, message: "the remote chat has no Cloud repository route")
+        }
+        return try await cloudRepositoryStart(surface, method, params, timeout)
     }
 
     /// What a setting frame asks for; nil when a value is missing or not text.

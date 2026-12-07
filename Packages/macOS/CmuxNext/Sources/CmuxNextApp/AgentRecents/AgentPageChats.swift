@@ -36,6 +36,9 @@ final class AgentPageChats {
     var environments: (any AgentPaneEnvironmentStoring)?
     /// The signed-in person's platform environment API, through the existing install mint and Rust transport.
     var cloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?
+    var cloudSignIn: (@MainActor () async -> Bool)?
+    var cloudSignedIn: (@MainActor () -> Bool)?
+    var cloudSetup: CloudSetup?
     var gitHub: AgentPaneGitHub? // the new chat folder picker's GitHub section (``AgentPaneGitHub``)
 
     /// Follows `feed` for every page of `tabs`; cards open through `opener`.
@@ -80,12 +83,38 @@ final class AgentPageChats {
         view.recentlyClosed = closed
         view.model.startFolders.environments = environments
         view.model.onCloudEnvironment = cloudEnvironment
+        view.model.onCloudSignIn = cloudSignIn
+        view.model.onCloudSignedIn = cloudSignedIn
+        view.model.useCloudSetup(cloudSetup)
         view.useGitHub(gitHub)
     }
 
-    /// Wires New Tab page Cloud v2 / GitHub / environment pickers.
+    /// Wires New Tab page Cloud v2 / GitHub / environment / setup pickers.
     static func wireSandbox(_ tabs: AgentTabStore, services: AppServices) {
         tabs.cloudMachines.defaultMachineSize = { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultMachineSize(in: $0.snapshot.root).rawValue } }
+        tabs.pageChats.cloudSignIn = { [weak services] in await services?.cloud.auth.signInEndedOnCancel() ?? false }
+        tabs.pageChats.cloudSignedIn = { [weak services] in services?.cloud.auth.isSignedIn ?? false }
+        let setup = services.cloud.setup
+        setup.read = { [weak services] in
+            guard let services else { return .init(personal: nil, organization: nil) }
+            let personal = await (services.agentTabs.host as? AcpmuxHost)?.readyCloudConnections()
+            let keys = services.accounts.agentKeys
+            if !keys.scopeIsSignedOut && !keys.isPersonal && !keys.loaded { await keys.refresh() }
+            if keys.scopeIsSignedOut || keys.isPersonal { return .init(personal: personal, organization: []) }
+            let rows = keys.currentAgents.compactMap { row in row["agent"]?.stringValue.map { (agent: $0, set: row["set"]?.boolValue == true) } }
+            return .init(personal: personal, organization: keys.loaded ? CloudSetup.Snapshot.organization(keys: rows) : nil)
+        }
+        setup.accountScope = { [weak services] in services?.cloud.account ?? [] }
+        setup.openConnectionSettings = { [weak services] family, machine, fromSend, environment, recoverySession in
+            try? services?.settingsWindow.show(section: nil, route: DeepLink.cloudModelConnectionsRoute(family: family, fromSend: fromSend, machine: machine, environment: environment, recoverySession: recoverySession))
+        }
+        let connector = SettingsModels.cloudSetup(
+            environment: { [weak services] in services.flatMap(QuitAgents.environment) },
+            openSignInPage: { [weak services] url in services?.windows.active?.focusedPane == nil ? nil : services?.linkOpener.openSignInPage(url, beside: nil) })
+        connector.onConnections = { [weak services] in services?.cloud.setup.connectionsChanged() }
+        connector.onSignInFailed = { [weak services] family, code in services?.cloud.setup.signInFailed(code, family: family) }
+        setup.connectInPlace = { action in await connector.connectInPlace(action.rawValue) }
+        tabs.pageChats.cloudSetup = setup
         tabs.pageChats.gitHub = .live(CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity), settings: services.settings) { LinkRouter.shared.openGitHubConnect($0) }
         tabs.pageChats.cloudEnvironment = { [weak services] request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }

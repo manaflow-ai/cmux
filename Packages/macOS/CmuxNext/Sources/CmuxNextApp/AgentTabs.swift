@@ -148,6 +148,10 @@ final class AgentTabStore {
     /// where its new chats start (cx-9aps). Nil while the tab is not found.
     var daemonForTab: @MainActor (_ key: String) -> DaemonService? = { _ in nil }
     var daemonForTabScoped: @MainActor (_ key: AgentTabKey) -> DaemonService? = { _ in nil }
+    /// Reads the Mac-local repository catalog through the local cmux daemon frame protocol.
+    var cloudRepositoryLocal: @MainActor () async throws -> Data = {
+        throw DaemonError.notConnected
+    }
     var imessage: (@MainActor (AgentPaneIMessageAction, AgentPaneView) async -> [String: Any])?
     /// The daemon whose tree lists `tab`, by the record's identity (MachineRegistry.daemon(forTab:)):
     /// it reads no tab list, so a pane snapshot that asks hears no other pane's tabs. Nil in tests.
@@ -613,7 +617,7 @@ final class AgentTabStore {
         model.pendingRevealTurn = pendingTurns.removeValue(forKey: tabKey) ?? seed?.revealTurn
         model.pendingWake = wakeStates.removeValue(forKey: tabKey)
         relaunchWake.hand(tabKey.relaunchKeyCandidates, to: model)
-        model.miniUnreachable = kind != .local // the mini sends through this Mac's acpmux
+        (model.onCloudRepositoryLocal, model.miniUnreachable) = (cloudRepositoryLocal, kind != .local) // the mini sends through this Mac's acpmux
         wire(model, key: key, machine: tabKey.machine)
         if !local { wireRemote(model, tabKey: tabKey) }
         guard let view = makeView(model) else {

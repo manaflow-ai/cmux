@@ -201,6 +201,8 @@ struct PageFactory {
             closeSignInPage: { owner in returnFromModelSignIn.removeValue(forKey: owner)?() }
         )
         models.harnesses = harnesses
+        models.onConnections = { [weak services] in services?.cloud.setup.connectionsChanged() }
+        models.onSignInFailed = { [weak services] family, code in services?.cloud.setup.signInFailed(code, family: family) }
         provider.models = models
         let cloud = services.cloud
         let environments = CloudEnvironmentsSettings(

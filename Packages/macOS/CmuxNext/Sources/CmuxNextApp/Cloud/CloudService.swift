@@ -40,6 +40,8 @@ final class CloudService {
     @ObservationIgnored let shareInstalls: ShareInstalls
     /// `phone.cloudReplica`: this Mac's workspace list for phones while it is off.
     @ObservationIgnored let hostReplica: CloudHostReplicaFollower
+    /// Cloud model setup readiness and Settings > Cloud > Cloud models connector (`cloud.setup.state`, `cloud.setUp`, `cloud.connect`).
+    @ObservationIgnored let setup = CloudSetup()
     /// Chief hands: levels, presence key and requests waiting for the owner.
     @ObservationIgnored let hands: HandsService
     @ObservationIgnored let machines: MachineRegistry

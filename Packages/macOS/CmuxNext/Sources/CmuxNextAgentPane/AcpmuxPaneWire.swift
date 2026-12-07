@@ -16,6 +16,8 @@ public nonisolated protocol AcpmuxPaneWire: Sendable {
     func loadRemoteImage(_ path: String) async throws -> Data
     /// Reads one byte range of a video from a remote chat's owning host (``AgentPaneRemoteMedia``).
     func loadRemoteMediaRange(_ path: String, offset: Int, length: Int, handle: String?) async throws -> Data
+    /// Sends a cmux-tui Cloud repository action on the owning daemon connection.
+    func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data
 }
 
 public extension AcpmuxPaneWire {
@@ -25,6 +27,10 @@ public extension AcpmuxPaneWire {
 
     func loadRemoteMediaRange(_ path: String, offset: Int, length: Int, handle: String?) async throws -> Data {
         throw AgentSessionRemoteError(code: "remote.unsupported", message: "remote media is unavailable")
+    }
+
+    func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data {
+        throw AgentSessionRemoteError(code: "remote.unsupported", message: "Cloud repository actions are unavailable")
     }
 }
 

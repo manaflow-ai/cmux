@@ -194,6 +194,17 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// throwaway Cloud VM, answered with its receipt (``AgentPaneModel/onSandboxRun``). `key` names
     /// the page's send, so its retry after an unclear failure finds the same Run.
     case sandboxRun(task: String, agent: String?, key: String)
+    /// `cloud.signIn {key}`: signs the app's Cloud account in on the card's click.
+    case cloudSignIn(key: String)
+    /// `cloud.setUp {key?, action, family, machine?, environment?}`: opens Settings > Cloud > Cloud models
+    /// or runs one-click sign-in and waits for a connection serving `family`.
+    case cloudSetUp(key: String?, action: String, family: String, machine: String?, environment: String?)
+    /// `cloud.setup.state`: per family a Cloud chat runs, whether a connection serves it now (`CloudSetup.served()`).
+    case cloudSetupState(machine: String?, environment: String?)
+    /// `cloud.connect {family, machine?, environment?}`: opens Settings > Cloud > Cloud models for `family`.
+    case cloudConnect(family: String, machine: String?, environment: String?)
+    /// `cloud.signInCancel {expired?}`: withdraws an in-flight `cloud.signIn` or `cloud.setUp` wait.
+    case cloudSignInCancel(expired: Bool)
     /// `cloud.plan.subscribe {plan}`: the pricing card's Subscribe (`pro` or `max`), on its click
     /// (``AgentPaneModel/subscribeToCloudPlan(_:)``).
     case cloudPlanSubscribe(plan: String)
@@ -205,9 +216,13 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case sandboxState(wait: Bool)
     /// `cloudMachine.list|mcpServers`: the account's Cloud state/plan/team/MCP servers (``AgentPaneCloudMachineRequest``).
     case cloudMachine(AgentPaneCloudMachineRequest)
+    /// `cloud.repo.*`: Cloud repository actions forwarded over the owning daemon connection (``AgentPaneCloudRepositoryRequest``).
+    case cloudRepository(AgentPaneCloudRepositoryRequest)
     /// The new chat folder picker's GitHub section (``AgentPaneGitHubRequest``, ``AgentPaneModel/gitHub``).
     case gitHub(AgentPaneGitHubRequest)
     case cloudEnvironment(AgentPaneCloudEnvironmentRequest)
+    /// `cloud.folderEnv.read`: the names the chat's folder `.env` files set, for the Cloud options' variables (``AgentPaneCloudFolderEnvRequest``).
+    case cloudFolderEnv(AgentPaneCloudFolderEnvRequest)
     /// The new-tab omnibar invoked a host-owned action id.
     case appAction(String)
     /// The chat header's tools and "..." menu: run app action `id` (one of
