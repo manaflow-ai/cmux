@@ -22,7 +22,9 @@ class BaselineTest(unittest.TestCase):
         self.steps = {s.get("id") or s.get("name") or s.get("uses"): s for s in self.job["steps"]}
 
     def test_a_started_baseline_is_not_cancelled_by_the_next_push(self) -> None:
-        self.assertFalse(self.job["concurrency"]["cancel-in-progress"])
+        # No group at all: a pending job in a group per ref is cancelled by the next push and takes its caller's
+        # run with it (tests/test_cmux_machine_channel_no_run_cancel.py).
+        self.assertNotIn("concurrency", self.job)
 
     def test_keyed_on_the_channel_build_and_hour(self) -> None:
         run = self.steps["channel"]["run"]

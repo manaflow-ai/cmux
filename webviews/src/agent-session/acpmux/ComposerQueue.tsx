@@ -74,6 +74,7 @@ import { watchPress } from "../../ui/pressRelease";
 import { revealControls } from "../../ui/revealCover";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
+import { Tooltip } from "../../ui/Tooltip";
 import { noteUnpopOrigin } from "./conversation/unpopMorph";
 /** A queue longer than this folds; folded, it shows `FOLD_SHOWS` prompts. */
 const FOLD_AT = 3;
@@ -1046,18 +1047,22 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     return (
       <span className="acpmux-queued-actions" ref={revealControls}>
         {canSendNow(entry) && (
-          <button
-            type="button"
-            className="acpmux-queued-action acpmux-queued-steer"
-            data-action="steer"
-            data-interrupt={willStopTurn || undefined}
-            aria-label={sendNowLabel}
-            title={sendNowTitle}
-            onClick={() => sendNow?.(entry)}
-          >
-            <Icon name="composer.steer" size={14} />
-            <span>{sendNowLabel}</span>
-          </button>
+          // Stop & send says what it stops (ui/Tooltip); Steer and Send now need no tooltip. Disabled, not
+          // dropped, so the button stays mounted as a turn starts or ends under the pointer.
+          // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
+          <Tooltip label={sendNowTitle} disabled={sendNowTitle === undefined}>
+            <button
+              type="button"
+              className="acpmux-queued-action acpmux-queued-steer"
+              data-action="steer"
+              data-interrupt={willStopTurn || undefined}
+              aria-label={sendNowLabel}
+              onClick={() => sendNow?.(entry)}
+            >
+              <Icon name="composer.steer" size={14} />
+              <span>{sendNowLabel}</span>
+            </button>
+          </Tooltip>
         )}
         {cancelEdit && (
           <button

@@ -50,7 +50,7 @@ env:
 jobs:
   route:
     name: pr router
-    # A title or description edit routes only when a callee reads what changed: the size budget's
+    # A title or description edit on a ready PR routes only when a callee reads what changed: the size budget's
     # `size:` line, the classic API guard's `Classic API change:` line, the Swift logic ratchet's
     # `Swift-growth:` line, the UI proof gate's `Visual: none (WHY)` or `Visible-UI:` line (the route posts
     # cmux/ui-proof and its ui-proof-status job re-reads the body; before this an added `Visual: none` never
@@ -60,8 +60,12 @@ jobs:
     # A title edit that makes it a fix, or stops it being one, re-judges cmux/ui-proof: its fix-title rule
     # (scripts/ci/ui_proof_verdict.py FIX_TITLE) reads the title, and before this a retitle never reached it
     # (cmux#66469, 2026-11-29). startsWith is case-insensitive in Actions expressions.
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base || github.event.changes.title && (startsWith(github.event.pull_request.title, 'fix') || startsWith(github.event.changes.title.from, 'fix') || startsWith(github.event.pull_request.title, 'hotfix') || startsWith(github.event.changes.title.from, 'hotfix') || startsWith(github.event.pull_request.title, 'bugfix') || startsWith(github.event.changes.title.from, 'bugfix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    if: ${{ (github.event.action != 'edited' || github.event.changes.base || (!github.event.pull_request.draft && (github.event.changes.title && (startsWith(github.event.pull_request.title, 'fix') || startsWith(github.event.changes.title.from, 'fix') || startsWith(github.event.pull_request.title, 'hotfix') || startsWith(github.event.changes.title.from, 'hotfix') || startsWith(github.event.pull_request.title, 'bugfix') || startsWith(github.event.changes.title.from, 'bugfix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # The land queue waits on what this job posts (cmux/land-tier, cmux/ios-fast, cmux/ui-proof), so it runs on the
+    # reserved gate label, which the owned scaler starts ahead of the bulk queue, never on cmux-linux: on 2026-12-05
+    # 06:54Z..07:57Z cmux#74890's router run sat queued behind cmux-linux's ~1,200-job backlog, 151 router runs with
+    # it, and land-judge cycled ready-to-land on a cmux/land-tier pending that nothing posted (land_tier_cycle).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -100,9 +104,6 @@ jobs:
       # `true` when no changed path reaches an iOS target (pr_router.py ios_fast_skip): pr-pipeline.yml's ios fast verdict
       # runner skips instead of taking a runner to plan nothing.
       ios_fast_skip: ${{ steps.route.outputs.ios_fast_skip }}
-      # The fast gates' heavy jobs' Linux label (scripts/ci/fast_gates_runner.py): the overflow switch's label while the
-      # owned queue is long and the overflow holds under its cap, else empty (they keep cmux-linux).
-      fast_gates_linux: ${{ steps.fast-gates-runner.outputs.linux }}
       # The machine channel's plan for this head (scripts/ci/cmux-machine-channel-pr-plan.sh), when the route
       # starts it; empty when it does not or the step failed, and cmux-machine-channel.yml's plan job answers then.
       machine_channel_build: ${{ steps.machine-channel.outputs.build }}
@@ -118,6 +119,7 @@ jobs:
       - name: Checkout the router (the merge commit and the base tip)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          path: .ci-sparse/pr-router-route
           persist-credentials: false
           fetch-depth: 2
           # A same-repo pull request's runner reads the git mirror, which serves whole blobs in about 10 s; a blob
@@ -162,9 +164,12 @@ jobs:
             ci/test-reads.txt
             ci/shell-guard-reads.txt
             .github/workflows/
+            .github/actions/
+            .github/actionlint.yaml
+            scripts/ci/workflow_start_lint.py
+            scripts/ci/install-actionlint.sh
             .gitmodules
             scripts/ci/github_refusal.py
-            scripts/ci/fast_gates_runner.py
           sparse-checkout-cone-mode: false
       # A workflow whose reusable-workflow call asks for more permissions than its caller grants fails at startup on
       # every run, and a startup failure posts no check: #55503 merged green over two such calls to base-coalesce.yml
@@ -172,7 +177,29 @@ jobs:
       # push of both workflows ended startup_failure, so no tree was published for an hour. The workflows a PR changes
       # are often not ones its own CI runs, so this reads every workflow of the merge commit, here, on every head.
       - name: Every reusable-workflow call stays within its caller's permissions
+        working-directory: .ci-sparse/pr-router-route
         run: python3 -I scripts/ci/check_reusable_workflow_permissions.py --workflows-dir .github/workflows
+      # A workflow GitHub cannot parse starts 0 jobs, so no check of its own can catch it: cmux#75631 put timeout-minutes
+      # on a job that calls a reusable workflow (invalid, actionlint syntax-check) and merged at 10:42Z 2026-12-06; every
+      # push run of cmux-tui-artifacts.yml then failed instantly. The lint (scripts/ci/workflow_start_lint.py) lived only
+      # in cmux-next-guards.yml, which the router starts on the full tier, and #75631's router run started no guards
+      # (a cheap head), so it never ran. Here it runs on every head that touches .github/, whatever its tier: it
+      # fails only on an actionlint finding the change adds.
+      - name: A change to a workflow adds no actionlint syntax finding
+        working-directory: .ci-sparse/pr-router-route
+        env:
+          ACTIONLINT_VERSION: "1.7.12-manaflow.1"
+          ACTIONLINT_SHA256: "9446e75901c9bc4447fa6cc1706b7b1b0c1af77fac1586a7c227170c902ecc25"
+          ACTIONLINT_ASSET_ID: "656977422"
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          if ! git diff --name-only HEAD^1 HEAD | grep -qE '^\.github/'; then
+            echo "no .github/ file changed: no workflow can have stopped starting"
+            exit 0
+          fi
+          ./scripts/ci/install-actionlint.sh
+          python3 -I scripts/ci/workflow_start_lint.py --actionlint "$RUNNER_TEMP/actionlint" --base HEAD^1
       # The route step's previous-head reads (Actions runs, cmux/land-tier, compares) on the job token draw on the
       # repository's REST hour, which ran dry within minutes of each reset on 2026-11-28 (run 46159124593, 15:18Z:
       # "rate-limited until 15:55Z"); an unread answer keeps the affected landing tier, so 50 of 61 heavy update-branch
@@ -193,6 +220,7 @@ jobs:
           permission-contents: read
           permission-statuses: read
       - name: Route
+        working-directory: .ci-sparse/pr-router-route
         id: route
         # A draft head starts only callees marked `draft` (scripts/ci/head_tier.py); 0 turns that off.
         env:
@@ -224,6 +252,10 @@ jobs:
           # land-judge's full-ci pulse on a ready-to-land head (a lane VM's land) routes as ready-to-land added, the
           # affected land tier (head_tier.py land pulse rule); 0 gives it the full tier again.
           CI_FULL_CI_LAND_PULSE: ${{ vars.CI_FULL_CI_LAND_PULSE || '1' }}
+          # The eager land tier rule (head_tier.py eager_pulse): next-autoland's full-ci pulse on a ready head nobody has
+          # queued routes as ready-to-land added. 0 turns it off; CI_LAND_TIER_EAGER_PULSERS names who may send it.
+          CMUX_CI_LAND_TIER_EAGER: ${{ vars.CMUX_CI_LAND_TIER_EAGER || '1' }}
+          CI_LAND_TIER_EAGER_PULSERS: ${{ vars.CI_LAND_TIER_EAGER_PULSERS || 'cmux-bot[bot]' }}
           # The machine channel PR head build skips a ready-to-land/full-ci label handoff and builds the merge train's
           # tip and land's update-branch head only (pr_router.py handoff_label_skip); 0 builds the label handoff too.
           CI_MC_HANDOFF_LABEL_SKIP: ${{ vars.CI_MC_HANDOFF_LABEL_SKIP || '1' }}
@@ -271,23 +303,12 @@ jobs:
           # Read on the App's own hour first, off the repository's shared GITHUB_TOKEN hour (head_tier.READ_FIRST_VAR).
           CI_ROUTER_READ_FIRST: ${{ steps.route-read-token.outputs.token }}
         run: python3 -I scripts/ci/pr_router.py route
-      # Where the fast gates' heavy jobs run: decided once per head from the controller's cached queue summary, never a
-      # GitHub call per job. The overflow switch (vars.CI_OVERFLOW_LINUX) must be on, the owned queue long and the
-      # overflow under its cap (scripts/ci/fast_gates_runner.py); any failure answers no label and the jobs keep cmux-linux.
-      - name: Pick the fast gates' Linux runner
-        id: fast-gates-runner
-        if: ${{ vars.CI_OVERFLOW_LINUX != '' && contains(fromJSON(steps.route.outputs.start || '[]'), 'cmux-next-fast-gates.yml') }}
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          OVERFLOW_LABEL: ${{ vars.CI_OVERFLOW_LINUX }}
-          CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
-        run: python3 -I scripts/ci/fast_gates_runner.py pick
       # One plan per push, in shadow (cmuxterm-hq RFD 0217 part 3, RFD 0013 slice 4): which pull request workflows
       # outside this plan (pr_router.json) GitHub starts themselves on this head, written to the summary. It changes
       # nothing and reads only the workflows' `on:` blocks (about 0.4 s). CI_PLAN_SHADOW=0 turns it off.
       # (scripts/ci/pr_plan_shadow.py, tests/test_ci_pr_plan_shadow.py)
       - name: "Shadow: the workflows outside the one plan"
+        working-directory: .ci-sparse/pr-router-route
         if: ${{ format('{0}', vars.CI_PLAN_SHADOW) != '0' }}
         continue-on-error: true
         timeout-minutes: 1
@@ -299,6 +320,7 @@ jobs:
       # checkout on every full-tier head, 1,460 runner-min in 6 h (943 runs, 2026-11-26 02Z..08Z). A failure
       # leaves the outputs empty and the callee's plan job answers instead.
       - name: Does the machine channel need this head
+        working-directory: .ci-sparse/pr-router-route
         id: machine-channel
         if: ${{ contains(fromJSON(steps.route.outputs.start || '[]'), 'cmux-machine-channel.yml') }}
         continue-on-error: true
@@ -340,6 +362,7 @@ jobs:
       # job below retries past a spent hourly budget and goes red when it cannot (cmux#57743 waited 6 h on a
       # success that four runs computed and never posted, under the ::warning this step used to print).
       - name: Post the land tier status
+        working-directory: .ci-sparse/pr-router-route
         id: land-status-post
         if: ${{ steps.route.outputs.land_status != '' && github.event.pull_request.head.repo.full_name == github.repository }}
         timeout-minutes: 3
@@ -365,6 +388,9 @@ jobs:
           else
             desc="Cheap tier: the full tier runs when ready-to-land or full-ci is added"
           fi
+          # An empty pool is the key home's push not setting CI_POOL_TOKEN_1/2 (leo-workspace gh-app-roles.json
+          # push.actions_secrets): 2026-11-25 to 11-27 they were never set and every post ran on two budgets.
+          [ -n "$(printf '%s' "${POOL_TOKENS:-}" | tr -d ' ')" ] || echo "::warning title=CI pool tokens::POOL_TOKENS is empty: secrets.CI_POOL_TOKEN_1/2 are unset, so cmux/land-tier posts on the App token and the job token only"
           # Each token in turn (an unset pool slot is skipped with no call). A 5xx or other transient error is retried
           # for LAND_STATUS_ROUNDS rounds, LAND_STATUS_RETRY_S * round apart. A spent hourly budget is not slept off
           # blind: when every token tried says "rate limit", the earliest reset among them (GET /rate_limit, which
@@ -472,6 +498,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
       - name: Post the iOS fast verdict status
+        working-directory: .ci-sparse/pr-router-route
         if: ${{ steps.route.outputs.ios_status != '' && github.event.pull_request.head.repo.full_name == github.repository }}
         timeout-minutes: 3
         continue-on-error: true
@@ -487,6 +514,7 @@ jobs:
       # pending on a visual head until ui-proof-status reads a look at that head. Leo, 2026-11-27: "obviously for
       # visuals we'll need to do better before getting them in but you know".
       - name: Post the UI proof status
+        working-directory: .ci-sparse/pr-router-route
         if: ${{ steps.route.outputs.ui_status != '' && github.event.pull_request.head.repo.full_name == github.repository }}
         timeout-minutes: 3
         continue-on-error: true
@@ -514,6 +542,7 @@ jobs:
       # once a pull request carries `ready-to-land`: on that labeled event (every check) and on any push or edit after.
       # CI_ADVISORY_AT_LAND=0 dispatches on every event as before.
       - name: Hand the advisory report to the base tip
+        working-directory: .ci-sparse/pr-router-route
         if: ${{ github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_ADVISORY_DISPATCH) != '0' && (format('{0}', vars.CI_ADVISORY_AT_LAND) == '0' || contains(github.event.pull_request.labels.*.name, 'ready-to-land')) && (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land' && format('{0}', vars.CI_ADVISORY_AT_LAND) != '0' || contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) || github.event.action == 'edited' && github.event.changes.body && (contains(github.event.pull_request.body, 'Size:') || contains(github.event.changes.body.from, 'Size:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')) && vars.CI_QUOTA_HOLD != '1' && !github.event.pull_request.draft) }}
         timeout-minutes: 2
         continue-on-error: true
@@ -563,7 +592,7 @@ jobs:
     name: land tier status post
     needs: [route]
     if: ${{ needs.route.outputs.land_status_unposted == 'true' }}
-    runs-on: cmux-linux
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}  # the route's gate label: land waits on it
     timeout-minutes: 14
     permissions:
       statuses: write
@@ -797,6 +826,29 @@ jobs:
     permissions:
       contents: read
 
+  cmux-next-guards:
+    name: cmux-next guards
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-guards.yml') }}
+    uses: ./.github/workflows/cmux-next-guards.yml
+    # By name, never `secrets: inherit` (tests/test_ci_pull_request_caches_are_read_only.py): the pinned asset
+    # store check, the base-red tooling check's pool tokens and app keys.
+    secrets:
+      CMUX_CEF_R2_ACCOUNT_ID: ${{ secrets.CMUX_CEF_R2_ACCOUNT_ID }}
+      CMUX_CEF_R2_ACCESS_KEY_ID: ${{ secrets.CMUX_CEF_R2_ACCESS_KEY_ID }}
+      CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY }}
+      CI_POOL_TOKEN_1: ${{ secrets.CI_POOL_TOKEN_1 }}
+      CI_POOL_TOKEN_2: ${{ secrets.CI_POOL_TOKEN_2 }}
+      CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
+      GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+      BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: write
+      statuses: read
+
   swift-linux-packages:
     name: Swift packages on Linux
     # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
@@ -861,8 +913,6 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-fast-gates.yml') }}
     uses: ./.github/workflows/cmux-next-fast-gates.yml
-    with:
-      linux_runner: ${{ needs.route.outputs.fast_gates_linux }}
     # Reusable workflows do not receive repository secrets implicitly (including status-post fallbacks).
     secrets:
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
@@ -940,7 +990,7 @@ jobs:
     # A head whose runner the route skipped (ios_fast_skip: CI_IOS_FAST_AT_LAND defers it to land's label) keeps the
     # route's pending, which names that label: this job would post `error` for a verdict that was never to run.
     if: ${{ !cancelled() && needs.route.outputs.ios_status == 'pending' && needs.route.outputs.ios_fast_skip != 'true' && (needs.pipeline.result != 'skipped' || contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml')) && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}  # the route's gate label: land waits on it
     # Long enough to wait out an hourly budget window: a post refused for every token's rate limit waits for the
     # soonest reset (scripts/ci/ios_fast_verdict.py post_status) instead of going red at 240 s while the reset is
     # 5-25 min out (8 false reds in the 24 h to 2026-11-30 11Z; jobs 141764218409, 141701361944, 141697724686).
@@ -957,6 +1007,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          path: .ci-sparse/pr-router-ios-fast-status
           fetch-depth: 1
           # Same as the route job's checkout: a same-repo head reads the runner's git mirror with whole blobs.
           filter: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) && 'blob:none' || '' }}
@@ -988,6 +1039,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
       - name: Post the verdict
+        working-directory: .ci-sparse/pr-router-ios-fast-status
         env:
           TOKENS: ${{ steps.status-token.outputs.token }} ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO: ${{ github.repository }}
@@ -1048,7 +1100,7 @@ jobs:
     name: ui proof status
     needs: route
     if: ${{ !cancelled() && needs.route.outputs.ui_status == 'pending' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}  # the route's gate label: land waits on it
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)

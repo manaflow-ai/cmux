@@ -556,6 +556,7 @@
    "src/ui/nativePopup.ts::react-hooks-js/refs": 1,
    "src/ui/popupHost.ts::react-doctor/no-ref-current-in-render": 2,
    "src/ui/popupHost.ts::react-hooks-js/refs": 2,
+   "src/ui/useChatVirtualizer.ts::react-hooks-js/incompatible-library": 1,
    "src/ui/useNativeFinalFocus.ts::react-doctor/no-ref-current-in-render": 1,
    "src/ui/useNativeFinalFocus.ts::react-hooks-js/refs": 1,
    "src/ui/variant-pick/VariantPick.tsx::react-hooks-js/todo": 1,

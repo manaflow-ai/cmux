@@ -4,9 +4,9 @@ import Observation
 
 /// The New Tab page's omnibar row: a browser tab's own chrome (``BrowserChromeView``, one implementation with every
 /// browser tab: layout, density, glass, buttons, field, suggestions and keys), so the bar on a New Tab page is a browser
-/// tab's bar to the pixel. It shows only the toolbar row, with no Back, Forward or Reload (the page has no history),
-/// bound to a ``NewTabPageTab`` that stands for the page: an empty address, and a commit becomes the page's browser
-/// pick. The App puts it over the page and gives it what it needs of the app (``Actions``).
+/// tab's bar to the pixel. It shows only the toolbar row, without Back, Forward and Reload (the page has no history;
+/// Lucas 2026-12-05: "just not on the new tab page"), bound to a ``NewTabPageTab`` that stands for the
+/// page: an empty address, no history, and a commit becomes the page's browser pick. The App puts it over the page and gives it what it needs of the app (``Actions``).
 @MainActor
 public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
     /// What the row asks of the app.
@@ -47,6 +47,7 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
         chrome = BrowserChromeView(tab: page, suggestionEngine: engine, navigation: false)
         super.init(frame: .zero)
         chrome.handlesDefaultShortcuts = false // shortcuts route through the action registry, as in a browser pane
+        chrome.hosted.rowField.isNewTabRow = true
         chrome.cardClip = cardClip
         chrome.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chrome)
@@ -110,6 +111,34 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
     public var meetsTabStrip: Bool {
         get { chrome.meetsTabStrip }
         set { chrome.meetsTabStrip = newValue }
+    }
+}
+
+/// The row's field in the pane's tab row (``OmnibarPlacement``): the row's chrome answers.
+extension NewTabOmnibarRow: PaneTabRowFieldHosting {
+    public func takeTabRowField(_ offer: PaneTabRowFieldOffer?, from pane: AnyObject) -> PaneTabRowFieldTake? { chrome.hosted.rowField.takeTabRowField(offer, from: pane) }
+    public var onTabRowFieldChange: (() -> Void)? {
+        get { chrome.hosted.rowField.onTabRowFieldChange }
+        set { chrome.hosted.rowField.onTabRowFieldChange = newValue }
+    }
+
+    /// A pane's own field row (``OmnibarPlacement/compact``): a tab with no address field of its own (a terminal, a
+    /// chat) shows this one at the start of the tab row, with no toolbar buttons. `open`: a committed address;
+    /// `focusPage`: the keyboard goes back to the pane's content. The address opens in another tab and no page ever
+    /// reports to this field, so after a commit the field shows no address again (``AddressBarView/showPageURL()``):
+    /// the address stayed as the field's page, with a site's chip.
+    public static func paneField(key: String, cardClip: NSView, suggestions: (any BrowserTab) -> OmniboxSuggestionEngine,
+                                 history: (any BrowserHistoryStore)?, open: @escaping @MainActor (URL) -> Void,
+                                 focusPage: @escaping @MainActor () -> Void) -> NewTabOmnibarRow {
+        weak var made: NewTabOmnibarRow?
+        let actions = Actions(open: { url, _ in
+            made?.chrome.addressBar.showPageURL()
+            open(url)
+        }, focusPage: focusPage, press: { _, _ in }, extensions: { nil })
+        let row = NewTabOmnibarRow(key: key, cardClip: cardClip, suggestions: suggestions, history: history, actions: actions)
+        made = row
+        row.chrome.hosted.rowField.showFieldOnly()
+        return row
     }
 }
 

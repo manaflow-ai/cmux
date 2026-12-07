@@ -1,0 +1,82 @@
+{
+  "kind": "metrickit_daily",
+  "version": 1,
+  "description": "MetricKit's OS-measured aggregates for one day (never its crash or hang diagnostics; Sentry owns those).",
+  "fields": {
+    "cpu_time_s": {
+      "type": "number"
+    },
+    "disk_writes_mb": {
+      "type": "number"
+    },
+    "peak_memory_mb": {
+      "type": "number"
+    },
+    "avg_suspended_memory_mb": {
+      "type": "number"
+    },
+    "launch_ms": {
+      "type": "histogram"
+    },
+    "hang_ms": {
+      "type": "histogram"
+    },
+    "hitch_ratio_ms_per_s": {
+      "type": "number"
+    },
+    "cellular_up_mb": {
+      "type": "number"
+    },
+    "cellular_down_mb": {
+      "type": "number"
+    },
+    "wifi_up_mb": {
+      "type": "number"
+    },
+    "wifi_down_mb": {
+      "type": "number"
+    },
+    "foreground_s": {
+      "type": "number"
+    },
+    "background_s": {
+      "type": "number"
+    },
+    "cpu_exceptions": {
+      "type": "number"
+    },
+    "disk_write_exceptions": {
+      "type": "number"
+    },
+    "exits_normal": {
+      "type": "number"
+    },
+    "exits_watchdog": {
+      "type": "number"
+    },
+    "exits_memory_limit": {
+      "type": "number"
+    },
+    "exits_jetsam": {
+      "type": "number"
+    },
+    "exits_bad_access": {
+      "type": "number"
+    },
+    "exits_abnormal": {
+      "type": "number"
+    },
+    "exits_illegal_instruction": {
+      "type": "number"
+    },
+    "exits_background_timeout": {
+      "type": "number"
+    },
+    "exits_cpu_limit": {
+      "type": "number"
+    },
+    "exits_locked_file": {
+      "type": "number"
+    }
+  }
+}

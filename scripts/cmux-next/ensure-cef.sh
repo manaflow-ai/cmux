@@ -126,14 +126,18 @@ r2_key="$(field "${prefix}r2_key")"
 
 root="$("$SCRIPT_DIR/cef-cache-root.sh")"
 dest="$root/$version$suffix"
-# The framework's GN args (archive.json gn_args): DCHECKs must be off, or a
-# DCHECK that web content reaches aborts cmux (crash-elimination.md). A warning
-# until the manifest sets "require_dcheck_off": true (the cmux.17 pin).
+# The framework's GN args and security metadata (archive.json gn_args,
+# security_flags, ct_log_list_timestamp): DCHECKs must be off, or a DCHECK
+# that web content reaches aborts cmux (crash-elimination.md). A warning
+# until the manifest sets "require_dcheck_off": true (cmux.17+); manifests
+# setting "require_security_flags": true (CEF 159+, CMUX-2537) positively
+# require V8 sandbox, DBSC, Safe Browsing, and CT log list metadata.
 check_build_flags() { # <cef folder>
-  local require=()
-  case "$(field require_dcheck_off)" in true|True|1) require=(--require) ;; esac
-  python3 "$SCRIPT_DIR/cef_build_flags.py" "$1" ${require[@]+"${require[@]}"} >&2 ||
-    fail "CEF $version was built with DCHECKs on; pin a framework built with dcheck_always_on=false"
+  local flags=()
+  case "$(field require_dcheck_off)" in true|True|1) flags+=(--require) ;; esac
+  case "$(field require_security_flags)" in true|True|1) flags+=(--require-security-flags) ;; esac
+  python3 "$SCRIPT_DIR/cef_build_flags.py" "$1" ${flags[@]+"${flags[@]}"} >&2 ||
+    fail "CEF $version failed build/security flag verification (see stderr); pin a framework built with dcheck_always_on=false and Chromium security boundaries enabled"
 }
 if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" && -d "$dest/$FRAMEWORK" ]]; then
   check_build_flags "$dest"
@@ -147,7 +151,11 @@ waited=0
 while ! mkdir "$lock" 2>/dev/null; do
   if (( waited > 900 )); then rm -rf "$lock"; continue; fi
   sleep 1; waited=$((waited + 1))
-  if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" ]]; then echo "$dest"; exit 0; fi
+  if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" && -d "$dest/$FRAMEWORK" ]]; then
+    check_build_flags "$dest"
+    echo "$dest"
+    exit 0
+  fi
 done
 tmp="$(mktemp -d "$root/.incoming.XXXXXX")"
 trap 'rm -rf "$tmp" "$lock"' EXIT
