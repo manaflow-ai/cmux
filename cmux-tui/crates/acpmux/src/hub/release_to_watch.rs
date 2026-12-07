@@ -282,7 +282,7 @@ impl Hub {
         }
         if !has_child
             && session.status() != SessionStatus::Closed
-            && Self::read_live_host_sessions().is_none_or(|live| live.contains(&session.id))
+            && !Self::host_record_gone(&session.id)
         {
             return Ok(Look::Busy("unadopted_host"));
         }

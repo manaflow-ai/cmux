@@ -178,7 +178,7 @@ impl Hub {
             }
             // Unknown liveness is kept for adoption; it never turns a possibly running turn
             // into a lost one. The full pass makes the same conservative choice.
-            let hosted = Self::read_live_host_sessions().is_none_or(|h| h.contains(&id));
+            let hosted = !Self::host_record_gone(&id);
             {
                 let mut plan = hub.load_plan.lock().unwrap_or_else(|e| e.into_inner());
                 if hosted {
