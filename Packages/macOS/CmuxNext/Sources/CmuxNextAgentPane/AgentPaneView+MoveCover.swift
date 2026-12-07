@@ -27,20 +27,16 @@ extension AgentPaneView {
         }
     }
 
-    /// A New Tab page in Chromium that has not painted, over the pane's picture of the New Tab page: Chromium draws in
-    /// its own window over the pane, so the page lies outside the window until it reports its first frame and comes
-    /// back in that turn, with the picture's clearing (``AgentPaneModel/whenPainted(_:)``). It never draws over the
-    /// picture in pieces (the composer row drawn twice, 2026-10-24) and the picture is what the pane shows meanwhile.
-    /// `rebuilt`: a shown chat built again over its own picture (`AgentPageRendererPacking`) is held the same way.
+    /// Holds any unpainted Chromium page outside the window over `launchImageView` until painted so see-through text never overlaps the saved picture.
     public func holdChromiumPageUntilPainted(rebuilt: Bool = false) {
-        guard pageDrawsOverCovers, model.newTab != nil || rebuilt, !model.hasPainted, !holdsPageAway else { return }
-        holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() })
+        guard pageDrawsOverCovers, !model.hasPainted, !(model.newTab != nil && !rebuilt && model.hasBootPainted), !holdsPageAway else { return }
+        holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() }, bootReveals: model.newTab != nil && !rebuilt)
     }
 
     /// Shows a page ``hideMovedPage(until:)`` keeps clear.
     public func revealMovedPage() {
         if !ground.standsOverPicture { ground.isHidden = false }
-        guard model.hasPainted else { return }
+        guard model.hasPainted || (model.newTab != nil && model.hasBootPainted) else { return }
         pageContent.alphaValue = 1
         PageWebView.syncChromiumVisibility(in: pageContent)
     }
@@ -135,9 +131,8 @@ extension AgentPaneView {
         chromiumMove = nil
         let drawn = !move.requiresFrame && Self.near(rest.size, move.parkedSize, within: 1)
         guard !(drawn && landed) else {
-            pageContent.layoutSubtreeIfNeeded()
-            move.moved()
-            return movedPageShown()
+            if holdsPageAway { holdsPageAway = false; pageContent.frame = frame; applyNativeRects() }
+            pageContent.layoutSubtreeIfNeeded(); move.moved(); return movedPageShown()
         }
         holdsPageAway = true
         pageContent.frame = Self.awayFrame(of: rest)
@@ -230,13 +225,10 @@ extension AgentPaneView {
         chromiumMoveWait = nil
         wait.deadline.cancel()
         guard holdsPageAway, !(drawsUnseenForHold && !movedPageWaiters.isEmpty) else { return movedPageShown() }
-        holdsPageAway = false
-        pageContent.frame = topBar.pageFrame(in: bounds)
-        applyNativeRects() // the tab row's holes, taken while it was away, follow it back
-        pageContent.layoutSubtreeIfNeeded()
-        wait.move.moved()
-        needsLayout = true
-        movedPageShown()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        holdsPageAway = false; pageContent.frame = topBar.pageFrame(in: bounds); applyNativeRects()
+        pageContent.layoutSubtreeIfNeeded(); wait.move.moved(); needsLayout = true; movedPageShown()
+        CATransaction.commit()
     }
 }
 

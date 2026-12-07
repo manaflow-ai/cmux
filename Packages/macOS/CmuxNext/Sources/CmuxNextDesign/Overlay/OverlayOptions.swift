@@ -98,8 +98,8 @@ public final class OverlayHandle {
     public var onWindowGeometryChange: (() -> Void)?
     public private(set) var isDismissed = false
     weak var host: WindowOverlayHost?
-    /// The scrim of a dialog whose entrance waits (``OverlayOptions/holdsEntrance``); nil once it began.
-    var heldEntrance: (scrim: NSView?, waiting: Bool) = (nil, false)
+    /// The scrim and mid-close resume state of a dialog whose entrance waits (``OverlayOptions/holdsEntrance``).
+    var heldEntrance: (scrim: NSView?, waiting: Bool, closing: Bool, fromOpacity: Float?) = (nil, false, false, nil)
     let id: Int
     /// The clip of a `.pane` overlay (its pane minus the occluders).
     var clipView: OverlayClipView?
@@ -130,9 +130,9 @@ public final class OverlayHandle {
     /// A held dialog's content has drawn: it fades in now. Nothing for one that did not hold or ended.
     public func beginEntrance() {
         guard heldEntrance.waiting, !isDismissed else { return }
-        let scrim = heldEntrance.scrim
-        heldEntrance = (nil, false)
-        host?.animateIn(content, scrim: scrim)
+        let held = heldEntrance
+        heldEntrance = (nil, false, false, nil)
+        host?.animateIn(content, scrim: held.scrim, closing: held.closing, fromOpacity: held.fromOpacity)
     }
 
     /// Moves the overlay to a new anchor (window coordinates).

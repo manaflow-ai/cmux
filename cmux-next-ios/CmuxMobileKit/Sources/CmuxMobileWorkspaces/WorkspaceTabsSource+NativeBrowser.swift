@@ -31,10 +31,10 @@ extension WorkspaceTabsSource {
         let url = mirror.url ?? tab.url
         // A page only the Mac can load has no Open on iPhone row (`canOpenOnPhone`).
         guard phoneCanLoad(url) else { return }
-        native.open(tab: tab.id, macID: workspace?.macID, at: url)
+        // The Mac's sign-in for the page comes with it when the person allows it (`MacSignIns`).
+        native.open(tab: tab.id, macID: workspace?.macID, at: url, trigger: .openOnIPhone)
         // The person's tap shows in this turn: the tab's toolbar reads the phone's page now.
         refreshTab(tab.id)
-        show("Opened on this iPhone. Sign-ins on \(macName) don't carry over.")
     }
 
     /// Mirror from the Mac again. When the person browsed on the iPhone, the Mac's
