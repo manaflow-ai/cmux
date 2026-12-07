@@ -3,6 +3,7 @@ import AppKit
 @testable import CmuxNextApp
 import CmuxNextControl
 import CmuxNextDaemon
+import CmuxNextDesign
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -16,6 +17,7 @@ import Testing
 /// is made at the next frame, for the tab that the pane has selected then. These hold it with an empty pool, so each
 /// page here is a cold one:
 ///
+/// - the new tab's cell shows at its key over a pane that still draws, and its page view shows at the next frame;
 /// - a run of keys in one turn makes no page view before a frame and one at the next frame;
 /// - a tab closed before its frame gets no page view;
 /// - a key typed before that frame still waits for the new tab's field;
@@ -23,7 +25,8 @@ import Testing
 ///
 /// Frames are the app's own. A test waits for one by an event: a probe that stands in the scheduler's queue behind
 /// the pane. No wait of these tests polls and none reads a clock. (The shared setup that starts the app and finds
-/// its focused pane is the base's, and waits in its own way before a test's first line.)
+/// its focused pane is the base's, and waits in its own way before a test's first line; so does the setup of the row
+/// over a chat in the tab row, which polls until the chat shows in the row, before its key.)
 ///
 /// The engine: each page view here is a real one, and each test prints the engine of each page view that it made
 /// (`engine-of-test:` in the run's output). The package's tests have no Chromium host, so that engine is WebKit: a
@@ -58,9 +61,9 @@ struct NewTabPageAtItsFrameTests {
     /// Cmd-T opens in, its window, and the count of page views built since the setup. `usedPages` false: the setup
     /// does not count the app's New Tab pages as used, for a row whose pages must be ones that the person did not
     /// touch (the first New Tab tab that a pane shows next then takes the view of the app's own first page).
-    static func withAnEmptyPool(_ install: String, usedPages: Bool = true,
+    static func withAnEmptyPool(_ install: String, usedPages: Bool = true, launchReveal: LaunchReveal = .shared,
                                 _ body: (AppServices, NSWindow, PaneController, () -> Int) async throws -> Void) async throws {
-        try await withThePagesOfAnEmptyPool(install, usedPages: usedPages) { services, window, pane, pages in
+        try await withThePagesOfAnEmptyPool(install, usedPages: usedPages, launchReveal: launchReveal) { services, window, pane, pages in
             try await body(services, window, pane) { pages().count }
         }
     }
@@ -70,9 +73,9 @@ struct NewTabPageAtItsFrameTests {
     /// (`NewTabHoldMovesItsPageTests.makesItsWorkspaceAhead`). The window makes that workspace as background work at
     /// a time that a row does not fix, with a page view for its New Tab page; a row that counts each page view then
     /// has that one in its count at one run and not at the next.
-    static func withThePagesOfAnEmptyPool(_ install: String, usedPages: Bool = true, madeAhead: Bool = false,
+    static func withThePagesOfAnEmptyPool(_ install: String, usedPages: Bool = true, madeAhead: Bool = false, launchReveal: LaunchReveal = .shared,
                                           _ body: (AppServices, NSWindow, PaneController, @escaping () -> [BuiltPage]) async throws -> Void) async throws {
-        try await PasswordManagerRouteTests.withApp { services, _ in
+        try await PasswordManagerRouteTests.withApp(launchReveal: launchReveal) { services, _ in
             services.agentTabs.localHost = AgentSessionRef.host(installID: install)
             try #require(services.agentTabs.canHostChat, "this build has no New Tab page")
             let (window, pane) = try await NewTabOpenFramesTests.focusedPane(services)
@@ -105,6 +108,41 @@ struct NewTabPageAtItsFrameTests {
                 print("pages-of-test: NewTabPageAtItsFrameTests \(install): \(pages)")
             }
             try await body(services, window, pane) { pages }
+        }
+    }
+
+    /// Cmd-T with no prewarmed page: the strip shows the new cell at the key, while the pane still draws the tab it
+    /// had (a cold page is made at the next frame); at that frame the pane shows the new tab's page view. No commit
+    /// shows the new cell over an empty pane body.
+    @Test func theNewTabsCellShowsAtTheKeyAndItsPageAtTheNextFrame() async throws {
+        try await Self.withAnEmptyPool("cn-page-at-frame-atomic") { services, _, pane, _ in
+            let strip = pane.view.stripView
+            try #require(strip.window != nil && !strip.isHiddenOrHasHiddenAncestor, "setup: the pane's strip is not shown")
+            try #require(pane.view.hostsContent, "setup: the pane draws no tab before the key")
+            NewTabPage.open(in: pane, seed: nil)
+            let made = try #require(pane.stripModel.selectedID, "the open selected no tab")
+            try #require(services.agentTabs.isNewTabPage(made.rawValue), "the open did not select its New Tab page")
+            #expect(pane.currentTabKey != made.rawValue, "the cold page showed in the key's own turn")
+            #expect(strip.presentedTabIDs.contains(made), "the strip does not show the new tab's cell at the key: \(strip.presentedTabIDs)")
+            #expect(pane.view.hostsContent, "the strip shows the new tab's cell at the key over an empty pane body")
+            await Self.frame(services)
+            // The page view is made at the frame for the tab's provisional key. When the daemon answers, the store moves the
+            // view to the daemon's id (`rekey`), and once the tree settles it drops the provisional key's alias
+            // (`releaseGoneTabs`): a lookup by the provisional key then finds no view. So the page is looked up in the store
+            // by the id that the provisional key became: the store's alias while it lasts, else the daemon's record of the
+            // tab that replaced the stand-in, else the provisional key (no answer yet). Never by what the pane shows, which
+            // the check below compares with. The line prints which lookup found the page.
+            let provisional = made.rawValue, alias = services.agentTabs.resolve(provisional)
+            let replaced = pane.daemon.store.creations.replacement(ofStandIn: provisional, in: pane.pane)?.id
+            let (key, via) = alias != provisional ? (alias, "the alias") : replaced.map { ($0, "the daemon's replacement") } ?? (provisional, "the provisional key")
+            // The same tab under either of its ids: the daemon's tab can be listed before the frame, and the strip and the pane
+            // then show it under the daemon's id.
+            #expect(pane.currentTabKey == made.rawValue || pane.currentTabKey == key, "the pane does not show the new tab at its frame (it shows \(pane.currentTabKey ?? "none"))")
+            let byKey = services.agentTabs.existingView(key)
+            print("NEWTAB-FRAME cn-page-at-frame-atomic frame 1: the page by \(via) \(key): \(byKey != nil), shown \(pane.currentTabKey ?? "none")")
+            let page = try #require(byKey, "no page view was made for the new tab at its frame (looked up by \(via) \(key))")
+            #expect(pane.view.displayedAgentPaneView === page, "the pane's content is not the new tab's page view at its frame")
+            #expect(strip.presentedTabIDs.contains { $0 == made || $0.rawValue == key }, "the strip does not show the new tab's cell at its page's frame: \(strip.presentedTabIDs)")
         }
     }
 
