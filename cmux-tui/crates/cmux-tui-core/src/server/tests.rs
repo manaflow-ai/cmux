@@ -581,6 +581,7 @@ mod slow_request_log;
 mod socket_and_render;
 mod stop_if_idle;
 mod subscribe_cap;
+mod subscribe_resubscribe_after_overflow;
 mod subscribe_scroll_on_attach;
 #[cfg(unix)]
 mod team_policy_fetch;
