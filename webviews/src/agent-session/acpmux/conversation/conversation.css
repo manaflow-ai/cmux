@@ -1638,8 +1638,10 @@ img.cv-user__image {
 .cv-li__bullet--2 {
   background: currentColor;
 }
+/* The box (markdown-task-checkbox.css: max(14px, 0.875em)) plus an 8 px gap: 22 px at chat sizes,
+   wider when a larger text size grows the box. */
 .cv-list > li.cv-task {
-  padding-left: 22px;
+  padding-left: max(22px, calc(0.875em + 8px));
 }
 /* Adjacent lists (a task list after a numbered list) read as one list: no gap between. */
 .cv-list:has(+ .cv-list) {

@@ -45,7 +45,8 @@ await requireBrowserLane("github-page-tasks.test.ts", async () => {
         host.insertAdjacentHTML(
           "beforeend",
           `<ul id="tight"><li data-task="done">${done}parent<ul><li data-task="open">${open}child</li></ul></li></ul>` +
-            `<ul id="loose"><li data-task="done"><p>${done}parent</p><ul><li data-task="open"><p>${open}child</p></li></ul></li></ul>`,
+            `<ul id="loose"><li data-task="done"><p>${done}parent</p><ul><li data-task="open"><p>${open}child</p></li></ul></li></ul>` +
+            `<ul id="plain"><li data-task="open">${open}reference</li></ul>`,
         );
         const fill = (selector: string) => getComputedStyle(document.querySelector(selector)!).backgroundColor;
         return {
@@ -53,14 +54,17 @@ await requireBrowserLane("github-page-tasks.test.ts", async () => {
           tightChild: fill("#tight li li .gh-md-task"),
           looseParent: fill("#loose > li > p > .gh-md-task"),
           looseChild: fill("#loose li li .gh-md-task"),
+          open: fill("#plain .gh-md-task"),
         };
       });
       // An open box keeps only its faint fill, never the checked parent's accent.
       const empty = "rgba(0, 0, 0, 0)";
       expect(fills.tightParent).not.toBe(empty);
       expect(fills.looseParent).not.toBe(empty);
-      expect(fills.tightChild).not.toBe(fills.tightParent);
-      expect(fills.looseChild).not.toBe(fills.looseParent);
+      expect(fills.open).not.toBe(empty);
+      expect(fills.tightParent).not.toBe(fills.open);
+      expect(fills.tightChild).toBe(fills.open);
+      expect(fills.looseChild).toBe(fills.open);
     } finally {
       await page.close();
     }
