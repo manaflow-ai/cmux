@@ -32,5 +32,7 @@ fn clusters_join_and_break() {
     assert_eq!(width_effect('☺', '\u{FE0E}'), WidthEffect::Narrow);
     assert_eq!(width_effect('e', '\u{301}'), WidthEffect::NoChange);
     assert_eq!(width_effect('क', '\u{93F}'), WidthEffect::Wide);
-    assert_eq!(width_effect('a', '🏽'), WidthEffect::NoChange);
+    assert_eq!(width_effect('a', '🏽'), WidthEffect::Wide);
+    assert_eq!(width_effect('\u{261D}', '\u{1F3FB}'), WidthEffect::Wide);
+    assert!(!is_break("\u{261D}", '\u{1F3FB}'));
 }

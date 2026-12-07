@@ -21,10 +21,12 @@ When we change the fork, update this document and the parent submodule SHA.
 - C API: no key or value changes (upstream changed doc comments in `mouse/encoder.h` and `unicode.h`, and the version:
   `lib_version` `1.0.2-dev`, `version.h` `1.0.2`). cmux-tui's binding needs no change.
 - Behavior that reaches cmux: `copy-on-select` defaults to `primary` on macOS and `true` means `primary` (the private
-  selection pasteboard that Paste Selection reads; upstream `a0fe573fe`); `terminal.copyOnSelect` in `cmux.json` still
-  writes `clipboard`. IL/DL keep the soft wraps of rows that move together. A skin tone modifier widens its cluster.
-  The mouse encoder keeps its last cell across syncs that change nothing. A restored snapshot keeps a pending wrap at
-  any column.
+  selection pasteboard that Paste Selection reads; upstream `a0fe573fe`). cmux NEXT writes no `copy-on-select` line,
+  so a selection now fills that private pasteboard by default (before: nothing), and `copy-on-select = true` in a
+  user's Ghostty config now means `primary` instead of the system clipboard; only `copy-on-select = clipboard` still
+  copies there. IL/DL keep the soft wraps of rows that move together. A skin tone modifier widens its cluster (the
+  phone projection's `unicode::width_effect` follows). The mouse encoder keeps its last cell across syncs that change
+  nothing. A restored snapshot keeps a pending wrap at any column.
 - Conflicts: 13 `.github/workflows` files stay deleted; `Screen.cursorScrollAbove` takes upstream's
   `cursorRowFillBackground` after the fork's `breakWrapAbove`; `insertLines`/`deleteLines` take upstream's wrap edges,
   except that the row above the cursor goes through the fork's `Screen.breakWrapAbove(top, top_joined)` so a compressed

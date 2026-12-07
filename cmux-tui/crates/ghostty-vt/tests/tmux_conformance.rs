@@ -1711,21 +1711,15 @@ combine_width_tests! {
     #[ignore = "known VT bug (ghostty-next): in insert mode a widening grapheme overwrites the next cell instead of shifting it; see TMUX.md"]
     tmux_input_combine_width_variation_insert_edge: cw_insert_edge(CW_VARIATION);
     tmux_input_combine_width_variation_nowrap: cw_nowrap(CW_VARIATION);
-    #[ignore = "known VT bug (ghostty-next): an emoji modifier after a text-default base (U+261D U+1F3FB) stays one column; see TMUX.md"]
     tmux_input_combine_width_modifier_overwrite: cw_overwrite(CW_MODIFIER);
-    #[ignore = "known VT bug (ghostty-next): an emoji modifier after a text-default base (U+261D U+1F3FB) stays one column; see TMUX.md"]
     tmux_input_combine_width_modifier_edge: cw_edge(CW_MODIFIER);
-    #[ignore = "known VT bug (ghostty-next): an emoji modifier after a text-default base (U+261D U+1F3FB) stays one column; see TMUX.md"]
     tmux_input_combine_width_modifier_fit: cw_fit(CW_MODIFIER);
-    #[ignore = "known VT bug (ghostty-next): an emoji modifier after a text-default base (U+261D U+1F3FB) stays one column; see TMUX.md"]
     tmux_input_combine_width_modifier_scroll: cw_scroll(CW_MODIFIER);
-    #[ignore = "known VT bug (ghostty-next): an emoji modifier after a text-default base (U+261D U+1F3FB) stays one column; see TMUX.md"]
     tmux_input_combine_width_modifier_region: cw_region(CW_MODIFIER);
-    #[ignore = "known VT bug (ghostty-next): an emoji modifier after a text-default base (U+261D U+1F3FB) stays one column; see TMUX.md"]
+    #[ignore = "known VT bug (ghostty-next): in insert mode a widening grapheme overwrites the next cell instead of shifting it; see TMUX.md"]
     tmux_input_combine_width_modifier_insert: cw_insert(CW_MODIFIER);
-    #[ignore = "known VT bug (ghostty-next): an emoji modifier after a text-default base (U+261D U+1F3FB) stays one column; see TMUX.md"]
+    #[ignore = "known VT bug (ghostty-next): in insert mode a widening grapheme overwrites the next cell instead of shifting it; see TMUX.md"]
     tmux_input_combine_width_modifier_insert_edge: cw_insert_edge(CW_MODIFIER);
-    #[ignore = "known VT bug (ghostty-next): an emoji modifier after a text-default base (U+261D U+1F3FB) stays one column; see TMUX.md"]
     tmux_input_combine_width_modifier_nowrap: cw_nowrap(CW_MODIFIER);
     tmux_input_combine_width_flag_overwrite: cw_overwrite(CW_FLAG);
     tmux_input_combine_width_flag_edge: cw_edge(CW_FLAG);
