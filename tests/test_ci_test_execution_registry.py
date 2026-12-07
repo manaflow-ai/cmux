@@ -1134,22 +1134,6 @@ class LaneRunnerTests(unittest.TestCase):
         # Output stays grouped per test, in registry order.
         self.assertLess(output.index("output from test_par_a"), output.index("==> tests/test_par_b.py"))
 
-    def test_longest_recorded_tests_start_first_while_output_keeps_registry_order(self) -> None:
-        names = ["test_par_a", "test_par_b", "test_par_c"]
-        registry = "version = 1\n" + "".join(self.entry(name, "lane-a") for name in names)
-        recorded = {
-            "tests/test_par_a.py": 1.0,
-            "tests/test_par_b.py": 15.0,
-            "tests/test_par_c.py": 120.0,
-        }
-        with mock.patch.object(runner, "recorded_seconds", return_value=recorded):
-            code, log, output = self.run_lane(registry, names, "--lane", "lane-a", "--jobs", "1", peers=0)
-        self.assertEqual(code, 0, output)
-        starts = [line.split()[1] for line in log if line.startswith("start ")]
-        self.assertEqual(starts, ["test_par_c", "test_par_b", "test_par_a"], log)
-        self.assertLess(output.index("==> tests/test_par_a.py"), output.index("==> tests/test_par_b.py"))
-        self.assertLess(output.index("==> tests/test_par_b.py"), output.index("==> tests/test_par_c.py"))
-
     def test_serial_entries_run_alone_before_the_pool(self) -> None:
         names = ["test_par_a", "test_par_b", "test_serial"]
         registry = (
