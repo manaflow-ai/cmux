@@ -165,10 +165,12 @@ public nonisolated struct SafeBrowsingHTTPBackend: SafeBrowsingBackend {
     /// "expireTime"}], "negativeExpireTime"}`.
     static func decodeWebRisk(_ data: Data, now: Date) throws -> SafeBrowsingSearchResult {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw URLError(.cannotParseResponse) }
-        let parse = ISO8601DateFormatter()
-        parse.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let plain = ISO8601DateFormatter()
-        func date(_ text: Any?) -> Date? { (text as? String).flatMap { parse.date(from: $0) ?? plain.date(from: $0) } }
+        let parse = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let plain = Date.ISO8601FormatStyle()
+        func date(_ text: Any?) -> Date? {
+            guard let string = text as? String else { return nil }
+            return (try? parse.parse(string)) ?? (try? plain.parse(string))
+        }
         var matches: [SafeBrowsingMatch] = []
         var expiry = date(root["negativeExpireTime"]) ?? now.addingTimeInterval(300)
         for entry in root["threats"] as? [[String: Any]] ?? [] {

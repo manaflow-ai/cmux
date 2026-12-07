@@ -88,6 +88,22 @@ import Testing
         #expect(wr.matches.count == 1)
         #expect(wr.matches[0].threats == [.malware, .socialEngineering])
         #expect(wr.cacheDuration == .seconds(600))
+
+        let fractionalJSON = """
+        {
+          "threats": [
+            {
+              "threatTypes": ["MALWARE"],
+              "hash": "\(hash.base64EncodedString())",
+              "expireTime": "2023-11-14T22:23:20.500Z"
+            }
+          ],
+          "negativeExpireTime": "2023-11-14T22:33:20.250Z"
+        }
+        """
+        let wrFrac = try SafeBrowsingHTTPBackend.decodeWebRisk(Data(fractionalJSON.utf8), now: now)
+        #expect(wrFrac.matches.count == 1)
+        #expect(wrFrac.cacheDuration == .milliseconds(600_500))
     }
 
     @Test func resolvesConfigurationFromEnvironmentAndInfoPlist() {
