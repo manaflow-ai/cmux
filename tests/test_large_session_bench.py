@@ -17,9 +17,9 @@ bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)
 
 
-def arm(rows_made=1.0, tasks=3.0, workspaces=30, wanted=30, seen_ms=400, died=(), seen_max=8):
+def arm(rows_made=1.0, tasks=3.0, workspaces=30, wanted=30, seen_ms=400, died=(), seen_max=8, chats=4):
     return {"probe": {"seen_ms": seen_ms}, "workspaces_wanted": wanted, "seed": {"workspaces": workspaces},
-            "agents": {"wanted": 4, "seen_max": seen_max, "died": list(died)},
+            "agents": {"wanted": 4, "chats": chats, "seen_max": seen_max, "died": list(died)},
             "actions": {"new_tab": {"counts": {"rows_made": rows_made}, "main_task_runs": tasks, "call_ms_p95": 20.0}}}
 
 
@@ -46,6 +46,11 @@ class Verdict(unittest.TestCase):
         name, code, reasons = bench.verdict({"arms": {"small": arm(), "large": large}})
         self.assertEqual((name, code), ("blind", 2))
         self.assertIn("60 of 100 mock agent processes died", reasons[0])
+
+    def test_no_mock_chats_is_blind(self):
+        name, _, reasons = bench.verdict({"arms": {"small": arm(), "large": arm(chats=0)}})
+        self.assertEqual(name, "blind")
+        self.assertIn("only 0 of 4 mock Codex chats were made", reasons[0])
 
     def test_a_missed_probe_or_a_short_seed_is_blind(self):
         self.assertEqual(bench.verdict({"arms": {"small": arm(seen_ms=10), "large": arm()}})[0], "blind")

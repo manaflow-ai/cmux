@@ -139,6 +139,8 @@ def verdict(report: dict) -> tuple[str, int, list[str]]:
         if have < wanted / 2:
             blind.append(f"{name}: only {have} of {wanted} workspaces were opened")
         agents = arm.get("agents") or {}
+        if (agents.get("wanted") or 0) > 0 and (agents.get("chats") or 0) < agents["wanted"] / 2:
+            blind.append(f"{name}: only {agents.get('chats') or 0} of {agents['wanted']} mock Codex chats were made")
         if agents.get("wanted") and agents.get("seen_max", 0) and len(agents.get("died") or []) > agents["seen_max"] / 2:
             blind.append(f"{name}: {len(agents['died'])} of {agents['seen_max']} mock agent processes died mid-run")
     if blind:
