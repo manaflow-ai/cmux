@@ -17,6 +17,7 @@
 pub mod bindings;
 pub mod catalog;
 pub mod context_menus;
+pub mod copy_links;
 pub mod customize_elements;
 pub mod deep_link;
 pub mod ffi;
