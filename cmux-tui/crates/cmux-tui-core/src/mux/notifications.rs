@@ -138,10 +138,10 @@ impl Mux {
         let live_session = self
             .agent_hook_fences
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&terminal)
             .is_some_and(|fence| !fence.ended);
-        let records = self.agent_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let records = self.agent_records.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(record) = records.get(&terminal).filter(|record| record.source == AgentSource::Hook)
         else {
             return false;
