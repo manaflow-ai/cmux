@@ -9,8 +9,9 @@ import Testing
 /// Stills of a group header and its rows' pills (Lawrence 2026-12-06: "76203 is not left aligned with prioirty (group
 /// thing) fix and show me screenshots"): the real sidebar list drawn offscreen at 2x with the shipped Soft Blue themes,
 /// light and dark. A group with no color ("Priority", a selected and a plain row) and a colored group with its rail
-/// ("Cloud chats", a hovered and a plain row), under an ungrouped row. Written as PNGs under `group-pill-edge-gallery/`
-/// in the package and bundled to `group-pill-edge-gallery.tar` for `--artifact`.
+/// ("Cloud chats", a hovered and a plain row), under an ungrouped row. Written as PNGs under
+/// `.build/group-pill-edge-gallery/` in the package (git ignores `.build/`) and bundled to
+/// `.build/group-pill-edge-gallery.tar` for `--artifact`.
 @MainActor @Suite(.serialized, .closesItsWindows) struct AAGroupPillEdgeGalleryTests {
     static let selected = WorkspaceID("ws-76203"), hovered = WorkspaceID("ws-next-landing")
 
@@ -72,7 +73,8 @@ import Testing
     /// Runs only with `CMUX_TEST_REQUIRE_GUI` set (the fleet's opt-in for drawing tests): it writes files.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_TEST_REQUIRE_GUI"] == "1"))
     func renderGallery() throws {
-        let out = AANestedGroupsGalleryTests.packageRoot.appending(path: "group-pill-edge-gallery")
+        let build = AANestedGroupsGalleryTests.packageRoot.appending(path: ".build")
+        let out = build.appending(path: "group-pill-edge-gallery")
         try? FileManager.default.removeItem(at: out)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         for (mode, theme, dark) in [("light", "Soft Blue Light", false), ("dark", "Soft Blue", true)] {
@@ -84,7 +86,7 @@ import Testing
         }
         let tar = Process()
         tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-        tar.currentDirectoryURL = AANestedGroupsGalleryTests.packageRoot
+        tar.currentDirectoryURL = build
         tar.arguments = ["cf", "group-pill-edge-gallery.tar", "group-pill-edge-gallery"]
         try tar.run()
         tar.waitUntilExit()
