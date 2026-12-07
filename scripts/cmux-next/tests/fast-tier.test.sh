@@ -171,7 +171,7 @@ arm_of() {
   python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1]))["cache"]; print(c["arm"], (c.get("warm_start") or {}).get("state", "-"))' "$tmp/arm-receipt.json"
 }
 for want in "77||:retained warm" "77|k|k-seed:restored warm" "78|k|:cold -" "78||:unknown -"; do
-  args="${want%%:*}"; IFS='|' read -r run_id key matched <<< "$args"
+  args="${want%%:*}"; IFS='|' read -r run_id key matched < <(printf '%s\n' "$args")
   got="$(arm_of "$run_id" "$key" "$matched")"
   if [ "$got" != "${want#*:}" ]; then
     echo "FAIL: receipt arm for run=$run_id key=$key matched=$matched: got '$got', want '${want#*:}'" >&2
