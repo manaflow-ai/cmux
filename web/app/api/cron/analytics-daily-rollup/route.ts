@@ -11,10 +11,11 @@ export const maxDuration = 300;
 
 const CRON = "analytics-daily-rollup";
 // Hourly runs of up to 12 days backfill the history in about a day and a half,
-// then refresh only the last few days. A run starts no new day after 200 s,
-// so a day's two queries (60 s each at most) end inside maxDuration.
+// then refresh only the last few days. A run starts no new day after 150 s,
+// leaving headroom for a day's two sequential 60 s queries plus DB storage
+// inside maxDuration (300 s).
 const MAX_DAYS_PER_RUN = 12;
-const START_BUDGET_MS = 200_000;
+const START_BUDGET_MS = 150_000;
 const INSERT_CHUNK = 1_000;
 
 // The same settings as account deletion (app/api/account/route.ts).
