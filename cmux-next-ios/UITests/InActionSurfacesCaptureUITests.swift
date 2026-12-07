@@ -342,11 +342,22 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
                           {
                               let toggle = app.switches["Show Trackpad"].firstMatch
                               guard toggle.waitForExistence(timeout: 20) else { return "no Show Trackpad" }
-                              if (toggle.value as? String) == "1" { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
-                              C.pause(0.5)
+                              let before = "\(toggle.value ?? "")"
+                              for target in [toggle.switches.firstMatch, toggle] where "\(toggle.value ?? "")" == before {
+                                  if target.exists { target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap() }
+                                  C.pause(0.6)
+                              }
                               return nil
                           },
                           { mbp(app) },
+                          {
+                              // Still a trackpad under the card: tuck it away by its notch, as the page says.
+                              _ = C.label(app, contains: "Could not connect").waitForExistence(timeout: 20)
+                              app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.475))
+                                  .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
+                              C.pause(1)
+                              return nil
+                          },
                       ])
                   }, expect: "Could not connect", timeout: 20),
             Scene(id: "ss-session-ended", args: ss, faults: found + "screenSharing.request=approved,screenSharing.stream=ended",
