@@ -135,11 +135,11 @@
 .github/workflows/cmux-next-frame-pacing.yml
 .github/workflows/cmux-next-generated-catch-up.yml
 .github/workflows/cmux-next-guards.yml
+.github/workflows/cmux-next-head-compile.yml
 .github/workflows/cmux-next-hot-verify.yml
 .github/workflows/cmux-next-hourly-full-tier.yml
 .github/workflows/cmux-next-ios-kit.yml
 .github/workflows/cmux-next-ios-verify-auto.yml
-.github/workflows/cmux-next-ios-verify-resume.yml
 .github/workflows/cmux-next-iphone-clips.yml
 .github/workflows/cmux-next-media.yml
 .github/workflows/cmux-next-merged-before-compile.yml
@@ -352,6 +352,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivitySocketSource.
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentIntegrations/SettingsAgentTools.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/HomeFilterPlaygroundSection.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentHome.swift
+Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPageProvider.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitHubRequest.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHost.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneModel.swift
@@ -623,7 +624,7 @@ cmux-next-ios/scripts/review.sh
 cmux-next-ios/scripts/testflight-build.sh
 cmux-next-ios/scripts/try.sh
 cmux-next-ios/verify/ACCEPTANCE.md
-cmux-next-ios/verify/agent-cli-hybrid
+cmux-next-ios/verify/agent-cli-hybrid/**
 cmux-next-ios/verify/alignment/alignscan.swift
 cmux-next-ios/verify/design/terminal/ACCEPTANCE.md
 cmux-next-ios/verify/parity-mac.md
@@ -989,6 +990,7 @@ release-notes/next/highlights/browser-sign-in-and-certificate-warning.md
 release-notes/next/highlights/sidebar-archive.md
 release-notes/next/kill-switches.json
 release-notes/next/retired-feed-announcements.json
+schemas/agent-bridge/contract.json
 schemas/deeplinks/agent-link.json
 schemas/defaults/cmux-next.json
 schemas/design-scale/design-scale.json
