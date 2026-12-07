@@ -191,7 +191,7 @@ were a transparent WebKit page (`pages/cookie-import`) inside the native glass. 
 this isn't styled well." The native card drew two labels and buttons of two different kinds,
 with Don't Show Again as loose gray text at another height.
 Leo, 2026-11-08: "i dont like this. 1. looks bad. 2. not glass. 3. talks about too much
-irrelevant shit". It is a toast now, with one line, drawn on the glass the window's toasts use
+irrelevant stuff". It is a toast now, with one line, drawn on the glass the window's toasts use
 (cmux-design-references `claude/live/sidebar-mobile-promo-banner`: an icon, one line, a link and
 a close button; `cursor/live/import-nudge-dismiss-on-hover`: a quiet nudge with a close button,
 not a banner).

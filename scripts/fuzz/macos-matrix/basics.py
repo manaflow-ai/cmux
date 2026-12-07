@@ -271,8 +271,8 @@ class Basics:
         state = self.cli("browser", btab, "state") if btab else {}
         if btab:
             self.cli("tab", btab, "show")
-        # OCR reads the big serif heading's "cm" as Cyrillic letters at times ("стux-matrix-page"): match the rest.
-        on_screen = self.sees("ux-matrix-page", 30)
+        # OCR reads the big serif heading's letters as Cyrillic at times ("стиx-matrix-page"): Eyes folds them back.
+        on_screen = self.sees(TITLE, 30)
         self.result["browser_tab"] = btab
         self.step("browser", bool(btab) and "error" not in waited and on_screen,
                   {"open": opened, "wait": waited, "state": state, "screen_shows_page": on_screen})

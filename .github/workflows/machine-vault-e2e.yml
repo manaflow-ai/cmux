@@ -432,7 +432,7 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 60
     env:
       E2E_STRIPE_TEST_KEY: ${{ secrets.E2E_STRIPE_TEST_KEY }}
@@ -565,8 +565,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Set up pinned Rust
@@ -603,7 +602,7 @@ jobs:
         if: inputs.share
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          if dpkg -s xvfb dbus-user-session x11-apps imagemagick >/dev/null 2>&1; then echo "xvfb dbus-user-session x11-apps imagemagick: already installed"; else sudo apt-get install -y xvfb dbus-user-session x11-apps imagemagick; fi
+          if dpkg -s xvfb dbus-user-session x11-apps imagemagick >/dev/null 2>&1; then echo "xvfb dbus-user-session x11-apps imagemagick: already installed"; else bash scripts/ci/apt-retry.sh -y xvfb dbus-user-session x11-apps imagemagick; fi
 
       - name: Build cmux-rd
         id: cmuxrd

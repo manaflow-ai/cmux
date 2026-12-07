@@ -50,7 +50,16 @@ pub struct Config {
     /// crates.io's sparse index and download bases (`crates`).
     pub crates_index: String,
     pub crates_dl: String,
+    /// How long one fetch may wait on the mirror (holding its wants, then local upload-pack's
+    /// first byte) before github.com answers it instead (`MIRROR_BOUND`).
+    pub mirror_bound: Duration,
 }
+
+/// A git-side stall in the mirror (a walk over many promisor packs, a held lock, a very large ref
+/// store on a loaded host) once held fetches through the cache for several times as long as the
+/// same fetch straight from github.com. Past this bound the fetch goes to github.com, and the
+/// mirror keeps working behind it.
+pub const MIRROR_BOUND: Duration = Duration::from_secs(20);
 
 impl Config {
     pub fn new(cache_root: PathBuf) -> Self {
@@ -68,6 +77,7 @@ impl Config {
             archive_cap: crate::archive::DEFAULT_CAP,
             crates_index: crate::crates::INDEX_UPSTREAM.to_owned(),
             crates_dl: crate::crates::DL_UPSTREAM.to_owned(),
+            mirror_bound: MIRROR_BOUND,
         }
     }
 }
@@ -150,6 +160,9 @@ pub fn app(state: Arc<State>) -> axum::routing::IntoMakeService<Router> {
     router(state).into_make_service()
 }
 
+/// Longest an upstream answer may go without a byte before the cache ends it.
+pub(crate) const UPSTREAM_READ_IDLE: Duration = Duration::from_secs(10 * 60);
+
 pub struct State {
     pub cfg: Config,
     pub auth: AuthCache,
@@ -178,8 +191,16 @@ impl State {
         {
             cmux_egress::allow_named(host);
         }
+        // An upstream that goes silent mid-answer (or never answers an access check) held its
+        // caller's fetch open with no end: connect had a bound, reads had none. A read idle this
+        // long ends the request; GitHub's side-band keepalives keep a slow pack under it (#75294).
+        // HTTP/1 upstream: over HTTP/2 every caller's fetch shared one connection to github.com
+        // (one TCP flow window for dozens of packs); 24 fetches each way, p50 33.5 s / p95 50.0 s
+        // over HTTP/1 against 35.6 s / 58.4 s over HTTP/2 (#76593).
         let http = cmux_egress::client_builder("cmux_git_cache::server")
             .connect_timeout(Duration::from_secs(15))
+            .read_timeout(UPSTREAM_READ_IDLE)
+            .http1_only()
             .redirect(reqwest::redirect::Policy::limited(5))
             .user_agent("git/cmux-git-cache")
             .build()
@@ -408,8 +429,11 @@ async fn passthrough(
 }
 
 /// `passthrough`, and with `tee` a copy of a 200 answer's bytes goes there as they stream by
-/// (the caller's pace is the slower of the two; the copy ends when the answer does or the
-/// caller hangs up).
+/// (the copy never slows the caller: when the mirror's writer falls 64 chunks behind, the copy
+/// stops there and the writer sees a short pack, which index-pack refuses, so nothing partial is
+/// kept; the copy also ends when the answer does or the caller hangs up). On a heavily loaded Mac,
+/// a writer that waited on the copy held the caller under 1 B/s for 60 s, and clones through the
+/// cache died `curl 28` while the same clone direct took 10 s.
 #[allow(clippy::too_many_arguments)]
 async fn forward(
     state: &State,
@@ -455,14 +479,19 @@ async fn forward(
     }
     let stats = state.stats.clone();
     let tee = tee.filter(|_| status == StatusCode::OK);
+    let behind = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stream = resp.bytes_stream().then(move |chunk| {
         let tee = tee.clone();
+        let behind = behind.clone();
         let stats = stats.clone();
         async move {
             if let Ok(bytes) = &chunk {
                 stats.upstream_bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-                if let Some(tee) = tee {
-                    let _ = tee.send(bytes.clone()).await;
+                if let Some(tee) = tee
+                    && !behind.load(Ordering::Relaxed)
+                    && tee.try_send(bytes.clone()).is_err()
+                {
+                    behind.store(true, Ordering::Relaxed);
                 }
             }
             chunk.map_err(std::io::Error::other)
@@ -628,16 +657,43 @@ async fn upload_pack(
     if pkt::filtered(&decoded) {
         Mirrors::mark_partial_only(&dir);
     }
-    let mut held = state
-        .mirrors
-        .ensure(&dir, &upstream_url, &state.peer_urls(route), auth.as_deref(), &wants)
-        .await;
+    let bound = state.cfg.mirror_bound;
+    let peers = state.peer_urls(route);
+    // Fetches were served in minutes on a busy host: each small fetch of a new tip waited on
+    // the mirror's own upstream fetch (up to `bound`), then on another clone's kept pack (up to
+    // `KEEP_WAIT`, 10 min), before github.com answered it. Only whole clones wait now.
+    let whole = pkt::whole_clone(&decoded, v2);
+    let ensured = tokio::time::timeout(
+        bound,
+        state.mirrors.ensure(&dir, &upstream_url, &peers, auth.as_deref(), &wants, whole),
+    )
+    .await;
+    let Ok(mut held) = ensured else {
+        // The mirror's own git is stuck or slow (dropping `ensure` ends its child): github.com
+        // answers now instead of after it, and one low-priority fill catches the mirror up.
+        state.fallback(
+            &key,
+            &format!("mirror did not answer within its {} s bound", bound.as_secs()),
+        );
+        if !Mirrors::partial_only(&dir) {
+            state.mirrors.fill_later(dir, upstream_url, auth.clone());
+        }
+        return upstream(raw).await;
+    };
     let mut keeper = None;
     if !held && !Mirrors::partial_only(&dir) {
         // One clone at a time writes upstream's pack into the mirror; the others wait for it
         // and are then served here instead of downloading the same pack again.
-        keeper = pkt::whole_clone(&decoded, v2).then(|| state.mirrors.try_keep(&dir)).flatten();
+        keeper = whole.then(|| state.mirrors.try_keep(&dir)).flatten();
+        // Single flight: a clone that checked the mirror before another clone's pack landed takes
+        // the keep right after that clone lets it go. The mirror now holds its wants, so it is
+        // served here instead of fetching and keeping the same pack a second time.
+        if keeper.is_some() && Mirrors::has_all(&dir, &wants).await {
+            keeper = None;
+            held = true;
+        }
         if keeper.is_none()
+            && whole
             && state.mirrors.wait_keep(&dir, crate::mirror::KEEP_WAIT).await
             && Mirrors::has_all(&dir, &wants).await
         {
@@ -698,8 +754,13 @@ async fn upload_pack(
         }
         return resp;
     }
-    let served = Served { key: key.clone(), caller: short(&caller).to_owned(), started };
-    match serve_local(state, &dir, v2, decoded, served).await {
+    let served = Served {
+        key: key.clone(),
+        caller: short(&caller).to_owned(),
+        started,
+        ready_in: started.elapsed(),
+    };
+    match serve_local(state, &dir, v2, decoded, served, bound).await {
         Ok(resp) => resp,
         Err(e) => {
             state.fallback(&key, &format!("local upload-pack: {e}"));
@@ -723,6 +784,9 @@ struct Served {
     key: String,
     caller: String,
     started: std::time::Instant,
+    /// From the request to local upload-pack's start (access check, holding the wants): the
+    /// part of a slow serve that is the mirror's, not the pack's.
+    ready_in: Duration,
 }
 
 /// `inner` with its last 4 bytes held back; at its end, `trailer` runs, and when those bytes
@@ -774,6 +838,7 @@ async fn serve_local(
     v2: bool,
     body: Vec<u8>,
     served: Served,
+    bound: Duration,
 ) -> Result<Response, String> {
     let sideband = pkt::sideband_pack(&body, v2);
     let mut cmd = git();
@@ -794,7 +859,14 @@ async fn serve_local(
         let _ = stdin.write_all(&body).await;
     });
     let mut first = vec![0u8; 64 << 10];
-    let n = stdout.read(&mut first).await.map_err(|e| e.to_string())?;
+    // Nothing has gone to the caller yet, so a local upload-pack that says nothing within the
+    // bound is dropped (cmux_process ends its group) and github.com answers instead.
+    let n = match tokio::time::timeout(bound, stdout.read(&mut first)).await {
+        Ok(read) => read.map_err(|e| e.to_string())?,
+        Err(_) => {
+            return Err(format!("no first byte within the mirror's {} s bound", bound.as_secs()));
+        }
+    };
     if n == 0 {
         let mut err = String::new();
         let _ = stderr.read_to_string(&mut err).await;
@@ -831,9 +903,10 @@ async fn serve_local(
     let stream = with_trailer(Box::pin(stream), move || {
         let secs = served.started.elapsed().as_secs_f64();
         eprintln!(
-            "git-cache: {} caller={} served by cache, {secs:.1} s ({} bytes local in total)",
+            "git-cache: {} caller={} served by cache, {secs:.1} s ({:.1} s before upload-pack; {} bytes local in total)",
             served.key,
             served.caller,
+            served.ready_in.as_secs_f64(),
             stats.local_bytes.load(Ordering::Relaxed)
         );
         stats_state.write(&stats);

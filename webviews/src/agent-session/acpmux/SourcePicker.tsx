@@ -6,6 +6,8 @@ import { focusRoute } from "../../ui/focusRoute";
 import { Input } from "../../ui/Input";
 import { Popover } from "../../ui/Popover";
 import { MenuFolderIcon, PlusIcon, SearchIcon } from "./ComposerPickers";
+import { GitHubCloudSetupCard } from "./GitHubCloudSetupCard";
+import { githubCloudSetupStateFromStatus, shouldShowGitHubCloudSetup } from "./githubCloudSetup";
 import { GitHubGlyph, LockIcon } from "./GitHubIcons";
 import { githubFolder, githubFolderRepo, githubFullName, matchingRepos, type GitHubPicker } from "./githubRepos";
 import { useT, type StringKey } from "./i18n";
@@ -135,7 +137,7 @@ export function SourcePicker({
       id: "github",
       label: t("project.github"),
       // Its label alone; only a click the host refused says why (#46018).
-      status: github.state.connectError ?? githubRowStatus(github.state, t),
+      status: github.state.connectError ?? githubRowStatus(github.state, githubSource(github.state).status, t),
       icon: "github",
       onAction: () => goTo("github"),
     });
@@ -295,6 +297,9 @@ export function SourcePicker({
       <PaletteScope {...step.scope} onBack={back} />
     </>
   );
+  const githubSetup = page === "github" && github ? githubCloudSetupStateFromStatus(github.state.status) : undefined;
+  const showGitHubOnboarding = githubSetup !== undefined && shouldShowGitHubCloudSetup(githubSetup);
+  const githubWant = github ? (githubFullName(typed) ?? githubFolderRepo(current) ?? github.state.missing) : undefined;
 
   return (
     <Popover
@@ -328,6 +333,21 @@ export function SourcePicker({
             onSubmit={() => clone.run(query)}
             onBack={back}
           />
+        ) : showGitHubOnboarding && github ? (
+          <>
+            <div className="acpmux-add-project-search">{scope}</div>
+            <GitHubCloudSetupCard
+              compact
+              {...(githubSetup.localAccount ? { localAccount: githubSetup.localAccount } : {})}
+              {...(github.state.connectError ? { error: github.state.connectError } : {})}
+              onChooseApp={() => {
+                if (github.onSetAuthMode) github.onSetAuthMode("app", githubWant);
+                else github.onConnect(githubWant);
+              }}
+              onChooseLocal={() => github.onSetAuthMode?.("local")}
+              onSkip={() => github.onSetAuthMode?.("none")}
+            />
+          </>
         ) : (
           <SourceList
             rows={step.rows}
@@ -589,7 +609,8 @@ function cloudRows(
       if (folder.peer !== machine.peer || !matchesSourceQuery(`${folder.label} ${folder.id}`, typed)) continue;
       rows.push({
         id: folder.id,
-        label: folder.label,
+        // The machine's home reads as that, not as a bare "~".
+        label: folder.home ? t("source.cloudHome") : folder.label,
         status: folder.id,
         icon: "folder",
         path: folder.id,
@@ -603,11 +624,12 @@ function cloudRows(
     for (const folder of folders) {
       if (peers.has(folder.peer)) continue;
       peers.add(folder.peer);
-      if (!matchesSourceQuery(folder.machine, typed)) continue;
+      if (!matchesSourceQuery(`${folder.machine} ${folder.note ?? ""}`, typed)) continue;
       rows.push({
         id: folder.peer,
         label: folder.machine,
-        status: folder.stage,
+        // The chat the machine ran last tells it from the others; then its state, when it is not up.
+        status: [folder.note, folder.stage].filter(Boolean).join(" · ") || undefined,
         icon: "folder",
         ...(folder.disabled ? { disabled: true } : {}),
         onAction: () => onMachine(folder),

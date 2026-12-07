@@ -8200,6 +8200,7 @@
         "github.requireOrgAdmin",
         "github.repoAllowList",
         "github.allowWorkflows",
+        "github.allowPersonalLoginProxy",
         "integrations.allowedProviders",
         "mcp.server",
         "mcp.remoteTransport",
@@ -9884,6 +9885,13 @@
                   "kind": "primitive",
                   "name": "boolean"
                 }
+              },
+              "allow_personal_login_proxy": {
+                "required": false,
+                "type": {
+                  "kind": "primitive",
+                  "name": "boolean"
+                }
               }
             }
           }
@@ -10151,6 +10159,28 @@
           }
         },
         "github.allowWorkflows": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "value": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "boolean"
+                }
+              },
+              "mode": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "PolicyMode"
+                }
+              }
+            }
+          }
+        },
+        "github.allowPersonalLoginProxy": {
           "required": false,
           "type": {
             "kind": "object",
@@ -69193,6 +69223,9 @@
                   },
                   "allow_workflows": {
                     "type": "boolean"
+                  },
+                  "allow_personal_login_proxy": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -69315,6 +69348,13 @@
                     "kind": "primitive",
                     "name": "boolean"
                   }
+                },
+                "allow_personal_login_proxy": {
+                  "required": false,
+                  "type": {
+                    "kind": "primitive",
+                    "name": "boolean"
+                  }
                 }
               }
             }
@@ -69417,6 +69457,9 @@
               },
               "allow_workflows": {
                 "type": "boolean"
+              },
+              "allow_personal_login_proxy": {
+                "type": "boolean"
               }
             },
             "additionalProperties": true
@@ -69501,6 +69544,9 @@
                     ]
                   },
                   "allow_workflows": {
+                    "type": "boolean"
+                  },
+                  "allow_personal_login_proxy": {
                     "type": "boolean"
                   }
                 },
@@ -89756,6 +89802,22 @@
                 ],
                 "additionalProperties": true
               },
+              "github.allowPersonalLoginProxy": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
               "integrations.allowedProviders": {
                 "type": "object",
                 "properties": {
@@ -90753,6 +90815,22 @@
                 ],
                 "additionalProperties": true
               },
+              "github.allowPersonalLoginProxy": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
               "integrations.allowedProviders": {
                 "type": "object",
                 "properties": {
@@ -91435,6 +91513,7 @@
               "github.requireOrgAdmin",
               "github.repoAllowList",
               "github.allowWorkflows",
+              "github.allowPersonalLoginProxy",
               "integrations.allowedProviders",
               "mcp.server",
               "mcp.remoteTransport",
@@ -91801,6 +91880,22 @@
                 "additionalProperties": true
               },
               "github.allowWorkflows": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "github.allowPersonalLoginProxy": {
                 "type": "object",
                 "properties": {
                   "value": {
@@ -92659,6 +92754,7 @@
               "github.requireOrgAdmin",
               "github.repoAllowList",
               "github.allowWorkflows",
+              "github.allowPersonalLoginProxy",
               "integrations.allowedProviders",
               "mcp.server",
               "mcp.remoteTransport",
@@ -92887,6 +92983,22 @@
                 "additionalProperties": true
               },
               "github.allowWorkflows": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "github.allowPersonalLoginProxy": {
                 "type": "object",
                 "properties": {
                   "value": {

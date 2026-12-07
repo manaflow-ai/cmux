@@ -10,6 +10,8 @@ public struct DaemonConnectionConfiguration: Sendable {
     public var retry: RetryPolicy
     /// A connection that stays up this long resets the reconnect backoff.
     public var healthyAfter: Duration
+    /// Spacing of the subscribes after the daemon ends the event subscription (``ResubscribePolicy``).
+    public var resubscribe: ResubscribePolicy = .standard
     /// The connection asks the daemon this often whether it still answers;
     /// `heartbeatMisses` unanswered asks in a row mark it not answering
     /// (`DaemonConnection.daemonAnswering`) while its process is alive, and close a
