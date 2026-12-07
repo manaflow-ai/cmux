@@ -350,6 +350,14 @@ impl From<ReaderFailure> for ProviderClientError {
 type PendingResponse = Result<Vec<u8>, ReaderFailure>;
 
 #[cfg(unix)]
+struct PendingRequest {
+    id: OpaqueId,
+    id_key: String,
+    receiver: mpsc::Receiver<PendingResponse>,
+    deadline: Instant,
+}
+
+#[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReceivedProviderEvent {
     pub(crate) event: ProviderEvent,
@@ -1188,6 +1196,15 @@ impl ProviderClient {
     where
         T: DeserializeOwned,
     {
+        let pending = self.start_request(request, timeout)?;
+        self.finish_request(pending)
+    }
+
+    fn start_request(
+        &self,
+        request: ProviderRequest,
+        timeout: Duration,
+    ) -> ProviderResult<PendingRequest> {
         self.ensure_live()?;
         let sequence = self.inner.next_request_id.fetch_add(1, Ordering::Relaxed);
         let id = OpaqueId::new(format!("cmux-{sequence}"))
@@ -1224,26 +1241,89 @@ impl ProviderClient {
             return Err(error);
         }
 
-        let mut frame = match receiver.recv_timeout(timeout) {
-            Ok(Ok(frame)) => frame,
-            Ok(Err(failure)) => return Err(failure.into()),
-            Err(RecvTimeoutError::Timeout) => {
-                self.remove_pending(&id_key);
-                return Err(ProviderClientError::Timeout);
-            }
-            Err(RecvTimeoutError::Disconnected) => return Err(ProviderClientError::Disconnected),
-        };
+        Ok(PendingRequest { id, id_key, receiver, deadline: Instant::now() + timeout })
+    }
+
+    fn finish_request<T>(&self, pending: PendingRequest) -> ProviderResult<(T, Vec<String>)>
+    where
+        T: DeserializeOwned,
+    {
+        let PendingRequest { id, id_key, receiver, deadline } = pending;
+        let mut frame =
+            match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(Ok(frame)) => frame,
+                Ok(Err(failure)) => {
+                    self.remove_pending(&id_key);
+                    return Err(failure.into());
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    self.remove_pending(&id_key);
+                    return Err(ProviderClientError::Timeout);
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.remove_pending(&id_key);
+                    return Err(ProviderClientError::Disconnected);
+                }
+            };
         let decoded = serde_json::from_slice(&frame);
         frame.zeroize();
-        let response: ResponseEnvelope<T> = decoded?;
+        let response: ResponseEnvelope<T> = match decoded {
+            Ok(response) => response,
+            Err(error) => {
+                self.remove_pending(&id_key);
+                return Err(error.into());
+            }
+        };
         if response.id != id {
+            self.remove_pending(&id_key);
             return Err(ProviderClientError::Protocol(
                 "response identifier did not match its request".to_string(),
             ));
         }
-        match response.response {
+        let result = match response.response {
             ProviderResponse::Success(result) => Ok((result, response.capabilities)),
             ProviderResponse::Failure(error) => Err(ProviderClientError::Provider(error)),
+        };
+        self.remove_pending(&id_key);
+        result
+    }
+
+    /// Sends lifecycle and workspace snapshots in protocol order before waiting
+    /// for either response. These reads are independent, and keeping both
+    /// requests pending removes one remote round trip from provider-managed
+    /// workspace startup and refresh.
+    pub(crate) fn machine_lifecycle_and_workspace_snapshots(
+        &self,
+        lifecycle_scope_id: OpaqueId,
+        lifecycle_known_revision: Option<u64>,
+        workspace_machine_id: OpaqueId,
+        workspace_known_revision: Option<u64>,
+    ) -> ProviderResult<(MachineLifecycleSnapshotResult, WorkspaceSnapshotResult)> {
+        self.require_capability(MACHINE_LIFECYCLE_CAPABILITY)?;
+        self.require_capability(WORKSPACE_LIFECYCLE_CAPABILITY)?;
+        let lifecycle = ProviderRequest::MachineLifecycleSnapshot(MachineLifecycleSnapshotParams {
+            scope_id: lifecycle_scope_id,
+            known_revision: lifecycle_known_revision,
+        });
+        let workspace = ProviderRequest::WorkspaceSnapshot(WorkspaceSnapshotParams {
+            machine_id: workspace_machine_id,
+            known_revision: workspace_known_revision,
+        });
+        let lifecycle_timeout = self.deadline_for(&lifecycle)?;
+        let workspace_timeout = self.deadline_for(&workspace)?;
+        let lifecycle = self.start_request(lifecycle, lifecycle_timeout)?;
+        let workspace = match self.start_request(workspace, workspace_timeout) {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                self.remove_pending(&lifecycle.id_key);
+                return Err(error);
+            }
+        };
+        let lifecycle_result = self.finish_request(lifecycle);
+        let workspace_result = self.finish_request(workspace);
+        match (lifecycle_result, workspace_result) {
+            (Ok((lifecycle, _)), Ok((workspace, _))) => Ok((lifecycle, workspace)),
+            (Err(error), _) | (_, Err(error)) => Err(error),
         }
     }
 
