@@ -29,7 +29,7 @@ final class AppBrowserHost {
     private var inputObservation: ProviderInputObservation?
     private var inputLeaseObservation: ProviderLeaseObservation?
     /// Follows `browser.showAgentCursor` (`follow(_:)`).
-    private var agentCursorSettingObservation: Task<Void, Never>?
+    private var agentCursorSettingObservation: SettingsPrefToken?
     /// The agent cursor of `cmux browser <tab>` page commands.
     let pageInputCursor: AppPageInputCursor
 
@@ -112,15 +112,10 @@ final class AppBrowserHost {
     /// every window's agent cursors go; on again, the next input draws.
     func follow(_ settings: SettingsController) {
         agentCursorSettingObservation?.cancel()
-        // task-owner: lives as long as the host; event-driven (Observation)
-        agentCursorSettingObservation = Task { [weak self] in
-            for await shown in ObservationStream({ settings.snapshot.browserShowAgentCursor }) {
-                guard let self else { return }
-                self.inputBridge.isEnabled = shown
-                if !shown, let services = self.services {
-                    for slot in AgentCursorWiring.slots(in: services) { slot.removeAll() }
-                }
-            }
+        agentCursorSettingObservation = settings.prefs.onChange(\.browserShowAgentCursor) { [weak self] shown in
+            guard let self else { return }
+            self.inputBridge.isEnabled = shown
+            if !shown, let services = self.services { for slot in AgentCursorWiring.slots(in: services) { slot.removeAll() } }
         }
     }
 

@@ -58,7 +58,7 @@ extension SettingsController {
         previewed.themeDensity = themeDensity
         applier.apply(previewed)
         previewingKey = first.0.id
-        previewSnapshot = previewed
+        previewSnapshot = previewed; prefs.syncPreview(previewed)
         return true
     }
 
@@ -73,7 +73,7 @@ extension SettingsController {
     public func endPreview() {
         guard previewingKey != nil else { return }
         previewingKey = nil
-        previewSnapshot = nil
+        previewSnapshot = nil; prefs.syncPreview(nil)
         applier.apply(snapshot)
     }
 
@@ -90,7 +90,10 @@ extension SettingsController {
         previewingKey = nil
         await reload()
         // A preview that started while the write reloaded keeps showing.
-        if previewingKey == nil { previewSnapshot = nil }
+        if previewingKey == nil {
+            previewSnapshot = nil
+            syncPrefSlices(loaded: rawSnapshot, preview: nil)
+        }
     }
 
     /// `root` with `path` set to `value` (nil removes it), creating objects

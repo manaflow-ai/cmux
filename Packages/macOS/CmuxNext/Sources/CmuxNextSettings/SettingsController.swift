@@ -22,7 +22,7 @@ public final class SettingsController {
     /// unsupported chords, and shortcut conflicts.
     public private(set) var diagnostics: [SettingsDiagnostic] = []
     /// The last snapshot that loaded (even if nothing changed).
-    public private(set) var snapshot: CmuxConfigSnapshot = .empty
+    public private(set) var snapshot: CmuxConfigSnapshot = .empty; @ObservationIgnored public let prefs = SettingsPrefSlices()
     /// The dotted key the palette previews now (`preview`), or nil.
     public internal(set) var previewingKey: String?
     /// The snapshot a preview shows, or nil while none does (`preview`).
@@ -561,7 +561,7 @@ public final class SettingsController {
                 ProcessFontSmoothing.applyLive(loaded.snapshot.fontSmoothing)
             }
             let effective = loaded.effective
-            snapshot = loaded.snapshot
+            snapshot = loaded.snapshot; prefs.sync(loaded: loaded.snapshot, preview: nil)
             themeFile = loaded.themes.overlay
             rootUnderThemeFile = loaded.themes.base
             if watcher != nil, themeWatchers?.name != loaded.themes.overlay?.name { watchThemeFiles(named: loaded.themes.overlay?.name) }

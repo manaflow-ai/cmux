@@ -30,7 +30,7 @@ extension AppServices {
         Task { [weak self, weak settings] in
             guard let settings else { return }
             await settings.waitForLoad(atLeast: 1)
-            for await github in ObservationStream({ settings.snapshot.feedGitHub }) {
+            for await github in ObservationStream({ settings.prefs.slice(\.feedGitHub) }) {
                 self?.feed.configureGitHub(enabled: github.enabled, pollIntervalSeconds: github.pollIntervalSeconds)
             }
         }

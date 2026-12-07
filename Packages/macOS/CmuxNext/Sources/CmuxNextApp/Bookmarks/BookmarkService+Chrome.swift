@@ -117,12 +117,7 @@ extension BookmarkService {
 extension BookmarkService {
     /// Follows `browser.showBookmarksBar` in cmux.json.
     func follow(_ settings: SettingsController) {
-        // task-owner: lives as long as the service; event-driven (Observation)
-        barObservation = Task { [weak self] in
-            for await shown in ObservationStream({ settings.snapshot.browserShowBookmarksBar }) {
-                self?.setBarShown(shown)
-            }
-        }
+        barObservation = settings.prefs.onChange(\.browserShowBookmarksBar) { [weak self] shown in self?.setBarShown(shown) }
         followFolderIcons()
     }
 }

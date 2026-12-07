@@ -9,7 +9,7 @@ extension PaneContentView {
         let pinned = isBandActive
         if pinned { releaseBand() }
         old?.view.removeFromSuperview()
-        if let view = toolbar?.view { addSubview(view, positioned: .above, relativeTo: stripView); view.strip = stripView }
+        if let view = toolbar?.view { addSubview(view, positioned: .above, relativeTo: stripView); view.strip = stripView; if chromeGate.isPaused { view.setRestObservationPaused(true) } }
         if pinned { updateBand() }
         needsLayout = true
     }

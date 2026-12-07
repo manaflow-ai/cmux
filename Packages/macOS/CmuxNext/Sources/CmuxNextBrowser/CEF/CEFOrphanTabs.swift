@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import Foundation
 
 /// Tabs Chromium creates itself (target=_blank, window.open,
@@ -13,6 +14,14 @@ final class CEFOrphanTabs {
     /// Tabs Chromium created in no window or in a window cmux does not host,
     /// waiting for the fork to insert them into a pane window (fork API 8).
     var unplaced: [Int32: CEFCreatedBy] = [:]
+    /// When each browser entered `unplaced`, so browsers the fork never inserts into a pane window
+    /// are closed after ``unplacedTTL`` instead of leaking an orphan renderer process forever.
+    private var unplacedAt: [Int32: ContinuousClock.Instant] = [:]
+    private let unplacedReaper = DemandTimer(owner: "CEFOrphanTabs.unplacedReaper")
+    /// Maximum time an unplaced Chromium browser may wait for fork insertion before reaping.
+    static let unplacedTTL: Duration = .seconds(10)
+    /// Clock seam for tests.
+    var now: () -> ContinuousClock.Instant = { .now }
     /// The display events (load, address, title, favicon, progress) of browsers Chromium created
     /// that no tab owns yet, in order. Chromium starts the new tab's load at once, while its
     /// adoption waits for the fork's insertion and a main-actor turn: dropped, the tab showed no
@@ -49,7 +58,7 @@ final class CEFOrphanTabs {
             return
         }
         if runtime.forkAPIVersion >= 8 {
-            unplaced[browser] = created
+            trackUnplaced(browser, created: created)
             return
         }
         // The opener's pane (a popup, a link); else the last shown pane.
@@ -62,6 +71,8 @@ final class CEFOrphanTabs {
         guard let created = unplaced[browser], runtime.tabsByBrowser[browser] == nil,
               let host = runtime.hosts.values.first(where: { $0.owns(window: window) }) else { return }
         unplaced[browser] = nil
+        unplacedAt[browser] = nil
+        rescheduleUnplacedReaper()
         guard let disposition = linkDisposition(browser: browser, created: created) else { return }
         let placement = runtime.takePlacement(window: window, fallback: disposition, created: created)
         // The event arrives inside Chromium's tab strip notification, which
@@ -128,7 +139,7 @@ final class CEFOrphanTabs {
             } else if runtime.forkAPIVersion >= 8 {
                 var created = CEFCreatedBy.none
                 created.url = orphan.url
-                unplaced[orphan.browser] = created
+                trackUnplaced(orphan.browser, created: created)
             } else {
                 moveIntoShownPane(browser: orphan.browser, disposition: .foregroundTab, url: orphan.url)
             }
@@ -140,7 +151,44 @@ final class CEFOrphanTabs {
     func closedUnregistered(_ browser: Int32) {
         ledger.closedUnregistered(browser)
         unplaced[browser] = nil
+        unplacedAt[browser] = nil
         earlyEvents[browser] = nil
+        rescheduleUnplacedReaper()
+    }
+
+    private func trackUnplaced(_ browser: Int32, created: CEFCreatedBy) {
+        unplaced[browser] = created
+        unplacedAt[browser] = now()
+        rescheduleUnplacedReaper()
+    }
+
+    private func rescheduleUnplacedReaper() {
+        guard let earliest = unplacedAt.values.min() else {
+            unplacedReaper.cancel()
+            return
+        }
+        let deadline = earliest.advanced(by: Self.unplacedTTL)
+        let current = now()
+        let wait = current < deadline ? current.duration(to: deadline) : .zero
+        unplacedReaper.schedule(after: wait) { @MainActor [weak self] in self?.reapExpiredUnplaced() }
+    }
+
+    func reapExpiredUnplaced() {
+        let current = now()
+        var expired: [Int32] = []
+        for (browser, insertedAt) in unplacedAt where insertedAt.duration(to: current) >= Self.unplacedTTL {
+            expired.append(browser)
+        }
+        for browser in expired {
+            unplaced[browser] = nil
+            unplacedAt[browser] = nil
+            earlyEvents[browser] = nil
+            if runtime.tabsByBrowser[browser] == nil, !ledger.isClosed(browser) {
+                runtime.logger.notice("reaping unplaced orphan CEF browser \(browser, privacy: .public) after \(Self.unplacedTTL, privacy: .public)")
+                runtime.shim?.close(browser)
+            }
+        }
+        rescheduleUnplacedReaper()
     }
 
     /// Keeps `event` of `browser` for its tab when that browser waits for adoption; false

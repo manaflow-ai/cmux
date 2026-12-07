@@ -15,21 +15,18 @@ final class BrowserEnginePreference {
     /// The live `browser.siteEngines`, plus `browser.learnedWebKitSites` on WebKit with the `learned`
     /// DRM fallback (`BrowserDRMFallback`): sites that open in a set engine.
     var siteEngines: BrowserSiteEngines = .fallback
-    @ObservationIgnored private var observation: Task<Void, Never>?
+    @ObservationIgnored private var observation: SettingsPrefToken?
     @ObservationIgnored private var siteObservation: Task<Void, Never>?
 
     /// Applies every loaded snapshot's value.
     func follow(_ settings: SettingsController) {
         observation?.cancel()
-        observation = Task { [weak self] in
-            for await engine in ObservationStream({ settings.snapshot.browserDefaultEngine }) {
-                guard let self else { return }
-                if self.defaultEngine != engine { self.defaultEngine = engine }
-            }
+        observation = settings.prefs.onChange(\.browserDefaultEngine) { [weak self] engine in
+            if let self, self.defaultEngine != engine { self.defaultEngine = engine }
         }
         siteObservation?.cancel()
         siteObservation = Task { [weak self] in
-            for await rules in ObservationStream({ BrowserDRMFallback(variant: VariantSwitch.browserDRMFallback.current).rules(settings.snapshot.browserSiteEngines) }) {
+            for await rules in ObservationStream({ BrowserDRMFallback(variant: VariantSwitch.browserDRMFallback.current).rules(settings.prefs.slice(\.browserSiteEngines)) }) {
                 guard let self else { return }
                 if self.siteEngines != rules { self.siteEngines = rules }
             }

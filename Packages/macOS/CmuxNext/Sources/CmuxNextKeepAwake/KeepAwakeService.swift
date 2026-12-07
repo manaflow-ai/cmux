@@ -59,14 +59,14 @@ public final class KeepAwakeService {
                 item: { workspace in
                     let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
                     // The command facts are read only while the setting is on, so off, no tab wakes this.
-                    let commands = settings.snapshot.sessions.keepAwakeForCommands ? KeepAwakeCommands.of(tabs) : KeepAwakeCommands()
+                    let commands = settings.prefs.slice(\.sessions).keepAwakeForCommands ? KeepAwakeCommands.of(tabs) : KeepAwakeCommands()
                     return WorkspaceWork(agentsWorking: StatusMapping.shared.isWorking(tabs: tabs), commands: commands.commands)
                 })
             self?.work = work
             work.start()
             // Three cells: the settings, the acpmux sessions (a chat with no tab showing it) and the feed's items.
             for await (sessions, chatWorks, facts) in ObservationStream({
-                (settings.snapshot.sessions, AgentTurnStateStore.shared.hasWorkingSession, work.observedItems ?? [])
+                (settings.prefs.slice(\.sessions), AgentTurnStateStore.shared.hasWorkingSession, work.observedItems ?? [])
             }) {
                 guard let self else { return }
                 self.commands = KeepAwakeCommands(commands: facts.flatMap(\.commands))
