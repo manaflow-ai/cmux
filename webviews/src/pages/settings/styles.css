@@ -1262,6 +1262,7 @@ mark {
   width: var(--accounts-mark-width);
 }
 
+.accounts-service-icon-cmux,
 .accounts-avatar {
   position: relative;
   display: inline-flex;
@@ -1272,6 +1273,43 @@ mark {
   height: var(--ds-space-8);
   border-radius: 50%;
   overflow: hidden;
+}
+
+.accounts-row-signed-out {
+  align-items: center;
+  text-align: center;
+}
+
+.accounts-row-signed-out > .row-main {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-3);
+  width: 100%;
+}
+
+.accounts-row-signed-out > .row-main > .row-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-right: 0;
+  max-width: none;
+  text-align: center;
+}
+
+.accounts-row-signed-out .accounts-title-line {
+  justify-content: center;
+}
+
+.accounts-row-signed-out > .row-main > .row-control {
+  margin-left: 0;
+  justify-content: center;
+}
+
+.accounts-row-signed-out > .accounts-body {
+  padding-left: 0;
+  align-items: center;
+  text-align: center;
 }
 
 .accounts-avatar-photo {

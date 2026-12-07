@@ -147,10 +147,12 @@ test("cmux's row shows the signed-in account and Sign Out runs cmux.signOut", as
   expect(row().querySelector(".row-title")?.textContent).toBe("Sam Okafor");
   expect(row().textContent).toContain("sam@example.com");
   expect(row().querySelector('[data-account-avatar="initials"]')?.textContent).toBe("SO");
+  expect(row().hasAttribute("data-signed-out")).toBe(false);
   expect(page.container.querySelector('[data-card="slack-connection"]')).toBeNull();
   await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.signOut"]')!.click());
   await settle();
   expect(page.provider.accountRuns.at(-1)).toEqual({ action: "cmux.signOut" });
+  expect(row().hasAttribute("data-signed-out")).toBe(true);
   expect(row().querySelector(".accounts-status")).toBeNull();
   expect(row().querySelector(".row-title")?.textContent).toBe("cmux Account");
   expect(row().querySelector('[data-account-avatar="placeholder"]')).not.toBeNull();

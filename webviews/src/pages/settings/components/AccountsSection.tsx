@@ -162,11 +162,16 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
   const store = useStore();
   const showStatus = cmux.busy;
   const displayTitle = cmux.name?.trim() || cmux.title;
+  const signedOut = cmux.statusKind !== "success" && !cmux.name?.trim() && !cmux.detail;
   const subtitle =
     cmux.detail ??
     (cmux.statusKind !== "success" && !cmux.name?.trim() ? "Sign in to sync GitHub, teams, and Cloud machines" : null);
   return (
-    <div className="row accounts-row" data-account="cmux">
+    <div
+      className={signedOut ? "row accounts-row accounts-row-signed-out" : "row accounts-row"}
+      data-account="cmux"
+      data-signed-out={signedOut ? "" : undefined}
+    >
       <div className="row-main">
         <CmuxAvatar cmux={cmux} />
         <div className="row-label">
