@@ -110,6 +110,8 @@ def wait_for_paint(events, session, begin, deadline):
             continue
         when = datetime.fromisoformat(packet["timestamp"]).timestamp()
         if when < begin:
+            if not forced_reveal and PAINT.search(message):
+                last_mark = "session painted before selection"
             continue
         if forced_reveal:
             # Older builds emit a paint receipt when the native fallback uncovers the pane.
@@ -284,17 +286,19 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
             samples = []
             for index, (local_id, remote_id) in enumerate(sessions, 1):
                 routes = [("local", local_id), ("peer", remote_id if cold_peer else mirrors[remote_id])]
-                if index % 2 == 0:
+                # End on a measured local selection when relaunch will reuse the active workspace.
+                if index % 2 == 0 or (relaunch_app and index == pairs):
                     routes.reverse()
                 for route, session in routes:
                     name = f"Workspace open benchmark {index} {route}"
-                    precreate = workspace_fill and (not cold_peer or route == "local")
+                    # A cold sample opens its target just before selection on both routes.
+                    precreate = workspace_fill and not cold_peer
                     workspace = open_chat_workspace(app, session, name) if precreate else None
                     samples.append((index, route, session, name, workspace))
 
             topology = app.call("snapshot.get")
             shown = len(((topology.get("topology") or topology).get("workspaces")) or [])
-            target_workspaces = pairs if cold_peer else 2 * pairs
+            target_workspaces = 0 if cold_peer else 2 * pairs
             if workspace_fill and shown < workspace_fill + target_workspaces:
                 raise RuntimeError(f"only {shown} workspaces appear in the app's topology")
             report["load"] = {"extra_workspaces": workspace_fill, "workspaces_seen": shown,
@@ -354,12 +358,9 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                               flush=True)
 
                     if relaunch_app:
-                        _, _, local_session, _, local_workspace = next(item for item in reversed(samples) if item[1] == "local")
-                        if session != local_session:
-                            selected = select_workspace(app, events, local_session, local_workspace, timeout)
-                            if selected["status"] != "painted":
-                                raise RuntimeError("could not paint the local workspace before relaunch")
-                        report["relaunch"] = measure_relaunch(side, bundle, socket, pid, local_session, events,
+                        if sample["status"] != "painted":
+                            raise RuntimeError("could not paint the local workspace before relaunch")
+                        report["relaunch"] = measure_relaunch(side, bundle, socket, pid, session, events,
                                                             relaunch_app, local_socket, live_sessions, expected_source)
                     if live_sessions:
                         later = stream_latest(local_socket, live_sessions)
