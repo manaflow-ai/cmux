@@ -762,7 +762,7 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
     );
     let failures = failures.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let ends = ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    Ok(summary(
+    Ok(tally::summary(
         say,
         [ended.load(Ordering::SeqCst), failed.load(Ordering::SeqCst), lost.load(Ordering::SeqCst)],
         reconnects,
@@ -770,32 +770,6 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         &ends,
         carried_over,
     ))
-}
-
-/// `run`'s summary. `turns`, `failed`, `cut` and `reconnects` are as they always were (`counts`
-/// is the first three); the rest say why: the refused starts with their error text, how the
-/// ended turns ended, and how many chats an earlier run had left mid-turn.
-fn summary(
-    say: String,
-    counts: [usize; 3],
-    reconnects: usize,
-    failures: &tally::Failures,
-    ends: &tally::Ends,
-    carried_over: usize,
-) -> Value {
-    let [turns, failed, cut] = counts;
-    json!({
-        "ok": true,
-        "say": say,
-        "turns": turns,
-        "failed": failed,
-        "cut": cut,
-        "reconnects": reconnects,
-        "failures": failures.listed(),
-        "ends": ends.listed(),
-        "approval_timeouts": ends.approval_timeouts,
-        "carried_over": carried_over,
-    })
 }
 
 /// Which of `sessions` acpmux lists as mid-turn now (one `_acpmux/sessions` list). When the

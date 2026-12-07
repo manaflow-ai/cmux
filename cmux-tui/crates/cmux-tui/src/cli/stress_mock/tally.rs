@@ -132,6 +132,32 @@ impl Ends {
     }
 }
 
+/// `run`'s summary. `turns`, `failed`, `cut` and `reconnects` are as they always were (`counts`
+/// is the first three); the rest say why: the refused starts with their error text, how the
+/// ended turns ended, and how many chats an earlier run had left mid-turn.
+pub(super) fn summary(
+    say: String,
+    counts: [usize; 3],
+    reconnects: usize,
+    failures: &Failures,
+    ends: &Ends,
+    carried_over: usize,
+) -> Value {
+    let [turns, failed, cut] = counts;
+    json!({
+        "ok": true,
+        "say": say,
+        "turns": turns,
+        "failed": failed,
+        "cut": cut,
+        "reconnects": reconnects,
+        "failures": failures.listed(),
+        "ends": ends.listed(),
+        "approval_timeouts": ends.approval_timeouts,
+        "carried_over": carried_over,
+    })
+}
+
 /// Which of `sessions` are mid-turn in acpmux's session rows (`_acpmux/sessions`): running, or
 /// waiting on an approval, from a `run` before this one. A chat with no row is not.
 pub(super) fn mid_turn(sessions: &[String], rows: &[Value]) -> Vec<bool> {

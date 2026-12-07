@@ -550,7 +550,7 @@ fn a_turns_end_is_read_from_the_chats_last_turn() {
 /// The summary the benchmark reads: its old fields as they were, the new ones beside them.
 #[test]
 fn the_run_summary_keeps_its_fields_and_adds_why() {
-    use super::tally::{End, Ends, Failures};
+    use super::tally::{End, Ends, Failures, summary};
     let mut failures = Failures::default();
     failures.record("web-app-001", "s1", "unknown harness codex", 4.0);
     let mut ends = Ends::default();
