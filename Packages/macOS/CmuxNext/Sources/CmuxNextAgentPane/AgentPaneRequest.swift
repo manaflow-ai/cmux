@@ -118,7 +118,8 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `OWNER/REPO` and the chat's own link, each dropped when malformed.
     case runAction(String, session: String? = nil, environment: String? = nil, handoff: String? = nil, app: String? = nil,
                    repo: String? = nil, returnTo: String? = nil, org: String? = nil, mode: String? = nil,
-                   queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil)
+                   queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil,
+                   section: String? = nil)
     /// `editors.list`: the code editors installed on this Mac, the default first (the page's Open In ▸ submenus).
     case editorsList
     /// The new-tab project picker asked for the explicit Browse… fallback.
@@ -229,6 +230,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `cloud.answerStart {key, id, answer}`: the button the person clicked on a question a Cloud
     /// start asks in its card (``AgentPaneCloudAsks``).
     case cloudAnswerStart(AgentPaneCloudAnswer)
+    /// `cloud.inference.consent {title, lines, agree, decline, value}`: the shared-data consent, asked in the
+    /// app's own dialog (``AgentPaneInferenceConsent``, ``AgentPaneModel/onInferenceConsent``).
+    case cloudInferenceConsent(AgentPaneInferenceConsent)
     /// `sandbox.state {wait?}`: this pane's Sandboxed send, for a page that reloaded while it ran
     /// (``AgentPaneSandboxRuns/state(wait:)``).
     case sandboxState(wait: Bool)

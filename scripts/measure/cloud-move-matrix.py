@@ -39,6 +39,19 @@ from pathlib import Path
 FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "CMUX_AGENT_SESSION", "CMUX_SESSION_ID", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID")
 FOREIGN_PREFIXES = ("ACPMUX_",)
 
+# The move refusal that hides which daemon had no acpmux (agent_transfer.rs Refusal::Unavailable), and what the rig
+# then reads on the machine: each daemon's HOME and acpmux variables (no HOME: no transfer host and no acpmux socket;
+# ACPMUX_SOCKET: no starter), acpmux's processes, homes and sockets, and what the machine's CLI says of its acpmux.
+UNAVAILABLE = "no acpmux or host to move chats with"
+VM_ACPMUX_PROBE = r"""echo "user=$(id -un) HOME=$HOME"
+for p in $(pgrep -u "$(id -u)" -x "cmux|cmux-tui" 2>/dev/null | head -5); do
+  echo "daemon $p: $(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null | head -c 300)"
+  tr '\0' '\n' </proc/$p/environ 2>/dev/null | grep -E '^(HOME|ACPMUX_[A-Z_]*)=' | sed 's/^/  /'
+done
+pgrep -af acpmux 2>&1 | head -5
+ls -la "$HOME/.acpmux" "/tmp/acpmux-$(id -u)" 2>&1 | head -30
+cmux acp --json daemon status 2>&1 | head -c 1500"""
+
 
 def foreign(key: str) -> bool:
     return key in FOREIGN_KEYS or key.startswith(FOREIGN_PREFIXES)
@@ -255,7 +268,20 @@ class Scenario:
         name = label or ("move to cloud" if to != "here" else "bring back")
         self.step(name, ok == expect_ok, ms, app_steps_ms=steps, path=first.get("path"),
                   **({"why": why(ans, text)} if not ok else {}), **({"expected_refusal": True} if not expect_ok else {}))
+        if not ok and UNAVAILABLE in text:
+            self.probe_acpmux(to if to != "here" else (self.where() or self.machine))
         return {"ok": ok, "machine": first.get("machine_id"), "ms": ms, "text": text}
+
+    def probe_acpmux(self, machine: str) -> None:
+        """After `agent_transfer.unavailable` (run 47726671988: every codex move refused in 1-1.5 s, no side named),
+        what each daemon's acpmux looks like, so the row says which side had none: the refusal drops the starter's
+        own error (cmux#31209), and the app's answer names no phases or side."""
+        code, _, text = self.cli(["acp", "--json", "daemon", "status"], 30, "probe-mac-acpmux")
+        probe = {"mac": {"exit": code, "status": text[-1500:]}}
+        if machine and machine != "here":
+            code, text = self.vm_sh(machine, VM_ACPMUX_PROBE, tag="probe-vm-acpmux")
+            probe["vm"] = {"machine": machine, "exit": code, "out": text[-3000:]}
+        self.row.setdefault("acpmux_probe", []).append(probe)
 
     def send(self, on: str, prompt: str = PROMPT, label: str = "") -> dict:
         t0 = time.monotonic()
@@ -291,7 +317,7 @@ class Scenario:
         return code, text
 
     def vm_sh(self, machine: str, line: str, tag: str = "vm-exec") -> tuple[int, str]:
-        return self.vm(machine, "exec", "--json", "--timeout-ms", "60000", "--", "sh", "-c", line, timeout=120, tag=tag)
+        return self.vm(machine, "exec", "--json", "--", "sh", "-c", line, timeout=120, tag=tag)
 
     def cleanup(self) -> None:
         if self.session and self.where():
@@ -525,8 +551,15 @@ SCENARIOS = {
 # ---------------------------------------------------------------- the run
 
 def new_machine(cli: Cli, out: Path) -> str:
-    code, ans, text = cli(["cloud", "new-machine", "--name", f"cmm-{os.getpid()}", "--json"], 900, "new-machine")
-    made = ans.get("machine_id") or ans.get("id")
+    # The create's action can miss its 40 s bound once (run 47638093411: "action.run did not finish within
+    # 39999 ms") while the next one makes a machine in about 6 s: try three times before calling the rig broken.
+    for attempt in range(3):
+        code, ans, text = cli(["cloud", "new-machine", "--name", f"cmm-{os.getpid()}-{attempt}", "--json"], 900, "new-machine")
+        made = ans.get("machine_id") or ans.get("id")
+        if made:
+            break
+        print(f"CMM new-machine attempt {attempt + 1}: exit {code}: {why(ans, text)[-200:]}", flush=True)
+        time.sleep(10)
     if not made:
         raise Rig(f"cloud new-machine: exit {code}: {why(ans, text)[-300:]}")
     deadline = time.monotonic() + 120
@@ -536,6 +569,21 @@ def new_machine(cli: Cli, out: Path) -> str:
             break
         time.sleep(2)
     return made
+
+
+def codex_stub_remote(cli: Cli, machine: str) -> str:
+    """cloud-journey's --model stub setup on the made machine, before the first move: the moved chat's Codex starts
+    there on /home/cmux/.codex, so its config.toml already points at a model stub on that machine (no real login)."""
+    prog = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("codex-stub-home.py")), "remote"],
+                          capture_output=True, text=True)
+    if prog.returncode != 0:
+        return f"failed: codex-stub-home.py: {prog.stderr[-200:]}"
+    code, ans, text = cli(["vm", "exec", machine, "--json", "--", "sh", "-c", prog.stdout],
+                          180, "codex-stub")
+    port = re.search(r"@@port (\d+)", text or json.dumps(ans))
+    if code != 0 or not port:
+        return f"failed: exit {code}: {why(ans, text)[-300:]}"
+    return f"port {port.group(1)}"
 
 
 def kill_machine(cli: Cli, made: str) -> bool:
@@ -597,6 +645,10 @@ def main() -> int:
     ap.add_argument("--out", default="", help="results folder (default: WORK/out)")
     ap.add_argument("--projection", choices=["as-is", "on", "off"], default="as-is",
                     help="moves of projected folders (`cmux-tui link project moves on|off`); restored after the run")
+    ap.add_argument("--harness-down", action="append", default=[], metavar="HARNESS=WHY",
+                    help="a harness whose preflight prompt failed: its rows are reported not started, with WHY")
+    ap.add_argument("--codex-stub", action="store_true",
+                    help="the codex rows answer from the model stub on the Mac and on the made machine (no real login)")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
     if args.list:
@@ -642,9 +694,17 @@ def main() -> int:
             machine = made = new_machine(cli, out)
             receipt["new_machine_ms"] = round((time.monotonic() - t0) * 1000)
             print(f"CMM machine {made} made in {receipt['new_machine_ms']} ms", flush=True)
+        if args.codex_stub and "codex" in args.harness.split(","):
+            receipt["codex_stub"] = codex_stub_remote(cli, machine) if made else \
+                "not set up: --machine names a machine the rig did not make"
+            print(f"CMM codex stub on {machine}: {receipt['codex_stub']}", flush=True)
         global CLAUDE_PROFILE
         CLAUDE_PROFILE = args.claude_profile
-        signed_out: dict[str, str] = {}  # harness -> the scenario whose start the model API refused
+        signed_out: dict[str, str] = {}  # harness -> why its later rows are not started
+        for down in args.harness_down:  # the rig's preflight (cloud-move-matrix.sh): the agent answered no prompt
+            h, _, why = down.partition("=")
+            signed_out[h] = f"the preflight prompt failed: {why}"
+        failed_starts: dict[str, list[str]] = {}
         for harness in args.harness.split(","):
             for name in names:
                 kind, only, fn, _ = SCENARIOS[name]
@@ -661,12 +721,20 @@ def main() -> int:
                     if harness in signed_out:
                         # The model API already refused this harness's sign-in this run: every later start would
                         # wait out its retries (up to SEND_S each) and starve the other harness of the step's time.
-                        s.step("start here", False, 0, why=f"not started: {harness}'s sign-in was refused earlier "
+                        s.step("start here", False, 0, why=f"not started: {harness} could not answer earlier "
                                f"this run ({signed_out[harness]})")
                     elif s.start():
+                        failed_starts[harness] = []
                         fn(s)
                     elif SIGNED_OUT.search(s.row.get("why", "")):
-                        signed_out[harness] = s.name
+                        signed_out[harness] = f"{s.name}: the model API refused its sign-in"
+                    else:
+                        # Two starts in a row that never answered (run 47618105643: every row "the turn is still
+                        # running after 300s", 15 x 300 s, and the step's 5400 s ran out three codex rows in) say the
+                        # agent cannot answer here; the rest of its rows would only take the other harness's time.
+                        failed_starts.setdefault(harness, []).append(s.name)
+                        if len(failed_starts[harness]) >= 2:
+                            signed_out[harness] = f"{', '.join(failed_starts[harness])}: two starts in a row failed"
                 except Exception as exc:  # a scenario's own bug fails that scenario, not the run
                     s.step("scenario raised", False, why=f"{type(exc).__name__}: {exc}")
                 finally:

@@ -6,12 +6,15 @@ import { createDiffViewerLabelResolver, diffViewerLanguage, loadDiffViewerLabels
 import type { PageClient } from "../pages/shared/pageClient";
 import { UiProvider, languageDirection } from "../ui/UiProvider";
 import { DiffEmptyState } from "./DiffEmptyState";
+import type { DiffLostTab } from "./ops";
 import { viewerEmptyStrings } from "./strings";
 import { appPopupHost } from "../pages/shared/pagePopupHost";
 
 export interface PickDiffOptions {
   /** `payload.labels` of the empty config, for the source names. */
   labels?: Record<string, string>;
+  /** Why the tab shows the empty state instead of what it showed before (`lost` of the config). */
+  lost?: DiffLostTab | null;
 }
 
 /** Shows the diff empty state in `root`; resolves with the config `cmux.diff.open` answered. */
@@ -33,6 +36,7 @@ export async function pickDiffConfig(
           client={client}
           strings={strings}
           label={label}
+          lost={options.lost ?? null}
           onOpened={(config) => {
             // Unmount before the viewer renders into the same element.
             queueMicrotask(() => {

@@ -152,7 +152,7 @@ PICKS: dict[str, int] = {
 }
 
 
-# The secret-bearing route (tests/test_ci_runner_pool_reconcile.py): LINUX_RUNNER, bounded to its ephemeral
+# The secret-bearing route (main's tests/test_ci_runner_pool_reconcile.py): LINUX_RUNNER, bounded to its ephemeral
 # Blacksmith sizes, picks first; a literal after it is reached only while that mirror is unset.
 EPHEMERAL_MIRROR = re.compile(r"contains\(fromJSON\('[^']*'\), vars\.LINUX_RUNNER\) && vars\.LINUX_RUNNER \|\| ")
 

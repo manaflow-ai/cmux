@@ -306,8 +306,21 @@ export const startVerdict = (report: IncidentReport, check: MacCheck, now: numbe
     const connects = [...(live?.connects ?? []), ...(live?.connectedAt != null ? [live.connectedAt] : [])]
     return connects.some((t) => t >= at - stoppedFor && t <= at) ? "mac_restarted" : undefined
   }
-  const since = Math.max(at - stoppedFor, at - ALIVE_WITHIN_MS)
-  if (live && live.lastPingAt !== null && live.lastPingAt >= since) return undefined
+  const verdict = macVerdict(live, Math.max(at - stoppedFor, at - ALIVE_WITHIN_MS))
+  return verdict === "awake" ? undefined : verdict
+}
+
+/** What the hub knows of a Mac's liveness: `awake`, or why not (the Suppressed notes of the same names). */
+export type MacVerdict = "awake" | Extract<Suppressed, "mac_asleep" | "mac_offline" | "mac_liveness_unknown">
+
+/**
+ * The one rule for whether a Mac was awake: it sent an application ping at or after `since` (ms). Not connected
+ * is `mac_offline`; connected and never pinging (a dark wake's connect, or a host that predates the pings) is
+ * `mac_liveness_unknown`; connected, a pinging host, silent since `since` is `mac_asleep`. The incident desk
+ * (`startVerdict`) and the presence the phone's connection ledger reads (`TeamHub.presence`) both use it.
+ */
+export const macVerdict = (live: MacLiveness | null, since: number): MacVerdict => {
+  if (live && live.lastPingAt !== null && live.lastPingAt >= since) return "awake"
   if (!live || !live.connected) return "mac_offline"
   if (!live.pings) return "mac_liveness_unknown"
   return "mac_asleep"

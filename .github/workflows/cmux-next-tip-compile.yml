@@ -65,7 +65,7 @@ jobs:
   compile:
     name: tip compile (cmux-tui workspace)
     if: ${{ github.repository_owner == 'manaflow-ai' && format('{0}', vars.TIP_COMPILE_WATCH) != '0' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The tip's compile over the seed (about 10 min; 26 min when the seed misses) and at most 6 bisect probes
     # (64 suspects), each incremental in the same target.
     timeout-minutes: 90
@@ -134,7 +134,7 @@ jobs:
         run: |
           s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
           [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
-          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
+          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-16}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
       # Cargo fingerprints a registry crate by its absolute source path, so the seed's units are fresh only under
@@ -193,7 +193,7 @@ jobs:
     needs: compile
     if: ${{ always() && !cancelled() && github.repository_owner == 'manaflow-ai' && (needs.compile.outputs.verdict == 'green' || (needs.compile.outputs.verdict == 'red' && needs.compile.outputs.culprit != '')) }}
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: write
@@ -229,7 +229,7 @@ jobs:
     needs: compile
     if: ${{ always() && !cancelled() && github.repository_owner == 'manaflow-ai' && github.ref_name == 'feat-cmux-next' && needs.compile.outputs.verdict == 'red' && needs.compile.outputs.pr != '' }}
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 8
     permissions:
       actions: write
