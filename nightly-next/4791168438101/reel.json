@@ -1,0 +1,382 @@
+{
+  "version": 1,
+  "build": "4791168438101",
+  "notes": "notes/4791168438101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 75447,
+      "title": "worktree-care: read a folder's common git folder from files, not a forked git",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75447/hv-d55d4b35b1f6-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76653,
+      "title": "nightly-next: skip a commit another run already published or is building",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76740,
+      "title": "Hibernated Chromium tab: its page is made in the turn that shows it",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76740/hv-c1feaf77e229-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76768,
+      "title": "WebKit: a tab shown again tells its page in the switch's turn",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76753,
+      "title": "Pane chrome bind reads no other workspace: count test at 200 and 2,000 workspaces (on #76431)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76680,
+      "title": "Measure cold peer setup in the workspace-open benchmark",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76284,
+      "title": "Sidebar: a group header and its rows share one pill edge (76203 aligned with Priority)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75766,
+      "title": "iPhone: an agent's Mac recording plays in Chief (paired phones, movies only)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76603,
+      "title": "fix(top row): full screen keeps the top row on one line",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76603/hv-451f72cd033a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76769,
+      "title": "ci: PR clippy reads the base seed under its CARGO_HOME; api-compat surface caught up",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76452,
+      "title": "Composer: attachments show inline by default again",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76452/hv-66ca4001e03e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76760,
+      "title": "Agent pane: debugDropFiles is in bench builds too (the bench configuration did not compile)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76698,
+      "title": "cmux-mock-codex: exercise acpmux's Codex pool behind a flag; stress-mock run says why turns failed",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76689,
+      "title": "Share the TypeScript SDK WebSocket transport",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76714,
+      "title": "Move Tab to New Split shows its new pane in the turn of its key",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76742,
+      "title": "AgentPaneMenuLookTests: call the menu's rebuild so CmuxNextAgentPaneTests compiles again",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76612,
+      "title": "⇧⌘U and the sidebar's blue dot read one unread state (pinned rows show the dot)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76730,
+      "title": "Agent chat: a seeded new chat opens on the prewarmed page",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76730/hv-e39cf0f9ae97-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76746,
+      "title": "git-cache: cap blob:none lazy fetches per repo, surface long ones",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76746/hv-775968fa05a0-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76758,
+      "title": "rbh source: read the cache on a shallow checkout; the lone fetch prints a line",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76741,
+      "title": "ci(land gates): next-crash-safety gets 600 s, not 300",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76757,
+      "title": "Fetches skip submodule recursion; ratchet argv-built fetches",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76010,
+      "title": "iOS Workspaces: the scroll indicator over the whole list, drawn by cmux by default or the system's (length); cmux INTERNAL picks in Settings > Internal",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76505,
+      "title": "iOS last tab per workspace: a row of a SQLite database, never the preferences",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76745,
+      "title": "Retry Vault edge journey when the workspace VM is unresolved",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76750,
+      "title": "nightly-next signer pick: a long signer tail ranks as a build; ties follow SIGNER_ORDER",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76706,
+      "title": "merged-before-compile: a green compile on a stale base waits for the merged result's verdict",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76319,
+      "title": "iOS browser tabs: a tab still open is never placed again; what the tabs keep is rows of a SQLite database",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76707,
+      "title": "acpmux: an overloaded host pauses idle chats after 15 s, not 2 min",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76707/hv-3ad862bbdc1a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76600,
+      "title": "Stale error cards clear once the agent answers again",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76739,
+      "title": "RowSubmenuTests: rename the helpers a local shadows, so the test target compiles",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76736,
+      "title": "nightly golden: retry every gh api call on GitHub 5xx and timeouts",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76594,
+      "title": "Reuse successful fallback concurrency comparisons",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75427,
+      "title": "Chief pane: a video an agent sends from this Mac plays inline (one local rule for every chat pane)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75427/chief-playback.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76624,
+      "title": "Themes: drop the terminal theme rows from the CLI fixture, merged index and baselines; reword the highlight",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76624/hv-63a0a66e768c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76686,
+      "title": "Keep screen host signaling state in its event loop",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76718,
+      "title": "perf(store): a workspace that joins or leaves the list goes into its own sidebar section; the workspace set changes by its id (Cmd-N's intent)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76717,
+      "title": "perf(windows): a selection repair no longer compares every two workspaces of its window (Close Workspace, Cmd-N)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76671,
+      "title": "Fix shell guard failures in NEXT scripts",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75974,
+      "title": "ci: resolve-leave-build-slot.sh parses under macOS /bin/bash 3.2 again",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76597,
+      "title": "Agent chat: a document opened over a narrow chat hides the chat under it",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76611,
+      "title": "Older Chief replies keep their agent pills after an update: the run cap trims, never drops, agent messages",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76703,
+      "title": "cmux-tui: move-tab-to-split takes the caller's pane id (tab-split-client-pane-v1)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76346,
+      "title": "Menu redesign: condensed pointer menus (settings, pane, workspace, tab) with contextual copy links",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76665,
+      "title": "Cloud ops check: cloud.machine.place is retired by cmux-platform, the client falls back to create",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76413,
+      "title": "Share the acpmux daemon run argument grammar",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76693,
+      "title": "ci: use LibYAML for the shared workflow reader",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76690,
+      "title": "Skip workspace delta packing when uploads are disabled",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76678,
+      "title": "Check the nightly golden verdict before searching older trees",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76715,
+      "title": "Sidebar conformance: look settings last with the app's memory per scenario; pinned rows compared on both sides",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76666,
+      "title": "Reuse the app daemon fixture in workspace open measurements",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76614,
+      "title": "nightly-next tick: the tree fallback counts the NIGHTLY's wait, not the tip's age",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76697,
+      "title": "Serialize CI submodule setup within a worktree",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76433,
+      "title": "cmux-platform prod logs: list the 84 platform msg literals a read dropped as unlisted",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76677,
+      "title": "Parallelize nightly language pack publication",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76675,
+      "title": "Share the acpmux app-bundle build step",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76613,
+      "title": "acpmux: a send to a chat mid-turn is retried, not dead-lettered (retry.busy is retryable)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76596,
+      "title": "ci(land gates): the shell guard map drift test compares with the base, like the guards it routes",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76604,
+      "title": "cloud journey: --team-idle-policy on turns on cloud.idlePause for the test team",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76685,
+      "title": "Repair nightly signer and delta workflow assertions",
+      "author": "Leo",
+      "clip": "no clip"
+    }
+  ]
+}
