@@ -104,33 +104,10 @@ import Testing
         return request
     }
 
-    /// The request the `sidebar_sections` op reads is the one the dictionary gave, for real rows: one row renamed, a
-    /// row moved, a row removed and one added, and a row listed in two sections.
-    @Test(arguments: [200, 2_000])
-    func theRequestIsTheOneTheDictionaryGave(rows: Int) throws {
-        let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
-        let nodes = (0..<rows).map { Self.row($0) }
-        let old = [SidebarSection(kind: .pinned, nodes: [nodes[3], nodes[7]]), SidebarSection(kind: .machine(machine), nodes: nodes)]
-        var renamed = nodes
-        renamed[rows / 2] = Self.row(rows / 2, title: "renamed")
-        var moved = nodes
-        moved.swapAt(1, rows - 2)
-        var replaced = nodes
-        replaced.remove(at: 5)
-        replaced.append(Self.row(rows))
-        let cases: [(String, [SidebarSection])] = [
-            ("renamed", [old[0], SidebarSection(kind: .machine(machine), nodes: renamed)]),
-            ("moved", [old[0], SidebarSection(kind: .machine(machine), nodes: moved)]),
-            ("replaced", [old[0], SidebarSection(kind: .machine(machine), nodes: replaced)]),
-            ("pinned", [SidebarSection(kind: .pinned, nodes: [nodes[7], renamed[rows / 2], nodes[3]]), SidebarSection(kind: .machine(machine), nodes: renamed)]),
-        ]
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        for (name, new) in cases {
-            let made = try encoder.encode(RustSidebarSections(old: old, new: new))
-            let reference = try encoder.encode(Self.referenceRequest(old: old, new: new))
-            #expect(made == reference, "\(name): the request differs from the dictionary's")
-            #expect(RustSidebarSections(old: old, new: new).new.contains { !$0.nodes.isEmpty }, "fixture: \(name) changed no section")
-        }
+    /// The request as it was made before, as the op's JSON body.
+    nonisolated static func referenceAnswer<Reply: Decodable>(_ op: String, old: [SidebarSection], new: [SidebarSection], as: Reply.Type) throws -> Reply? {
+        let body = try JSONEncoder().encode(referenceRequest(old: old, new: new))
+        let request = Data("{\"op\":\"\(op)\",".utf8) + body.dropFirst()
+        return RustSidebarClient.call("sidebar_sections", json: request, as: Reply?.self) ?? nil
     }
 }

@@ -49,6 +49,9 @@ import Foundation
 /// - `rows_made`: rows mapped from their stores (`SidebarRowFeed.Make.rows`), by the feed (its due rows) or by a caller
 ///   with no feed (every row it lists): one new workspace maps its own row, at 60 workspaces as at 826 (WORKSPACE LIST 800).
 /// - `slot_rows`: rows `SidebarSection.withoutPlaceholders` walked and copied (a new workspace's slot rule).
+/// - `nodes_compared`, `nodes_encoded`: nodes a structural set compared by value and encoded for the `sidebar_sections`
+///   op: the changed window's (one for an insert or a close, the moved range for a move), at 200 rows as at 15,000;
+///   `nodes_scanned`: the unchanged nodes it passed over by their stored words (``ChangedWindow``).
 /// - `doc_reshows`: `SidebarDocStore.reshow` calls (a create's placement: one, with one read of every live ref).
 nonisolated enum SidebarPerfCounters {
     enum Counter: String, CaseIterable, Sendable {
@@ -98,6 +101,12 @@ nonisolated enum SidebarPerfCounters {
         case rowBatchRuns = "row_batch_runs"
         /// The most synchronous calls (``rowBatchRuns``) one row-feed flush made (`SidebarRowFeed.flush`).
         case flushSyncCallsMax = "flush_sync_calls_max"
+        /// Nodes a structural set compared by value (`ChangedWindow`: a node whose stored words differ from the old one's).
+        case nodesCompared = "nodes_compared"
+        /// Nodes a structural set found unchanged by their stored words alone (no field read, nothing retained).
+        case nodesScanned = "nodes_scanned"
+        /// Nodes a structural set encoded for the `sidebar_sections` op (the changed window's).
+        case nodesEncoded = "nodes_encoded"
     }
 
     private static let counts = Mutex<[Counter: Int]>([:])
