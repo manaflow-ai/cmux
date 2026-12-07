@@ -533,6 +533,16 @@ pub enum Unreached {
     Restarted { pid: u32 },
     /// More than one live process claims it ([`sole_claimant`]): neither is delivered to.
     Contested { pids: Vec<u32> },
+    /// The registered process still runs, but its inbox socket file was unlinked from disk (e.g.
+    /// `/tmp` cleanup on a long-lived session): that process binds its socket once at startup and
+    /// never recreates it, so deliveries to this pid cannot arrive until it restarts and registers.
+    SocketGone { pid: u32, socket: PathBuf },
+}
+
+/// Whether `socket` is absent from disk (`NotFound`). A running Claude Code process binds its
+/// inbox socket once at startup and never recreates an unlinked path.
+pub fn socket_gone(socket: &Path) -> bool {
+    std::fs::symlink_metadata(socket).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Why no process of `live` takes a registered chat's delivery for conversation `session_id`,

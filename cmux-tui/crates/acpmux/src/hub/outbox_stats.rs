@@ -248,6 +248,9 @@ pub fn ls_line(stats: &Value) -> Option<String> {
     if let Some(oldest) = stats.get("oldestUndeliveredMs").and_then(Value::as_u64) {
         line.push_str(&format!(", oldest waiting {} s", oldest / 1000));
     }
+    if n("pastBound") > 0 {
+        line.push_str(&format!(", {} past 30m bound", n("pastBound")));
+    }
     if n("relayLeases") > 0 {
         line.push_str(&format!(
             "; relay {} leases, {} again",

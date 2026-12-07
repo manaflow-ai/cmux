@@ -42,3 +42,71 @@ fn a_missing_folder_is_tried_twelve_times_in_two_hours() {
     }
     assert_eq!(attempts, 12);
 }
+
+/// An unlinked bridge inbox socket on a live process (`bridge.socket_gone`, `retryable: false`)
+/// fails immediately in the outbox instead of retrying for a day.
+#[test]
+fn a_gone_bridge_socket_is_final() {
+    let gone = RpcError::new(-32000, "bridge.socket_gone: inbox socket gone")
+        .with_data(json!({"reason": "bridge.socket_gone", "retryable": false}));
+    assert_eq!(next(&gone), Next::Fail);
+}
+
+/// `_acpmux/send_cancel` cancels one delivery or expires those past a threshold on the local
+/// socket only, refusing remote origins.
+#[tokio::test]
+async fn send_cancel_rpc_expires_local_and_refuses_remote() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let now = crate::store::now_ms();
+    let mut old = super::retry_delay_tests::delivery(now.saturating_sub(3_600_000), false);
+    old.id = "old-1".into();
+    let mut fresh = super::retry_delay_tests::delivery(now, false);
+    fresh.id = "fresh-1".into();
+    fresh.request["_meta"]["acpmux"]["promptId"] = json!("p-fresh");
+    hub.outbox.add(old).unwrap();
+    hub.outbox.add(fresh).unwrap();
+
+    async fn rpc_call(hub: &Arc<Hub>, origin: Origin, params: Value) -> Result<Value, Value> {
+        let (input, incoming) = mpsc::channel(8);
+        let (output, mut outgoing) = mpsc::channel(64);
+        tokio::spawn(serve_connection_with(hub.clone(), incoming, output, origin));
+        let hello = json!({"protocolVersion": 1, "clientCapabilities": {}});
+        for line in [
+            Message::request(1, method::INITIALIZE, hello),
+            Message::request(2, crate::hub::outbox::fail::MUX_SEND_CANCEL, params),
+        ] {
+            input.send(line.to_line()).await.unwrap();
+        }
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(20), outgoing.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            if reply.get("id") == Some(&json!(2)) {
+                return match reply.get("error") {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(reply["result"].clone()),
+                };
+            }
+        }
+    }
+
+    let refused = rpc_call(&hub, Origin::Peer, json!({"deliveryId": "old-1"})).await.unwrap_err();
+    assert_eq!(refused["data"]["reason"], "outbox.local_only", "{refused}");
+
+    let expired = rpc_call(&hub, Origin::Local, json!({"olderThanMs": 1_800_000})).await.unwrap();
+    assert_eq!(expired["count"], 1);
+    assert_eq!(hub.outbox.get("old-1").unwrap().state, State::Failed);
+    assert_eq!(hub.outbox.get("fresh-1").unwrap().state, State::Queued);
+
+    let cancelled =
+        rpc_call(&hub, Origin::Local, json!({"deliveryId": "fresh-1", "reason": "manual drop"}))
+            .await
+            .unwrap();
+    assert_eq!(cancelled["cancelled"], true);
+    assert_eq!(hub.outbox.get("fresh-1").unwrap().state, State::Failed);
+}

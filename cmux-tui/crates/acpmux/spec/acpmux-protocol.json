@@ -951,6 +951,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/send_cancel",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/send_hop",
       "params": true,
       "result": true
