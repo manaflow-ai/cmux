@@ -10,21 +10,47 @@ import Testing
 /// (`IsFetchingEnabled` in components/variations/service/variations_service.cc), so no launch of
 /// cmux may pass one, a development build's extra switches included.
 @Suite struct CEFVariationsSeedFetchTests {
-    static let fetchSwitches = ["variations-server-url", "variations-insecure-server-url"]
+    static let fetchSwitches = [
+        "variations-server-url",
+        "variations-insecure-server-url",
+        "accept-empty-variations-seed-signature",
+    ]
+
+    private static func normalized(_ entry: String) -> String {
+        String(entry.drop { $0 == "-" }.prefix { $0 != "=" }).lowercased()
+    }
 
     @Test(arguments: ["com.cmuxterm.app.next", "com.cmuxterm.app.nightly", "com.cmuxterm.app.debug.tag"])
     func noLaunchNamesAVariationsServer(bundle: String) {
         let switches = CEFSwitches.current(forkAPIVersion: 40, bundleIdentifier: bundle, environment: [:])
-        #expect(!switches.arguments.contains { Self.fetchSwitches.contains(String(CEFSwitches.switchName($0))) })
+        #expect(!switches.arguments.contains { Self.fetchSwitches.contains(Self.normalized($0)) })
     }
 
     @Test func aDevelopmentBuildsExtraSwitchesCannotTurnTheFetchOn() {
         let environment = ["CMUX_NEXT_CEF_EXTRA_SWITCHES":
-            "--variations-server-url=https%3A%2F%2Fseed.example:variations-insecure-server-url=x:enable-logging"]
+            "--variations-server-url=https%3A%2F%2Fseed.example:VARIATIONS-INSECURE-SERVER-URL=x:--Accept-Empty-Variations-Seed-Signature:enable-logging"]
         let switches = CEFSwitches.current(forkAPIVersion: 40, bundleIdentifier: "com.cmuxterm.app.debug.tag",
                                            environment: environment)
-        let names = switches.arguments.map { String(CEFSwitches.switchName($0)) }
+        let names = switches.arguments.map(Self.normalized)
         #expect(names.contains("enable-logging"), "other development switches still pass")
+        #expect(!names.contains { Self.fetchSwitches.contains($0) })
+    }
+
+    @Test func directExtraSwitchesCannotBypassFilterWithCaseOrLeadingDashes() {
+        let switches = CEFSwitches(
+            forkAPIVersion: 40,
+            useMockKeychain: true,
+            loadExtensions: [],
+            extraSwitches: [
+                "--variations-server-url=https://seed.example",
+                "-Variations-Insecure-Server-Url=http://seed.example",
+                "VARIATIONS-SERVER-URL=https://seed.example",
+                "--ACCEPT-EMPTY-VARIATIONS-SEED-SIGNATURE",
+                "enable-logging",
+            ]
+        )
+        let names = switches.arguments.map(Self.normalized)
+        #expect(names.contains("enable-logging"))
         #expect(!names.contains { Self.fetchSwitches.contains($0) })
     }
 }

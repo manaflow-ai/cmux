@@ -32,8 +32,12 @@ import UIKit
         return shell
     }
 
-    /// The path now and after the next turns (where the old code pushed).
+    /// The path once the shell's move has run and after the next turns (where the old code
+    /// pushed). The move runs at once unless another suite has a shell on screen
+    /// (`navigationSettled`); the old code's push came on a later turn, outside the move, so an
+    /// emptied path still shows here.
     func paths(_ shell: ShellModel) async -> [[String]] {
+        await shell.navigationSettled()
         let now = shell.workspacesPath.map(\.id)
         for _ in 0..<5 { await Task.yield() }
         return [now, shell.workspacesPath.map(\.id)]
