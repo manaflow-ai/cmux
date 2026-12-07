@@ -994,6 +994,24 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     restoreReadingAnchor(el);
   }, [released, pendingScroll, rows.length, placedLayout, totalSize, box.width, box.height, restoreReadingAnchor]);
 
+  // A delayed older page changes the row indices and TanStack Virtual may not retain the
+  // reader's row when the short-tail reserve has already been released. Restore the anchor once
+  // on that prepend commit, after the new row measurements are available. Streaming updates keep
+  // the same first row and therefore do not re-run this path.
+  const previousAnchorFirstIdRef = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const firstId = rows[0]?.id;
+    const previousFirstId = previousAnchorFirstIdRef.current;
+    previousAnchorFirstIdRef.current = firstId;
+    if (previousFirstId === undefined || previousFirstId === firstId) return;
+    if (released || pendingScroll || followingRef.current || rows.length === 0) return;
+    const anchor = readingAnchorRef.current;
+    if (!anchor || anchor.sessionId !== sessionId) return;
+    const el = scroller.current;
+    if (!el || el.clientHeight <= 0 || draggingThumbRef.current || userScrollIntent(el).isScrollbarDragging()) return;
+    restoreReadingAnchor(el);
+  }, [rows, released, pendingScroll, sessionId, restoreReadingAnchor]);
+
   // When a new row appends after the previous last row, that previous row now has a `gapBelow > 0`.
   // Re-measure its mounted element so TanStack Virtual includes the new gap immediately.
   const prevLastIdRef = useRef<string | undefined>(undefined);
