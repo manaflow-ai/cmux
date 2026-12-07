@@ -431,13 +431,15 @@ struct WorkspaceHostBar: ViewModifier {
     func body(content: Content) -> some View {
         if shown {
             content
-                // The bar's own title is never shown: on the page the strip is in its place, and the
-                // grid's title fades in as the strip fades out (a navigation title would show at once,
-                // over the strip, for the zoom's first frames). The title still names the page for
-                // VoiceOver and the back menu.
+                // The bar shows the principal item below, never the plain title: on the page the strip
+                // is in its place, and the grid's title fades in as the strip fades out (a navigation
+                // title would show at once, over the strip, for the zoom's first frames). The title
+                // still names the page for VoiceOver and the back menu.
                 .navigationTitle(source.workspace?.title ?? "")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar(removing: .title)
+                // The strip, and the grid's More, sit in the bar's row: the bar keeps only its own
+                // controls' touches while this page is on top (`NavigationBarPassThrough`).
+                .background(NavigationBarPassThroughMarker())
                 .navigationBarBackButtonHidden(showsGrid && source.isSelectingTabs)
                 .toolbar {
                     ToolbarItem(placement: .principal) {
