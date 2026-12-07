@@ -290,7 +290,7 @@ printf '# move trial\n\nA small folder for Move to Cloud and Bring Back Local.\n
 git -C "$folder" init -q && git -C "$folder" add -A \
   && git -C "$folder" -c user.name=move-trial -c user.email=move-trial@example.invalid commit -qm init
 status=0
-IFS=',' read -r -a hs <<<"$harnesses"
+IFS=',' read -r -a hs < <(printf '%s\n' "$harnesses")
 for h in "${hs[@]}"; do
   say "harness $h: $runs round trips"
   ( eval "$(copy_cli_env "$run_dir")"

@@ -905,6 +905,7 @@ jobs:
       locks: ${{ steps.route.outputs.locks }}
       # The TypeScript workspaces the change reaches (cmux_next_fast_gates.py TS_WORKSPACES), comma-separated.
       ts_workspaces: ${{ steps.route.outputs.ts_workspaces }}
+      static: ${{ steps.route.outputs.static }}
     steps:
       - name: Checkout the merge ref
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -942,7 +943,7 @@ jobs:
         timeout-minutes: 1
         run: |
           set -euo pipefail
-          swift=false rust=false locks=false tests="" ts=""
+          swift=false rust=false locks=false tests="" ts="" static=true
           if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
             changed="$(git diff --no-renames --name-only "$base" HEAD)"
             # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
@@ -963,20 +964,23 @@ jobs:
             fi
             # The TypeScript workspaces no other pull request job typechecks (cmux_next_fast_gates.py ts_route).
             ts="$(python3 -I scripts/ci/cmux_next_fast_gates.py compile-route --changed "$RUNNER_TEMP/changed.txt" | sed -n 's/^ts_workspaces=//p')"
+            static="$(python3 -I scripts/ci/fast_gate_static_checks.py --route --changed "$RUNNER_TEMP/changed.txt")" || static=true
           else
             echo "no merge commit (the head conflicts with its base): nothing to route"
           fi
-          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-}"
-          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; } >> "$GITHUB_OUTPUT"
+          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-} static=$static"
+          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; echo "static=$static"; } >> "$GITHUB_OUTPUT"
 
   # The checks job's whole-tree guards on the merge (scripts/ci/fast_gate_static_checks.py): cmux-next.yml's checks job
   # runs on a feat-cmux-next pull request only with full-ci, so these first ran after the merge (base tier run
   # 46286537254: 15 reds, the checks job red on 5 of 5 base tier runs, 2026-11-29). Each guard whose inputs the change
   # touches runs here; a red the base has too is base debt (a warning), so only a red this pull request adds fails.
-  # Like compile-route it skips no land tier (no build, about 3 minutes); vars.CI_FAST_STATIC_CHECKS=0 turns it off.
+  # The compile route skips this job only when it found no applicable guards.
+  # vars.CI_FAST_STATIC_CHECKS=0 turns it off.
   static-checks:
     name: static checks (changed inputs)
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_STATIC_CHECKS) != '0' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    needs: compile-route
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_STATIC_CHECKS) != '0' && !(needs.compile-route.result == 'success' && needs.compile-route.outputs.static == 'false') && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
@@ -1012,7 +1016,8 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -uo pipefail
-          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA"             --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 60 --queued-max 120)" || word=none
+          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA" \
+            --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 60 --queued-max 120)" || word=none
           case "$word" in
             pass)
               echo "verdict=pass" >> "$GITHUB_OUTPUT"
@@ -1829,6 +1834,7 @@ jobs:
       # ios-reliability-matrix's protocol job saves this on each feat-cmux-next push (cargo test --locked --workspace);
       # `cargo test --no-run` below builds the same artifacts, so a warm entry leaves only the change to compile.
       - name: Restore the cargo build cache
+        id: ios-rust-cache
         if: ${{ steps.merge.outputs.reach == 'true' }}
         timeout-minutes: 6
         continue-on-error: true
@@ -1841,7 +1847,21 @@ jobs:
           key: ios-reliability-matrix-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
-      - name: Compile the cmux-next-ios/rust workspace at the merge
+      # The compile step's name carries the receipt CI timing reads: the restore step runs under the 10 s that timing records keep, so its own name never reaches them.
+      # warm: the exact key; seeded: an older entry left a target dir; cold: nothing restored.
+      - name: Read the cargo cache state
+        id: ios-rust-state
+        if: ${{ steps.merge.outputs.reach == 'true' }}
+        timeout-minutes: 1
+        env:
+          HIT: ${{ steps.ios-rust-cache.outputs.cache-hit }}
+        run: |
+          if [[ "$HIT" == true ]]; then state=warm
+          elif [[ -d cmux-next-ios/rust/target ]]; then state=seeded
+          else state=cold; fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
+      - name: Compile the cmux-next-ios/rust workspace at the merge (${{ steps.ios-rust-state.outputs.state || 'cold' }} cargo cache)
         if: ${{ steps.merge.outputs.reach == 'true' }}
         timeout-minutes: 20
         working-directory: cmux-next-ios/rust

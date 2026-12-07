@@ -1639,7 +1639,7 @@ async fn forwarded_prompt_replays_events_after_peer_connection_flap() {
 /// records the answer, and the pane's prompt then goes. A's Web client still
 /// cannot answer, and a set for no peer's session is still checked on A.
 #[tokio::test]
-async fn an_app_trust_answer_for_a_peers_folder_is_checked_and_recorded_by_the_peer() {
+async fn cmux_next_app_trust_answer_is_checked_and_recorded_by_the_owner() {
     let root = std::env::temp_dir().join(format!("api-tp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("work")).unwrap();
@@ -1659,13 +1659,24 @@ async fn an_app_trust_answer_for_a_peers_folder_is_checked_and_recorded_by_the_p
     let (port, peer_token) = listen_with_peer_token(b.clone(), "trust-set").await;
     let (relay, from_b) = recording_relay(port).await;
     let mut cb = client(b.clone()).await;
-    cb.call(
-        method::SESSION_NEW,
-        json!({"cwd": work, "mcpServers": [], "_meta": {"acpmux": {"name": "t2"}}}),
-    )
-    .await
-    .unwrap();
+    let session = cb
+        .call(
+            method::SESSION_NEW,
+            json!({"cwd": work, "mcpServers": [], "_meta": {"acpmux": {"name": "t2"}}}),
+        )
+        .await
+        .unwrap();
+    let session_id = session["sessionId"].as_str().unwrap();
     let a = hub(config(PermissionPolicy::ApproveAll)).await;
+    let local_record = root.join("trust-local.json");
+    a.set_trust_gate(Some(acpmux::trust::Paths {
+        claude_json: root.join("claude-local.json"),
+        codex_config: root.join("codex-local.toml"),
+        record: local_record.clone(),
+        agent_home: None,
+        cmux_worktrees: None,
+        peer_scratch: None,
+    }));
     a.add_peer("b", &format!("ws://127.0.0.1:{relay}"), Some("tok".into()), Some(peer_token), true)
         .await
         .unwrap();
@@ -1713,11 +1724,26 @@ async fn an_app_trust_answer_for_a_peers_folder_is_checked_and_recorded_by_the_p
         |text: &str| json!({"sessionId": "b/t2", "prompt": [{"type": "text", "text": text}]});
     let err = app.call(method::SESSION_PROMPT, prompt("before-trust")).await.unwrap_err();
     assert!(err.starts_with("trust.pending"), "{err}");
-    let ok = app.call("acp.trust.set", set(&work, Some("b/t2"))).await.unwrap();
+    let scoped = |cwd: &std::path::Path, session_id: &str, peer: &str| json!({"peer": peer, "sessionId": session_id, "cwd": cwd, "level": "trusted"});
+    let err =
+        app.call(method::ACP_TRUST_SET, scoped(&elsewhere, session_id, "b")).await.unwrap_err();
+    assert!(err.starts_with("cwd is refused"), "{err}");
+    for (id, peer) in [(session_id, "other-peer"), ("missing-chat", "b"), ("t2", "b")] {
+        let reply = app.raw(method::ACP_TRUST_SET, scoped(&work, id, peer)).await;
+        assert_eq!(reply["error"]["data"]["reason"], "trust.route_changed", "{reply}");
+    }
+    // Both daemons can see this test directory. None of the refused routes can record
+    // trust here or on the selected peer.
+    assert!(!local_record.exists());
+    assert!(!record.exists());
+    let ok = app.call(method::ACP_TRUST_SET, scoped(&work, session_id, "b")).await.unwrap();
     assert_eq!(ok["peer"], "b", "{ok}");
     assert_eq!(ok["level"], "trusted", "{ok}");
     let on_b = cb.call("acp.trust.get", json!({"cwd": work})).await.unwrap();
     assert_eq!(on_b["level"], "trusted", "{on_b}");
+    let on_a = app.call(method::ACP_TRUST_GET, json!({"cwd": work})).await.unwrap();
+    assert_eq!(on_a["level"], "unknown", "{on_a}");
+    assert!(!local_record.exists());
     let r = app.call(method::SESSION_PROMPT, prompt("after-trust")).await;
     assert!(r.is_ok(), "{r:?}");
     let _ = std::fs::remove_dir_all(&root);
@@ -1865,12 +1891,17 @@ async fn explicit_peer_trust_rejects_unknown_invalid_or_ambiguous_selectors_with
                 .await;
             assert!(reply.get("error").is_some(), "{reply}");
         }
-        for key in ["sessionId", "session", "name"] {
+        for key in ["session", "name"] {
             let mut params = json!({"peer": "absent-peer", "cwd": folder, "level": "trusted"});
             params[key] = json!("other-session");
             let reply = local.raw(method, params).await;
             assert_eq!(reply["error"]["code"], -32602, "{reply}");
         }
+        let params = json!({
+            "peer": "absent-peer", "sessionId": "other-session", "cwd": folder, "level": "trusted"
+        });
+        let reply = local.raw(method, params).await;
+        assert_eq!(reply["error"]["data"]["reason"], "trust.route_changed", "{reply}");
     }
     assert!(!record.exists(), "a rejected destination wrote local trust");
 }
