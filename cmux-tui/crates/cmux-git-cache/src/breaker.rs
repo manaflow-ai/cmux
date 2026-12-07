@@ -1,13 +1,12 @@
 //! Upstream's health as the proxy last saw it, so a failing upstream costs one request its
 //! deadline instead of costing every request it.
 //!
-//! On cosmic-gray (2026-12-07) the cache's own requests to github.com failed ("upstream: error
-//! sending request", "access check answered 502") while git's own reached it, and each request
-//! paid the failure in series before github.com answered it: `ls-remote` took 42-60 s through
-//! the cache against 7-32 s direct, and ws-deploy fetches timed out. One failure (an error, no
-//! answer within `Config::upstream_deadline`, or a 502/503/504) opens the breaker: for
-//! `cooldown`, the ref advertisement redirects git to github.com at once and the access check
-//! answers "unreachable" without asking. After the cooldown one request probes upstream again;
+//! When the cache's own requests to github.com failed ("upstream: error sending request",
+//! "access check answered 502") while git's own reached it, every request paid the failure in
+//! series before github.com answered it, and fetches through the cache took several times as
+//! long as direct ones. One failure (an error, no answer within `Config::upstream_deadline`, or
+//! a 502/503/504) opens the breaker: for `cooldown`, the ref advertisement redirects git to
+//! github.com at once and the access check answers "unreachable" without asking. After the cooldown one request probes upstream again;
 //! its success closes the breaker, its failure opens it for another cooldown. No request
 //! retries upstream in series.
 
