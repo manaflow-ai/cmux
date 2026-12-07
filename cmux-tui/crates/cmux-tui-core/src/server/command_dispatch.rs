@@ -21,7 +21,7 @@ pub(super) fn handle_command_with_cancellation(
             | Command::MoveScreenGroup { .. }
             | Command::MoveTabToWorkspace { .. }
             | Command::MoveTab { .. }
-            | Command::MoveTabToSplit { .. }
+            | Command::MoveTabToSplit(_)
             | Command::MoveTabGroup { .. }
             | Command::MoveTabGroupToSplit { .. }
             | Command::MoveTabGroupToColumn { .. }
@@ -559,7 +559,7 @@ fn dispatch_command(
         cmd @ (Command::SetSplitRatio { .. }
         | Command::SetViewportPaneWidth { .. }
         | Command::SetLayoutSizes { .. }
-        | Command::MoveTabToSplit { .. }
+        | Command::MoveTabToSplit(_)
         | Command::MoveTabGroupToSplit { .. }
         | Command::CloseTabGroup { .. }
         | Command::CloseSurface { .. }

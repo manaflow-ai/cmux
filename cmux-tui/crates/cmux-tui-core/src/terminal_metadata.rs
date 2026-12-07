@@ -664,6 +664,9 @@ pub(crate) struct TerminalMetadata {
     /// OSC 7577 report bodies (after `7577;`) since the last take, raw: only
     /// the daemon, which holds the pane's token, can check them.
     program_resume: crate::program_resume::PendingReports,
+    /// The stream carried an OSC 133 mark: the shell's own state, newer than any a holder
+    /// prologue hands on ([`Self::restore_handed_shell_state`]).
+    shell_marks_seen: bool,
 }
 
 impl TerminalMetadata {
@@ -706,6 +709,7 @@ impl TerminalMetadata {
             shell_marks: &mut self.shell_marks,
             activity: &mut self.activity,
             program_resume: &mut self.program_resume,
+            shell_marks_seen: &mut self.shell_marks_seen,
         };
         (&mut self.osc, sink)
     }
@@ -719,6 +723,7 @@ struct OscBodySink<'m> {
     shell_marks: &'m mut Vec<crate::shell_history::ShellMark>,
     activity: &'m mut crate::terminal_activity::ShellActivity,
     program_resume: &'m mut crate::program_resume::PendingReports,
+    shell_marks_seen: &'m mut bool,
 }
 
 impl OscBodySink<'_> {
@@ -755,6 +760,7 @@ impl OscBodySink<'_> {
             }
             b"133" => {
                 if let Some(mark) = crate::shell_history::ShellMark::parse(data) {
+                    *self.shell_marks_seen = true;
                     match mark {
                         crate::shell_history::ShellMark::PromptStart => {
                             self.program_resume.prompt_after_command |=
@@ -789,6 +795,19 @@ impl OscBodySink<'_> {
 }
 
 impl TerminalMetadata {
+    /// Takes the shell state a holder prologue handed on (`HolderSink::take_handed_shell_state`),
+    /// unless this stream already carried the shell's own OSC 133 marks, which are newer.
+    pub(crate) fn restore_handed_shell_state(
+        &mut self,
+        state: crate::terminal_activity::ShellActivitySnapshot,
+    ) -> bool {
+        if self.shell_marks_seen {
+            return false;
+        }
+        self.activity.restore(state);
+        true
+    }
+
     /// Metadata that keeps feeding `program_status` (a reconnect replaces the
     /// rest).
     #[cfg_attr(not(unix), allow(dead_code))]
