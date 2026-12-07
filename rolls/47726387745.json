@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47726387745",
+  "recorded_at": "2026-12-07T01:13:41Z",
+  "reason": "cmux-tui 1c8c6043a6c9 changes the image's cmux-tui (pinned 9ea3a5138270)",
+  "dry_run": false,
+  "cmux_tui": "1c8c6043a6c9eb865a3467a5de8574573a3d9e0d",
+  "fixes": [
+    {
+      "sha": "072cd5a5a7dcbc22fb8d79403d7988a9ef200918",
+      "mergedAt": "2026-12-07T00:11:56Z",
+      "subject": "cmux-tui sidebar rails: a paint frame walks only the rows in view (#71457)"
+    },
+    {
+      "sha": "064c39b4b800af1e33a519be05e239f811df2f94",
+      "mergedAt": "2026-12-06T16:05:18-08:00",
+      "subject": "perf(chat): speed up chat open across webview, acpmux, and macOS host (#76040)"
+    },
+    {
+      "sha": "22c399fcf71ec1ed5ce414e29a9832cdd07548b6",
+      "mergedAt": "2026-12-06T23:52:09Z",
+      "subject": "cmux cloud move, bring-back and move --to cloud say they started at once, before the app answers (#73683)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T01:13:41Z",
+    "snapshot_id": "sh-ccb3c1684f754b7e82cbcdedf1faff05",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47726387745): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f603f1757078b5073efa6e1aa71b43f1a95c88df",
+    "image": "cloud-native-auto-1c8c6043-47726387745-1",
+    "revision": "ci-47726387745-1",
+    "at": "2026-12-07T01:13:41Z"
+  },
+  "rolled_back": false
+}
