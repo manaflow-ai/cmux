@@ -1327,6 +1327,13 @@
           "kind": "choice",
           "choices": [
             {
+              "value": "glass",
+              "title": {
+                "key": "settings.choice.workspaceColorGlass",
+                "text": "Glass Tint"
+              }
+            },
+            {
               "value": "dot",
               "title": {
                 "key": "settings.choice.workspaceColorDot",
@@ -1348,7 +1355,7 @@
               }
             }
           ],
-          "default": "leftRail",
+          "default": "glass",
           "keywords": [
             "sidebar",
             "workspace",
@@ -1359,6 +1366,7 @@
             "row",
             "background",
             "rail",
+            "glass",
             "bar",
             "dot",
             "highlight",

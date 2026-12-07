@@ -49,6 +49,7 @@ const SIDE_PREFIX: &str = "handover-";
 const UNIX: &[u8; 4] = b"unix";
 const WS: &[u8; 4] = b"ws\0\0";
 const EGRESS: &[u8; 4] = b"egrs";
+const MCP_GATEWAY: &[u8; 4] = b"mcpg";
 /// How long either side waits on the other over the side socket.
 // timeout: a peer that stops mid-handover; the new daemon then binds as before.
 const SIDE_WITHIN: Duration = Duration::from_secs(3);
@@ -57,6 +58,11 @@ const SIDE_WITHIN: Duration = Duration::from_secs(3);
 static OFFERED: Mutex<Option<(OwnedFd, Option<OwnedFd>)>> = Mutex::new(None);
 /// A copy of the vault egress proxy's listener (`vault/egress.rs`), offered once it is bound.
 static OFFERED_EGRESS: Mutex<Option<OwnedFd>> = Mutex::new(None);
+/// A copy of the MCP gateway's kept-port listener (`mcp_gateway.rs`), offered once it is bound.
+static OFFERED_MCP_GATEWAY: Mutex<Option<OwnedFd>> = Mutex::new(None);
+/// The MCP gateway listener this start received, kept apart: the gateway starts after the daemon
+/// took the rest ([`take_received`]).
+static RECEIVED_MCP_GATEWAY: Mutex<Option<std::net::TcpListener>> = Mutex::new(None);
 /// The pid this daemon handed its listeners to (0: none).
 static HANDED_TO: AtomicU32 = AtomicU32::new(0);
 /// The listeners this start received from the daemon it took over from.
@@ -70,6 +76,7 @@ pub(crate) struct Received {
     pub unix: Option<std::os::unix::net::UnixListener>,
     pub ws: Option<std::net::TcpListener>,
     pub egress: Option<std::net::TcpListener>,
+    pub mcp_gateway: Option<std::net::TcpListener>,
     /// The side socket, on which the old daemon sends its plain connections before it ends.
     pub conns: Option<UnixStream>,
 }
@@ -82,10 +89,56 @@ pub(crate) fn offer(unix: BorrowedFd<'_>, ws: Option<BorrowedFd<'_>>) {
     *OFFERED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((unix, ws));
 }
 
+/// Keep a copy of the MCP gateway's kept-port listener to hand to a successor, so it never waits
+/// for this daemon to exit to bind the port the harnesses dial (RFD 0082 path 5: the old carrier's
+/// hand-over waits for the next daemon's registration, which came only after that bind).
+pub(crate) fn offer_mcp_gateway(listener: BorrowedFd<'_>) {
+    let Ok(listener) = listener.try_clone_to_owned() else { return };
+    *OFFERED_MCP_GATEWAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(listener);
+}
+
+/// The MCP gateway listener the daemon this start took over from handed it, once.
+pub(crate) fn take_mcp_gateway() -> Option<std::net::TcpListener> {
+    RECEIVED_MCP_GATEWAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+}
+
 /// Keep a copy of the vault egress proxy's listener to hand to a successor.
 pub(crate) fn offer_egress(egress: BorrowedFd<'_>) {
     let Ok(egress) = egress.try_clone_to_owned() else { return };
     *OFFERED_EGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(egress);
+}
+
+/// Bind a web listener again in place of the dead one at `bound` (`server/ws_listener_health.rs`),
+/// as one step under the offer's lock, so a take-over (`hand`, `offered_tcp`) never finds the copy
+/// gone and the address not yet bound again. The copies kept of the dead listener (this offer and
+/// a restart exec's, `handoff.rs`) are closed first, so the kernel socket is closed and its address
+/// free; `bind` runs; the new listener is kept in their place when there were copies (now, or at
+/// an earlier attempt: `restore`). Returns the bind's result and whether copies were closed now.
+pub(crate) fn replace_ws<L: AsFd>(
+    bound: std::net::SocketAddr,
+    restore: bool,
+    bind: impl FnOnce() -> io::Result<L>,
+) -> (io::Result<L>, bool) {
+    let mut offered = OFFERED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let matches = |fd: &OwnedFd| crate::server::ws_listener_local_addr(fd.as_fd()) == Some(bound);
+    let mut closed = false;
+    if let Some((_, ws)) = offered.as_mut()
+        && ws.as_ref().is_some_and(matches)
+    {
+        *ws = None;
+        closed = true;
+    }
+    closed |= super::handoff::replace_ws_copy(bound, None);
+    let bound_again = bind();
+    if let (Ok(listener), true) = (&bound_again, restore || closed) {
+        if let Some((_, ws)) = offered.as_mut()
+            && ws.is_none()
+        {
+            *ws = listener.as_fd().try_clone_to_owned().ok();
+        }
+        super::handoff::replace_ws_copy(bound, Some(listener.as_fd()));
+    }
+    (bound_again, closed)
 }
 
 /// A re-bound unix socket replaces the copy kept to hand over (`daemon/socket_rebind.rs`).
@@ -162,6 +215,13 @@ pub(crate) fn hand(
             .map_err(|e| format!("send the egress listener: {e}"))?;
         sent.push("egress");
     }
+    if let Some(gateway) =
+        OFFERED_MCP_GATEWAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
+    {
+        cmux_unix_socket::descriptor::send(&stream, MCP_GATEWAY, gateway.as_raw_fd())
+            .map_err(|e| format!("send the mcp gateway listener: {e}"))?;
+        sent.push("mcp-gateway");
+    }
     HANDED_TO.store(asker, Ordering::SeqCst);
     if conns {
         *SUCCESSOR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stream);
@@ -193,6 +253,8 @@ pub(crate) fn add_received(received: &mut Received, kind: &[u8], fd: OwnedFd) {
         received.ws = Some(std::net::TcpListener::from(fd));
     } else if kind == EGRESS {
         received.egress = Some(std::net::TcpListener::from(fd));
+    } else if kind == MCP_GATEWAY {
+        received.mcp_gateway = Some(std::net::TcpListener::from(fd));
     }
 }
 
@@ -327,7 +389,9 @@ impl Side {
             return;
         }
         match self.read(kinds.len(), from) {
-            Ok(received) => {
+            Ok(mut received) => {
+                *RECEIVED_MCP_GATEWAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    received.mcp_gateway.take();
                 tracing::info!(
                     unix = received.unix.is_some(),
                     ws = received.ws.is_some(),
@@ -355,6 +419,12 @@ impl Side {
         };
         stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(SIDE_WITHIN))?;
+        // macOS reads the peer pid (and takes a read timeout) only while the sender's end is open:
+        // once it closed, both fail (ENOTCONN, EINVAL). `hand` keeps its end open when asked for
+        // the connections too, as every take-over start asks, until `hand_connections` late in
+        // its stop. This start binds as before when that end is closed first: a sender that is
+        // not asked for connections (a daemon from before `handConnections`), or a stop that
+        // reaches `hand_connections` before this thread runs (a stall of milliseconds here).
         if from.is_some() && peer_pid(&stream) != from {
             return Err(io::Error::other("the handover came from another process"));
         }

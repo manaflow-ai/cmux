@@ -221,7 +221,8 @@ test("the row on a Cloud chat never shows the raw id: the name is Cloud, the id 
   expect(trigger?.textContent).not.toContain("chat-9e1847ba4db343bc");
 });
 
-test("the native row's menu is the chip's: Move to Cloud, then the place choices, Cloud and AutoCloud greyed without a plan", () => {
+// Leo, 2026-12-04: "just get rid of the pickers in the composer and put the good refined one in session info".
+test("the native row's menu is one choice list: Cloud is the move, so no separate Move to Cloud; Cloud and AutoCloud greyed without a plan", () => {
   const ran: string[] = [];
   const entries = machineMenuEntries(
     {
@@ -244,10 +245,9 @@ test("the native row's menu is the chip's: Move to Cloud, then the place choices
     },
     translate,
   );
-  expect(entries.map((entry) => entry.id)).toEqual(["move", "place:local", "place:auto", "place:cloud"]);
+  expect(entries.map((entry) => entry.id)).toEqual(["place:local", "place:auto", "place:cloud"]);
   expect(entries.filter((entry) => entry.disabled).map((entry) => entry.id)).toEqual(["place:auto", "place:cloud"]);
-  entries[0]?.run();
-  expect(ran).toEqual(["move"]);
+  expect(ran).toEqual([]);
 });
 
 test("the native row's menu names a move's destination and says why the last move failed above Retry", () => {

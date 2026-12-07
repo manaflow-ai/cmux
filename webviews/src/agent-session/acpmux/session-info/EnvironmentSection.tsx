@@ -17,6 +17,7 @@ import { rowIconSize } from "../icons/iconSize";
 import { machineColor } from "../machineColor";
 
 import { chatMachine, type ChatPlace } from "../chatMachine";
+import { cloudV2Machine, isCloudV2Chat } from "../cloudV2";
 import { homePath } from "../sessionList";
 import { chatProject } from "./chatFolders";
 import { Counts } from "../changes/Counts";
@@ -31,6 +32,7 @@ import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./sc
 import { WithFacts } from "../chips/FactsHoverCard";
 import { useMachineCard, useMachineName } from "../useMachineCard";
 import { MachineRowMenu } from "../machine/MachineRowMenu";
+import type { MachineChooserLook } from "../machine/MachineChip";
 import {
   MachinePlace,
   MachinePlaceStatus,
@@ -118,6 +120,7 @@ export function EnvironmentSection({
   cloudLook = "where",
   cloudToggleLook = "rainbow",
   machinePlaceLook = "menu",
+  machineChooserLook,
   onSave,
   onOpenFolder,
   edits,
@@ -145,6 +148,8 @@ export function EnvironmentSection({
   cloudToggleLook?: HybridLook;
   /// How the machine row offers the chat's place when AutoCloud's choices come (`cloud.modes`).
   machinePlaceLook?: MachinePlaceLook;
+  /** The machine row menu's chooser look (MachineChip.tsx `MachineChooserLook`): gallery-only alternates; `list` ships. */
+  machineChooserLook?: MachineChooserLook;
   /// Saves this machine and folder as a reusable environment, when the App offers it.
   onSave?: () => Promise<unknown> | void;
   /// Opens a folder in the Files tree beside the chat (a chat on this Mac).
@@ -162,7 +167,13 @@ export function EnvironmentSection({
 }) {
   const t = useT();
   const machine = chatMachine(summary, machineName, peerKinds, place);
-  const screenSharing = useScreenSharing(summary?.sessionId, screenSharingKind(machine));
+  // A Cloud v2 chat's machine (cloudV2.ts): its size and state are the bridge's word, and the app has no route to
+  // its screen, so View screen is not offered.
+  const v2Machine = useMemo(() => cloudV2Machine(summary, t, machine.name ?? ""), [summary, t, machine.name]);
+  const screenSharing = useScreenSharing(
+    summary?.sessionId,
+    isCloudV2Chat(summary) ? undefined : screenSharingKind(machine),
+  );
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -184,13 +195,20 @@ export function EnvironmentSection({
   // Awake or Asleep, its last readings, Wake machine). Leo, 2026-12-01: "i feel like the session info could still use
   // something like that".
   // Never a raw id as the name (useMachineName): "chat-9e1847ba…" reads as the machine's name or its size.
-  const shownName = useMachineName(machine.kind, machine.name).name;
+  const hookName = useMachineName(machine.kind, machine.name).name;
+  const shownName = v2Machine?.name || hookName;
+  const rowMachineName = v2Machine?.name || machine.name;
   const cloudComputer = useMemo(
     () =>
       machine.kind === "cloud" && machine.name
-        ? { id: machine.name, label: shownName ?? machine.name, kind: "cloud" }
+        ? {
+            id: machine.name,
+            label: shownName ?? machine.name,
+            kind: "cloud",
+            ...(v2Machine ? { cloudMachine: v2Machine, noReadings: true } : {}),
+          }
         : undefined,
-    [machine.kind, machine.name, shownName],
+    [machine.kind, machine.name, shownName, v2Machine],
   );
   const { card: machineCardView } = useMachineCard(cloudComputer, cloudComputer !== undefined);
   // The cloud rows that stand in Remote Control's place: Keep Running, or Runs On while the machine row offers no
@@ -271,9 +289,14 @@ export function EnvironmentSection({
         {rowMenuSession ? (
           <MachineRowMenu
             session={rowMenuSession}
-            machine={{ kind: machine.kind, ...(machine.name ? { name: machine.name } : {}) }}
+            // A Cloud v2 machine is named by its size ("Medium"): its summary's name is only the word Cloud.
+            machine={{
+              kind: machine.kind,
+              ...(rowMachineName ? { name: rowMachineName } : {}),
+            }}
             localName={machineName}
             control={cloud}
+            chooser={machineChooserLook}
           />
         ) : (
           <>

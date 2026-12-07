@@ -14,6 +14,9 @@ struct TerminalKeyBar: View {
     /// Scroller keys clipped at its edges (`KeyBarClipping`): hidden from
     /// accessibility, offered as row actions.
     @State private var clipped = KeyBarClippedKeys()
+    /// The row's keys as the person arranged them (Customize Keys).
+    @State private var layout = KeyBarLayoutStore.shared
+    @State private var customizing = false
 
     var body: some View {
         // The pinned keys sit beside the scroller, not over it: the scroller
@@ -36,7 +39,7 @@ struct TerminalKeyBar: View {
                 // Its own view, fed only reference types, so SwiftUI skips the
                 // ~30 glass keys' bodies when the bar's body runs again with the
                 // same inputs.
-                KeyBarScrollerKeys(model: model, clipped: clipped)
+                KeyBarScrollerKeys(model: model, clipped: clipped, keys: layout.layout.keys)
             }
             .scrollIndicators(.hidden)
             // Its edges (shared with the browser's key bar, `KeyRowScrollEdges`): the
@@ -44,10 +47,14 @@ struct TerminalKeyBar: View {
             // implemented it in cmux classic ios app cause it did it perfectly"): keys
             // dissolve over 24 pt as they reach the pinned keys, more the farther the row is
             // scrolled, and not at all at rest, drawn in the terminal's background over the
-            // dock's solid backing (`bottomBacking`). The trailing edge keeps iOS's soft scroll
-            // edge effect. `-cmux-mobile-keybar-offset POINTS` (DEBUG) starts it scrolled.
+            // dock's solid backing (`bottomBacking`). Customize Keys is pinned at the trailing
+            // end, so the trailing edge is the same fade mirrored (Aziz, 2026-12-04: "the scroll
+            // edge effect on the right side of the shortcuts scroll should have the exact same
+            // scroll edge effect"): keys dissolve into it as they dissolve into the leading
+            // pinned keys, full while keys lie past the edge, none at the row's end.
+            // `-cmux-mobile-keybar-offset POINTS|end` (DEBUG) starts it scrolled.
             .keyRowScrollEdges(background: Color(uiColor: model.hostTheme?.backgroundColor ?? CmuxMobileGhosttyApp.background),
-                               keyHeight: TerminalDockMetrics.keyRowHeight)
+                               keyHeight: TerminalDockMetrics.keyRowHeight, trailingFade: true)
             // Room above and below the 28 pt row for the glass's touch lift,
             // which the scroller would otherwise clip.
             .contentMargins(.vertical, KeyRowGlass.liftRoom, for: .scrollContent)
@@ -56,7 +63,27 @@ struct TerminalKeyBar: View {
             // pinned keys, so keys dissolve into the gap, not against a line
             // 4 pt short of them.
             .contentMargins(.leading, TerminalDockMetrics.keySpacing, for: .scrollContent)
+            // The gap before Customize Keys is the scroller's trailing inset, the mirror of the
+            // leading one: the scroller, and its trailing fade, run right up to the pinned key.
+            .contentMargins(.trailing, TerminalDockMetrics.keySpacing, for: .scrollContent)
             .frame(height: TerminalDockMetrics.keyRowHeight + 2 * KeyRowGlass.liftRoom)
+            // Pinned at the trailing end, as the leading keys are: the scroller's trailing
+            // edge (and its fade) meets it. Drawn below the scroller in its own glass
+            // container, as the leading keys are (they come first): a Liquid Glass key lenses
+            // what is drawn under it, and drawn above, Customize Keys' leading rim took on the
+            // keys fading beside it (up to 4 luma darker with the band on, iPhone 16 Plus
+            // simulator, 2026-12-05) while the compose key's never changed.
+            GlassEffectContainer(spacing: 0) {
+                KeyBarCustomizeKey { customizing = true }
+                    .padding(.trailing, TerminalDockMetrics.horizontalInset)
+            }
+            .zIndex(-1)
+        }
+        .sheet(isPresented: $customizing) {
+            // The row is always dark (it sits on the terminal); the sheet
+            // follows the phone's own appearance.
+            KeyBarCustomizeSheet(store: layout)
+                .preferredColorScheme(Self.systemColorScheme)
         }
         // The row's layout height stays 28 pt.
         .padding(.vertical, -KeyRowGlass.liftRoom)
@@ -64,7 +91,7 @@ struct TerminalKeyBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("More keys")
         .accessibilityActions {
-            ForEach(KeyBarKey.row.filter { clipped.keys.contains($0) }, id: \.self) { key in
+            ForEach(layout.layout.keys.filter { clipped.keys.contains($0) }, id: \.self) { key in
                 Button(key.accessibilityLabel) { model.keyBar(key) }
             }
         }
@@ -88,16 +115,41 @@ final class KeyBarClippedKeys {
 struct KeyBarScrollerKeys: View {
     let model: TerminalModel
     let clipped: KeyBarClippedKeys
+    let keys: [KeyBarKey]
 
     var body: some View {
         GlassEffectContainer(spacing: 0) {
             HStack(spacing: TerminalDockMetrics.keySpacing) {
-                ForEach(KeyBarKey.row, id: \.self) { key in
+                ForEach(keys, id: \.self) { key in
                     KeyBarScrollerKey(key: key, model: model, clipped: clipped)
                 }
             }
-            .padding(.trailing, TerminalDockMetrics.horizontalInset)
         }
+    }
+}
+
+extension TerminalKeyBar {
+    /// The phone's appearance, not the dark one the terminal's chrome is forced to.
+    static var systemColorScheme: ColorScheme {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.traitCollection.userInterfaceStyle == .light ? .light : .dark
+    }
+}
+
+/// The key row's trailing pinned key: opens Customize Keys.
+struct KeyBarCustomizeKey: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.78))
+        }
+        .buttonStyle(KeyCapStyle(width: TerminalDockMetrics.minKeyWidth))
+        .keyGlass(armed: false)
+        .accessibilityLabel(Text("Customize Keys"))
+        .accessibilityIdentifier("terminal.key.customize")
     }
 }
 
