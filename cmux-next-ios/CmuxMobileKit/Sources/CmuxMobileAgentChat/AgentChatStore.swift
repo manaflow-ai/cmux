@@ -599,6 +599,7 @@ public final class AgentChatStore {
         let was = reading
         if on { readers.insert(reader) } else { readers.remove(reader) }
         if reading, !was { source.markSeen() }
+        if !reading, was { source.stoppedReading() }
     }
     /// Waits for the next display frame. nil applies every event at once (tests, macOS).
     @ObservationIgnored var nextFrame: (@MainActor () async -> Void)? = AgentChatStore.defaultNextFrame

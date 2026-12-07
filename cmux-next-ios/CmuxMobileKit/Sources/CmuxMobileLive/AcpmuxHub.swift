@@ -1666,6 +1666,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private var seenUnsupported = false
     /// The Mac's refusals of `_acpmux/seen` in a row (it answered, but not with a cursor).
     private var seenRefusals = 0
+    /// The person read while the link was down (or the request was lost with it): told when the
+    /// chat attaches again. Cleared once a seen goes, and when the person stops reading.
+    private var seenOwed = false
 
     /// The person reads the chat on this phone (``AgentChatStore/reading``: on screen, the app
     /// active, at its newest row): tells the Mac's acpmux they saw it through the newest record
@@ -1685,8 +1688,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         sendSeen(lastSeq)
     }
 
+    public func stoppedReading() {
+        seenOwed = false
+    }
+
     private func sendSeen(_ seq: Int) {
-        guard let hub, hub.isReady else { return }
+        guard let hub, hub.isReady, attached else {
+            seenOwed = true
+            return
+        }
+        seenOwed = false
         let sessionID = sessionID, epoch = seenEpoch
         seenInFlight = true
         seenWaiting = 0
@@ -1704,7 +1715,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     if error.code == -32601 || self.seenRefusals >= 3 { self.seenUnsupported = true }
                 }
             } catch {
-                told = false // the link dropped: the next read sends it again
+                told = false // the link dropped: the reattach sends it again (`seenOwed`)
+                self?.seenOwed = true
             }
             guard let self else { return }
             self.seenInFlight = false
@@ -2308,6 +2320,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         startGapFill()
         emit(.historyLoading(false))
         saveKept()
+        // A read made while the link was down is told now, with the link back.
+        if seenOwed { markSeen() }
         return false
     }
 

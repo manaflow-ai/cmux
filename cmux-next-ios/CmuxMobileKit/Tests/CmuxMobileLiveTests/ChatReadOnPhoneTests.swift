@@ -210,6 +210,19 @@ import Testing
         #expect(mac.seen.map(\.seq) == [4])
     }
 
+    /// The person read while the link was down, then stopped: nothing is told when it comes back.
+    @Test func aReadOwedIsDroppedWhenThePersonStops() async throws {
+        let mac = Mac()
+        let (hub, link, store) = try await openChatWithLink(mac)
+        defer { withExtendedLifetime(hub) {} }
+        await hub.bind(nil)
+        store.setReading(true, by: "view")
+        store.setReading(false, by: "view")
+        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+        for _ in 0..<500 { await Task.yield() }
+        #expect(mac.seen.isEmpty)
+    }
+
     /// A Mac whose acpmux lists its surfaces without `read-through-v1` has no `_acpmux/seen`.
     @Test func aMacWithoutReadThroughIsNotAsked() async throws {
         let mac = Mac(capabilities: ["acpmux-v1"])

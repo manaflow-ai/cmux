@@ -376,6 +376,9 @@ public protocol AgentSessionSource: AnyObject {
     /// its Mac they saw it through its newest record, so the Mac draws no "new since" line for it.
     /// Called again as records arrive while they read. Sources with no Mac do nothing.
     func markSeen()
+    /// The person stopped reading the chat: a read the source still owes its Mac (the link was
+    /// down) is not sent later.
+    func stoppedReading()
 }
 
 extension AgentSessionSource {
@@ -384,6 +387,7 @@ extension AgentSessionSource {
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
     public func markSeen() {}
+    public func stoppedReading() {}
     public var loadsHistory: Bool { false }
     public var isStarting: Bool { false }
     public var awaitsFirstPrompt: Bool { false }
