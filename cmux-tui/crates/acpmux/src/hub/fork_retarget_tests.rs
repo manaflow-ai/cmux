@@ -426,8 +426,9 @@ async fn a_fork_on_its_own_harness_runs_the_model_it_names() {
 /// while its `session/fork` answer lists every agent's: the fork has no thread yet, so it can run
 /// any of them. A switch to another agent's model in a started Cloud chat (`claude/...` from a
 /// DeepSeek chat) forks onto it in place, as a local chat's does; it was refused before the fork
-/// was made, because the chat's list does not name it (cmux#76325). A model neither lists is still
-/// refused, with no fork left.
+/// was made, because the chat's list does not name it (cmux#76325). The fork's list names Claude
+/// Code by its aliases (`claude/opus`), and the bridge runs a release id too: one neither list
+/// names goes to the agent, and a model the agent refuses leaves no fork.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fork_runs_a_model_its_fork_lists_though_the_chat_does_not() {
     use crate::config::{Config, StoreMode};
@@ -437,7 +438,8 @@ async fn a_fork_runs_a_model_its_fork_lists_though_the_chat_does_not() {
     let cfg = json!({"harnesses": {"bridge": {"argv": ["python3", fake], "family": "bridge",
                         "env": {"FAKE_PICKER": "1",
                                 "FAKE_MODELS": "deepseek/flash",
-                                "FAKE_FORK_MODELS": "deepseek/flash,claude/claude-fable-5-2,codex/gpt-5.6",
+                                "FAKE_FORK_MODELS": "deepseek/flash,claude/claude-fable-5-2,claude/opus,codex/gpt-5.6",
+                                "FAKE_REFUSE_ID": "claude/no-such-model",
                                 "FAKE_CALLS": calls.to_str().unwrap()}}},
                      "defaultHarness": "bridge",
                      "titles": {"generate": false}});
@@ -475,6 +477,14 @@ async fn a_fork_runs_a_model_its_fork_lists_though_the_chat_does_not() {
     assert_eq!(current(&parent).as_deref(), Some("deepseek/flash"));
     let parent_listed = parent.meta().models.unwrap()["availableModels"].as_array().unwrap().len();
     assert_eq!(parent_listed, 1);
+
+    // Not listed in any spelling: the agent decides, as the bridge runs `claude/<release id>`.
+    let fork = hub
+        .fork_to(&parent, to_model("", "claude/claude-opus-5-5"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    let sid = fork.meta().agent_session_id.expect("started before the reply");
+    assert_eq!(last_model_set(&calls, &sid).as_deref(), Some("claude/claude-opus-5-5"));
 
     let before = live(&hub);
     let refused = hub

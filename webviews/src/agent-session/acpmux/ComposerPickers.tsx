@@ -724,6 +724,9 @@ export function ComposerPickers({
     // A Cloud chat's pick is no pick for this Mac's next chat (as `cloudSwitch` leaves it).
     const target = v2Chat ? v2ForkTo(picked.harness, picked.model) : undefined;
     if (!target) rememberChoice({ harness: picked.harness, ...(picked.model ? { model: picked.model } : {}) });
+    // A shared-data included model asks first, as a new Cloud chat's pick of it does (pickIncludedCombo).
+    const offer = v2Chat ? includedPick(includedAll, picked.harness, picked.model).offer : undefined;
+    if (includedNeedsConsent(cloudInference.get(), offer)) void cloudInference.askConsent();
     holdFork({
       sessionId,
       harness: picked.harness,

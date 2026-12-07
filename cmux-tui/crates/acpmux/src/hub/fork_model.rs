@@ -15,11 +15,13 @@ pub(super) struct OwnModel {
     pub model: String,
     /// The harness takes its model at spawn (`${model}`): it is the fork's `model_request`.
     pub spawn: bool,
-    /// The chat's own list names it. When it does not, the fork's list must, once the agent
-    /// answered `session/fork` ([`Hub::start_on_model`]): a Cloud v2 chat lists only its own
-    /// agent's models once it has started, while its fork, which has no thread yet, lists every
-    /// agent's, so a DeepSeek chat forks onto `claude/claude-fable-5-2` (cmux#76325).
+    /// The chat's own list names it. When it does not, the fork decides once its agent answered
+    /// `session/fork` ([`Hub::start_on_model`]): a Cloud v2 chat lists only its own agent's
+    /// models once it has started, while its fork, which has no thread yet, lists every agent's,
+    /// so a DeepSeek chat forks onto `claude/claude-fable-5-2` (cmux#76325).
     pub listed: bool,
+    /// The spellings' heads (`fork.rs` `retarget_to`: the harness, its agent, its family).
+    pub heads: Vec<String>,
 }
 
 /// `requested` as one of `listed` names it, or None when `listed` has models and none of
@@ -92,6 +94,27 @@ pub(super) fn fork_models(chat: Option<&Value>, answer: Option<&Value>) -> Optio
     Some(Value::Object(models))
 }
 
+fn owned(heads: &[&str]) -> Vec<String> {
+    heads.iter().map(|h| (*h).to_owned()).collect()
+}
+
+/// The `availableModels` ids of a meta's `models`.
+fn available_ids(meta: &SessionMeta) -> Vec<String> {
+    meta.models
+        .as_ref()
+        .and_then(|m| m.get("availableModels"))
+        .and_then(Value::as_array)
+        .map(|l| l.iter().filter_map(|m| m.get("modelId")?.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default()
+}
+
+/// Whether the fork's agent listed a model its chat's did not ([`fork_models`]): a fork that can
+/// run more than its chat (the Cloud bridge's, which has no thread yet).
+fn fork_widens(chat: &SessionMeta, fork: &SessionMeta) -> bool {
+    let chat = available_ids(chat);
+    available_ids(fork).iter().any(|id| !chat.contains(id))
+}
+
 /// Why a fork's model is refused: its harness lists it in no spelling.
 pub(super) fn not_listed(model: &str, agent: &str, listed: &[String]) -> RpcError {
     let mut shown: Vec<&str> = listed.iter().map(String::as_str).take(20).collect();
@@ -160,9 +183,11 @@ impl Hub {
         let listed = self.listed_models(cfg, agent, Some(parent));
         let claude = kind == crate::config::HarnessKind::ClaudeStdio;
         match listed_model(requested, heads, &listed, claude) {
-            Some(model) => Ok(OwnModel { model, spawn, listed: true }),
-            // Set over ACP after the fork exists: the fork's own list decides.
-            None if !spawn => Ok(OwnModel { model: requested.to_owned(), spawn, listed: false }),
+            Some(model) => Ok(OwnModel { model, spawn, listed: true, heads: owned(heads) }),
+            // Set over ACP after the fork exists: the fork decides (`start_on_model`).
+            None if !spawn => {
+                Ok(OwnModel { model: requested.to_owned(), spawn, listed: false, heads: owned(heads) })
+            }
             None => Err(not_listed(requested, agent, &listed)),
         }
     }
@@ -196,11 +221,16 @@ impl Hub {
     /// A fork on its own harness with a model change ([`OwnModel`], not at spawn): its agent up
     /// and on that model before the reply, through `set_model` as a person's pick, so the fork's
     /// meta and its agent agree; or the error, and the caller closes the fork. A model the
-    /// chat's list did not name (`OwnModel::listed`) must be one the fork's lists.
+    /// chat's list did not name (`OwnModel::listed`) is refused as before unless the fork's
+    /// `session/fork` answer listed models the chat's did not ([`fork_widens`]): then it runs as
+    /// that list spells it, or, named in no spelling, the agent's `set_model` decides. The Cloud
+    /// bridge's machines list Claude Code's aliases (`claude/opus`) and the bridge runs any
+    /// `<agent>/<model>` (`claude/claude-fable-5-2`, `claude/default`).
     pub(super) async fn start_on_model(
         self: &Arc<Self>,
         fork: &Arc<Session>,
         own: &OwnModel,
+        chat: &SessionMeta,
     ) -> Result<(), RpcError> {
         self.child_for(fork).await?;
         let model = if own.listed {
@@ -216,8 +246,12 @@ impl Hub {
                     .is_some_and(|p| p.kind == crate::config::HarnessKind::ClaudeStdio);
                 (self.listed_models(&cfg, agent, Some(&meta)), claude)
             };
-            listed_model(&own.model, &[agent], &listed, claude)
-                .ok_or_else(|| not_listed(&own.model, agent, &listed))?
+            let heads: Vec<&str> = own.heads.iter().map(String::as_str).collect();
+            match listed_model(&own.model, &heads, &listed, claude) {
+                Some(m) => m,
+                None if fork_widens(chat, &meta) => own.model.clone(),
+                None => return Err(not_listed(&own.model, agent, &listed)),
+            }
         };
         let model = model.as_str();
         Box::pin(self.set_model(fork, model)).await.map_err(|e| {

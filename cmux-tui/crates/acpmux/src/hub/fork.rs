@@ -1543,7 +1543,7 @@ impl Hub {
         } else if let Some(own) = own_model.as_ref().filter(|o| !o.spawn) {
             // A model change on the chat's own harness: up and on that model before the reply,
             // as a switch onto another harness is, or no fork.
-            if let Err(e) = self.start_on_model(&new, own).await {
+            if let Err(e) = self.start_on_model(&new, own, &parent_meta).await {
                 return Err(self.close_refused(&new, e).await);
             }
             // Then the picked mode, over the one a new chat of that harness starts in.
