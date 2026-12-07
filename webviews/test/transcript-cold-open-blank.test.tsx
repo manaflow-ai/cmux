@@ -287,3 +287,75 @@ test("direct client delivers the initial attached snapshot even while visibility
     client.close?.();
   }
 });
+
+test("reader scroll cancels an armed clamp retry so later spacer resizes never teleport scrollTop", async () => {
+  clampToZero = true;
+  viewportHeight = 600;
+  const rows = turnView(turnsOf(24), new Set());
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="clamp-retry-cancel"
+          rows={rows}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    // Spacer now has real height, but the reader scrolls to 300 before the retry ResizeObserver fires.
+    clampToZero = false;
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+      scroller().scrollTop = 300;
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(scroller().scrollTop).toBe(300);
+
+    // Subsequent ResizeObserver firing must NOT teleport scrollTop back to the stale open target.
+    await act(async () => {
+      for (const cb of [...resizeCallbacks]) cb();
+    });
+    expect(scroller().scrollTop).toBe(300);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("session adoption cancels a queued hide timer before rows can be released", async () => {
+  const rows = turnView(turnsOf(12), new Set());
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript streams sessionId={undefined} rows={[]} onToggleActivity={() => {}} expanded={new Set()} />,
+      ),
+    );
+    // Hide queues a setTimeout(..., 0) to set released=true; adopt synchronously before that timer fires.
+    vis = "hidden";
+    await act(async () => {
+      dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+      dom.window.dispatchEvent(
+        new dom.window.CustomEvent("acpmux-session-adopt", { detail: { sessionId: "adopted-before-timer" } }),
+      );
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="adopted-before-timer"
+          rows={rows}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      );
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(scroller().hasAttribute("data-rows-released")).toBe(false);
+    expect(scroller().querySelectorAll(".acpmux-row").length).toBeGreaterThan(0);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

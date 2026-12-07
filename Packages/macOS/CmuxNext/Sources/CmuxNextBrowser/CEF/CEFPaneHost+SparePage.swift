@@ -53,9 +53,9 @@ extension CEFPaneHost {
         // Activated as `joinSparePage` does: a never-shown placeholder may still count hidden in Chromium.
         hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
         lastActivated = browser
-        // Defer synchronous `CEFTab.load` calls when `adoptPlaceholder` had no initial URL
-        // (e.g. `PageWebView.attachChromium` loading `cmux-page://cmux.agent/`) until `thawDevToolsFreeze` answers.
-        if url.isEmpty { tab.placeholderThaw = (true, nil) }
+        // Defer synchronous `CEFTab.load` calls while `thawDevToolsFreeze` is in flight so a load
+        // never runs inside the still-frozen placeholder browser (including empty-URL `PageWebView.attachChromium`).
+        tab.placeholderThaw = (true, nil)
         runtime.register(tab, browser: browser)
         runtime.pageSpareWindow?.placeholdersAdopted += 1
         // No browser left, so this only leaves the host (`CEFTab.close`).
@@ -77,10 +77,10 @@ extension CEFPaneHost {
             // Still this tab's live browser: a thaw that failed because the browser closed meanwhile loads nothing.
             guard let self, self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed else { return }
             let targetURL: String
-            if !url.isEmpty, tab.navigation == navigation {
-                targetURL = url
-            } else if let deferredURL, !deferredURL.isEmpty {
+            if let deferredURL, !deferredURL.isEmpty {
                 targetURL = deferredURL
+            } else if !url.isEmpty, tab.navigation == navigation {
+                targetURL = url
             } else {
                 return
             }

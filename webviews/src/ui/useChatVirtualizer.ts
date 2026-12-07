@@ -23,6 +23,7 @@ export type ChatVirtualizerOptions = {
   paddingEnd: number;
   initialOffset?: number | (() => number);
   initialRect?: Rect;
+  onProgrammaticWrite?: (landed: number) => void;
 };
 
 export type ChatVirtualizerApi = {
@@ -31,6 +32,7 @@ export type ChatVirtualizerApi = {
   remeasureElement: (node: Element) => void;
   getVirtualItems: () => VirtualItem[];
   getMeasurements: () => VirtualItem[];
+  getTotalSize: () => number;
   getOffsetForIndex: (
     index: number,
     align?: ScrollToOptions["align"],
@@ -64,8 +66,10 @@ export type ChatVirtualizerHandle = {
 export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
+  const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
   useLayoutEffect(() => {
     fallbackRectRef.current = options.initialRect;
+    onProgrammaticWriteRef.current = options.onProgrammaticWrite;
   });
   const virtualizer = useVirtualizer({
     count: options.count,
@@ -107,6 +111,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         el.scrollTo({ top: target, behavior: "smooth" });
       } else {
         writeScrollTop(el, target, "anchor");
+        onProgrammaticWriteRef.current?.(el.scrollTop);
       }
     },
   });
@@ -132,6 +137,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     },
     getVirtualItems: () => latestRef.current.getVirtualItems(),
     getMeasurements: () => latestRef.current.measurementsCache,
+    getTotalSize: () => latestRef.current.getTotalSize(),
     getOffsetForIndex: (index, align) => latestRef.current.getOffsetForIndex(index, align),
     scrollToOffset: (toOffset, opts) => latestRef.current.scrollToOffset(toOffset, opts),
     scrollToIndex: (index, opts) => latestRef.current.scrollToIndex(index, opts),

@@ -12029,28 +12029,61 @@ export class AcpmuxDirectClient {
     return !this.selectedSessionId || this.drewKeptTail || this.attachedGeneration === this.selectionGeneration;
   }
 
-  private emittedSelectionGeneration = -1;
+  private coldOpenDrawn: {
+    sessionId: string;
+    generation: number;
+    tail: boolean;
+    attached: boolean;
+    failed: boolean;
+  } | null = null;
   private adoptingSelectionGeneration = -1;
 
+  private coldOpenState(sessionId: string) {
+    if (
+      this.coldOpenDrawn &&
+      this.coldOpenDrawn.sessionId === sessionId &&
+      this.coldOpenDrawn.generation === this.selectionGeneration
+    ) {
+      return this.coldOpenDrawn;
+    }
+    const next = {
+      sessionId,
+      generation: this.selectionGeneration,
+      tail: false,
+      attached: false,
+      failed: false,
+    };
+    this.coldOpenDrawn = next;
+    return next;
+  }
+
   private coldOpenMustDraw(connection: string): boolean {
-    return (
-      this.emittedSelectionGeneration !== this.selectionGeneration &&
-      (this.adoptingSelectionGeneration === this.selectionGeneration || this.chatRead() || connection === "failed")
-    );
+    const sessionId = this.selectedSessionId;
+    if (!sessionId) return false;
+    const drawn = this.coldOpenState(sessionId);
+    if (connection === "failed") return !drawn.failed;
+    if (this.attachedGeneration === this.selectionGeneration) return !drawn.attached;
+    if (this.drewKeptTail) return !drawn.tail;
+    if (this.adoptingSelectionGeneration === this.selectionGeneration) return !drawn.tail && !drawn.attached;
+    return false;
   }
 
   private emit(connection = this.socket?.readyState === WebSocket.OPEN ? "connected" : "disconnected"): void {
     for (const check of this.runWaits) check();
     // A hidden page can't paint background streaming updates: keep only the newest reason;
-    // showChanged() emits once visible. Never swallow the first cold-open/adoption snapshot for a
-    // newly selected chat, or an adopted spare waits on `pane.painted` with 0 rows and opens blank.
+    // showChanged() emits once visible. Never swallow the first cold-open/adoption milestones
+    // (kept tail, live attach, or attach failure) for a newly selected chat, or an adopted spare
+    // stalls `pane.painted` / `chatAttached` while hidden.
     if (!pageShown() && !this.replayMode && !this.coldOpenMustDraw(connection)) {
       this.observeWorking();
       this.hiddenEmit = connection;
       return;
     }
-    if (!this.snapshotHold && (this.chatRead() || connection === "failed")) {
-      this.emittedSelectionGeneration = this.selectionGeneration;
+    if (!this.snapshotHold && this.selectedSessionId) {
+      const drawn = this.coldOpenState(this.selectedSessionId);
+      if (connection === "failed") drawn.failed = true;
+      if (this.attachedGeneration === this.selectionGeneration) drawn.attached = true;
+      if (this.drewKeptTail) drawn.tail = true;
     }
     this.hiddenEmit = undefined;
     acpmuxPerf.timed("client.emit", () => this.emitNow(connection));
@@ -15112,6 +15145,7 @@ export class AcpmuxDirectClient {
       if (generation === this.selectionGeneration) this.seedListedSummary();
       if (
         early &&
+        this.earlyAttach === early &&
         (generation !== this.selectionGeneration ||
           this.selectedSessionId !== sessionId ||
           earlyToken !== this.copyAttaches)
@@ -17554,7 +17588,14 @@ export class AcpmuxDirectClient {
       if (!current) void this.readPromptIndex(sessionId, oldestSeq);
       else if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt)
         void this.readPromptIndex(sessionId, oldestSeq, index.tries);
-      else if (!index.failed && !index.read && index.olderCursor !== undefined && before <= index.olderCursor)
+      else if (
+        !index.failed &&
+        !index.read &&
+        index.olderCursor !== undefined &&
+        before <= index.olderCursor &&
+        index.tries < PROMPT_INDEX_TRIES &&
+        Date.now() >= index.retryAt
+      )
         void this.readPromptIndexNext(index);
     }
     // Until the index names them, prompts a shed let go (`shedOlderHeld`, `shedWindowTop`) are the
@@ -18062,11 +18103,60 @@ export class AcpmuxDirectClient {
     return "stale";
   }
 
+  /// Pages a v2 `chatRows` store chat backward until `seq` is held (or no older pages remain).
+  private async loadThroughStore(sessionId: string, seq: number, generation: number): Promise<boolean> {
+    const oldestIn = (view: ReturnType<ChatSource["view"]>): number => {
+      if (!view) return Infinity;
+      let oldest = Infinity;
+      for (const row of view.rows) {
+        if (typeof row.seq === "number" && row.seq > 0 && row.seq < oldest) oldest = row.seq;
+      }
+      return oldest;
+    };
+    while (!this.closed && generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
+      if (!this.chatRows.holds(sessionId)) return false;
+      const before = this.chatRows.view(sessionId);
+      const beforeOldest = oldestIn(before);
+      if (beforeOldest <= seq) return true;
+      if (!before?.canLoadOlder) return false;
+      this.chatRows.page(sessionId);
+      const progressed = await new Promise<boolean>((resolve) => {
+        const done = (ok: boolean) => {
+          clearTimeout(timer);
+          this.runWaits.delete(check);
+          resolve(ok);
+        };
+        const check = () => {
+          if (
+            this.closed ||
+            generation !== this.selectionGeneration ||
+            this.selectedSessionId === undefined ||
+            this.selectedSessionId !== sessionId
+          )
+            return done(false);
+          if (!this.chatRows.holds(sessionId)) return done(false);
+          const now = this.chatRows.view(sessionId);
+          if (oldestIn(now) < beforeOldest || !now?.canLoadOlder) return done(true);
+        };
+        const timer = setTimeout(() => done(false), PROMPT_INDEX_DEADLINE_MS);
+        this.runWaits.add(check);
+        check();
+      });
+      if (!progressed) return oldestIn(this.chatRows.view(sessionId)) <= seq;
+    }
+    return false;
+  }
+
   /// Pages history in until `seq` is held (a rail tick older than held rows, `earlierPrompts`), via
   /// `loadOlder` steps through `seq`; a no-op step or another chat ends it. True once held.
   async loadThrough(seq: number): Promise<boolean> {
     if (this.newerLeft && seq > this.newerLeft.after) return this.jumpNewer(seq);
     const generation = this.selectionGeneration;
+    const sessionId = this.selectedSessionId;
+    if (sessionId && this.chatRows.holds(sessionId)) {
+      const done = await this.loadThroughStore(sessionId, seq, generation);
+      if (done || generation !== this.selectionGeneration || this.chatRows.holds(sessionId)) return done;
+    }
     const held = () => generation === this.selectionGeneration && this.firstSeq !== undefined && this.firstSeq <= seq;
     // The prompt index gives the target's seq: fetch its window, warm a page each side; older
     // daemons fall back to the page walker.

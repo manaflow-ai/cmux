@@ -129,4 +129,30 @@ import Testing
         #expect(host.visibleTab === tab)
         #expect(host.hostView.isHidden == false)
     }
+
+    @Test func setContentVisibleTrueDoesNotShowBrowserWhileAwaitsWindowMove() {
+        let runtime = CEFRuntime(libraryLoader: { _ in .failure(.notEmbedded) })
+        let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: "move-guard-pane"), profile: .default),
+                               runtime: runtime)
+        let tab = CEFTab(id: BrowserTabID(rawValue: "move-guard-tab"), profile: .default, host: host, runtime: runtime)
+        host.add(tab)
+        tab.attach(browser: 42)
+        tab.awaitsWindowMove = true
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.closeAfterTest() }
+        let container = tab.container
+        container.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        window.contentView?.addSubview(container)
+
+        tab.setContentVisible(false)
+        host.hostView.isHidden = true
+        #expect(host.hostView.layerHosting.browser == nil)
+
+        // While awaiting window move, unhiding must not bind the source window's browser into hostView.
+        tab.setContentVisible(true)
+        #expect(host.hostView.layerHosting.browser == nil)
+    }
 }

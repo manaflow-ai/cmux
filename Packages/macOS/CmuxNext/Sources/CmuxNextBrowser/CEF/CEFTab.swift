@@ -817,7 +817,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     }
 
     public func stop() {
-        clearTitleBeforeCommit()
+        clearTitleBeforeCommit(); placeholderThaw.url = nil
         browserID.map { runtime.shim?.stop($0) }
         machine.apply(.stopped)
     }
@@ -901,7 +901,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // Show at once; a hide waits for the end of the turn (CEFPaneHost.setNeedsHostVisibility). A page whose view
         // appeared earlier in this turn (a tab switch binds it, then reveals it) takes its first-frame hold here.
         if host.visibleTab === self {
-            if visible { let wasHidden = host.hostView.isHidden; host.hostView.isHidden = false; host.holdFirstFrameIfAppeared(self); if wasHidden { host.showBrowser(of: self, activate: false); if committedURL == nil, let browserID { runtime.readPageVisibility(browserID, freezesAtThaw: runtime.devToolsFreezes[browserID, default: 0]) } } } else { host.setNeedsHostVisibility() }
+            if visible { let wasHidden = host.hostView.isHidden; host.hostView.isHidden = false; host.holdFirstFrameIfAppeared(self); if wasHidden, !awaitsWindowMove { host.showBrowser(of: self, activate: false); if committedURL == nil, !placeholderThaw.waiting, let browserID, runtime.devToolsFreezes[browserID, default: 0] == 0 { runtime.readPageVisibility(browserID, freezesAtThaw: 0) } } } else { host.setNeedsHostVisibility() }
         } else if visible { ensurePresentedIfContainerVisible() }
         // A DevTools that cmux closed stays hidden until Chromium reports it closed (`closeInThisTurn`).
         devToolsController.views?.host.isHidden = !visible || devToolsController.closing

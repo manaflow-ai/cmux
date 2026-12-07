@@ -231,13 +231,14 @@ extension AgentPaneView: DrawnParkable {
     }
     public func drawnPictureWent() {
         pictureBelowWent()
-        guard holdsPageAway, !drawsUnseenForHold, chromiumMoveWait == nil else { return }
-        pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; chromiumMove = nil; applyNativeRects(); page?.chromiumWindowMoved()
+        guard holdsPageAway, !drawsUnseenForHold, !documentCover.heldPageAway, chromiumMoveWait == nil,
+              model.hasPainted || (model.newTab != nil && model.hasBootPainted) else { return }
+        pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; chromiumMove = nil; applyNativeRects(); page?.chromiumWindowMoved(); movedPageShown()
     }
     public func afterDrawnFrame(_ run: @escaping @MainActor () -> Void) { if !whenMovedPageShows(run) { redraw.afterNextFrame(run) } }
     func wentAwayDrawn() {
         chromiumMoveWait?.deadline.cancel(); chromiumMoveWait = nil; chromiumMove = nil; movedPageWaiters = []
-        if holdsPageAway, !drawsUnseenForHold { pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false }
+        if holdsPageAway, !drawsUnseenForHold, !documentCover.heldPageAway { pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false }
         dictation.handle(.stop); popupHostStorage?.dismiss(); page?.setDrawnAway(true); transportPacer?.visibilityChanged(); toastAvoidanceMoved()
         if let page { PageWebView.syncChromiumVisibility(in: page) }
         page?.chromiumWindowMoved()

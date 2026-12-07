@@ -35,9 +35,17 @@ const replacements: Record<string, unknown> = {
     disconnect() {}
   },
   ResizeObserver: class {
+    private cb: () => void;
+    constructor(cb: () => void) {
+      this.cb = cb;
+      resizeCallbacks.push(cb);
+    }
     observe() {}
     unobserve() {}
-    disconnect() {}
+    disconnect() {
+      const idx = resizeCallbacks.indexOf(this.cb);
+      if (idx >= 0) resizeCallbacks.splice(idx, 1);
+    }
   },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
@@ -49,9 +57,14 @@ for (const key of Object.getOwnPropertyNames(dom.window))
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
 
-const VIEWPORT = 600;
-Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
-installJsdomScroller(dom.window as never, () => VIEWPORT);
+let viewportHeight = 600;
+let viewportWidth = 760;
+const resizeCallbacks: (() => void)[] = [];
+Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", {
+  configurable: true,
+  get: () => viewportWidth,
+});
+installJsdomScroller(dom.window as never, () => viewportHeight);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
@@ -61,6 +74,9 @@ const { setComposerSettings } = await import("../src/agent-session/acpmux/compos
 const { setChatDisplay, SEND_SCROLLS_TO_TOP_KEY } = await import("../src/agent-session/acpmux/chatDisplay");
 
 afterEach(() => {
+  viewportHeight = 600;
+  viewportWidth = 760;
+  resizeCallbacks.length = 0;
   setComposerSettings({ scrollToBottomOnSend: true });
   setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: false });
 });
@@ -340,6 +356,213 @@ test("hidden-tab scroll clamp and DOM shrink-clamp keep following pinned to late
   } finally {
     if (visibilityDescriptor) Object.defineProperty(doc, "visibilityState", visibilityDescriptor);
     else delete (doc as unknown as Record<string, unknown>).visibilityState;
+    await act(async () => root.unmount());
+  }
+});
+
+test("window resize preserves visible row anchor when scrolled up and stays pinned when following", async () => {
+  const longTurns = Array.from({ length: 22 }, (_, index) => [
+    row(`user-${index + 1}`, "user", `Question ${index + 1} with enough words to wrap at narrow widths.`),
+    row(
+      `a-${index + 1}`,
+      "assistant",
+      `Answer ${index + 1}: ${"Detailed explanation sentence that wraps across multiple lines when the window shrinks. ".repeat(4)}`,
+    ),
+    { ...row(`end-${index + 1}`, "turnSummary"), status: "completed", durationMs: 1_000 },
+  ]).flat();
+  const rows = turnView(longTurns, new Set());
+  let following = true;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  const render = () =>
+    act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="resize-preserve"
+          rows={rows}
+          onFollowingChange={(value) => (following = value)}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+  const fireResize = (width: number, height: number) =>
+    act(async () => {
+      viewportWidth = width;
+      viewportHeight = height;
+      for (const cb of [...resizeCallbacks]) cb();
+    });
+  const rowScreenTop = (id: string) => {
+    const node = scroller().querySelector<HTMLElement>(`.acpmux-row[data-row-id="${id}"]`);
+    if (!node) return undefined;
+    return parseFloat(node.style.top) - scroller().scrollTop;
+  };
+  try {
+    await render();
+    // 1. While following at the bottom, shrinking and growing the window stays pinned to the bottom.
+    expect(following).toBe(true);
+    expect(scroller().scrollTop).toBe(scrollerEnd(scroller()));
+    await fireResize(340, 420);
+    expect(following).toBe(true);
+    expect(scroller().scrollTop).toBe(scrollerEnd(scroller()));
+    await fireResize(760, 600);
+    expect(following).toBe(true);
+    expect(scroller().scrollTop).toBe(scrollerEnd(scroller()));
+
+    // 2. Scroll up to a mid-chat prompt and record its exact viewport offset.
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -200, bubbles: true }));
+      scroller().scrollTop = 1400;
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(following).toBe(false);
+    const mounted = [...scroller().querySelectorAll<HTMLElement>(".acpmux-row")];
+    const targetNode = mounted.find((node) => parseFloat(node.style.top) >= scroller().scrollTop);
+    expect(targetNode).toBeDefined();
+    const anchorId = targetNode!.dataset.rowId!;
+    const beforeScreenY = rowScreenTop(anchorId)!;
+
+    // Shrink both width and height dramatically: the anchored row stays at its viewport offset.
+    await fireResize(340, 420);
+    expect(following).toBe(false);
+    const afterShrinkScreenY = rowScreenTop(anchorId);
+    expect(afterShrinkScreenY).toBeDefined();
+    expect(Math.abs(afterShrinkScreenY! - beforeScreenY)).toBeLessThanOrEqual(4);
+
+    // Restore original width and height: the anchored row remains in place.
+    await fireResize(760, 600);
+    expect(following).toBe(false);
+    const afterRestoreScreenY = rowScreenTop(anchorId);
+    expect(afterRestoreScreenY).toBeDefined();
+    expect(Math.abs(afterRestoreScreenY! - beforeScreenY)).toBeLessThanOrEqual(4);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("multi-line composer shrink clamp on Enter never scrolls up or drops follow", async () => {
+  const base = turnsOf(16);
+  let rows = turnView(base, new Set());
+  let sends = 0;
+  let following = true;
+  let dockHeight = 240;
+  const dockEl = dom.window.document.createElement("div");
+  dom.window.document.body.appendChild(dockEl);
+  dockEl.getBoundingClientRect = () =>
+    ({
+      left: 0,
+      top: viewportHeight - dockHeight,
+      width: viewportWidth,
+      height: dockHeight,
+      right: viewportWidth,
+      bottom: viewportHeight,
+    }) as DOMRect;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  const render = () =>
+    act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="send-composer-shrink"
+          rows={rows}
+          sends={sends}
+          dock={dockEl}
+          onFollowingChange={(value) => (following = value)}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+  try {
+    await render();
+    scroller().getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        width: viewportWidth,
+        height: viewportHeight,
+        right: viewportWidth,
+        bottom: viewportHeight,
+      }) as DOMRect;
+    await act(async () => {
+      for (const cb of [...resizeCallbacks]) cb();
+    });
+    expect(following).toBe(true);
+    const beforeSendTop = scroller().scrollTop;
+    expect(beforeSendTop).toBe(scrollerEnd(scroller()));
+
+    // Enter shrinks the multi-line composer by 150px, Chromium clamps scrollTop downward and emits
+    // a scroll event while the newly sent prompt + reply arrive.
+    dockHeight = 90;
+    sends += 1;
+    rows = turnView(
+      [...base, row("user-17", "user", "Multi-line prompt sent"), row("a-17", "assistant", "Immediate reply chunk.")],
+      new Set(),
+    );
+    await act(async () => {
+      for (const cb of [...resizeCallbacks]) cb();
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    await render();
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(following).toBe(true);
+    expect(scroller().scrollTop).toBe(scrollerEnd(scroller()));
+  } finally {
+    await act(async () => root.unmount());
+    dockEl.remove();
+  }
+});
+
+test("olderRoomPx clamps upward flings to the first loaded row and editable targets ignore transcript keydown", async () => {
+  const rows = turnView(turnsOf(20), new Set());
+  let olderAsks = 0;
+  let following = true;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="bounds-and-keys"
+          rows={rows}
+          canLoadOlder
+          promptCount={200}
+          onLoadOlder={() => {
+            olderAsks += 1;
+            return Promise.resolve();
+          }}
+          onFollowingChange={(value) => (following = value)}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    // Typing/arrow keys inside an editable input inside the scroller (e.g. Find bar) must not unfollow.
+    const input = dom.window.document.createElement("input");
+    scroller().appendChild(input);
+    await act(async () => {
+      input.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    });
+    expect(following).toBe(true);
+    input.remove();
+
+    // Fling into older reserve room clamps back to olderRoom and triggers onLoadOlder.
+    const spacer = scroller().querySelector<HTMLElement>(".acpmux-spacer")!;
+    const room = Number(spacer.dataset.olderRoom);
+    expect(room).toBeGreaterThan(0);
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -4000, bubbles: true }));
+      scroller().scrollTop = Math.max(0, room - 500);
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(scroller().scrollTop).toBe(room);
+    expect(olderAsks).toBeGreaterThan(0);
+  } finally {
     await act(async () => root.unmount());
   }
 });

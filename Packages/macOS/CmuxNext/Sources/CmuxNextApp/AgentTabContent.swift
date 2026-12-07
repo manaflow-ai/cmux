@@ -98,7 +98,7 @@ struct AgentTabContent {
         guard let imageView = paneView.launchImageView, let view else { return }
         view.standOverPicture(); view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil) // a Chromium New Tab page, or a chat built again for its renderer, draws over the picture only whole, once it painted
         paneView.onLaunchImageCleared = { [weak view] in
-            view?.drawnPictureWent()
+            view?.pictureBelowWent()
         }
         view.whenPageShowsOverPicture { [weak paneView, weak imageView] in if let imageView { paneView?.raiseLaunchImage(ifShowing: imageView) } } // over the page as it shows, until the window drew it
         // The image's limit takes it only once the page has drawn (a chat read at launch can take longer: the frame it would hand the pane

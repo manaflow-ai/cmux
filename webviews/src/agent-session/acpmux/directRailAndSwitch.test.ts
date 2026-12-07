@@ -61,6 +61,7 @@ function turnRecords(sessionId: string, promptNumber: number, firstSeq: number):
 test("chat with 4 prompts where settled tail holds only 2 backfills and shows all 4 prompts", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const { rememberReadAhead } = await import("./tailCache");
   const sessionId = "four-prompt-chat";
   const allEvents = [
     ...turnRecords(sessionId, 1, 1),
@@ -78,7 +79,18 @@ test("chat with 4 prompts where settled tail holds only 2 backfills and shows al
     lastSeq: 16,
     promptCount: 4,
   };
-  let indexReads = 0;
+  // Seed a kept tail holding ONLY prompts 3..4 (seq 9..16) so settledAppend skips older records
+  // (seq 1..8) when attach returns all 16 events with hasMore=false, triggering backfillOpen.
+  rememberReadAhead(sessionId, {
+    events: allEvents.filter((e) => e.seq >= 9),
+    summary,
+    turnOpener: undefined,
+    historyExhausted: false,
+    queue: [],
+    configSeq: 0,
+    usageFromSeq: 0,
+  });
+  let olderReads = 0;
 
   class FourPromptSocket extends MockAcpmuxSocket {
     constructor() {
@@ -91,24 +103,23 @@ test("chat with 4 prompts where settled tail holds only 2 backfills and shows al
         }
         if (method === "_acpmux/attach" && params.sessionId === sessionId) {
           const result = (await answer(method, params)) as Record<string, unknown>;
-          // Only prompts 3 and 4 arrive in the initial tail (seq 9..16), with hasMore=true.
           return {
             ...result,
             session: summary,
-            events: allEvents.filter((e) => e.seq >= 9),
-            hasMore: true,
+            events: allEvents,
+            hasMore: false,
             lastSeq: 16,
             pageThrough: 16,
             turnOpener: null,
           };
         }
         if (method === "_acpmux/events" && params.sessionId === sessionId && params.promptIndex === true) {
-          indexReads += 1;
           const beforeSeq = Number(params.beforeSeq ?? 17);
           const events = allEvents.filter((e) => e.kind === "user_message" && e.seq < beforeSeq);
           return { events, hasMore: false, lastSeq: 16 };
         }
         if (method === "_acpmux/events" && params.sessionId === sessionId && typeof params.beforeSeq === "number") {
+          olderReads += 1;
           const beforeSeq = Number(params.beforeSeq);
           const events = allEvents.filter((e) => e.seq < beforeSeq);
           return { events, hasMore: false, lastSeq: 16 };
@@ -132,11 +143,10 @@ test("chat with 4 prompts where settled tail holds only 2 backfills and shows al
   );
   try {
     await client.select(sessionId);
-    const userPromptCount = () =>
-      (snapshot.rows?.filter((r) => r.kind === "user").length ?? 0) + (snapshot.earlierPrompts?.length ?? 0);
-    expect(await settle(() => snapshot.sessionId === sessionId && userPromptCount() === 4, 8_000)).toBe(true);
-    expect(userPromptCount()).toBe(4);
-    expect(indexReads).toBeGreaterThanOrEqual(0);
+    const loadedUserPrompts = () => snapshot.rows?.filter((r) => r.kind === "user").length ?? 0;
+    expect(await settle(() => snapshot.sessionId === sessionId && loadedUserPrompts() === 4, 8_000)).toBe(true);
+    expect(loadedUserPrompts()).toBe(4);
+    expect(olderReads).toBeGreaterThan(0);
   } finally {
     client.close?.();
   }
@@ -378,6 +388,205 @@ test("loadThrough falls back to a focused window when a byte-capped indexedPage 
       eventReads.some((r) => typeof r.beforeSeq === "number" && r.beforeSeq <= 105 && (r.afterSeq ?? 0) <= 4),
     ).toBe(true);
     expect(eventReads.some((r) => r.beforeSeq === 1105)).toBe(false);
+  } finally {
+    client.close?.();
+  }
+}, 15_000);
+
+test("hidden cold open with kept tail still emits attached or failed when live attach settles", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const { rememberReadAhead } = await import("./tailCache");
+  const doc = dom.window.document;
+  const visDesc = Object.getOwnPropertyDescriptor(doc, "visibilityState");
+  Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
+
+  const sessionOk = "hidden-tail-then-attach";
+  const sessionFail = "hidden-tail-then-fail";
+  const tailEvents = turnRecords(sessionOk, 1, 1);
+  const fullEvents = [...tailEvents, ...turnRecords(sessionOk, 2, 5)];
+  const summaryOk = {
+    sessionId: sessionOk,
+    harness: "claude",
+    title: "Hidden tail ok",
+    cwd: "/tmp",
+    createdAt: 1,
+    updatedAt: 20,
+    lastSeq: 8,
+  };
+  const summaryFail = {
+    sessionId: sessionFail,
+    harness: "claude",
+    title: "Hidden tail fail",
+    cwd: "/tmp",
+    createdAt: 1,
+    updatedAt: 20,
+    lastSeq: 4,
+  };
+  rememberReadAhead(sessionOk, {
+    events: tailEvents,
+    summary: summaryOk,
+    turnOpener: undefined,
+    historyExhausted: false,
+    queue: [],
+    configSeq: 0,
+    usageFromSeq: 0,
+  });
+  rememberReadAhead(sessionFail, {
+    events: turnRecords(sessionFail, 1, 1),
+    summary: summaryFail,
+    turnOpener: undefined,
+    historyExhausted: false,
+    queue: [],
+    configSeq: 0,
+    usageFromSeq: 0,
+  });
+
+  let releaseAttach: (() => void) | undefined;
+  class HiddenTailSocket extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const self = this as unknown as { answer: (method: string, params: any) => Promise<unknown> };
+      const answer = self.answer.bind(this);
+      self.answer = async (method, params) => {
+        if (method === "_acpmux/sessions" || method === "_acpmux/watch") {
+          const base = (await answer(method, params)) as Record<string, unknown>;
+          return { ...base, sessions: [summaryOk, summaryFail] };
+        }
+        if (method === "_acpmux/attach" && params.sessionId === sessionOk) {
+          const base = (await answer(method, params)) as Record<string, unknown>;
+          await new Promise<void>((resolve) => {
+            releaseAttach = resolve;
+          });
+          return { ...base, session: summaryOk, events: fullEvents, hasMore: false, lastSeq: 8, pageThrough: 8 };
+        }
+        if (method === "_acpmux/attach" && params.sessionId === sessionFail) {
+          throw new Error("attach failed while hidden");
+        }
+        return answer(method, params);
+      };
+    }
+  }
+
+  type Snapshot = { sessionId?: string; chatAttached?: boolean; connection?: string; rows?: { kind: string }[] };
+  let snapshot: Snapshot = {};
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (next) => (snapshot = next as unknown as Snapshot),
+    undefined,
+    () => new HiddenTailSocket() as unknown as WebSocket,
+  );
+  try {
+    const selectingOk = client.select(sessionOk, true);
+    // Kept tail draws immediately while hidden.
+    expect(
+      await settle(
+        () => snapshot.sessionId === sessionOk && (snapshot.rows?.filter((r) => r.kind === "user").length ?? 0) === 1,
+        4_000,
+      ),
+    ).toBe(true);
+    // Live attach completing while still hidden is NOT swallowed by the kept-tail draw.
+    releaseAttach?.();
+    await selectingOk;
+    expect(
+      await settle(
+        () =>
+          snapshot.sessionId === sessionOk &&
+          snapshot.chatAttached === true &&
+          (snapshot.rows?.filter((r) => r.kind === "user").length ?? 0) === 2,
+        4_000,
+      ),
+    ).toBe(true);
+
+    // A kept tail whose live attach then fails while hidden still delivers connection="failed".
+    await client.select(sessionFail, false).catch(() => undefined);
+    expect(await settle(() => snapshot.sessionId === sessionFail && snapshot.connection === "failed", 4_000)).toBe(
+      true,
+    );
+  } finally {
+    client.close?.();
+    if (visDesc) Object.defineProperty(doc, "visibilityState", visDesc);
+    else delete (doc as unknown as Record<string, unknown>).visibilityState;
+  }
+}, 15_000);
+
+test("promptIndex next-page read respects retry backoff on RPC error", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const sessionId = "prompt-index-backoff";
+  const allEvents = [
+    ...turnRecords(sessionId, 1, 1),
+    ...turnRecords(sessionId, 2, 5),
+    ...turnRecords(sessionId, 3, 9),
+    ...turnRecords(sessionId, 4, 13),
+  ];
+  const summary = {
+    sessionId,
+    harness: "claude",
+    title: "Backoff",
+    cwd: "/tmp",
+    createdAt: 1,
+    updatedAt: 20,
+    lastSeq: 16,
+    promptCount: 4,
+  };
+  let nextPageAttempts = 0;
+
+  class BackoffSocket extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const self = this as unknown as { answer: (method: string, params: any) => Promise<unknown> };
+      const answer = self.answer.bind(this);
+      self.answer = async (method, params) => {
+        if (method === "_acpmux/list") return { sessions: [summary] };
+        if (method === "_acpmux/attach" && params.sessionId === sessionId) {
+          const base = (await answer(method, params)) as Record<string, unknown>;
+          return {
+            ...base,
+            session: summary,
+            events: allEvents.filter((e) => e.seq >= 13),
+            hasMore: true,
+            lastSeq: 16,
+            pageThrough: 16,
+            turnOpener: null,
+          };
+        }
+        if (method === "_acpmux/events" && params.sessionId === sessionId && params.promptIndex === true) {
+          const beforeSeq = Number(params.beforeSeq);
+          if (beforeSeq >= 13) {
+            // Initial page returns prompt 3 (seq 9) with hasMore=true so olderCursor=9.
+            return { events: allEvents.filter((e) => e.seq === 9), hasMore: true, lastSeq: 16 };
+          }
+          nextPageAttempts += 1;
+          throw new Error("transient index failure");
+        }
+        if (method === "_acpmux/events" && params.sessionId === sessionId && typeof params.beforeSeq === "number") {
+          // Load older page bringing seq 9..12 so oldestSeq <= olderCursor (9), triggering readPromptIndexNext.
+          return { events: allEvents.filter((e) => e.seq >= 9 && e.seq < 13), hasMore: true, lastSeq: 16 };
+        }
+        return answer(method, params);
+      };
+    }
+  }
+
+  let emits = 0;
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    () => (emits += 1),
+    undefined,
+    () => new BackoffSocket() as unknown as WebSocket,
+  );
+  try {
+    await client.select(sessionId);
+    expect(await settle(() => emits >= 1, 4_000)).toBe(true);
+    await client.loadOlder();
+    expect(await settle(() => nextPageAttempts === 1, 4_000)).toBe(true);
+    // Repeated snapshot reads within the backoff window must not storm _acpmux/events.
+    for (let i = 0; i < 6; i += 1) {
+      (client as unknown as { emit: () => void }).emit();
+      await tick();
+    }
+    expect(nextPageAttempts).toBe(1);
   } finally {
     client.close?.();
   }

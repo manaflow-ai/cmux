@@ -131,7 +131,7 @@ extension AgentPaneView {
         chromiumMove = nil
         let drawn = !move.requiresFrame && Self.near(rest.size, move.parkedSize, within: 1)
         guard !(drawn && landed) else {
-            if holdsPageAway { holdsPageAway = false; pageContent.frame = frame; applyNativeRects() }
+            if holdsPageAway { pageContent.frame = frame; holdsPageAway = false; applyNativeRects() }
             pageContent.layoutSubtreeIfNeeded(); move.moved(); return movedPageShown()
         }
         holdsPageAway = true

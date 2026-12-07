@@ -65,7 +65,9 @@ extension CEFTabContentView: ParkingObserver, RevealPreparable {
             guard let tab, window != nil else { return }
             refreshSyncedDrag()
             tab.pageThemeDidChange()
-            tab.contentDidAppear(in: self)
+            if tab.host.visibleTab !== tab || tab.host.hostView.superview !== self {
+                tab.contentDidAppear(in: self)
+            }
             resumePageHold()
         }
     }
@@ -81,6 +83,9 @@ extension CEFTab {
         guard !isClosed, container.window != nil, !CEFHiddenDiscipline.isHidden(container),
               host.visibleTab !== self || host.hostView.superview !== container else { return }
         CEFHiddenDiscipline.flushContainer(container)
+        container.refreshSyncedDrag()
+        pageThemeDidChange()
         contentDidAppear(in: container)
+        container.resumePageHold()
     }
 }
