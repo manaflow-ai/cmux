@@ -232,7 +232,10 @@ build() {
   (( free >= MIN_FREE_GIB )) || { say "build ${sha:0:12}: only $free GiB free under $ROOT (needs $MIN_FREE_GIB): remove old folders of $ROOT/wt and $ROOT/cache/split-spring-apps" >&2; return 1; }
   say "build ${sha:0:12}: building the bench app (log $log)" >&2
   # --build-only keeps the app in the cache and pins it for 13 h; the free-space floor is this script's, not the fleet's.
+  # This Mac's architecture only: a Release-optimized build asks for a universal acpmux, which is published for merged
+  # commits alone, so the build of an unmerged commit stopped there (mini-cmux15, 2026-12-07).
   if ! ( cd "$tree" && CI_SHARED_CACHE_DIR="$ROOT/cache" SPLIT_SPRING_CACHE_MIN_FREE_GIB=0 BUILD_HEARTBEAT_EVERY=300 \
+         CMUX_NEXT_ACPMUX_ARCHS="${CMUX_NEXT_ACPMUX_ARCHS:-$(uname -m)}" \
          ./scripts/measure/split-spring.sh --build-only --config=bench ) > "$log" 2>&1; then
     say "build ${sha:0:12}: FAILED; the last lines of $log:" >&2
     tail -n 40 "$log" >&2
