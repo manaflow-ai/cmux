@@ -16,7 +16,10 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 target="$work/target"
-fill() { mkdir -p "$(dirname "$1")"; head -c "$2" /dev/zero >"$1"; }
+# Random bytes, not zeros: a runner whose filesystem compresses or stores zero
+# blocks as holes (some hosted CI runners) reports a zero-filled file as ~0
+# bytes to du, so the "over the bound" case was never over it.
+fill() { mkdir -p "$(dirname "$1")"; head -c "$2" /dev/urandom >"$1"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 fill "$target/debug/deps/libdep.rlib" 100000
