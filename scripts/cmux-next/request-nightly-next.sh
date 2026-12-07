@@ -690,6 +690,8 @@ request() { # <sha>
   local marker_rc=0
   if [[ "${tree_pending_request:-}" == "$1" ]]; then
     echo "${1:0:12}: its tree is still building; its nightly.yml waits for it at install (NIGHTLY_NEXT_TREE_AT_INSTALL)"
+  elif [[ "${tree_fallback_request:-}" == "$1" ]]; then
+    echo "${1:0:12}: its own tree is unpublished; its nightly builds the newest commit with a published tree and accepts that tree at publish (NIGHTLY_NEXT_TREE_FALLBACK, await-tree-marker.sh)"
   else
     bash "$script_dir/tree-commit-marker.sh" check "$1" >/dev/null || marker_rc=$?
   fi
@@ -720,7 +722,7 @@ request() { # <sha>
 # push runs have a first job that has waited past CMUX_TREE_RUN_STARVED_MIN
 # (default 30) minutes with no runner. Such a run counts as no run: it is not
 # building the tree, and the rescue dispatch must not wait on it (2026-11-19:
-# 40+ feat-cmux-next preflights queued since 04:21Z on cmux-gcp-lane-build-x64
+# 40+ feat-cmux-next preflights queued since 04:21Z on cmux-need-l
 # with every runner busy, and no tip got its tree). Only push runs: a
 # workflow_dispatch run is the rescue itself, so each tip is rescued at most
 # once. A read that fails counts nothing starved (the old, careful answer).
@@ -791,6 +793,52 @@ request_tree_pending() {
   fi
   echo "${sha:0:12}: tree $tip_key is building in the cmux-tui-artifacts run of ${active:0:12}"
   tree_pending_request="$sha"
+  local rc=0
+  request "$sha" || rc=$?
+  return "$rc"
+}
+
+# NIGHTLY_NEXT_TREE_FALLBACK: RFD 0021 (docs/rfd/0021-nightly-dependency-graph.md in cmuxterm-hq), Option 4,
+# step 1, a fallback on a missing tree, carried to the tick. A commit whose own cmux-tui tree is still unpublished
+# NIGHTLY_NEXT_TREE_FALLBACK_MINUTES (15, the RFD's cap) after it landed is requested when its nightly can build
+# from an older published tree: its nightly.yml waits at install (NIGHTLY_NEXT_TREE_AT_INSTALL, so main's promote
+# guard passes it without its own marker), and resolve-newest-published over the nightly's own window (50 commits,
+# 24 h, the nightly's CMUX_TUI_TREE_SAME_PATHS) names a tree commit the published app does not hold yet. That
+# nightly builds the app at the tree's commit (resolve-cmux-tui-client-commit.sh) and accepts that tree at publish
+# (await-tree-marker.sh). Until now the tick asked each commit for its own tree and its own golden compile at
+# once: on 2026-12-06 the tree legs starved on persistent units (63-120 min), the commits with a golden compile
+# had no tree and the two with a tree (779e1880, dd527f4e) had no golden compile, so tick 47618168550 refused 123
+# commits and the feed sat on a6b31a1a from 03:01Z.
+# NIGHTLY_NEXT_TREE_FALLBACK=0 turns it off. Main's precheck scan reads the literal NIGHTLY_NEXT_TREE_FALLBACK
+# (nightly_next_precheck_scan.py TREE_NOT_STOOD_FOR): this script does not refuse a commit for its own tree alone.
+# Returns request()'s codes, or 1 when it does not apply.
+request_tree_fallback() {
+  [[ "${NIGHTLY_NEXT_TREE_FALLBACK:-1}" == 1 ]] || return 1
+  local bound="${NIGHTLY_NEXT_TREE_FALLBACK_MINUTES:-15}" landed age workflow found src
+  [[ "$bound" =~ ^[0-9]+$ ]] || { echo "error: NIGHTLY_NEXT_TREE_FALLBACK_MINUTES must be whole minutes" >&2; return 1; }
+  landed="$(git show -s --format=%ct "$sha" 2>/dev/null)" && [[ "$landed" =~ ^[0-9]+$ ]] || return 1
+  age=$(( ($(date +%s) - landed) / 60 ))
+  if (( age < bound )); then
+    echo "not requesting ${sha:0:12} on an older tree yet: it landed ${age} min ago (NIGHTLY_NEXT_TREE_FALLBACK_MINUTES ${bound})"
+    return 1
+  fi
+  workflow="$(git show "$sha:.github/workflows/nightly.yml" 2>/dev/null)" || return 1
+  grep -qxE '[[:space:]]*NIGHTLY_NEXT_TREE_AT_INSTALL: v1[[:space:]]*' < <(printf '%s\n' "$workflow") || return 1
+  if ! found="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPATCH=0 CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 \
+      CMUX_TUI_TREE_SEARCH_COMMITS=50 CMUX_TUI_TREE_MAX_AGE_HOURS=24 \
+      CMUX_TUI_TREE_SAME_PATHS=".github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps" \
+      bash "$script_dir/pin-cmux-tui.sh" resolve-newest-published 2>/dev/null)"; then
+    echo "not requesting ${sha:0:12} on an older tree: no published tree in its last 50 commits"
+    return 1
+  fi
+  src="$(sed -n 's/^source_commit=//p' < <(printf '%s\n' "$found") | head -1)"
+  [[ "$src" =~ ^[0-9a-f]{40}$ ]] || return 1
+  if [[ -n "$published" ]] && { [[ "$src" == "$published" ]] || git merge-base --is-ancestor "$src" "$published" 2>/dev/null; }; then
+    echo "not requesting ${sha:0:12} on an older tree: the newest commit with a published tree, ${src:0:12}, is already in the published app"
+    return 1
+  fi
+  echo "${sha:0:12}: its own tree is unpublished ${age} min after it landed; its nightly builds ${src:0:12}, the newest commit with a published tree (RFD 0021, NIGHTLY_NEXT_TREE_FALLBACK)"
+  tree_fallback_request="$sha"
   local rc=0
   request "$sha" || rc=$?
   return "$rc"
@@ -891,6 +939,12 @@ if ! resolved="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPA
   printf '%s\n' "$resolved"
   pending_rc=0
   request_tree_pending || pending_rc=$?
+  case "$pending_rc" in
+    0) exit 0 ;;
+    2) exit 1 ;;
+  esac
+  pending_rc=0
+  request_tree_fallback || pending_rc=$?
   case "$pending_rc" in
     0) exit 0 ;;
     2) exit 1 ;;

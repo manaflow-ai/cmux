@@ -42125,6 +42125,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "force", true, "true")
 	})
+	t.Run("ShutdownDaemonRequest.HandListenerTo", func(t *testing.T) {
+		var missing ShutdownDaemonRequest
+		if err := json.Unmarshal([]byte("{\"generation\":\"value\",\"pid\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.HandListenerTo.IsAbsent() {
+			t.Fatal("HandListenerTo did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "hand_listener_to", false, "")
+		var nullValue ShutdownDaemonRequest
+		if err := json.Unmarshal([]byte("{\"generation\":\"value\",\"pid\":1,\"hand_listener_to\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.HandListenerTo.IsNull() {
+			t.Fatal("HandListenerTo did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "hand_listener_to", true, "null")
+		var presentValue ShutdownDaemonRequest
+		if err := json.Unmarshal([]byte("{\"generation\":\"value\",\"pid\":1,\"hand_listener_to\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.HandListenerTo.Get(); !ok {
+			t.Fatal("HandListenerTo did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "hand_listener_to", true, "\"value\"")
+	})
 	t.Run("ShutdownDaemonRequest.IfIdle", func(t *testing.T) {
 		var missing ShutdownDaemonRequest
 		if err := json.Unmarshal([]byte("{\"generation\":\"value\",\"pid\":1}"), &missing); err != nil {
@@ -42238,6 +42264,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Force lost its value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "force", true, "true")
+	})
+	t.Run("ShutdownDaemonOptions.HandListenerTo", func(t *testing.T) {
+		var missing ShutdownDaemonOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.HandListenerTo.IsAbsent() {
+			t.Fatal("HandListenerTo did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "hand_listener_to", false, "")
+		var nullValue ShutdownDaemonOptions
+		if err := json.Unmarshal([]byte("{\"hand_listener_to\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.HandListenerTo.IsNull() {
+			t.Fatal("HandListenerTo did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "hand_listener_to", true, "null")
+		var presentValue ShutdownDaemonOptions
+		if err := json.Unmarshal([]byte("{\"hand_listener_to\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.HandListenerTo.Get(); !ok {
+			t.Fatal("HandListenerTo did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "hand_listener_to", true, "\"value\"")
 	})
 	t.Run("ShutdownDaemonOptions.IfIdle", func(t *testing.T) {
 		var missing ShutdownDaemonOptions
@@ -71515,8 +71567,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2015
-	generatedOptionalNullableFieldCount    = 1397
+	generatedFieldShapeCount               = 2017
+	generatedOptionalNullableFieldCount    = 1399
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 437
 	generatedRequiredFieldCount            = 1685
