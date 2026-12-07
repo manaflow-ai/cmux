@@ -29,8 +29,9 @@
 //! it up on its next start ([`resume`]): one that was waiting for the turn goes on, one cut while
 //! its machine started or while it moved says why in one line, and its fresh machine is paused.
 //! The pin is the chat's own metadata (`SessionMeta::place_mode`), so it moves with the chat; a
-//! chat with none reads as `place_pin::effective` says (pinned here until this machine's
-//! one-time migration ran, `hub/place_migrate.rs`; Auto after it), so nothing moves unasked.
+//! chat with none reads as `place_pin::effective` says: pinned here (older chats by the one-time
+//! migration, `hub/place_migrate.rs`; a new chat starts Local, Auto only when picked), so
+//! nothing moves unasked.
 //!
 //! Not here yet: Auto's later move.
 

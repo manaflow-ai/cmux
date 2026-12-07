@@ -2098,6 +2098,9 @@ class ScriptBehavior(unittest.TestCase):
 FAKE_BUN = textwrap.dedent("""\
     #!/bin/sh
     if [ "$1" = install ]; then [ -n "$BUN_LOG" ] && pwd -P >> "$BUN_LOG"; exit 0; fi
+    if [ "$2" = check:bundle-matrix ] && [ -n "$BUNDLE_LOG" ]; then
+        printf '%s\\n' "$*" >> "$BUNDLE_LOG"
+    fi
     f="findings/$2"
     [ -s "$f" ] || { echo "$2: ok"; exit 0; }
     echo "$2: found"; cat "$f"; exit 1
@@ -2142,6 +2145,10 @@ class PrTier(unittest.TestCase):
 
 
 class GateBudget(unittest.TestCase):
+    def setUp(self):
+        # A run_gate that fails to stop the gate would leave it and its child blocked on signal.pause() forever.
+        process_gone.tagged(self)
+
     def test_a_gate_past_the_budget_is_stopped_with_its_children(self):
         module = load(SCRIPT)
         with tempfile.TemporaryDirectory() as tmp:
@@ -2443,9 +2450,22 @@ class WebviewsChecksGate(unittest.TestCase):
         return commit(self.repo, files, message)
 
     def gate(self, base: str) -> subprocess.CompletedProcess:
-        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CMUX_HEAVY_POOL_DIR": str(self.tmp / "pool")}
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CMUX_HEAVY_POOL_DIR": str(self.tmp / "pool"),
+               "BUNDLE_LOG": str(self.tmp / "bundle.log")}
         return subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--base", base, "--repo", str(self.repo)],
                               capture_output=True, text=True, env=env)
+
+    def test_matrix_reuses_the_prepared_dependencies_on_both_trees(self):
+        red = {"check:bundle-matrix": "  src/a.ts: duplicate binding\n"}
+        self.findings(red, "red base")
+        # The runner needs the matrix script on the base to retry and attribute its finding.
+        base = commit(self.repo, {"scripts/ci/web-bundle-matrix.sh": ""}, "base with the matrix")
+        self.findings(red, "merge")
+        result = self.gate(base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("check:bundle-matrix fails on the base", result.stdout)
+        self.assertEqual((self.tmp / "bundle.log").read_text().splitlines(),
+                         ["run check:bundle-matrix --no-install"] * 2)
 
     def test_a_tool_killed_on_the_merge_and_the_base_is_an_infra_red_not_a_finding(self):
         # #68407's push, 2026-11-30: the cgroup's OOM killer stopped tsgolint on the merge and on the base; the two
@@ -3480,6 +3500,12 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
             self.assertIn(phase, ctrl[0]["run"])
             self.assertIn(opt_out, ctrl[0]["if"])
             self.assertIn("Actions fallback", ctrl[0]["run"])
+            if job_name == "compile-rust":
+                # The dispatch (landing verdict) reads the controller too, on the head and base resolve chose.
+                self.assertIn("github.event_name == 'workflow_dispatch'", ctrl[0]["if"])
+                self.assertIn("needs.resolve.outputs.head_sha", ctrl[0]["env"]["HEAD_SHA"])
+                self.assertIn("needs.resolve.outputs.base", ctrl[0]["env"]["BASE_SHA"])
+                self.assertIn("inputs.pr", ctrl[0]["env"]["PR"])
 
         guard_steps = [s for s in fg["jobs"]["static-checks"]["steps"]
                        if "fast_gate_static_checks.py" in s.get("run", "")]

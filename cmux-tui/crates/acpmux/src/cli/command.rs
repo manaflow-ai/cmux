@@ -111,7 +111,7 @@ pub struct MoveSessionsArgs {
     /// Move a chat whose checkout has uncommitted changes; they stay on this machine.
     #[arg(long)]
     pub leave_dirty: bool,
-    /// Carry a chat's uncommitted changes with it: tracked edits, deletions and untracked files
+    /// Carry a chat's uncommitted changes with it (the default for SSH checkout moves): tracked edits, deletions and untracked files
     /// that are not ignored arrive uncommitted in its worktree there. Likely secrets (`.env`,
     /// keys) stay on this machine.
     #[arg(long, conflicts_with = "leave_dirty")]
