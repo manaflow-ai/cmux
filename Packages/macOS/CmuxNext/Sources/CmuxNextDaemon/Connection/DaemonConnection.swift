@@ -83,6 +83,7 @@ public actor DaemonConnection {
     private var paneNotReadyObserver: (@Sendable (PaneNotReady) -> Void)?
     /// The launch's first snapshot, fetched right after the handshake (``prefetchSnapshot()``).
     var prefetchedSnapshot: (serial: UInt64, fetch: Task<(tree: DaemonTree, barrier: UInt64), any Error>)?
+    var keptTabs = KeptTabsOfFirstTree() // its first tree's kept tabs, and its whole-tree requests (DaemonConnection+KeptLayout.swift)
 
     public init(
         configuration: Configuration = Configuration(),

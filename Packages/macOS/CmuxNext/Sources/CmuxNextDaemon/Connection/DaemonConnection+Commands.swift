@@ -15,7 +15,8 @@ extension DaemonConnection {
     }
 
     public func listWorkspaces() async throws -> DaemonTree {
-        try await request(ListWorkspacesRequest())
+        noteTreeRequest()
+        return try await request(ListWorkspacesRequest())
     }
 
     // Workspaces
