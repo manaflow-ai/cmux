@@ -117,17 +117,12 @@ public final class DaemonStore: StateResourceQueries {
     public internal(set) var confirmedTransactions: [ClientTransactionID] = []
     /// Called once per echoed transaction id, on the main actor.
     @ObservationIgnored public var onTransactionConfirmed: ((ClientTransactionID) -> Void)?
-    /// `whenApplied` callbacks waiting for their transaction's echo.
-    @ObservationIgnored var appliedWaiters: [AppliedWaiter] = []
+    /// `whenApplied` callbacks waiting for their transaction's echo, and the echoes that confirm nothing yet (``AppliedWaits``).
+    @ObservationIgnored var appliedWaits = AppliedWaits()
     /// ``whenLoaded(_:)`` work waiting for the first live snapshot.
     @ObservationIgnored var loadedWaiters: [@MainActor () -> Void] = []
     /// A disconnect was applied: every waiter runs at the next flush.
     @ObservationIgnored var drainAppliedWaiters = false
-    struct AppliedWaiter {
-        var transaction: ClientTransactionID
-        var sequence: UInt64?
-        var body: @MainActor () -> Void
-    }
     /// Called on the main actor, synchronously, once the set of loaded
     /// workspaces changed (one joined or left, or a provisional one was
     /// confirmed): right after the event batch, snapshot, or intent that
