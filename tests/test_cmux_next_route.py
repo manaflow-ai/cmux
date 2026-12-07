@@ -149,6 +149,7 @@ NATIVE_SCRIPT_SEEDS = (
     "scripts/strip-release-bundle.sh", "scripts/write-app-symbol-map.py", "scripts/thin-app-bundle.sh",
     "scripts/sign-cmux-bundle.sh", "scripts/sign-cmux-bundle-helpers.sh",
 )
+_GLOB_LITERAL = re.compile(r"""["']([A-Za-z0-9_@-]{5,}[A-Za-z0-9_.@-]*\*[A-Za-z0-9_.@*-]*\.[a-z]{2,6})["']""")
 _PATH_TOKEN = re.compile(r"[A-Za-z0-9_.@-]*(?:/[A-Za-z0-9_.@-]+)+|[A-Za-z0-9_-]+\.[A-Za-z]{2,6}\b|\b[A-Z][A-Z_]+[A-Z]\b")
 _PY_SIBLING_DIR = re.compile(r"""Path\(__file__\)(?:\.resolve\(\))?\.parent\s*/\s*["']([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)["']""")
 _PY_GLOB = re.compile(r"""\.glob\(\s*["']([^"']*[*?][^"']*)["']\s*\)""")
@@ -217,6 +218,12 @@ def native_script_reads() -> dict[str, set[str]]:
         text = (ROOT / script).read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines() if project else [line for line in text.splitlines() if not _NOT_A_READ.search(line)]
         for line in lines:
+            if not project:
+                # A glob literal (`directory.glob("swift-exports-*.bin")`) reads every file it matches beside the script.
+                for pattern in _GLOB_LITERAL.findall(line):
+                    for match in (ROOT / script).parent.rglob(pattern):
+                        if match.is_file() and (rel := match.relative_to(ROOT).as_posix()) != script:
+                            reads.setdefault(rel, set()).add(script)
             for token in _PATH_TOKEN.findall(line):
                 if not project and f"({token})" in line:
                     continue  # a citation in a message: "... (plans/cmux-next/crash-elimination.md)"
@@ -2365,7 +2372,7 @@ class HotAwareWorkflows(unittest.TestCase):
         guards = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
         self.assertNotIn("hot-route", guards["jobs"])
         # The job's eligibility and coalescing are covered in test_ci_tooling_steps.
-        # A fork runs on hosted Linux. An internal change runs on the owned Linux pool.
+        # A fork runs on hosted Linux. An internal change runs on the owned Linux pool (or the overflow label the repository variable names).
         self.assertEqual(
             guards["jobs"]["tooling-tests"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "

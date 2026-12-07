@@ -111,7 +111,6 @@ REMAINING: dict[str, int] = {
     "cmux-next-fast-tier-seed.yml": 4,
     "cmux-next-frame-pacing.yml": 1,
     "cmux-next-guards.yml": 3,
-    "cmux-next-head-compile.yml": 1,
     "cmux-next-hot-verify.yml": 5,
     "cmux-next-hourly-full-tier.yml": 1,
     "cmux-next-ios-energy-nightly.yml": 1,
