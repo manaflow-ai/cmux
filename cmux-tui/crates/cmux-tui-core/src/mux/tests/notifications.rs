@@ -1275,6 +1275,96 @@ fn antigravity_stop_waits_for_fully_idle_before_notifying_finished() {
     );
 }
 
+/// An agent CLI that reports its own turn's end in an OSC 7501 record (Claude
+/// Code's `claude-code is done`, agy's `antigravity is done`) while its hooks
+/// report the same turn posted two banners for one turn (measured on the
+/// 2026-12-07 nightly: "Claude finished" and "claude-code is done" in the same
+/// second on one terminal). A terminal whose agent reports through hooks takes
+/// the hook's finish only; its other records' alerts (a wait, a sign-in, a
+/// failure) and any other program's notifications still post, and a terminal
+/// with no hook session keeps the record's finish.
+#[test]
+fn a_hook_reported_turn_end_is_one_notification_not_two() {
+    use crate::program_status::ProgramStatusAlert;
+    use crate::terminal_metadata::TerminalNotification;
+    use ghostty_vt::ProgramStatusState;
+
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, None).unwrap();
+    let surface_id = surface.id;
+    let terminal_id = surface.terminal_public_id().cloned().unwrap();
+    let program = |state: ProgramStatusState, title: &str| {
+        TerminalNotification::from_program_status(ProgramStatusAlert {
+            id: "agy".into(),
+            title: title.into(),
+            body: String::new(),
+            state,
+        })
+    };
+    let titles = |mux: &Mux| {
+        let mut titles = mux
+            .resource_notifications(16)
+            .into_iter()
+            .map(|notification| notification.title)
+            .collect::<Vec<_>>();
+        titles.reverse();
+        titles
+    };
+    let ingress = |event: &str, native: Value| {
+        crate::agent_hooks::agent_hook_journal_ingress(
+            "antigravity",
+            event,
+            Some(&terminal_id.to_string()),
+            native,
+        )
+        .unwrap()
+    };
+
+    // No hook session on the terminal: the program's own finish is the one notification.
+    mux.post_terminal_notifications(
+        surface_id,
+        vec![program(ProgramStatusState::Done, "antigravity is done")],
+    );
+    assert_eq!(titles(&mux), ["antigravity is done"]);
+
+    mux.apply_agent_hook_record(
+        &ingress("SessionStart", serde_json::json!({"conversationId": "conv-agy-2"})),
+        1,
+    )
+    .unwrap();
+    mux.apply_agent_hook_record(
+        &ingress("PreInvocation", serde_json::json!({"conversationId": "conv-agy-2"})),
+        2,
+    )
+    .unwrap();
+    mux.post_terminal_notifications(
+        surface_id,
+        vec![
+            program(ProgramStatusState::Done, "antigravity is done"),
+            program(ProgramStatusState::Blocked, "antigravity needs sign-in"),
+            TerminalNotification {
+                title: "build ready".into(),
+                body: String::new(),
+                level: NotificationLevel::Info,
+                ..program(ProgramStatusState::Blocked, "")
+            },
+        ],
+    );
+    mux.apply_agent_hook_record(
+        &ingress(
+            "Stop",
+            serde_json::json!({"conversationId": "conv-agy-2", "fullyIdle": true, "message": "All done"}),
+        ),
+        3,
+    )
+    .unwrap();
+    assert_eq!(
+        titles(&mux),
+        ["antigravity is done", "antigravity needs sign-in", "build ready", "Antigravity finished"],
+        "the hook's finish is the turn's one notification"
+    );
+}
+
 #[test]
 fn antigravity_stop_without_fully_idle_still_completes() {
     let ingress = crate::agent_hooks::agent_hook_journal_ingress(
