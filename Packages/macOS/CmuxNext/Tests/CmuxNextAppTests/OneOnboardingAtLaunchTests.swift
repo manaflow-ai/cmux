@@ -1,6 +1,9 @@
 import AppKit
+import CmuxNextActions
 @testable import CmuxNextApp
+import CmuxNextDesign
 @testable import CmuxNextOnboarding
+@testable import CmuxNextSettings
 import Foundation
 import Testing
 
@@ -62,11 +65,14 @@ import Testing
         let profile = try defaults()
         let launch = Launch()
         for steps in [AppEnvironment.current(["CMUX_NEXT_SKIP_ONBOARDING": "1"], arguments: ["cmux"]).launchSteps,
-                      AppEnvironment.current(["CMUX_NEXT_SHOWCASE": "1"], arguments: ["cmux"]).launchSteps] {
+                      AppEnvironment.current(["CMUX_NEXT_SHOWCASE": "1"], arguments: ["cmux"]).launchSteps,
+                      AppEnvironment.current(["CMUX_NEXT_NO_ACTIVATE": "1"], arguments: ["cmux"]).launchSteps] {
             _ = await launch.run(steps, isFirstRun: true, defaults: profile)
         }
         #expect(launch.onboardings == 0)
-        #expect(!profile.bool(forKey: FirstRunOnboarding.shownKey), "a capture build leaves the install's onboarding for later")
+        #expect(!profile.bool(forKey: FirstRunOnboarding.shownKey), "a capture or no-activate launch leaves the install's onboarding for later")
+        // `--onboarding` still opts in even under `CMUX_NEXT_NO_ACTIVATE=1`.
+        #expect(AppEnvironment.current(["CMUX_NEXT_NO_ACTIVATE": "1"], arguments: ["cmux", "--onboarding"]).launchSteps == .firstRun)
         // `--immersive-onboarding` shows it on any launch, still as the only onboarding.
         _ = await launch.run(.standard, isFirstRun: false, forced: true, defaults: profile)
         #expect(launch.onboardings == 1 && launch.windows.isEmpty)
@@ -81,5 +87,30 @@ import Testing
         let launch = Launch()
         launch.presenter.show(step: .makeItYours)
         #expect(launch.windows.isEmpty && launch.presenter.controller == nil)
+    }
+
+    /// Resetting all settings leaves the first-run onboarding flags untouched and never reopens the old sheet.
+    @Test func resettingAllSettingsDoesNotReopenOnboardingOrOldSheet() async throws {
+        let profile = try defaults()
+        let launch = Launch()
+        let plain = AppEnvironment.current([:], arguments: ["cmux"]).launchSteps
+        _ = await launch.run(plain, isFirstRun: true, defaults: profile)
+        #expect(launch.onboardings == 1 && launch.windows.isEmpty)
+
+        let dir = FileManager.default.temporaryDirectory.appending(path: "cnc-reset-onb-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "cmux.json")
+        try Data(#"{"appearance":{"density":"compact"}}"#.utf8).write(to: url)
+        let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []),
+                                          design: DesignSettings(), fileURL: url,
+                                          managedReader: FixedManagedPreferenceReader(ManagedPreferences()),
+                                          managedWatchFiles: [])
+        await settings.reload()
+        try await settings.resetAllSettings(by: .user)
+        await settings.reload()
+
+        _ = await launch.run(plain, isFirstRun: true, defaults: profile)
+        #expect(launch.onboardings == 1 && launch.windows.isEmpty, "resetting settings does not re-trigger onboarding or the old sheet")
     }
 }

@@ -121,6 +121,8 @@ public final class OnboardingWindowPresenter {
                 self = .none
             } else if environment["CMUX_NEXT_ONBOARDING"] == "1" || arguments.contains("--onboarding") {
                 self = .firstRun
+            } else if environment["CMUX_NEXT_NO_ACTIVATE"] == "1" {
+                self = .none
             } else {
                 self = .standard
             }

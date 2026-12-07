@@ -182,6 +182,65 @@ import Testing
         }
     }
 
+    /// Going through Splash/Tour (where demo settings are temporarily neutralized) and skipping on Personalize
+    /// restores the user's real settings rather than overwriting them with factory defaults.
+    @Test func skippingPersonalizeAfterSplashAndTourPreservesRealSettings() async {
+        _ = NSApplication.shared
+        @MainActor final class DemoHost: ImmersiveOnboardingHost {
+            let source: Source
+            let real: FirstRunChoices
+            var neutralized = false
+            var restored = false
+            init(source: Source, real: FirstRunChoices) { self.source = source; self.real = real }
+            func realAppWindow() -> NSWindow? { nil }
+            func sidebarWidth() -> CGFloat { 240 }
+            func beat4TargetRowRectInWindow() -> NSRect? { nil }
+            func prepareSplashLivePreview() async {
+                neutralized = true
+                source.current = .recommended
+            }
+            func restoreTourDemoSettings() async {
+                guard neutralized else { return }
+                neutralized = false
+                restored = true
+                source.current = real
+            }
+            func runTourBeat1(onCompleted: (@MainActor () -> Void)?) async {}
+            func runTourBeat2(onStepCompleted: @escaping @MainActor (String) -> Void) async {}
+            func runTourBeat3(onKeystroke: @escaping @MainActor () -> Void, onReturn: @escaping @MainActor () -> Void,
+                              onClick: @escaping @MainActor () -> Void, runCalculatorDemo: @escaping @MainActor () async -> Bool,
+                              onCompleted: @escaping @MainActor () -> Void) async {}
+            func runTourBeat4(onUserJumped: @escaping @MainActor () -> Void) async {}
+            func stopTourDemos() {}
+            func previewWorkStyle(_ style: WorkStyle) {}
+            func setPersonalizeBackgroundComposerHidden(_ hidden: Bool) {}
+            func cleanupTourWorkspaces() async { await restoreTourDemoSettings() }
+            func performTourShortcut(_ actionID: String) {}
+            func makeOnboardingModel() -> OnboardingModel { OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source) }
+            func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage? { nil }
+            func onboardingDidFinish(completed: Bool) {}
+            func setOnboardingActionLock(active: Bool, allowedActionIDs: Set<String>, onBlockedAction: (@MainActor () -> Void)?) {}
+            func splashSetSidebarVisible(_ visible: Bool, animated: Bool) {}
+            func startTourBeat1ReplayNow() {}
+        }
+
+        let real = FirstRunChoices(workStyle: .terminal, density: "compact", background: nil)
+        let source = Source(real)
+        let host = DemoHost(source: source, real: real)
+        let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source),
+                                             host: host, showDevBar: false)
+        state.start(at: .splash)
+        await Self.until { host.neutralized }
+        #expect(state.model.makeItYours.opened == nil, "Splash demo neutralization must not snapshot Make cmux Yours")
+        state.goTo(stage: .personalize, playSound: false)
+        await Self.until { host.restored && state.model.makeItYours.loaded }
+        #expect(state.model.makeItYours.choices == real)
+        _ = state.model.makeItYours.setDensity("spacious")
+        state.finish(completed: false)
+        #expect(source.current == real, "Skip puts back the user's real settings, never neutralized demo defaults")
+        state.stop()
+    }
+
     /// The source over a real settings owner: each pick lands in the settings file, the next read
     /// returns it, and putting a choice back unset removes its key.
     @Test func picksPersistThroughTheSettingsAndReadBack() async throws {

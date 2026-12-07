@@ -38,6 +38,7 @@ final class OnboardingService {
     weak var immersivePinnedController: WindowController?
     var immersiveCursorDemo = AgentCursorDemo()
     let immersiveEnded = OnboardingEndWaiters() // the launch's steps after the onboarding wait on it
+    private var launchImmersiveStarted = false // curtain-started `--immersive-onboarding` never reopens if dismissed before restore
     /// The browser-data import offer on the first browser tab of a launch.
     private(set) lazy var browserImportOffer = BrowserImportOfferService(services: services)
     /// Background-discovered local folders offered by new agent tabs.
@@ -210,7 +211,9 @@ final class OnboardingService {
     /// After it (``AppEnvironment/launchSteps``): the launch's one onboarding until it ends, for `.windows` the first-run windows, then this Mac's first launch is finished.
     func showFirstRunSteps(_ route: FirstRunSetup.Route?, isFirstRun: Bool) async {
         guard await presenter.showLaunchSteps(services.environment.launchSteps, isFirstRun: isFirstRun, forced: services.environment.immersiveOnboarding, onboarding: { [weak self, env = services.environment] in // the curtain may have shown it
-            if self?.immersiveController == nil { self?.showImmersiveOnboarding(showDevBar: env.immersiveOnboardingDevBar) }; await self?.immersiveEnded.untilEnded(presented: self?.immersiveController != nil) }), route == .windows else { return } // a fading one still counts: it ends soon
+            guard let self else { return }
+            if !self.launchImmersiveStarted && self.immersiveController == nil { self.launchImmersiveStarted = true; self.showImmersiveOnboarding(showDevBar: env.immersiveOnboardingDevBar) }
+            await self.immersiveEnded.untilEnded(presented: self.immersiveController != nil) }), route == .windows else { return } // a fading one still counts: it ends soon
         await presenter.untilClosed() // a tool window already open stays first: Agents opens after it
         await presenter.showFirstRunSteps(isFirstRun: isFirstRun, source: signInHarnesses) {
             UserDefaults.standard.set(true, forKey: OnboardingWindowPresenter.historyShownKey)
@@ -234,10 +237,18 @@ final class OnboardingService {
         }
     }
 
+    func showImmersiveOnboardingAtCurtain(showDevBar: Bool, savedPresentationOptions: NSApplication.PresentationOptions?) {
+        launchImmersiveStarted = true
+        showImmersiveOnboarding(showDevBar: showDevBar, savedPresentationOptions: savedPresentationOptions)
+    }
+
     func showImmersiveOnboarding(startingAt stage: ImmersiveStage = .splash, beat: TourBeat = .chat, showDevBar: Bool = false, initialBackdropAlpha: Double = 1, savedPresentationOptions: NSApplication.PresentationOptions? = nil) {
-        if let existing = immersiveController, existing.isPresented {
-            if showDevBar { existing.state.showDevBar = true }
-            existing.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha); return
+        if let existing = immersiveController {
+            if existing.isPresented {
+                if showDevBar { existing.state.showDevBar = true }
+                existing.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha); return
+            }
+            existing.finishDismissImmediately(); immersiveController = nil; immersiveHost = nil; immersiveEnded.finished()
         }
         let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry)
         let controller = ImmersiveOnboardingController(host: host, opticalRegistry: opticalScalerRegistry, showDevBar: showDevBar)

@@ -171,6 +171,11 @@ public final class MakeItYoursStepModel {
         }
     }
 
+    /// Clears the captured opening baseline so the next ``start()`` reads fresh settings for Skip.
+    public func resetBaseline() {
+        opened = nil
+    }
+
     public func stop() {
         read?.cancel()
         read = nil
