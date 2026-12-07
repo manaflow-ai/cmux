@@ -3,7 +3,7 @@
 #
 #   large-session-run-here.sh BASE HEAD [--runs N] [--arms small,large] [--lanes LIST] [--only-lanes LIST]
 #                             [--harness REF] [--who NAME] [--wait] [--detach] [--allow-small-host] [--build-only]
-#                             [--loaded-ok]
+#                             [--loaded-ok] [--tag TAG] [--fixture 1500,15000]
 #                             [-- BENCH ARGUMENTS...]
 #   large-session-run-here.sh --status | --attach | --stop
 #
@@ -28,6 +28,10 @@
 # DerivedData folder; pass --who. A built app stays at ~/large-session/builds/<full sha>/ (a link into the cache; the six apps
 # used last are kept), so another task on the Mac that needs the bench app of the same commit takes it from there
 # instead of building it; --build-only builds (or finds) the two commits' apps, prints the paths and measures nothing.
+#
+# --fixture SIZES builds (or finds) the saved-session fixtures of those sizes for HEAD's app and launches the app on
+# each (scripts/perf-bench/session_fixture.py launch): build time, size, launch and memory, no suite. The suite's huge
+# arm (--arms small,large,huge) then installs the cached fixture. Both need the same --tag: a fixture is its tag's.
 #
 # One run at a time on one Mac: the job's label is the lock, and ~/large-session/lock says who holds it. A second
 # call prints the holder and exits 75 (--wait: waits for it instead).
@@ -57,6 +61,10 @@ LABEL="ai.manaflow.large-session.run"
 # and this runner's both used `split-spring` on mini-cmux15, 2026-12-07). The DerivedData of a build is removed once
 # its app is in the cache (LARGE_SESSION_KEEP_DERIVED=1 keeps it), so a commit costs its app and nothing else.
 TAG_WHO="run"
+# --tag TAG: one fixed tag instead. A saved-session fixture belongs to the tag of the app it was built with (the daemon
+# refuses another tag's session, and the fixture's cache key holds the tag), so the apps that share the 1,500 and
+# 15,000 fixtures must share a tag. Safe here: this runner builds one app at a time and removes the build's DerivedData.
+FIXED_TAG="${LARGE_SESSION_TAG:-}"
 UID_NOW="$(id -u)"
 DOMAIN="gui/$UID_NOW"
 SUITE="scripts/cmux-next/large-session-bench.py"
@@ -239,7 +247,7 @@ link_build() {
 }
 
 # build_tag SHA: the tag a build of the commit by this task gets.
-build_tag() { printf 'ls-%s-%s\n' "$TAG_WHO" "${1:0:8}"; }
+build_tag() { if [[ -n "${FIXED_TAG:-}" ]]; then printf '%s\n' "$FIXED_TAG"; else printf 'ls-%s-%s\n' "$TAG_WHO" "${1:0:8}"; fi; }
 
 # cached_app KEY: the app kept under the key, whatever tag its builder gave it ("" when none).
 cached_app() {
@@ -309,7 +317,7 @@ job() {
   shift
   local base_ref="$1" head_ref="$2"
   shift 2
-  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0
+  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0 fixture_sizes=""
   while (( $# )); do
     case "$1" in
       --runs) runs="$2"; shift 2 ;;
@@ -317,6 +325,8 @@ job() {
       --build-only) build_only=1; shift ;;
       --loaded-ok) loaded_ok=1; shift ;;
       --tag-who) TAG_WHO="$2"; shift 2 ;;
+      --tag) FIXED_TAG="$2"; shift 2 ;;
+      --fixture) fixture_sizes="$2"; shift 2 ;;
       --arms|--lanes|--only-lanes) bench_args+=("$1" "$2"); shift 2 ;;
       --) shift; bench_args+=("$@"); break ;;
       *) bench_args+=("$1"); shift ;;
@@ -379,6 +389,31 @@ job() {
   if (( build_only )); then
     say "built: $head_app$([[ "$base" != "$head" ]] && printf ' and %s' "$base_app")"
     exit 0
+  fi
+  if [[ -n "$fixture_sizes" ]]; then
+    # The saved-session fixtures (scripts/perf-bench/session_fixture.py): built once into the cache (thousands of
+    # shells through a headless daemon), then the app launched on each, its memory and launch time read, and quit.
+    (( loaded_ok )) || wait_quiet
+    take_measure_lock
+    local size
+    for size in ${fixture_sizes//,/ }; do
+      out="$RUN/fixture-$size"
+      mkdir -p "$out"
+      say "fixture $size with $(basename "$head_app") (log $out/fixture.log); uptime:$(uptime)"
+      app_running="$head_app"
+      ( cd "$harness" && CI_SHARED_CACHE_DIR="$ROOT/cache" exec python3 scripts/perf-bench/session_fixture.py launch \
+          --app "$head_app" --workspaces "$size" --out "$out" ) > "$out/fixture.log" 2>&1 &
+      bench_pid=$!
+      wait "$bench_pid" || code=$?
+      bench_pid=""
+      python3 "$harness/scripts/cmux-next/tag_teardown.py" "$head_app" >/dev/null 2>&1 || true
+      app_running=""
+      say "fixture $size: exit $code; $(grep -E '^SESSION-FIXTURE ' "$out/fixture.log" | tail -n 1 | cut -c1-1500 || true)"
+      (( code == 0 )) || { tail -n 25 "$out/fixture.log" | cut -c1-400; break; }
+    done
+    release_measure_lock
+    say "fixture reports: $(hostname -s):$RUN/fixture-<size>/ ; cache: $ROOT/cache/session-fixtures ($(du -sh "$ROOT/cache/session-fixtures" 2>/dev/null | cut -f1))"
+    exit "$code"
   fi
   # Quiet first, then the lock: a run that waits for somebody's build must not hold the lock while it waits.
   (( loaded_ok )) || wait_quiet
@@ -447,7 +482,7 @@ if [[ "${1:-}" == "--job" ]]; then
   job "$@"
 fi
 case "${1:-}" in
-  ""|-h|--help) sed -n '2,49p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|-h|--help) sed -n '2,53p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   --status) status; exit $? ;;
   --attach)
     job_running || die "nothing is running here" 1
