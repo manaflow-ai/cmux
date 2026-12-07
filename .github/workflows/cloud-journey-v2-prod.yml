@@ -1,6 +1,6 @@
 name: Cloud journey v2 first text (production)
 
-# Durable Cloud v2 production first-text measurement. This path is separate from the retired
+# Durable Cloud v2 production first-text measurement. This hourly path is separate from the retired
 # cloud-journey-prod.yml workflow; the scheduled publisher trusts this exact workflow path.
 on:
   schedule:
