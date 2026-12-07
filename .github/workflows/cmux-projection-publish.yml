@@ -43,8 +43,8 @@ jobs:
   build:
     if: github.repository == 'manaflow-ai/cmux'
     name: build cmux-projection
-    # Why: needs Docker (container); overflow VMs have Docker, and cmux-has-docker keeps the owned fallback in a one-job VM (off owned-ci container runners and lane-host runners, which have no Docker).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-docker"]') }}
+    # Why: needs Docker (container); our own Linux runners have no Docker, so it runs on the ephemeral linux_4 pool (Blacksmith one-job VMs), or on Namespace when CI_DOCKER_LINUX names a label.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || vars.CI_DOCKER_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4 }}
     timeout-minutes: 60
     container: public.ecr.aws/docker/library/rust:1.95.0-bullseye@sha256:28afaeb8445f2a2e7d878bd34ed39ba02bb517efb29986188cbd59b7cf4f2fdf
     outputs:

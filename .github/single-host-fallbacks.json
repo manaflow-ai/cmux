@@ -114,6 +114,10 @@
       "fallback": "unset by default, so the Rust build jobs that read it run on the cmux-linux literal",
       "after_minutes": 5
     },
+    "CI_DOCKER_LINUX": {
+      "fallback": "unset by default, so the secret-free Docker jobs that read it run on the ephemeral linux_4 pool (Blacksmith); set it to a Namespace label to move them there",
+      "after_minutes": 5
+    },
     "CI_GATE_LINUX": {
       "fallback": "unset by default, so the gate jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal",
       "after_minutes": 5

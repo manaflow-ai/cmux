@@ -207,8 +207,8 @@ jobs:
     name: web-database-tests
     needs: changes
     if: needs.changes.outputs.required == 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
-    # Why: needs Docker (services); overflow VMs have Docker, and cmux-has-netem keeps the owned fallback on a pool VM (off owned-ci container runners and lane-host runners, which have no Docker).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
+    # Why: needs Docker (services); our own Linux runners have no Docker, so it runs on the ephemeral linux_4 pool (Blacksmith one-job VMs), or on Namespace when CI_DOCKER_LINUX names a label.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || vars.CI_DOCKER_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4 }}
     timeout-minutes: 15
     defaults:
       run:
