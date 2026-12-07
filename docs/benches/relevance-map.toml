@@ -6463,11 +6463,6 @@ paths = ["webviews/src/protocol/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/protocol"]
 
 [[unit]]
-name = "web:review-brief"
-paths = ["webviews/src/review-brief/**"]
-tests = ["bash scripts/ci/run-webviews-tests.sh src/review-brief"]
-
-[[unit]]
 name = "web:search"
 paths = ["webviews/src/search/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/search"]
