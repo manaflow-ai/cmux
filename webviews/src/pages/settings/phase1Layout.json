@@ -20,7 +20,7 @@
     {
       "id": "ai",
       "label": "AI & Cloud",
-      "categories": ["agents", "chief", "models", "cloud", "computerUse"]
+      "categories": ["agents", "chief", "models", "cloud", "projects", "computerUse"]
     },
     {
       "id": "system",
@@ -86,6 +86,10 @@
       "equals": true
     },
     "browser.defaultEngine": {
+      "parent": "browser.enabled",
+      "equals": true
+    },
+    "browser.learnedWebKitSites": {
       "parent": "browser.enabled",
       "equals": true
     },
@@ -210,6 +214,10 @@
       "equals": true
     },
     "mobile.siteDataHandoff": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
+    "mobile.phoneFolderAccess": {
       "parent": "mobile.allowIPhoneConnections",
       "equals": true
     },
@@ -914,6 +922,7 @@
         "layout.paneSeparation",
         "tabs.plusButton",
         "browser.toolbarPosition",
+        "browser.addressBarLayout",
         "tabs.barOrder",
         "layout.defaultColumnWidth",
         "layout.stripScrollbar",
@@ -1175,6 +1184,11 @@
               "summary": "Choose Chromium or WebKit for embedded browser tabs."
             },
             {
+              "key": "browser.learnedWebKitSites",
+              "title": "Sites moved to WebKit",
+              "summary": "They open in WebKit, where their protected media plays."
+            },
+            {
               "key": "browser.openLinksInCmuxBrowser",
               "title": "Open links in cmux",
               "summary": "Open clicked links inside cmux; ⇧⌘-click uses your system browser."
@@ -1393,11 +1407,6 @@
               "summary": "Enable Vim normal-mode editing inside the chat composer."
             },
             {
-              "key": "agentPane.display.promptCoach",
-              "title": "Prompt coach",
-              "summary": "Suggest a stronger opening prompt after chats with many corrections."
-            },
-            {
               "key": "agentPane.attachmentView",
               "title": "Attachment View",
               "summary": "How pictures and files show in the composer and in sent messages."
@@ -1515,6 +1524,11 @@
               "key": "sessions.resumeAgents",
               "title": "Resume agents after restart",
               "summary": "Automatically reopen terminal agent sessions after a crash or restart."
+            },
+            {
+              "key": "sessions.askAgentResume",
+              "title": "Offer resume for other agents",
+              "summary": "When an agent without resume support starts in a terminal, cmux asks once to turn it on."
             },
             {
               "key": "app.warnBeforeClosingAgentSession",
@@ -1874,8 +1888,13 @@
             },
             {
               "key": "mobile.siteDataHandoff",
-              "title": "Share browser session with iPhone",
-              "summary": "Pass cookies and site storage when handing a tab off to iPhone."
+              "title": "Share Cookies and Site Data on iPhone",
+              "summary": "Your iPhone can bring this Mac's sign-in for a page it opens, after you allow it there."
+            },
+            {
+              "key": "mobile.phoneFolderAccess",
+              "title": "Let iPhones browse folders",
+              "summary": "iPhones you allow can list and open the folders cmux can open here."
             }
           ]
         },

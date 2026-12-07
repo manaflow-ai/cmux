@@ -347,8 +347,8 @@ import UIKit
         let rowsDown = rig.screen.hostLayout.visibleRows
 
         // The soft keyboard shows and settles (UIKit's notifications, in this
-        // app's screen coordinates): the TUI keeps its rows (the keyboard
-        // never resizes the Mac's terminal) and the grid is inset above it.
+        // app's screen coordinates): the page's rows for the TUI are the rows
+        // above it (Aziz, 2026-12-04); another device's grid is shown as it is.
         let screen = rig.window.screen.bounds
         let shown = CGRect(x: screen.minX, y: screen.maxY - 336, width: screen.width, height: 336)
         let hidden = CGRect(x: screen.minX, y: screen.maxY, width: screen.width, height: 336)
@@ -368,7 +368,7 @@ import UIKit
         rig.screen.view.setNeedsLayout()
         rig.screen.view.layoutIfNeeded()
         let rowsUp = rig.screen.hostLayout.visibleRows
-        #expect(rowsUp == rowsDown, "the keyboard changed the TUI's rows \(rowsDown) -> \(rowsUp)")
+        #expect(rowsUp < rowsDown, "the keyboard did not give the TUI the rows above it \(rowsDown) -> \(rowsUp)")
 
         try await TerminalPredictionInputTests.waitUntil(2) { rig.visibleLabel(note) != nil }
         let view = rig.screen.view!

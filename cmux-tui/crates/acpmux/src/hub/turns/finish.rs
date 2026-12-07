@@ -336,14 +336,21 @@ impl Hub {
             signed_out = true;
         }
         // A Codex with no sign-in and no team plane: say so, typed as a sign-in failure, never
-        // codex's bare missing env var (`codex_cloud_auth::explain_missing_key`). Only a Codex
+        // codex's bare missing env var (`codex_cloud_auth::explain_missing_key`) or the model
+        // route's bare 401 (`explain_unauthorized`). Only a Codex
         // session's text names Codex; another harness's stays as it said it (still typed).
         if let Err(e) = &mut result
             && session.read_meta(|m| m.harness.clone()).to_ascii_lowercase().contains("codex")
             && let Some(text) = crate::codex_cloud_auth::explain_missing_key(&e.message)
+                .or_else(|| crate::codex_cloud_auth::explain_unauthorized(&e.message))
         {
             tracing::warn!(session = %session.id, "Codex agent is not signed in");
             e.message = text;
+            signed_out = true;
+        }
+        if let Err(e) = &mut result
+            && Self::retype_if_login_ended(session, e, signed_out).await
+        {
             signed_out = true;
         }
         if let (Err(e), Some(Value::Object(info))) = (&mut result, &route_info) {
@@ -470,9 +477,6 @@ impl Hub {
                     if status == "completed" && taught {
                         self.offer_learned(session, learned);
                     }
-                    // A chat that took several corrections, kept now (`prompt_coach.rs`): settled
-                    // by this turn's own prompt only.
-                    self.coach_turn_ended(session, prompt_id, status == "completed");
                     // A goal set with goal_set goes on, or stops at its budget (`goal_tools.rs`).
                     if status == "completed" {
                         self.continue_goal(session, spent);
@@ -510,13 +514,17 @@ impl Hub {
                     }
                     let mut msg = json!({"status": "failed", "error": e.message, "code": e.code, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
                     if let Some(o) = msg.as_object_mut() {
-                        let agent_error =
-                            (!harness_failed).then(|| (e.message.as_str(), json!(e.code)));
+                        // A retyped cause still hides the agent's streamed words: they are
+                        // matched by the agent's own text, then the cause replaces it below.
+                        let said = crate::recovery::agent_words(e);
+                        let agent_error = (!harness_failed).then(|| (said, json!(e.code)));
                         o.extend(self.turn_error_fields(session, agent_error));
                         if let Some(Value::Object(info)) = &route_info {
                             o.extend(info.clone());
                         }
                         o.extend(crate::recovery::fields(e));
+                        // A cause acpmux found leads the card, not what the agent said in-band.
+                        crate::recovery::follow_retyped_cause(e, o);
                         if claude_cloud_token_rejected {
                             o.insert("errorCode".into(), json!("claude_cloud_token_rejected"));
                         } else if crate::turn_errors::model_not_available(&e.message) {
@@ -635,6 +643,61 @@ impl Hub {
         if waiting {
             let msg = json!({"promptId": prompt_id, "turnId": turn_id, "client": client, "error": e.message, "data": e.data});
             self.append(session, "mux", "prompt_refused", msg);
+        }
+    }
+
+    /// [`crate::recovery::start_sign_in`] for an agent's answer to its start, then the ended login
+    /// check: a start refused for a sign-in in a login that ended says that, not Sign in (a new
+    /// chat, a fork or a resume start here, never through a turn's end). Returns whether it is a
+    /// sign-in the person can fix by signing in.
+    pub(in crate::hub) async fn start_sign_in_or_ended(
+        session: &Session,
+        e: &mut RpcError,
+        harness: &str,
+    ) -> bool {
+        let typed = crate::recovery::start_sign_in(e, harness);
+        !Self::retype_if_login_ended(session, e, typed).await && typed
+    }
+
+    /// Retypes `e` as [`crate::recovery::login_session_ended`] when this daemon outlived its
+    /// macOS login, and says whether it did. A sign-in failure may be the daemon's, not the
+    /// agent's: in an ended login (a log out, a WindowServer crash) no agent reads the login
+    /// keychain or the user's preferences. Every Claude turn then failed "Not logged in" for two
+    /// hours while the same `claude` in a terminal was signed in, and the chat offered Sign in,
+    /// which could not help (2026-12-03). Asked only for a failure that may come from it
+    /// (`signed_out`, a sign-in or preferences message), for a turn's end and for an agent that
+    /// failed to start; one `launchctl print` reused for 30 s, off the runtime.
+    pub(in crate::hub) async fn retype_if_login_ended(
+        session: &Session,
+        e: &mut RpcError,
+        signed_out: bool,
+    ) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            use crate::daemon::login_session;
+            if !(signed_out
+                || crate::recovery::auth_kind(&e.message).is_some()
+                || login_session::says_session_lost(&e.message))
+            {
+                return false;
+            }
+            let Ok(Some(ended)) = tokio::task::spawn_blocking(login_session::ended).await else {
+                return false;
+            };
+            tracing::warn!(
+                session = %session.id,
+                daemon_session = ended.daemon,
+                login_session = ?ended.login,
+                "this daemon's macOS login ended: its agents cannot read the login keychain; \
+                 quit and reopen cmux, or `acpmux daemon shutdown`"
+            );
+            crate::recovery::login_session_ended(e, ended.daemon, ended.login);
+            true
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (session, e, signed_out);
+            false
         }
     }
 
