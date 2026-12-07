@@ -3567,3 +3567,35 @@ test("a `/name` the agent has no command for still offers its file", async () =>
   await typePrompt("/tmp ");
   expect(document.querySelector('.nt-row[data-type="open"]')).toBeTruthy();
 });
+
+// https://github.com/manaflow-ai/cmux/issues/76080: the Cloud options are remembered per project, and the New Tab page
+// holds its own project pick, so it says which project it shows (App.tsx keys the options by it).
+test("the page reports the project it shows, and each project picked after", async () => {
+  const shown: (string | undefined)[] = [];
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        snapshot={noChat()}
+        cwd="/Users/you/src/cmux"
+        environments
+        projects={[
+          { cwd: "/Users/you/src/cmux", label: "cmux" },
+          { cwd: "/Users/you/src/web", label: "web" },
+        ]}
+        onProjectShown={(project) => shown.push(project)}
+        onAsk={() => {}}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+        runMode={{ mode: "cloud", onMode: () => {} }}
+      />,
+    );
+  });
+  expect(shown.at(-1)).toBe("/Users/you/src/cmux");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-location .acpmux-location-button")!.click());
+  await clickProjectOption("web");
+  expect(shown.at(-1)).toBe("/Users/you/src/web");
+});

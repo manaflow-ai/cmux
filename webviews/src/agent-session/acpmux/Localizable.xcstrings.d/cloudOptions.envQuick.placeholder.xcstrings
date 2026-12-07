@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "annotation.pageElement" : {
-      "comment" : "Agent pane: label over a browser design mode pick (a page element, not selected text) in the annotations list",
+    "cloudOptions.envQuick.placeholder" : {
+      "comment" : "Agent pane: Cloud options > Environment variables, placeholder of the paste field; keep .env and KEY=value as written",
       "extractionState" : "manual",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Page element:"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "عنصر في الصفحة:"
+            "value" : "الصق .env أو KEY=value"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Element stranice:"
+            "value" : "Zalijepite .env ili KEY=value"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sideelement:"
+            "value" : "Indsæt .env eller KEY=value"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Seitenelement:"
+            "value" : ".env oder KEY=value einfügen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paste .env or KEY=value"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Elemento de la página:"
+            "value" : "Pega .env o KEY=value"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Élément de la page :"
+            "value" : "Collez un .env ou KEY=value"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Elemento della pagina:"
+            "value" : "Incolla .env o KEY=value"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ページ要素:"
+            "value" : ".env または KEY=value を貼り付け"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ធាតុទំព័រ៖"
+            "value" : "បិទភ្ជាប់ .env ឬ KEY=value"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "페이지 요소:"
+            "value" : ".env 또는 KEY=value 붙여넣기"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sideelement:"
+            "value" : "Lim inn .env eller KEY=value"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Element strony:"
+            "value" : "Wklej .env lub KEY=value"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Elemento da página:"
+            "value" : "Cole .env ou KEY=value"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Элемент страницы:"
+            "value" : "Вставьте .env или KEY=value"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "องค์ประกอบของหน้า:"
+            "value" : "วาง .env หรือ KEY=value"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sayfa öğesi:"
+            "value" : ".env veya KEY=value yapıştırın"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Елемент сторінки:"
+            "value" : "Вставте .env або KEY=value"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Phần tử trang:"
+            "value" : "Dán .env hoặc KEY=value"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "页面元素："
+            "value" : "粘贴 .env 或 KEY=value"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "頁面元素："
+            "value" : "貼上 .env 或 KEY=value"
           }
         }
       }

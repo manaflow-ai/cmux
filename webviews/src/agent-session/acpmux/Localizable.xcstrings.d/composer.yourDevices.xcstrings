@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "annotation.userComment" : {
-      "comment" : "Agent pane: label over an annotation's comment in the annotations list",
+    "composer.yourDevices" : {
+      "comment" : "Agent pane",
       "extractionState" : "manual",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "User comment:"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "تعليق المستخدم:"
+            "value" : "أجهزتك"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Komentar korisnika:"
+            "value" : "Vaši uređaji"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Brugerkommentar:"
+            "value" : "Dine enheder"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kommentar:"
+            "value" : "Deine Geräte"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your devices"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Comentario del usuario:"
+            "value" : "Tus dispositivos"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Commentaire de l’utilisateur :"
+            "value" : "Vos appareils"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Commento dell’utente:"
+            "value" : "I tuoi dispositivi"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ユーザーのコメント:"
+            "value" : "自分のデバイス"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "មតិអ្នកប្រើ៖"
+            "value" : "ឧបករណ៍របស់អ្នក"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "사용자 댓글:"
+            "value" : "내 기기"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Brukerkommentar:"
+            "value" : "Dine enheter"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Komentarz użytkownika:"
+            "value" : "Twoje urządzenia"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Comentário do usuário:"
+            "value" : "Seus dispositivos"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Комментарий пользователя:"
+            "value" : "Ваши устройства"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ความคิดเห็นของผู้ใช้:"
+            "value" : "อุปกรณ์ของคุณ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kullanıcı yorumu:"
+            "value" : "Cihazlarınız"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Коментар користувача:"
+            "value" : "Ваші пристрої"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Bình luận của người dùng:"
+            "value" : "Thiết bị của bạn"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "用户评论："
+            "value" : "你的设备"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "使用者留言："
+            "value" : "你的裝置"
           }
         }
       }

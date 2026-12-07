@@ -173,7 +173,7 @@ final class AgentPageChats {
         (tabs.pageChats.cloudStart, tabs.pageChats.cloudSendGesture) = (CloudStartChat.runner(tabs, services: services), CloudStartChat.sendGesture(tabs, services: services))
         tabs.pageChats.cloudSignIn = { [weak services] in await services?.cloud.auth.signInEndedOnCancel() ?? false }
         tabs.pageChats.cloudSignedIn = { [weak services] in services?.cloud.auth.isSignedIn ?? false }
-        CloudStartChat.wireSetup(services)
+        CloudStartChat.wireSetup(services); tabs.cloudMachines.defaultMachineSize = { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultMachineSize(in: $0.snapshot.root).rawValue } } // the size menu's Default tag
         tabs.pageChats.cloudSetup = services.cloud.setup
         tabs.pageChats.mayRecoverCloudConnection = { [weak services] tabID in
             guard let services, let (tab, _) = services.locateTab(tabID),
