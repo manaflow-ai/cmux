@@ -1800,10 +1800,6 @@ impl<B: Backend> Server<B> {
                     let rows =
                         self.cloud_machines().map(|machines| cloud_workspaces::rows(&machines));
                     let value = cloud_workspaces::append(value, rows.unwrap_or_default());
-                    let value = cloud_workspaces::filter_pinned(
-                        value,
-                        arguments.get("pinned").and_then(Value::as_bool),
-                    );
                     match page {
                         Some(page) => v2_tools::paginate(value, page),
                         None => value,
@@ -1948,13 +1944,10 @@ impl<B: Backend> Server<B> {
             ));
         }
         match found {
-            Ok(Some(machine)) => {
-                let rows = cloud_workspaces::filter_pinned(
-                    Value::Array(cloud_workspaces::machine_rows(machine)),
-                    arguments.get("pinned").and_then(Value::as_bool),
-                );
-                success(v2_tools::paginate(rows, page), false)
-            }
+            Ok(Some(machine)) => success(
+                v2_tools::paginate(Value::Array(cloud_workspaces::machine_rows(machine)), page),
+                false,
+            ),
             Ok(None) => tool_error(envelope(
                 json!({
                     "code": "selector.not_found",
