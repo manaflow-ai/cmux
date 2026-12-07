@@ -267,6 +267,14 @@ downgrade = "reads"
 downgrade_note = "an older TUI reads the docks it knows; a dock, orientation or field it lacks is kept in WindowFrameRecord.unread and saved back as written, so its next dock action never erases a newer client's docks"
 
 [[format]]
+file = "crates/cmux-tui/src/link/sync_cli/project_cache.rs"
+const = "CACHE_VERSION"
+name = "cmux-tui/project_cache#CACHE_VERSION"
+about = "a Cloud chat folder's built snapshot, catalog and base stage under <state>/link-sync/projection-cache/, so a second send skips the folder walk"
+policy = "rebuild"
+why = "derived from the folder, which stays; try_load_fresh treats a cache of another version as a miss, and the next send or prewarm walks the folder again"
+
+[[format]]
 file = "crates/cmux-tui/src/machine_agent/identity.rs"
 const = "STATE_VERSION"
 name = "cmux-tui/identity#STATE_VERSION"

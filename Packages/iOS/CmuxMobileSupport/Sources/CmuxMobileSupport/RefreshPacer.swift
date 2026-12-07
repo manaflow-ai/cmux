@@ -14,13 +14,17 @@
 public final class RefreshPacer {
     /// How long a refresh shows at least, from the moment it starts.
     ///
-    /// 0.7 s: a refresh starts while the finger still holds the list (the system's `UIRefreshControl`
-    /// starts it as the pull crosses its distance, and so does ours). The finger lifts about 0.25 s
-    /// after the arm haptic, and the list's bounce back to its top takes about 0.45 s, so the list comes
-    /// to rest about 0.7 s after the arm. A refresh that ended sooner shrank away while the rows were
-    /// still moving, which reads as a flicker; ending as they settle, the wheel has turned most of one
-    /// revolution (1 s, as `UIActivityIndicatorView`) and then shrinks away over a still list.
-    public nonisolated static let minimumVisible: Duration = .milliseconds(700)
+    /// 0.9 s: Mail's, measured frame by frame on Aziz's recording of 2026-12-05 (iOS 27, 60 fps, two
+    /// refreshes with no new mail): from the pull arming (the wheel's pop) to its slot starting to close
+    /// took 0.90 and 0.93 s; the finger lifted 0.23 s after the arm both times, and the rows rested in the
+    /// slot under the turning wheel for the rest. A refresh starts while the finger still holds the list
+    /// (the system's `UIRefreshControl` starts it as the pull crosses its distance, and so does ours), so
+    /// a minimum counted from there is the one the system's control can be given. Until 2026-12-05 it was
+    /// 0.7 s, an estimate (cmux#74654): the slot then started to close as the rows reached it, which
+    /// read as abrupt next to Mail (Aziz: "the duration over their refresh is graceful even without new
+    /// content"). The app's own wheel (`ListPullToRefresh`) also holds 0.7 s after the lift, Mail's
+    /// other measure, since it sees the finger lift.
+    public nonisolated static let minimumVisible: Duration = .milliseconds(900)
 
     private let minimum: Duration
     private let clock: any Clock<Duration>

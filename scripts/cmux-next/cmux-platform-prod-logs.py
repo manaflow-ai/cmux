@@ -1932,7 +1932,7 @@ COUNT_DAYS_MAX = 7
 COUNT_NEEDLES_MAX = 8
 # A count walks its days in chunks of COUNT_CHUNK_MINUTES and halves a chunk whose read filled PAGES pages, down to
 # COUNT_SPLIT_MIN_MINUTES (then that chunk counts as cut). A window read is capped at 60 minutes, so a 7-day count of
-# the machines each delete path removed (2026-11-29, Leo: "damn we cant be having machines vanish esp from users")
+# the machines each delete path removed (2026-11-29, Leo: "we cant be having machines vanish esp from users")
 # needed about 168 dispatches per msg.
 COUNT_CHUNK_MINUTES = 360
 COUNT_SPLIT_MIN_MINUTES = 5

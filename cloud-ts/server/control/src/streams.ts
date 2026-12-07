@@ -35,16 +35,74 @@ export function touch(ctx: FeatureCtx, machineId: string) {
   if (m) m.lastActiveAt = Date.now();
 }
 
+/**
+ * A client's channel is kept in memory, and also in SQL when its socket has a name (`LiveClient.id`): on a
+ * runtime that drops memory while sockets stay connected (edge), a terminal left quiet for a while is found
+ * again by the first frame on either side. The row holds only the two channel numbers; flow control lives
+ * in the two ends. A channel that ends in the control plane (`openLocal`) is never stored: the request that
+ * reads or writes it keeps the control plane in memory for as long as it lasts.
+ */
+type StoredPeer = { machine_id: string; mchan: number; client_id: string; cchan: number };
+
 export class StreamHub {
   private byMachine = new Map<string, Map<number, Peer>>();
   private byClient = new Map<LiveClient, Map<number, ClientPeer>>();
+  private stored = false;
 
   constructor(
     readonly ns: string,
     private readonly ctx: FeatureCtx,
   ) {}
 
-  private add(p: Peer) {
+  /** The table, made on first use where sockets have names (never on a long-lived process). */
+  private table() {
+    if (this.stored) return;
+    this.stored = true;
+    this.ctx.sql.exec(
+      "CREATE TABLE IF NOT EXISTS stream_peers (ns TEXT NOT NULL, machine_id TEXT NOT NULL, mchan INTEGER NOT NULL, client_id TEXT NOT NULL, cchan INTEGER NOT NULL, PRIMARY KEY (ns, machine_id, mchan)) WITHOUT ROWID",
+    );
+    this.ctx.sql.exec("CREATE INDEX IF NOT EXISTS stream_peers_client ON stream_peers (ns, client_id)");
+  }
+
+  /** Whether stored channels can exist at all: only where sockets have names. */
+  private get durable() {
+    return !!this.ctx.clientById;
+  }
+
+  private revive(r: StoredPeer | undefined): ClientPeer | undefined {
+    if (!r) return undefined;
+    const client = this.ctx.clientById?.(r.client_id);
+    if (!client) {
+      // Its socket is gone: the channel went with it.
+      this.ctx.sql.run("DELETE FROM stream_peers WHERE ns = ? AND machine_id = ? AND mchan = ?", this.ns, r.machine_id, r.mchan);
+      return undefined;
+    }
+    const known = this.byClient.get(client)?.get(r.cchan);
+    if (known) return known;
+    const peer: ClientPeer = { kind: "client", machineId: r.machine_id, mchan: r.mchan, client, cchan: r.cchan };
+    this.add(peer, false);
+    return peer;
+  }
+
+  private machinePeer(machineId: string, mchan: number): Peer | undefined {
+    const p = this.byMachine.get(machineId)?.get(mchan);
+    if (p || !this.durable) return p;
+    this.table();
+    return this.revive(this.ctx.sql.get<StoredPeer>("SELECT machine_id, mchan, client_id, cchan FROM stream_peers WHERE ns = ? AND machine_id = ? AND mchan = ?", this.ns, machineId, mchan));
+  }
+
+  private clientPeer(client: LiveClient, cchan: number): ClientPeer | undefined {
+    const p = this.byClient.get(client)?.get(cchan);
+    if (p || !client.id) return p;
+    this.table();
+    return this.revive(this.ctx.sql.get<StoredPeer>("SELECT machine_id, mchan, client_id, cchan FROM stream_peers WHERE ns = ? AND client_id = ? AND cchan = ?", this.ns, client.id, cchan));
+  }
+
+  private add(p: Peer, store = true) {
+    if (store && p.kind === "client" && p.client.id) {
+      this.table();
+      this.ctx.sql.run("INSERT OR REPLACE INTO stream_peers (ns, machine_id, mchan, client_id, cchan) VALUES (?, ?, ?, ?, ?)", this.ns, p.machineId, p.mchan, p.client.id, p.cchan);
+    }
     let m = this.byMachine.get(p.machineId);
     if (!m) this.byMachine.set(p.machineId, (m = new Map()));
     m.set(p.mchan, p);
@@ -56,6 +114,7 @@ export class StreamHub {
   }
 
   private drop(p: Peer) {
+    if (p.kind === "client" && p.client.id && this.stored) this.ctx.sql.run("DELETE FROM stream_peers WHERE ns = ? AND machine_id = ? AND mchan = ?", this.ns, p.machineId, p.mchan);
     const m = this.byMachine.get(p.machineId);
     m?.delete(p.mchan);
     if (m && !m.size) this.byMachine.delete(p.machineId);
@@ -70,7 +129,10 @@ export class StreamHub {
     const used = this.byMachine.get(machineId);
     for (;;) {
       const c = randomChan();
-      if (!used?.has(c)) return c;
+      if (used?.has(c)) continue;
+      // A stored channel of this machine that memory has not met again yet.
+      if (this.durable && this.stored && this.ctx.sql.get("SELECT 1 AS x FROM stream_peers WHERE ns = ? AND machine_id = ? AND mchan = ?", this.ns, machineId, c)) continue;
+      return c;
     }
   }
 
@@ -80,7 +142,7 @@ export class StreamHub {
    * (a terminal viewer re-attaching after a gap).
    */
   async openForClient<T>(client: LiveClient, machineId: string, cchan: number, type: string, body: object): Promise<T> {
-    let peer = this.byClient.get(client)?.get(cchan);
+    let peer = this.clientPeer(client, cchan);
     if (peer && peer.machineId !== machineId) {
       this.closeClient(client, cchan);
       peer = undefined;
@@ -121,7 +183,7 @@ export class StreamHub {
   }
 
   onMachineBin(machineId: string, payload: Uint8Array) {
-    const peer = this.byMachine.get(machineId)?.get(getChan(payload));
+    const peer = this.machinePeer(machineId, getChan(payload));
     if (!peer) return;
     if (peer.kind === "client") {
       setChan(payload, peer.cchan);
@@ -133,7 +195,7 @@ export class StreamHub {
   }
 
   onClientBin(client: LiveClient, payload: Uint8Array) {
-    const peer = this.byClient.get(client)?.get(getChan(payload));
+    const peer = this.clientPeer(client, getChan(payload));
     if (!peer) return;
     setChan(payload, peer.mchan);
     this.ctx.sendBinToMachine(peer.machineId, this.ns, payload);
@@ -144,7 +206,7 @@ export class StreamHub {
   onMachineExt(machineId: string, msg: Ext): boolean {
     if (msg.type !== "close") return false;
     const body = (msg.body ?? {}) as Record<string, unknown> & { chan: number };
-    const peer = this.byMachine.get(machineId)?.get(body.chan);
+    const peer = this.machinePeer(machineId, body.chan);
     if (!peer) return true;
     this.drop(peer);
     if (peer.kind === "client") peer.client.send({ op: "ext", ns: this.ns, type: "close", body: { ...body, chan: peer.cchan } });
@@ -157,13 +219,18 @@ export class StreamHub {
 
   /** The client closed its channel: tell the machine. */
   closeClient(client: LiveClient, cchan: number) {
-    const peer = this.byClient.get(client)?.get(cchan);
+    const peer = this.clientPeer(client, cchan);
     if (!peer) return;
     this.drop(peer);
     this.ctx.sendToMachine(peer.machineId, { op: "ext", ns: this.ns, type: "close", body: { chan: peer.mchan } });
   }
 
   onClientClose(client: LiveClient) {
+    // Channels this socket opened before a memory drop are closed with it too.
+    if (client.id && this.durable) {
+      this.table();
+      for (const r of this.ctx.sql.all<StoredPeer>("SELECT machine_id, mchan, client_id, cchan FROM stream_peers WHERE ns = ? AND client_id = ?", this.ns, client.id)) this.revive(r);
+    }
     for (const cchan of [...(this.byClient.get(client)?.keys() ?? [])]) this.closeClient(client, cchan);
   }
 }

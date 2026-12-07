@@ -203,7 +203,7 @@ pub const WAKE_DEBOUNCE_MS: u64 = 2_000;
 /// How long a warm idle chat holds a waking result it did not ask to steer by ([`holds_wake`]: a
 /// lane's report, a task's result, a land verdict), so whatever else comes meanwhile (another
 /// report, a background task's end, the person's prompt) goes in with it as ONE turn. Leo,
-/// 2026-11-26: "us not getting fucking swamped by our own fucking wake-ups, our own tool calls".
+/// 2026-11-26: "us not getting swamped by our own wake-ups, our own tool calls".
 /// One lane VM, 24 h: 1,459 `[inbox]` wake turns, 1,040 with no blocker, and 384 of those had
 /// another turn start within the next 5 minutes. It ends by the prompt cache's expiry
 /// (`cold_wake::cache_expires_at`), so the turn it starts still reads warm; a result's own

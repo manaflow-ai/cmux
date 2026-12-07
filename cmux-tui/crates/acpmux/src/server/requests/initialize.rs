@@ -106,7 +106,6 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_PROMPTS_DELETE,
     method::MUX_PROMPTS_LIST,
     method::MUX_PROMPTS_SAVE,
-    method::MUX_PROMPT_COACH,
     method::MUX_QUEUE_APPROVE,
     method::MUX_QUEUE_DECLINE,
     method::MUX_QUEUE_EDIT,

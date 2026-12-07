@@ -381,13 +381,19 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   const jumpVisible = jumpButton && frame.behind;
   const followed = useRef(following);
   useLayoutEffect(() => {
+    const started = following && !followed.current;
     onFollowingChange?.(following);
+    // Followed again: the client hears the row to keep from in this commit. Its report waits for a frame
+    // (`viewed`), and a record that lands before that frame sheds by the count alone: it cut rows the
+    // view shows. After the follow, not before: a shed that waits for this row (direct.ts `setKeepFrom`)
+    // runs only in a view that follows.
+    if (started) keepFrom();
     // The host keeps where the reader stopped following at once, apart from the settled report: a start
     // or a stop is told, not the place a chat opens at, which the host gave.
     if (followed.current === following) return;
     followed.current = following;
     onFollowingAnchor?.(following ? null : (engine.place() ?? null));
-  }, [engine, onFollowingChange, onFollowingAnchor, following]);
+  }, [engine, onFollowingChange, onFollowingAnchor, following, keepFrom]);
   // The reader's place for the pane: where the view rests now, the rows in view, and Toggle Terminal
   // and Chat's cut to a row or to the end.
   useEffect(() => {
@@ -533,7 +539,10 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   // The prompt rail's box ends over the bottom stack at its smallest for this height (the composer at
   // rest), as on the shipped list: a composer that grows or a tray that opens leaves the rail where it is.
   const restingSpace = useRestingDock(height, sessionId, dock, dockSpace);
-  const room = frame.room.below;
+  // The room under the chat's last row, as the rail and the minimap read the view's foot. Room held for
+  // newer rows the client let go of (`frame.newer`) is the chat going on, not the foot: with it the view
+  // read as ending above its own top, and the rail lit one prompt of those on screen.
+  const room = frame.room.below - frame.newer.room;
   return (
     <>
       {folds.watch}

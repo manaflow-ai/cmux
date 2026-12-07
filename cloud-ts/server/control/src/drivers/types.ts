@@ -9,11 +9,26 @@ export type MachineBoot = {
   env?: Record<string, string>; // extra machine env from features (machineEnv hook), e.g. the model route
 };
 
+/**
+ * Whose machine a call is about, from the machine's stored record. A driver that makes machines on behalf of a
+ * person (a hosted platform that bills and limits per account) reads it instead of remembering it: a call made
+ * with no request behind it (an idle sweep after a memory drop) still names the owner.
+ */
+export type MachineOwner = { machineId: string; teamId: string | null; ownerId: string | null };
+
 export type DriverCapabilities = {
   pause: boolean; // keeps memory (resume skips boot)
   snapshot: boolean;
   resize: boolean;
   exec: boolean; // provider-side exec (rescue when the machine agent is down)
+  /** Its machines can show a folder of the person's computer as it is read (Linux, with NFSv4 or 9p to mount). */
+  linksFolders?: boolean;
+  /**
+   * The provider pauses a machine by itself when it looks idle, and does not say so: the machine's socket stays
+   * open and nothing answers on it. A link that has been quiet is asked before the control plane relies on it,
+   * and a machine that does not answer is woken (`resume`).
+   */
+  pausesIdle?: boolean;
 };
 
 /**
@@ -24,13 +39,13 @@ export type DriverCapabilities = {
 export interface MachineDriver {
   readonly name: string;
   readonly capabilities: DriverCapabilities;
-  create(opts: { size: MachineSize; boot: MachineBoot; snapshot?: string }): Promise<{ providerId: string }>;
-  pause(providerId: string): Promise<void>;
-  resume(providerId: string, boot: MachineBoot): Promise<void>;
-  snapshot(providerId: string): Promise<{ snapshotId: string }>;
+  create(opts: { size: MachineSize; boot: MachineBoot; snapshot?: string; owner?: MachineOwner }): Promise<{ providerId: string }>;
+  pause(providerId: string, owner?: MachineOwner): Promise<void>;
+  resume(providerId: string, boot: MachineBoot, owner?: MachineOwner): Promise<void>;
+  snapshot(providerId: string, owner?: MachineOwner): Promise<{ snapshotId: string }>;
   deleteSnapshot?(snapshotId: string): Promise<void>;
-  resize?(providerId: string, size: MachineSize): Promise<void>;
-  exec?(providerId: string, cmd: string[]): Promise<{ code: number | null; stdout: string; stderr: string }>;
-  destroy(providerId: string): Promise<void>;
+  resize?(providerId: string, size: MachineSize, owner?: MachineOwner): Promise<void>;
+  exec?(providerId: string, cmd: string[], owner?: MachineOwner): Promise<{ code: number | null; stdout: string; stderr: string }>;
+  destroy(providerId: string, owner?: MachineOwner): Promise<void>;
   shutdown?(): void;
 }
