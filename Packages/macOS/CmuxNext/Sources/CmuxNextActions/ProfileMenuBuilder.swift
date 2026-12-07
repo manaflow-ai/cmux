@@ -22,17 +22,18 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         self.registry = registry
     }
 
-    /// The menu, laid out as the Codex app's account menu (``ProfileMenuSpec``): the current profile's row (its
-    /// `avatar`, a chevron to its options and Accounts…), New Workspace and New Window with their shortcuts, then
-    /// Extensions ›, History ›, Cloud, Settings… and Check for Updates…, then Help. ``addAccountRows(to:who:avatar:)``
-    /// swaps the profile's row for the signed-in person's and ends the menu with Sign Out or Sign In.
+    /// The menu (``ProfileMenuSpec``): the current profile's row (its `avatar`, clicking opens Settings > Accounts
+    /// when bound), New Workspace and New Window with their shortcuts, Settings…, Usage (when available) and Check
+    /// for Updates…, then Help. ``addAccountRows(to:who:avatar:)`` swaps the profile's row for the signed-in person's
+    /// row (opening Settings > Accounts) plus a top-level Team Management submenu row when teams exist, and ends the
+    /// menu with Sign Out or Sign In.
     public func make(profile: ProfileMenuProfile, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec()) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = true
-        menu.addItem(profileRow(profile, avatar: avatar, actions: spec.profileActions, accounts: spec.accounts))
+        menu.addItem(profileRow(profile, avatar: avatar, accounts: spec.accounts))
         let sections: [[NSMenuItem]] = [
             spec.creation.compactMap(row),
-            spec.submenus.compactMap(submenuRow) + [spec.cloud, spec.settings, spec.updates].compactMap(row),
+            [spec.settings, spec.usage, spec.updates].compactMap(availableRow),
             helpRow(spec.help).map { [$0] } ?? [],
         ]
         for section in sections where !section.isEmpty {
@@ -44,14 +45,11 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     }
 
     /// The account rows. Signed in (`who` is the name, then the email), the profile's row becomes who it is: their
-    /// picture or initials, the name with the email under it, and a chevron to every team the account may work in
-    /// (the active one checked) and Accounts…, as the Codex app's account row opens its workspaces. Sign Out ends
-    /// the menu. Signed out (`who` nil), Sign In ends it and the profile's row stays.
-    ///
-    /// Who it is is a row that opens a submenu, never a greyed header that reads as a state (Leo, 2026-11-09, of the
-    /// greyed email: "but does this not mean it's already connected?"). The teams are Switch Active Team's own values
-    /// (`openTeamPicker`'s `cloudTeams`), each with its icon (a person for the person's own team, people for a shared
-    /// one), the active one checked, so the team in effect reads as a choice (Leo, 2026-11-09).
+    /// picture or account symbol, the name with the email under it, clicking opens Settings > Accounts (`accounts.show`).
+    /// Right under it, when teams exist, sits the active team as a top-level submenu row (its name, icon, and quiet
+    /// subtitle) opening the team switcher rows (`openTeamPicker`, active checked) followed by a separator and the
+    /// bound team management actions (`Manage Team & Members…`, `Billing…`, `Create Team…`). Sign Out ends the menu.
+    /// Signed out (`who` nil), Sign In ends it and the profile's row stays.
     ///
     /// `signInBackend` is what Sign In signs in to ("Signs in to cmux.com"): Sign In's second line where
     /// the system draws one (macOS 14.4), else a line of its own under it.
@@ -71,14 +69,21 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
             if who == nil, let signInBackend { Self.addBackendLine(signInBackend, to: item, in: menu) }
         }
         guard let who, let name = who.first else { return }
-        // The profile's own options move into who it is's submenu, under the teams: one account row.
-        var options: [NSMenuItem] = []
         if let first = menu.items.first, first.identifier?.rawValue == "profileMenu.currentProfile" {
             menu.removeItem(first)
-            options = Self.takeRows(of: first.submenu).filter { $0.identifier?.rawValue != "cmux.action.\(spec.accounts.action.rawValue)" }
         }
-        let person = personRow(name: name, email: who.count > 1 ? who[1] : nil, avatar: avatar, options: options, accounts: spec.accounts)
-        menu.insertItem(person, at: 0)
+        var header: [NSMenuItem] = [
+            personRow(name: name, email: who.count > 1 ? who[1] : nil, avatar: avatar, accounts: spec.accounts),
+        ]
+        if let team = teamMenuRow(management: spec.teamManagement) {
+            header.append(team)
+        }
+        if let first = menu.items.first, !first.isSeparatorItem {
+            header.append(.separator())
+        }
+        for (offset, item) in header.enumerated() {
+            menu.insertItem(item, at: offset)
+        }
     }
 
     /// The account menu (`sidebar.profileMenu.style: "account"`, Leo, ask-aad661801e: "make customization for codex,
@@ -145,27 +150,51 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         menu.addItem(row)
     }
 
-    /// Who is signed in: one row, the email as its second line where the system draws one (macOS 14.4), opening the
-    /// teams, the browser profile's `options` and Accounts…, a section each.
-    private func personRow(name: String, email: String?, avatar: NSImage?, options: [NSMenuItem],
-                           accounts: ProfileMenuSpec.Row) -> NSMenuItem {
-        let person = NSMenuItem(title: name, action: nil, keyEquivalent: "")
-        person.image = avatar
+    /// Who is signed in: one row, their picture (or the account symbol), the name with the email under it where the
+    /// system draws one (macOS 14.4), opening Settings > Accounts (`accounts.show`). No submenu.
+    private func personRow(name: String, email: String?, avatar: NSImage?, accounts: ProfileMenuSpec.Row) -> NSMenuItem {
+        let person = row(accounts) ?? {
+            let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            item.image = Self.symbol(accounts.symbol, label: name)
+            return item
+        }()
+        person.title = name
+        person.keyEquivalent = ""
+        person.keyEquivalentModifierMask = []
+        if let avatar { person.image = avatar }
         person.identifier = NSUserInterfaceItemIdentifier("profileMenu.person")
         if #available(macOS 14.4, *), let email { person.subtitle = email }
-        var rows: [NSMenuItem] = []
-        for section in [teamRows(), options.filter { !$0.isSeparatorItem }, row(accounts).map { [$0] } ?? []] where !section.isEmpty {
-            if !rows.isEmpty { rows.append(.separator()) }
-            rows += section
-        }
-        if !rows.isEmpty {
-            let sub = NSMenu(title: name)
-            sub.autoenablesItems = true
-            rows.forEach(sub.addItem)
-            Self.keepOneTextColumn(sub)
-            person.submenu = sub
-        }
         return person
+    }
+
+    /// The active team as a top-level submenu row right under the person row (when signed in and teams exist):
+    /// active team name, icon (`person.2` or `person`), and quiet subtitle (`Team · NEXT Max` from the suggestion's
+    /// `TeamRowText`), opening a submenu with the team switcher rows (`teamRows()`), a separator, and the bound team
+    /// management actions (`Manage Team & Members…`, `Billing…`, `Create Team…`). Nil when no teams exist.
+    private func teamMenuRow(management: [ProfileMenuSpec.Row]) -> NSMenuItem? {
+        let action: ActionID = "openTeamPicker"
+        guard registry.action(for: action) != nil, registry.unavailableReason(for: action) == nil else { return nil }
+        let teams = registry.argumentSuggestions?(ActionSuggestions.cloudTeams) ?? []
+        let active = registry.choiceState?(action, nil)
+        let switcher = teamRows()
+        guard let current = teams.first(where: { $0.value == active }) ?? teams.first, !switcher.isEmpty else { return nil }
+        let item = NSMenuItem(title: current.title, action: nil, keyEquivalent: "")
+        item.image = Self.symbol(current.symbol ?? "person.2", label: current.title)
+        item.identifier = NSUserInterfaceItemIdentifier("profileMenu.teamMenu")
+        if #available(macOS 14.4, *), let subtitle = current.subtitle, !subtitle.isEmpty {
+            item.subtitle = subtitle
+        }
+        let sub = NSMenu(title: current.title)
+        sub.autoenablesItems = true
+        switcher.forEach(sub.addItem)
+        let actions = management.compactMap(availableRow)
+        if !actions.isEmpty {
+            sub.addItem(.separator())
+            actions.forEach(sub.addItem)
+        }
+        Self.keepOneTextColumn(sub)
+        item.submenu = sub
+        return item
     }
 
     /// Every team the account may work in, as Switch Active Team lists them, the active one
@@ -189,25 +218,15 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         }
     }
 
-    /// The current profile, its avatar and a submenu with its options and Accounts…. A
-    /// checkmark and section header are unnecessary with one current profile.
-    private func profileRow(_ profile: ProfileMenuProfile, avatar: NSImage?, actions: [ActionID],
-                            accounts: ProfileMenuSpec.Row) -> NSMenuItem {
-        let item = NSMenuItem(title: profile.name, action: nil, keyEquivalent: "")
+    /// The signed-out profile row: its avatar, clicking opens Settings > Accounts when bound. A checkmark and section
+    /// header are unnecessary with one current profile.
+    private func profileRow(_ profile: ProfileMenuProfile, avatar: NSImage?, accounts: ProfileMenuSpec.Row) -> NSMenuItem {
+        let item = boundMenuItem(accounts.action) ?? NSMenuItem(title: profile.name, action: nil, keyEquivalent: "")
+        item.title = profile.name
+        item.keyEquivalent = ""
+        item.keyEquivalentModifierMask = []
         item.image = avatar
         item.identifier = NSUserInterfaceItemIdentifier("profileMenu.currentProfile")
-        var rows = actions.compactMap(boundMenuItem)
-        if let accounts = row(accounts) {
-            if !rows.isEmpty { rows.append(.separator()) }
-            rows.append(accounts)
-        }
-        if !rows.isEmpty {
-            let sub = NSMenu(title: profile.name)
-            sub.autoenablesItems = true
-            rows.forEach(sub.addItem)
-            Self.keepOneTextColumn(sub)
-            item.submenu = sub
-        }
         return item
     }
 
@@ -228,19 +247,6 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         item.image = Self.symbol(ProfileMenuSpec.helpSymbol, label: title)
         item.identifier = NSUserInterfaceItemIdentifier("profileMenu.help")
         let sub = NSMenu(title: title)
-        sub.autoenablesItems = true
-        rows.forEach(sub.addItem)
-        item.submenu = sub
-        return item
-    }
-
-    /// One "Extensions ›" row: the submenu's actions this build binds; nil with none.
-    private func submenuRow(_ submenu: ProfileMenuSpec.Submenu) -> NSMenuItem? {
-        let rows = submenu.actions.compactMap(boundMenuItem)
-        guard !rows.isEmpty else { return nil }
-        let item = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
-        item.image = Self.symbol(submenu.symbol, label: submenu.title)
-        let sub = NSMenu(title: submenu.title)
         sub.autoenablesItems = true
         rows.forEach(sub.addItem)
         item.submenu = sub
