@@ -20,8 +20,15 @@ const methods = (provider: MockSettingsProvider) => provider.cloudEnvironments.c
 const editorSave = () => document.querySelector<HTMLButtonElement>('[data-environments="save"]')!;
 const editorDiscard = () => document.querySelector<HTMLButtonElement>('[data-environments="discard"]')!;
 const nameField = () => document.querySelector<HTMLInputElement>('[data-project-setup-part="overview"] input')!;
-const row = (container: HTMLElement, id: string) =>
-  card(container).querySelector<HTMLButtonElement>(`[data-environment="${id}"]`)!;
+const pickerButton = (container: HTMLElement) =>
+  card(container).querySelector<HTMLButtonElement>(".select .ui-select-button")!;
+const pickerNative = (container: HTMLElement) => card(container).querySelector<HTMLSelectElement>(".select select")!;
+
+async function openPicker(container: HTMLElement) {
+  await click(pickerButton(container));
+  await settle();
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
+}
 
 async function open(setup?: (provider: MockSettingsProvider) => void) {
   const page = await renderPage({ path: "/settings/projects", setup });
@@ -30,18 +37,22 @@ async function open(setup?: (provider: MockSettingsProvider) => void) {
   return page;
 }
 
-test("the page lists the Default first, marked, and opens it with every part on one page", async () => {
+test("the page picks the Default first in the dropdown with team/personal scope and opens it with every part on one page", async () => {
   const page = await open();
   expect(methods(page.provider)).toEqual(["cloud.environment.list", "cloud.environment.get"]);
-  const rows = Array.from(card(page.container).querySelectorAll<HTMLElement>("[data-environment]"));
-  expect(rows.map((row) => row.dataset.environment)).toEqual([mockDefaultEnvironment.id, mockTeamEnvironment.id]);
-  expect(rows[0]!.querySelector('[data-environment-badge="default"]')!.textContent).toContain("Default");
-  expect(rows[0]!.querySelector("[data-environment-details]")!.textContent).toBe(
-    "Personal · Setup worked out per repository",
-  );
-  expect(rows[0]!.getAttribute("aria-current")).toBe("true");
-  expect(rows[1]!.querySelector('[data-environment-badge="default"]')).toBeNull();
-  expect(rows[1]!.querySelector("[data-environment-details]")!.textContent).toBe("Team · Custom setup script");
+  expect(pickerButton(page.container).textContent).toContain("Default");
+  expect(pickerButton(page.container).textContent).toContain("Personal");
+  expect(pickerButton(page.container).textContent).not.toContain("Setup worked out per repository");
+  const nativeOptions = Array.from(pickerNative(page.container).options);
+  expect(nativeOptions.map((option) => option.value)).toEqual([mockDefaultEnvironment.id, mockTeamEnvironment.id]);
+  expect(nativeOptions[0]!.textContent).toBe("Default · Personal");
+  expect(nativeOptions[1]!.textContent).toBe("web · Team");
+  const items = await openPicker(page.container);
+  expect(items).toHaveLength(2);
+  expect(items[0]!.getAttribute("aria-checked")).toBe("true");
+  // Close dropdown before inspecting editor.
+  await click(items[0]!);
+  await settle();
   const parts = Array.from(card(page.container).querySelectorAll<HTMLElement>("[data-project-setup-part]"));
   expect(parts.map((part) => part.dataset.projectSetupPart)).toEqual([
     "overview",
@@ -72,22 +83,20 @@ test("Save sends only the changed setup script, then the list follows and the ed
     params: { id: mockDefaultEnvironment.id, patch: { setup_script: "pnpm install\n" } },
   });
   expect(methods(page.provider).slice(-2).sort()).toEqual(["cloud.environment.get", "cloud.environment.list"]);
-  expect(row(page.container, mockDefaultEnvironment.id).querySelector("[data-environment-details]")!.textContent).toBe(
-    "Personal · Custom setup script",
-  );
   expect(document.querySelector<HTMLTextAreaElement>(".env-code textarea")!.value).toBe("pnpm install\n");
   page.unmount();
 });
 
-test("picking another environment opens it; Discard reads it again", async () => {
+test("picking another environment from the dropdown opens it; Discard reads it again", async () => {
   const page = await open();
-  await click(row(page.container, mockTeamEnvironment.id));
+  const items = await openPicker(page.container);
+  await click(items[1]!);
   await settle();
   expect(page.provider.cloudEnvironments.calls.at(-1)).toEqual({
     method: "cloud.environment.get",
     params: { id: mockTeamEnvironment.id },
   });
-  expect(row(page.container, mockTeamEnvironment.id).getAttribute("aria-current")).toBe("true");
+  expect(pickerButton(page.container).textContent).toContain(mockTeamEnvironment.name);
   expect(nameField().readOnly).toBe(false);
   await changeValue(nameField(), "renamed");
   await click(editorDiscard());
@@ -97,7 +106,7 @@ test("picking another environment opens it; Discard reads it again", async () =>
   page.unmount();
 });
 
-test("New environment creates one by name, lists it and opens it", async () => {
+test("New environment creates one by name, lists it in the dropdown and opens it", async () => {
   const page = await open();
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="add"]')!);
   const form = () => card(page.container).querySelector<HTMLElement>('[data-environments-form="new"]');
@@ -110,10 +119,7 @@ test("New environment creates one by name, lists it and opens it", async () => {
     params: { environment: { name: "docs", setup_script: null } },
   });
   expect(form()).toBeNull();
-  const names = Array.from(card(page.container).querySelectorAll("[data-environment] .row-title")).map(
-    (title) => title.firstChild?.textContent,
-  );
-  expect(names).toContain("docs");
+  expect(pickerButton(page.container).textContent).toContain("docs");
   // The editor is open on the new environment, its name editable.
   expect(nameField().value).toBe("docs");
   expect(nameField().readOnly).toBe(false);
@@ -161,7 +167,8 @@ test("with Cloud off the page explains instead of listing, and Refresh asks agai
   page.provider.cloudEnvironments.disabled = false;
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!);
   await settle();
-  expect(card(page.container).querySelectorAll("[data-environment]")).toHaveLength(2);
+  const items = await openPicker(page.container);
+  expect(items).toHaveLength(2);
   page.unmount();
 });
 
@@ -202,12 +209,12 @@ test("an older list reply that lands after a newer one does not overwrite it", a
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!);
   await settle();
   expect(reads).toBe(2);
-  expect(card(page.container).querySelectorAll("[data-environment]")).toHaveLength(2);
+  expect(pickerButton(page.container).textContent).toContain("Default");
   await act(async () => {
     answerStale([]);
   });
   await settle();
   expect(card(page.container).querySelector("[data-environments-empty]")).toBeNull();
-  expect(card(page.container).querySelectorAll("[data-environment]")).toHaveLength(2);
+  expect(pickerButton(page.container).textContent).toContain("Default");
   page.unmount();
 });

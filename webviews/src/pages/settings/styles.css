@@ -3228,31 +3228,11 @@ button.menu-disclosure {
   flex: none;
 }
 
-/* The Cloud environments and the picked one's setup (components/EnvironmentsSetup.tsx), in Settings' own parts:
-   each part is a `.rows.models-rows` list as wide as the others, titled by its first row. */
-.project-setup-row {
-  inline-size: 100%;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-}
-
-.project-setup-row .row-label,
+/* The Cloud environments picker and skinny setup editor (components/EnvironmentsSetup.tsx), using
+   Settings' native `.rows`, `.row`, `editors/Select`, and `.button` primitives. */
 .project-setup-part .row-label {
   display: flex;
   flex-direction: column;
-}
-
-.project-setup-row:hover:not(:disabled) {
-  background: var(--accent-soft);
-}
-
-.project-setup-check {
-  inline-size: var(--ds-space-4);
-  color: var(--accent);
 }
 
 .project-setup-new-name {
@@ -3260,13 +3240,13 @@ button.menu-disclosure {
 }
 
 .project-setup-editor {
-  margin-top: var(--ds-space-5);
+  margin-top: var(--ds-space-3);
 }
 
 .project-setup-parts {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-3);
+  gap: var(--ds-space-2);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -3274,7 +3254,7 @@ button.menu-disclosure {
 }
 
 .project-setup-part-head {
-  padding-block: var(--ds-space-2);
+  padding-block: var(--ds-space-1);
 }
 
 .project-setup-part-body {

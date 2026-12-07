@@ -1,7 +1,7 @@
 /* Cloud options > Environment variables (EnvQuickSection.tsx): native cmux NEXT KEY / VALUE
    auto-saving popover with fixed 30% / 70% columns (zero layout shift for the trailing × column),
-   borderless-at-rest omnibar-rounded filled inputs, tight card padding, and whole-panel scrolling
-   via MenuPopup's shared `.ui-popup-scroll` edge-fade viewport (no nested scroll container). */
+   directory switcher for nested .env files, top-right Settings link, eye toggle aligned with Key/Value,
+   calm medium-weight heading, and whole-panel scrolling via MenuPopup's shared `.ui-popup-scroll`. */
 
 .ui-popup.ui-menu.acpmux-cloud-options-env-submenu {
   padding: 0;
@@ -39,6 +39,13 @@
   min-width: 0;
 }
 
+.cloud-options-envq-head-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
 .cloud-options-envq-title-group {
   display: flex;
   align-items: center;
@@ -50,8 +57,8 @@
   flex: none;
   font-size: var(--text-control);
   line-height: var(--text-control--line-height);
-  font-weight: var(--weight-emphasis, 600);
-  letter-spacing: -0.01em;
+  font-weight: 500;
+  letter-spacing: -0.005em;
   color: var(--ds-color-fg, var(--agent-text));
 }
 
@@ -82,32 +89,129 @@
   white-space: nowrap;
 }
 
+.cloud-options-envq-settings,
 .cloud-options-envq-eye {
   flex: none;
   width: 24px;
+  height: 24px;
   border-radius: var(--cmux-button-radius, var(--ds-radius-control, 7px));
   color: var(--cmux-text-secondary, var(--agent-muted));
 }
 
+.cloud-options-envq-settings:hover:not(:disabled),
 .cloud-options-envq-eye:hover:not(:disabled),
 .cloud-options-envq-eye[aria-pressed="true"] {
   color: var(--ds-color-fg, var(--agent-text));
 }
 
-.cloud-options-envq-vault-note {
+/* Directory tab strip for root (`/`) and multiple nested `.env` directories (`apps/web`, `packages/api`). */
+.cloud-options-envq-dir-bar {
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin: 0;
-  color: var(--cmux-text-secondary, var(--agent-muted));
-  font-size: 11.5px;
-  line-height: 1.35;
-  opacity: 0.85;
+  gap: 6px;
+  min-width: 0;
+  padding-bottom: 6px;
+  border-bottom: var(--cmux-hairline, 1px) solid
+    var(--ds-color-separator, var(--ui-line, color-mix(in srgb, currentColor 9%, transparent)));
 }
 
-.cloud-options-envq-vault-note svg {
+.cloud-options-envq-dir-label {
   flex: none;
-  opacity: 0.75;
+  color: var(--cmux-text-secondary, var(--agent-muted));
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.cloud-options-envq-dir-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cloud-options-envq-dir-tab-wrap {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 4%, transparent);
+  color: var(--cmux-text-secondary, var(--agent-muted));
+  transition:
+    background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.cloud-options-envq-dir-tab-wrap:hover {
+  background: var(--ds-color-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-dir-tab-wrap[data-active] {
+  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 13%, transparent);
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-dir-tab,
+.cloud-options-envq-dir-close,
+.cloud-options-envq-dir-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.cloud-options-envq-dir-tab {
+  padding: 0 7px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.cloud-options-envq-dir-close {
+  width: 18px;
+  margin-inline-start: -4px;
+  padding: 0;
+  opacity: 0.45;
+  border-radius: 0 6px 6px 0;
+}
+
+.cloud-options-envq-dir-close:hover {
+  opacity: 1;
+}
+
+.cloud-options-envq-dir-add {
+  width: 22px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--cmux-text-secondary, var(--agent-muted));
+  transition:
+    background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.cloud-options-envq-dir-add:hover {
+  background: var(--ds-color-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-dir-input.ui-input {
+  width: 116px;
+  height: 22px;
+  padding-inline: 7px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 8%, transparent);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px)
+    var(--ds-color-muted, color-mix(in srgb, var(--ds-color-fg, currentColor) 24%, transparent));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 1;
 }
 
 /* Fixed 30% Key / 70% Value + permanent 24px trailing action column so adding/removing rows never shifts layout. */
@@ -240,34 +344,26 @@
 .cloud-options-envq-note {
   margin: 0;
   color: var(--cmux-text-secondary, var(--agent-muted));
-  font-size: var(--text-caption);
-  line-height: var(--text-caption--line-height);
+  font-size: 11px;
+  line-height: 1.3;
 }
 
 .cloud-options-envq-note[data-tone="error"] {
   color: var(--ds-color-danger, var(--agent-danger));
 }
 
-.cloud-options-envq-footer {
+.cloud-options-envq-vault-note {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 24px;
-  padding-top: 6px;
-  border-top: var(--cmux-hairline, 1px) solid
-    var(--ds-color-separator, var(--ui-line, color-mix(in srgb, currentColor 9%, transparent)));
-}
-
-.cloud-options-envq-open.ui-btn {
+  gap: 5px;
   margin: 0;
-  padding-inline: 6px;
-  margin-inline-start: -6px;
-  border-radius: var(--cmux-button-radius, var(--ds-radius-control, 7px));
   color: var(--cmux-text-secondary, var(--agent-muted));
-  font-size: var(--text-caption);
+  font-size: 11px;
+  line-height: 1.35;
+  opacity: 0.78;
 }
 
-.cloud-options-envq-open.ui-btn:hover:not(:disabled) {
-  color: var(--ds-color-fg, var(--agent-text));
+.cloud-options-envq-vault-note svg {
+  flex: none;
+  opacity: 0.85;
 }

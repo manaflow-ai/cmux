@@ -289,8 +289,14 @@ export const ROOT_DIRECTORY = "";
 /// Returns null for invalid traversal (`..`) or control characters.
 export function normalizeDirectory(raw: string): string | null {
   const cleaned = raw.trim().replaceAll("\\", "/");
-  if (/[\x00-\x1f\x7f]/.test(cleaned)) return null;
-  let stripped = cleaned.replace(/^(\.\/)+/, "").replace(/^\/+|\/+$/g, "").replace(/\/{2,}/g, "/");
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const code = cleaned.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return null;
+  }
+  let stripped = cleaned
+    .replace(/^(\.\/)+/, "")
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\/{2,}/g, "/");
   if (stripped === "" || stripped === ".") return ROOT_DIRECTORY;
   if (stripped === ".env") return ROOT_DIRECTORY;
   if (stripped.endsWith("/.env")) stripped = stripped.slice(0, -5).replace(/\/+$/g, "");
@@ -307,7 +313,10 @@ export const directoryEnvFilePath = (directory: string) => `${directory}/.env`;
 export function nestedEnvDirectories(environment: CloudEnvironment): string[] {
   const dirs = new Set<string>();
   for (const file of environment.files ?? []) {
-    const normalized = file.path.replaceAll("\\", "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "");
+    const normalized = file.path
+      .replaceAll("\\", "/")
+      .replace(/^(\.\/)+/, "")
+      .replace(/^\/+/, "");
     if (!normalized.endsWith("/.env")) continue;
     const dir = normalizeDirectory(normalized.slice(0, -5));
     if (dir) dirs.add(dir);
@@ -320,7 +329,11 @@ export function quickRowsForDirectory(environment: CloudEnvironment, directory: 
   if (directory === ROOT_DIRECTORY) return quickRowsFromEnvironment(environment);
   const target = directoryEnvFilePath(directory);
   const file = (environment.files ?? []).find(
-    (entry) => entry.path.replaceAll("\\", "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "") === target,
+    (entry) =>
+      entry.path
+        .replaceAll("\\", "/")
+        .replace(/^(\.\/)+/, "")
+        .replace(/^\/+/, "") === target,
   );
   if (!file?.content) return [];
   const pairs = parseDotenv(file.content);
@@ -336,7 +349,11 @@ export function formatDotenv(variables: readonly EnvironmentVariable[]): string 
       .map(({ name, value }) => {
         const needsQuotes = value === "" || /[\s#"'`\\\r\n]/.test(value);
         if (!needsQuotes) return `${name}=${value}`;
-        const escaped = value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
+        const escaped = value
+          .replaceAll("\\", "\\\\")
+          .replaceAll('"', '\\"')
+          .replaceAll("\n", "\\n")
+          .replaceAll("\r", "\\r");
         return `${name}="${escaped}"`;
       })
       .join("\n") + "\n"
@@ -363,14 +380,16 @@ export function buildQuickDirectoryPatch(
     ordered.set(name, { name, value: row.value });
   }
   const target = directoryEnvFilePath(directory);
-  const existingFiles = (environment.files ?? []).map(
-    (file): EnvironmentFile => ({
-      path: file.path,
-      ...(file.content !== undefined ? { content: file.content } : {}),
-    }),
-  );
+  const existingFiles = (environment.files ?? []).map((file): EnvironmentFile => ({
+    path: file.path,
+    ...(file.content !== undefined ? { content: file.content } : {}),
+  }));
   const otherFiles = existingFiles.filter(
-    (file) => file.path.replaceAll("\\", "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "") !== target,
+    (file) =>
+      file.path
+        .replaceAll("\\", "/")
+        .replace(/^(\.\/)+/, "")
+        .replace(/^\/+/, "") !== target,
   );
   const content = formatDotenv([...ordered.values()]);
   const nextFiles = content ? [...otherFiles, { path: target, content }] : otherFiles;

@@ -1,13 +1,16 @@
 /** The platform's cloud-environment schema; secret values appear only in PATCH drafts. */
 export type EnvironmentVariable = { name: string; value: string };
+export type EnvironmentFile = { path: string; content?: string; bytes?: number };
 export type CloudEnvironment = {
   id: string;
   scope: "personal" | "team";
+  team_name?: string;
   name: string;
   is_default: boolean;
   setup_script: string | null;
   env_vars: EnvironmentVariable[];
   secrets: EnvironmentSecret[];
+  files?: EnvironmentFile[];
   network: { mode: "full" | "limited"; package_managers: boolean; domains: string[] };
   created_at: string;
   updated_at: string;
@@ -33,7 +36,9 @@ export type SecretWrite = { name: string; value?: string; hosts?: string[]; head
 export type VariableDraft = EnvironmentVariable & { id?: string };
 /** A secret row being edited. `hosts` is the field's text as typed; `header` absent means the default. */
 export type SecretDraft = VariableDraft & { hosts?: string; header?: SecretHeader };
-export type EnvironmentPatch = Partial<Pick<CloudEnvironment, "name" | "setup_script" | "env_vars" | "network">> & {
+export type EnvironmentPatch = Partial<
+  Pick<CloudEnvironment, "name" | "setup_script" | "env_vars" | "files" | "network">
+> & {
   set_secrets?: SecretWrite[];
   remove_secrets?: string[];
 };

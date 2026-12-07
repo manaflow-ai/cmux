@@ -87,6 +87,7 @@ function host(environments: CloudEnvironment[], { refuse }: { refuse?: string } 
       const id = params.id as string;
       const patch = params.patch as {
         env_vars?: CloudEnvironment["env_vars"];
+        files?: CloudEnvironment["files"];
         set_secrets?: { name: string; value?: string; hosts?: string[] }[];
         remove_secrets?: string[];
       };
@@ -106,6 +107,7 @@ function host(environments: CloudEnvironment[], { refuse }: { refuse?: string } 
         ...prev,
         env_vars: patch.env_vars ?? prev.env_vars,
         secrets,
+        ...(patch.files !== undefined ? { files: patch.files } : {}),
         updated_at: `2026-12-07T00:00:${String(calls.length).padStart(2, "0")}Z`,
       };
       store.set(id, next);
@@ -233,7 +235,7 @@ test("a paste sorts plain variables from secret-shaped and invalid names, and bu
   });
 });
 
-test("header shows Environment variables with folder pill and vault note, and global eye toggles all values", async () => {
+test("header shows Environment variables with folder pill and Settings button, and eye in Key/Value row toggles all values", async () => {
   const hq = environment({
     id: "env_hq",
     name: "cmuxterm-hq",
@@ -244,12 +246,18 @@ test("header shows Environment variables with folder pill and vault note, and gl
     ],
   });
   const { call } = host([personal, hq]);
-  const container = await render(call, {}, [], { cwd: "/Users/cmux/manaflow/cmuxterm-hq" });
+  const opened: (string | undefined)[] = [];
+  const container = await render(call, {}, opened, { cwd: "/Users/cmux/manaflow/cmuxterm-hq" });
   expect(container.querySelector(".cloud-options-envq")?.hasAttribute("data-cmux-sensitive")).toBe(true);
   expect(container.querySelector(".cloud-options-envq-title")?.textContent).toBe(translate("cloudOptions.env.title"));
   expect(container.querySelector(".cloud-options-envq-name")?.textContent).toBe("cmuxterm-hq");
+  expect(container.querySelector(".cloud-options-envq-head [data-envq-open-setup]")).not.toBeNull();
+  expect(container.querySelector(".cloud-options-envq-cols [data-envq-toggle-all]")).not.toBeNull();
   expect(container.querySelector("[data-envq-vault-note]")).not.toBeNull();
   expect(container.querySelector("[data-envq-save]")).toBeNull();
+
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-envq-open-setup]")!.click());
+  expect(opened).toEqual(["env_hq"]);
 
   const valInputs = () => [...container.querySelectorAll<HTMLInputElement>("[data-envq-value]")];
   expect(valInputs().every((input) => input.type === "password")).toBe(true);
@@ -260,6 +268,50 @@ test("header shows Environment variables with folder pill and vault note, and gl
 
   await act(async () => eye.click());
   expect(valInputs().every((input) => input.type === "password")).toBe(true);
+});
+
+test("directory switcher defaults to root and saves nested directory .env files without disturbing other files", async () => {
+  const monorepo = environment({
+    env_vars: [{ name: "ROOT_VAR", value: "1" }],
+    files: [
+      { path: "README.txt", content: "keep" },
+      { path: "packages/api/.env", content: "API_PORT=4000\n" },
+    ],
+  });
+  const { calls, call } = host([monorepo]);
+  const container = await render(call);
+
+  expect(container.querySelector("[data-envq-dir='/']")?.getAttribute("aria-selected")).toBe("true");
+  expect(rowNames(container)).toEqual(["ROOT_VAR"]);
+  expect(container.querySelector("[data-envq-dir='packages/api']")).not.toBeNull();
+
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-envq-dir='packages/api']")!.click());
+  await settleReact();
+  expect(rowNames(container)).toEqual(["API_PORT"]);
+
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-envq-dir-add]")!.click());
+  const dirInput = container.querySelector<HTMLInputElement>("[data-envq-dir-input]")!;
+  await typeInto(dirInput, "./apps/web/");
+  await act(async () => {
+    dirInput.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  await settleReact();
+  expect(container.querySelector("[data-envq-dir='apps/web']")?.getAttribute("aria-selected")).toBe("true");
+  expect(rowNames(container)).toEqual([]);
+
+  await paste(blankKey(container), "NEXT_PUBLIC_APP=cmux\n");
+  expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
+    {
+      id: "env_personal",
+      patch: {
+        files: [
+          { path: "README.txt", content: "keep" },
+          { path: "packages/api/.env", content: "API_PORT=4000\n" },
+          { path: "apps/web/.env", content: "NEXT_PUBLIC_APP=cmux\n" },
+        ],
+      },
+    },
+  ]);
 });
 
 test("pasting a .env into the blank Key input fills KEY/VALUE rows and auto-saves plain vars and host-pinned secrets", async () => {

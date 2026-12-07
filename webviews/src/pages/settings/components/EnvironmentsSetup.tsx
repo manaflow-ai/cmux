@@ -12,7 +12,7 @@
 //
 // Every request goes through `cmux.settings.cloud_environment` to the platform's `/v1/cloud-environments`, as the
 // composer's do (#47676). The list is read when it mounts, on Refresh and after each save; it does not poll.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { EnvironmentNetwork, EnvironmentScript, EnvironmentValues } from "../../cloud/EnvironmentFields";
 import { environmentPatch, type CloudEnvironment, type EnvironmentClient } from "../../cloud/environmentModel";
 import { EnvironmentStore } from "../../cloud/environmentStore";
@@ -22,6 +22,7 @@ import type { Strings } from "../../shared/i18n";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useSettingsSelector, useStore } from "../context";
+import { Select } from "../editors/Select";
 import { Icon } from "../icons";
 import type { SettingsState, SettingsStore } from "../store";
 import { locale, t } from "../strings";
@@ -129,6 +130,7 @@ function SignInPrompt() {
 
 function Environments({ title, focus }: { title: string; focus: string | null }) {
   const store = useStore();
+  const pickerLabelId = useId();
   const [client] = useState(() => settingsEnvironmentClient(store));
   const [editor] = useState(() => new EnvironmentStore(client));
   const [listing, setListing] = useState<Listing>({ kind: "loading" });
@@ -141,6 +143,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   }
   const [busy, setBusy] = useState(false);
   const [createFailed, setCreateFailed] = useState(false);
+  const [addingName, setAddingName] = useState<string | null>(null);
   // Only the newest read lands: Refresh during the read a save starts must not let the older reply overwrite it.
   const generation = useRef(0);
   const refresh = useCallback(async () => {
@@ -200,62 +203,178 @@ function Environments({ title, focus }: { title: string; focus: string | null })
         throw new Error("create failed");
       }
     });
+  const submitNew = async () => {
+    const trimmed = (addingName ?? "").trim();
+    if (!trimmed) return;
+    try {
+      await create(trimmed);
+      setAddingName(null);
+    } catch {
+      // The name stays in the field; the row below reports the create failure.
+    }
+  };
   const refreshLabel = t("settingsPage.cloudEnvironments.refresh");
   const locked = busy || editorState.saving;
+  const scopeLabel = (row: CloudEnvironment) =>
+    row.team_name ||
+    t(
+      row.scope === "team"
+        ? "settingsPage.cloudEnvironments.scopeTeam"
+        : "settingsPage.cloudEnvironments.scopePersonal",
+    );
+  const optionLabel = (row: CloudEnvironment) => {
+    const parts = [row.name];
+    if (row.is_default && row.name.trim().toLowerCase() !== "default") {
+      parts.push(t("settingsPage.cloudEnvironments.default"));
+    }
+    parts.push(scopeLabel(row));
+    return parts.join(" · ");
+  };
+  const { draft, original } = editorState;
+  const changed = !!draft && !!original && Object.keys(environmentPatch(original, draft)).length > 0;
   return (
-    <>
-      <section>
-        <GroupHeader title={title} help={t("settingsPage.cloudEnvironments.intro")}>
-          <Button
-            icon
-            variant="ghost"
-            data-environments="refresh"
-            disabled={busy}
-            onClick={() => void run(refresh)}
-            aria-label={refreshLabel}
-          >
-            <Icon name="reset" />
-          </Button>
-        </GroupHeader>
-        <div className="rows models-rows models-connections project-setup-list">
-          {listing.kind === "loading" && (
-            <output className="row row-help">{t("settingsPage.cloudEnvironments.loading")}</output>
-          )}
-          {listing.kind === "unavailable" && (
-            <div className="row" data-environments-unavailable="">
-              <span className="row-help">{t("settingsPage.cloudEnvironments.unavailable")}</span>
+    <section>
+      <GroupHeader title={title}>
+        {draft && (
+          <>
+            <Button
+              type="button"
+              className="button"
+              data-environments="discard"
+              disabled={editorState.saving || !changed}
+              onClick={editor.close}
+            >
+              {t(L.cancel)}
+            </Button>
+            <Button
+              type="button"
+              className="button"
+              variant="solid"
+              data-environments="save"
+              disabled={editorState.saving || !changed}
+              onClick={() => void editor.save()}
+            >
+              {t(editorState.saving ? L.envSaving : L.envSave)}
+            </Button>
+          </>
+        )}
+        <Button
+          icon
+          variant="ghost"
+          data-environments="refresh"
+          disabled={busy}
+          onClick={() => void run(refresh)}
+          aria-label={refreshLabel}
+        >
+          <Icon name="reset" />
+        </Button>
+      </GroupHeader>
+      <div className="rows">
+        {listing.kind === "loading" && (
+          <output className="row row-help">{t("settingsPage.cloudEnvironments.loading")}</output>
+        )}
+        {listing.kind === "unavailable" && (
+          <div className="row" data-environments-unavailable="">
+            <span className="row-help">{t("settingsPage.cloudEnvironments.unavailable")}</span>
+          </div>
+        )}
+        {listing.kind === "failed" && (
+          <div className="row row-error" data-environments-error="">
+            {t("settingsPage.cloudEnvironments.loadFailed")}
+          </div>
+        )}
+        {listing.kind === "listed" && environments.length === 0 && (
+          <div className="row" data-environments-empty="">
+            <span className="row-help">{t("settingsPage.cloudEnvironments.empty")}</span>
+          </div>
+        )}
+        {listing.kind !== "unavailable" &&
+          (addingName === null ? (
+            <div className="row">
+              <div className="row-main">
+                <div className="row-label">
+                  <div className="row-title" id={pickerLabelId}>
+                    {t("settingsPage.cloudEnvironments.name")}
+                  </div>
+                  {shown && (
+                    <div className="row-help" data-environment-details="">
+                      {scopeLabel(shown)}
+                    </div>
+                  )}
+                </div>
+                <div className="row-control">
+                  {environments.length > 0 && (
+                    <Select value={shownId ?? ""} disabled={locked} labelId={pickerLabelId} onChange={setPicked}>
+                      {environments.map((row) => (
+                        <option key={row.id} value={row.id}>
+                          {optionLabel(row)}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                  <Button
+                    type="button"
+                    className="button"
+                    data-environments="add"
+                    disabled={locked}
+                    onClick={() => setAddingName("")}
+                  >
+                    {t("settingsPage.cloudEnvironments.add")}
+                  </Button>
+                </div>
+              </div>
             </div>
-          )}
-          {listing.kind === "failed" && (
-            <div className="row row-error" data-environments-error="">
-              {t("settingsPage.cloudEnvironments.loadFailed")}
-            </div>
-          )}
-          {listing.kind === "listed" && environments.length === 0 && (
-            <div className="row" data-environments-empty="">
-              <span className="row-help">{t("settingsPage.cloudEnvironments.empty")}</span>
-            </div>
-          )}
-          {/* An account has a handful of environments; the list is drawn whole. */}
-          {environments.map((row) => (
-            <EnvironmentRow
-              key={row.id}
-              row={row}
-              selected={row.id === shownId}
-              busy={locked}
-              onPick={() => setPicked(row.id)}
-            />
+          ) : (
+            <form
+              className="row"
+              data-environments-form="new"
+              data-cmux-sensitive=""
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitNew();
+              }}
+            >
+              <div className="row-main">
+                <Input
+                  className="field project-setup-new-name"
+                  data-environment-field="name"
+                  aria-label={t("settingsPage.cloudEnvironments.name")}
+                  placeholder={t("settingsPage.cloudEnvironments.name")}
+                  maxLength={80}
+                  value={addingName}
+                  onChange={(e) => setAddingName(e.target.value)}
+                />
+                <div className="row-control">
+                  <Button
+                    type="button"
+                    className="button"
+                    data-environments="cancel"
+                    disabled={locked}
+                    onClick={() => setAddingName(null)}
+                  >
+                    {t("settingsPage.cancel")}
+                  </Button>
+                  <Button
+                    type="submit"
+                    className="button"
+                    variant="solid"
+                    data-environments="create"
+                    disabled={locked || !addingName.trim()}
+                  >
+                    {t("settingsPage.cloudEnvironments.create")}
+                  </Button>
+                </div>
+              </div>
+            </form>
           ))}
-          {createFailed && (
-            <div className="row row-error" data-environments-create-error="">
-              {t("settingsPage.cloudEnvironments.saveFailed")}
-            </div>
-          )}
-          {listing.kind !== "unavailable" && <AddEnvironment busy={locked} onCreate={create} />}
-        </div>
-      </section>
+        {createFailed && (
+          <div className="row row-error" data-environments-create-error="">
+            {t("settingsPage.cloudEnvironments.saveFailed")}
+          </div>
+        )}
+      </div>
       {shown && <EnvironmentEditor editor={editor} />}
-    </>
+    </section>
   );
 }
 
@@ -271,25 +390,14 @@ function Part({ name, title, children }: { name: string; title: string; children
   );
 }
 
-/** The picked environment, every part on one page; Discard and Save in its heading. */
+/** The picked environment's setup fields, directly below the picker with no duplicate heading. */
 function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
   const state = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
   const { readAgain, readStillTrying, deriveStillTrying } = useEnvironmentReads(editor, state);
   const { draft, original } = state;
   const strings = sheetStrings;
-  const changed = !!draft && !!original && Object.keys(environmentPatch(original, draft)).length > 0;
-  const details =
-    original &&
-    [
-      t(
-        original.scope === "team"
-          ? "settingsPage.cloudEnvironments.scopeTeam"
-          : "settingsPage.cloudEnvironments.scopePersonal",
-      ),
-      ...(original.is_default ? [t("settingsPage.cloudEnvironments.default")] : []),
-    ].join(" · ");
   return (
-    <section className="project-setup-editor">
+    <div className="project-setup-editor">
       <form
         // Variable and secret values never go into a web swap's hand-off (swapHandoff.ts).
         data-cmux-sensitive=""
@@ -298,31 +406,6 @@ function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
           void editor.save();
         }}
       >
-        <GroupHeader title={draft?.name || original?.name || ""} help={details}>
-          {draft && (
-            <>
-              {/* Discard reads the environment again: what is stored comes back, and typed values are dropped. */}
-              <Button
-                type="button"
-                className="button"
-                data-environments="discard"
-                disabled={state.saving || !changed}
-                onClick={editor.close}
-              >
-                {t(L.cancel)}
-              </Button>
-              <Button
-                type="submit"
-                className="button"
-                variant="solid"
-                data-environments="save"
-                disabled={state.saving || !changed}
-              >
-                {t(state.saving ? L.envSaving : L.envSave)}
-              </Button>
-            </>
-          )}
-        </GroupHeader>
         <fieldset className="project-setup-parts" disabled={state.saving}>
           {state.loading && !readAgain && (
             <div className="rows models-rows">
@@ -377,139 +460,6 @@ function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
           )}
         </fieldset>
       </form>
-    </section>
-  );
-}
-
-function EnvironmentRow({
-  row,
-  selected,
-  busy,
-  onPick,
-}: {
-  row: CloudEnvironment;
-  selected: boolean;
-  busy: boolean;
-  onPick: () => void;
-}) {
-  const details = [
-    t(
-      row.scope === "team"
-        ? "settingsPage.cloudEnvironments.scopeTeam"
-        : "settingsPage.cloudEnvironments.scopePersonal",
-    ),
-    t(
-      row.setup_script === null
-        ? "settingsPage.cloudEnvironments.setupDerived"
-        : "settingsPage.cloudEnvironments.setupCustom",
-    ),
-  ];
-  return (
-    <Button
-      bare
-      type="button"
-      className="row models-connection project-setup-row"
-      aria-current={selected ? "true" : undefined}
-      disabled={busy}
-      data-environment={row.id}
-      data-environment-default={row.is_default ? "" : undefined}
-      onClick={onPick}
-    >
-      <span className="row-main">
-        <span className="row-label">
-          <span className="row-title">
-            {row.name}
-            {row.is_default && (
-              <span className="row-help" data-environment-badge="default">
-                {" "}
-                · {t("settingsPage.cloudEnvironments.default")}
-              </span>
-            )}
-          </span>
-          <span className="row-help" data-environment-details="">
-            {details.join(" · ")}
-          </span>
-        </span>
-        <span className="row-control project-setup-check" aria-hidden="true">
-          {selected && <Icon name="check" />}
-        </span>
-      </span>
-    </Button>
-  );
-}
-
-/** Add environment: the list's last row; a name in place, then it is listed and opened. */
-function AddEnvironment({ busy, onCreate }: { busy: boolean; onCreate: (name: string) => Promise<void> }) {
-  const [name, setName] = useState<string | null>(null);
-  if (name === null) {
-    return (
-      <Button
-        variant="ghost"
-        className="row models-add"
-        data-environments="add"
-        disabled={busy}
-        onClick={() => setName("")}
-      >
-        <span className="row-main">
-          <span className="models-add-mark" aria-hidden="true">
-            <Icon name="plus" />
-          </span>
-          <span className="row-title">{t("settingsPage.cloudEnvironments.add")}</span>
-        </span>
-      </Button>
-    );
-  }
-  const create = async () => {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    try {
-      await onCreate(trimmed);
-      setName(null);
-    } catch {
-      // The name stays in the field; the list says the create failed.
-    }
-  };
-  return (
-    <form
-      className="row"
-      data-environments-form="new"
-      data-cmux-sensitive=""
-      onSubmit={(event) => {
-        event.preventDefault();
-        void create();
-      }}
-    >
-      <div className="row-main">
-        <Input
-          className="field project-setup-new-name"
-          data-environment-field="name"
-          aria-label={t("settingsPage.cloudEnvironments.name")}
-          placeholder={t("settingsPage.cloudEnvironments.name")}
-          maxLength={80}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <div className="row-control">
-          <Button
-            type="button"
-            className="button"
-            data-environments="cancel"
-            disabled={busy}
-            onClick={() => setName(null)}
-          >
-            {t("settingsPage.cancel")}
-          </Button>
-          <Button
-            type="submit"
-            className="button"
-            variant="solid"
-            data-environments="create"
-            disabled={busy || !name.trim()}
-          >
-            {t("settingsPage.cloudEnvironments.create")}
-          </Button>
-        </div>
-      </div>
-    </form>
+    </div>
   );
 }

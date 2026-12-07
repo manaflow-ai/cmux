@@ -1,8 +1,8 @@
 // Cloud options > Environment variables: Vercel-style KEY / VALUE auto-saving popover synced to the Cloud
 // environment the chat starts in (its pick, else the selected folder/repo's environment, else Default).
-// Pasting a `.env` file into any Key input (or multi-line / blank Value input) fills rows and saves immediately;
-// edits auto-save on blur, Return, or after a short pause; removing a row saves immediately.
-import { useCallback, useEffect, useRef, useState } from "react";
+// Supports root environment variables (`env_vars` / `secrets`) and nested directory `.env` files (`files`),
+// pasting a `.env` into any Key input (or multi-line / blank Value input), and immediate auto-save.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/environmentModel";
 import { parseDotenv } from "../../../pages/shared/dotenv";
 import { Button } from "../../../ui/Button";
@@ -12,14 +12,17 @@ import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import {
-  buildQuickDraftPatch,
+  buildQuickDirectoryPatch,
   folderDisplayName,
   MASKED_VALUE,
   matchingFolderEnvironment,
   mergeQuickRows,
+  nestedEnvDirectories,
+  normalizeDirectory,
   quickEnvironment,
   quickRowId,
-  quickRowsFromEnvironment,
+  quickRowsForDirectory,
+  ROOT_DIRECTORY,
   type QuickEnvRow,
 } from "./envQuick";
 import type { CloudOptionsSectionProps } from "./types";
@@ -53,6 +56,7 @@ export type EnvQuickSectionProps = CloudOptionsSectionProps & {
 
 function applyPatchFallback(environment: CloudEnvironment, patch: EnvironmentPatch): CloudEnvironment {
   const envVars = patch.env_vars ?? environment.env_vars;
+  const files = patch.files ?? environment.files;
   const removed = new Set(patch.remove_secrets ?? []);
   const secrets = environment.secrets.filter((secret) => !removed.has(secret.name));
   for (const added of patch.set_secrets ?? []) {
@@ -65,7 +69,7 @@ function applyPatchFallback(environment: CloudEnvironment, patch: EnvironmentPat
       });
     }
   }
-  return { ...environment, env_vars: envVars, secrets };
+  return { ...environment, env_vars: envVars, secrets, ...(files ? { files } : {}) };
 }
 
 function ensureTrailingBlank(list: QuickEnvRow[]): QuickEnvRow[] {
@@ -90,11 +94,15 @@ export function EnvQuickSection({
       ? { state: "ready", environments: cachedNativeEnvironments }
       : { state: "loading" },
   );
+  const [directory, setDirectory] = useState<string>(ROOT_DIRECTORY);
+  const [addedDirs, setAddedDirs] = useState<string[]>([]);
+  const [addingDir, setAddingDir] = useState(false);
+  const [dirInput, setDirInput] = useState("");
   const [rows, setRows] = useState<QuickEnvRow[]>(() => {
     if (!useCache || !cachedNativeEnvironments) return [];
     const env = quickEnvironment(cachedNativeEnvironments, value.environment, cwd, repo);
     if (!env) return [];
-    const base = quickRowsFromEnvironment(env);
+    const base = quickRowsForDirectory(env, ROOT_DIRECTORY);
     return disabled ? base : ensureTrailingBlank(base);
   });
   const [revealAll, setRevealAll] = useState(false);
@@ -103,9 +111,10 @@ export function EnvQuickSection({
 
   const syncedKey = useRef<string | undefined>(undefined);
   const latestEnvRef = useRef<CloudEnvironment | undefined>(undefined);
+  const latestDirRef = useRef<string>(directory);
   const latestRowsRef = useRef<QuickEnvRow[]>(rows);
   const inFlightRef = useRef(false);
-  const pendingRowsRef = useRef<QuickEnvRow[] | undefined>(undefined);
+  const pendingSaveRef = useRef<{ directory: string; rows: QuickEnvRow[] } | undefined>(undefined);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mountedRef = useRef(true);
 
@@ -136,23 +145,33 @@ export function EnvQuickSection({
   const matchedFolder = matchingFolderEnvironment(environments, cwd, repo);
   const environment = quickEnvironment(environments, value.environment, cwd, repo);
   latestEnvRef.current = environment;
+  latestDirRef.current = directory;
   latestRowsRef.current = rows;
   const readOnly = disabled || !environment;
 
-  // Sync editable rows when the target environment loads or switches (never overwriting active local edits).
+  const directories = useMemo(() => {
+    const stored = environment ? nestedEnvDirectories(environment) : [];
+    const merged = new Set<string>([ROOT_DIRECTORY, ...stored, ...addedDirs]);
+    return [...merged];
+  }, [environment, addedDirs]);
+
+  // Sync editable rows when the target environment or active directory switches.
   const envSignature = environment
-    ? `${environment.id}:${environment.updated_at}:${environment.env_vars.length}:${environment.secrets.length}`
+    ? `${environment.id}:${directory}:${environment.updated_at}:${environment.env_vars.length}:${environment.secrets.length}:${environment.files?.length ?? 0}`
     : undefined;
   useEffect(() => {
     if (!environment || envSignature === syncedKey.current) return;
     syncedKey.current = envSignature;
-    const base = quickRowsFromEnvironment(environment);
+    const base = quickRowsForDirectory(environment, directory);
     setRows(disabled ? base : ensureTrailingBlank(base));
     setHeld({ secret: [], invalid: [] });
-  }, [disabled, environment, envSignature]);
+  }, [directory, disabled, environment, envSignature]);
 
   const commitRows = useCallback(
-    async (candidateRows: QuickEnvRow[], { reportInvalid = false }: { reportInvalid?: boolean } = {}) => {
+    async (
+      candidateRows: QuickEnvRow[],
+      { targetDir = latestDirRef.current, reportInvalid = false }: { targetDir?: string; reportInvalid?: boolean } = {},
+    ) => {
       const env = latestEnvRef.current;
       if (!env || disabled) return;
       if (debounceRef.current) {
@@ -160,10 +179,10 @@ export function EnvQuickSection({
         debounceRef.current = undefined;
       }
       if (inFlightRef.current) {
-        pendingRowsRef.current = candidateRows;
+        pendingSaveRef.current = { directory: targetDir, rows: candidateRows };
         return;
       }
-      const built = buildQuickDraftPatch(env, candidateRows);
+      const built = buildQuickDirectoryPatch(env, targetDir, candidateRows);
       if (built.invalid.length > 0 && !built.hasChanges) {
         if (reportInvalid) setHeld({ secret: built.heldSecrets, invalid: built.invalid });
         return;
@@ -181,16 +200,18 @@ export function EnvQuickSection({
         if (!mountedRef.current) return;
         const saved = reply && Array.isArray(reply.env_vars) ? reply : applyPatchFallback(env, built.patch);
         latestEnvRef.current = saved;
-        syncedKey.current = `${saved.id}:${saved.updated_at}:${saved.env_vars.length}:${saved.secrets.length}`;
+        if (targetDir === latestDirRef.current) {
+          syncedKey.current = `${saved.id}:${targetDir}:${saved.updated_at}:${saved.env_vars.length}:${saved.secrets.length}:${saved.files?.length ?? 0}`;
+        }
         setListing((now) => {
           if (now.state !== "ready") return now;
           const updated = now.environments.map((row) => (row.id === saved.id ? saved : row));
           if (useCache) cachedNativeEnvironments = updated;
           return { state: "ready", environments: updated };
         });
-        // Convert newly saved secrets to write-only secret rows (cleared values) while preserving any in-progress typing.
+        // Convert newly saved secrets to write-only secret rows (cleared values) while preserving in-progress typing.
         const savedSecretNames = new Set((built.patch.set_secrets ?? []).map((s) => s.name));
-        if (savedSecretNames.size > 0) {
+        if (savedSecretNames.size > 0 && targetDir === latestDirRef.current) {
           setRows((current) =>
             ensureTrailingBlank(
               current.map((row) =>
@@ -211,24 +232,65 @@ export function EnvQuickSection({
         setStatus({ kind: "failed", reason: code === "transport.gesture_required" ? "click" : "save" });
       } finally {
         inFlightRef.current = false;
-        const queued = pendingRowsRef.current;
-        pendingRowsRef.current = undefined;
-        if (queued && mountedRef.current) void commitRows(queued, { reportInvalid: false });
+        const queued = pendingSaveRef.current;
+        pendingSaveRef.current = undefined;
+        if (queued && mountedRef.current) {
+          void commitRows(queued.rows, { targetDir: queued.directory, reportInvalid: false });
+        }
       }
     },
     [call, disabled, matchedFolder?.id, onChange, useCache, value.environment],
   );
 
   const scheduleAutoSave = useCallback(
-    (nextRows: QuickEnvRow[]) => {
+    (nextRows: QuickEnvRow[], targetDir: string) => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
       debounceRef.current = setTimeout(() => {
         debounceRef.current = undefined;
-        void commitRows(nextRows, { reportInvalid: false });
+        void commitRows(nextRows, { targetDir, reportInvalid: false });
       }, AUTOSAVE_DEBOUNCE_MS);
     },
     [commitRows],
   );
+
+  const switchDirectory = (nextDir: string) => {
+    if (nextDir === directory) return;
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = undefined;
+      void commitRows(latestRowsRef.current, { targetDir: directory, reportInvalid: false });
+    }
+    setDirectory(nextDir);
+    setStatus({ kind: "idle" });
+    setHeld({ secret: [], invalid: [] });
+    if (environment) {
+      const base = quickRowsForDirectory(environment, nextDir);
+      const nextRows = disabled ? base : ensureTrailingBlank(base);
+      latestRowsRef.current = nextRows;
+      setRows(nextRows);
+      syncedKey.current = `${environment.id}:${nextDir}:${environment.updated_at}:${environment.env_vars.length}:${environment.secrets.length}:${environment.files?.length ?? 0}`;
+    }
+  };
+
+  const dirRemove = (dir: string) => {
+    if (dir === ROOT_DIRECTORY) return;
+    setAddedDirs((now) => now.filter((item) => item !== dir));
+    if (environment) {
+      void commitRows([], { targetDir: dir, reportInvalid: false });
+    }
+    if (directory === dir) switchDirectory(ROOT_DIRECTORY);
+  };
+
+  const confirmAddDirectory = () => {
+    const normalized = normalizeDirectory(dirInput);
+    if (normalized === null) return;
+    setAddingDir(false);
+    setDirInput("");
+    if (normalized !== ROOT_DIRECTORY && !directories.includes(normalized)) {
+      setAddedDirs((now) => [...now, normalized]);
+    }
+    switchDirectory(normalized);
+  };
 
   const renderedRows: QuickEnvRow[] = readOnly
     ? rows.filter((row) => row.name !== "" || row.value !== "" || row.storedSecret)
@@ -240,14 +302,14 @@ export function EnvQuickSection({
     const next = ensureTrailingBlank(list.map((row) => (row.id === id ? { ...row, ...patch } : row)));
     latestRowsRef.current = next;
     setRows(next);
-    scheduleAutoSave(next);
+    scheduleAutoSave(next, directory);
   };
 
   const removeRow = (id: string) => {
     const next = ensureTrailingBlank(latestRowsRef.current.filter((row) => row.id !== id));
     latestRowsRef.current = next;
     setRows(next);
-    void commitRows(next, { reportInvalid: false });
+    void commitRows(next, { targetDir: directory, reportInvalid: false });
   };
 
   const pasteInto = (index: number, text: string, replaceAt: boolean): boolean => {
@@ -256,7 +318,7 @@ export function EnvQuickSection({
     const next = ensureTrailingBlank(mergeQuickRows(renderedRows, index, pairs, replaceAt));
     latestRowsRef.current = next;
     setRows(next);
-    void commitRows(next, { reportInvalid: true });
+    void commitRows(next, { targetDir: directory, reportInvalid: true });
     return true;
   };
 
@@ -264,12 +326,12 @@ export function EnvQuickSection({
     if (!PASSES.has(event.key)) event.stopPropagation();
     if (event.key === "Enter") {
       event.preventDefault();
-      void commitRows(latestRowsRef.current, { reportInvalid: true });
+      void commitRows(latestRowsRef.current, { targetDir: directory, reportInvalid: true });
     }
   };
 
   const handleBlur = () => {
-    void commitRows(latestRowsRef.current, { reportInvalid: false });
+    void commitRows(latestRowsRef.current, { targetDir: directory, reportInvalid: false });
   };
 
   const folderName = folderDisplayName(cwd);
@@ -283,6 +345,7 @@ export function EnvQuickSection({
       aria-label={t("cloudOptions.env.title")}
       data-cloud-options-section="envQuick"
       data-envq-environment={environment?.id}
+      data-envq-directory={directory || "/"}
     >
       <div className="cloud-options-envq-header">
         <div className="cloud-options-envq-head">
@@ -297,19 +360,23 @@ export function EnvQuickSection({
               </span>
             )}
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            icon
-            className="cloud-options-envq-eye"
-            disabled={!environment}
-            aria-label={t(revealAll ? "cloudOptions.envQuick.hideAll" : "cloudOptions.envQuick.showAll")}
-            aria-pressed={revealAll}
-            data-envq-toggle-all=""
-            onClick={() => setRevealAll((now) => !now)}
-          >
-            <Icon name={revealAll ? "action.hide" : "action.show"} size={14} />
-          </Button>
+          <div className="cloud-options-envq-head-actions">
+            <FooterStatus status={status} />
+            {onOpenSetup && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon
+                className="cloud-options-envq-settings"
+                aria-label={t("cloudOptions.envQuick.openSetup")}
+                title={t("cloudOptions.envQuick.openSetup")}
+                data-envq-open-setup=""
+                onClick={() => onOpenSetup(environment?.id)}
+              >
+                <Icon name="settings" size={14} />
+              </Button>
+            )}
+          </div>
         </div>
         {(listing.state === "loading" || environment) && (
           <p className="cloud-options-envq-vault-note" data-envq-vault-note="">
@@ -332,10 +399,118 @@ export function EnvQuickSection({
 
       {(listing.state === "loading" || environment) && (
         <>
-          <div className="cloud-options-envq-cols" aria-hidden="true">
-            <span>{t("cloudOptions.envQuick.key")}</span>
-            <span>{t("cloudOptions.envQuick.value")}</span>
-            <span />
+          <div className="cloud-options-envq-dir-bar" data-envq-directories="">
+            <span className="cloud-options-envq-dir-label">{t("cloudOptions.envQuick.directory")}</span>
+            <div
+              className="cloud-options-envq-dir-tabs"
+              role="tablist"
+              aria-label={t("cloudOptions.envQuick.directory")}
+            >
+              {directories.map((dir) => {
+                const active = dir === directory;
+                const isRoot = dir === ROOT_DIRECTORY;
+                return (
+                  <span
+                    key={dir || "/"}
+                    className="cloud-options-envq-dir-tab-wrap"
+                    data-active={active ? "" : undefined}
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      className="cloud-options-envq-dir-tab"
+                      aria-selected={active}
+                      data-envq-dir={dir || "/"}
+                      onClick={() => switchDirectory(dir)}
+                    >
+                      {dir || "/"}
+                    </button>
+                    {!isRoot && !readOnly && (
+                      <button
+                        type="button"
+                        className="cloud-options-envq-dir-close"
+                        aria-label={t("cloudOptions.envQuick.remove", { name: dir })}
+                        data-envq-dir-remove={dir}
+                        onClick={() => dirRemove(dir)}
+                      >
+                        <Icon name="action.close" size={10} />
+                      </button>
+                    )}
+                  </span>
+                );
+              })}
+              {!readOnly &&
+                (addingDir ? (
+                  <Input
+                    variant="filled"
+                    size="sm"
+                    className="cloud-options-envq-dir-input"
+                    type="text"
+                    ref={(node) => {
+                      if (node && node.ownerDocument.activeElement !== node) node.focus();
+                    }}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    aria-label={t("cloudOptions.envQuick.addDirectory")}
+                    placeholder={t("cloudOptions.envQuick.directoryPlaceholder")}
+                    data-envq-dir-input=""
+                    value={dirInput}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setAddingDir(false);
+                        setDirInput("");
+                        return;
+                      }
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        confirmAddDirectory();
+                        return;
+                      }
+                      if (!PASSES.has(event.key)) event.stopPropagation();
+                    }}
+                    onBlur={() => {
+                      if (dirInput.trim()) confirmAddDirectory();
+                      else setAddingDir(false);
+                    }}
+                    onChange={(event) => setDirInput(event.target.value)}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="cloud-options-envq-dir-add"
+                    aria-label={t("cloudOptions.envQuick.addDirectory")}
+                    title={t("cloudOptions.envQuick.addDirectory")}
+                    data-envq-dir-add=""
+                    onClick={() => setAddingDir(true)}
+                  >
+                    <Icon name="action.add" size={11} />
+                  </button>
+                ))}
+            </div>
+          </div>
+
+          <div className="cloud-options-envq-cols">
+            <span aria-hidden="true">{t("cloudOptions.envQuick.key")}</span>
+            <span aria-hidden="true">{t("cloudOptions.envQuick.value")}</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon
+              className="cloud-options-envq-eye"
+              disabled={!environment}
+              aria-label={t(revealAll ? "cloudOptions.envQuick.hideAll" : "cloudOptions.envQuick.showAll")}
+              title={t(revealAll ? "cloudOptions.envQuick.hideAll" : "cloudOptions.envQuick.showAll")}
+              aria-pressed={revealAll}
+              data-envq-toggle-all=""
+              onClick={() => setRevealAll((now) => !now)}
+            >
+              <Icon name={revealAll ? "action.hide" : "action.show"} size={13} />
+            </Button>
           </div>
 
           {listing.state === "loading" ? (
@@ -445,23 +620,6 @@ export function EnvQuickSection({
       )}
 
       {(held.secret.length > 0 || held.invalid.length > 0) && <HeldLine held={held} />}
-
-      <div className="cloud-options-envq-footer">
-        {onOpenSetup ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="cloud-options-envq-open"
-            data-envq-open-setup=""
-            onClick={() => onOpenSetup(environment?.id)}
-          >
-            {t("cloudOptions.envQuick.openSetup")}
-          </Button>
-        ) : (
-          <span />
-        )}
-        <FooterStatus status={status} />
-      </div>
     </section>
   );
 }
