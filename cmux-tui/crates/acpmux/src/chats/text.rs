@@ -796,7 +796,7 @@ impl ChatText {
         // Only a copy in this layout is current: an older build's is written anew at the first
         // pass, then served from there.
         let (docs, data) = match self.read_mapped() {
-            Some((docs, data)) => (docs, Some(data)),
+            Some((docs, data, whole)) => (docs, Some((data, whole))),
             None => match self.read_v2().or_else(|| self.read_legacy()) {
                 Some(docs) => (docs, None),
                 None => return,
@@ -819,18 +819,23 @@ impl ChatText {
         let mut inner = lock(&self.inner);
         inner.docs = docs;
         self.publish(&mut inner);
-        if let Some(data) = data {
+        if let Some((data, whole)) = data {
             *lock(&self.data) = Some(data);
-            inner.saved_at = Some(Instant::now());
-            inner.dirty = false;
+            // Texts past what the metadata names (a run stopped between an append and its
+            // metadata) may be a gone chat's: the first pass writes the texts file anew, as its
+            // length no longer matches.
+            if whole {
+                inner.saved_at = Some(Instant::now());
+                inner.dirty = false;
+            }
         }
     }
 
-    /// The docs of the saved copy at `path`, their texts served from its texts file, and that
-    /// file's id and texts' length. None when either file is missing, damaged, or of another
-    /// copy. A file past what a run can hold is not read at all: the memory bound holds from the
-    /// first byte.
-    fn read_mapped(&self) -> Option<(Vec<(String, Doc)>, DataFile)> {
+    /// The docs of the saved copy at `path`, their texts served from its texts file, that file,
+    /// and whether it holds nothing past what the metadata names. None when either file is
+    /// missing, damaged, or of another copy. A file past what a run can hold is not read at all:
+    /// the memory bound holds from the first byte.
+    fn read_mapped(&self) -> Option<(Vec<(String, Doc)>, DataFile, bool)> {
         let meta = open_meta(&self.path)?;
         let map = open_data(&self.data_path())?;
         let texts = map.bytes().len().checked_sub(map::DATA_HEADER)?;
@@ -853,7 +858,7 @@ impl ChatText {
             let text = map.text(map::DATA_HEADER, doc.at, doc.len)?;
             Some(doc_of(doc, text))
         });
-        Some((docs.collect(), data))
+        Some((docs.collect(), data, texts as u64 == end))
     }
 
     /// The docs of an older build's single-file copy, served from it until they are saved anew.

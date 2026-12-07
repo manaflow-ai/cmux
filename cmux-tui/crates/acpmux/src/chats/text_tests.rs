@@ -411,6 +411,32 @@ fn a_chat_let_go_of_for_room_then_gone_leaves_every_saved_file() {
     remove_saved(&path);
 }
 
+/// A run that stopped between an append and its metadata leaves texts no metadata names, maybe a
+/// chat's that is gone since. The next run's first pass writes the texts file anew without them.
+#[test]
+fn texts_past_the_metadata_leave_the_disk_at_the_next_runs_first_pass() {
+    use std::io::Write as _;
+    let text = index();
+    let read = |entry: &ChatEntry| Some(vec![turn("x", &format!("{} words", entry.session_id))]);
+    text.update(&[chat("a", 1)], &read);
+    let data = text.path.with_extension("data");
+    let mut file = std::fs::OpenOptions::new().append(true).open(&data).expect("the texts file");
+    file.write_all(b"orphansecretword").expect("an append");
+    drop(file);
+    let again = ChatText::new(text.path.clone());
+    again.load();
+    assert_eq!(again.held().0, 1);
+    again.update(&[chat("a", 1)], &read);
+    for (file, bytes) in saved_files(&text.path) {
+        assert!(
+            !bytes.windows(16).any(|w| w == b"orphansecretword"),
+            "{} still holds text no metadata names",
+            file.display()
+        );
+    }
+    remove_saved(&text.path);
+}
+
 #[test]
 fn a_gone_chat_leaves_the_saved_copy_at_once_and_the_first_pass_marks_it_filled() {
     let text = index();
