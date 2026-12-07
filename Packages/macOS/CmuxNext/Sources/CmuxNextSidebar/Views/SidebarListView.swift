@@ -100,7 +100,7 @@ final class SidebarListView: NSView {
     /// The drag gap CALayer, under the rows.
     let decorations = SidebarDecorationView()
     /// Open groups' members' lines, under the rows, moving with them.
-    let groupLineViews = SidebarGroupLineViews()
+    lazy var groupLineViews = SidebarGroupLineViews(ceiling: stuckVeil)
     /// The session tree's chat history (Pinned and Earlier), in the gaps the layout leaves for them.
     let chatHistory = SidebarChatHistoryViews()
     /// Recycled row views by class; only rows near the viewport have views.

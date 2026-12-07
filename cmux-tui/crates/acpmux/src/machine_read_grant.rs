@@ -179,8 +179,11 @@ pub fn admit(
             resolved.display()
         )));
     }
-    let mut out = params.clone();
-    out[key] = Value::String(resolved.to_string_lossy().into_owned());
+    let mut out = if params.is_null() { Value::Object(Default::default()) } else { params.clone() };
+    let Some(fields) = out.as_object_mut() else {
+        return Err(refused(format!("{action} params must be an object")));
+    };
+    fields.insert(key.to_owned(), Value::String(resolved.to_string_lossy().into_owned()));
     Ok(out)
 }
 
