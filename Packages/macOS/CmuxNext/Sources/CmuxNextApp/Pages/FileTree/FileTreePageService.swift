@@ -101,13 +101,12 @@ final class FileTreePageService: InternalPageProvider {
             reachesThroughLink = { (path: String) async -> Bool in await git.reachesThroughLink(path) }
         }
         weak var weakPage: PageWebView?
-        var chooseFolder: (@MainActor () async -> URL?)?, recentFolders: (@MainActor () async -> [FileTreeRecentFolder])?
+        var chooseFolder: (@MainActor (URL?) async -> URL?)?, recentFolders: (@MainActor () async -> [FileTreeRecentFolder])?
         var folderChanged: (@MainActor (URL) -> Void)?, startDrag: (@MainActor (URL) async -> Bool)?
         if !onMachine {
-            chooseFolder = { @MainActor [weak services] () async -> URL? in
-                guard let services else { return nil }
-                let start = folder?.deletingLastPathComponent() ?? services.viewers.recents.paths(.folder).first.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
-                return await services.viewers.picker.open(.init(choose: .folders, startDirectory: start, recents: [.folder, .diff]), over: weakPage?.window)?.first
+            chooseFolder = { @MainActor [weak services] (currentParent: URL?) async -> URL? in
+                let fallback = services?.viewers.recents.paths(.folder).first.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
+                return await FileTreePageProvider.pickLocalFolder(startingAt: currentParent ?? fallback, over: weakPage?.window ?? services?.windows.active?.window)
             }
             recentFolders = { @MainActor [weak services] () async -> [FileTreeRecentFolder] in
                 guard let services else { return [] }

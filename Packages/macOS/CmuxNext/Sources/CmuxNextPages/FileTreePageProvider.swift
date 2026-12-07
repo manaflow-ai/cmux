@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 public import CmuxNextFiles
 public import CmuxNextSettings
 public import Foundation
@@ -37,7 +37,7 @@ public final class FileTreePageProvider: PageProvider {
     private let noFolderMessage: String, unavailableMessage: String
     private let listRemote: (@MainActor (URL) async throws -> Data?)?
     private let reachesThroughLink: (@MainActor (String) async -> Bool)?
-    private let chooseFolder: (@MainActor () async -> URL?)?
+    private let chooseFolder: (@MainActor (URL?) async -> URL?)?
     private let recentFolders: (@MainActor () async -> [FileTreeRecentFolder])?
     private let onFolderChanged: (@MainActor (URL) -> Void)?
     private let startDrag: (@MainActor (URL) async -> Bool)?
@@ -52,7 +52,7 @@ public final class FileTreePageProvider: PageProvider {
         unavailableMessage: String,
         listRemote: (@MainActor (URL) async throws -> Data?)? = nil,
         reachesThroughLink: (@MainActor (String) async -> Bool)? = nil,
-        chooseFolder: (@MainActor () async -> URL?)? = nil,
+        chooseFolder: (@MainActor (URL?) async -> URL?)? = nil,
         recentFolders: (@MainActor () async -> [FileTreeRecentFolder])? = nil,
         onFolderChanged: (@MainActor (URL) -> Void)? = nil,
         startDrag: (@MainActor (URL) async -> Bool)? = nil,
@@ -71,6 +71,25 @@ public final class FileTreePageProvider: PageProvider {
         self.onFolderChanged = onFolderChanged
         self.startDrag = startDrag
         self.open = open
+    }
+
+    /// Presents the native macOS Finder folder sheet over `window` (falling back to a floating panel if nil).
+    public static func pickLocalFolder(startingAt start: URL?, over window: NSWindow?) async -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.resolvesAliases = true
+        panel.directoryURL = start
+        panel.prompt = "Open"
+        let host = window?.parent ?? window
+        let response = if let host {
+            await panel.beginSheetModal(for: host)
+        } else {
+            await panel.begin()
+        }
+        return response == .OK ? panel.url : nil
     }
 
     /// Switches this local tab to `url` (must be a readable local folder) and optionally sets an initial file.
@@ -140,7 +159,7 @@ public final class FileTreePageProvider: PageProvider {
             guard !onMachine, let chooseFolder else {
                 throw PageError(code: "cmux.files.unavailable", message: unavailableMessage, retryable: false)
             }
-            guard let picked = await chooseFolder() else { return ["cancelled": .bool(true)] }
+            guard let picked = await chooseFolder(folder?.deletingLastPathComponent()) else { return ["cancelled": .bool(true)] }
             guard await switchFolder(to: picked) else {
                 throw PageError(code: "cmux.files.open_failed", message: unavailableMessage, retryable: false)
             }
