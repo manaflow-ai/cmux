@@ -127,9 +127,11 @@ public struct RemoteTmuxNotificationOSCFilter {
                     out.append(byte)
                 }
             case .passOscEsc:
-                if byte == 0x5c {
+                if byte == 0x5c || byte == 0x07 {
+                    // `ESC \` is ST. `ESC BEL` is malformed, but BEL still ends
+                    // the OSC, so a notification right after it is classified.
                     out.append(0x1b)
-                    out.append(0x5c)
+                    out.append(byte)
                     state = .text
                 } else if byte == 0x1b {
                     out.append(0x1b)        // emit the held ESC, keep holding the new one
