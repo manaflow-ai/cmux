@@ -5,7 +5,8 @@ import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextControl
-import CmuxNextDaemon
+import struct CmuxNextDaemon.ProvisionalPane
+import struct CmuxNextDaemon.ProvisionalTab
 import CmuxNextFocus
 import CmuxNextPages
 import CmuxNextResources
@@ -250,7 +251,7 @@ extension DebugNewTab {
                     var press: [String: JSONValue] = ["key": key, "modifiers": params["modifiers"] ?? .array([]), "window": .string(controller.state.id)]
                     press["timestamp"] = params["sent_at"]
                     dispatch = DebugKey.send(press, services: services)
-                    ran = dispatch[key: "error"] == nil && dispatch[key: "refused_action"] == nil
+                    ran = dispatch["error"] == nil && dispatch["refused_action"] == nil
                 } else if let run = params["run"]?.stringValue {
                     let arguments = (params["args"]?.objectValue ?? [:]).compactMapValues { value -> ActionValue? in
                         value.stringValue.map(ActionValue.string) ?? value.boolValue.map(ActionValue.bool) ?? value.intValue.map(ActionValue.int)

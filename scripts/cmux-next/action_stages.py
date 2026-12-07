@@ -210,7 +210,7 @@ class Driver:
         row("close_tab", lambda: stage("close_tab", "tab_removed", key=("w", "command")))
         row("new_terminal_tab", lambda: stage("new_terminal_tab", "tab", run="newSurface", content="prompt"))
         row("switch_tab", lambda: stage("switch_tab", "tab", run="nextSurface"), rounds=self.rounds * 2)
-        for _ in range(self.rounds):
+        for _ in range(self.rows["new_terminal_tab"].get("ran") or 0):  # only the tabs that row made
             act("closeTab")
         time.sleep(0.5)
         row("new_browser_tab", lambda: stage("new_browser_tab", "tab", run="openBrowser", url=arm.pages.url()), after=lambda: act("closeTab"))
@@ -227,12 +227,15 @@ class Driver:
         flip = iter(["resizePaneRight", "resizePaneLeft"] * self.rounds)
         row("resize_divider", lambda: stage("resize_divider", "resized", run=next(flip), content="none"))
         row("zoom_pane", lambda: stage("zoom_pane", "zoom", run="toggleSplitZoom", content="none"), rounds=self.rounds + self.rounds % 2)
+        if (self.rows["zoom_pane"].get("ran") or 0) % 2:  # a row cut short left the pane zoomed
+            act("toggleSplitZoom")
         row("move_tab", lambda: stage("move_tab", "pane_added", run="tab.moveToNewSplit"), before=lambda: act("newSurface"),
             after=lambda: act("closePane"))
         act("closePane")
         time.sleep(0.5)
         names = iter(f"stages {index}" for index in range(10_000))
         row("rename", lambda: stage("rename", "name", run="renameWorkspace", content="none", name=next(names)))
+        act("renameWorkspace", name="bench")
         # Workspaces: a new one and its close, then switches to one never shown (cold), back to one parked a moment
         # ago (warm), and back after more workspaces were shown than the app keeps parked (evicted).
         row("new_workspace", lambda: stage("new_workspace", "workspace", key=("n", "command")),
