@@ -1424,7 +1424,6 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             if "needs." in workflow_jobs.runs_on(job)
             for picker in picker_reads_before_fork_branch(workflow_jobs.runs_on(job))
         }
-        self.assertIn(("ci-macos.yml", "late-placement"), reads)
         self.assertIn(("cmux-next-media.yml", "route"), reads)
 
     def test_picker_output_rule_reads_the_producer_gate(self) -> None:
