@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/environmentModel";
 import { parseDotenv } from "../../../pages/shared/dotenv";
 import { Button } from "../../../ui/Button";
+import { Input } from "../../../ui/Input";
 import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -185,8 +186,13 @@ export function EnvQuickSection({
   };
 
   const folderName = folderDisplayName(cwd);
-  const headerTitle = folderName ?? repo ?? environment?.name ?? t("cloudOptions.env.title");
-  const headerIcon = !folderName && repo ? "git.branch" : "folder";
+  const scopeLabel = folderName ?? repo ?? environment?.name;
+  const scopeIcon = !folderName && repo ? "git.branch" : "folder";
+  const hasFilledRows = renderedRows.some(
+    (row, index) =>
+      !(!readOnly && index === renderedRows.length - 1 && row.name === "" && row.value === "" && !row.storedSecret),
+  );
+  const showActionsCol = !readOnly && hasFilledRows;
 
   return (
     <section
@@ -197,18 +203,23 @@ export function EnvQuickSection({
       data-envq-environment={environment?.id}
     >
       <div className="cloud-options-envq-head">
-        <span className="cloud-options-envq-target" title={headerTitle}>
-          <span className="cloud-options-envq-target-icon" aria-hidden="true">
-            <Icon name={headerIcon} size={14} />
-          </span>
-          <span className="cloud-options-envq-name">{headerTitle}</span>
-        </span>
+        <div className="cloud-options-envq-title-group">
+          <span className="cloud-options-envq-title">{t("cloudOptions.env.title")}</span>
+          {scopeLabel && (
+            <span className="cloud-options-envq-scope" title={scopeLabel}>
+              <span className="cloud-options-envq-scope-icon" aria-hidden="true">
+                <Icon name={scopeIcon} size={12} />
+              </span>
+              <span className="cloud-options-envq-name">{scopeLabel}</span>
+            </span>
+          )}
+        </div>
         {environment && (
           <Button
             variant="ghost"
             size="sm"
             icon
-            className="cloud-options-envq-action"
+            className="cloud-options-envq-eye"
             aria-label={t(revealAll ? "cloudOptions.envQuick.hideAll" : "cloudOptions.envQuick.showAll")}
             aria-pressed={revealAll}
             data-envq-toggle-all=""
@@ -237,10 +248,10 @@ export function EnvQuickSection({
 
       {environment && (
         <>
-          <div className="cloud-options-envq-cols" aria-hidden="true">
+          <div className="cloud-options-envq-cols" data-has-actions={showActionsCol || undefined} aria-hidden="true">
             <span>{t("cloudOptions.envQuick.key")}</span>
             <span>{t("cloudOptions.envQuick.value")}</span>
-            <span />
+            {showActionsCol && <span />}
           </div>
 
           <ul className="cloud-options-envq-rows" aria-label={t("cloudOptions.env.title")}>
@@ -255,13 +266,16 @@ export function EnvQuickSection({
               return (
                 <li
                   className="cloud-options-envq-row"
+                  data-has-actions={showActionsCol || undefined}
                   key={row.id}
                   data-envq-row={!isBlank && !isSecret ? row.name : undefined}
                   data-envq-secret={isSecret ? row.name : undefined}
                   data-envq-blank={isBlank ? "" : undefined}
                 >
-                  <input
-                    className="ui-field cloud-options-envq-input"
+                  <Input
+                    variant="filled"
+                    size="md"
+                    className="cloud-options-envq-input"
                     type="text"
                     autoComplete="off"
                     autoCapitalize="off"
@@ -281,8 +295,10 @@ export function EnvQuickSection({
                     }}
                     onChange={(event) => updateRow(row.id, { name: event.target.value })}
                   />
-                  <input
-                    className="ui-field cloud-options-envq-input"
+                  <Input
+                    variant="filled"
+                    size="md"
+                    className="cloud-options-envq-input"
                     type={revealAll ? "text" : "password"}
                     autoComplete="off"
                     autoCapitalize="off"
@@ -305,25 +321,26 @@ export function EnvQuickSection({
                     }}
                     onChange={(event) => updateRow(row.id, { value: event.target.value })}
                   />
-                  {!readOnly && !isBlank ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon
-                      className="cloud-options-envq-action"
-                      aria-label={t("cloudOptions.envQuick.remove", {
-                        name: row.name || t("cloudOptions.envQuick.key"),
-                      })}
-                      data-envq-remove={isSecret ? undefined : row.name}
-                      data-envq-remove-secret={isSecret ? row.name : undefined}
-                      disabled={saving}
-                      onClick={() => removeRow(row.id)}
-                    >
-                      <Icon name="action.close" size={12} />
-                    </Button>
-                  ) : (
-                    <span className="cloud-options-envq-spacer" aria-hidden="true" />
-                  )}
+                  {showActionsCol &&
+                    (!isBlank ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon
+                        className="cloud-options-envq-action"
+                        aria-label={t("cloudOptions.envQuick.remove", {
+                          name: row.name || t("cloudOptions.envQuick.key"),
+                        })}
+                        data-envq-remove={isSecret ? undefined : row.name}
+                        data-envq-remove-secret={isSecret ? row.name : undefined}
+                        disabled={saving}
+                        onClick={() => removeRow(row.id)}
+                      >
+                        <Icon name="action.close" size={12} />
+                      </Button>
+                    ) : (
+                      <span className="cloud-options-envq-spacer" aria-hidden="true" />
+                    ))}
                 </li>
               );
             })}
@@ -333,6 +350,11 @@ export function EnvQuickSection({
               </li>
             )}
           </ul>
+
+          <p className="cloud-options-envq-vault-note" data-envq-vault-note="">
+            <Icon name="security.lock" size={12} />
+            <span>{t("cloudOptions.envQuick.vaultPasteHint")}</span>
+          </p>
         </>
       )}
 
@@ -353,7 +375,14 @@ export function EnvQuickSection({
           <span />
         )}
         {environment && !readOnly && (
-          <Button variant="solid" size="sm" data-envq-save="" disabled={!canSave} onClick={() => void save()}>
+          <Button
+            variant="solid"
+            size="sm"
+            className="cloud-options-envq-save"
+            data-envq-save=""
+            disabled={!canSave}
+            onClick={() => void save()}
+          >
             {t("artifact.save")}
           </Button>
         )}
