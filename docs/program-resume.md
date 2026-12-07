@@ -191,8 +191,8 @@ The order of what it types:
    (`restart-tab`) still runs it. The session is the one the agent last
    moved to (a `SessionStart` from `resume`, `fork` or `clear` takes the
    terminal from a live session), and a session end the CLI reports because
-   it lost its terminal (Claude's reason `other`) keeps it: only the person
-   ending it (`prompt_input_exit`, `logout`) forgets it;
+   it lost its terminal (Claude's reason `other`) keeps it; any other end
+   (`prompt_input_exit`, `logout`, an end with no reason) forgets it;
 3. **the OSC 7577 record** (new);
 4. the last command of a parked shell (typed without Return).
 

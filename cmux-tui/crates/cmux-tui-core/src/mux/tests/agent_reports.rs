@@ -831,6 +831,14 @@ fn a_session_end_from_a_lost_terminal_keeps_the_resume_record() {
     run(&exited, "SessionEnd", serde_json::json!({"session_id": session, "reason": "prompt_input_exit"}));
     settled(&mux);
     assert_eq!(relaunch_agent(&mux, &exited), None, "the person ended it: nothing to resume");
+
+    // An end that names no reason (other harnesses) forgets it, as before.
+    let unnamed = mux.new_workspace(None, None).unwrap().terminal_public_id().cloned().unwrap();
+    let session = "7a3f2e5c-0000-4e5f-9a01-b2c3d4e5f6a8";
+    run(&unnamed, "SessionStart", serde_json::json!({"session_id": session, "source": "startup"}));
+    run(&unnamed, "SessionEnd", serde_json::json!({"session_id": session}));
+    settled(&mux);
+    assert_eq!(relaunch_agent(&mux, &unnamed), None);
 }
 
 /// `claude --resume` through a wrapper that forks, `--fork-session`,
