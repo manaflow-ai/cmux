@@ -7,8 +7,9 @@ import Testing
 
 /// Lawrence 2026-12-06, on the address bar's top-left corner with the tune icon in it: "top and left padding must be
 /// identical". The field's icon sits as far from the bar's leading edge as from its top edge, at every density, in light
-/// and in dark: its box (the chip's frame in the bar) exactly, and its drawn ink within one pixel of a 2x display.
-/// Before, the icon's x was a tab's inset (8 pt at Default) and its y the bar's centered inset (7 pt).
+/// and in dark: its box (the chip's frame in the bar) and its drawn ink, each exactly. Before, the icon's x was a tab's
+/// inset (8 pt at Default) and its y the bar's centered inset (7 pt); then, with the box square in its corner, the tune
+/// glyph's ink still started half a point lower than it started in (6.5 top, 6.0 left at Ultra-compact).
 @MainActor @Suite(.serialized, .closesItsWindows) struct OmnibarIconCornerTests {
     /// The chip's distance from the bar's leading and top edges, and its ink's, in points.
     struct Corner: CustomStringConvertible {
@@ -51,8 +52,9 @@ import Testing
             print("OmnibarIconCorner \(preset) \(appearance.rawValue): \(c)")
             // One value places both (`OmnibarStyle.iconInset(icon:)`): the box's two insets are the same number.
             #expect(c.boxLeft == c.boxTop, "\(preset) \(appearance.rawValue): \(c)")
-            // The drawn glyph agrees to a pixel of a 2x display (its own ink is not exactly square).
-            #expect(abs(c.inkLeft - c.inkTop) <= 0.5, "\(preset) \(appearance.rawValue): \(c)")
+            // What the eye sees: the glyph's first lit column and first lit row are the same distance in. A glyph's ink is
+            // not square in its box, so the chip moves its icon by the difference (`PageInfoChipButton.inkSkew`).
+            #expect(c.inkLeft == c.inkTop, "\(preset) \(appearance.rawValue): \(c)")
         }
     }
 }
