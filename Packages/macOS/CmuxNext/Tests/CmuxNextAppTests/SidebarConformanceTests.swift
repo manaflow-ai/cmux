@@ -129,7 +129,9 @@ struct SidebarConformanceTests {
         _ = await fixture.diffs()
         func run(_ count: Int) {
             for _ in 0..<count {
-                _ = DebugSidebarConformance.check(fixture.bench.controller.sidebar, window: fixture.bench.state, services: fixture.bench.services, limit: 4)
+                // A pool per check, as a request per check has in the app: what a check autoreleases ends with it,
+                // so growth here is memory nothing releases.
+                autoreleasepool { _ = DebugSidebarConformance.check(fixture.bench.controller.sidebar, window: fixture.bench.state, services: fixture.bench.services, limit: 4) }
             }
         }
         run(100) // caches and pools reach their size
@@ -144,22 +146,17 @@ struct SidebarConformanceTests {
         }
         func growth(_ body: () -> Void) -> Int {
             let start = Self.footprint
-            for _ in 0..<300 { body() }
+            for _ in 0..<300 { autoreleasepool { body() } }
             return Int((Double(Self.footprint) - Double(start)) / 1_048_576)
         }
         let shared = growth { pass(sidebar.faceBuffers) }, alone = growth { pass(nil) }
         let list = growth { _ = sidebar.container.sidebarView.debugConformance(limit: 4) }
-        print("SIDEBAR-CONFORMANCE checks breakdown over 300 each: a feed made, 100 rows mapped with the window's face buffers, reset \(shared) MiB, the same with no face buffers \(alone) MiB, list report \(list) MiB")
+        print("SIDEBAR-CONFORMANCE checks breakdown over 300 each, a pool per cycle: a feed made, 100 rows mapped with the window's face buffers, reset \(shared) MiB, the same with no face buffers \(alone) MiB, list report \(list) MiB")
         let before = Self.footprint
         run(600)
         let grew = Double(Self.footprint) - Double(before)
         print("SIDEBAR-CONFORMANCE checks footprint: \(Int(grew / 1_048_576)) MiB over 600 checks of 100 rows (from \(before / 1_048_576) MiB)")
-        // Known: a row feed that maps its rows and is reset leaves about 4.8 KB per row behind (the breakdown's first
-        // number; product code, found 2026-12-07, with the observation-leaks work). The fix removes this mark: a run
-        // that no longer grows fails here until it does.
-        withKnownIssue("SidebarRowFeed leaves about 4.8 KB per mapped row behind after reset (observation-leaks)") {
-            #expect(grew < 64 * 1_048_576, "600 checks grew the process by \(Int(grew / 1_048_576)) MiB")
-        }
+        #expect(grew < 64 * 1_048_576, "600 checks, a pool each, grew the process by \(Int(grew / 1_048_576)) MiB")
     }
 
     /// The mirror of `checksDoNotGrowTheProcess`: a setting every row shows, toggled through the settings file and its

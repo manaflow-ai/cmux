@@ -20,7 +20,7 @@ import CmuxNextSidebar
         if let reply = first?.sidebar.container.sidebarView.debugConformanceCommand(params) { return json(reply) }
         var total = 0, limit = params["limit"]?.intValue ?? 40
         let windows = services.windows.controllers.map { controller -> [String: Any] in
-            var report = params["check"]?.boolValue == false ? [:] : check(controller.sidebar, window: controller.state, services: services, limit: limit)
+            var report = params["check"]?.boolValue == false ? [:] : autoreleasepool { check(controller.sidebar, window: controller.state, services: services, limit: limit) } // a check's autoreleased rows end with it
             total += report["diff_count"] as? Int ?? 0
             report["window"] = controller.state.id
             if let shown = controller.sidebar.container.sidebarView.debugConformanceShown(params) { report["shown"] = shown }
