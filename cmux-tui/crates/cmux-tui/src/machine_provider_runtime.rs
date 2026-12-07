@@ -684,8 +684,12 @@ impl ProviderMachineRuntime {
             });
             scope_matches && machine_matches
         });
-        let (machine_lifecycle_snapshot, workspace_snapshot) =
-            load_auxiliary_snapshots(&self.client, &snapshot)?;
+        let (machine_lifecycle_snapshot, workspace_snapshot) = load_auxiliary_snapshots(
+            &self.client,
+            &snapshot,
+            Some(&self.machine_lifecycle_snapshot),
+            self.workspace_snapshot.as_ref(),
+        )?;
         self.snapshot = snapshot;
         self.machine_lifecycle_snapshot = machine_lifecycle_snapshot;
         self.workspace_snapshot = workspace_snapshot;
@@ -746,14 +750,17 @@ impl ProviderMachineRuntime {
                     workspace_snapshot: self.workspace_snapshot.clone(),
                 };
                 self.snapshot.selected_machine_id = Some(machine_id);
-                self.workspace_snapshot =
-                    match load_workspace_snapshot(&self.client, &self.snapshot) {
-                        Ok(snapshot) => snapshot,
-                        Err(error) => {
-                            self.restore_selection(rollback);
-                            return Err(error);
-                        }
-                    };
+                self.workspace_snapshot = match load_workspace_snapshot(
+                    &self.client,
+                    &self.snapshot,
+                    self.workspace_snapshot.as_ref(),
+                ) {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        self.restore_selection(rollback);
+                        return Err(error);
+                    }
+                };
                 let (session, label, open, reused) = match self.open_selected_candidate() {
                     Ok(candidate) => candidate,
                     Err(error) => {
@@ -965,6 +972,7 @@ impl ProviderMachineRuntime {
                             runtime.workspace_snapshot = load_workspace_snapshot(
                                 &runtime.client,
                                 &runtime.snapshot,
+                                runtime.workspace_snapshot.as_ref(),
                             )?;
                         }
                         crate::client_log::info(
@@ -1271,7 +1279,7 @@ impl ProviderMachineRuntime {
         let (machine_lifecycle_snapshot, workspace_snapshot) = if snapshot == initial_snapshot {
             (initial_machine_lifecycle, initial_workspace)
         } else {
-            load_auxiliary_snapshots(&client, &snapshot)?
+            load_auxiliary_snapshots(&client, &snapshot, None, None)?
         };
         let selection_applied = if let Some(intent) = self.accepted_selection.as_ref() {
             let scope_matches = intent
@@ -1818,7 +1826,7 @@ fn connect_client(
     }
     let snapshot = client.snapshot(None)?;
     let (machine_lifecycle_snapshot, workspace_snapshot) =
-        load_auxiliary_snapshots(&client, &snapshot)?;
+        load_auxiliary_snapshots(&client, &snapshot, None, None)?;
     Ok((client, snapshot, machine_lifecycle_snapshot, workspace_snapshot))
 }
 
@@ -1866,6 +1874,7 @@ fn reconcile_snapshot_selection(
 fn load_machine_lifecycle_snapshot(
     client: &ProviderClient,
     snapshot: &protocol::SnapshotResult,
+    previous: Option<&protocol::MachineLifecycleSnapshotResult>,
 ) -> anyhow::Result<protocol::MachineLifecycleSnapshotResult> {
     if !client.supports_capability(protocol::MACHINE_LIFECYCLE_CAPABILITY)? {
         return Ok(protocol::MachineLifecycleSnapshotResult {
@@ -1874,12 +1883,18 @@ fn load_machine_lifecycle_snapshot(
             machines: Vec::new(),
         });
     }
-    client.machine_lifecycle_snapshot(snapshot.selected_scope_id.clone(), None).map_err(Into::into)
+    let known_revision = previous
+        .filter(|previous| previous.scope_id == snapshot.selected_scope_id)
+        .map(|previous| previous.revision);
+    client
+        .machine_lifecycle_snapshot(snapshot.selected_scope_id.clone(), known_revision)
+        .map_err(Into::into)
 }
 
 fn load_workspace_snapshot(
     client: &ProviderClient,
     snapshot: &protocol::SnapshotResult,
+    previous: Option<&protocol::WorkspaceSnapshotResult>,
 ) -> anyhow::Result<Option<protocol::WorkspaceSnapshotResult>> {
     if !client.supports_capability(protocol::WORKSPACE_LIFECYCLE_CAPABILITY)? {
         return Ok(None);
@@ -1893,49 +1908,71 @@ fn load_workspace_snapshot(
     if !matches!(machine.workspace_create, protocol::WorkspaceCreatePolicy::Provider { .. }) {
         return Ok(None);
     }
-    client.workspace_snapshot(machine_id.clone(), None).map(Some).map_err(Into::into)
+    let known_revision = previous
+        .filter(|previous| previous.machine_id == *machine_id)
+        .map(|previous| previous.revision);
+    client.workspace_snapshot(machine_id.clone(), known_revision).map(Some).map_err(Into::into)
 }
 
 fn load_auxiliary_snapshots(
     client: &ProviderClient,
     snapshot: &protocol::SnapshotResult,
+    previous_lifecycle: Option<&protocol::MachineLifecycleSnapshotResult>,
+    previous_workspace: Option<&protocol::WorkspaceSnapshotResult>,
 ) -> anyhow::Result<(
     protocol::MachineLifecycleSnapshotResult,
     Option<protocol::WorkspaceSnapshotResult>,
 )> {
     let lifecycle_supported = client.supports_capability(protocol::MACHINE_LIFECYCLE_CAPABILITY)?;
-    let workspace_machine_id = if client.supports_capability(protocol::WORKSPACE_LIFECYCLE_CAPABILITY)?
-    {
-        snapshot.selected_machine_id.as_ref().and_then(|machine_id| {
-            snapshot
-                .machines
-                .iter()
-                .find(|machine| &machine.id == machine_id)
-                .filter(|machine| {
-                    matches!(machine.workspace_create, protocol::WorkspaceCreatePolicy::Provider { .. })
-                })
-                .map(|_| machine_id.clone())
-        })
-    } else {
-        None
-    };
+    let workspace_machine_id =
+        if client.supports_capability(protocol::WORKSPACE_LIFECYCLE_CAPABILITY)? {
+            snapshot.selected_machine_id.as_ref().and_then(|machine_id| {
+                snapshot
+                    .machines
+                    .iter()
+                    .find(|machine| &machine.id == machine_id)
+                    .filter(|machine| {
+                        matches!(
+                            machine.workspace_create,
+                            protocol::WorkspaceCreatePolicy::Provider { .. }
+                        )
+                    })
+                    .map(|_| machine_id.clone())
+            })
+        } else {
+            None
+        };
 
     match (lifecycle_supported, workspace_machine_id) {
         (true, Some(machine_id)) => {
+            let lifecycle_known_revision = previous_lifecycle
+                .filter(|previous| previous.scope_id == snapshot.selected_scope_id)
+                .map(|previous| previous.revision);
+            let workspace_known_revision = previous_workspace
+                .filter(|previous| previous.machine_id == machine_id)
+                .map(|previous| previous.revision);
             let (lifecycle, workspace) = client.machine_lifecycle_and_workspace_snapshots(
                 snapshot.selected_scope_id.clone(),
-                None,
+                lifecycle_known_revision,
                 machine_id,
-                None,
+                workspace_known_revision,
             )?;
             Ok((lifecycle, Some(workspace)))
         }
-        (true, None) => Ok((load_machine_lifecycle_snapshot(client, snapshot)?, None)),
+        (true, None) => {
+            Ok((load_machine_lifecycle_snapshot(client, snapshot, previous_lifecycle)?, None))
+        }
         (false, Some(machine_id)) => Ok((
-            load_machine_lifecycle_snapshot(client, snapshot)?,
-            client.workspace_snapshot(machine_id, None).map(Some)?,
+            load_machine_lifecycle_snapshot(client, snapshot, previous_lifecycle)?,
+            load_workspace_snapshot(
+                client,
+                snapshot,
+                previous_workspace.filter(|previous| previous.machine_id == machine_id),
+            )?,
         )),
-        (false, None) => Ok((load_machine_lifecycle_snapshot(client, snapshot)?, None)),
+        (false, None) => {
+            Ok((load_machine_lifecycle_snapshot(client, snapshot, previous_lifecycle)?, None))
+        }
     }
 }
 

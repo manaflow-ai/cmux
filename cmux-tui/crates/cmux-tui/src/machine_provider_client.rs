@@ -354,7 +354,7 @@ struct PendingRequest {
     id: OpaqueId,
     id_key: String,
     receiver: mpsc::Receiver<PendingResponse>,
-    timeout: Duration,
+    deadline: Instant,
 }
 
 #[cfg(unix)]
@@ -1241,35 +1241,51 @@ impl ProviderClient {
             return Err(error);
         }
 
-        Ok(PendingRequest { id, id_key, receiver, timeout })
+        Ok(PendingRequest { id, id_key, receiver, deadline: Instant::now() + timeout })
     }
 
     fn finish_request<T>(&self, pending: PendingRequest) -> ProviderResult<(T, Vec<String>)>
     where
         T: DeserializeOwned,
     {
-        let PendingRequest { id, id_key, receiver, timeout } = pending;
-        let mut frame = match receiver.recv_timeout(timeout) {
-            Ok(Ok(frame)) => frame,
-            Ok(Err(failure)) => return Err(failure.into()),
-            Err(RecvTimeoutError::Timeout) => {
-                self.remove_pending(&id_key);
-                return Err(ProviderClientError::Timeout);
-            }
-            Err(RecvTimeoutError::Disconnected) => return Err(ProviderClientError::Disconnected),
-        };
+        let PendingRequest { id, id_key, receiver, deadline } = pending;
+        let mut frame =
+            match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(Ok(frame)) => frame,
+                Ok(Err(failure)) => {
+                    self.remove_pending(&id_key);
+                    return Err(failure.into());
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    self.remove_pending(&id_key);
+                    return Err(ProviderClientError::Timeout);
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.remove_pending(&id_key);
+                    return Err(ProviderClientError::Disconnected);
+                }
+            };
         let decoded = serde_json::from_slice(&frame);
         frame.zeroize();
-        let response: ResponseEnvelope<T> = decoded?;
+        let response: ResponseEnvelope<T> = match decoded {
+            Ok(response) => response,
+            Err(error) => {
+                self.remove_pending(&id_key);
+                return Err(error.into());
+            }
+        };
         if response.id != id {
+            self.remove_pending(&id_key);
             return Err(ProviderClientError::Protocol(
                 "response identifier did not match its request".to_string(),
             ));
         }
-        match response.response {
+        let result = match response.response {
             ProviderResponse::Success(result) => Ok((result, response.capabilities)),
             ProviderResponse::Failure(error) => Err(ProviderClientError::Provider(error)),
-        }
+        };
+        self.remove_pending(&id_key);
+        result
     }
 
     /// Sends lifecycle and workspace snapshots in protocol order before waiting
@@ -1282,10 +1298,7 @@ impl ProviderClient {
         lifecycle_known_revision: Option<u64>,
         workspace_machine_id: OpaqueId,
         workspace_known_revision: Option<u64>,
-    ) -> ProviderResult<(
-        MachineLifecycleSnapshotResult,
-        WorkspaceSnapshotResult,
-    )> {
+    ) -> ProviderResult<(MachineLifecycleSnapshotResult, WorkspaceSnapshotResult)> {
         self.require_capability(MACHINE_LIFECYCLE_CAPABILITY)?;
         self.require_capability(WORKSPACE_LIFECYCLE_CAPABILITY)?;
         let lifecycle = ProviderRequest::MachineLifecycleSnapshot(MachineLifecycleSnapshotParams {

@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use cmux_tui_machine_protocol::{
     ConnectExternalMachineParams, ConnectExternalMachineResult, ConnectionClosedEvent,
     EventEnvelope, ExternalMachineSpecifier, HelloResult, NoticeLevel, OpenMachineResult,
-    ProviderErrorCode, ProviderNotice, ResponseEnvelope, SnapshotChangedEvent, TransportDescriptor,
-    TransportHandshake,
+    ProviderError, ProviderErrorCode, ProviderNotice, ResponseEnvelope, SnapshotChangedEvent,
+    TransportDescriptor, TransportHandshake,
 };
 
 use cmux_tui_machine_protocol as protocol;
@@ -189,6 +189,225 @@ fn hello_capabilities_enable_only_advertised_lifecycle_requests() {
         ProviderClientError::UnsupportedCapability(EXTERNAL_MACHINE_CONNECT_CAPABILITY)
     ));
 
+    server.join().expect("join fake provider");
+}
+
+#[test]
+fn lifecycle_and_workspace_snapshots_are_sent_before_waiting_for_either_response() {
+    let socket = TestSocket::bind();
+    let listener = socket.listener();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept control socket");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone control socket"));
+        accept_hello_with_capabilities(
+            &mut stream,
+            &mut reader,
+            "provider-secret",
+            &[MACHINE_LIFECYCLE_CAPABILITY, WORKSPACE_LIFECYCLE_CAPABILITY],
+        );
+
+        let first: RequestEnvelope = read_test_frame(&mut reader);
+        stream
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .expect("set pair request timeout");
+        let second: RequestEnvelope = read_test_frame(&mut reader);
+        let requests = [first, second];
+        let lifecycle = requests.iter().find_map(|request| match &request.request {
+            ProviderRequest::MachineLifecycleSnapshot(params) => {
+                assert_eq!(params.scope_id, id("personal"));
+                assert_eq!(params.known_revision, Some(17));
+                Some(request.id.clone())
+            }
+            _ => None,
+        });
+        let workspace = requests.iter().find_map(|request| match &request.request {
+            ProviderRequest::WorkspaceSnapshot(params) => {
+                assert_eq!(params.machine_id, id("machine-1"));
+                assert_eq!(params.known_revision, Some(23));
+                Some(request.id.clone())
+            }
+            _ => None,
+        });
+        let lifecycle = lifecycle.expect("lifecycle request was sent");
+        let workspace = workspace.expect("workspace request was sent");
+        write_test_frame(
+            &mut stream,
+            &ResponseEnvelope::success(
+                workspace,
+                WorkspaceSnapshotResult {
+                    revision: 24,
+                    machine_id: id("machine-1"),
+                    workspaces: Vec::new(),
+                },
+            ),
+        );
+        write_test_frame(
+            &mut stream,
+            &ResponseEnvelope::success(
+                lifecycle,
+                MachineLifecycleSnapshotResult {
+                    revision: 18,
+                    scope_id: id("personal"),
+                    machines: Vec::new(),
+                },
+            ),
+        );
+    });
+
+    let (provider, _) = ProviderClient::connect_authenticated(
+        &socket.path,
+        token("provider-secret"),
+        client_descriptor(),
+    )
+    .expect("authenticate provider");
+    provider.set_request_deadlines(ProviderRequestDeadlines {
+        control: Duration::from_secs(1),
+        create: Duration::from_secs(1),
+        open: Duration::from_secs(1),
+    });
+    let (lifecycle, workspace) = provider
+        .machine_lifecycle_and_workspace_snapshots(
+            id("personal"),
+            Some(17),
+            id("machine-1"),
+            Some(23),
+        )
+        .expect("both snapshots should complete");
+    assert_eq!(lifecycle.revision, 18);
+    assert_eq!(workspace.revision, 24);
+    assert!(provider.inner.pending.lock().unwrap().is_empty());
+    server.join().expect("join fake provider");
+}
+
+#[test]
+fn lifecycle_and_workspace_snapshot_deadlines_start_when_each_request_is_sent() {
+    let socket = TestSocket::bind();
+    let listener = socket.listener();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept control socket");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone control socket"));
+        accept_hello_with_capabilities(
+            &mut stream,
+            &mut reader,
+            "provider-secret",
+            &[MACHINE_LIFECYCLE_CAPABILITY, WORKSPACE_LIFECYCLE_CAPABILITY],
+        );
+
+        let first: RequestEnvelope = read_test_frame(&mut reader);
+        let second: RequestEnvelope = read_test_frame(&mut reader);
+        let lifecycle = [&first, &second]
+            .iter()
+            .find_map(|request| {
+                matches!(&request.request, ProviderRequest::MachineLifecycleSnapshot(_))
+                    .then(|| request.id.clone())
+            })
+            .expect("lifecycle request was sent");
+        let workspace = [&first, &second]
+            .iter()
+            .find_map(|request| {
+                matches!(&request.request, ProviderRequest::WorkspaceSnapshot(_))
+                    .then(|| request.id.clone())
+            })
+            .expect("workspace request was sent");
+
+        thread::sleep(Duration::from_millis(40));
+        write_test_frame(
+            &mut stream,
+            &ResponseEnvelope::success(
+                lifecycle,
+                MachineLifecycleSnapshotResult {
+                    revision: 18,
+                    scope_id: id("personal"),
+                    machines: Vec::new(),
+                },
+            ),
+        );
+        thread::sleep(Duration::from_millis(120));
+        write_test_frame(
+            &mut stream,
+            &ResponseEnvelope::success(
+                workspace,
+                WorkspaceSnapshotResult {
+                    revision: 24,
+                    machine_id: id("machine-1"),
+                    workspaces: Vec::new(),
+                },
+            ),
+        );
+    });
+
+    let (provider, _) = ProviderClient::connect_authenticated(
+        &socket.path,
+        token("provider-secret"),
+        client_descriptor(),
+    )
+    .expect("authenticate provider");
+    provider.set_request_deadlines(ProviderRequestDeadlines {
+        control: Duration::from_millis(100),
+        create: Duration::from_millis(100),
+        open: Duration::from_millis(100),
+    });
+    let error = provider
+        .machine_lifecycle_and_workspace_snapshots(id("personal"), None, id("machine-1"), None)
+        .expect_err("workspace must use its send-time deadline");
+    assert!(matches!(error, ProviderClientError::Timeout));
+    assert!(provider.inner.pending.lock().unwrap().is_empty());
+    server.join().expect("join fake provider");
+}
+
+#[test]
+fn lifecycle_and_workspace_snapshot_partial_failure_cleans_pending_requests() {
+    let socket = TestSocket::bind();
+    let listener = socket.listener();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept control socket");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone control socket"));
+        accept_hello_with_capabilities(
+            &mut stream,
+            &mut reader,
+            "provider-secret",
+            &[MACHINE_LIFECYCLE_CAPABILITY, WORKSPACE_LIFECYCLE_CAPABILITY],
+        );
+
+        let first: RequestEnvelope = read_test_frame(&mut reader);
+        let second: RequestEnvelope = read_test_frame(&mut reader);
+        let lifecycle = [&first, &second]
+            .iter()
+            .find_map(|request| {
+                matches!(&request.request, ProviderRequest::MachineLifecycleSnapshot(_))
+                    .then(|| request.id.clone())
+            })
+            .expect("lifecycle request was sent");
+        write_test_frame(
+            &mut stream,
+            &ResponseEnvelope::<MachineLifecycleSnapshotResult>::failure(
+                lifecycle,
+                ProviderError {
+                    code: ProviderErrorCode::Unavailable,
+                    message: "lifecycle unavailable".to_string(),
+                    retryable: true,
+                },
+            ),
+        );
+        thread::sleep(Duration::from_millis(150));
+    });
+
+    let (provider, _) = ProviderClient::connect_authenticated(
+        &socket.path,
+        token("provider-secret"),
+        client_descriptor(),
+    )
+    .expect("authenticate provider");
+    provider.set_request_deadlines(ProviderRequestDeadlines {
+        control: Duration::from_millis(50),
+        create: Duration::from_millis(50),
+        open: Duration::from_millis(50),
+    });
+    let error = provider
+        .machine_lifecycle_and_workspace_snapshots(id("personal"), None, id("machine-1"), None)
+        .expect_err("lifecycle failure should fail the combined request");
+    assert!(matches!(error, ProviderClientError::Provider(_)));
+    assert!(provider.inner.pending.lock().unwrap().is_empty());
     server.join().expect("join fake provider");
 }
 
