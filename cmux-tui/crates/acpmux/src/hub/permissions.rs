@@ -1270,6 +1270,10 @@ impl Hub {
         let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
         state.active_requests.remove(&key);
         state.cancelled_requests.remove(&key);
+        // A recovery folding the log now admits it after this: it must not (`recovery_work`).
+        if state.recovering > 0 {
+            state.unseen_finished.insert(key);
+        }
     }
 
     /// Withdraw the pending prompt raised by one agent request. Cancellation
@@ -1295,6 +1299,9 @@ impl Hub {
             let Some(id) = id else {
                 if state.active_requests.contains(&key) {
                     state.cancelled_requests.insert(key);
+                } else if state.recovering > 0 {
+                    // A recovery folding the log now admits it after this (`recovery_work`).
+                    state.unseen_withdrawn.insert(key);
                 }
                 return;
             };

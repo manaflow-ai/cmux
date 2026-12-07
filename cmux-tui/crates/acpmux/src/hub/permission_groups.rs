@@ -46,6 +46,13 @@ pub(super) struct PermissionState {
     /// removed when the handler finishes.
     pub active_requests: HashSet<AgentRequestKey>,
     pub cancelled_requests: HashSet<AgentRequestKey>,
+    /// Recoveries folding the chat's log with this lock let go (`hosts/journal.rs`
+    /// `recovery_work`). While any runs, a withdrawal or a handler's end of a request not active
+    /// yet is kept below, for the recovery to apply when it admits its requests; cleared once
+    /// none runs, so they hold only what landed during a fold.
+    pub recovering: usize,
+    pub unseen_withdrawn: HashSet<AgentRequestKey>,
+    pub unseen_finished: HashSet<AgentRequestKey>,
     groups: VecDeque<Group>,
     pub chat_allowed: bool,
 }
