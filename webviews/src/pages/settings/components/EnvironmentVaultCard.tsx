@@ -154,7 +154,7 @@ export function EnvironmentVaultCard() {
   const readFailed = available && state.error !== undefined;
   const refreshLabel = t("settingsPage.vault.refresh");
   return (
-    <section className="group" data-card="environmentVault" aria-busy={busy || loading}>
+    <section className="group" data-card="environmentVault" data-cmux-sensitive="" aria-busy={busy || loading}>
       <GroupHeader title={t("settingsPage.vault.title")} help={t("settingsPage.vault.help")}>
         {available && (
           <Button
@@ -411,7 +411,7 @@ export function VaultLists({
     );
   };
   return (
-    <>
+    <div data-cmux-sensitive="">
       <VaultKinds />
       {errorRow}
       {importing ? (
@@ -445,7 +445,7 @@ export function VaultLists({
       )}
       {list("env")}
       {list("proxy")}
-    </>
+    </div>
   );
 }
 

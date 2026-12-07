@@ -8,6 +8,7 @@ import {
   secretHosts,
   secretRoutesSupported,
   type CloudEnvironment,
+  type EnvironmentFile,
   type EnvironmentPatch,
   type EnvironmentVariable,
   type SecretWrite,
@@ -17,6 +18,37 @@ import { AUTO_ENVIRONMENT, autoEnvironment } from "../cloudEnvironmentChoice";
 
 /// The platform's rule for a variable's name (environmentModel.ts `validateEnvironment`).
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/// Catches credentials beyond `KEY_SHAPED` suffixes (`DATABASE_URL`, `REDIS_URL`, `STRIPE_KEY`, `SENTRY_DSN`,
+/// `*_CREDENTIAL`, `*_AUTH`, `*_CERT`, `*_COOKIE`, ...) without matching unrelated words like `AUTHOR_NAME` or `KEYBOARD`.
+const SECRET_EXACT_WORDS = new Set([
+  "KEY",
+  "KEYS",
+  "PASS",
+  "PRIVATE",
+  "AUTH",
+  "DSN",
+  "COOKIE",
+  "COOKIES",
+  "SESSION",
+  "SIGNING",
+  "SALT",
+  "CERT",
+  "CERTS",
+]);
+const SECRET_PREFIX_WORDS = ["APIKEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL"];
+const SECRET_URL_MARKERS = ["DATABASE", "DB", "POSTGRES", "MYSQL", "REDIS", "MONGO", "AMQP"];
+
+export function looksSecretEnvName(name: string): boolean {
+  const upper = name.trim().toUpperCase();
+  if (KEY_SHAPED.test(upper)) return true;
+  const words = upper.split("_");
+  if (
+    words.some((word) => SECRET_EXACT_WORDS.has(word) || SECRET_PREFIX_WORDS.some((prefix) => word.startsWith(prefix)))
+  )
+    return true;
+  return upper.endsWith("_URL") && SECRET_URL_MARKERS.some((marker) => upper.includes(marker));
+}
 
 /// Well-known secret delivery hosts (mirroring AgentPaneCloudFolderEnv.knownHosts) so pasted credentials on
 /// host-routed environments save immediately instead of requiring a trip to Settings.
@@ -159,7 +191,7 @@ export function readQuickPaste(text: string): QuickPaste | null {
   const paste: QuickPaste = { set: [], secretPairs: [], secret: [], invalid: [] };
   for (const pair of pairs) {
     if (!NAME.test(pair.name)) paste.invalid.push(pair.name);
-    else if (KEY_SHAPED.test(pair.name)) {
+    else if (looksSecretEnvName(pair.name)) {
       paste.secretPairs.push(pair);
       paste.secret.push(pair.name);
     } else paste.set.push(pair);
@@ -212,19 +244,17 @@ export function buildQuickDraftPatch(
   const keptSecretNames = new Set<string>();
 
   for (const [name, row] of ordered) {
-    const isSecret = row.storedSecret === true || KEY_SHAPED.test(name);
+    const isSecret = row.storedSecret === true || looksSecretEnvName(name);
     if (isSecret) {
       keptSecretNames.add(name);
       if (row.storedSecret && row.value === "") continue;
       if (row.value === "") continue;
-      if (routes) {
-        const known = KNOWN_SECRET_HOSTS[name];
-        const hosts = known ? secretHosts(known) : [];
-        if (hosts.length > 0) setSecrets.push({ name, value: row.value, hosts });
-        else heldSecrets.push(name);
-      } else {
-        setSecrets.push({ name, value: row.value });
-      }
+      const known = KNOWN_SECRET_HOSTS[name];
+      const hosts = known ? secretHosts(known) : [];
+      // Fail closed on hostless or unknown-host credentials: only write secrets when the environment supports
+      // host-routed vault grants and the credential has known pinned hosts.
+      if (routes && hosts.length > 0) setSecrets.push({ name, value: row.value, hosts });
+      else heldSecrets.push(name);
     } else {
       nextEnvVars.push({ name, value: row.value });
     }
@@ -251,3 +281,100 @@ export function quickChanged(environment: CloudEnvironment, draft: readonly Envi
 
 /// Masks a value for placeholders: fixed-length dots so length reveals nothing.
 export const MASKED_VALUE = "••••••••";
+
+/// Root directory key (rendered as `/`); nested directories are normalized relative paths like `apps/web`.
+export const ROOT_DIRECTORY = "";
+
+/// Normalizes a user-typed directory path (`./apps/web/`, `apps/web/.env` -> `apps/web`, `/` -> `""`).
+/// Returns null for invalid traversal (`..`) or control characters.
+export function normalizeDirectory(raw: string): string | null {
+  const cleaned = raw.trim().replaceAll("\\", "/");
+  if (/[\x00-\x1f\x7f]/.test(cleaned)) return null;
+  let stripped = cleaned.replace(/^(\.\/)+/, "").replace(/^\/+|\/+$/g, "").replace(/\/{2,}/g, "/");
+  if (stripped === "" || stripped === ".") return ROOT_DIRECTORY;
+  if (stripped === ".env") return ROOT_DIRECTORY;
+  if (stripped.endsWith("/.env")) stripped = stripped.slice(0, -5).replace(/\/+$/g, "");
+  if (stripped === "" || stripped === ".") return ROOT_DIRECTORY;
+  const parts = stripped.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === "..")) return null;
+  return parts.join("/");
+}
+
+/// Relative `.env` path in `environment.files` for a non-root directory (`apps/web` -> `apps/web/.env`).
+export const directoryEnvFilePath = (directory: string) => `${directory}/.env`;
+
+/// All nested directories that currently have a `<dir>/.env` file stored on this environment.
+export function nestedEnvDirectories(environment: CloudEnvironment): string[] {
+  const dirs = new Set<string>();
+  for (const file of environment.files ?? []) {
+    const normalized = file.path.replaceAll("\\", "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "");
+    if (!normalized.endsWith("/.env")) continue;
+    const dir = normalizeDirectory(normalized.slice(0, -5));
+    if (dir) dirs.add(dir);
+  }
+  return [...dirs].sort();
+}
+
+/// Editable rows for a directory: root (`""`) reads `env_vars` + `secrets`; a nested directory reads `<dir>/.env`.
+export function quickRowsForDirectory(environment: CloudEnvironment, directory: string): QuickEnvRow[] {
+  if (directory === ROOT_DIRECTORY) return quickRowsFromEnvironment(environment);
+  const target = directoryEnvFilePath(directory);
+  const file = (environment.files ?? []).find(
+    (entry) => entry.path.replaceAll("\\", "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "") === target,
+  );
+  if (!file?.content) return [];
+  const pairs = parseDotenv(file.content);
+  if (!pairs) return [];
+  return pairs.map((pair): QuickEnvRow => ({ id: quickRowId(), name: pair.name, value: pair.value }));
+}
+
+/// Serializes variables as a clean `.env` file.
+export function formatDotenv(variables: readonly EnvironmentVariable[]): string {
+  if (variables.length === 0) return "";
+  return (
+    variables
+      .map(({ name, value }) => {
+        const needsQuotes = value === "" || /[\s#"'`\\\r\n]/.test(value);
+        if (!needsQuotes) return `${name}=${value}`;
+        const escaped = value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
+        return `${name}="${escaped}"`;
+      })
+      .join("\n") + "\n"
+  );
+}
+
+/// Computes the `cloud.environment.update` patch for either root (`env_vars`/`secrets`) or a nested directory (`files`).
+export function buildQuickDirectoryPatch(
+  environment: CloudEnvironment,
+  directory: string,
+  draftRows: readonly QuickEnvRow[],
+): QuickDraftBuild {
+  if (directory === ROOT_DIRECTORY) return buildQuickDraftPatch(environment, draftRows);
+  const invalid: string[] = [];
+  const nonEmpty = draftRows.filter((row) => row.name.trim() !== "" || row.value !== "");
+  const ordered = new Map<string, EnvironmentVariable>();
+  for (const row of nonEmpty) {
+    const name = row.name.trim();
+    if (!NAME.test(name)) {
+      invalid.push(name || "(empty)");
+      continue;
+    }
+    ordered.delete(name);
+    ordered.set(name, { name, value: row.value });
+  }
+  const target = directoryEnvFilePath(directory);
+  const existingFiles = (environment.files ?? []).map(
+    (file): EnvironmentFile => ({
+      path: file.path,
+      ...(file.content !== undefined ? { content: file.content } : {}),
+    }),
+  );
+  const otherFiles = existingFiles.filter(
+    (file) => file.path.replaceAll("\\", "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "") !== target,
+  );
+  const content = formatDotenv([...ordered.values()]);
+  const nextFiles = content ? [...otherFiles, { path: target, content }] : otherFiles;
+  const changed = JSON.stringify(nextFiles) !== JSON.stringify(existingFiles);
+  const patch: EnvironmentPatch = changed ? { files: nextFiles } : {};
+  return { patch, hasChanges: changed, invalid, heldSecrets: [] };
+}

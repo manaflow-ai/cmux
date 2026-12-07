@@ -7,7 +7,7 @@ import { UiProvider } from "../../../ui/UiProvider";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { translate } from "../i18n";
 import { EnvQuickSection } from "./EnvQuickSection";
-import { buildQuickDraftPatch, quickEnvironment, readQuickPaste, withPasted } from "./envQuick";
+import { buildQuickDraftPatch, looksSecretEnvName, quickEnvironment, readQuickPaste, withPasted } from "./envQuick";
 import type { CloudOptionsState } from "./types";
 
 let dom: JSDOM | undefined;
@@ -69,7 +69,7 @@ const environment = (over: Partial<CloudEnvironment>): CloudEnvironment => ({
   ...over,
 });
 
-const personal = environment({ env_vars: [{ name: "DATABASE_URL", value: "postgres://db.internal/app" }] });
+const personal = environment({ env_vars: [{ name: "APP_URL", value: "https://app.internal" }] });
 const team = environment({ id: "env_team", scope: "team", name: "cmux", env_vars: [] });
 const other = environment({ id: "env_other", name: "api", is_default: false });
 
@@ -184,24 +184,41 @@ test("the panel shows the start's environment: its pick, else the folder/repo ma
   expect(quickEnvironment([], undefined)).toBeUndefined();
 });
 
-test("a paste sorts plain variables from key-shaped and invalid names, and builds host-aware secret patches", () => {
+test("a paste sorts plain variables from secret-shaped and invalid names, and builds host-aware secret patches", () => {
   const read = readQuickPaste(
-    "# local\nexport NODE_ENV=production\nOPENAI_API_KEY=sk-1\nBAD.NAME=1\nDATABASE_URL='postgres://new'\n",
+    "# local\nexport NODE_ENV=production\nOPENAI_API_KEY=sk-1\nDATABASE_URL='postgres://db.internal/app'\nBAD.NAME=1\nAPP_URL='https://new.internal'\n",
   );
   expect(read).toEqual({
     set: [
       { name: "NODE_ENV", value: "production" },
-      { name: "DATABASE_URL", value: "postgres://new" },
+      { name: "APP_URL", value: "https://new.internal" },
     ],
-    secretPairs: [{ name: "OPENAI_API_KEY", value: "sk-1" }],
-    secret: ["OPENAI_API_KEY"],
+    secretPairs: [
+      { name: "OPENAI_API_KEY", value: "sk-1" },
+      { name: "DATABASE_URL", value: "postgres://db.internal/app" },
+    ],
+    secret: ["OPENAI_API_KEY", "DATABASE_URL"],
     invalid: ["BAD.NAME"],
   });
+  expect(looksSecretEnvName("DATABASE_URL")).toBe(true);
+  expect(looksSecretEnvName("REDIS_URL")).toBe(true);
+  expect(looksSecretEnvName("STRIPE_KEY")).toBe(true);
+  expect(looksSecretEnvName("SENTRY_DSN")).toBe(true);
+  expect(looksSecretEnvName("APP_URL")).toBe(false);
+  expect(looksSecretEnvName("AUTHOR_NAME")).toBe(false);
+  expect(looksSecretEnvName("NODE_ENV")).toBe(false);
   expect(readQuickPaste("just a word")).toBeNull();
   expect(withPasted(personal.env_vars, read!.set)).toEqual([
-    { name: "DATABASE_URL", value: "postgres://new" },
+    { name: "APP_URL", value: "https://new.internal" },
     { name: "NODE_ENV", value: "production" },
   ]);
+  // Without host-routed secrets support, credentials fail closed and are never saved hostless.
+  expect(buildQuickDraftPatch(environment({}), [{ id: "1", name: "OPENAI_API_KEY", value: "sk-1" }])).toEqual({
+    patch: {},
+    hasChanges: false,
+    invalid: [],
+    heldSecrets: ["OPENAI_API_KEY"],
+  });
   const routed = environment({ secret_routes: true });
   expect(
     buildQuickDraftPatch(routed, [
@@ -222,12 +239,13 @@ test("header shows Environment variables with folder pill and vault note, and gl
     name: "cmuxterm-hq",
     is_default: false,
     env_vars: [
-      { name: "DATABASE_URL", value: "postgres://db.internal/app" },
+      { name: "APP_URL", value: "https://app.internal" },
       { name: "APP_ENV", value: "staging" },
     ],
   });
   const { call } = host([personal, hq]);
   const container = await render(call, {}, [], { cwd: "/Users/cmux/manaflow/cmuxterm-hq" });
+  expect(container.querySelector(".cloud-options-envq")?.hasAttribute("data-cmux-sensitive")).toBe(true);
   expect(container.querySelector(".cloud-options-envq-title")?.textContent).toBe(translate("cloudOptions.env.title"));
   expect(container.querySelector(".cloud-options-envq-name")?.textContent).toBe("cmuxterm-hq");
   expect(container.querySelector("[data-envq-vault-note]")).not.toBeNull();
@@ -244,12 +262,16 @@ test("header shows Environment variables with folder pill and vault note, and gl
   expect(valInputs().every((input) => input.type === "password")).toBe(true);
 });
 
-test("pasting a .env into the blank Key input fills KEY/VALUE rows and auto-saves both plain vars and secrets", async () => {
-  const { calls, call, store } = host([personal]);
+test("pasting a .env into the blank Key input fills KEY/VALUE rows and auto-saves plain vars and host-pinned secrets", async () => {
+  const routed = environment({
+    secret_routes: true,
+    env_vars: [{ name: "APP_URL", value: "https://app.internal" }],
+  });
+  const { calls, call, store } = host([routed]);
   const container = await render(call);
   const event = await paste(
     blankKey(container),
-    "NODE_ENV=production\nDATABASE_URL=postgres://new\nGITHUB_TOKEN=ghp_1\n",
+    "NODE_ENV=production\nAPP_URL=https://new.internal\nGITHUB_TOKEN=ghp_1\n",
   );
   expect(event.defaultPrevented).toBe(true);
   expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
@@ -257,17 +279,28 @@ test("pasting a .env into the blank Key input fills KEY/VALUE rows and auto-save
       id: "env_personal",
       patch: {
         env_vars: [
-          { name: "DATABASE_URL", value: "postgres://new" },
+          { name: "APP_URL", value: "https://new.internal" },
           { name: "NODE_ENV", value: "production" },
         ],
-        set_secrets: [{ name: "GITHUB_TOKEN", value: "ghp_1" }],
+        set_secrets: [
+          { name: "GITHUB_TOKEN", value: "ghp_1", hosts: ["api.github.com", "github.com", "uploads.github.com"] },
+        ],
       },
     },
   ]);
-  expect(store.get("env_personal")!.env_vars.map((v) => v.name)).toEqual(["DATABASE_URL", "NODE_ENV"]);
-  expect(rowNames(container)).toEqual(["DATABASE_URL", "NODE_ENV"]);
+  expect(store.get("env_personal")!.env_vars.map((v) => v.name)).toEqual(["APP_URL", "NODE_ENV"]);
+  expect(rowNames(container)).toEqual(["APP_URL", "NODE_ENV"]);
   expect(container.querySelector("[data-envq-secret='GITHUB_TOKEN']")).not.toBeNull();
   expect(container.querySelector("[data-envq-status='saved']")).not.toBeNull();
+});
+
+test("without host-routed secrets support, pasted credentials fail closed and stay out of the save", async () => {
+  const { calls, call } = host([personal]);
+  const container = await render(call);
+  await paste(blankKey(container), "GITHUB_TOKEN=ghp_1\nDATABASE_URL=postgres://u:p@db/app\n");
+  expect(calls.some((c) => c.method === "cloud.environment.update")).toBe(false);
+  expect(container.querySelector("[data-envq-status='secret']")?.textContent).toContain("GITHUB_TOKEN");
+  expect(container.querySelector("[data-envq-status='secret']")?.textContent).toContain("DATABASE_URL");
 });
 
 test("typing into the blank row adds a trailing blank row and pressing Enter auto-saves it", async () => {
@@ -283,7 +316,7 @@ test("typing into the blank row adds a trailing blank row and pressing Enter aut
   });
   await settleReact();
   expect(calls.filter((c) => c.method === "cloud.environment.update")).toHaveLength(1);
-  expect(rowNames(container)).toEqual(["DATABASE_URL", "PORT"]);
+  expect(rowNames(container)).toEqual(["APP_URL", "PORT"]);
 });
 
 test("on a host-routed environment, unknown-host secrets stay out of the save and point to Projects & Setup", async () => {
@@ -313,12 +346,12 @@ test("targets a folder-matching Cloud environment and selects it on auto-save", 
 
 test("removing a variable or secret immediately auto-saves", async () => {
   const withBoth = environment({
-    env_vars: [{ name: "DATABASE_URL", value: "postgres://db.internal/app" }],
+    env_vars: [{ name: "APP_URL", value: "https://app.internal" }],
     secrets: [{ name: "STRIPE_KEY", updated_at: "2026-12-01T00:00:00Z" }],
   });
   const { calls, call } = host([withBoth]);
   const container = await render(call);
-  await act(async () => container.querySelector<HTMLButtonElement>("[data-envq-remove='DATABASE_URL']")!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-envq-remove='APP_URL']")!.click());
   await settleReact();
   await act(async () => container.querySelector<HTMLButtonElement>("[data-envq-remove-secret='STRIPE_KEY']")!.click());
   await settleReact();
@@ -360,6 +393,6 @@ test("with no Cloud environment the panel says where to make one, and offers no 
 test("a locked plan shows read-only rows with no remove buttons", async () => {
   const { call } = host([personal]);
   const container = await render(call, {}, [], { disabled: true });
-  expect(rowNames(container)).toEqual(["DATABASE_URL"]);
+  expect(rowNames(container)).toEqual(["APP_URL"]);
   expect(container.querySelector("[data-envq-remove]")).toBeNull();
 });

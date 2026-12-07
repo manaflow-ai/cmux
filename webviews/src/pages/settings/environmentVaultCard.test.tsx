@@ -58,6 +58,8 @@ test("Variables and Secrets list what the daemon answers, say where each value g
   expect(element.querySelector('[data-vault-list="grants"]')).toBeNull();
   expect(element.textContent).not.toContain("Machines with access");
   expect(element.textContent).not.toContain("mac-studio");
+  // Graceful web swaps never serialize typed or revealed vault inputs into sessionStorage (swapHandoff.ts).
+  expect(element.hasAttribute("data-cmux-sensitive")).toBe(true);
   page.unmount();
 });
 

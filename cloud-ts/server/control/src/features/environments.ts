@@ -13,6 +13,7 @@ import {
 } from "@cloud-ts/protocol/ext/env";
 import type { RepoEnsureResult, RepoThreadRequest } from "@cloud-ts/protocol/ext/repo";
 import { visibleTo } from "../control.ts";
+import { type Sealed, sealed } from "../seal.ts";
 import { type ResolvedRepo, ensureOnMachine, gitCredential, note, resolveRepo, runOnMachine, sessionEnvHooks, threadRepo } from "./repos.ts";
 import { snapshotMachine } from "./snapshot-hooks.ts";
 import type { Feature, FeatureCtx, Routes } from "./types.ts";
@@ -38,6 +39,7 @@ const MAX_LOG_CHARS = 2_000_000;
 const MAX_SPARES = 5;
 
 type Snapshot = { id: string; specHash: string; builtAt: number; head: string | null; buildId: string };
+type EnvSecrets = { env: Record<string, string>; gitToken: string | null };
 type Env = {
   id: string;
   name: string;
@@ -58,6 +60,33 @@ type Env = {
 type Build = Omit<EnvironmentBuild, "logBytes"> & { specHash: string };
 
 class BadRequest extends Error {}
+
+// Shell/runtime and cmux-internal variables that must never be overridden by an environment record
+// (mirrors cmux-platform src/server/environments/Secrets.ts).
+const UNSAFE_ENV_NAMES = new Set([
+  "PATH", "HOME", "SHELL", "ZDOTDIR", "GCONV_PATH", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_EXEC_PATH",
+  "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "IFS", "PROMPT_COMMAND", "PS4", "NODE_OPTIONS", "NODE_PATH",
+  "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONWARNINGS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
+  "JDK_JAVA_OPTIONS", "RUBYOPT", "RUBYLIB", "PERL5OPT", "PERL5LIB", "PERL5DB",
+]);
+const UNSAFE_ENV_PREFIX = /^(LD_|DYLD_|BASH_FUNC_|GIT_CONFIG_|CMUX_|ACPMUX_)/;
+const SECRET_ENV_SUFFIX = /(^|_)(API_KEY|APIKEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD)$/i;
+const SECRET_EXACT_WORDS = new Set(["KEY", "KEYS", "PASS", "PRIVATE", "AUTH", "DSN", "COOKIE", "COOKIES", "SESSION", "SIGNING", "SALT", "CERT", "CERTS"]);
+const SECRET_PREFIX_WORDS = ["APIKEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL"];
+const SECRET_URL_MARKERS = ["DATABASE", "DB", "POSTGRES", "MYSQL", "REDIS", "MONGO", "AMQP"];
+
+function looksSecretEnvName(name: string): boolean {
+  const upper = name.toUpperCase();
+  if (SECRET_ENV_SUFFIX.test(upper)) return true;
+  if (upper.split("_").some((word) => SECRET_EXACT_WORDS.has(word) || SECRET_PREFIX_WORDS.some((prefix) => word.startsWith(prefix)))) return true;
+  return upper.endsWith("_URL") && SECRET_URL_MARKERS.some((marker) => upper.includes(marker));
+}
+
+function assertPlainEnvEntry(field: "env" | "setEnv", k: string, v: unknown): asserts v is string {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) || typeof v !== "string") throw new BadRequest(`${field}.${k} must be a string with a valid name`);
+  if (UNSAFE_ENV_NAMES.has(k) || UNSAFE_ENV_PREFIX.test(k)) throw new BadRequest(`${field}.${k} is reserved`);
+  if (looksSecretEnvName(k)) throw new BadRequest(`${field}.${k} looks like a secret; store secrets in the vault instead of plain environment variables`);
+}
 
 function fnv(s: string, seed: number) {
   let h = seed;
@@ -93,6 +122,9 @@ class Envs {
   private logChars = new Map<string, number>();
   private refills = new Map<string, Promise<void>>();
   private setups = new Map<string, Promise<void>>();
+  /** Environment variable values and git tokens stay in memory and (when CLOUD_TS_SEAL_KEY is set) AES-256-GCM sealed storage — never plaintext in `env_environments`. */
+  private secretsMem = new Map<string, EnvSecrets>();
+  private secretsStore: Sealed<EnvSecrets>;
 
   constructor(private readonly ctx: FeatureCtx) {
     ctx.sql.exec(`
@@ -103,11 +135,25 @@ class Envs {
       CREATE TABLE IF NOT EXISTS env_prepared (machine_id TEXT NOT NULL, env_id TEXT NOT NULL, spec_hash TEXT NOT NULL, PRIMARY KEY (machine_id, env_id));
       CREATE TABLE IF NOT EXISTS env_threads (thread_id TEXT PRIMARY KEY, env_id TEXT NOT NULL);
     `);
+    this.secretsStore = sealed<EnvSecrets>(ctx, "environments");
   }
 
-  /** After a restart: builds that were running are over, and spares whose machine is gone are forgotten. */
-  recover() {
+  /** After a restart: load sealed env/tokens, scrub any legacy plaintext rows, mark interrupted builds failed, and drop orphan spares. */
+  async recover() {
     const { sql, control } = this.ctx;
+    for (const [id, sec] of await this.secretsStore.load()) this.secretsMem.set(id, sec);
+    for (const r of sql.all<{ id: string; json: string }>("SELECT id, json FROM env_environments")) {
+      const stored = JSON.parse(r.json) as Env;
+      const hasLegacyEnv = stored.env && Object.keys(stored.env).length > 0;
+      const hasLegacyToken = !!stored.gitToken;
+      if (hasLegacyEnv || hasLegacyToken) {
+        const sec: EnvSecrets = { env: { ...(stored.env ?? {}) }, gitToken: stored.gitToken ?? null };
+        this.secretsMem.set(r.id, sec);
+        this.secretsStore.put(r.id, sec);
+        const scrubbed: Env = { ...stored, env: {}, gitToken: null };
+        sql.run("UPDATE env_environments SET json = ? WHERE id = ?", JSON.stringify(scrubbed), r.id);
+      }
+    }
     for (const r of sql.all<{ json: string }>("SELECT json FROM env_builds")) {
       const b = JSON.parse(r.json) as Build;
       if (b.status === "ready" || b.status === "failed") continue;
@@ -119,9 +165,15 @@ class Envs {
 
   // ---------- records ----------
 
+  private hydrate(stored: Env): Env {
+    const sec = this.secretsMem.get(stored.id);
+    if (!sec) return stored;
+    return { ...stored, env: { ...sec.env }, gitToken: sec.gitToken };
+  }
+
   get(id: string): Env | undefined {
     const r = this.ctx.sql.get<{ json: string }>("SELECT json FROM env_environments WHERE id = ?", id);
-    return r && (JSON.parse(r.json) as Env);
+    return r && this.hydrate(JSON.parse(r.json) as Env);
   }
 
   /** By id or by name, among the environments the principal may see. */
@@ -134,13 +186,24 @@ class Envs {
   list(p: Principal | null): Env[] {
     return this.ctx.sql
       .all<{ json: string }>("SELECT json FROM env_environments")
-      .map((r) => JSON.parse(r.json) as Env)
+      .map((r) => this.hydrate(JSON.parse(r.json) as Env))
       .filter((e) => visibleTo(p, e.teamId))
       .sort((a, b) => a.createdAt - b.createdAt);
   }
 
   save(e: Env) {
-    this.ctx.sql.run("INSERT OR REPLACE INTO env_environments (id, team_id, name, json) VALUES (?, ?, ?, ?)", e.id, e.teamId, e.name, JSON.stringify(e));
+    const envKeys = Object.keys(e.env).sort();
+    const hasGitToken = !!e.gitToken;
+    const sec: EnvSecrets = { env: { ...e.env }, gitToken: e.gitToken };
+    if (envKeys.length > 0 || hasGitToken) {
+      this.secretsMem.set(e.id, sec);
+      this.secretsStore.put(e.id, sec);
+    } else {
+      this.secretsMem.delete(e.id);
+      this.secretsStore.del(e.id);
+    }
+    const stripped: Env = { ...e, env: {}, gitToken: null };
+    this.ctx.sql.run("INSERT OR REPLACE INTO env_environments (id, team_id, name, json) VALUES (?, ?, ?, ?)", e.id, e.teamId, e.name, JSON.stringify(stripped));
   }
 
   private saveBuild(b: Build) {
@@ -255,14 +318,12 @@ class Envs {
     }
     if (b.env !== undefined) {
       if (!b.env || typeof b.env !== "object" || Array.isArray(b.env)) throw new BadRequest("env must be an object of strings");
-      for (const [k, v] of Object.entries(b.env))
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || typeof v !== "string") throw new BadRequest(`env.${k} must be a string with a valid name`);
+      for (const [k, v] of Object.entries(b.env)) assertPlainEnvEntry("env", k, v);
       e.env = { ...b.env };
     }
     if (b.setEnv !== undefined) {
       if (!b.setEnv || typeof b.setEnv !== "object" || Array.isArray(b.setEnv)) throw new BadRequest("setEnv must be an object of strings");
-      for (const [k, v] of Object.entries(b.setEnv))
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || typeof v !== "string") throw new BadRequest(`setEnv.${k} must be a string with a valid name`);
+      for (const [k, v] of Object.entries(b.setEnv)) assertPlainEnvEntry("setEnv", k, v);
       e.env = { ...e.env, ...b.setEnv };
     }
     if (b.removeEnv !== undefined) {
@@ -561,6 +622,8 @@ class Envs {
 
   async remove(e: Env) {
     const { sql } = this.ctx;
+    this.secretsMem.delete(e.id);
+    this.secretsStore.del(e.id);
     sql.transaction(() => {
       sql.run("DELETE FROM env_environments WHERE id = ?", e.id);
       sql.run("DELETE FROM env_builds WHERE env_id = ?", e.id);
