@@ -309,8 +309,7 @@ final class DiffPageService: InternalPageProvider {
 
     /// What tab `key` shows (page-tab-route-v1, ``DiffTabRoute/of(root:remote:chatPatch:saved:restored:)``, #76283).
     func route(for key: String) -> String? {
-        tabs[key].flatMap { tab in DiffTabRoute.of(root: tab.machine == nil ? tab.repository?.root : nil, remote: tab.gitLink.flatMap { $0.isLocal ? nil : $0.machineID },
-                                                   chatPatch: tab.source.chatPatch, saved: tab.route?.savedPatch, restored: tab.route)?.encoded }
+        tabs[key].flatMap { DiffTabRoute.of(root: $0.machine == nil ? $0.repository?.root : nil, remote: $0.gitLink.flatMap { $0.isLocal ? nil : $0.machineID }, chatPatch: $0.source.chatPatch, saved: $0.route?.savedPatch, restored: $0.route)?.encoded }
     }
 
     /// A store tab came back on `route` (Reopen Closed, relaunch): it shows what that names, read again with its view.
@@ -418,9 +417,8 @@ final class DiffPageService: InternalPageProvider {
         let host = DiffTabHost(service: self, key: key)
         let tabRuntime = tab.runtime ?? runtime
         // A chat patch tab (``open(chatPatch:in:focus:created:failed:)``) needs no sidecar and no git.
-        let chat = tab.source.chatPatch != nil || tab.route?.isChatPatch == true
-        let (ready, lost) = tabRuntime.prepare(tab: tab.repository, source: tab.source, turn: tab.turn, restored: tab.route,
-                                               patches: patchStore) { self.services.machines.machineName($0) ?? $0 }
+        let chat = tab.route?.isChatPatch == true // a chat's own patch, or a restored one
+        let (ready, lost) = tabRuntime.prepare(tab: tab.repository, source: tab.source, turn: tab.turn, restored: tab.route, patches: patchStore) { self.services.machines.machineName($0) ?? $0 }
         let tabGit: (any DiffGitRunning)? = chat ? nil : tab.gitLink.map { DiffAgentGit(link: $0) } ?? diffGit
         let provider = DiffPageProvider(ready: ready, sidecar: chat ? nil : tabRuntime.sidecar, languages: tabRuntime.languages, host: host,
                                         stores: stores, git: tabGit, machine: tab.machine.map { machineName($0) }, chatPatch: chat, lost: lost)
