@@ -217,6 +217,36 @@ class MigrationVerificationTests(unittest.TestCase):
             self.assertEqual(len(report["warnings"]), 1)
             self.assertIn("showProjects", report["warnings"][0])
 
+    def test_clear_v2_onboarding_defaults_deletes_present_keys_only(self):
+        mod = load_module()
+        calls = []
+
+        class _Res:
+            def __init__(self, rc: int):
+                self.returncode = rc
+
+        def fake_run(cmd, **_kw):
+            calls.append(cmd)
+            if cmd[:2] == ["defaults", "read"]:
+                return _Res(0 if cmd[3] == "onboarding.v2.finished" else 1)
+            return _Res(0)
+
+        orig = mod.subprocess.run
+        mod.subprocess.run = fake_run
+        try:
+            prior = mod.clear_v2_onboarding_defaults("com.example.test")
+        finally:
+            mod.subprocess.run = orig
+
+        self.assertEqual(
+            prior,
+            {"onboarding.v2.finished": True, "onboarding.immersive.demoWorkspaceIDs": False},
+        )
+        self.assertIn(["defaults", "delete", "com.example.test", "onboarding.v2.finished"], calls)
+        self.assertNotIn(
+            ["defaults", "delete", "com.example.test", "onboarding.immersive.demoWorkspaceIDs"], calls
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

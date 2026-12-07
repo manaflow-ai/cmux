@@ -900,6 +900,21 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
     return state
 
 
+def clear_v2_onboarding_defaults(bundle_id: str = STABLE_BUNDLE_ID) -> dict[str, bool]:
+    """Read and clear cmux 2.0 onboarding completion keys so fresh-upgrade tests show v2.0 onboarding."""
+    prior: dict[str, bool] = {}
+    for key in ("onboarding.v2.finished", "onboarding.immersive.demoWorkspaceIDs"):
+        res = subprocess.run(
+            ["defaults", "read", bundle_id, key],
+            capture_output=True,
+            text=True,
+        )
+        prior[key] = res.returncode == 0
+        if res.returncode == 0:
+            subprocess.run(["defaults", "delete", bundle_id, key], capture_output=True, text=True)
+    return prior
+
+
 def backup_real_state(lab_dir: Path, *, backup_session: bool, backup_migration: bool) -> dict[str, Any]:
     backup_dir = lab_dir / "backup"
     meta_path = backup_dir / "manifest.json"
@@ -922,6 +937,11 @@ def backup_real_state(lab_dir: Path, *, backup_session: bool, backup_migration: 
             dst = backup_dir / "classic-migration"
             shutil.copytree(mig, dst)
             manifest["next_migration_backup"] = str(dst)
+        prefs = Path.home() / "Library" / "Preferences" / f"{STABLE_BUNDLE_ID}.plist"
+        manifest["had_prefs_plist"] = prefs.is_file()
+        if prefs.is_file():
+            shutil.copy2(prefs, backup_dir / prefs.name)
+            manifest["prefs_plist_backup"] = str(backup_dir / prefs.name)
 
     meta_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
@@ -943,6 +963,7 @@ def seed_classic_session(lab_dir: Path, *, fresh_next_state: bool = True) -> dic
         mig = next_migration_dir()
         if mig.exists():
             shutil.rmtree(mig)
+        clear_v2_onboarding_defaults()
 
     sha = sha256_file(sess_path)
     (lab_dir / "pre-upgrade-session.sha256").write_text(sha + "\n", encoding="utf-8")
@@ -1044,6 +1065,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         if mig.exists():
             shutil.rmtree(mig)
             print(f"Moved aside previous NEXT migration ledger (backed up under {lab_dir / 'backup'})")
+        cleared = clear_v2_onboarding_defaults()
+        if cleared.get("onboarding.v2.finished"):
+            print("Cleared onboarding.v2.finished so cmux 2.0 first-launch onboarding opens after upgrade.")
 
     cfg_path = next_config_path()
     if cfg_path.is_file():
@@ -1075,7 +1099,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         "     (or the top-right cmux menu bar icon > Check for Updates…)\n"
         "  3. Click 'Install and Relaunch' to upgrade in place to cmux NEXT "
         f"{state['next_version']} (build {state['next_build']}).\n"
-        "  4. When cmux NEXT launches, click 'Import' on the classic workspaces prompt.\n"
+        "  4. When cmux NEXT launches, walk through the cmux 2.0 onboarding and click 'Import'\n"
+        "     on the cmux Classic card in Stage 4 (or click 'Import' on the post-onboarding prompt if skipped).\n"
         "  5. This script will detect the upgrade and run terminal + browser verification automatically.\n"
         "     (Press Ctrl+C to stop the local feed server at any time.)\n",
         flush=True,
@@ -1207,6 +1232,13 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 print(f"Restored NEXT migration ledger: {mig}")
             else:
                 print(f"Cleared test NEXT migration ledger: {mig}")
+        if manifest.get("had_prefs_plist") and Path(manifest.get("prefs_plist_backup", "")).is_file():
+            subprocess.run(
+                ["defaults", "import", STABLE_BUNDLE_ID, manifest["prefs_plist_backup"]],
+                capture_output=True,
+                text=True,
+            )
+            print(f"Restored preferences domain: {STABLE_BUNDLE_ID}")
     else:
         print("No backup manifest found to restore.")
 
