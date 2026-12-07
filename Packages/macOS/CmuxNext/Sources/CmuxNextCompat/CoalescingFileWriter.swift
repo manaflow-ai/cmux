@@ -60,6 +60,7 @@ public nonisolated final class CoalescingFileWriter: Sendable {
     private let window: TimeInterval
     private let maximumQueuedBytes: Int
     private let onError: @Sendable (URL, any Error) -> Void
+    private let onDrained: @Sendable () -> Void
     private let state = Mutex<State>(State())
 
     /// - Parameters:
@@ -68,13 +69,16 @@ public nonisolated final class CoalescingFileWriter: Sendable {
     ///   - window: How long a first pending write waits for newer ones.
     ///   - maximumQueuedBytes: The pending bytes past which the queue drains without waiting.
     ///   - onError: Told when a write failed (the file keeps what it had).
+    ///   - onDrained: Called on the writer's queue after each nonempty batch, before reads can run.
     public init(queue: DispatchQueue? = nil, window: TimeInterval = CoalescingFileWriter.defaultWindow,
                 maximumQueuedBytes: Int = CoalescingFileWriter.defaultMaximumQueuedBytes,
+                onDrained: @escaping @Sendable () -> Void = {},
                 onError: @escaping @Sendable (URL, any Error) -> Void = { _, _ in }) {
         self.queue = queue ?? DispatchQueue(label: "com.cmuxterm.app.next.coalescing-file-writer", qos: .utility)
         self.window = window
         self.maximumQueuedBytes = maximumQueuedBytes
         self.onError = onError
+        self.onDrained = onDrained
     }
 
     /// Writes `data` to `url` (latest wins).
@@ -187,10 +191,10 @@ public nonisolated final class CoalescingFileWriter: Sendable {
             state.pendingBytes = 0
             return batch
         }
-        for job in batch {
-            perform(job)
-            state.withLock { $0.busy -= 1 }
-        }
+        guard !batch.isEmpty else { return }
+        for job in batch { perform(job) }
+        onDrained()
+        state.withLock { $0.busy -= batch.count }
     }
 
     private func appendBytes(_ data: Data, to url: URL) throws {

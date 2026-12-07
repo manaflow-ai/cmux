@@ -114,6 +114,31 @@ struct ChatTailDiskTests {
         #expect(!FileManager.default.fileExists(atPath: disk.url(for: "bad").path))
     }
 
+    @Test func saveBatchesRecheckTheDirectory() async throws {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let tail = Self.json(ChatTailCacheTests.tail(2))
+        let disk = AgentPaneTailDisk(directory: directory, files: 2, totalBytes: tail.compactText.utf8.count * 2)
+
+        disk.write(tail, for: "first")
+        disk.write(tail, for: "second")
+        await disk.settled()
+
+        // A relaunch can have two owners of this folder. The next batch must count
+        // files another process wrote since the last batch's checks.
+        let older = disk.url(for: "other-app")
+        try Data(tail.compactText.utf8).write(to: older)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: older.path)
+
+        disk.write(tail, for: "second")
+        disk.write(tail, for: "first")
+        await disk.settled()
+
+        #expect(!FileManager.default.fileExists(atPath: older.path))
+        #expect(await disk.read("first") == tail)
+        #expect(await disk.read("second") == tail)
+    }
+
     /// A quiet small chat is not pushed out by twenty chats written after it (Leo, 2026-11-13:
     /// "why cant small ones be faster too?"). A big chat that streams writes its file every few
     /// seconds and stayed among the newest twenty; a small one left alone fell out and opened
