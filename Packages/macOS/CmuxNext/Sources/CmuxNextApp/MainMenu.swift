@@ -76,7 +76,7 @@ enum MainMenu {
         ],
         .file: [
             "newTab", "newBrowserWorkspace", "newTab.default", "newSurface", "palette.newAgentChat", "palette.quickAgentChat",
-            "openFolder", "file.open", "macScreen.open", "remote.connect", "device.add", "closeTab", "closeWorkspace", "closeWindow",
+            "openFolder", "file.open", "remote.connect", "device.add", "closeTab", "closeWorkspace", "closeWindow",
             "reopenClosedWorkspace", "reopenClosedBrowserPanel", "home.stopAllAgents",
         ],
         .view: [
@@ -105,7 +105,7 @@ enum MainMenu {
     static func compactMainMenuItems(for menu: ActionMainMenu, registry: ActionRegistry) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         var lastCategory: ActionCategory?
-        for id in compactActionIDs[menu, default: []] {
+        for id in compactActionIDs[menu, default: []] where !PaletteOnlyActions.contains(id) {
             guard let descriptor = registry.descriptor(for: id), descriptor.mainMenu == menu,
                   let item = registry.makeMenuItem(for: id) else { continue }
             if let lastCategory, lastCategory != descriptor.category { items.append(.separator()) }

@@ -116,8 +116,8 @@ extension AgentPaneView {
         moved?()
         (bootReveals ? model.whenBootOrPainted : model.whenPainted) { [weak self] in
             guard let self, holdsPageAway else { return }
+            pageContent.frame = topBar.pageFrame(in: bounds) // back on-screen BEFORE clearing holdsPageAway so didSet syncs Chromium visible
             holdsPageAway = false
-            pageContent.frame = topBar.pageFrame(in: bounds)
             applyNativeRects() // the tab row's holes, taken while it was away, follow it back
             needsLayout = true
             moved?()
