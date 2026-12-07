@@ -860,6 +860,11 @@ def main():
         env = {"HOME": home, "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
                "SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1",
                "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_DEV_BACKEND_MODE": "local"}
+        if a.sessions:
+            # A tagged DEV build's reaper (DevBuildReaper) ends every process of the bundle, its terminal holder and
+            # shells too, once the app exits; a shipped build has none. Off for v1, so the update is the only thing
+            # that can end a session (teardown still ends everything at the end).
+            env["CMUX_DEV_KEEP_HELPERS"] = "1"
         if a.feed_latency_ms:
             # The app's own feed reads (the install click's, the read ahead) go to the loopback feed
             # too, not only Sparkle's: the pinned test feed (`UpdaterService.restorePinnedTestFeed`),
