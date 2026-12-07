@@ -1,0 +1,8 @@
+{
+  "title": "The sidebar account menu's first row and its submenu: the teams and Accounts… only, no browser profile options (Rename, Color, Icon, Manage Extensions) and no Create Team. Record it with: cmux-ci capture SHA --state tour:account-menu-teams-only",
+  "steps": [
+    {"title": "Launch", "wait": 3, "shot": false},
+    {"title": "The account menu", "rpc": {"method": "action.run", "params": {"action": "sidebar.profileMenu"}}, "wait": 1.5},
+    {"title": "Its first row's submenu", "rpc": {"method": "debug.object_menu", "params": {"folders": ["Default"]}}, "wait": 1.5}
+  ]
+}
