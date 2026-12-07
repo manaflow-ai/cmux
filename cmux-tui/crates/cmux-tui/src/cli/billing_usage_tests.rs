@@ -258,3 +258,22 @@ fn a_failed_included_read_is_named_missing() {
     assert!(summary.meters.iter().all(|meter| meter.id != "ai_models"));
     assert!(summary.missing.contains(&"models"));
 }
+
+/// Seeded secrets on the wire (cmux_egress::capture): the person's sign-in rides only in
+/// `Authorization` of the included-models read. tests/egress_seeded.json names this test for
+/// `cmux_tui::cli::billing_usage`.
+#[test]
+fn seeded_sign_in_rides_only_in_authorization() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    cmux_egress::capture::install().unwrap();
+    let sign_in = "SEEDbillingUsageBearer-6d1e";
+    let source =
+        crate::cli::inference_gateway::TokenSource::Command(format!("printf %s {sign_in}"));
+    // The capture server answers `200 {}`: an object, read as the included models' answer.
+    let _ = read_included_with(&source, &|_| None);
+    let sent = cmux_egress::capture::requests_to("cmux-platform-production.debussy.workers.dev");
+    assert!(sent.iter().any(|r| r.method == "GET" && r.target == INCLUDED_PATH), "{sent:?}");
+    let places = cmux_egress::capture::leaks(sign_in);
+    assert!(!places.is_empty(), "{sent:?}");
+    assert!(places.iter().all(|p| p.ends_with(": header authorization")), "{places:?}");
+}
