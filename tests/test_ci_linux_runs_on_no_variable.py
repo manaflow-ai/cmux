@@ -10,7 +10,7 @@ sees the count before NOW does:
 - the overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (a Rust-compiling job first reads
   `vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L ||`, `_XL` for musl builds: the size-matched label) is the one sanctioned
   variable (docs/design/ci-v2.md "Blacksmith is a switch, not a route"), optionally led by the Namespace
-  switch `|| vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (a second hosted
+  switch `|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (a second hosted
   overflow provider, the same kind of switch: unset, the job runs where it did; tests/test_ci_namespace_overflow_read.py);
 - `fromJSON(inputs.X)` reads a workflow input, `fromJSON(needs.J.outputs.X)` a job's output and `fromJSON('[...]')`
   a literal list, none of them a variable;
@@ -37,10 +37,11 @@ LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
 OVERFLOW_SWITCH = re.compile(
-    r"\|\|\s*(?:vars\.CI_OVERFLOW_LINUX_NS\s*\|\|\s*)?"
+    r"\|\|\s*(?:vars\.CI_GATE_LINUX\s*\|\|\s*)?"
     # A job in the L or XL size class first takes the size-matched overflow label while the switch is on.
     r"(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
+    # A secret-free job on the pr-control or gate JIT label overflows the same way (tests/test_ci_overflow_holds_no_secret.py).
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'(?:cmux-linux|cmux-gcp-(?:pr-control|gate)-jit-x64)'\s*}}\s*$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
@@ -190,9 +191,9 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.LINUX_RUNNER || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
-            "", fork + "vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+            "", fork + "vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
         # The Namespace switch alone, without the Blacksmith one behind it, is not the sanctioned tail.
-        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX_NS || 'cmux-linux' }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_GATE_LINUX || 'cmux-linux' }}")))
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertGreater(sum(linux_variable_lines().values()), 0)
