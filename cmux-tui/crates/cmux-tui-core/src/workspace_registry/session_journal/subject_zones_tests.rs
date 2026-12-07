@@ -116,6 +116,11 @@ fn run_backfill(registry: &WorkspaceRegistry) -> usize {
                 steps += 1;
                 continue;
             }
+            SubjectZoneBackfillStep::Keys { after } => {
+                key_step(registry, &reader, after);
+                steps += 1;
+                continue;
+            }
         };
         let rows = subject_zone_rows(&reader, after, through).unwrap();
         let mut chunks = rows.chunks(BACKFILL_COMMIT_ROWS).peekable();
@@ -127,6 +132,35 @@ fn run_backfill(registry: &WorkspaceRegistry) -> usize {
         steps += 1;
     }
     steps
+}
+
+/// One step of the pass in key order, as the owner's backfill makes it. Returns the zone rows it
+/// wrote and the longest one write held the registry's connection.
+fn key_step(
+    registry: &WorkspaceRegistry,
+    reader: &Connection,
+    after: Option<SubjectKeyCursor>,
+) -> (usize, std::time::Duration) {
+    let (rows, read_to) = subject_zone_rows_by_key(reader, after.as_ref()).unwrap();
+    // The rows of a step are in the order of the zone table's key.
+    assert!(
+        rows.windows(2).all(|pair| pair[0] < pair[1]),
+        "a step's zone rows are not in key order"
+    );
+    let mut longest = std::time::Duration::ZERO;
+    let mut chunks = rows.chunks(BACKFILL_COMMIT_ROWS).peekable();
+    if chunks.peek().is_none() {
+        registry.commit_subject_zone_key_step(&[], read_to.as_ref(), read_to.is_none()).unwrap();
+    }
+    while let Some(chunk) = chunks.next() {
+        let last = chunks.peek().is_none();
+        let hold = std::time::Instant::now();
+        registry
+            .commit_subject_zone_key_step(chunk, if last { read_to.as_ref() } else { None }, false)
+            .unwrap();
+        longest = longest.max(hold.elapsed());
+    }
+    (rows.len(), longest)
 }
 
 fn has_legacy_index(registry: &WorkspaceRegistry) -> bool {
@@ -189,24 +223,25 @@ fn a_large_registry_of_an_older_build_keeps_its_index_until_the_zones_are_backfi
     assert_reads_match_the_rows(&registry, "before the backfill");
     // Records appended beside the backfill get their zone rows at the append.
     append(&registry, 3_000, 200);
-    // A stop in the middle of the backfill: the next start settles the short tail that is left (its
-    // zones, not the index: the table is large) and the reads stay right.
+    // A stop in the middle of the backfill, after one step of the pass in key order: the next start
+    // changes nothing, the reads stay right, and the backfill goes on from its cursor.
     let reader =
         open_registry_database_read_only(&registry.session_journal_database_path().unwrap())
             .unwrap();
-    if let SubjectZoneBackfillStep::Range { after, through } =
-        registry.plan_subject_zone_backfill().unwrap()
-    {
-        let rows = subject_zone_rows(&reader, after, after + (through - after) / 2).unwrap();
-        registry.commit_subject_zone_backfill(&rows, Some(after + (through - after) / 2)).unwrap();
-    }
+    let SubjectZoneBackfillStep::Keys { after } = registry.plan_subject_zone_backfill().unwrap()
+    else {
+        panic!("a registry with the older build's index is not read in key order");
+    };
+    let (zone_rows, _) = key_step(&registry, &reader, after);
+    assert!(zone_rows > 0);
     drop(reader);
     drop(registry);
     let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
     assert!(has_legacy_index(&registry), "a start dropped the index of a large table");
+    assert!(!registry.subject_zones_complete_for_test());
     assert_reads_match_the_rows(&registry, "after a stop in the middle of the backfill");
-    // The backfill's last step drops the index, after it read it.
-    assert!(run_backfill(&registry) >= 1);
+    // The pass ends, the rows appended beside it are read, and the last step drops the index.
+    assert!(run_backfill(&registry) >= 3);
     assert!(!has_legacy_index(&registry), "the backfill left the index");
     assert!(registry.subject_zones_complete_for_test());
     assert_reads_match_the_rows(&registry, "after the backfill");
@@ -331,23 +366,24 @@ fn a_large_index_of_an_older_build_is_backfilled_in_short_steps_and_dropped_at_t
     {
         let reader = open_registry_database_read_only(&path).unwrap();
         for _ in 0..5 {
-            let SubjectZoneBackfillStep::Range { after, through } =
+            let SubjectZoneBackfillStep::Keys { after } =
                 registry.plan_subject_zone_backfill().unwrap()
             else {
                 break;
             };
-            let zone_rows = subject_zone_rows(&reader, after, through).unwrap();
-            let mut chunks = zone_rows.chunks(BACKFILL_COMMIT_ROWS).peekable();
-            while let Some(chunk) = chunks.next() {
-                let last = chunks.peek().is_none();
-                registry.commit_subject_zone_backfill(chunk, last.then_some(through)).unwrap();
-            }
+            key_step(&registry, &reader, after);
+            registry.connection.request_flush();
         }
     }
-    let cursor_at_stop = number(
-        &registry,
-        "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'journal_subject_zones_through'",
-    );
+    let cursor_at_stop: String = registry
+        .connection
+        .get()
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'journal_subject_zones_key_cursor'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     drop(registry);
     let opened = Instant::now();
     let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
@@ -363,21 +399,33 @@ fn a_large_index_of_an_older_build_is_backfilled_in_short_steps_and_dropped_at_t
     let wal_before = registry.connection.wal_frame_bytes();
     let reader = open_registry_database_read_only(&path).unwrap();
     let started = Instant::now();
-    let (mut steps, mut commits, mut longest, mut held) = (0, 0, Duration::ZERO, Duration::ZERO);
-    while let SubjectZoneBackfillStep::Range { after, through } =
-        registry.plan_subject_zone_backfill().unwrap()
-    {
-        let zone_rows = subject_zone_rows(&reader, after, through).unwrap();
-        let mut chunks = zone_rows.chunks(BACKFILL_COMMIT_ROWS).peekable();
-        while let Some(chunk) = chunks.next() {
-            let last = chunks.peek().is_none();
-            let hold = Instant::now();
-            registry.commit_subject_zone_backfill(chunk, last.then_some(through)).unwrap();
-            longest = longest.max(hold.elapsed());
-            held += hold.elapsed();
-            commits += 1;
+    let (mut steps, mut commits, mut longest) = (0, 0, Duration::ZERO);
+    loop {
+        match registry.plan_subject_zone_backfill().unwrap() {
+            SubjectZoneBackfillStep::Keys { after } => {
+                let (rows, hold) = key_step(&registry, &reader, after);
+                longest = longest.max(hold);
+                commits += rows.div_ceil(BACKFILL_COMMIT_ROWS);
+            }
+            SubjectZoneBackfillStep::Range { after, through } => {
+                let zone_rows = subject_zone_rows(&reader, after, through).unwrap();
+                let mut chunks = zone_rows.chunks(BACKFILL_COMMIT_ROWS).peekable();
+                if chunks.peek().is_none() {
+                    registry.commit_subject_zone_backfill(&[], Some(through)).unwrap();
+                }
+                while let Some(chunk) = chunks.next() {
+                    let last = chunks.peek().is_none();
+                    let hold = Instant::now();
+                    registry.commit_subject_zone_backfill(chunk, last.then_some(through)).unwrap();
+                    longest = longest.max(hold.elapsed());
+                    commits += 1;
+                }
+            }
+            SubjectZoneBackfillStep::DropIndex | SubjectZoneBackfillStep::Done => break,
         }
         steps += 1;
+        // As the owner's backfill does after a slice: the syncer checkpoints what is due.
+        registry.connection.request_flush();
     }
     let backfill = started.elapsed();
     let backfill_wal = registry.connection.wal_frame_bytes() - wal_before;
@@ -407,12 +455,16 @@ fn a_large_index_of_an_older_build_is_backfilled_in_short_steps_and_dropped_at_t
     println!(
         "subject_zones_large: subject_rows={subject_rows} registry_file_bytes={file_before} \
          open_before_the_backfill={first_open:?} backfill: {steps} steps, {commits} commits in \
-         {backfill:?} (registry connection held {held:?} in all, longest hold {longest:?}), \
+         {backfill:?} (longest hold of the registry connection {longest:?}), \
          wal_frame_bytes={backfill_wal} zone_rows={zone_rows}; the last step: the index read with \
          no lock in {warm:?}, dropped in one hold of {drop_hold:?}, wal_frame_bytes={drop_wal}; \
          the open after: {dropping_open:?}, free_pages_after={free_pages} ({} bytes); reads after: {:?}",
         free_pages * page_bytes,
         read.elapsed(),
+    );
+    println!(
+        "subject_zones_large: wal_file_high_water_bytes={}",
+        registry.connection.wal_file_bytes().1
     );
     drop(registry);
     let _ = fs::remove_dir_all(&root);

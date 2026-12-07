@@ -539,7 +539,8 @@ impl Mux {
     /// rows remain.
     pub(super) fn backfill_subject_zones(&self) -> anyhow::Result<bool> {
         use crate::workspace_registry::session_journal::subject_zones::{
-            BACKFILL_COMMIT_ROWS, SubjectZoneBackfillStep, subject_zone_rows, warm_legacy_index,
+            BACKFILL_COMMIT_ROWS, SubjectZoneBackfillStep, subject_zone_rows,
+            subject_zone_rows_by_key, warm_legacy_index,
         };
         let started = Instant::now();
         let mut reader = None;
@@ -566,15 +567,46 @@ impl Mux {
                 reader = Some(crate::workspace_registry::open_registry_database_read_only(&path)?);
             }
             let Some(reader) = reader.as_ref() else { continue };
-            let SubjectZoneBackfillStep::Range { after, through } = step else {
-                // The last step: the index's pages are read here, with no lock, and freed under it.
-                warm_legacy_index(reader)?;
-                self.workspace_registry
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .drop_legacy_subject_index()?;
-                self.request_registry_flush();
-                return Ok(false);
+            let (after, through) = match step {
+                SubjectZoneBackfillStep::Range { after, through } => (after, through),
+                SubjectZoneBackfillStep::Keys { after } => {
+                    // The older build's index in its own order: the zone rows follow each other.
+                    let (rows, read_to) = subject_zone_rows_by_key(reader, after.as_ref())?;
+                    let mut chunks = rows.chunks(BACKFILL_COMMIT_ROWS).peekable();
+                    if chunks.peek().is_none() {
+                        self.workspace_registry
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .commit_subject_zone_key_step(
+                                &[],
+                                read_to.as_ref(),
+                                read_to.is_none(),
+                            )?;
+                    }
+                    while let Some(chunk) = chunks.next() {
+                        let last = chunks.peek().is_none();
+                        self.workspace_registry
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .commit_subject_zone_key_step(
+                                chunk,
+                                if last { read_to.as_ref() } else { None },
+                                false,
+                            )?;
+                    }
+                    wrote = true;
+                    continue;
+                }
+                SubjectZoneBackfillStep::Done | SubjectZoneBackfillStep::DropIndex => {
+                    // The last step: the index's pages are read here, with no lock, and freed under it.
+                    warm_legacy_index(reader)?;
+                    self.workspace_registry
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .drop_legacy_subject_index()?;
+                    self.request_registry_flush();
+                    return Ok(false);
+                }
             };
             let rows = subject_zone_rows(reader, after, through)?;
             let mut chunks = rows.chunks(BACKFILL_COMMIT_ROWS).peekable();

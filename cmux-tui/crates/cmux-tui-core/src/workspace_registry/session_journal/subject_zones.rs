@@ -30,8 +30,14 @@
 //! - Its open by this build ([`settle_subject_zones`]) writes the zones of a
 //!   small table at once and drops the index. For a large one the open
 //!   changes nothing, and the owner's index backfill writes the zones in the
-//!   background, a step of sequences at a time from a durable cursor, with
-//!   the index kept and used by reads. Its last step drops the index:
+//!   background from a durable cursor, with the index kept and used by
+//!   reads. It reads the older build's index in the index's own order
+//!   `(kind, id, sequence)`, which is the order of the zone table's key, so
+//!   the zone rows it writes follow each other on the table's last pages
+//!   (read in sequence order they would be a page each: 94 GB of
+//!   write-ahead log for 17 million of them in a test, 2026-12-07). The
+//!   rows appended since that pass began are then read in sequence order.
+//!   Its last step drops the index:
 //!   dropping it frees each of its pages, which it has to read, so the
 //!   backfill first reads the whole index on a connection of its own (no
 //!   lock; the pages are then in the page cache) and only then drops it
@@ -78,6 +84,20 @@ const BACKFILL_STEP_SEQUENCES: i64 = 16 * ZONE_SEQUENCES;
 /// Zone rows one backfill transaction writes: each is a page of its own at
 /// worst, and the transaction holds the registry lock.
 pub(crate) const BACKFILL_COMMIT_ROWS: usize = 256;
+
+/// Entries of the older build's index one step of the pass in key order reads.
+const KEY_STEP_ENTRIES: usize = 200_000;
+
+/// Meta: where the pass in key order is, `[kind, id, sequence]` of the last
+/// index entry it read.
+const KEY_CURSOR_META_KEY: &str = "journal_subject_zones_key_cursor";
+
+/// Meta: the newest subject row when the pass in key order began. Each later
+/// row was appended beside the pass and is read in sequence order after it.
+const KEY_HEAD_META_KEY: &str = "journal_subject_zones_key_head";
+
+/// A position in the older build's index: `(kind, id, sequence)`.
+pub(crate) type SubjectKeyCursor = (String, String, i64);
 
 const SUBJECT_ZONES_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS journal_subject_zones (
        kind TEXT NOT NULL,
@@ -301,10 +321,51 @@ pub(crate) enum SubjectZoneBackfillStep {
     Done,
     /// The subject rows after `after` up to `through` have to be read.
     Range { after: i64, through: i64 },
+    /// The entries of the older build's index after `after` have to be read,
+    /// in the index's order ([`subject_zone_rows_by_key`]).
+    Keys { after: Option<SubjectKeyCursor> },
     /// The zones are whole and an older build's index is still there: read
     /// it ([`warm_legacy_index`]), then drop it
     /// ([`WorkspaceRegistry::drop_legacy_subject_index`]).
     DropIndex,
+}
+
+/// The zone rows of the next [`KEY_STEP_ENTRIES`] entries of the older
+/// build's index after `after`, in the order of the zone table's key, and
+/// the last entry read (`None` at the index's end). Read on a connection of
+/// the backfill's own (no registry lock).
+pub(crate) fn subject_zone_rows_by_key(
+    connection: &Connection,
+    after: Option<&SubjectKeyCursor>,
+) -> anyhow::Result<(Vec<SubjectZoneRow>, Option<SubjectKeyCursor>)> {
+    let mut statement = connection.prepare_cached(
+        "SELECT kind, id, sequence FROM journal_subject_index
+         INDEXED BY journal_subject_index_by_subject_sequence
+         WHERE ?1 IS NULL OR (kind, id, sequence) > (?1, ?2, ?3)
+         ORDER BY kind ASC, id ASC, sequence ASC
+         LIMIT ?4",
+    )?;
+    let (kind, id, sequence) = match after {
+        Some((kind, id, sequence)) => (Some(kind.as_str()), Some(id.as_str()), Some(*sequence)),
+        None => (None, None, None),
+    };
+    let mut entries =
+        statement.query(params![kind, id, sequence, i64::try_from(KEY_STEP_ENTRIES)?])?;
+    let mut rows: Vec<SubjectZoneRow> = Vec::new();
+    let mut last = None;
+    while let Some(entry) = entries.next()? {
+        let (kind, id, sequence): (String, String, i64) =
+            (entry.get(0)?, entry.get(1)?, entry.get(2)?);
+        let zone = sequence / ZONE_SEQUENCES;
+        let repeats = rows.last().is_some_and(|(last_kind, last_id, last_zone)| {
+            *last_zone == zone && *last_id == id && *last_kind == kind
+        });
+        if !repeats {
+            rows.push((kind.clone(), id.clone(), zone));
+        }
+        last = Some((kind, id, sequence));
+    }
+    Ok((rows, last))
 }
 
 /// Read every page of the older build's index, on a connection of the
@@ -371,6 +432,15 @@ impl WorkspaceRegistry {
             set_meta(&db, CAUGHT_UP_META_KEY, "1")?;
             return after_the_zones(&db);
         }
+        // Nothing zoned yet and the older build's index is there: read it in its own order first.
+        if after == 0 && legacy_index_exists(&db)? {
+            if meta_value(&db, KEY_HEAD_META_KEY)?.is_none() {
+                set_meta(&db, KEY_HEAD_META_KEY, &newest.to_string())?;
+            }
+            let cursor = meta_value(&db, KEY_CURSOR_META_KEY)?
+                .and_then(|value| serde_json::from_str::<SubjectKeyCursor>(&value).ok());
+            return Ok(SubjectZoneBackfillStep::Keys { after: cursor });
+        }
         Ok(SubjectZoneBackfillStep::Range {
             after,
             through: newest.min(after.saturating_add(BACKFILL_STEP_SEQUENCES)),
@@ -397,6 +467,45 @@ impl WorkspaceRegistry {
         }
         if let Some(through) = through {
             set_meta(&tx, THROUGH_META_KEY, &through.to_string())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Write `rows` of a step of the pass in key order in one transaction,
+    /// and with the step's last rows move its cursor to `read_to`. With no
+    /// entry left (`finished`) the pass ends: every row up to the newest one
+    /// at its start has its zone row, and the rows after are read in
+    /// sequence order.
+    pub(crate) fn commit_subject_zone_key_step(
+        &self,
+        rows: &[SubjectZoneRow],
+        read_to: Option<&SubjectKeyCursor>,
+        finished: bool,
+    ) -> anyhow::Result<()> {
+        let db = self.connection.get();
+        let tx = db.unchecked_transaction()?;
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT OR IGNORE INTO journal_subject_zones(kind, id, zone) VALUES(?1, ?2, ?3)",
+            )?;
+            for (kind, id, zone) in rows {
+                insert.execute(params![kind, id, zone])?;
+            }
+        }
+        if let Some(read_to) = read_to {
+            set_meta(&tx, KEY_CURSOR_META_KEY, &serde_json::to_string(read_to)?)?;
+        }
+        if finished {
+            let head = meta_value(&tx, KEY_HEAD_META_KEY)?
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(0);
+            // At least 1: a cursor of 0 would start the pass again.
+            set_meta(&tx, THROUGH_META_KEY, &head.max(1).to_string())?;
+            tx.execute(
+                "DELETE FROM meta WHERE key IN (?1, ?2)",
+                [KEY_CURSOR_META_KEY, KEY_HEAD_META_KEY],
+            )?;
         }
         tx.commit()?;
         Ok(())
