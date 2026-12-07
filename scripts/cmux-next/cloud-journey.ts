@@ -8884,6 +8884,31 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         J.record({ step, status: "skip", ms: Date.now() - t0, detail: `pool read failed: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
       }
     };
+    // The model stub stands in for the model; the app takes no such step. Its set-up and its queued retry answers ran
+    // in line after the login, 9 to 14 s between login_ready and session_start in prod journeys (run 47607970464:
+    // 7.5 s and 3.7 s). Claude's starts it beside the login now; "stub base URL kept" still runs after both, so a
+    // settings.json the login install rewrote is pointed back before the start.
+    const stubWanted = Boolean(modelStub && provider && !only.has("chat") && stubOn !== created.id);
+    const stubSetUp = async () => {
+      await J.step("model stub on the machine", async () => {
+        const port = await setUpModelStub(created.id, exec);
+        stubPort = port;
+        return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
+      });
+      if (stubPort && provider === "claude" && stubRetries) {
+        await J.step("stub retry answers queued (429, 529)", async () => {
+          const r = await exec(stubFaultsProgram(stubPort!));
+          const n = /@@faults (\d+)/.exec(r.stdout)?.[1];
+          if (!n) throw new Error(`the stub took no faults: ${(/@@nofaults (.*)/.exec(r.stdout)?.[1] ?? r.stdout.slice(-200)) || r.stderr.slice(-200)}`);
+          stubRetriesQueued = true;
+          return { value: null, detail: `${n} faults queued: the first turn answers 429 rate_limit_error, then 529 overloaded_error, then the script` };
+        });
+      }
+    };
+    // Codex keeps the order: its stub set-up writes config.toml, which "Codex names the stub's model" edits after it.
+    const stubEarly = stubWanted && provider === "claude" ? stubSetUp() : null;
+    // Awaited before session_start; a throw is kept for that await, not left unhandled while the login runs.
+    stubEarly?.catch(() => {});
     /** The copy path's launcher check, started once the login is installed; the start waits for it. */
     let loginSeen: Promise<unknown> | null = null;
     J.firstText.mark("login");
@@ -9006,22 +9031,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return { value: null, detail: 'model = "stub-model"; model_provider stays "cmux" (the edge, the placeholder key)' };
       });
     }
-    if (modelStub && provider && !only.has("chat") && stubOn !== created.id) {
-      await J.step("model stub on the machine", async () => {
-        const port = await setUpModelStub(created.id, exec);
-        stubPort = port;
-        return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
-      });
-      if (stubPort && provider === "claude" && stubRetries) {
-        await J.step("stub retry answers queued (429, 529)", async () => {
-          const r = await exec(stubFaultsProgram(stubPort!));
-          const n = /@@faults (\d+)/.exec(r.stdout)?.[1];
-          if (!n) throw new Error(`the stub took no faults: ${(/@@nofaults (.*)/.exec(r.stdout)?.[1] ?? r.stdout.slice(-200)) || r.stderr.slice(-200)}`);
-          stubRetriesQueued = true;
-          return { value: null, detail: `${n} faults queued: the first turn answers 429 rate_limit_error, then 529 overloaded_error, then the script` };
-        });
-      }
-    }
+    if (stubEarly) await stubEarly;
+    else if (stubWanted) await stubSetUp();
     if (modelStub && provider === "claude" && !only.has("chat") && stubPort) {
       // Incident hosted#1677: on a warm spare whose daemon restarted, settings.json lost the stub's base URL between
       // the stub step and the start, and every reply was a 401 from the machine's own route. Point it back first.
