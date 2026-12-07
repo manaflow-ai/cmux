@@ -1,0 +1,17 @@
+{
+  "id": "chat-one-reload-per-change",
+  "title": "The agent chat's list reloads once for a change and not at all for none: a token far from a moving reader waits, a reload with nothing new leaves the list alone, the rows in memory stay bounded around the reader, and the chat's newest turns keep their rows for Jump to bottom",
+  "source": [
+    "regression:chat-one-reload-per-change"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/ChatOneReloadTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptRows.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/ChatOneReloadTests.swift"
+  ]
+}
