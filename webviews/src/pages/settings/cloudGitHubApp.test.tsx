@@ -43,9 +43,7 @@ test("Proxy GitHub login is off by default and explains that tokens stay local",
   const page = await openCloud(github());
   const row = shareRow(page.container);
   expect(row).not.toBeNull();
-  expect(row!.textContent).toContain(
-    "Proxy each Cloud chat's repo via this Mac's gh login; your token stays local.",
-  );
+  expect(row!.textContent).toContain("Proxy each Cloud chat's repo via this Mac's gh login; your token stays local.");
   // Unset in the person's file: the page draws the schema's default, off.
   const toggle = row!.querySelector<HTMLElement>('[role="switch"]');
   if (toggle) expect(toggle.getAttribute("aria-checked")).toBe("false");
