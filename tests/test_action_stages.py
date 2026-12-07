@@ -66,6 +66,18 @@ class Summary(unittest.TestCase):
         early, late = dict(reply(wait=800.0), since_launch_s=4.0), dict(reply(), since_launch_s=90.0)
         self.assertEqual(stages.timeline([early, {"refused": True}, late]), [[4.0, 800.0, 6.0, 14.0], [90.0, 1.0, 6.0, 14.0]])
 
+    def test_only_a_round_that_applied_is_undone(self):
+        missed = reply(missing=("local", "commit", "chrome"), local=None, commit=None, chrome=None)
+        self.assertTrue(stages.applied(reply()))
+        self.assertFalse(stages.applied(missed))
+        self.assertFalse(stages.applied({"refused": True}))
+        self.assertEqual(stages.made(stages.summary([reply(), missed, {"refused": True}])), 1)
+
+    def test_a_picture_standing_in_for_content_misses_the_target(self):
+        row = stages.summary([dict(reply(), stand_in_at_chrome="launch_image"), reply()])
+        self.assertEqual(row["stand_ins"], ["chrome:launch_image"])
+        self.assertIn("a picture stood in", row["target"]["why"][-1])
+
     def test_compare_pairs_the_rows_both_arms_ran(self):
         small = {"split_right": stages.summary([reply()]), "rename": stages.summary([{"error": "x"}])}
         large = {"split_right": stages.summary([reply(commit=90.0, chrome=100.0, frames=6)]), "rename": stages.summary([reply()])}

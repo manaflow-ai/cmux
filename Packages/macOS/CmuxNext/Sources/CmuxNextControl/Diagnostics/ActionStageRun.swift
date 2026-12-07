@@ -58,15 +58,20 @@ public final class ActionStageRun {
         /// `CLOCK_UPTIME_RAW` nanoseconds at which the registry started the run's action, once known (the action
         /// budget's sample, written at the commit after the run).
         public var dispatchedAt: (@MainActor () -> UInt64?)?
+        /// What stands in for the content now, if anything (a kept picture of what showed before, a launch image), read
+        /// at the `chrome` frame and when the run ends: `stand_in_at_chrome`, `stand_in_at_end`. Nil: the content itself
+        /// or its own loading state shows.
+        public var standIn: (@MainActor () -> String?)?
 
         public init(changed: @escaping @MainActor () -> Bool, acked: (@MainActor () -> Bool)? = nil,
                     content: (@MainActor () -> Bool)? = nil, focused: (@MainActor () -> Bool)? = nil,
-                    dispatchedAt: (@MainActor () -> UInt64?)? = nil) {
+                    dispatchedAt: (@MainActor () -> UInt64?)? = nil, standIn: (@MainActor () -> String?)? = nil) {
             self.changed = changed
             self.acked = acked
             self.content = content
             self.focused = focused
             self.dispatchedAt = dispatchedAt
+            self.standIn = standIn
         }
     }
 
@@ -78,6 +83,7 @@ public final class ActionStageRun {
     private var workFailure: String?
     private var ticks = 0
     private var framesToChrome: Int?
+    private var standInAtChrome: String?
     private var refresh: Double?
     private var continuation: CheckedContinuation<Bool, Never>?
     private var passes: MainRunLoopObserver?
@@ -100,12 +106,12 @@ public final class ActionStageRun {
     ///   - probes: What to read.
     ///   - perform: The action.
     /// - Returns: `{id, ok, timed_out, input_wait_ms, local_in_turn, stages_ms, frames_to_chrome, refresh_ms,
-    ///   work_failure, missing}`; `ok` is false when a stage the probes have was not reached.
+    ///   work_failure, stand_in_at_chrome, stand_in_at_end, missing}`; `ok` is false when a stage the probes have was not reached.
     public func run(id: String, sentAt: Double?, timeoutMilliseconds: Double, probes: Probes,
                     perform: @MainActor () -> [ActionWork]?) async -> JSONValue {
         guard self.probes == nil else { return .object(["error": .string("a staged run is already running")]) }
         let begun = ActionBudgetMonitor.now()
-        (start, marks, localInTurn, workFailure, ticks, framesToChrome) = (begun, [:], false, nil, 0, nil)
+        (start, marks, localInTurn, workFailure, ticks, framesToChrome, standInAtChrome) = (begun, [:], false, nil, 0, nil, nil)
         self.probes = probes
         let signposter = Signposter.action
         let interval = signposter.begin(.actionStages, "id=\(id)")
@@ -189,6 +195,7 @@ public final class ActionStageRun {
         if marks[.local] != nil, marks[.chrome] == nil {
             mark(.chrome)
             framesToChrome = ticks
+            standInAtChrome = probes.standIn?()
         }
         readLate()
         endIfReached()
@@ -241,6 +248,8 @@ public final class ActionStageRun {
             "frames_to_chrome": framesToChrome.map { .number(Double($0)) } ?? .null,
             "refresh_ms": refresh.map { .number($0 * 1_000) } ?? .null,
             "work_failure": workFailure.map(JSONValue.string) ?? .null,
+            "stand_in_at_chrome": standInAtChrome.map(JSONValue.string) ?? .null,
+            "stand_in_at_end": probes?.standIn?().map(JSONValue.string) ?? .null,
             "missing": .array(unreached.map { .string($0.rawValue) }),
         ])
     }

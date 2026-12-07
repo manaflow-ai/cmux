@@ -242,7 +242,9 @@ extension DebugNewTab {
             acked: { controller.content?.focusedPane.map { !ProvisionalPane.isStandIn($0.pane.handle) && !($0.currentTabKey.map { ProvisionalTab.isProvisional($0) } ?? false) } ?? true },
             content: mode == "none" ? nil : { stageContentReady(controller, services, prompted: traced ? prompted.withLock { $0 } : nil) },
             focused: params["focus"]?.boolValue == false ? nil : { stageFocused(controller) },
-            dispatchedAt: { services.actionBudget.recent(16).last { $0.sequence >= runs }?.startUptimeNanos })
+            dispatchedAt: { services.actionBudget.recent(16).last { $0.sequence >= runs }?.startUptimeNanos },
+            // A picture where content belongs: the window or the pane keeping what showed before, or a launch image.
+            standIn: { controller.root.paintHold.kept != nil ? "window_kept_picture" : controller.content?.focusedPane.flatMap { $0.view.paintHold.kept != nil ? "pane_kept_picture" : $0.view.launchImageView != nil ? "launch_image" : nil } })
         let reply = await ActionStageRun().run(id: params["id"]?.stringValue ?? params["run"]?.stringValue ?? "key", sentAt: params["sent_at"]?.doubleValue,
                                        timeoutMilliseconds: params["timeout_ms"]?.doubleValue ?? 10_000, probes: probes) {
             var ran = true

@@ -52,6 +52,17 @@ def pct(values, q):
     return round(values[min(len(values) - 1, int(round(q * (len(values) - 1))))], 2) if values else None
 
 
+def applied(reply) -> bool:
+    """Whether a staged run's result held in the app (its `local` stage was reached): only then is there something for
+    the action that undoes it to undo (pure)."""
+    return isinstance(reply, dict) and number((reply.get("stages_ms") or {}).get("local")) is not None
+
+
+def made(row: dict) -> int:
+    """How many of a row's rounds applied (pure)."""
+    return int((((row or {}).get("stages_ms") or {}).get("local") or {}).get("n") or 0)
+
+
 def spread(values) -> dict | None:
     """{p50, p95, max, n} of the numbers in `values`, None when there is none (pure)."""
     values = [v for v in values if number(v) is not None]
@@ -97,6 +108,10 @@ def summary(replies: list) -> dict:
     kinds = sorted({str(r.get("content_kind")) for r in ran if r.get("content_kind")})
     if kinds:
         out["content_kinds"] = kinds
+    stand_ins = sorted({f"{when}:{r[key]}" for r in ran for when, key in (("chrome", "stand_in_at_chrome"), ("end", "stand_in_at_end")) if r.get(key)})
+    if stand_ins:
+        # A picture stood where content belongs (Aziz, 2026-12-07: live content or an honest loading state only).
+        out["stand_ins"] = stand_ins
     failures = sorted({str(r.get("work_failure"))[:160] for r in ran if r.get("work_failure")})
     if failures:
         out["work_failures"] = failures[:3]
@@ -129,6 +144,8 @@ def target(row: dict) -> dict:
     frames = (row.get("frames_to_chrome") or {}).get("p95")
     if frames is not None and frames > TARGET_FRAMES:
         why.append(f"the chrome showed {frames:g} display frames after the key at p95 (target {TARGET_FRAMES})")
+    if row.get("stand_ins"):
+        why.append(f"a picture stood in for the content ({', '.join(row['stand_ins'])})")
     return {"ok": not why, "why": why}
 
 
@@ -210,7 +227,7 @@ class Driver:
         row("close_tab", lambda: stage("close_tab", "tab_removed", key=("w", "command")))
         row("new_terminal_tab", lambda: stage("new_terminal_tab", "tab", run="newSurface", content="prompt"))
         row("switch_tab", lambda: stage("switch_tab", "tab", run="nextSurface"), rounds=self.rounds * 2)
-        for _ in range(self.rows["new_terminal_tab"].get("ran") or 0):  # only the tabs that row made
+        for _ in range(made(self.rows["new_terminal_tab"])):  # only the tabs that row made
             act("closeTab")
         time.sleep(0.5)
         row("new_browser_tab", lambda: stage("new_browser_tab", "tab", run="openBrowser", url=arm.pages.url()), after=lambda: act("closeTab"))
@@ -227,7 +244,7 @@ class Driver:
         flip = iter(["resizePaneRight", "resizePaneLeft"] * self.rounds)
         row("resize_divider", lambda: stage("resize_divider", "resized", run=next(flip), content="none"))
         row("zoom_pane", lambda: stage("zoom_pane", "zoom", run="toggleSplitZoom", content="none"), rounds=self.rounds + self.rounds % 2)
-        if (self.rows["zoom_pane"].get("ran") or 0) % 2:  # a row cut short left the pane zoomed
+        if made(self.rows["zoom_pane"]) % 2:  # a row cut short left the pane zoomed
             act("toggleSplitZoom")
         row("move_tab", lambda: stage("move_tab", "pane_added", run="tab.moveToNewSplit"), before=lambda: act("newSurface"),
             after=lambda: act("closePane"))
@@ -269,10 +286,10 @@ class Driver:
         made = arm.act("splitBrowserRight", url=arm.pages.url())
         time.sleep(2)  # the page loaded: the rows measure the layout beside a live page, not its first load
         for _ in range(self.rounds):
-            self.row_once("chromium_split_right", lambda: stage("chromium_split_right", "pane_added", key=("d", "command")))
-            self.row_once("chromium_close_split", lambda: stage("chromium_close_split", "tab_removed", key=("w", "command")))
-            self.row_once("chromium_split_down", lambda: stage("chromium_split_down", "pane_added", key=("d", "command", "shift")))
-            self.row_once("chromium_close_split", lambda: stage("chromium_close_split", "tab_removed", key=("w", "command")))
+            for name, key in (("chromium_split_right", ("d", "command")), ("chromium_split_down", ("d", "command", "shift"))):
+                # The close runs only on a split that applied: else Cmd-W would close what was there before.
+                if applied(self.row_once(name, lambda name=name, key=key: stage(name, "pane_added", key=key))):
+                    self.row_once("chromium_close_split", lambda: stage("chromium_close_split", "tab_removed", key=("w", "command")))
         self.close_rows()
         if made.get("error"):
             for name in ("chromium_split_right", "chromium_split_down", "chromium_close_split"):
@@ -283,8 +300,10 @@ class Driver:
     # A row whose rounds are interleaved with another row's keeps its replies until `close_rows`.
 
     def row_once(self, name: str, body):
-        self.rows.setdefault("_open", {}).setdefault(name, []).append(body())
+        reply = body()
+        self.rows.setdefault("_open", {}).setdefault(name, []).append(reply)
         time.sleep(0.4)
+        return reply
 
     def close_rows(self):
         for name, replies in (self.rows.pop("_open", None) or {}).items():
@@ -301,9 +320,10 @@ class Driver:
             self.stage("close_workspace", "workspace", run="closeWorkspace", confirm=True))
 
 
-LAUNCH_ROWS = (("launch_split_right", "pane_added", ("d", "command")), ("launch_close_split", "tab_removed", ("w", "command")),
-               ("launch_split_down", "pane_added", ("d", "command", "shift")), ("launch_close_split", "tab_removed", ("w", "command")),
-               ("launch_new_tab", "tab", ("t", "command")), ("launch_close_tab", "tab_removed", ("w", "command")))
+# (the row, what it expects, its key, the row of the Cmd-W that undoes it)
+LAUNCH_ROWS = (("launch_split_right", "pane_added", ("d", "command"), "launch_close_split"),
+               ("launch_split_down", "pane_added", ("d", "command", "shift"), "launch_close_split"),
+               ("launch_new_tab", "tab", ("t", "command"), "launch_close_tab"))
 
 
 def timeline(replies: list) -> list:
@@ -326,14 +346,20 @@ def measure_launch(arm, began: float, seconds: float = 120.0) -> dict:
     replies: dict = {}
     misses = 0
     while time.monotonic() - began < seconds and misses < 6:
-        for name, expect, key in LAUNCH_ROWS:
-            reply = driver.stage(name, expect, key=key)
-            if isinstance(reply, dict):
-                reply["since_launch_s"] = round(time.monotonic() - began, 1)
-            if not isinstance(reply, dict) or reply.get("refused") or reply.get("error") or reply.get("missing"):
-                misses += 1
-            replies.setdefault(name, []).append(reply)
-            time.sleep(0.3)
+        for name, expect, key, undo in LAUNCH_ROWS:
+            steps = [(name, expect, key)]
+            while steps:
+                row, wanted, press = steps.pop(0)
+                reply = driver.stage(row, wanted, key=press)
+                if isinstance(reply, dict):
+                    reply["since_launch_s"] = round(time.monotonic() - began, 1)
+                if not isinstance(reply, dict) or reply.get("refused") or reply.get("error") or reply.get("missing"):
+                    misses += 1
+                replies.setdefault(row, []).append(reply)
+                time.sleep(0.3)
+                # The Cmd-W runs only on a create that applied: else it would close what was there before.
+                if row == name and applied(reply):
+                    steps.append((undo, "tab_removed", ("w", "command")))
     rows = {name: dict(summary(values), timeline=timeline(values)) for name, values in replies.items()}
     for name, row in rows.items():
         get = lambda stage, row=row: ((row.get("stages_ms") or {}).get(stage) or {})  # noqa: E731
