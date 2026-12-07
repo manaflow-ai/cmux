@@ -864,6 +864,13 @@ export function installChallengeParams(user: string, install: string, team?: str
   return { user, install, ...(team ? { team } : {}) };
 }
 
+/** The scoped mint, when its team is the team the journey's machines are made in (API_TEAM, the --team the main Api
+ *  sends); else none. Without --team the machine is made in the account's default team, and a shared-team token reads
+ *  it as cloud.machine.not_found (journey-production after cmux#73656, runs 47719151382 and 47720091478). */
+export function scopedInstallForMachines<S extends { team: string }>(scoped: S | undefined, apiTeam: string | undefined): S | undefined {
+  return scoped && apiTeam && scoped.team === apiTeam ? scoped : undefined;
+}
+
 /** Keep the shared-team install token and its expiry when the scoped mint succeeds. */
 export function activeInstallToken<T extends { token: string; expiresAt: number; team?: string }>(install: T, scoped?: { token: string; expiresAt: number; team: string }): T {
   return scoped ? { ...install, ...scoped } : install;
@@ -7131,6 +7138,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const signIn = argValue("--sign-in", argv) ?? "password";
   if (signIn !== "password" && signIn !== "oidc") throw new Error(`--sign-in ${signIn}: password or oidc`);
   const freshAccount = argv.includes("--fresh-account");
+  /** --team-idle-policy on: with --idle-pause, a team whose cloud.idlePause is off gets it on (the run's own test team). */
+  const teamIdlePolicyOn = argValue("--team-idle-policy", argv) === "on";
   // --first-run: the first-run receipts leg after the first exec (cloud-journey-first-run.ts).
   const firstRun = argv.includes("--first-run");
   if (freshAccount && signIn !== "password") throw new Error("--fresh-account signs up and in with a password: drop --sign-in oidc");
@@ -7683,7 +7692,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       scopedInstall = { token: tok.body.access_token as string, expiresAt: expiresAtMs(Number(tok.body.expires_at)), team: scopedTeam };
       return { value: null, detail: `team ${scopedTeam} via ${via}, minted in ${ms} ms` };
     }).catch(() => undefined);
-    const activeInstall = activeInstallToken(install, scopedInstall);
+    const activeInstall = activeInstallToken(install, scopedInstallForMachines(scopedInstall, api.team));
     const installApi = new Api(backend.api, activeInstall.team ?? team);
     installApi.bearer = activeInstall.token;
     installApi.expiresAt = expiresAtMs(activeInstall.expiresAt);
@@ -8877,6 +8886,31 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         J.record({ step, status: "skip", ms: Date.now() - t0, detail: `pool read failed: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
       }
     };
+    // The model stub stands in for the model; the app takes no such step. Its set-up and its queued retry answers ran
+    // in line after the login, 9 to 14 s between login_ready and session_start in prod journeys (run 47607970464:
+    // 7.5 s and 3.7 s). Claude's starts it beside the login now; "stub base URL kept" still runs after both, so a
+    // settings.json the login install rewrote is pointed back before the start.
+    const stubWanted = Boolean(modelStub && provider && !only.has("chat") && stubOn !== created.id);
+    const stubSetUp = async () => {
+      await J.step("model stub on the machine", async () => {
+        const port = await setUpModelStub(created.id, exec);
+        stubPort = port;
+        return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
+      });
+      if (stubPort && provider === "claude" && stubRetries) {
+        await J.step("stub retry answers queued (429, 529)", async () => {
+          const r = await exec(stubFaultsProgram(stubPort!));
+          const n = /@@faults (\d+)/.exec(r.stdout)?.[1];
+          if (!n) throw new Error(`the stub took no faults: ${(/@@nofaults (.*)/.exec(r.stdout)?.[1] ?? r.stdout.slice(-200)) || r.stderr.slice(-200)}`);
+          stubRetriesQueued = true;
+          return { value: null, detail: `${n} faults queued: the first turn answers 429 rate_limit_error, then 529 overloaded_error, then the script` };
+        });
+      }
+    };
+    // Codex keeps the order: its stub set-up writes config.toml, which "Codex names the stub's model" edits after it.
+    const stubEarly = stubWanted && provider === "claude" ? stubSetUp() : null;
+    // Awaited before session_start; a throw is kept for that await, not left unhandled while the login runs.
+    stubEarly?.catch(() => {});
     /** The copy path's launcher check, started once the login is installed; the start waits for it. */
     let loginSeen: Promise<unknown> | null = null;
     J.firstText.mark("login");
@@ -8999,22 +9033,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return { value: null, detail: 'model = "stub-model"; model_provider stays "cmux" (the edge, the placeholder key)' };
       });
     }
-    if (modelStub && provider && !only.has("chat") && stubOn !== created.id) {
-      await J.step("model stub on the machine", async () => {
-        const port = await setUpModelStub(created.id, exec);
-        stubPort = port;
-        return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
-      });
-      if (stubPort && provider === "claude" && stubRetries) {
-        await J.step("stub retry answers queued (429, 529)", async () => {
-          const r = await exec(stubFaultsProgram(stubPort!));
-          const n = /@@faults (\d+)/.exec(r.stdout)?.[1];
-          if (!n) throw new Error(`the stub took no faults: ${(/@@nofaults (.*)/.exec(r.stdout)?.[1] ?? r.stdout.slice(-200)) || r.stderr.slice(-200)}`);
-          stubRetriesQueued = true;
-          return { value: null, detail: `${n} faults queued: the first turn answers 429 rate_limit_error, then 529 overloaded_error, then the script` };
-        });
-      }
-    }
+    if (stubEarly) await stubEarly;
+    else if (stubWanted) await stubSetUp();
     if (modelStub && provider === "claude" && !only.has("chat") && stubPort) {
       // Incident hosted#1677: on a warm spare whose daemon restarted, settings.json lost the stub's base URL between
       // the stub step and the start, and every reply was a 401 from the machine's own route. Point it back first.
@@ -9891,7 +9911,20 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         // A fresh team starts with it on (cmux#51850, Leo 2026-11-23: "well, if this is the whole point of the product,
         // then obviously, yes."): the journey never turns it on for a new team, so an off here is kink K8 back.
         if (freshAccount) throw new Error("a brand-new team's cloud.idlePause is off: new teams should start with it on (K8, cmux#51850)");
-        throw new Error("team policy cloud.idlePause is off for this team (a team made before new teams started with it on): turn it on for this team or run --fresh-account");
+        // --team-idle-policy on: the run's own test team, made before new teams started with it on, is set as a new
+        // person's team is (cmux#51850). Prod idle_pause dispatch 47774458060 (2026-12-07) went red here on the agent's
+        // team, so no pause or resume row was timed. Without the flag any other team's policy is left alone.
+        if (teamIdlePolicyOn && typeof got?.policy?.version === "number") {
+          await api.op("team.policy.update", {
+            changes: [{ key: "cloud.idlePause", value: { value: true, mode: "default" } }],
+            expected_version: got.policy.version,
+            reason: "cloud journey --team-idle-policy on: the test team set as a new team starts",
+          }, `${tag}-idle-policy`);
+          const after = await api.read("team.policy.get", {});
+          if (after?.policy?.values?.["cloud.idlePause"]?.value !== true) throw new Error("team.policy.update answered, but cloud.idlePause still reads off");
+          return { value: true, detail: `cloud.idlePause was off; turned on for this test team (--team-idle-policy on, version ${got.policy.version} -> ${after.policy.version})` };
+        }
+        throw new Error("team policy cloud.idlePause is off for this team (a team made before new teams started with it on): turn it on for this team, pass --team-idle-policy on, or run --fresh-account");
       }).catch(() => false);
       // The port of the model stub this walk stopped for the wait (modelStubStop), started again with the next message.
       let stubPort = 0;
