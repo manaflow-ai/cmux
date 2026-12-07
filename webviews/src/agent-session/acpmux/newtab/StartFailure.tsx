@@ -1,7 +1,7 @@
 import { StartRecovery } from "../StartRecovery";
 import { useT } from "../i18n";
 import { ErrorDetails } from "../conversation/ErrorDetails";
-import { startFailureView } from "../startFailure";
+import { startFailureView, type StartFailureView } from "../startFailure";
 
 /// A New Tab start that failed: who it was for, the raw words, and whether it was on this Mac.
 /// `retry` runs the same request again with the same draft, folder and model.
@@ -15,6 +15,7 @@ export type NewTabStartFailure = {
   /// What actually failed, for Details (startFailure.ts `startFailureCause`).
   cause?: string;
   local: boolean;
+  refusedFolder?: { peer: string; cwd: string; outsideRoots: boolean };
   retry?: () => void;
 };
 
@@ -27,25 +28,32 @@ export type NewTabStartFailure = {
 export function StartFailure({
   failure,
   name,
+  onChooseFolder,
   onInstall,
   onDismiss,
 }: {
   failure: NewTabStartFailure;
   /// The agent's display name ("Claude Code").
   name: string;
+  onChooseFolder?(): void;
   onInstall?(): void;
   onDismiss(): void;
 }) {
   const t = useT();
-  const view = failure.harness
-    ? startFailureView(t, {
-        harness: failure.harness,
-        name,
-        error: failure.error,
-        ...(failure.code ? { code: failure.code } : {}),
-        ...(failure.cause ? { cause: failure.cause } : {}),
-      })
-    : { sentence: failure.error };
+  const view: StartFailureView = failure.refusedFolder
+    ? {
+        sentence: failure.refusedFolder.outsideRoots ? t("error.cwdOutsideRoots") : t("error.sshFolderUnavailable"),
+        detail: failure.cause ?? failure.error,
+      }
+    : failure.harness
+      ? startFailureView(t, {
+          harness: failure.harness,
+          name,
+          error: failure.error,
+          ...(failure.code ? { code: failure.code } : {}),
+          ...(failure.cause ? { cause: failure.cause } : {}),
+        })
+      : { sentence: failure.error };
   const install = view.notInstalled && failure.local && onInstall;
   // One line, as every notice over the box is (BrowseFailure): the box below never moves for it.
   return (
@@ -60,6 +68,13 @@ export function StartFailure({
         />
       )}
       <span role="alert">{view.sentence}</span>{" "}
+      {failure.refusedFolder && onChooseFolder && (
+        <>
+          <button type="button" className="acpmux-folder-choice-button" onClick={onChooseFolder}>
+            {t("switch.action.chooseFolder")}
+          </button>{" "}
+        </>
+      )}
       {install && (
         <>
           <button type="button" className="acpmux-folder-choice-button" onClick={onInstall}>

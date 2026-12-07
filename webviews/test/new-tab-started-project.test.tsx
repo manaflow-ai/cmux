@@ -191,10 +191,12 @@ test("a project the person picks and starts a chat in is the next New Tab's defa
   expect(page.folder).toBe(PICKED);
 });
 
-test.each([
-  ["clear the folder", undefined],
-  ["pick an absolute path", "/work/current"],
-] as const)("an SSH New Tab can %s and send to the same machine", async (_action, cwd) => {
+async function openSshNewTab(
+  callNative: Parameters<
+    typeof import("../src/agent-session/acpmux/newtab/screenActions").newTabScreenActions
+  >[0]["callNative"],
+  onBrowseProject?: () => Promise<string>,
+) {
   const { createRoot } = await import("react-dom/client");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   const { newTabScreenActions } = await import("../src/agent-session/acpmux/newtab/screenActions");
@@ -206,15 +208,8 @@ test.each([
     peerKinds: { [peer]: "ssh" as const },
     peerConnected: { [peer]: true },
   };
-  const starts: unknown[] = [];
   const actions = newTabScreenActions({
-    callNative: async (method, params) => {
-      if (method === "chat.new") {
-        starts.push(params);
-        return "ssh-started";
-      }
-      return undefined;
-    },
+    callNative,
     cwd: HOME,
     leave: noop,
     selectSession: noop,
@@ -225,7 +220,14 @@ test.each([
   root = createRoot(host);
   await act(async () =>
     root!.render(
-      <NewTabScreen snapshot={snapshot} omnibar={EMPTY_OMNIBAR} lastAgent="claude" home={HOME} {...actions} />,
+      <NewTabScreen
+        snapshot={snapshot}
+        omnibar={EMPTY_OMNIBAR}
+        lastAgent="claude"
+        home={HOME}
+        {...(onBrowseProject ? { onBrowseProject } : {})}
+        {...actions}
+      />,
     ),
   );
   const machineButton = () =>
@@ -238,33 +240,59 @@ test.each([
   await act(async () => choice!.click());
   const folderButton = host.querySelector<HTMLButtonElement>('.nt-location [aria-label="Folder"]')!;
   expect(folderButton.textContent).toContain("old-checkout");
+  const field = host.querySelector<MarkdownFieldElement>(".nt-field")!;
+  for (let turn = 0; turn < 200 && !(field.acpmuxMarkdownField && field.querySelector("[contenteditable]")); turn++)
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  const editable = field.querySelector("[contenteditable]")!;
+  const typePrompt = (prompt: string) =>
+    act(async () => {
+      field.acpmuxMarkdownField!.focus();
+      field.acpmuxMarkdownField!.type(prompt);
+    });
+  return { peer, recent, machineButton, folderButton, editable, typePrompt };
+}
+
+const pressEnter = (field: Element) =>
+  act(async () =>
+    field.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
+  );
+
+function typeFolderPath(search: HTMLInputElement, value: string) {
+  const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+  return act(async () => {
+    setValue.call(search, value);
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+}
+
+test.each([
+  ["clear the folder", undefined],
+  ["pick an absolute path", "/work/current"],
+] as const)("an SSH New Tab can %s and send to the same machine", async (_action, cwd) => {
+  const starts: unknown[] = [];
+  const { peer, machineButton, folderButton, editable, typePrompt } = await openSshNewTab(async (method, params) => {
+    if (method === "chat.new") {
+      starts.push(params);
+      return "ssh-started";
+    }
+    return undefined;
+  });
   await act(async () => folderButton.click());
 
   const search = document.querySelector<HTMLInputElement>(".acpmux-location-menu .acpmux-location-search")!;
-  const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
-  const typePath = async (value: string) => {
-    await act(async () => {
-      setValue.call(search, value);
-      search.dispatchEvent(new window.Event("input", { bubbles: true }));
-    });
-  };
-  const enterPath = async () =>
-    act(async () =>
-      search.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
-    );
   const suggestions = () => [...document.querySelectorAll('[role="option"]')].map((row) => row.textContent);
-  await typePath("~/unsupported");
+  await typeFolderPath(search, "~/unsupported");
   expect(suggestions()).not.toContain("~/unsupported");
   expect(document.querySelector(".acpmux-location-menu")?.textContent).toContain(
     "Use the folder’s full path, starting with /.",
   );
-  await enterPath();
+  await pressEnter(search);
   expect(folderButton.textContent).toContain("old-checkout");
 
   if (cwd) {
-    await typePath(cwd);
+    await typeFolderPath(search, cwd);
     expect(suggestions()).toContain(cwd);
-    await enterPath();
+    await pressEnter(search);
     expect(folderButton.textContent).toContain("current");
   } else {
     const clear = [...document.querySelectorAll<HTMLButtonElement>(".acpmux-location-menu button")].find(
@@ -276,22 +304,73 @@ test.each([
   }
   expect(machineButton().textContent).toContain(peer);
 
-  const field = host.querySelector<MarkdownFieldElement>(".nt-field")!;
-  for (let turn = 0; turn < 200 && !(field.acpmuxMarkdownField && field.querySelector("[contenteditable]")); turn++)
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  await act(async () => {
-    field.acpmuxMarkdownField!.focus();
-    field.acpmuxMarkdownField!.type("check the working directory");
-  });
-  await act(async () =>
-    field
-      .querySelector("[contenteditable]")!
-      .dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
-  );
+  await typePrompt("check the working directory");
+  await pressEnter(editable);
   expect(starts).toHaveLength(1);
   expect(starts[0]).toMatchObject({ harness: "claude", peer });
   if (cwd) expect(starts[0]).toHaveProperty("cwd", cwd);
   else expect(starts[0]).not.toHaveProperty("cwd");
+});
+
+test.each([
+  ["remote.cwd_missing", "cwd", "This folder isn’t available on the selected machine."],
+  ["remote.cwd_outside_roots", "cwd", "This folder is outside the folders this machine serves."],
+  ["remote.cwd_missing", "additionalDirectories", undefined],
+] as const)("an SSH New Tab handles %s for %s", async (reason, field, sentence) => {
+  const { AcpmuxRpcError } = await import("../src/agent-session/acpmux/handoff/protocol");
+  const starts: unknown[] = [];
+  const messages: unknown[] = [];
+  const technical = `${field} is refused by test-ssh`;
+  let localBrowse = 0;
+  const { peer, recent, machineButton, folderButton, editable, typePrompt } = await openSshNewTab(
+    async (method, params) => {
+      if (method === "chat.new") {
+        starts.push(params);
+        if (starts.length === 1)
+          throw new AcpmuxRpcError({ code: -32602, message: technical, data: { reason, field } });
+        return "ssh-recovered";
+      }
+      if (method === "chat.send") messages.push(params);
+      return undefined;
+    },
+    async () => {
+      localBrowse += 1;
+      return "/local-folder";
+    },
+  );
+  const draft = "check the working directory";
+  await typePrompt(draft);
+  await pressEnter(editable);
+
+  expect(starts).toEqual([expect.objectContaining({ peer, cwd: recent })]);
+  expect(messages).toHaveLength(0);
+  const failure = host.querySelector(".acpmux-start-failure")!;
+  expect(failure.querySelector("[data-error-detail]")?.textContent).toContain(technical);
+  const chooseFolder = [...failure.querySelectorAll("button")].find(
+    (button) => button.textContent === "Choose Folder…",
+  );
+  if (!sentence) {
+    expect(chooseFolder).toBeUndefined();
+    return;
+  }
+  expect(failure.querySelector('[role="alert"]')?.textContent).toBe(sentence);
+  expect(chooseFolder).toBeDefined();
+  await act(async () => chooseFolder!.click());
+  const search = document.querySelector<HTMLInputElement>(".acpmux-location-menu .acpmux-location-search")!;
+  expect(search).toBeTruthy();
+  expect(localBrowse).toBe(0);
+  expect(starts).toHaveLength(1);
+  expect(editable.textContent).toBe(draft);
+
+  await typeFolderPath(search, "/work/current");
+  await pressEnter(search);
+  expect(folderButton.textContent).toContain("current");
+  expect(machineButton().textContent).toContain(peer);
+  expect(host.querySelector(".acpmux-start-failure")).toBeNull();
+  expect(starts).toHaveLength(1);
+  await pressEnter(editable);
+  expect(starts[1]).toMatchObject({ peer, cwd: "/work/current" });
+  expect(messages).toEqual([expect.objectContaining({ text: draft, expectedSessionId: "ssh-recovered" })]);
 });
 
 // Lucas 2026-11-27: "if the user selects a folder (without even sending), that should be the new default on the
