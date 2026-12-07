@@ -1404,6 +1404,32 @@ export class Ops {
     };
   }
 
+  /** Removes one chat, or every chat that ended in an error (`errored`): the record and its log; machines stay. */
+  async chatDelete(a: { thread?: string; errored?: boolean }) {
+    if (a.thread) {
+      const t = await this.thread(a.thread);
+      try {
+        await this.client.deleteThread(t.id);
+      } catch (e) {
+        // The chat was just read, so a "no such route" here is the backend's: one older than this command, not a chat that is gone.
+        if (e instanceof CloudError && e.noRoute) throw new OpError("server.unavailable", "this backend cannot remove chats yet (it is older than this command); the chat is still there", EXIT.unavailable, { route: "DELETE /v1/threads/:id" });
+        throw toOpError(e, `chat ${t.id}`, false);
+      }
+      return { deleted: [t.id], failed: [] as string[] };
+    }
+    if (!a.errored) throw new OpError("usage", "name a chat, or pass errored to remove every chat that failed", EXIT.usage);
+    const all = await this.core("chats", this.client.threads());
+    const deleted: string[] = [];
+    const failed: string[] = [];
+    for (const t of all.filter((x) => x.status === "error")) {
+      await this.client.deleteThread(t.id).then(
+        () => deleted.push(t.id),
+        () => failed.push(t.id),
+      );
+    }
+    return { deleted, failed };
+  }
+
   async chatInterrupt(a: { thread: string }) {
     const t = await this.thread(a.thread);
     await this.core(`chat ${t.id}`, this.client.cancel(t.id));

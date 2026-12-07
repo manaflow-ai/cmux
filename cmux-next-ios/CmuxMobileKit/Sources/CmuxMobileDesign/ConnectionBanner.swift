@@ -28,6 +28,17 @@ public struct ConnectionBannerState: Sendable, Hashable {
         Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac, waitsOutGrace: true)
     }
     public static let offline = Self(symbol: "wifi.slash", showsSpinner: false, text: "Offline", offersRetry: true)
+    /// A list or page whose rows stay on screen while it reads again: "Updating…" in the same top
+    /// toast as "Reconnecting…", with nothing to tap (Aziz, 2026-12-05: "the updating chip below is
+    /// redundant ui. we already have a toast in the app that's also used in chief and says
+    /// "Reconnecting", so we should use that same toast as well when updating is happening").
+    /// A screen shows it only once the read has run for ``QuietStatusGate/threshold`` (a quick
+    /// refresh shows nothing), never while a pull to refresh's wheel turns, and only when no
+    /// connection state applies: "Reconnecting…", "Offline" and the rest win (one toast at a time).
+    /// `id` is the toast's accessibility identifier (`home.updating`, `workspaces.updating`).
+    public static func updating(id: String, identity: String? = nil) -> Self {
+        Self(symbol: nil, showsSpinner: true, text: String(localized: "Updating…"), identity: identity ?? id, elementID: id)
+    }
     /// The focused Mac is offline. `why`: the Mac's own reason, when it said one (`MacOfflineReason`'s
     /// short words and symbol: "Asleep" under the moon, "cmux isn't open"); else "Offline" under the moon.
     public static func macOffline(_ mac: String, identity: String? = nil, why: (text: String, symbol: String)? = nil) -> Self {
@@ -114,7 +125,7 @@ public struct ConnectionBanner: View {
         .padding(.horizontal, 16)
         .accessibilityElement(children: action != nil ? .contain : .combine)
         .accessibilityAddTraits(.updatesFrequently)
-        .modifier(BannerIdentifier(id: state.elementID))
+        .modifier(BannerIdentifier(id: state.elementID ?? "connection.banner"))
     }
 
     private var action: (() -> Void)? { state.offersRetry ? retry : nil }
@@ -178,7 +189,8 @@ public struct ConnectionBanner: View {
     }
 }
 
-/// A page's line keeps its own accessibility identifier; a connection banner has none.
+/// A page's line keeps its own accessibility identifier; a connection banner is `connection.banner`
+/// (WorkspacesLargeTypeUITests measures it against the list under it).
 private struct BannerIdentifier: ViewModifier {
     let id: String?
 

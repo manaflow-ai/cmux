@@ -182,7 +182,7 @@ test("the hosted backend's codes are the card's codes", () => {
 });
 
 test.each([
-  [401, "auth.required", "sign in", "not_signed_in", "Cloud v2 did not accept this cmux account"],
+  [401, "auth.required", "sign in", "not_signed_in", "Cloud did not accept this cmux account"],
   [403, "auth.sso_required", "Your team requires single sign-on. Sign in again.", "not_signed_in", "requires single sign-on"],
   [403, "team.not_member", "You are not a member of this team.", "cloud_team_switching", "not a member"],
   [503, "owner.unreachable", "Cloud could not reach this account. Try again.", "cloud_plan_unavailable", "could not reach"],

@@ -1038,7 +1038,7 @@
           },
           "help": {
             "key": "settings.mobile.allowIPhoneConnections.help",
-            "text": "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once."
+            "text": "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once."
           },
           "summary": {
             "key": "settings.mobile.allowIPhoneConnections.summary",
@@ -1056,6 +1056,7 @@
         },
         {
           "key": "mobile.siteDataHandoff",
+          "note": "On by default (T45, Aziz 2026-12-06: a phone the person approved does what the Mac does, \"everything should be allowed by default\"). An explicit false in cmux-next.json or from MDM still turns it off.",
           "title": {
             "key": "settings.mobile.siteDataHandoff",
             "text": "Share Cookies and Site Data on iPhone"
@@ -1069,7 +1070,7 @@
             "text": "Shares cookies and site storage when opening on iPhone"
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "iphone",
             "phone",
@@ -1131,6 +1132,37 @@
             "allow",
             "pair",
             "automatic"
+          ]
+        },
+        {
+          "key": "mobile.startFromPhone",
+          "note": "Starting cmux from a phone (mac-standby-v1, cmux-next-ios/PROTOCOL.md and SECURITY.md \"Starting cmux from a phone\"; decided by Aziz, iOS owner, 2026-12-04). On, with Allow iPhone Connections and a signed-in account: the app registers its login item (MobileStandbyAgent, Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist, which runs the bundled cmux-mobile-host standby) and hostd makes a standby key and standby.json. The helper keeps this Mac listed for paired phones after the app quits and after login, holds no account credential, and starts the app hidden (open -g -j) for a paired phone's signed request. Off: the login item is removed and both files deleted. It cannot wake a sleeping Mac. On by default (T45, Aziz 2026-12-06: \"everything should be allowed by default\"); an explicit false in cmux-next.json or from MDM keeps it off.",
+          "title": {
+            "key": "settings.mobile.startFromPhone",
+            "text": "Let Your Phone Start cmux"
+          },
+          "help": {
+            "key": "settings.mobile.startFromPhone.help",
+            "text": "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep."
+          },
+          "summary": {
+            "key": "settings.mobile.startFromPhone.summary",
+            "text": "Paired phones can start cmux when it isn't open"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "start",
+            "launch",
+            "open",
+            "quit",
+            "login",
+            "restart",
+            "background",
+            "standby"
           ]
         },
         {

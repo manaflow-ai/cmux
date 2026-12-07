@@ -126,10 +126,48 @@ const radioRows = () => [...document.querySelectorAll<HTMLElement>('[role="menui
 const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')];
 const sizeRow = (size: string) => menuItems().find((row) => row.querySelector(`[data-cloud-size='${size}']`))!;
 
-test("the trigger shows the picked summary when something is overridden", async () => {
-  const { container } = await openMenu({ team: "acme", size: "md" });
-  expect(container.querySelector("[data-menu='cloudOptions']")?.textContent).toContain("Acme · M");
-});
+// cmux#75258 (Austin, 2026-12-05): the sliders trigger read "AUSTIN" (a picked team) beside its icon, after
+// cmux#74552's icon-only fix never landed. It is the icon only in every state: nothing picked, a size, a team, a
+// snapshot, all of them, and the plan lock. What is overridden is in its accessible name and tooltip, never drawn.
+// A snapshot's name is known once the Snapshot submenu has listed them, so those states open it and check again.
+const triggerStates: { name: string; value: CloudOptionsState; plan?: CloudPlanView; summary?: string }[] = [
+  { name: "nothing picked", value: {} },
+  { name: "a size", value: { size: "sm" }, summary: "S" },
+  { name: "a team", value: { team: "acme" }, summary: "Acme" },
+  { name: "a snapshot", value: { snapshot: "snap_1" }, summary: "nightly" },
+  {
+    name: "team, size and snapshot",
+    value: { team: "acme", size: "md", snapshot: "snap_1" },
+    summary: "Acme · M · nightly",
+  },
+  {
+    name: "no Cloud plan (locked)",
+    value: { team: "acme", size: "md" },
+    plan: { state: "none", id: null, maxSize: null },
+    summary: "Acme · M",
+  },
+];
+for (const state of triggerStates)
+  test(`the trigger draws no text beside its icon: ${state.name}`, async () => {
+    const { container } = await openMenu(state.value, state.plan);
+    const trigger = () => container.querySelector<HTMLElement>("button[data-menu='cloudOptions']")!;
+    const expectIconOnly = () => {
+      expect(trigger().textContent?.trim()).toBe("");
+      // Only the sliders icon and, when locked, the lock: no text span of any kind.
+      for (const child of trigger().children)
+        expect(["acpmux-cloud-options-icon", "acpmux-cloud-options-lock"]).toContain(child.className);
+      expect(trigger().querySelector(".acpmux-cloud-options-icon")).not.toBeNull();
+    };
+    expectIconOnly();
+    if (state.value.snapshot) {
+      await openSubmenu(translate("cloudOptions.snapshot"));
+      expectIconOnly();
+    }
+    const label = translate("cloudOptions.label");
+    const name = state.summary ? `${label}: ${state.summary}` : label;
+    expect(trigger().getAttribute("aria-label")).toBe(name);
+    expect(trigger().getAttribute("title")).toBe(name);
+  });
 
 test("sizes past the plan's largest show lock pills and open that plan's upgrade on click", async () => {
   const { calls } = await openMenu();

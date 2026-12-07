@@ -38,6 +38,8 @@ public struct LiveAPI: Sendable {
         public var removed: Bool?
         /// The computer the Mac runs on (added 2026-10-21): shared by its cmux builds of one account; lists do not group by it.
         public var machineId: String?
+        /// The Mac's standby helper is connected (`mac-standby-v1`): cmux is not open there, but a paired phone can start it.
+        public var standby: Bool?
         /// Why the Mac is offline, as it said before it let go (PROTOCOL.md "Why a Mac is offline"): `quit`, `sleep`,
         /// `connections_off`, `signed_out`. Only on an offline Mac, and on an online one with `sleep` (asleep, its socket
         /// still half open). Read it through ``reading``, never on its own.
