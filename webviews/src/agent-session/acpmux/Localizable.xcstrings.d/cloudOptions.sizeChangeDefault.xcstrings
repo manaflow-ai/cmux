@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "annotation.pageElement" : {
-      "comment" : "Agent pane: label over a browser design mode pick (a page element, not selected text) in the annotations list",
+    "cloudOptions.sizeChangeDefault" : {
+      "comment" : "Agent pane: Cloud options machine size menu row that opens Settings > Machines > Default Machine Size",
       "extractionState" : "manual",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Page element:"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "عنصر في الصفحة:"
+            "value" : "تغيير الحجم الافتراضي…"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Element stranice:"
+            "value" : "Promijeni zadanu veličinu…"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sideelement:"
+            "value" : "Skift standardstørrelse…"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Seitenelement:"
+            "value" : "Standardgröße ändern…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change default size…"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Elemento de la página:"
+            "value" : "Cambiar tamaño predeterminado…"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Élément de la page :"
+            "value" : "Modifier la taille par défaut…"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Elemento della pagina:"
+            "value" : "Cambia dimensione predefinita…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ページ要素:"
+            "value" : "デフォルトのサイズを変更…"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ធាតុទំព័រ៖"
+            "value" : "ប្ដូរទំហំលំនាំដើម…"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "페이지 요소:"
+            "value" : "기본 크기 변경…"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sideelement:"
+            "value" : "Endre standardstørrelse…"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Element strony:"
+            "value" : "Zmień domyślny rozmiar…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Elemento da página:"
+            "value" : "Alterar tamanho padrão…"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Элемент страницы:"
+            "value" : "Изменить размер по умолчанию…"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "องค์ประกอบของหน้า:"
+            "value" : "เปลี่ยนขนาดเริ่มต้น…"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sayfa öğesi:"
+            "value" : "Varsayılan boyutu değiştir…"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Елемент сторінки:"
+            "value" : "Змінити типовий розмір…"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Phần tử trang:"
+            "value" : "Đổi kích thước mặc định…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "页面元素："
+            "value" : "更改默认大小…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "頁面元素："
+            "value" : "變更預設大小…"
           }
         }
       }

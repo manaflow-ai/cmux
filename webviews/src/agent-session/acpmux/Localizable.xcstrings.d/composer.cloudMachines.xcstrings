@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "annotation.selectedText" : {
-      "comment" : "Agent pane: label over an annotation's selected text in the annotations list",
+    "composer.cloudMachines" : {
+      "comment" : "Agent pane",
       "extractionState" : "manual",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Selected text:"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "النص المحدد:"
+            "value" : "أجهزة السحابة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Odabrani tekst:"
+            "value" : "Cloud mašine"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Markeret tekst:"
+            "value" : "Cloud-maskiner"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ausgewählter Text:"
+            "value" : "Cloud-Maschinen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud machines"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Texto seleccionado:"
+            "value" : "Máquinas en la nube"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Texte sélectionné :"
+            "value" : "Machines cloud"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Testo selezionato:"
+            "value" : "Macchine cloud"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "選択したテキスト:"
+            "value" : "クラウドマシン"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "អត្ថបទដែលបានជ្រើស៖"
+            "value" : "ម៉ាស៊ីន Cloud"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "선택한 텍스트:"
+            "value" : "클라우드 머신"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Markert tekst:"
+            "value" : "Skymaskiner"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Zaznaczony tekst:"
+            "value" : "Maszyny w chmurze"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Texto selecionado:"
+            "value" : "Máquinas na nuvem"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Выделенный текст:"
+            "value" : "Облачные машины"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ข้อความที่เลือก:"
+            "value" : "เครื่อง Cloud"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Seçilen metin:"
+            "value" : "Bulut makineleri"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Виділений текст:"
+            "value" : "Хмарні машини"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Văn bản đã chọn:"
+            "value" : "Máy Cloud"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "所选文本："
+            "value" : "云端机器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "選取的文字："
+            "value" : "雲端機器"
           }
         }
       }

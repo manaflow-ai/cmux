@@ -4,11 +4,12 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { setCloudPlanForTest, setCloudTeamsForTest } from "../cloudMachines";
+import { currentCloudPlan, refreshCloudMachines, setCloudPlanForTest, setCloudTeamsForTest } from "../cloudMachines";
 import type { CloudPlanView } from "../cloudPlans";
 import { translate } from "../i18n";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { CloudOptionsMenu } from "./CloudOptionsMenu";
+import { publishHostDefaultSize, resetCloudDefaultSizeForTest } from "./defaultSize";
 import type { CloudOptionsState } from "./types";
 import { setLinkScheme } from "../links";
 
@@ -59,6 +60,7 @@ afterEach(async () => {
   root = undefined;
   setCloudTeamsForTest([]);
   setCloudPlanForTest();
+  resetCloudDefaultSizeForTest();
   await new Promise((resolve) => setTimeout(resolve, 0));
   await settleReact();
   dom?.window.close();
@@ -79,6 +81,8 @@ async function settle() {
 async function openMenu(
   value: CloudOptionsState = {},
   plan: CloudPlanView = { state: "active", id: "next_plus", maxSize: "md" },
+  listReply?: unknown,
+  { noApp = false }: { noApp?: boolean } = {},
 ) {
   const container = installDom();
   setCloudTeamsForTest([
@@ -90,6 +94,8 @@ async function openMenu(
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const call = async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params });
+    if (noApp && method === "action.run") throw new Error("native.not_connected");
+    if (method === "cloudMachine.list" && listReply !== undefined) return listReply;
     if (method === "cloud.snapshot.list")
       return { snapshots: [{ id: "snap_1", name: "nightly", createdAt: "2026-11-30T00:00:00Z" }] };
     return {};
@@ -198,7 +204,7 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
   await settle();
 
   await openSubmenu(translate("cloudOptions.size"));
-  await act(async () => sizeRow("sm").click());
+  await act(async () => sizeRow("md").click());
   await settle();
 
   await openSubmenu(translate("cloudOptions.snapshot"));
@@ -207,16 +213,17 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
   expect(snapshot.textContent).toContain("nightly");
   await act(async () => snapshot.click());
 
-  expect(patches).toEqual([{ team: undefined }, { size: "sm" }, { snapshot: "snap_1" }]);
-  expect(calls).toContainEqual({ method: "cloud.spare.warm", params: { size: "sm" } });
+  expect(patches).toEqual([{ team: undefined }, { size: "md" }, { snapshot: "snap_1" }]);
+  expect(calls).toContainEqual({ method: "cloud.spare.warm", params: { size: "md" } });
 });
 
-test("picking Default or a locked size does not trigger cloud.spare.warm", async () => {
-  const { calls } = await openMenu({ size: "sm" });
+test("picking the default's row or a locked size does not trigger cloud.spare.warm", async () => {
+  const { calls, patches } = await openMenu({ size: "md" });
   await openSubmenu(translate("cloudOptions.size"));
-  const defaultRow = radioRows().find((row) => row.textContent?.includes(translate("cloudOptions.sizeDefault")))!;
+  const defaultRow = radioRows().find((row) => row.querySelector("[data-cloud-size-default]"))!;
   await act(async () => defaultRow.click());
   await settle();
+  expect(patches).toEqual([{ size: undefined }]);
 
   await openSubmenu(translate("cloudOptions.size"));
   await act(async () => sizeRow("lg").click());
@@ -269,41 +276,170 @@ test("switching teams clears a picked snapshot, and snapshot list scopes to the 
   expect(patches).toEqual([{ team: undefined, snapshot: undefined }]);
 });
 
-test("Environment variables links directly to Settings > Projects & Setup", async () => {
-  await openMenu();
-  const envRow = document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!;
-  expect(envRow).not.toBeNull();
-  expect(envRow.getAttribute("aria-haspopup")).toBeNull();
+async function clickCapturingLinks(target: () => HTMLElement): Promise<string[]> {
   const clicked: string[] = [];
   const origClick = dom!.window.HTMLAnchorElement.prototype.click;
   dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
     clicked.push(this.href);
   };
   try {
-    await act(async () => envRow.click());
+    await act(async () => target().click());
+    await settle();
   } finally {
     dom!.window.HTMLAnchorElement.prototype.click = origClick;
   }
-  expect(clicked).toEqual(["cmux://settings/projects"]);
+  return clicked;
+}
+
+test("Environment variables asks the app to open Settings > Projects & Setup", async () => {
+  // The app's own openSettings (action.run, on the click's gesture) opens the page, not a script-clicked link.
+  const { calls } = await openMenu();
+  const envRow = document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!;
+  expect(envRow).not.toBeNull();
+  expect(envRow.getAttribute("aria-haspopup")).toBeNull();
+  const clicked = await clickCapturingLinks(() => envRow);
+  expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
+    { id: "openSettings", section: "projects" },
+  ]);
+  expect(clicked).toEqual([]);
 });
 
-test("a tagged build's Environment variables opens Settings in its own scheme, not cmux://", async () => {
+test("Snapshot > Open Settings asks the app to open Settings > Cloud", async () => {
+  const { calls } = await openMenu();
+  await openSubmenu(translate("cloudOptions.snapshot"));
+  await settle();
+  await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-value='cloudOptions.snapshotSettings']")!);
+  expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
+    { id: "openSettings", section: "cloud" },
+  ]);
+});
+
+test("with no app, Environment variables falls back to a Settings link in the build's own scheme", async () => {
   // A dev build answers only cmux-dev-<tag>://; a cmux:// link opened another installed cmux, or nothing.
   setLinkScheme("cmux-dev-envmaster");
   try {
-    await openMenu();
-    const clicked: string[] = [];
-    const origClick = dom!.window.HTMLAnchorElement.prototype.click;
-    dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
-      clicked.push(this.href);
-    };
-    try {
-      await act(async () => document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!.click());
-    } finally {
-      dom!.window.HTMLAnchorElement.prototype.click = origClick;
-    }
+    await openMenu(undefined, undefined, undefined, { noApp: true });
+    const clicked = await clickCapturingLinks(() =>
+      document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!,
+    );
     expect(clicked).toEqual(["cmux-dev-envmaster://settings/projects"]);
   } finally {
     setLinkScheme(undefined);
   }
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76080 (Austin): a separate Default row above the sizes never said which
+// size it was. The default (Settings' Default Machine Size) is tagged on its own row, checked while nothing is picked,
+// and Change default size… opens that setting.
+const defaultTagged = () =>
+  radioRows()
+    .filter((row) => row.querySelector("[data-cloud-size-default]"))
+    .map((row) => row.querySelector("[data-cloud-size]")!.getAttribute("data-cloud-size"));
+
+test("the default is tagged on its own size row and checked while nothing is picked, with no separate Default row", async () => {
+  await openMenu();
+  const sizeTrigger = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes(translate("cloudOptions.size")),
+    )!;
+  // Auto: the warm spare's 2 CPU / 4 GB, named on the Machine size row too.
+  expect(sizeTrigger().textContent).toContain("2 CPU / 4 GB");
+  await openSubmenu(translate("cloudOptions.size"));
+  expect(radioRows().map((row) => row.querySelector("[data-cloud-size]")?.getAttribute("data-cloud-size"))).toEqual([
+    "sm",
+    "md",
+  ]);
+  expect(defaultTagged()).toEqual(["sm"]);
+  expect(sizeRow("sm").textContent).toContain(translate("cloudOptions.sizeDefault"));
+  expect(sizeRow("sm").getAttribute("aria-checked")).toBe("true");
+});
+
+test("Settings' Default Machine Size moves the tag to its row", async () => {
+  publishHostDefaultSize("md");
+  await openMenu();
+  await openSubmenu(translate("cloudOptions.size"));
+  expect(defaultTagged()).toEqual(["md"]);
+  expect(sizeRow("md").getAttribute("aria-checked")).toBe("true");
+  expect(sizeRow("sm").getAttribute("aria-checked")).not.toBe("true");
+});
+
+test("Change default size… is one short row whatever is picked, and opens Settings' Default Machine Size", async () => {
+  const { calls } = await openMenu({ size: "md" });
+  await openSubmenu(translate("cloudOptions.size"));
+  const change = () => document.querySelector<HTMLElement>("[data-value='cloudOptions.sizeChangeDefault']")!;
+  expect(change().textContent).toBe(translate("cloudOptions.sizeChangeDefault"));
+  // No row names the picked size or the team (it widened the submenu, Austin 2026-12-07).
+  expect(document.querySelector("[data-value='cloudOptions.sizeMakeDefault']")).toBeNull();
+  const clicked: string[] = [];
+  const origClick = dom!.window.HTMLAnchorElement.prototype.click;
+  dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+    clicked.push(this.href);
+  };
+  try {
+    await act(async () => change().click());
+  } finally {
+    dom!.window.HTMLAnchorElement.prototype.click = origClick;
+  }
+  expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
+    { id: "openSettings", section: "machineSize" },
+  ]);
+  expect(clicked).toEqual([]);
+});
+
+test("with nothing picked Change default size… still shows", async () => {
+  await openMenu();
+  await openSubmenu(translate("cloudOptions.size"));
+  expect(document.querySelector("[data-value='cloudOptions.sizeChangeDefault']")).not.toBeNull();
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76080 (Austin): the Max lock badges showed only some of the time. A
+// signed-in list reply whose plan read failed (`unknown`) replaced the plan the page had read, and `unknown` locks
+// nothing; and a menu opened before any plan was read waited for the next background read.
+const proPlan = { state: "active", id: "next_pro", max_size: "lg" };
+const listReply = (plan: unknown) => ({
+  signedIn: true,
+  loaded: true,
+  machines: [],
+  team: { id: "team_00000000000000000000", name: "Personal", personal: true },
+  teams: [
+    { id: "team_00000000000000000000", name: "Personal", personal: true },
+    { id: "acme", name: "Acme", personal: false },
+  ],
+  plan,
+});
+const expectMaxLocks = () => {
+  for (const size of ["xl", "2xl"]) {
+    expect(sizeRow(size).querySelector("[data-locked]")).not.toBeNull();
+    expect(sizeRow(size).querySelector("[data-plan-lock='next_max']")?.textContent).toBe("Max");
+  }
+  expect(sizeRow("lg").querySelector("[data-locked]")).toBeNull();
+};
+
+test("a later read that cannot say the plan keeps the plan's Max locks", async () => {
+  await openMenu({}, { state: "unknown", id: null, maxSize: null }, listReply(proPlan));
+  expect(currentCloudPlan()).toEqual({ state: "active", id: "next_pro", maxSize: "lg" });
+  // The app's next answer has no plan (its plan read failed): the page keeps Pro, so the locks stay.
+  await act(async () => refreshCloudMachines(async () => listReply({ state: "unknown", id: null, max_size: null })));
+  expect(currentCloudPlan()).toEqual({ state: "active", id: "next_pro", maxSize: "lg" });
+  await openSubmenu(translate("cloudOptions.size"));
+  expectMaxLocks();
+  // A signed-out answer still drops it.
+  await act(async () => refreshCloudMachines(async () => ({ signedIn: false, loaded: false, machines: [] })));
+  expect(currentCloudPlan().state).toBe("unknown");
+});
+
+test("opening the menu before the plan was read reads it, and the Max locks show in that menu", async () => {
+  const { calls } = await openMenu({}, { state: "unknown", id: null, maxSize: null }, listReply(proPlan));
+  expect(calls.filter((entry) => entry.method === "cloudMachine.list")).toEqual([
+    { method: "cloudMachine.list", params: {} },
+  ]);
+  await openSubmenu(translate("cloudOptions.size"));
+  expectMaxLocks();
+});
+
+test("opening the menu with the plan known reads nothing more", async () => {
+  const { calls } = await openMenu({}, { state: "active", id: "next_pro", maxSize: "lg" }, listReply(proPlan));
+  expect(calls.some((entry) => entry.method === "cloudMachine.list")).toBe(false);
+  await openSubmenu(translate("cloudOptions.size"));
+  expectMaxLocks();
 });

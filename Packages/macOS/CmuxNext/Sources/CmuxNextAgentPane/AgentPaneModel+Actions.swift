@@ -64,8 +64,18 @@ extension AgentPaneModel {
     /// the app's Open Settings on Settings > Cloud (`#/settings/cloud`, DeepLink.cloudRoute), where more ways to reach models on Cloud are set up. The page names no
     /// section; the app fixes it. It opens a tab, so it spends the person's gesture.
     static let settingsActions: Set<String> = ["openSettings"]
-    /// The arguments a settings action runs with; the page names none.
+    /// The arguments a settings action runs with: Settings > Cloud unless the page names one of ``settingsSections``.
     static let settingsArguments: [String: [String: String]] = ["openSettings": ["route": "#/settings/cloud"]]
+    /// The Settings pages a page may name for `openSettings` (`section`), each the route it opens; any other name opens
+    /// Settings > Cloud, so the route stays the app's. The composer's Cloud options open Projects & Setup (Environment
+    /// variables), Settings > Cloud (Snapshot > Open Settings), Connections (MCP servers > Manage) and Machines' default
+    /// Cloud size (Change default size…) through it.
+    static let settingsSections: [String: String] = [
+        "cloud": "#/settings/cloud",
+        "projects": "#/settings/projects",
+        "connections": "#/settings/integrations",
+        "machineSize": "#/settings/machines?focus=cloud.defaultMachineSize",
+    ]
 
     /// `action.run` from the page. Any agent tab may open the New Tab
     /// page (a blank chat's New), the command palette's chats page ("Show all", decision K1), and the
@@ -79,7 +89,8 @@ extension AgentPaneModel {
     /// (its own toast).
     func runAction(_ id: String, session: String? = nil, environment: String? = nil, handoff: String? = nil, app: String? = nil,
                    repo: String? = nil, returnTo: String? = nil, org: String? = nil, mode: String? = nil,
-                   queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil) -> [String: Any] {
+                   queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil,
+                   section: String? = nil) -> [String: Any] {
         let screenShare = id == "session.screenShare"
         let gated = Self.connectActions.contains(id) || Self.accessActions.contains(id) || Self.cloudStartActions.contains(id)
             || Self.terminalSwitchActions.contains(id) || Self.folderActions.contains(id) || Self.placeActions.contains(id)
@@ -101,6 +112,7 @@ extension AgentPaneModel {
             if !granted { return Self.transportFailure(.gestureRequired) }
         }
         var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? Self.settingsArguments[id] ?? [:]
+        if Self.settingsActions.contains(id), let section, let route = Self.settingsSections[section] { arguments["route"] = route }
         if screenShare || Self.placeActions.contains(id), let session { arguments["session"] = session }
         if let mode { arguments["mode"] = mode }
         if let priority { arguments["priority"] = priority }
