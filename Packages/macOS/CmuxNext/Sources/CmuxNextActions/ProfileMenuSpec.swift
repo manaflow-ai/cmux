@@ -52,6 +52,8 @@ public nonisolated struct ProfileMenuSpec: Sendable {
     /// Usage, under Settings in the account menu (`sidebar.profileMenu.style: "account"`): the usage page, as the
     /// Claude Code app's account menu has one. Left out where the build has no usage to show.
     public var usage: Row
+    /// Send Feedback, top-level above Help: promoted out of the Help submenu for one-click access.
+    public var feedback: Row
     /// Help ›, above Sign Out: the Help menu's own rows.
     public var help: [ActionID]
 
@@ -74,7 +76,8 @@ public nonisolated struct ProfileMenuSpec: Sendable {
         updates = Row(action: "palette.checkForUpdates", title: nil, symbol: "arrow.down.circle")
         accounts = Row(action: "accounts.show", title: nil, symbol: "person.crop.circle")
         usage = Row(action: "chief.openUsage", title: Self.text("menu.profile.usage", "Usage"), symbol: "chart.bar")
-        help = ["help.documentation", "palette.searchShortcuts", "updates.whatsNew", "sendFeedback"]
+        feedback = Row(action: "sendFeedback", title: nil, symbol: "exclamationmark.bubble")
+        help = ["help.documentation", "palette.searchShortcuts", "updates.whatsNew"]
     }
 
     /// The Help row's title and symbol.
