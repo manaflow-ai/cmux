@@ -6,7 +6,7 @@ import { defineExperiment } from "../../../experiments/experiment";
 /// that follows the scroll, and the ticks under the pointer magnifying like the Dock. It is back as
 /// the default because the full-height map that replaced it (#22784) was not what Leo asked for
 /// (2026-10-22: "Why did you turn it into a whole mini map? ... I didn't want the mini map." and
-/// "IT'S JUST THE FUCKING LINES THEY DONT FUCKIG ANIMTATE"). Its list never draws a scroller and sits
+/// "It's just the lines they dont animtate"). Its list never draws a scroller and sits
 /// over the transcript (position sticky, no height), so it shifts no layout on a tab switch. `full`
 /// spans the transcript's height: every message at its place, prompts and replies drawn apart, with
 /// a bar for what is on screen (#22784). `off` draws none (#23735); Previous and Next Turn and the

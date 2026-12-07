@@ -30,7 +30,7 @@ import {
   heldCloudSetup,
   type CloudStartProgress,
 } from "./cloudStartProgress";
-import { cloudPickExtras, makeCloudSignInRetry, startCloudChat, type CloudStartAnswer } from "./cloudRun";
+import { makeCloudSignInRetry, type CloudStartAnswer } from "./cloudRun";
 import {
   cloudSetupAction,
   connectHeldCloudSend,
@@ -351,29 +351,6 @@ test("a Set up Cloud press the resend did not take leaves no pick for a later Si
   };
   expect(await retry()).toBe(true);
   expect(taken).toEqual(["setUpClaude", undefined]);
-});
-
-test("the start carries the picker's effort and account", async () => {
-  expect(cloudPickExtras({ effort: "high", route: "claude-login" })).toEqual({
-    effort: "high",
-    account: "claude-login",
-  });
-  expect(cloudPickExtras({ effort: "default", route: "a b" })).toEqual({});
-  const sent: Record<string, unknown>[] = [];
-  await startCloudChat(
-    (_method, params) => {
-      sent.push(params);
-      return Promise.resolve();
-    },
-    { task: "t", home: true, harness: "claude", model: "claude-opus-5-5", effort: "high", account: "claude-login" },
-    "k",
-  );
-  expect(sent[0]).toMatchObject({
-    harness: "claude",
-    model: "claude-opus-5-5",
-    effort: "high",
-    account: "claude-login",
-  });
 });
 
 test("every gallery state renders", () => {

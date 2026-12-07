@@ -114,11 +114,12 @@ impl Hub {
                 &["session", "asks"],
                 json!(
                     !table.refused().contains(&family)
-                        && table.config_value_asks(
-                            &self.trusted_mode_family(&m),
-                            Some(id),
-                            Some(value)
-                        )
+                        && (cloud_v2_place_option(&m.harness, id)
+                            || table.config_value_asks(
+                                &self.trusted_mode_family(&m),
+                                Some(id),
+                                Some(value)
+                            ))
                 ),
             );
         }
@@ -165,6 +166,8 @@ impl Hub {
             let asked = crate::web_modes::mode_of(&m).is_some()
                 && table.session_asks_as(&m, &self.trusted_mode_family(&m));
             let mut model_synced = false;
+            let mut mark_mode: Option<String> = None;
+            let mut mark_cleared_by_harness = false;
             for w in writes {
                 match w {
                     ModeWrite::Modes(mut v) => {
@@ -190,6 +193,55 @@ impl Hub {
                                 .unwrap_or_else(|e| e.into_inner()) = v.as_str().map(str::to_owned);
                         }
                     }
+                    ModeWrite::HarnessCurrentMode(v) => {
+                        // A mode the harness moves to by itself is not cmux's: a full-access mark
+                        // goes, so moving back to it later is not cmux's either (`trust_wait.rs`
+                        // `full_access_by_cmux`). A narrower mark stays: it is the mode the person
+                        // or a policy picked, which a harness that moves itself into full access
+                        // does not erase, so its asks still go to the person (`full_access_allow`).
+                        // Checked under this same lock as `CurrentMode` + `MarkSetByCmux`, and
+                        // while a synthetic `full-access` `session/set_mode` is in flight, so an
+                        // Antigravity `current_mode_update("auto")` echo can never race ahead of
+                        // or overwrite synthetic `full-access`.
+                        let reported = v.as_str();
+                        let family = crate::web_modes::family_of(&m);
+                        let standin = super::start_mode::standin_wire_mode(
+                            &family,
+                            &m,
+                            super::start_mode::SYNTHETIC_FULL_ACCESS_ID,
+                        );
+                        let synthetic_active = m.mode_set_by_cmux.as_deref()
+                            == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
+                            && crate::web_modes::mode_of(&m).as_deref()
+                                == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID);
+                        let synthetic_in_flight =
+                            session.pending_synthetic_full_access.load(Ordering::SeqCst) > 0;
+                        let synthetic_echo = (synthetic_active || synthetic_in_flight)
+                            && reported.is_some()
+                            && reported == standin;
+                        if !synthetic_echo {
+                            if m.mode_set_by_cmux
+                                .as_deref()
+                                .is_some_and(super::start_mode::is_full_access)
+                                && reported != m.mode_set_by_cmux.as_deref()
+                            {
+                                m.mode_set_by_cmux = None;
+                                mark_cleared_by_harness = true;
+                            }
+                            let written = m
+                                .modes
+                                .as_mut()
+                                .is_some_and(|modes| modes.set("currentModeId", v.clone()));
+                            if !written {
+                                *session
+                                    .floor
+                                    .undeclared_mode
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner()) =
+                                    v.as_str().map(str::to_owned);
+                            }
+                        }
+                    }
                     ModeWrite::ConfigOptions(v) => {
                         // A harness that reports its model in both `configOptions` and `models`
                         // (Antigravity, Codex) may silently change its running model in a
@@ -207,6 +259,12 @@ impl Hub {
                         }
                         m.config_options = Some(v.into());
                     }
+                    ModeWrite::MarkSetByCmux(mode) => {
+                        // A mode set on the chat ends any mode it held for its next agent
+                        // (`held_mode.rs`): the newer choice wins.
+                        m.mode_held = None;
+                        mark_mode = Some(mode);
+                    }
                 }
             }
             if settles {
@@ -218,10 +276,15 @@ impl Hub {
             // (`trust_wait.rs` `full_access_by_cmux`, `permissions.rs` `full_access_mode`). Only a
             // full-access mark: a narrower one is the mode the person or a policy picked, which a
             // harness that moves itself into full access does not erase (`full_access_allow`).
-            let unmarked =
-                m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
+            let unmarked = mark_cleared_by_harness
+                || (m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
                     && crate::web_modes::mode_of(&m) != m.mode_set_by_cmux
-                    && m.mode_set_by_cmux.take().is_some();
+                    && m.mode_set_by_cmux.take().is_some());
+            if let Some(mode) = mark_mode
+                && crate::web_modes::mode_of(&m).as_deref() == Some(mode.as_str())
+            {
+                m.mode_set_by_cmux = Some(mode);
+            }
             let asks = self.session_asks_now(session, &m);
             let left = (asked && !asks && !session.web_control_ended.swap(true, Ordering::SeqCst))
                 .then(|| crate::web_modes::mode_of(&m));
@@ -455,7 +518,12 @@ impl Hub {
         }
         // The rules below keep a remote device from steering a chat that acts without asking.
         // The owner's own phone with Full access on is the person's opt-in to exactly that
-        // (`owner_phone_full_access`); only the sandbox rule still holds it.
+        // (`owner_phone_full_access`). Only the sandbox rule still holds one another daemon
+        // vouches for; the phone paired here, on its own credential, not even that (T45,
+        // `owner_phone_as_app`).
+        if self.owner_phone_as_app(device) {
+            return Ok(());
+        }
         if self.owner_phone_full_access(device) {
             return unsandboxed_refusal(session, meta).map_or(Ok(()), Err);
         }
@@ -475,9 +543,9 @@ impl Hub {
             let switch = if device == Some(crate::pairing::CLOUD_MOBILE_OWNER) {
                 "; a chat from your phone runs only in a mode that asks (default or plan)"
             } else if device.is_some_and(|d| self.pairing.own_phone(d)) {
-                "; Full access is off for this phone: turn it on on the Mac in Settings > Mobile > Phones"
+                "; Full access is off for this phone: turn it on on the Mac in Settings > Devices"
             } else {
-                "; your own phone runs it with Full access on (Mac: Settings > Mobile > Phones)"
+                "; your own phone runs it with Full access on (Mac: Settings > Devices)"
             };
             return Err(RpcError::new(
                 -32000,
@@ -549,7 +617,7 @@ impl Hub {
         proved: bool,
         device: Option<&str>,
     ) -> Result<(), RpcError> {
-        if control != Control::Web || narrows {
+        if !self.held_to_web(control, device) || narrows {
             return Ok(());
         }
         if !proved {
@@ -572,6 +640,26 @@ impl Hub {
     /// (`remote_floor_breach`).
     pub(crate) fn owner_phone_full_access(&self, device: Option<&str>) -> bool {
         device.is_some_and(|d| self.pairing.own_phone(d) && self.pairing.full_access(d))
+    }
+
+    /// T45 (Aziz, 2026-12-06: "remove every single thing that blocks the phone from doing
+    /// something on the mac"): whether `device` is the phone the person paired with this Mac, on
+    /// its own credential (`Pairing::paired_phone`: never the Cloud mobile owner nor a phone
+    /// another daemon vouches for), with its Full-access setting on (the default for a phone).
+    /// Such a request is held to what the Mac app is held to, not to the Web's rules: the
+    /// remote guard's (`server/remote_guard/owner_phone_app.rs`), the asking-mode and sandbox
+    /// rules here, the floor and the answers of its turns (`Hub::held_web_turn`), lasting grants
+    /// and the folder-trust card. Who answers a permission is still proved: an allow carries the
+    /// phone's signed approver decision (`hub/person.rs`). Read from the store on every call, so
+    /// turning the setting off or removing the phone puts every Web rule back at its next request.
+    pub(crate) fn owner_phone_as_app(&self, device: Option<&str>) -> bool {
+        device.is_some_and(|d| self.pairing.paired_phone(d) && self.pairing.full_access(d))
+    }
+
+    /// Whether a request of `control` from `device` is held to the Web's rules: a Web one, but
+    /// the owner's phone with Full access ([`Self::owner_phone_as_app`]).
+    pub(crate) fn held_to_web(&self, control: Control, device: Option<&str>) -> bool {
+        control == Control::Web && !self.owner_phone_as_app(device)
     }
 
     /// D13: a Claude Code session the Mac started (not a remote chain) runs
@@ -702,7 +790,33 @@ fn policy_not_asking(
 pub(crate) enum ModeWrite {
     Modes(Value),
     CurrentMode(Value),
+    /// A `current_mode_update` reported by the harness itself (suppressed under `meta`'s lock when
+    /// it merely echoes the backing wire mode of cmux's synthetic `full-access` mode).
+    HarnessCurrentMode(Value),
     ConfigOptions(Value),
+    /// Sets `mode_set_by_cmux` under the same `meta` lock as the mode write, when the mode matches.
+    MarkSetByCmux(String),
+}
+
+/// RAII guard held while a cmux-initiated synthetic `full-access` `session/set_mode` request is
+/// in flight on a session (`Session::pending_synthetic_full_access`).
+pub(super) struct SyntheticFullAccessGuard<'a> {
+    session: &'a Session,
+}
+
+impl Drop for SyntheticFullAccessGuard<'_> {
+    fn drop(&mut self) {
+        self.session.pending_synthetic_full_access.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Session {
+    /// Marks a synthetic `full-access` `session/set_mode` request as in flight until the guard
+    /// drops (after the mode and its `mode_set_by_cmux` mark have been written atomically).
+    pub(super) fn begin_synthetic_full_access(&self) -> SyntheticFullAccessGuard<'_> {
+        self.pending_synthetic_full_access.fetch_add(1, Ordering::SeqCst);
+        SyntheticFullAccessGuard { session: self }
+    }
 }
 
 impl Control {
@@ -764,4 +878,28 @@ pub(crate) fn is_daemon_resume(provenance: Option<&Value>) -> bool {
         p.get("kind").and_then(Value::as_str) == Some("auto_resume")
             && p.get("manual") != Some(&Value::Bool(true))
     })
+}
+
+/// Whether `id` is one of a Cloud v2 chat's own options (`cloud_machine_size`, `cloud_repo`, the
+/// start's environment and variables, a move: cloud-ts `apps/cmux-bridge/src/extras.ts`). They
+/// choose the machine the chat runs on and what it starts with, never what runs without asking
+/// (that is the chat's mode), so the app pane sets them on the person's pick with no confirmation
+/// sheet, as it does a model or an effort. Only for the `cloud-v2` harness, whose bridge acpmux
+/// itself lists (`config::discover`): another agent's option of such a name is still confirmed.
+fn cloud_v2_place_option(harness: &str, id: &str) -> bool {
+    harness == crate::config::CLOUD_V2_PROFILE && id.starts_with("cloud_")
+}
+
+#[cfg(test)]
+mod cloud_v2_place_option_tests {
+    use super::cloud_v2_place_option;
+
+    #[test]
+    fn only_a_cloud_v2_chats_own_options_skip_the_sheet() {
+        assert!(cloud_v2_place_option("cloud-v2", "cloud_machine_size"));
+        assert!(cloud_v2_place_option("cloud-v2", "cloud_repo"));
+        assert!(!cloud_v2_place_option("cloud-v2", "sandbox_mode"));
+        assert!(!cloud_v2_place_option("cloud-v2", "mode"));
+        assert!(!cloud_v2_place_option("claude", "cloud_repo"));
+    }
 }

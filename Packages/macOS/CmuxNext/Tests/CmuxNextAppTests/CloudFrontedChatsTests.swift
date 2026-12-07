@@ -2,6 +2,7 @@ import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextTabs
+import CmuxNextWakeupsTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextApp
@@ -25,6 +26,39 @@ struct CloudFrontedChatsTests {
         #expect(fronts.mac(showing: front.tab) == mac)
         #expect(fronts.mac(showingWorkspace: "cloud-ws") == mac)
         #expect(fronts.front(of: AgentTabKey(machine: "vm-1", key: "mac-tab")) == nil)
+    }
+
+    /// cmux#73990: on a slow Mac daemon a new chat tab is still provisional (`pending_tab_…`) when its Send starts a
+    /// Cloud chat, and the store answers its creation before the start fronts it. The front lands on the tab it
+    /// became: kept under the provisional id, no Mac tab looked it up (a blank chat, session nil) and the Cloud
+    /// chat's workspace, held out of every window, showed nowhere.
+    @Test func aStartBegunOnAProvisionalTabFrontsTheTabItBecame() {
+        let fronts = CloudFrontedChats()
+        let provisional = AgentTabKey(machine: "local", key: "pending_tab_1"), real = AgentTabKey(machine: "local", key: "tab_1")
+        fronts.hold("cloud-ws")
+        fronts.rekey(provisional, to: real) // the creation answered while the machine came up
+        fronts.front(provisional, with: front) // the start, which captured the provisional tab at its Send
+        #expect(fronts.front(of: real) == front)
+        #expect(fronts.front(of: provisional) == nil)
+        #expect(fronts.mac(showingWorkspace: "cloud-ws") == real)
+        #expect(fronts.current(provisional) == real)
+        #expect(fronts.current(mac) == mac)
+    }
+
+    /// The creation answering after the start fronted the provisional tab moves the front with it, and the
+    /// provisional tab going then ends nothing: the Cloud chat is the store tab's.
+    @Test func aFrontOnAProvisionalTabMovesWhenItsCreationAnswers() {
+        let fronts = CloudFrontedChats()
+        var closed: [CloudFrontedChats.Front] = []
+        fronts.closeCloud = { closed.append($0) }
+        let provisional = AgentTabKey(machine: "local", key: "pending_tab_2"), real = AgentTabKey(machine: "local", key: "tab_2")
+        fronts.front(provisional, with: front)
+        fronts.rekey(provisional, to: real)
+        #expect(fronts.front(of: real) == front)
+        #expect(fronts.front(of: provisional) == nil)
+        fronts.gone(provisional)
+        #expect(closed.isEmpty)
+        #expect(fronts.front(of: real) == front)
     }
 
     @Test func closingTheMacTabEndsTheCloudChat() {
@@ -158,12 +192,62 @@ struct CloudFrontedChatsTests {
         #expect(fronts.front(of: macOther)?.machine == "vm-2")
     }
 
-    @Test func autoRetryClaimsOnceUntilCleared() {
+    /// Two Mac tabs fronting the same Cloud tab list its key once, so the machine snapshot's live-tab map never
+    /// traps on a duplicate key (Nightly crash: "Duplicate values for key" in the fronted-machine observer).
+    @Test func twoMacTabsFrontingOneCloudTabListItsKeyOnce() {
         let fronts = CloudFrontedChats()
-        #expect(fronts.claimAutoRetry(machine: "vm-1"))
-        #expect(!fronts.claimAutoRetry(machine: "vm-1"))
+        fronts.front(mac, with: front)
+        fronts.front(AgentTabKey(machine: "local", key: "mac-tab-2"), with: front)
+        fronts.front(AgentTabKey(machine: "local", key: "mac-tab-3"), with: .init(machine: "vm-2", key: "cloud-tab", workspace: "ws-2"))
+        #expect(fronts.fronts(onMachine: "vm-1").count == 2)
+        #expect(fronts.cloudTabKeys(onMachine: "vm-1") == ["cloud-tab"])
+        #expect(fronts.cloudTabKeys(onMachine: "vm-2") == ["cloud-tab"])
+        #expect(fronts.cloudTabKeys(onMachine: "vm-3").isEmpty)
+    }
+
+    @MainActor final class Counter { var count = 0 }
+
+    /// Waits (up to 5 s on the wall clock) until `count` timers sleep on `clock`, so an advance reaches each of them.
+    private static func sleepers(_ count: Int, on clock: ManualClock) async {
+        let end = ContinuousClock.now + .seconds(5)
+        while clock.sleeperCount < count, ContinuousClock.now < end { await Task.yield() }
+        #expect(clock.sleeperCount >= count, "a reconnect timer never went to sleep on the manual clock")
+    }
+
+    /// Lets a timer's main-actor action run after the clock moved.
+    private static func settle() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+
+    @Test func anEndedLinkReconnectsQuietlyUntilCleared() async throws {
+        let clock = ManualClock(), connects = Counter()
+        let fronts = CloudFrontedChats(clock: clock)
+        #expect(fronts.reconnecting("vm-1") == nil)
+        fronts.front(mac, with: front)
+        fronts.reconnect(machine: "vm-1") { connects.count += 1 }
+        let first = try #require(fronts.reconnecting("vm-1"))
+        #expect(!first.showsNotice, "quiet until the shared bound")
+        await Self.sleepers(2, on: clock) // the first attempt (1 s, jittered) and the quiet bound (10 s)
+        clock.advance(by: .seconds(2))
+        await Self.settle()
+        #expect(connects.count == 0, "an attempt due with no notice in sight connects nothing and pauses")
+        first.sight(true)
+        #expect(connects.count == 1, "a notice coming into sight connects at once")
+        await Self.sleepers(2, on: clock)
+        clock.advance(by: .seconds(3))
+        await Self.settle()
+        #expect(connects.count == 2, "each attempt schedules the next while the link stays down")
+        await Self.sleepers(2, on: clock)
+        clock.advance(by: .seconds(6))
+        await Self.settle()
+        #expect(first.showsNotice, "the failures lasted the shared bound")
+        fronts.reconnect(machine: "vm-1") { connects.count += 1 }
+        #expect(fronts.reconnecting("vm-1") === first, "a redraw keeps its reconnect")
         fronts.clearAutoRetry(machine: "vm-1")
-        #expect(fronts.claimAutoRetry(machine: "vm-1"))
+        #expect(fronts.reconnecting("vm-1") == nil)
+        fronts.reconnect(machine: "vm-1") {}
+        fronts.gone(mac)
+        #expect(fronts.reconnecting("vm-1") == nil, "a machine no Mac tab fronts any more stops reconnecting")
     }
 
     @Test func unavailableStateCoversEveryMachineCondition() {
@@ -216,6 +300,17 @@ struct CloudFrontedChatsTests {
         ) == .signedOut)
     }
 
+    /// A Mac tab fronting a chat on a paused machine showed a blank New Tab composer (folder picker, This Mac, plain Mode)
+    /// under the chat's title, made from the machine's last kept record, instead of the paused notice with Resume.
+    @Test func aFrontedChatMakesItsPageOnlyOnceItsMachineListsIt() {
+        #expect(!CloudFrontedChatAvailability.pageReady(connected: false, liveTabListLoaded: true, chatListed: true), "paused: the kept record has no session")
+        #expect(!CloudFrontedChatAvailability.pageReady(connected: true, liveTabListLoaded: false, chatListed: false), "connected, tab list not loaded yet")
+        #expect(!CloudFrontedChatAvailability.pageReady(connected: true, liveTabListLoaded: true, chatListed: false), "the chat ended: its notice says so")
+        #expect(CloudFrontedChatAvailability.pageReady(connected: true, liveTabListLoaded: true, chatListed: true))
+        let fronts = CloudFrontedChats()
+        #expect(fronts.chatReady(front), "unwired (tests, previews): the page is made as before")
+    }
+
     @Test func noticeViewShowsMessageAndTriggersAction() {
         var clicked = 0
         let notice = CloudFrontedChatNoticeView(message: "cloud-chats-7 is paused", actionTitle: "Resume") {
@@ -230,5 +325,20 @@ struct CloudFrontedChatsTests {
         let connecting = CloudFrontedChatNoticeView(message: "Connecting to cloud-chats-7…")
         #expect(connecting.message == "Connecting to cloud-chats-7…")
         #expect(connecting.actionTitle == nil)
+
+        let ended = CloudFrontedChatAvailability.state(
+            machineName: "cloud-chats-7", hasSession: true, status: .running, resuming: false,
+            connected: false, linkEnded: true, liveTabMissing: false,
+            signedIn: true, restoring: false, listLoaded: true, listed: true
+        )
+        let reconnecting = CloudFrontedChatAvailability.notice(for: ended, sight: { _ in }, onResume: {}, onReconnect: {}, onNewTab: {})
+        #expect(reconnecting.actionTitle == nil, "an ended link connects again on its own: no Reconnect")
+        let notLive = CloudFrontedChatAvailability.notice(for: ended, onResume: {}, onReconnect: {}, onNewTab: {})
+        #expect(notLive.actionTitle == nil, "a machine that is not live has nothing to reconnect")
+        let refused = CloudFrontedChatAvailability.notice(
+            for: ended, refused: true, onResume: {}, onReconnect: { clicked += 1 }, onNewTab: {})
+        #expect(refused.actionTitle == "Reconnect", "only a link refused for good offers Reconnect")
+        refused.triggerAction()
+        #expect(clicked == 2)
     }
 }

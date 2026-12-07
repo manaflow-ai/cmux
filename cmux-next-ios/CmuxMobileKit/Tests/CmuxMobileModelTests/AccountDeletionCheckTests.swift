@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 import Testing
 @testable import CmuxMobileModel
 
@@ -38,25 +35,29 @@ import Testing
         #expect(try AccountDeletionCheck.decode(missing) == .appStoreSubscriptionRenews(manageURL: apple))
     }
 
+    /// The production account Worker (`AuthConfig.accountDeletionBaseURL` for the production Stack project).
     @Test func clientSendsTheNativeAuthHeadersToTheDeletionCheck() async throws {
         let seen = RequestBox()
-        let client = AccountDeletionCheckClient(origin: URL(string: "https://cmux.example")!) { request in
+        let client = AccountDeletionCheckClient(origin: URL(string: "https://account-api.cmux.dev")!) { request in
             await seen.set(request)
             let body = Data(#"{"appStoreSubscriptionRenews":true,"manageSubscriptionsUrl":"https://apps.apple.com/account/subscriptions"}"#.utf8)
             return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         #expect(try await client.check(accessToken: "access", refreshToken: "refresh") == .appStoreSubscriptionRenews(manageURL: apple))
         let request = try #require(await seen.request)
-        #expect(request.url?.absoluteString == "https://cmux.example/api/account/deletion-check")
+        #expect(request.url?.absoluteString == "https://account-api.cmux.dev/api/account/deletion-check")
         #expect(request.httpMethod == "GET")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer access")
         #expect(request.value(forHTTPHeaderField: "X-Stack-Refresh-Token") == "refresh")
     }
 
     /// The same URL `DELETE /api/account` builds from the origin, with or
-    /// without a trailing slash or a path.
+    /// without a trailing slash or a path: the production and staging account
+    /// Workers, and any other origin form.
     @Test func clientBuildsTheCheckURLFromAnyOriginForm() async throws {
         for (origin, expected) in [
+            ("https://account-api.cmux.dev", "https://account-api.cmux.dev/api/account/deletion-check"),
+            ("https://account-api-staging.cmux.dev", "https://account-api-staging.cmux.dev/api/account/deletion-check"),
             ("https://cmux.example/", "https://cmux.example/api/account/deletion-check"),
             ("https://cmux.example/base", "https://cmux.example/base/api/account/deletion-check"),
             ("http://localhost:3000", "http://localhost:3000/api/account/deletion-check"),

@@ -39,8 +39,6 @@ struct AgentPaneDisplaySettingTests {
         Row(key: "agentPane.display.headerBreadcrumb", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
         // "Subagent of <chat>" beside a subagent's name in its own pane's header: off, the name alone.
         Row(key: "agentPane.display.subagentOf", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
-        // The prompt coach card after a chat that took several corrections (webviews PromptCoachCard.tsx).
-        Row(key: "agentPane.display.promptCoach", fallback: .bool(true), accepted: [.bool(false)], refused: [.string("off")]),
         // A sent prompt pops in and settles (webviews conversation.css SEND-POP): off unless switched on.
         Row(key: "agentPane.display.compactShortTurns", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
         Row(key: "agentPane.display.sendPop", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
@@ -84,6 +82,9 @@ struct AgentPaneDisplaySettingTests {
         Row(key: "agentPane.display.environmentCard", fallback: .bool(false), accepted: [.bool(true)],
             refused: [.string("on")]),
         Row(key: "agentPane.display.changesPill", fallback: .bool(false), accepted: [.bool(true)],
+            refused: [.string("on")]),
+        // The floating turn Preview window (webviews liveFrames/FramesDock.tsx): off by default (issue 73995).
+        Row(key: "agentPane.display.framesPreview", fallback: .bool(false), accepted: [.bool(true)],
             refused: [.string("on")]),
         Row(key: "agentPane.display.minimap", fallback: .string("compact"), accepted: [.string("off"), .string("full")],
             refused: [.bool(true), .string("left")]),

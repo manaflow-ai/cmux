@@ -63,7 +63,7 @@ final class ProxyConnection: Sendable {
             try? await client.sendAll(ProxyResponses.authenticationRequired)
             return
         }
-        if LoopbackHost(head.host).isLoopback {
+        if route.tunnelsEveryHost || LoopbackHost(head.host).isLoopback {
             await tunnel(head, rest: rest, route: route)
         } else if !route.allowsDirectDestinations {
             proxy.note("refused direct \(head.host):\(head.port) for \(route.machineName)")
