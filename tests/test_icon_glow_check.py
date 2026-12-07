@@ -23,6 +23,8 @@ import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/icon_glow"
+# sha256 of "cmux-icon-chevron 2.png" in the AppIcon.icon of manaflow-ai/cmux#1005 (3566b6ec2170).
+ORIGINAL_CHEVRON_SHA256 = "a6ce2ace4330a8aff4aa47b3297acb852542b4b86cee6a339d24498d71440bff"
 spec = importlib.util.spec_from_file_location("check_icon_glow", ROOT / "scripts/icons/check-icon-glow.py")
 glow = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(glow)
@@ -107,6 +109,31 @@ class RealRenders(unittest.TestCase):
         for name in ("prev-128-TintedDark", "prev-128-Default", "prev-32-Default"):
             s, floor = score(FIXTURES / f"{name}.png")
             self.assertLess(s, floor, name)
+
+
+class CommittedIcons(unittest.TestCase):
+    """The icons this repository ships keep the glow. The .icon documents need ictool (macOS); their
+    rendered fallback (Assets.xcassets/<icon>.appiconset) and their glyph image do not."""
+
+    NAMES = ["AppIcon", "AppIcon-Debug", "AppIcon-Nightly", "AppIcon-RC"]
+
+    def test_the_appiconset_fallback_keeps_the_glow(self):
+        rows = glow.fallback_rows(ROOT, self.NAMES, max_body=420)
+        self.assertGreaterEqual(len(rows), 4 * 4, "expected the 64 to 512 px images of four icons")
+        for name, body, s, floor, note in rows:
+            self.assertGreaterEqual(s, floor, f"{name} ({body}px): {note}")
+
+    def test_every_icon_uses_the_original_glowing_chevron_under_its_glass(self):
+        import hashlib
+        import json
+        for name in self.NAMES:
+            icon = ROOT / "AppIcons" / f"{name}.icon"
+            digest = hashlib.sha256((icon / "Assets/chevron-glow.png").read_bytes()).hexdigest()
+            self.assertEqual(digest, ORIGINAL_CHEVRON_SHA256, f"{name}: chevron-glow.png is not #1005's image")
+            layers = [l for g in json.loads((icon / "icon.json").read_text())["groups"] for l in g["layers"]]
+            glows = [l for l in layers if l.get("image-name") == "chevron-glow.png"]
+            self.assertTrue(any(l.get("glass") for l in glows), f"{name}: no glass chevron")
+            self.assertTrue(any(not l.get("glass") for l in glows), f"{name}: no plain glow layer under the glass")
 
 
 class PaddedImages(unittest.TestCase):

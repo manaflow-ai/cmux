@@ -90,6 +90,8 @@ def read_png(path: pathlib.Path) -> tuple[int, int, list[tuple[float, float, flo
     i = 0
     for _ in range(height):
         ftype = raw[i]
+        if ftype > 4:
+            raise ValueError(f"{path}: unknown PNG filter type {ftype}")
         line = bytearray(raw[i + 1:i + 1 + stride])
         i += 1 + stride
         for x in range(stride):
@@ -122,11 +124,16 @@ def _dist(p, q) -> float:
 def body_box(width: int, height: int, pixels) -> tuple[int, int, int, int]:
     """The opaque icon body's box (x0, y0, x1, y1), exclusive. ictool fills the image with the body;
     an .icns or appiconset image keeps the macOS grid's transparent margin around it."""
-    xs = [x for x in range(width) if pixels[(height // 2) * width + x][3] > 0.9]
-    ys = [y for y in range(height) if pixels[y * width + width // 2][3] > 0.9]
-    if not xs or not ys:
+    x0, y0, x1, y1 = width, height, -1, -1
+    for y in range(height):
+        row = y * width
+        for x in range(width):
+            if pixels[row + x][3] > 0.9:
+                x0, x1 = min(x0, x), max(x1, x)
+                y0, y1 = min(y0, y), max(y1, y)
+    if x1 < 0:
         return 0, 0, width, height
-    return xs[0], ys[0], xs[-1] + 1, ys[-1] + 1
+    return x0, y0, x1 + 1, y1 + 1
 
 
 def glow_score(width: int, height: int, pixels) -> tuple[float, str, int]:
@@ -213,6 +220,37 @@ def glow_score(width: int, height: int, pixels) -> tuple[float, str, int]:
     return energy / outline, "", bw
 
 
+MIN_BODY = 32  # an icon body under 32 px is too small to show a glow
+
+
+def score_file(png: pathlib.Path, name: str) -> tuple[str, int, float, float, str] | None:
+    """One row for an image, or None when its icon body is under MIN_BODY px."""
+    w, h, px = read_png(png)
+    score, note, body = glow_score(w, h, px)
+    if body < MIN_BODY:
+        return None
+    return name, body, score, floor_for(body), note
+
+
+def fallback_rows(root: pathlib.Path, icon_names: list[str], max_body: int = 0) -> list[tuple[str, int, float, float, str]]:
+    """The flat fallback for macOS 14 to 26: every Assets.xcassets/<icon>.appiconset image, light and dark.
+    Needs no ictool, so it also runs on Linux. max_body > 0 skips larger images (for a fast CI run)."""
+    rows = []
+    for name in icon_names:
+        set_dir = root / "Assets.xcassets" / f"{name}.appiconset"
+        if not set_dir.is_dir():
+            continue
+        for png in sorted(set_dir.glob("*.png")):
+            if max_body:
+                (w,) = struct.unpack(">I", png.read_bytes()[16:20])
+                if w > max_body * 1024 // 824 + 1:
+                    continue
+            row = score_file(png, f"{name} {png.name}")
+            if row:
+                rows.append(row)
+    return rows
+
+
 def ictool() -> pathlib.Path:
     dev = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True, check=True).stdout.strip()
     tool = pathlib.Path(dev).parent / "Applications/Icon Composer.app/Contents/Executables/ictool"
@@ -241,9 +279,11 @@ def main(argv: list[str]) -> int:
     rows: list[tuple[str, int, float, float, str]] = []
     if args.png:
         for png in args.png:
-            w, h, px = read_png(png)
-            score, note, body = glow_score(w, h, px)
-            rows.append((png.name, body, score, floor_for(body), note))
+            row = score_file(png, png.name)
+            if row:
+                rows.append(row)
+            else:
+                print(f"skip {png.name:<40} icon body under {MIN_BODY}px")
     else:
         root = pathlib.Path(__file__).resolve().parents[2]
         icons = args.icons or sorted((root / "AppIcons").glob("*.icon"))
@@ -257,19 +297,7 @@ def main(argv: list[str]) -> int:
                         w, h, px = read_png(out)
                         score, note, body = glow_score(w, h, px)
                         rows.append((f"{icon.stem} {look}", body, score, floor_for(body), note))
-        # The flat fallback for macOS 14 to 26 (Assets.xcassets/<icon>.appiconset): the light images whose
-        # icon body is at least 32 px (smaller ones are too small to show a glow).
-        for icon in icons:
-            set_dir = root / "Assets.xcassets" / f"{icon.stem}.appiconset"
-            if not set_dir.is_dir():
-                continue
-            for png in sorted(set_dir.glob("*.png")):
-                if "dark" in png.name.lower():
-                    continue
-                w, h, px = read_png(png)
-                score, note, body = glow_score(w, h, px)
-                if body >= 32:
-                    rows.append((f"{icon.stem} {png.name}", body, score, floor_for(body), note))
+        rows += fallback_rows(root, [icon.stem for icon in icons])
     for name, size, score, floor, note in rows:
         ok = score >= floor
         failures += not ok
