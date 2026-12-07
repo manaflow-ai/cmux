@@ -138,7 +138,7 @@ lm_main() {
   if [[ -n "$seed" ]]; then seed_state "$state_dir" "$seed"; return $?; fi
 
   trap 'sweep_prompts Cancel exit; marker_remove; rm -rf "$LM_SOCK_DIR"' EXIT
-  local list scenario rep rc=0; IFS=, read -r -a list <<<"$scenarios"
+  local list scenario rep rc=0; IFS=, read -r -a list < <(printf '%s\n' "$scenarios")
   for scenario in "${list[@]}"; do
     if [[ "$scenario" == first-install || "$scenario" == update ]] && ((SYSTEM)); then
       echo "LM-SKIP $NAME $scenario: a system app on the sealed volume has no copy to install or update"

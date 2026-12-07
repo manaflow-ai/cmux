@@ -90,8 +90,8 @@ await requireBrowserLane("chat-header-tab-row-surface.test.ts", async () => {
       "disabled",
     ] as const) {
       // Nothing behind an icon at rest, focused or disabled; the hover pill only under the pointer; the filled
-      // rounded square only while its panel or menu is open (Leo, 2026-11-02: "FOR THE FUCKING STUPID BACKGROUND
-      // ON THE FUCKING TOP RIGHT ICONS TO BE REMOVED"; his reference fills only the toggled-on button). Pressed
+      // rounded square only while its panel or menu is open (Leo, 2026-11-02: "For the stupid background
+      // on the top right icons to be removed"; his reference fills only the toggled-on button). Pressed
       // (its panel open), the glyph also takes the lit ink, as the App's pane toolbar toggles do (Leo, 2026-10-29:
       // "i literally meant the ui depicting it as toggled or not").
       test(`${host} draws no background behind its icons in its ${state} state`, async () => {
@@ -182,7 +182,7 @@ await requireBrowserLane("chat-header-tab-row-surface.test.ts", async () => {
   }
 
   // The tools in the tab row sit on the row's own surface, as the tabs do: nothing on the page paints behind them,
-  // only below the row (Leo, 2026-11-02: "FOR THE FUCKING STUPID BACKGROUND ON THE FUCKING TOP RIGHT ICONS TO BE
+  // only below the row (Leo, 2026-11-02: "For the stupid background on the top right icons to be
   // REMOVED"; 2026-11-03: "it's so obvious to just remove the thing"). The page here is the agent page as it ships:
   // its own sheets only (never src/styles.css, which the pane's bundle does not load) under WebTheme's document rule,
   // `html{background:var(--cmux-surface-background) !important}`, with a chat color (appearance.surfaces.agentPane)

@@ -111,7 +111,7 @@ pub struct MoveSessionsArgs {
     /// Move a chat whose checkout has uncommitted changes; they stay on this machine.
     #[arg(long)]
     pub leave_dirty: bool,
-    /// Carry a chat's uncommitted changes with it: tracked edits, deletions and untracked files
+    /// Carry a chat's uncommitted changes with it (the default for SSH checkout moves): tracked edits, deletions and untracked files
     /// that are not ignored arrive uncommitted in its worktree there. Likely secrets (`.env`,
     /// keys) stay on this machine.
     #[arg(long, conflicts_with = "leave_dirty")]
@@ -282,7 +282,7 @@ pub enum Command {
     /// Send a local brief to another harness on a machine (or the least-loaded
     /// allowed machine with `--machine auto`) and record its identity.
     Dispatch(DispatchArgs),
-    /// Start and inspect background tasks owned by this agent session.
+    /// Start, list, read and stop the background tasks this agent session started.
     #[command(subcommand)]
     Bg(crate::cli::bg::BgCmd),
     /// Read the current session's inbox notices and message threads.
@@ -446,6 +446,10 @@ pub enum Command {
     /// stdout (`placement/sub_fork_run.rs`; the parent's runner starts it over ssh).
     #[command(name = "sub-fork-job", hide = true)]
     SubForkJob,
+    /// Merge-back from a fork to its parent on a checkout, no daemon: `base`, `pack`, `apply`
+    /// (RFD 0168 row 7, `cli/fork_merge.rs`); the staging run drives it over ssh.
+    #[command(name = "fork-merge", hide = true)]
+    ForkMerge(crate::cli::fork_merge::ForkMergeArgs),
     /// A run-elsewhere task's runner for a Cloud or AutoCloud machine: writes the run's script
     /// there and runs it, both over the hub carrier (`cli/run_elsewhere_carrier.rs`).
     #[command(name = "run-elsewhere-carrier", hide = true)]
@@ -463,6 +467,10 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
+    /// This person's AutoCloud usage against their plan's caps (RFD 0172 step 4,
+    /// `placement/tier_gate.rs`): active RAM, machines and disk, each against its cap, as JSON.
+    #[command(name = "vm-usage")]
+    VmUsage,
     /// The exec router (`placement/exec_router.rs`): where each heavy command an agent, a
     /// helper or their subprocesses ran went, and why. Not `exec`: that is `new`'s alias.
     #[command(name = "exec-router", subcommand)]
@@ -721,15 +729,19 @@ pub enum Command {
         #[arg(long)]
         plain: bool,
     },
-    /// Run a Claude Code or Codex chat's conversation in this terminal: shows the chat's turn
-    /// as it runs, then, once the chat is idle, the chat stops its agent and watches this
-    /// terminal, which runs the agent's own resume command (`claude --resume ID`, `codex
-    /// resume ID`). Toggle Terminal and Chat types it. Never cuts a turn off.
+    /// Run a chat's conversation in this terminal (Claude Code, Codex, Antigravity): shows the
+    /// chat's turn as it runs, then, once the chat is idle, the chat stops its agent and watches
+    /// this terminal, which runs the agent's own resume command (`claude --resume ID`, `agy
+    /// --conversation ID`). Toggle Terminal and Chat types it. Never cuts a turn off.
     ResumeHere {
         session: String,
         /// Print the resume command (with --json: `{argv, cwd, env}`) instead of running it.
         #[arg(long)]
         print: bool,
+        /// End the work the chat's agent runs in the background (a process it started, a
+        /// subagent) with the agent. Without it, the hand-off waits until that work is done.
+        #[arg(long)]
+        stop_background: bool,
     },
     /// Be an ACP agent on stdin/stdout for an editor (Zed: `"command": "cmux",
     /// "args": ["acp", "stdio", "-m", "claude"]`). Relays to the daemon;
@@ -826,6 +838,10 @@ pub enum Command {
     /// The old spellings `host`, `hosts` and `peer` still work.
     #[command(subcommand, name = "machine", aliases = aliases::MACHINE)]
     Host(PeerCmd),
+    /// Folders on this Mac your other machines may read: `grants` lists them and the asks
+    /// waiting in the cmux app, `revoke ID` stops one.
+    #[command(subcommand)]
+    Mac(crate::cli::mac_read_grants::MacCmd),
     /// Bring your own harness: list, add, doctor and reload harness profile
     /// files (~/.config/cmux-next/harnesses/<id>.toml). Also `cmux harness …`.
     #[command(subcommand)]
@@ -1018,15 +1034,7 @@ pub enum Command {
     /// A Cloud machine: make the reserved folder of its first home chat and warm an agent in it
     /// (`hub/pool/reserved.rs`). The Cloud app runs it right after keying a spare machine.
     #[command(name = "warm-home", hide = true)]
-    WarmHome {
-        /// Answer once the agent is ready, not when it starts.
-        #[arg(long)]
-        wait: bool,
-        /// A harness and model the person set up, `HARNESS[:MODEL]`, warmed beside the default
-        /// (personal spares; repeat for each, at most 4).
-        #[arg(long = "shape", value_name = "HARNESS[:MODEL]")]
-        shapes: Vec<String>,
-    },
+    WarmHome(crate::cli::warm_home::WarmHomeArgs),
     /// The harnesses and models this machine's person used in the last week (newest first, at
     /// most 4), as `warm-home --shape` takes them: the Cloud app reads them on the Mac and warms
     /// a spare of each on the person's Cloud machine.
@@ -1159,40 +1167,13 @@ pub enum Command {
         #[command(subcommand)]
         cmd: RoleCmd,
     },
-    /// Give the session this shell runs in a stable name every machine that peers this one sends
-    /// to: a Claude Code session acpmux did not start (the Claude desktop app's Code tab, a
-    /// terminal `claude`). Run it from that session's own Bash tool: it delivers a one-time code
-    /// into the session's inbox, and the session finishes with `acpmux register NAME --code CODE`
-    /// (macOS: the daemon checks the process is Claude Code by its signature). A Codex desktop
-    /// thread does not register (nothing ties a shell to its thread); start Codex with acpmux. Then `acpmux send NAME ...` reaches it through the outbox (queued and tried again
-    /// while it is not running, `send --status`), and its own `acpmux send` goes out under NAME.
-    /// Run it again after the session restarts (a new process gets a new token). A brand-new
-    /// session registers after its first turn, once it has a transcript. Such a session's own
-    /// `acpmux send` takes the first step itself, as claude-desktop-<first 8 of its session id>,
-    /// so a chat that messages an agent gets the code without asking
+    /// Give a Claude Code session acpmux did not start (the Claude desktop app's Code tab, a
+    /// terminal `claude`) a stable name others send to: `cli/register.rs` has the whole help.
     #[command(
-        after_help = "Examples:\n  # From the desktop chat's Bash tool\n  acpmux register desktop-zoe\n  # Then, as the message it receives says\n  acpmux register desktop-zoe --code CODE\n  # From another machine\n  acpmux send --no-wait build-mac/desktop-zoe 'Merged #812'\n  # In a Claude Code SessionStart and Stop hook: reachable again after a restart\n  acpmux register --renew"
+        long_about = crate::cli::register::LONG_ABOUT,
+        after_help = crate::cli::register::EXAMPLES
     )]
-    Register {
-        /// The name, e.g. desktop-zoe.
-        #[arg(required_unless_present = "renew")]
-        name: Option<String>,
-        /// The one-time code acpmux delivered into this session's inbox after a first
-        /// `acpmux register NAME`: the second step, run by the session that received it.
-        #[arg(long, conflicts_with = "renew")]
-        code: Option<String>,
-        /// For a Claude Code hook (SessionStart, Stop): hand a registered chat's new token to
-        /// acpmux after Claude Code restarted with `--resume`, so its name reaches it again with
-        /// no one running `register`. Silent, never fails, and delivers nothing to a chat that
-        /// never registered.
-        #[arg(long)]
-        renew: bool,
-        /// Whether the chat is reached with this process (registered, or through the bridge):
-        /// an answer only. No code is ever delivered for it: only `acpmux send` from the chat's
-        /// own shell, or `acpmux register NAME`, sends one. Starts no daemon, never fails.
-        #[arg(long, hide = true, conflicts_with_all = ["code", "renew"], requires = "name")]
-        auto: bool,
-    },
+    Register(crate::cli::register::RegisterArgs),
     #[command(hide = true)]
     DetachParent { session: String },
     #[command(hide = true)]
@@ -1238,6 +1219,8 @@ pub enum Command {
         on: String,
         #[arg(long)]
         reason: Option<String>,
+        #[arg(long)]
+        wait: bool,
     },
     #[command(hide = true)]
     Export {
@@ -1667,7 +1650,9 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Deny { session } => Command::Deny { session },
             SessionCmd::Answer { session, answer } => Command::Answer { session, answer },
-            SessionCmd::Place { session, on, reason } => Command::Place { session, on, reason },
+            SessionCmd::Place { session, on, reason, wait } => {
+                Command::Place { session, on, reason, wait }
+            }
             SessionCmd::Export { session, dest } => Command::Export { session, dest },
             SessionCmd::Import { path, name } => Command::Import { path, name },
             SessionCmd::Transfer { session, to, cwd, name, interrupt, after_turn } => {

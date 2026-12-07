@@ -1,5 +1,7 @@
 import { seedLastPicks } from "./lastPick";
+import { readStartAs, type ChatStartPick } from "./chatStartPick";
 import { seedCloudLastPick } from "./cloudLastPick";
+import { seedNewChatModes } from "./newChatMode";
 import type { AcpmuxSnapshot } from "./model";
 import { MAX_NEW_TAB_ENTRIES, omnibarContext, type OmnibarContext, type OmnibarRow } from "./omnibar";
 import {
@@ -112,6 +114,10 @@ export type NewTabHost = {
   suggestionOrder?: SuggestionOrder;
   /// Where the new chat starts as the app knows it (AgentPaneNewTabStart); drawn on the first frame, replaced by the store's answer only if different.
   start?: NewTabStart;
+  /// The chat a split left (Cmd+D, Cmd+Shift+D; AgentPaneNewTab `startAs`, chatStartPick.ts): the page starts on its agent, model and place.
+  startAs?: ChatStartPick;
+  /// True when opened in a split pane (`NewTabPage.split`), which shows quick surface pills under the composer.
+  isSplit?: boolean;
 };
 
 /// A new chat's start: its folder, or none with Choose Folder… offered.
@@ -142,6 +148,8 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
   seedLastPicks(object.lastPicks);
   // Cloud's bucket rides in the same blob (AgentPaneLastPicks `cloud`, cloudLastPick.ts).
   seedCloudLastPick((object.lastPicks as { cloud?: unknown } | undefined)?.cloud);
+  // The permission modes last picked for new chats ride there too (AgentPaneLastPicks `newChatModes`).
+  seedNewChatModes((object.lastPicks as { newChatModes?: unknown } | undefined)?.newChatModes);
   // Chats a page of this Mac listed last: the Chats list's first frame (newtab/warmSnapshot.ts).
   seedWarmNewTab(object.warm);
   const keys = (typeof object.hotkeys === "object" && object.hotkeys !== null ? object.hotkeys : {}) as Record<
@@ -157,6 +165,7 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
   const template = parseNewTabTemplate(object.template);
   const order = suggestionOrder(object.suggestionOrder);
   const start = readNewTabStart(object.start);
+  const startAs = readStartAs(object.startAs);
   return {
     hotkeys,
     initialKind,
@@ -193,6 +202,8 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
     ...(object.allChats === false ? { allChats: false as const } : {}),
     ...(order ? { suggestionOrder: order } : {}),
     ...(start ? { start } : {}),
+    ...(startAs ? { startAs } : {}),
+    ...(object.isSplit === true ? { isSplit: true } : {}),
   };
 }
 

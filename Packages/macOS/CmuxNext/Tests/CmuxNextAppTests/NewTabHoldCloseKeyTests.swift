@@ -28,7 +28,7 @@ import Testing
 /// a replaced hold wait for the newer page.
 ///
 /// The view that has the keyboard here is a probe that stands for that terminal. It must get no key.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 struct NewTabHoldCloseKeyTests {
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
