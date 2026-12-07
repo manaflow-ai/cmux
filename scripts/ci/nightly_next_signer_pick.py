@@ -116,14 +116,12 @@ LOAD_MAX_AGE_SECONDS = 30 * 60
 # Each host's reading may also carry "free_gb" (decimal GB free on the build volume, from NOW's host_disk), and may
 # carry only some of the fields: a field a host's reading lacks, or cannot parse, demotes that host for nothing.
 # DISK_FLOOR_GB: a signer with less free disk than this comes after every other one, like an overloaded one.
-# Evidence (2026-12-07): run 47935585158's nightly-next-one started on cmux15 at 22:37Z with 18.2 GB free (NOW's
-# host_disk sample at 22:38Z: 475.7 of 493.9 GB used) and died at 22:51Z with "No space left on device" while
-# "Build nightly app (Release)" was still compiling, before link, archive and DMG. So a Release nightly build's peak
-# scratch is over 18 GB, more with the signer's other jobs beside it; the retry (run 47938657836) built on cmux32 with
-# 145 GB free and passed. 40 GB is about twice that lower bound, and above the 30 GiB (32.2 GB) floor_bytes NOW's
-# host_disk holds the signer Macs to, so a host the disk desk is about to clean is not handed a build. On the 23:08Z
-# reading it demotes cmux15 (27.9 GB), cmux24 (37.6), cmux36 (23.6) and cmuxs-mac-mini-5 (17.2), and keeps cmux32
-# (145) and cmux33 (46.2).
+# Evidence (2026-12-07): run 47935585158's nightly-next-one started on a signer with 18.2 GB free and died 14 min
+# later with "No space left on device" while "Build nightly app (Release)" was still compiling, before link, archive
+# and DMG. So a Release nightly build's peak scratch is over 18 GB, more with the signer's other jobs beside it; the
+# retry (run 47938657836) built on a signer with ~145 GB free and passed. 40 GB is about twice that lower bound, and
+# above the 30 GiB free-space floor the fleet's disk report holds the signer Macs to, so a host about to be cleaned
+# is not handed a build.
 DISK_FLOOR_GB = 40.0
 
 
