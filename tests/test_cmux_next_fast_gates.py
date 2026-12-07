@@ -768,11 +768,13 @@ class WorkflowShape(unittest.TestCase):
                                         '  printf \'{\\n\\t"message": "API rate limit exceeded for installation",\\n'
                                         '\\t"documentation_url": "https://docs.github.com/rest"\\n}\'\n'
                                         '  echo "gh: API rate limit exceeded for installation" >&2; exit 1\nfi\n'
-                                        'cat "$FILES"\n')
+                                        'cat "$FILES"\n'
+                                        # GH_CUT: page 1's rows, then a later page fails with no body.
+                                        'if [ -n "$GH_CUT" ]; then echo "gh: connection reset" >&2; exit 1; fi\n')
             (bin_dir / "gh").chmod(0o755)
             listed = root / "fast-check-route-files.tsv"
 
-            def run(step_id: str, *, fail: bool, files: list[tuple[str, str, str]] = ()) -> str:
+            def run(step_id: str, *, fail: bool, files: list[tuple[str, str, str]] = (), cut: bool = False) -> str:
                 (root / "files.tsv").write_text("".join("\t".join(row) + "\n" for row in files))
                 output = root / "output"
                 output.write_text("")
@@ -781,7 +783,7 @@ class WorkflowShape(unittest.TestCase):
                        "PATH": f"{bin_dir}:{os.environ['PATH']}", "EVENT_NAME": "workflow_dispatch",
                        "LABELS": "", "PR": "75859", "BASE": base, "RUNNER_TEMP": str(root),
                        "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_OUTPUT": str(output),
-                       "FILES": str(root / "files.tsv"), "GH_FAIL": "1" if fail else ""}
+                       "FILES": str(root / "files.tsv"), "GH_FAIL": "1" if fail else "", "GH_CUT": "1" if cut else ""}
                 result = subprocess.run(["bash", "-c", step["run"]], cwd=repo, env=env, capture_output=True,
                                         text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -801,6 +803,15 @@ class WorkflowShape(unittest.TestCase):
             self.assertEqual((got["rust"], got["swift"]), ("true", "false"))
             listed.write_text('{\n\t"message": "API rate limit exceeded for installation"\n}')
             self.assertLessEqual(all_on.items(), routed(run("compile-route", fail=True)).items())
+            # A read cut short (page 1's rows, then a failed page) is no list either, though each row it holds is.
+            listed.unlink()
+            docs = [("modified", "docs/x.md", "")]
+            self.assertEqual(run("route", fail=False, files=docs, cut=True), "")
+            self.assertFalse(listed.exists())
+            self.assertLessEqual(all_on.items(), routed(run("compile-route", fail=False, files=docs, cut=True)).items())
+            # A pull request with no files: the read worked, so no list and every gate runs, under its own notice.
+            listed.unlink(missing_ok=True)
+            self.assertEqual(run("route", fail=False, files=[]), "")
             # A good read still routes: docs only compile nothing, and the route step leaves the list for the compile.
             self.assertEqual(run("route", fail=False, files=[("modified", "docs/x.md", "")]), "fast_gates=false\n")
             got = routed(run("compile-route", fail=True))

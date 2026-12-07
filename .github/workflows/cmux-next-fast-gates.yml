@@ -454,14 +454,14 @@ jobs:
             # The list is written only once it is read and checked; the compile route reads it after this step.
             if ! gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
                 --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > "$files.part" \
-              || ! awk -F'\t' "$PR_FILES_OK" "$files.part"; then
+              || { [[ -s "$files.part" ]] && ! awk -F'\t' "$PR_FILES_OK" "$files.part"; }; then
               rm -f "$files.part"
               echo "::notice title=fast check route::#$PR's file list could not be read, so every gate runs"
               exit 0
             fi
             mv "$files.part" "$files"
             count=$(wc -l < "$files")
-            if (( count >= 3000 )); then
+            if (( count == 0 || count >= 3000 )); then
               echo "::notice title=fast check route::#$PR lists $count files, so every gate runs"
               exit 0
             fi
@@ -502,9 +502,12 @@ jobs:
           changed="$RUNNER_TEMP/compile-route-changed.txt"
           # The route step's list when it holds one, else one read of our own; neither is no list (all compiles run).
           if ! awk -F'\t' "$PR_FILES_OK" "$files" 2>/dev/null; then
-            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
-              --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > "$files" 2>/dev/null
-            awk -F'\t' "$PR_FILES_OK" "$files" 2>/dev/null || : > "$files"
+            # A read cut short (a later page failed) passes the row check too, so gh's own exit status counts.
+            if ! gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+                --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > "$files" 2>/dev/null \
+              || ! awk -F'\t' "$PR_FILES_OK" "$files" 2>/dev/null; then
+              : > "$files"
+            fi
           fi
           # Both sides of a rename; 3,000 files is the API's cap, so a list that long may be cut: no list.
           if (( $(wc -l < "$files") < 3000 )); then awk -F'\t' '{ print $2; if ($3 != "") print $3 }' "$files" > "$changed"; else : > "$changed"; fi
