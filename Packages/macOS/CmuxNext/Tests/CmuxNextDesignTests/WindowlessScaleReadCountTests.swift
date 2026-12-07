@@ -18,6 +18,8 @@ import Testing
         var firstScreenScale: CGFloat? = 1
         private(set) var keyWindowAsks = 0
         private(set) var firstScreenAsks = 0
+        /// RED BRANCH ONLY: reads of `NSScreen.main` (the base's behavior, behind a seam).
+        private(set) var mainScreenAsks = 0
         lazy var scale = WindowlessScale(
             keyWindowScale: { [unowned self] in
                 self.keyWindowAsks += 1
@@ -26,6 +28,10 @@ import Testing
             firstScreenScale: { [unowned self] in
                 self.firstScreenAsks += 1
                 return self.firstScreenScale
+            },
+            mainScreenScale: { [unowned self] in
+                self.mainScreenAsks += 1
+                return self.keyWindowScale ?? self.firstScreenScale
             })
     }
 
@@ -36,6 +42,7 @@ import Testing
         world.keyWindowScale = 2
         for _ in 0..<views { #expect(world.scale.value == 2) }
         // One read of a value kept on the key window per view, and nothing else: before, one `NSScreen.main` each.
+        #expect(world.mainScreenAsks == 0, "\(views) views with no window read NSScreen.main \(world.mainScreenAsks) times")
         #expect(world.keyWindowAsks == views, "\(world.keyWindowAsks) reads of the key window's screen for \(views) views")
         #expect(world.firstScreenAsks == 0, "the first screen is not read while a window is key: \(world.firstScreenAsks)")
     }

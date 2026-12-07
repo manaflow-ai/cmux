@@ -17,18 +17,22 @@ public import AppKit
 public struct WindowlessScale {
     private let keyWindowScale: @MainActor () -> CGFloat?
     private let firstScreenScale: @MainActor () -> CGFloat?
+    /// RED BRANCH ONLY: the base's read of `NSScreen.main`, behind a seam so a test can count it.
+    private let mainScreenScale: @MainActor () -> CGFloat?
 
     /// - Parameters:
     ///   - keyWindowScale: The scale of the key window's screen; nil with no key window, or one on no screen.
     ///   - firstScreenScale: The scale of the first screen; nil with no screen.
     public init(keyWindowScale: @escaping @MainActor () -> CGFloat? = { NSApp?.keyWindow?.screen?.backingScaleFactor },
-                firstScreenScale: @escaping @MainActor () -> CGFloat? = { NSScreen.screens.first?.backingScaleFactor }) {
+                firstScreenScale: @escaping @MainActor () -> CGFloat? = { NSScreen.screens.first?.backingScaleFactor },
+                mainScreenScale: @escaping @MainActor () -> CGFloat? = { NSScreen.main?.backingScaleFactor }) {
+        self.mainScreenScale = mainScreenScale
         self.keyWindowScale = keyWindowScale
         self.firstScreenScale = firstScreenScale
     }
 
     /// The scale now; nil with no screen (a headless launch: the caller's own default stands).
-    public var value: CGFloat? { keyWindowScale() ?? firstScreenScale() }
+    public var value: CGFloat? { mainScreenScale() } // RED BRANCH ONLY: the base's behavior, not the fix
 
     /// The app's scale for a view in no window; nil with no screen.
     public static var current: CGFloat? { WindowlessScale().value }
