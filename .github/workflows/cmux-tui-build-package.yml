@@ -1889,7 +1889,10 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: |
+            scripts/ci
+            scripts/cmux-next
+            cmux-tui/crates/cmux-server/src/pairing
           sparse-checkout-cone-mode: true
 
       - name: Download Windows binaries
@@ -1906,6 +1909,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          python3 scripts/ci/tests/test_windows_security_parity.py
           mkdir -p msi
           python3 scripts/ci/windows-msi.py build --dist dist --version "$VERSION" \
             --out "msi/cmux-x86_64-pc-windows-gnu.msi" --test-sign
