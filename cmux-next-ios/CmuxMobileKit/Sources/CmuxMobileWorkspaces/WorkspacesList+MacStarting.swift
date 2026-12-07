@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
@@ -8,7 +9,7 @@ import SwiftUI
 /// What a person sees follows the shared quiet bound (`QuietStatusGate`, 10 s; cmuxterm-hq
 /// docs/handbook/connection-state-with-no-action-or-bound.md): a Mac that answers within it changes nothing
 /// on screen (the page loads as for any Mac); past it the list says "Starting cmux on <Mac>…" or
-/// "Restoring workspaces on <Mac>…" in place of "Loading workspaces…" or "Updating…", so a Mac that just
+/// "Restoring workspaces on <Mac>…" in place of "Loading workspaces…" (and no "Updating…" toast), so a Mac that just
 /// logged in or restarted reads as on its way, never as dead.
 extension WorkspacesList {
     /// The Mac the page waits on that says it is starting: the Mac in scope, else the first listed one.
@@ -57,3 +58,4 @@ extension WorkspacesList {
         }
     }
 }
+#endif

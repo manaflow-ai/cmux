@@ -121,7 +121,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudAutomationsScreen.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudChiefs.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudMachines.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudMachinesScreen.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/GitHubConnect.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/HomeNewMessageDirectory.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift	1
@@ -158,11 +157,8 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift	
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChooser.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserPage.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TaskComposerScreen.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+AgentChats.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+GroupsScreens.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Menus.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Palette.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift	3
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift	2
 cmux-next-ios/backend/src/index.ts	1
 cmux-next-ios/rust/crates/cmux-mobile-host/src/cloud_acp.rs	1
@@ -208,7 +204,6 @@ cmux-tui/crates/acpmux/src/hub/transfer_out.rs	2
 cmux-tui/crates/acpmux/src/hub/web_control.rs	2
 cmux-tui/crates/acpmux/src/hub_carrier_kept_saved.rs	1
 cmux-tui/crates/acpmux/src/link_v2_gates.rs	1
-cmux-tui/crates/acpmux/src/prompt_coach.rs	1
 cmux-tui/crates/acpmux/src/server/fork_through.rs	1
 cmux-tui/crates/acpmux/src/server/github_prs.rs	1
 cmux-tui/crates/acpmux/src/server/mesh_relay.rs	1

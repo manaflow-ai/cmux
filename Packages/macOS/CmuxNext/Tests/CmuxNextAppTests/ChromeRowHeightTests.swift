@@ -16,7 +16,6 @@ import Testing
 /// Real tab strips and browser chrome keep that alignment at every preset and `sidebar.density`.
 /// Tabs follow the visible workspace row; the omnibar and its buttons are a tab tall (Lawrence 2026-11-23, Lucas
 /// 2026-12-04), and the toolbar glyphs scale the Compact Helium calibration independently of the row-height exceptions.
-/// Back, Forward and Reload are a debug switch, off by default: these tests turn it on.
 @MainActor @Suite(.serialized, .closesItsWindows) struct ChromeRowHeightTests {
     private func load(_ preset: DensityPreset, _ sidebar: SidebarDensity) {
         DesignSettings.shared.densityTokens = preset.tokens
@@ -102,8 +101,6 @@ import Testing
     /// at Default) no longer sizes the bar.
     @Test(arguments: DensityPreset.allCases, SidebarDensity.allCases)
     func tabNavigationAndOmnibarTakeTheDensitysHeights(preset: DensityPreset, sidebar: SidebarDensity) throws {
-        HeliumChromeParityTests.showNavigation(true)
-        defer { HeliumChromeParityTests.showNavigation(nil) }
         defer { reset() }
         load(preset, sidebar)
         let row = SidebarRowTokens.current.listRowHeight
@@ -132,8 +129,6 @@ import Testing
 
     @Test(arguments: DensityPreset.allCases)
     func backArrowStartsOnTheFirstTabIcon(preset: DensityPreset) throws {
-        HeliumChromeParityTests.showNavigation(true)
-        defer { HeliumChromeParityTests.showNavigation(nil) }
         defer { reset() }
         load(preset, .compact)
         let (stripWindow, strip) = strip()

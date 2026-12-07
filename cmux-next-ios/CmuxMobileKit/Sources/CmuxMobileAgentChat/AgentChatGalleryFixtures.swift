@@ -737,7 +737,7 @@ enum AgentChatGalleryFixtures {
                   events: prompt("t1", "Fix the flaky upload test") + [.retrying(attempt: 2, maxAttempts: 10, status: 529)], runningTurn: "t1"),
             .init(id: "retrying-unavailable", group: g, title: "Retrying an unreachable model: Model API unavailable, retrying…", status: .running,
                   events: prompt("t1", "Fix the flaky upload test") + [.retrying(attempt: 3, maxAttempts: 14, status: nil, busy: false)], runningTurn: "t1"),
-            .init(id: "client-error", group: g, title: "Client error over the composer",
+            .init(id: "client-error", group: g, title: "Client error in the top toast",
                   events: turn("t1", "Is the relay on?", [say("Yes.", "t1-m")]),
                   draft: "Turn the relay off for this Mac.",
                   after: { store in store.clientError = "Couldn't reach Studio Mac. Your message is still in the composer." }),
@@ -745,9 +745,9 @@ enum AgentChatGalleryFixtures {
                   events: turn("t1", "Is the relay on?", [say("Yes.", "t1-m")]) + [
                       .promptNotSent(text: "Turn the relay off for this Mac.", attachments: [], promptID: "p-lost", reason: AgentChatStore.unreachableNotSentReason(macName: "Studio Mac", seconds: 10)),
                   ]),
-            .init(id: "full-access-off", group: g, title: "Full access off notice",
+            .init(id: "mac-refusal", group: g, title: "The Mac's own refusal, as it comes",
                   events: turn("t1", "Is the relay on?", [say("Yes.", "t1-m")]),
-                  after: { store in store.clientError = AgentChatStore.fullAccessOffNotice }),
+                  after: { store in store.clientError = "Full access is off for this device: turn it on for this device in Settings > Devices on the Mac" }),
             .init(id: "queue-paused", group: g, title: "Failed turn holds the queue (Resume)",
                   events: turn("t1", "Fix the reconnect delay.", [call(read("r1", MockScript.dialerPath))], ended: .failed,
                                error: #"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#)

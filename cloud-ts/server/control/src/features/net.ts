@@ -63,8 +63,10 @@ async function onClient(client: LiveClient, msg: Ext, ctx: FeatureCtx) {
   if (msg.type !== "connect") throw new Error(`unknown net request ${msg.type}`);
   if (!b.machineId || !(await machineFor(ctx, b.machineId, client.principal))) throw new Error("no such machine");
   if (typeof b.chan !== "number") throw new Error("connect needs chan");
-  // Only the machine's own ports: `host` is not passed through from clients.
-  const body = b.target === "ssh" ? { target: "ssh" as const } : { port: Number(b.port) };
+  // The machine's own ports, or (the Cloud browser, capability `netEgress`) a host its network reaches: the
+  // machine resolves the name and refuses what a tunnel may not reach (apps/machine/src/ext/net.ts `tunnelTarget`).
+  const host = typeof b.host === "string" && b.host.length <= 253 ? b.host : undefined;
+  const body = b.target === "ssh" ? { target: "ssh" as const } : { port: Number(b.port), ...(host ? { host } : {}) };
   replyClient(client, msg, await hub.openForClient<NetConnected>(client, b.machineId, b.chan, "connect", body));
 }
 

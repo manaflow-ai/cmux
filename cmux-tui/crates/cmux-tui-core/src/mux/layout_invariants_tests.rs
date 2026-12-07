@@ -675,9 +675,12 @@ fn run(
                 GroupDestination::Strip { pane, index } => {
                     TabGroupDestination::Strip { pane: pane_at(pane).unwrap(), index }
                 }
-                GroupDestination::Split { pane, edge } => {
-                    TabGroupDestination::Split { pane: pane_at(pane).unwrap(), edge, ratio: None }
-                }
+                GroupDestination::Split { pane, edge } => TabGroupDestination::Split {
+                    pane: pane_at(pane).unwrap(),
+                    edge,
+                    ratio: None,
+                    sizing: None,
+                },
                 GroupDestination::Column { pane } => TabGroupDestination::Column {
                     pane: pane_at(pane).unwrap(),
                     after_column: None,

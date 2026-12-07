@@ -96,6 +96,7 @@ mod last_workspace_closes_space_tests;
 pub(crate) mod layout_bulk;
 #[cfg(test)]
 mod layout_bulk_tests;
+pub(crate) mod layout_sizing;
 #[cfg(test)]
 mod mixed_order_tests;
 #[cfg(test)]
@@ -190,6 +191,9 @@ mod workspace_close_values_tests;
 pub(crate) mod workspace_extras;
 #[cfg(test)]
 pub(crate) mod workspace_extras_tests;
+#[cfg(test)]
+mod workspace_pin_tests;
+pub(crate) mod workspace_sidebar;
 pub(crate) mod workspace_status_store;
 
 pub(crate) use home_store::error_code as home_error_code;

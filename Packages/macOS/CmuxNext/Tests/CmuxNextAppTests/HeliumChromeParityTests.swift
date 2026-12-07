@@ -26,20 +26,10 @@ import Testing
         return chrome
     }
 
-    /// Back, Forward and Reload are a debug switch, off by default (`OmnibarNavigationButtons`): a test that measures
-    /// them turns it on. Nil puts the switch back.
-    static func showNavigation(_ shows: Bool?) {
-        TunableStore.shared.activate(file: nil)
-        TunableStore.shared.register([OmnibarNavigationButtons.setting.descriptor])
-        TunableStore.shared.set(OmnibarNavigationButtons.setting.key, shows.map(TunableValue.bool))
-    }
-
     /// Toolbar buttons are a tab tall, as the tab bar's ⋮ above them (Lawrence 2026-11-23: "all buttons need to have same
     /// derived size, which is same height as the tabs"), and keep the tab's hover shape.
     @Test(arguments: DensityPreset.allCases)
     func toolbarButtonsScaleDefaultsSquareAndHover(preset: DensityPreset) {
-        Self.showNavigation(true)
-        defer { Self.showNavigation(nil) }
         DensityTokens.$scoped.withValue(preset.tokens) {
             let window = window(CGSize(width: 1000, height: 600))
             defer { window.close() }
@@ -64,8 +54,6 @@ import Testing
     /// The gap is Default's 3 pt scaled to the nearest Retina pixel.
     @Test(arguments: DensityPreset.allCases)
     func toolbarButtonsScaleDefaultsThreePointGap(preset: DensityPreset) {
-        Self.showNavigation(true)
-        defer { Self.showNavigation(nil) }
         DensityTokens.$scoped.withValue(preset.tokens) {
             let window = window(CGSize(width: 1000, height: 600))
             defer { window.close() }
@@ -73,7 +61,7 @@ import Testing
             let back = chrome.backButton.convert(chrome.backButton.bounds, to: nil)
             let forward = chrome.forwardButton.convert(chrome.forwardButton.bounds, to: nil)
             let reload = chrome.reloadButton.convert(chrome.reloadButton.bounds, to: nil)
-            #expect(!chrome.forwardButton.isHiddenOrHasHiddenAncestor, "the debug switch shows the buttons")
+            #expect(!chrome.forwardButton.isHiddenOrHasHiddenAncestor, "a browser tab shows the buttons")
             let gap = (3 * CGFloat(preset.omnibarScaleFactor) * 2).rounded() / 2
             #expect(OmnibarStyle.buttonSpacing == gap)
             // One gap between each pair, on the window's pixels (a 1x display drew 2.5 as 2 and 3 pt before).

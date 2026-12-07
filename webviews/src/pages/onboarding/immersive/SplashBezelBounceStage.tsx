@@ -1,6 +1,52 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ImmersivePayload } from "./ImmersiveOnboarding";
+import type { ImmersivePayload, SplashSidebarMetrics } from "./ImmersiveOnboarding";
 import cmuxDarkIconImg from "./assets/cmux-dark-icon.png";
+
+const DEFAULT_SIDEBAR_METRICS: SplashSidebarMetrics = {
+  dividerX: 240,
+  sidebarWidth: 240,
+  toggleCenterX: 98,
+  toggleCenterY: 20.5,
+  toggleSvgSize: 18,
+  backCenterX: 129,
+  backCenterY: 20.5,
+  forwardCenterX: 158,
+  forwardCenterY: 20.5,
+  arrowSvgSize: 16,
+  plusCenterX: 218,
+  plusCenterY: 20.5,
+  plusSvgSize: 18,
+  searchCenterX: 218,
+  searchCenterBottomY: 20,
+  searchSvgSize: 17,
+  avatarCenterX: 24,
+  avatarCenterBottomY: 20,
+  avatarDiameter: 18,
+  avatarInitial: "",
+  chiefRowTopY: 44,
+  chiefRowHeight: 30,
+  homeIconCenterX: 24,
+  homeIconCenterY: 59,
+  homeIconSvgSize: 15,
+  chiefTextX: 46,
+  webappRowTopY: 77,
+  rowHeight: 30,
+  rowGap: 2,
+  rowFillLeftX: 8,
+  rowFillWidth: 224,
+  rowCornerRadius: 8,
+  workspaceTextX: 16,
+  titleFontSize: 14,
+  titleFontFamily: null,
+};
+
+function initialsFromMemberName(name: string | undefined): string {
+  const cleaned = (name ?? "").trim();
+  if (!cleaned) return "C";
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
+}
 
 export const CMUX_DARK_ICON_DATA_URI = cmuxDarkIconImg;
 
@@ -169,7 +215,7 @@ function computeSplashLayout(
     height: introH,
   };
 
-  const sidebarWidth = splashSidebarWidth && splashSidebarWidth > 40 ? splashSidebarWidth : 222;
+  const sidebarWidth = splashSidebarWidth && splashSidebarWidth > 40 ? splashSidebarWidth : 240;
   const tabbarHeight = splashTabBarHeight && splashTabBarHeight >= 22 ? splashTabBarHeight : 36;
 
   const logoX = vw / 2;
@@ -194,40 +240,41 @@ function computeSplashLayout(
   };
 }
 
-// Splash timeline (ms): Terminal (`~ % cmux welcome`) -> Sidebar (`⌘ B`) -> Expand & Crossfade
-// directly onto the ONE real live 3-pane `cmux` NSWindow (zero PNG screenshots, zero swap on Get Started).
-const TYPE_START_AT = 60;
+// Splash timeline (ms): Warm arrival -> Real-time typing (`~ % cmux welcome`, 1246ms WAV) ->
+// Return & print -> Domino text break (952ms WAV) -> Sidebar (`⌘ B`) -> Logo slice ->
+// Expand & Crossfade directly onto the ONE real live 3-pane `cmux` NSWindow (zero PNG swaps).
+const TYPE_START_AT = 220;
 const TYPE_KEY_OFFSETS_MS = [10, 148, 245, 387, 464, 714, 795, 888, 963, 1042, 1123, 1189];
-const RETURN_AT = TYPE_START_AT + 1250; // 1490
-const PRINT_START_AT = RETURN_AT + 50; // 1540
-const BREAK_STARTED_AT = PRINT_START_AT + 700; // 2240
-const BEZEL_HIT_AT = BREAK_STARTED_AT + 240; // 2480
-const CHEV_LIFT_AT = BREAK_STARTED_AT + 560; // 2800
-const SIDEBAR_OPEN_AT = BREAK_STARTED_AT + 620; // 2860 (sidebar slides open ON the terminal)
-const SIDEBAR_OPEN_DUR = 380; // 2860 -> 3240
-const VESSEL_IN_AT = BREAK_STARTED_AT + 680; // 2920
-const EXPAND_HERO_AT = SIDEBAR_OPEN_AT + 420; // 3280 (terminal+sidebar grows to exact `splashRect`)
-const EXPAND_HERO_DUR = 400; // 3280 -> 3680
-const ARRIVE_AT = BREAK_STARTED_AT + 1060; // 3300
-const SLICE_START_AT = ARRIVE_AT + 20; // 3320
+const RETURN_AT = TYPE_START_AT + 1280; // 1500 (34ms clean breath after 1246ms `typing-splash.wav`)
+const PRINT_START_AT = RETURN_AT + 50; // 1550
+const BREAK_STARTED_AT = PRINT_START_AT + 710; // 2260 (exact v88 welcome banner read beat)
+const BEZEL_HIT_AT = BREAK_STARTED_AT + 250; // 2510 (exact v88 impact at 250ms peak of `text-break.wav`)
+const CHEV_LIFT_AT = BREAK_STARTED_AT + 600; // 2860
+const VESSEL_IN_AT = BREAK_STARTED_AT + 700; // 2960
+const SIDEBAR_OPEN_AT = BREAK_STARTED_AT + 740; // 3000 (right as `text-break.wav` dominoes drop to quiet settle)
+const SIDEBAR_OPEN_DUR = 360; // 3000 -> 3360
+const ARRIVE_AT = BREAK_STARTED_AT + 1080; // 3340 (logo `::` lands in 54x54 vessel)
+const SLICE_START_AT = ARRIVE_AT + 20; // 3360 (148ms cleanly after 952ms `text-break.wav` finishes)
 const SLICE_DUR = 360;
-const SLICE_END_AT = SLICE_START_AT + SLICE_DUR; // 3680
-const GUI_AT = ARRIVE_AT + 80; // 3380
+const SLICE_END_AT = SLICE_START_AT + SLICE_DUR; // 3720
+const GUI_AT = ARRIVE_AT + 80; // 3420
+const EXPAND_HERO_AT = SIDEBAR_OPEN_AT + 380; // 3380 (terminal+sidebar grows to exact `splashRect`)
+const EXPAND_HERO_DUR = 400; // 3380 -> 3780
 // Reveal real window ONLY AFTER `expandU === 1.0` so outer frame and sidebar are 100% settled at 0.0 px.
-const WINDOW_ARRIVE_AT = EXPAND_HERO_AT + EXPAND_HERO_DUR; // 3680
+const WINDOW_ARRIVE_AT = EXPAND_HERO_AT + EXPAND_HERO_DUR; // 3780
 const WINDOW_ARRIVE_DUR = 0; // instant behind opaque CSS shell, then shell crossfades 1->0 over 280ms
-const CROSSFADE_START_AT = WINDOW_ARRIVE_AT + 16; // 3696
-const CROSSFADE_DUR = 280; // 3696 -> 3976
-const CTA_AT = CROSSFADE_START_AT + CROSSFADE_DUR + 24; // 4000
-const SPLASH_IDLE_AT = CTA_AT + 340; // 4340
-const GET_STARTED_AT = SPLASH_IDLE_AT + 40; // 4380
-const SHOWCASE_EXPAND_AT = GET_STARTED_AT + 40; // 4420
-const SHOWCASE_EXPAND_DUR = 440; // 4420 -> 4860
-const BLANK_AT = SHOWCASE_EXPAND_AT + SHOWCASE_EXPAND_DUR; // 4860
-const PROMPT_AT = BLANK_AT + 160; // 5020
-const WORK_AT = PROMPT_AT + 520; // 5540
-const READ_AT = WORK_AT + 500; // 6040
-const SCRUB_END_AT = READ_AT + 440; // 6480
+const CROSSFADE_START_AT = WINDOW_ARRIVE_AT + 16; // 3796
+const CROSSFADE_DUR = 280; // 3796 -> 4076
+const CTA_AT = CROSSFADE_START_AT + CROSSFADE_DUR + 24; // 4100
+const SPLASH_IDLE_AT = CTA_AT + 320; // 4420
+const GET_STARTED_AT = SPLASH_IDLE_AT + 40; // 4460
+const SHOWCASE_EXPAND_AT = GET_STARTED_AT + 40; // 4500
+const SHOWCASE_EXPAND_DUR = 440; // 4500 -> 4940
+const BLANK_AT = SHOWCASE_EXPAND_AT + SHOWCASE_EXPAND_DUR; // 4940
+const PROMPT_AT = BLANK_AT + 160; // 5100
+const WORK_AT = PROMPT_AT + 520; // 5620
+const READ_AT = WORK_AT + 500; // 6120
+const SCRUB_END_AT = READ_AT + 440; // 6560
 
 const PHYSICS_STEP_MS = 1000 / 120;
 
@@ -321,6 +368,8 @@ export function SplashBezelBounceStage({
   expandingRef.current = expanding;
   const realReadyRef = useRef(Boolean(state.splashRealWindowReady));
   realReadyRef.current = Boolean(state.splashRealWindowReady);
+  const audioReadyRef = useRef(state.splashAudioReady !== false);
+  audioReadyRef.current = state.splashAudioReady !== false;
   const sendRef = useRef(send);
   sendRef.current = send;
 
@@ -336,8 +385,17 @@ export function SplashBezelBounceStage({
   const swY = state.splashWindowRect?.y ?? 0;
   const swW = state.splashWindowRect?.width ?? 0;
   const swH = state.splashWindowRect?.height ?? 0;
-  const swSide = state.splashSidebarWidth;
+  const sbMetrics = state.splashSidebarMetrics ?? DEFAULT_SIDEBAR_METRICS;
+  const swSide =
+    state.splashSidebarMetrics && state.splashSidebarMetrics.dividerX > 40
+      ? state.splashSidebarMetrics.dividerX
+      : state.splashSidebarWidth;
   const swTab = state.splashTabBarHeight;
+  const sbFontFamily = sbMetrics.titleFontFamily
+    ? `"${sbMetrics.titleFontFamily}", -apple-system, BlinkMacSystemFont, system-ui, sans-serif`
+    : undefined;
+  const sbAvatarInitial = sbMetrics.avatarInitial || initialsFromMemberName(state.memberName);
+  const sbWsPadLeft = Math.max(0, sbMetrics.workspaceTextX - sbMetrics.rowFillLeftX);
 
   const layout = useMemo(
     () =>
@@ -1075,6 +1133,7 @@ export function SplashBezelBounceStage({
     }
 
     const cueThresholds: Array<{ at: number; cue: string; fired: boolean }> = [
+      { at: 0, cue: "arrival", fired: false },
       { at: TYPE_START_AT, cue: "typingSplash", fired: false },
       { at: RETURN_AT, cue: "keyReturn", fired: false },
       { at: PRINT_START_AT, cue: "terminalPrint", fired: false },
@@ -1088,12 +1147,19 @@ export function SplashBezelBounceStage({
 
     const syncCueFlagsTo = (t: number) => {
       for (const item of cueThresholds) {
-        item.fired = t >= item.at;
+        item.fired = t > 0 && t >= item.at;
       }
     };
 
+    const AUDIO_WAIT_TIMEOUT_MS = 450;
+    let audioGatePassed = audioReadyRef.current;
+    let mountTs = 0;
+    let wallOriginTs = 0;
+
     seekFnRef.current = (targetMs: number, fromUserScrub = true) => {
       const clamped = Math.max(0, Math.min(SCRUB_END_AT, targetMs));
+      audioGatePassed = true;
+      wallOriginTs = 0;
       syncCueFlagsTo(clamped);
       if (clamped < WINDOW_ARRIVE_AT) {
         windowRevealed = false;
@@ -1120,6 +1186,7 @@ export function SplashBezelBounceStage({
     let rafId = 0;
 
     const tick = (ts: number) => {
+      if (!mountTs) mountTs = ts;
       if (!lastTs) lastTs = ts;
       const rawDt = Math.min(40, ts - lastTs);
       lastTs = ts;
@@ -1127,20 +1194,43 @@ export function SplashBezelBounceStage({
       // Stay 100% idle during native Get Started expansion so WebKit does zero main-thread
       // layout/paint work while `RealWindowOpticalScaler` runs at 120Hz.
       if (expandingRef.current) {
+        wallOriginTs = 0;
         rafId = requestAnimationFrame(tick);
         return;
+      }
+
+      // Wait briefly at t = 0 if CoreAudio + WAV preload is still warming up (typically already
+      // ready before mount because Swift starts `sound.start()` before WebKit construction).
+      if (!audioGatePassed) {
+        if (audioReadyRef.current || ts - mountTs >= AUDIO_WAIT_TIMEOUT_MS) {
+          audioGatePassed = true;
+          wallOriginTs = ts - simTRef.current;
+        } else {
+          rafId = requestAnimationFrame(tick);
+          return;
+        }
       }
 
       const stopAt = playTargetRef.current;
       if (playingRef.current && !scrubbingRef.current && simTRef.current < stopAt) {
         const prevT = simTRef.current;
         const speed = speedRef.current;
-        let nextT = Math.min(stopAt, prevT + rawDt * speed);
+        let nextT: number;
+        if (speed >= 0.99) {
+          // Anchor live 1x playback to monotonic wall time so real-window boot frames can never
+          // slip visual typing/dominoes behind hardware-clocked WAV playback (`typing-splash.wav`).
+          if (!wallOriginTs) wallOriginTs = ts - prevT;
+          nextT = Math.min(stopAt, Math.max(prevT, ts - wallOriginTs));
+        } else {
+          wallOriginTs = 0;
+          nextT = Math.min(stopAt, prevT + rawDt * speed);
+        }
 
         // Hold seamlessly right after the logo lands if the hidden real window is still
         // finishing its first-run prepare; resume the exact frame `realReadyRef` flips true.
         if (!realReadyRef.current && nextT >= WINDOW_ARRIVE_AT) {
           nextT = WINDOW_ARRIVE_AT - 1;
+          wallOriginTs = ts - nextT;
         }
 
         fireRealWindowMilestones(nextT);
@@ -1162,8 +1252,11 @@ export function SplashBezelBounceStage({
           setScrubberTimeMs(Math.round(nextT));
         }
         if (nextT >= stopAt) {
+          wallOriginTs = 0;
           setScrubberPlaying(false);
         }
+      } else {
+        wallOriginTs = 0;
       }
 
       rafId = requestAnimationFrame(tick);
@@ -1244,87 +1337,149 @@ export function SplashBezelBounceStage({
               width: layout.sidebarWidth,
               height: layout.introBox.height / Math.max(0.1, initOptScale),
               transform: `translateZ(0) scale(${initOptScale.toFixed(5)})`,
+              fontFamily: sbFontFamily,
             }}
           >
-            <div className="imm-bb-intro-sidebar-head">
-              <span className="imm-bb-intro-sidebar-toggle" aria-hidden="true">
-                <svg width="17.5" height="17.5" viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M5.5 4.75L18.5 4.75C19.881 4.75 21 5.869 21 7.25L21 16.75C21 18.131 19.881 19.25 18.5 19.25L5.5 19.25C4.119 19.25 3 18.131 3 16.75L3 7.25C3 5.869 4.119 4.75 5.5 4.75Z"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                  />
-                  <path d="M9 4.75L9 19.25" stroke="currentColor" strokeWidth="1.5" />
-                </svg>
-              </span>
-              <span className="imm-bb-intro-sidebar-back" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M19.5 12L4.5 12M10.5 6L4.5 12L10.5 18"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </span>
-              <span className="imm-bb-intro-sidebar-fwd" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M4.5 12L19.5 12M13.5 6L19.5 12L13.5 18"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </span>
-              <span className="imm-bb-intro-sidebar-plus" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-                  <path d="M12 5L12 19M5 12L19 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                </svg>
-              </span>
+            <span
+              className="imm-bb-intro-sidebar-icon"
+              aria-hidden="true"
+              style={{
+                left: sbMetrics.toggleCenterX,
+                top: sbMetrics.toggleCenterY,
+                color: "rgba(255, 255, 255, 0.56)",
+              }}
+            >
+              <svg width={sbMetrics.toggleSvgSize} height={sbMetrics.toggleSvgSize} viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M5.5 4.75L18.5 4.75C19.881 4.75 21 5.869 21 7.25L21 16.75C21 18.131 19.881 19.25 18.5 19.25L5.5 19.25C4.119 19.25 3 18.131 3 16.75L3 7.25C3 5.869 4.119 4.75 5.5 4.75Z"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <path d="M9 4.75L9 19.25" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
+            </span>
+            <span
+              className="imm-bb-intro-sidebar-icon"
+              aria-hidden="true"
+              style={{ left: sbMetrics.backCenterX, top: sbMetrics.backCenterY, color: "rgba(255, 255, 255, 0.58)" }}
+            >
+              <svg width={sbMetrics.arrowSvgSize} height={sbMetrics.arrowSvgSize} viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M8.256 12.9L13.284 17.928L12 19.2L4.8 12L12 4.8L13.272 6.072L8.256 11.1L19.2 11.1L19.2 12.9Z"
+                  fill="currentColor"
+                />
+              </svg>
+            </span>
+            <span
+              className="imm-bb-intro-sidebar-icon"
+              aria-hidden="true"
+              style={{
+                left: sbMetrics.forwardCenterX,
+                top: sbMetrics.forwardCenterY,
+                color: "rgba(255, 255, 255, 0.46)",
+              }}
+            >
+              <svg width={sbMetrics.arrowSvgSize} height={sbMetrics.arrowSvgSize} viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M15.756 12.9L4.8 12.9L4.8 11.1L15.756 11.1L10.728 6.072L12 4.8L19.2 12L12 19.2L10.728 17.928Z"
+                  fill="currentColor"
+                />
+              </svg>
+            </span>
+            <span
+              className="imm-bb-intro-sidebar-icon"
+              aria-hidden="true"
+              style={{ left: sbMetrics.plusCenterX, top: sbMetrics.plusCenterY, color: "rgba(255, 255, 255, 0.58)" }}
+            >
+              <svg width={sbMetrics.plusSvgSize} height={sbMetrics.plusSvgSize} viewBox="0 0 24 24" fill="none">
+                <path d="M12 5L12 19M5 12L19 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </span>
+
+            <span
+              className="imm-bb-intro-sidebar-icon imm-bb-intro-sidebar-home"
+              aria-hidden="true"
+              style={{ left: sbMetrics.homeIconCenterX, top: sbMetrics.homeIconCenterY }}
+            >
+              <svg
+                width={sbMetrics.homeIconSvgSize}
+                height={sbMetrics.homeIconSvgSize * (18.0 / 19.8)}
+                viewBox="2.1 2.85 19.8 18.0"
+                fill="none"
+              >
+                <path
+                  d="M2.85 11.25L12 3.6L21.15 11.25"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M5.25 9.45L5.25 18.75C5.25 19.496 5.854 20.1 6.6 20.1L9.375 20.1L9.375 14.325C9.375 13.952 9.677 13.65 10.05 13.65L13.95 13.65C14.323 13.65 14.625 13.952 14.625 14.325L14.625 20.1L17.4 20.1C18.146 20.1 18.75 19.496 18.75 18.75L18.75 9.45"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+            <div
+              className="imm-bb-intro-sidebar-row imm-bb-intro-sidebar-row-chief"
+              style={{
+                left: sbMetrics.chiefTextX,
+                top: sbMetrics.chiefRowTopY,
+                height: sbMetrics.chiefRowHeight,
+                fontSize: sbMetrics.titleFontSize,
+              }}
+            >
+              Chief
             </div>
-            <div className="imm-bb-intro-sidebar-rows">
-              <div className="imm-bb-intro-sidebar-row imm-bb-intro-sidebar-row-chief">
-                <svg className="imm-bb-intro-sidebar-home" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M3 11.75L12 4.25L21 11.75"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M5 10.25L5 18.5C5 19.328 5.672 20 6.5 20L17.5 20C18.328 20 19 19.328 19 18.5L19 10.25"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M10 20L10 15L14 15L14 20"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-                <span>Chief</span>
+            {(["webapp", "checkout-api", "docs-site"] as const).map((label, idx) => (
+              <div
+                key={label}
+                className={
+                  idx === 0 ? "imm-bb-intro-sidebar-row imm-bb-intro-sidebar-row-active" : "imm-bb-intro-sidebar-row"
+                }
+                style={{
+                  left: sbMetrics.rowFillLeftX,
+                  top: sbMetrics.webappRowTopY + idx * (sbMetrics.rowHeight + sbMetrics.rowGap),
+                  width: sbMetrics.rowFillWidth,
+                  height: sbMetrics.rowHeight,
+                  borderRadius: sbMetrics.rowCornerRadius,
+                  paddingLeft: sbWsPadLeft,
+                  fontSize: sbMetrics.titleFontSize,
+                }}
+              >
+                {label}
               </div>
-              <div className="imm-bb-intro-sidebar-row imm-bb-intro-sidebar-row-active">webapp</div>
-              <div className="imm-bb-intro-sidebar-row">checkout-api</div>
-              <div className="imm-bb-intro-sidebar-row">docs-site</div>
-            </div>
-            <div className="imm-bb-intro-sidebar-foot">
-              <span className="imm-bb-intro-sidebar-avatar">LR</span>
-              <span className="imm-bb-intro-sidebar-search" aria-hidden="true">
-                <svg width="14.5" height="14.5" viewBox="0 0 14 14" fill="none">
-                  <circle cx="6.2" cy="6.2" r="4.4" stroke="currentColor" strokeWidth="1.35" />
-                  <path d="M9.6 9.6L12.5 12.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-                </svg>
-              </span>
-            </div>
+            ))}
+
+            <span
+              className="imm-bb-intro-sidebar-avatar"
+              style={{
+                left: sbMetrics.avatarCenterX,
+                bottom: sbMetrics.avatarCenterBottomY,
+                width: sbMetrics.avatarDiameter,
+                height: sbMetrics.avatarDiameter,
+                fontSize: Math.max(7, Math.round(sbMetrics.avatarDiameter * 0.48 * 10) / 10),
+              }}
+            >
+              {sbAvatarInitial}
+            </span>
+            <span
+              className="imm-bb-intro-sidebar-search"
+              aria-hidden="true"
+              style={{ left: sbMetrics.searchCenterX, bottom: sbMetrics.searchCenterBottomY }}
+            >
+              <svg width={sbMetrics.searchSvgSize} height={sbMetrics.searchSvgSize} viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M16.5 10.5C16.5 13.814 13.814 16.5 10.5 16.5C7.186 16.5 4.5 13.814 4.5 10.5C4.5 7.186 7.186 4.5 10.5 4.5C13.814 4.5 16.5 7.186 16.5 10.5Z"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <path d="M14.75 14.75L20 20" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </span>
           </div>
         </div>
 

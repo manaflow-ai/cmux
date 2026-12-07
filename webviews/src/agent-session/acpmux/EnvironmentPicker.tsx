@@ -1006,7 +1006,7 @@ export function EnvironmentPicker({
       const digit = value === AUTO_RUN ? 1 : value === CLOUD_ONLY ? 2 : 3;
       const cloudOnlyLocked = value === CLOUD_ONLY && cloudLocked;
       const cloudOnlyPlanNeeded =
-        value === CLOUD_ONLY && gate === "signIn"
+        value === CLOUD_ONLY && cloudSignedIn === false
           ? t("composer.cloudSignIn")
           : cloudOnlyLocked
             ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })
@@ -1099,9 +1099,11 @@ export function EnvironmentPicker({
     // Cloud, never the active team (https://github.com/manaflow-ai/cmux/issues/45695).
     if (value === CLOUD_RUN) {
       const checked = listRows === "where" ? cloudChecked : clouded;
-      // Signed out (or not yet known): the row says a pick signs in; on no plan, the plan that unlocks it.
+      // Only once the app said signed out does the row say Sign in for Cloud (cmux#75337): before its answer, or
+      // after a read that failed, the person may well be signed in, so the row says what Cloud is. A pick then still
+      // signs in first (cloudGate.ts); on no plan, the row names the plan that unlocks it.
       const planNeeded =
-        gate === "signIn" && !sandboxFace
+        cloudSignedIn === false && !sandboxFace
           ? t("composer.cloudSignIn")
           : cloudLocked
             ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })

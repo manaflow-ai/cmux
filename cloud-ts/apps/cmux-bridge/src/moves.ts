@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import { CloudError } from "@cloud-ts/client";
 import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
+import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import { type BringBackResult, MoveError, type MovePolicy, bringBack, checkpoint, moveToCloud, presence, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
 import type { LocalChats } from "./acpmux.ts";
 
@@ -104,6 +105,11 @@ export type MoveDeps = {
   /** Where the local harness keeps its transcripts; default the person's home. */
   home?: string;
   size?: MachineSize;
+  /**
+   * The person's model login for a chat that moves to Cloud, as a start sends it (model-login.ts): `key` is the local
+   * chat, whose own connection the agent daemon answers with. None: the chat runs on what its machine has.
+   */
+  login?: (key: string, agent: AgentKind, model?: string) => Promise<ModelCredentials | undefined>;
   log?: (line: string) => void;
 };
 
@@ -126,10 +132,11 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
   if (chat.working && !o.interrupt) throw new CloudError(409, "a turn is running in this chat; wait for it to end, then move the chat");
   await d.local.stop(sessionId, { interrupt: o.interrupt });
   try {
+    const credentials = await d.login?.(sessionId, chat.agent, chat.model ?? undefined).catch(() => undefined);
     const r = await moveToCloud(
       d.client,
       { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId },
-      { size: d.size, prompt: o.prompt, model: chat.model },
+      { size: d.size, prompt: o.prompt, model: chat.model, ...(credentials ? { credentials } : {}) },
     );
     if (!r.thread) throw new Error("Cloud stored the chat but started no thread");
     let policy = r.chat.policy;

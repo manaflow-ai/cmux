@@ -5,18 +5,12 @@ import CmuxNextTestSupport
 import Testing
 
 /// A browser chrome's address field in the pane's tab row (``BrowserTabRowField``, `OmnibarPlacement`): the field
-/// starts where the first tab did, or after Back, Forward and Reload where the debug switch shows them
-/// (``OmnibarNavigationButtons``), is 300 pt wide, also with the keyboard, and stays in its own row where the tab row
-/// has no room for the buttons, the field and two whole tabs.
+/// starts after Back, Forward and Reload on a browser tab and is 300 pt wide there, also with the keyboard. A row
+/// with no page behind it (a New Tab page's, a terminal's) shows no buttons and starts its field where the first tab
+/// did. The field stays in its own row where the tab row has no room for the buttons, the field and two whole tabs.
 @MainActor @Suite(.serialized, .closesItsWindows) struct BrowserTabRowFieldTests {
-    /// The layout. These cases show Back, Forward and Reload (the debug switch on) unless `navigation` is false; nil
-    /// puts the layout and the switch back.
-    static func placement(_ value: OmnibarPlacement?, navigation: Bool = true) {
-        DesignSettings.shared.browserAddressBarLayout = value ?? .separate
-        TunableStore.shared.activate(file: nil)
-        TunableStore.shared.register([OmnibarNavigationButtons.setting.descriptor])
-        TunableStore.shared.set(OmnibarNavigationButtons.setting.key, value != nil && navigation ? .bool(true) : nil)
-    }
+    /// The layout; nil puts it back.
+    static func placement(_ value: OmnibarPlacement?) { DesignSettings.shared.browserAddressBarLayout = value ?? .separate }
 
     static func offer(width: CGFloat = 1000, leading: CGFloat = 5, dims: Bool = false) -> PaneTabRowFieldOffer {
         PaneTabRowFieldOffer(height: 41, tabTop: 5.5, tabHeight: Metrics.tabHeight, leading: leading, tabInset: 5, width: width,
@@ -79,43 +73,34 @@ import Testing
         #expect(chrome.backButton.frame == rest.backButton.frame && bar.chip.frame == rest.addressBar.chip.frame)
     }
 
-    /// Back, Forward and Reload are a debug switch, off by default in both layouts (Lucas 2026-12-04: "a debug
-    /// setting where you can toggle them back on, for now it should be off by default"): the row starts with the
-    /// field, and the switch brings the buttons back with no new offer.
-    @Test func theRowStartsWithTheFieldUntilTheDebugSwitchShowsTheButtons() throws {
-        Self.placement(.compact, navigation: false)
+    /// A row with no page behind it shows no Back, Forward or Reload (Lucas 2026-12-05: "add the arrows and reload
+    /// back on real pages, just not on the new tab page"). In the tab row its field starts where the first tab did and
+    /// takes the buttons' room too, so it ends where a browser tab's field does and the tabs start at one place.
+    @Test func aRowWithNoPageStartsWithItsField() throws {
+        Self.placement(.compact)
         defer { Self.placement(nil) }
-        #expect(!OmnibarNavigationButtons.shows)
-        let (chrome, window) = Self.chrome(navigation: true)
-        defer { window.close() }
-        let field = chrome.hosted.rowField
-        let take = try #require(field.takeTabRowField(Self.offer(), from: Self.pane))
-        chrome.layoutSubtreeIfNeeded()
-        let (bar, group) = (chrome.addressBar, chrome.navigationGroup)
-        #expect(group.isHidden, "no Back, Forward or Reload in the row")
-        #expect(abs(bar.frame.minX - 5) < 0.5 && abs(bar.frame.width - Self.block) < 0.5, "the field starts where the first tab did, 300 pt wide")
-        #expect(abs(take.lead - (5 + Self.block + 6 - 5)) < 0.5, "the strip starts one gap after the field")
+        let (page, pageWindow) = Self.chrome(navigation: false, newTabRow: true)
+        defer { pageWindow.close() }
+        let (browser, browserWindow) = Self.chrome(navigation: true)
+        defer { browserWindow.close() }
+        let take = try #require(page.hosted.rowField.takeTabRowField(Self.offer(), from: Self.pane))
+        let browserTake = try #require(browser.hosted.rowField.takeTabRowField(Self.offer(), from: Self.pane))
+        page.layoutSubtreeIfNeeded()
+        browser.layoutSubtreeIfNeeded()
+        let bar = page.addressBar
+        #expect(page.navigationGroup.isHidden && !browser.navigationGroup.isHidden, "buttons on the browser tab only")
+        #expect(abs(bar.frame.minX - 5) < 0.5, "the field starts where the first tab did")
+        #expect(abs(bar.frame.width - Self.group(pageWindow) - Self.block) < 0.5, "it takes the buttons' room too")
+        #expect(abs(bar.frame.maxX - browser.addressBar.frame.maxX) < 0.5 && take.lead == browserTake.lead, "it ends where a browser tab's field does: the tabs start at one place")
 
-        var changes = 0
-        field.onTabRowFieldChange = { changes += 1 }
-        TunableStore.shared.set(OmnibarNavigationButtons.setting.key, .bool(true))
-        field.followNavigationSetting()
-        #expect(changes == 1, "the pane hears that the field takes more of the row")
-        chrome.layoutSubtreeIfNeeded() // the chrome's layout reports the new take too, until the pane offers again
-        #expect(!group.isHidden && group.frame.minX == 5 && abs(bar.frame.minX - 5 - Self.group(window)) < 0.5, "the buttons, then the field")
-        let told = changes
-        field.followNavigationSetting()
-        #expect(changes == told, "no change: nothing to tell")
-
-        // The separate layout: the field starts under the first tab's edge, and the switch puts the buttons before it.
-        Self.placement(.separate, navigation: false)
-        let (own, ownWindow) = Self.chrome(navigation: true)
-        defer { ownWindow.close() }
-        #expect(own.navigationGroup.isHidden && abs(own.addressBar.frame.minX - OmnibarStyle.fieldInset(scale: ownWindow.backingScaleFactor)) < 0.5)
-        TunableStore.shared.set(OmnibarNavigationButtons.setting.key, .bool(true))
-        own.hosted.rowField.followNavigationSetting()
-        own.layoutSubtreeIfNeeded()
-        #expect(!own.navigationGroup.isHidden && own.addressBar.frame.minX > own.navigationGroup.frame.maxX)
+        // The separate layout: the page's field starts under the first tab's edge, a browser tab's after its buttons.
+        Self.placement(.separate)
+        _ = page.hosted.rowField.takeTabRowField(Self.offer(), from: Self.pane)
+        _ = browser.hosted.rowField.takeTabRowField(Self.offer(), from: Self.pane)
+        page.layoutSubtreeIfNeeded()
+        browser.layoutSubtreeIfNeeded()
+        #expect(page.navigationGroup.isHidden && abs(bar.frame.minX - OmnibarStyle.fieldInset(scale: pageWindow.backingScaleFactor)) < 0.5)
+        #expect(!browser.navigationGroup.isHidden && browser.addressBar.frame.minX > browser.navigationGroup.frame.maxX)
     }
 
     /// The field reads as a tab in both layouts (Lucas 2026-12-04: "icon alignment with the new tab icon"; "for
@@ -169,12 +154,12 @@ import Testing
         #expect(chrome.addressBar.frame.minX < 5 + Self.group(window), "the field takes the button's room")
     }
 
-    /// A switch between a New Tab page and a browser tab moves nothing in the row (2026-12-04): the page icon and the
-    /// address start at one place, the tabs end at one place, and the next row's buttons come at once.
-    @Test func aNewTabPageAndABrowserTabShareOneLayoutInTheRow() throws {
+    /// A switch between a New Tab page and a browser tab moves no tab in the row: the field ends at one place and the
+    /// tabs end at one place. The buttons fade in or out while the field's leading edge slides (``OmnibarRowMorph``).
+    @Test func aNewTabPageAndABrowserTabKeepTheTabsInPlaceInTheRow() throws {
         Self.placement(.compact)
         defer { Self.placement(nil) }
-        let (page, pageWindow) = Self.chrome(navigation: true, newTabRow: true)
+        let (page, pageWindow) = Self.chrome(navigation: false, newTabRow: true)
         defer { pageWindow.close() }
         let (browser, browserWindow) = Self.chrome(navigation: true)
         defer { browserWindow.close() }
@@ -185,26 +170,33 @@ import Testing
         #expect(!page.toolbarButtons.isHidden && !page.extensionSlot.isHidden && !browser.toolbarButtons.isHidden, "a New Tab page shows the toolbar buttons too")
         #expect(page.hosted.rowField.takeTabRowField(Self.offer(), from: Self.pane) == browser.hosted.rowField.takeTabRowField(Self.offer(), from: Self.pane) && pageTake.lead == browserTake.lead)
         #expect(pageTake.trail > 0 && pageTake.trail == browserTake.trail, "the tabs end where a browser tab's do, with the buttons after them")
-        #expect(page.addressBar.frame == browser.addressBar.frame)
-        #expect(page.addressBar.chip.frame.minX == browser.addressBar.chip.frame.minX && page.addressBar.field.frame.minX == browser.addressBar.field.frame.minX)
+        #expect(page.addressBar.frame.maxX == browser.addressBar.frame.maxX, "the field ends at one place")
+        #expect(page.navigationGroup.isHidden && !browser.navigationGroup.isHidden && browser.navigationGroup.frame.minX == page.addressBar.frame.minX,
+                "the page's field starts where the browser tab's buttons do")
 
-        #expect(page.navigationGroup.frame == browser.navigationGroup.frame && !page.navigationGroup.isHidden,
-                "the page's row shows the buttons too, so the field starts at one place")
-        #expect(!page.backButton.isEnabled && !page.forwardButton.isEnabled, "dimmed: the page has no history")
-        #expect(page.reloadButton.isEnabled && browser.reloadButton.isEnabled, "Reload as on a new browser tab")
-
-        // Nothing animates between two rows while a field can sit in the tab row: each row shows in its own layout at once.
-        #expect(OmnibarRowMorph(from: browser, to: page) == nil && OmnibarRowMorph(from: page, to: browser) == nil)
-        #expect(!browser.navigationGroup.isHidden && browser.navigationGroup.alphaValue == 1 && browser.showsNavigation)
-
-        // Out of the row the two rows are one layout too (Lucas 2026-12-04: "identical to how new browser page is").
-        Self.placement(.separate)
-        _ = page.hosted.rowField.takeTabRowField(Self.offer(), from: Self.pane)
-        _ = browser.hosted.rowField.takeTabRowField(Self.offer(), from: Self.pane)
-        page.layoutSubtreeIfNeeded()
+        // The browser tab's row starts as the page's row that showed, then moves to its own layout; no tab moves.
+        let own = browser.addressBar.frame
+        let morph = try #require(OmnibarRowMorph(from: page, to: browser))
         browser.layoutSubtreeIfNeeded()
-        #expect(!page.navigationGroup.isHidden && page.navigationGroup.frame == browser.navigationGroup.frame)
-        #expect(page.addressBar.frame == browser.addressBar.frame && page.addressBar.frame.minX > page.navigationGroup.frame.maxX)
+        #expect(!browser.showsNavigation && browser.addressBar.frame == page.addressBar.frame)
+        #expect(browser.hosted.rowField.takeTabRowField(Self.offer(), from: Self.pane) == browserTake, "the tabs stay")
+        morph.run(in: browser)
+        browser.layoutSubtreeIfNeeded()
+        #expect(browser.showsNavigation && !browser.navigationGroup.isHidden && browser.addressBar.frame == own)
+        #expect(browser.hosted.rowField.takeTabRowField(Self.offer(), from: Self.pane) == browserTake)
+
+        // Back to the page, whose row left the tab row meanwhile: the pane's offer comes after the morph started,
+        // and does not cut the buttons' fade.
+        _ = page.hosted.rowField.takeTabRowField(nil, from: Self.pane)
+        let back = try #require(OmnibarRowMorph(from: browser, to: page))
+        back.run(in: page)
+        _ = page.hosted.rowField.takeTabRowField(Self.offer(), from: Self.pane)
+        #expect(!page.showsNavigation)
+        if Motion.overlays.animatesMovement(in: pageWindow) {
+            #expect(!page.navigationGroup.isHidden && page.navigationGroup.alphaValue == 0, "the group stays for its fade")
+        } else {
+            #expect(page.navigationGroup.isHidden, "no motion: the buttons go at once")
+        }
     }
 
     /// A field that moves into the tab row under a pointer that does not move drops its hover (2026-12-04: a click on a
@@ -212,7 +204,7 @@ import Testing
     @Test func aFieldThatMovesIntoTheRowUnderAStillPointerDropsItsHover() throws {
         Self.placement(.compact)
         defer { Self.placement(nil) }
-        let (chrome, window) = Self.chrome(navigation: true, newTabRow: true)
+        let (chrome, window) = Self.chrome(navigation: false, newTabRow: true)
         defer { PointerHover.setDebugPointer(nil, in: window); window.close() }
         chrome.layoutSubtreeIfNeeded()
         let bar = chrome.addressBar
@@ -283,7 +275,7 @@ import Testing
     @Test func theSeparateLayoutKeepsEveryFieldInItsOwnRow() {
         let (tab, tabWindow) = Self.chrome(navigation: true)
         defer { tabWindow.close() }
-        let (page, pageWindow) = Self.chrome(navigation: true, newTabRow: true)
+        let (page, pageWindow) = Self.chrome(navigation: false, newTabRow: true)
         defer { pageWindow.close() }
         Self.placement(.separate)
         defer { Self.placement(nil) }
@@ -319,7 +311,7 @@ import Testing
     @Test func aFieldAfterTheTrafficLightsKeepsTheGapToTheFirstTab() throws {
         Self.placement(.compact)
         defer { Self.placement(nil) }
-        let (chrome, window) = Self.chrome(navigation: false)
+        let (chrome, window) = Self.chrome(navigation: true)
         defer { window.close() }
         let take = try #require(chrome.hosted.rowField.takeTabRowField(Self.offer(leading: 80), from: Self.pane))
         chrome.layoutSubtreeIfNeeded()
@@ -327,21 +319,36 @@ import Testing
         #expect(abs(take.lead + 5 - (80 + Self.group(window) + Self.block + 6)) < 0.5, "the strip's own gap before its first tab is part of the gap")
     }
 
-    /// The app's own rows: a New Tab page's shows Back, Forward and Reload as a new browser tab's (Lucas 2026-12-04:
-    /// "it should be identical to how new browser page is"), in the separate layout too. A pane's own field (a
-    /// terminal's) dims all three.
-    @Test func theNewTabPagesRowShowsBackForwardAndReloadAsABrowserTabs() {
-        Self.placement(.separate) // the debug switch on: the buttons show
+    /// The bar's fill at rest is the selected tab's on a 1/255 alpha step (Lucas 2026-12-05: "make sure the omnibar
+    /// is #212326, right now its #212327"): a layer keeps a fill's exact alpha (about 0.072), a drawn view rounds it
+    /// to 18/255, so the bar's layer read one level over the vertical tab list's selected tab.
+    @Test func theBarsFillIsOnAByteAlphaStep() throws {
+        let exact = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.072)
+        #expect(abs(exact.onByteAlpha.alphaComponent - 18.0 / 255) < 0.0001 && exact.onByteAlpha.redComponent == 1)
+        Self.placement(.separate)
+        defer { Self.placement(nil) }
+        let (chrome, window) = Self.chrome(navigation: true)
+        defer { window.close() }
+        chrome.layoutSubtreeIfNeeded()
+        let fill = try #require(chrome.addressBar.pill.layer?.backgroundColor, "the bar at rest has a fill")
+        let step = fill.alpha * 255
+        #expect(fill.alpha > 0 && abs(step - step.rounded()) < 0.001, "the fill's alpha is \(fill.alpha): \(step) of 255")
+    }
+
+    /// The app's own rows: a New Tab page's and a pane's own field (a terminal's) show no Back, Forward or Reload
+    /// (Lucas 2026-12-05: "just not on the new tab page"), and a pane that goes to a browser tab slides to its row.
+    @Test func theAppsRowsWithNoPageShowNoBackForwardOrReload() {
+        Self.placement(.separate)
         defer { Self.placement(nil) }
         let actions = NewTabOmnibarRow.Actions(open: { _, _ in }, focusPage: {}, press: { _, _ in }, extensions: { nil })
         let page = NewTabOmnibarRow(key: "t1", cardClip: NSView(), suggestions: { _ in OmniboxSuggestionEngine() }, history: nil, actions: actions)
-        #expect(page.chrome.showsNavigation && !page.chrome.navigationGroup.isHidden)
-        #expect(!page.chrome.backButton.isEnabled && !page.chrome.forwardButton.isEnabled && page.chrome.reloadButton.isEnabled)
+        #expect(!page.chrome.showsNavigation && page.chrome.navigationGroup.isHidden)
         let (browser, window) = Self.chrome(navigation: true)
         defer { window.close() }
-        #expect(OmnibarRowMorph(from: page.chrome, to: browser) == nil && OmnibarRowMorph(from: browser, to: page.chrome) == nil, "one kind of row: nothing slides")
+        #expect(browser.showsNavigation && !browser.navigationGroup.isHidden, "a browser tab's row shows them")
+        #expect(OmnibarRowMorph(from: browser, to: page.chrome) != nil, "two kinds of row: the next one slides")
 
         let own = NewTabOmnibarRow.paneField(key: "t2", cardClip: NSView(), suggestions: { _ in OmniboxSuggestionEngine() }, history: nil, open: { _ in }, focusPage: {})
-        #expect(!own.chrome.backButton.isEnabled && !own.chrome.forwardButton.isEnabled && !own.chrome.reloadButton.isEnabled)
+        #expect(!own.chrome.showsNavigation && own.chrome.navigationGroup.isHidden)
     }
 }

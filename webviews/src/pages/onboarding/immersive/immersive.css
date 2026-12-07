@@ -53,7 +53,7 @@ html.cmux-immersive cmux-live-note {
   padding: 14px 24px 0;
   pointer-events: none;
   z-index: 30;
-  transition: opacity 180ms ease-out;
+  transition: opacity var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
 }
 
 .imm-top-chrome[data-fading="true"] {
@@ -163,7 +163,7 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.8);
   font-size: 11px;
   font-weight: 500;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition: background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out), color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }
 
 .imm-dev-chip:hover {
@@ -712,7 +712,7 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.92);
   font-size: 12.5px;
   font-weight: 500;
-  transition: border-color 180ms ease-out, background-color 180ms ease-out, box-shadow 180ms ease-out;
+  transition: border-color var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out), background-color var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out), box-shadow var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
 }
 
 .imm-sidebar-hint strong {
@@ -2479,7 +2479,7 @@ html.cmux-immersive cmux-live-note {
   right: 0;
   bottom: 26px;
   padding-bottom: 0;
-  transition: opacity 180ms ease-out, transform 180ms ease-out;
+  transition: opacity var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out), transform var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
 }
 
 .imm-finale[data-launching="true"] .imm-finale-copy,
@@ -2693,66 +2693,22 @@ html.cmux-immersive cmux-live-note {
   -webkit-backface-visibility: hidden;
 }
 
-.imm-bb-intro-sidebar-head {
-  position: relative;
-  height: 41px;
-  width: 100%;
-  color: rgba(255, 255, 255, 0.52);
-}
-
-.imm-bb-intro-sidebar-toggle {
+.imm-bb-intro-sidebar-icon {
   position: absolute;
-  left: 93.4px;
-  top: 12.2px;
   display: inline-flex;
-  color: rgba(255, 255, 255, 0.56);
+  align-items: center;
+  justify-content: center;
+  transform: translate(-50%, -50%);
 }
 
-.imm-bb-intro-sidebar-back {
-  position: absolute;
-  left: 128px;
-  top: 13px;
-  display: inline-flex;
-  color: rgba(255, 255, 255, 0.58);
-}
-
-.imm-bb-intro-sidebar-fwd {
-  position: absolute;
-  left: 158.6px;
-  top: 13px;
-  display: inline-flex;
-  color: rgba(255, 255, 255, 0.46);
-}
-
-.imm-bb-intro-sidebar-plus {
-  position: absolute;
-  right: 10.4px;
-  top: 12px;
-  display: inline-flex;
-  color: rgba(255, 255, 255, 0.58);
-}
-
-.imm-bb-intro-sidebar-rows {
-  position: relative;
-  padding: 2.5px 7px 0 7px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-/* Match `SidebarStyle.titleFont` (`DensityPreset` `sidebarTitleSize = 14`, `.regular` weight on all rows,
-   and `Palette.sidebarTitle` `#cccdcd` uniformly across every row — selection is fill-only).
-   SF Pro variable weight `375` offsets WebKit's ~12% thicker bilinear stem under `scale(0.72)`
-   so stroke weight matches AppKit `ChromeLabel` `.regular` pixel-for-pixel. */
+/* Match `SidebarStyle.titleFont` (`Palette.sidebarTitle` `#cccdcd` uniformly across every row —
+   selection is fill-only). Every coordinate comes live from `SidebarView.splashGeometryInWindow()`
+   so icon, pill, divider, typography size/family, and footer align at 0.0 px across densities. */
 .imm-bb-intro-sidebar-row {
-  height: 30px;
-  padding: 0 7.5px;
-  border-radius: 8px;
+  position: absolute;
   display: flex;
   align-items: center;
-  gap: 9.5px;
-  font-size: 14px;
-  font-weight: 375;
+  font-weight: 400;
   letter-spacing: 0;
   color: #cccdcd;
   font-optical-sizing: auto;
@@ -2763,40 +2719,26 @@ html.cmux-immersive cmux-live-note {
 }
 
 .imm-bb-intro-sidebar-row-chief {
-  margin-bottom: 1px;
+  padding: 0;
 }
 
 .imm-bb-intro-sidebar-row-active {
   background: #212326;
   color: #cccdcd;
-  font-weight: 375;
 }
 
 .imm-bb-intro-sidebar-home {
-  flex-shrink: 0;
-  margin-left: -1.8px;
   color: rgba(255, 255, 255, 0.58);
-}
-
-.imm-bb-intro-sidebar-foot {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 38px;
 }
 
 .imm-bb-intro-sidebar-avatar {
   position: absolute;
-  left: 14.5px;
-  bottom: 11px;
-  width: 16.5px;
-  height: 16.5px;
+  transform: translate(-50%, 50%);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.80);
   color: #101216;
-  font-size: 7.5px;
   font-weight: 700;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2804,9 +2746,10 @@ html.cmux-immersive cmux-live-note {
 
 .imm-bb-intro-sidebar-search {
   position: absolute;
-  right: 15px;
-  bottom: 13.5px;
+  transform: translate(-50%, 50%);
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: rgba(255, 255, 255, 0.54);
 }
 
@@ -2925,7 +2868,7 @@ html.cmux-immersive cmux-live-note {
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
     0 1px 2px rgba(0, 0, 0, 0.42),
     0 10px 28px rgba(0, 0, 0, 0.44);
-  transition: transform 120ms ease-out, filter 120ms ease-out;
+  transition: transform var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out), filter var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }
 
 .imm-bb-hero-cta:hover {
