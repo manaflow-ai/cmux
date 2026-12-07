@@ -129,6 +129,9 @@ test("a key-shaped variable is flagged as typed and refused before sending; Add 
   const secretRow = addRow(page.container, "proxy");
   expect(field(secretRow, "name").value).toBe("ANTHROPIC_API_KEY");
   expect(field(secretRow, "value").value).toBe("typed-once");
+  // The Variables row lets go of what moved: the value is no longer there in plain text.
+  expect(field(addRow(page.container, "env"), "name").value).toBe("");
+  expect(field(addRow(page.container, "env"), "value").value).toBe("");
   expect(card(page.container)!.querySelector('[data-vault-failure="keyShaped"]')).toBeNull();
   page.unmount();
 });
@@ -177,13 +180,17 @@ test("Import .env reads typed text; a refused line stays with its reason and the
   });
   await click(card(page.container)!.querySelector('[data-vault="import"]')!);
   const panel = () => card(page.container)!.querySelector<HTMLElement>("[data-vault-import]")!;
-  await changeValue(panel().querySelector<HTMLTextAreaElement>('[data-vault-field="dotenv"]')!, "not a dotenv");
+  const box = () => panel().querySelector<HTMLTextAreaElement>('[data-vault-field="dotenv"]');
+  await changeValue(box()!, "not a dotenv");
+  await click(panel().querySelector('[data-vault="read"]')!);
   expect(panel().textContent).toContain("No KEY=value lines found yet.");
-  await changeValue(
-    panel().querySelector<HTMLTextAreaElement>('[data-vault-field="dotenv"]')!,
-    "REGION=us-east-1\nSHLVL_COPY=2",
-  );
-  expect(panel().querySelector('[data-vault-field="dotenv"]')).toBeNull();
+  // A half-typed line is not read as one: the box stays until the person reads it.
+  await changeValue(box()!, "REGION=");
+  expect(box()).not.toBeNull();
+  await changeValue(box()!, "REGION=us-east-1\nSHLVL_COPY=2");
+  expect(box()).not.toBeNull();
+  await click(panel().querySelector('[data-vault="read"]')!);
+  expect(box()).toBeNull();
   await click(panel().querySelector('[data-vault="save"]')!);
   expect(card(page.container)!.querySelector('[data-vault-entry="REGION"]')).not.toBeNull();
   expect(panel().querySelector('[data-vault-import-entry="REGION"]')).toBeNull();
@@ -220,6 +227,56 @@ test("Edit replaces a value with its policy in one set, or moves only the policy
   await click(entry()!.querySelector('[data-vault-action="confirmDelete"]')!);
   expect(page.provider.vaultRuns.at(-1)).toEqual({ action: "rm", params: { name: "STRIPE_SECRET_KEY" } });
   expect(entry()).toBeNull();
+  page.unmount();
+});
+
+test("replacing a saved secret's value from either add row keeps it a secret with its hosts", async () => {
+  const page = await open();
+  await changeValue(field(addRow(page.container, "proxy"), "name"), "GITHUB_TOKEN");
+  await changeValue(field(addRow(page.container, "proxy"), "value"), "ghp_new");
+  await click(addRow(page.container, "proxy").querySelector('[data-vault="add"]')!);
+  expect(page.provider.vaultRuns.at(-1)).toEqual({
+    action: "set",
+    params: { name: "GITHUB_TOKEN", value: "ghp_new", delivery: "proxy" },
+  });
+  expect(card(page.container)!.querySelector('[data-vault-entry="GITHUB_TOKEN"]')!.textContent).toContain(
+    "api.github.com",
+  );
+  // A saved secret whose name is not key-shaped, retyped under Variables, is never put on the machine.
+  page.provider.vault = {
+    ...page.provider.vault,
+    entries: [
+      ...page.provider.vault.entries,
+      { name: "DATABASE_URL", revision: 1, updatedAt: 0, delivery: "proxy", allowedHosts: ["db.example.com"] },
+    ],
+  };
+  await click(card(page.container)!.querySelector('[data-vault="refresh"]')!);
+  await changeValue(field(addRow(page.container, "env"), "name"), "DATABASE_URL");
+  await changeValue(field(addRow(page.container, "env"), "value"), "postgres://new");
+  await click(addRow(page.container, "env").querySelector('[data-vault="add"]')!);
+  expect(page.provider.vaultRuns.at(-1)).toEqual({
+    action: "set",
+    params: { name: "DATABASE_URL", value: "postgres://new" },
+  });
+  expect(card(page.container)!.querySelector('[data-vault-list="proxy"] [data-vault-entry="DATABASE_URL"]')).not.toBeNull();
+  page.unmount();
+});
+
+test("a multi-line value that is not a .env (a PEM key) pastes as the value", async () => {
+  const page = await open();
+  const pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg==\nabc123XYZ==\n-----END PRIVATE KEY-----";
+  const value = field(addRow(page.container, "proxy"), "value");
+  const { act } = await import("react");
+  let prevented = false;
+  await act(async () => {
+    const event = new window.Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { getData: () => pem } });
+    value.dispatchEvent(event);
+    prevented = event.defaultPrevented;
+  });
+  await settle();
+  expect(prevented).toBe(false);
+  expect(card(page.container)!.querySelector("[data-vault-import]")).toBeNull();
   page.unmount();
 });
 

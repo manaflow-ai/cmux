@@ -43,6 +43,15 @@ const parseHosts = (text: string) =>
     .map((host) => host.trim().toLowerCase())
     .filter(Boolean);
 
+/** Whether pasted text is a .env and not one multi-line value (a PEM key, a wrapped token): every line that is not
+ * blank or a comment is `KEY=value`. */
+export const looksDotenv = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"))
+    .every((line) => /^(export\s+)?[A-Za-z_][A-Za-z0-9_.-]*=/.test(line)) && parseDotenv(text) !== null;
+
 /** The delivery a name gets unless the person picks: a key-shaped one is a secret. */
 const defaultDelivery = (name: string): VaultDelivery => (KEY_SHAPED.test(name) ? "proxy" : "env");
 
@@ -190,7 +199,9 @@ export function EnvironmentVaultCard() {
             clearFailure={() => setFailure(null)}
             run={run}
             runMany={runMany}
-            refuse={(name) => setFailure({ message: t("settingsPage.vault.keyShaped", name), keyShaped: name })}
+            refuse={(name, offerSecret = true) =>
+              setFailure({ message: t("settingsPage.vault.keyShaped", name), ...(offerSecret ? { keyShaped: name } : {}) })
+            }
           />
         )}
       </div>
@@ -233,7 +244,8 @@ export function VaultLists({
   clearFailure: () => void;
   run: (gesture: VaultRun) => Promise<boolean>;
   runMany: (gestures: VaultRun[]) => Promise<BatchFailure[] | null>;
-  refuse: (name: string) => void;
+  /** A key-shaped name refused as a variable; `offerSecret` false (from Edit) offers no move to the Secrets row. */
+  refuse: (name: string, offerSecret?: boolean) => void;
 }) {
   // One form at a time is open besides the two add rows: an entry's edit or the .env import.
   const [editing, setEditing] = useState<string | null>(null);
@@ -250,17 +262,20 @@ export function VaultLists({
       refuse(name);
       return false;
     }
+    const savedEntry = names.get(name);
+    // The Variables row never turns a saved secret into a variable: a new value there keeps it a secret, with its
+    // hosts. A saved secret replaced from the Secrets row keeps its hosts unless new ones are typed.
+    const keepsSecret = draft.delivery === "env" && savedEntry?.delivery === "proxy";
+    const keepsHosts = savedEntry?.delivery === "proxy" && draft.hosts.length === 0;
     const params = {
       name,
       value: draft.value,
-      delivery: draft.delivery,
-      ...(draft.delivery === "proxy" ? { allowedHosts: draft.hosts } : {}),
+      ...(keepsSecret ? {} : { delivery: draft.delivery }),
+      ...(draft.delivery === "proxy" && !keepsHosts ? { allowedHosts: draft.hosts } : {}),
     };
     const saved = await run({ action: "set", params });
-    if (saved) {
-      setLastDraft(null);
-      if (draft.delivery === "proxy") setCarried(null);
-    }
+    // The row empties itself; `carried` stays as the rows' key so neither row remounts on a save.
+    if (saved) setLastDraft(null);
     return saved;
   };
   const errorRow = failure && (
@@ -360,7 +375,7 @@ export function VaultLists({
                   entry={entry}
                   busy={busy}
                   onSave={async ({ value, delivery, hosts }) => {
-                    if (delivery === "env" && KEY_SHAPED.test(entry.name)) return refuse(entry.name);
+                    if (delivery === "env" && KEY_SHAPED.test(entry.name)) return refuse(entry.name, false);
                     const policy = {
                       delivery,
                       ...(delivery === "proxy" ? { allowedHosts: hosts } : {}),
@@ -378,7 +393,7 @@ export function VaultLists({
           )}
         </VaultRows>
         <AddRow
-          key={env ? "env" : `proxy:${carried?.at ?? 0}`}
+          key={`${delivery}:${carried?.at ?? 0}`}
           delivery={delivery}
           initial={env ? null : carried}
           busy={busy}
@@ -473,7 +488,7 @@ function ValueField({
         onPaste={(event) => {
           // Only several lines read as a .env here: one value may well hold `=` (a base64 token).
           const text = event.clipboardData.getData("text/plain");
-          if (onDotenv && /\r?\n/.test(text.trim()) && parseDotenv(text)) {
+          if (onDotenv && /\r?\n/.test(text.trim()) && looksDotenv(text)) {
             event.preventDefault();
             onDotenv(text);
           }
@@ -691,8 +706,11 @@ export function DotenvImport({
   const [hosts, setHosts] = useState("");
   const [fileFailed, setFileFailed] = useState(false);
   const file = useRef<HTMLInputElement>(null);
+  // Read on a paste, a file or the button, never per keystroke: `FOO=` half typed is not a line yet.
+  const [unread, setUnread] = useState(false);
   const read = (next: string) => {
     const pairs = parseDotenv(next);
+    setUnread(!pairs);
     if (pairs) {
       setRows(importRows(pairs, saved));
       setText("");
@@ -743,11 +761,19 @@ export function DotenvImport({
             autoFocus
             aria-label={t("settingsPage.vault.importDotenv")}
             placeholder={"NODE_ENV=production\nSTRIPE_SECRET_KEY=sk_live_..."}
-            onChange={(event) => read(event.currentTarget.value)}
+            onChange={(event) => {
+              setUnread(false);
+              setText(event.currentTarget.value);
+            }}
+            onPaste={(event) => {
+              const pasted = event.clipboardData.getData("text/plain");
+              if (parseDotenv(pasted)) {
+                event.preventDefault();
+                read(pasted);
+              }
+            }}
           />
-          <div className="row-help">
-            {text.trim() ? t("settingsPage.vault.importNothing") : t("settingsPage.vault.importHelp")}
-          </div>
+          <div className="row-help">{t(unread ? "settingsPage.vault.importNothing" : "settingsPage.vault.importHelp")}</div>
           {fileFailed && (
             <span className="row-error" role="alert">
               <Icon name="warning" />
@@ -824,6 +850,11 @@ export function DotenvImport({
         {rows !== null && (
           <Button type="button" data-vault="save" disabled={busy || picked.length === 0} onClick={() => void save()}>
             {t("settingsPage.vault.save")}
+          </Button>
+        )}
+        {rows === null && (
+          <Button type="button" data-vault="read" disabled={!text.trim()} onClick={() => read(text)}>
+            {t("settingsPage.vault.importDotenv")}
           </Button>
         )}
         {rows === null && (
