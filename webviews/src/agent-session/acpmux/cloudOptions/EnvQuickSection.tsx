@@ -730,7 +730,7 @@ function FooterStatus({ status }: { status: Status }) {
   if (status.kind === "saved") {
     return (
       <output className="cloud-options-envq-note" data-envq-status="saved">
-        {t("cloudOptions.envQuick.saved")}
+        {t("composer.envSaved")}
       </output>
     );
   }

@@ -245,11 +245,11 @@
   line-height: 1;
 }
 
-/* Fixed 30% Key / 70% Value + permanent 24px trailing action column so adding/removing rows never shifts layout. */
+/* Fixed 40% Key / 60% Value + permanent 24px trailing action column so adding/removing rows never shifts layout. */
 .cloud-options-envq-cols,
 .cloud-options-envq-row {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 7fr) 24px;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 6fr) 24px;
   align-items: center;
   gap: 6px;
 }
