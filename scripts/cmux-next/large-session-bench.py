@@ -751,6 +751,7 @@ class Arm:
                 spec = importlib.util.spec_from_file_location(f"large_session_lane_{name}", path)
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
+                self.lane_modules = dict(getattr(self, "lane_modules", {}), **{name: module})
                 result = module.run(self)
                 out[name] = result if isinstance(result, dict) else {"error": f"the lane returned {type(result).__name__}, not a dict"}
             except Exception as error:  # noqa: BLE001  a lane's failure must not lose the arm
@@ -982,6 +983,13 @@ class Arm:
             out["launch_times_error"] = str(error)[:200]
         self.report["relaunch"] = out
         self.say(f"relaunch: {json.dumps(out)}")
+        # A lane that measures what the relaunch restores goes on here (`after_relaunch(arm, began)`), into its own result.
+        for name, module in (getattr(self, "lane_modules", None) or {}).items():
+            if hasattr(module, "after_relaunch"):
+                try:
+                    module.after_relaunch(self, began)
+                except Exception as error:  # noqa: BLE001
+                    self.say(f"lane {name} after_relaunch: {type(error).__name__}: {error}")
 
     def run(self):
         from bench_launch import LaunchError
