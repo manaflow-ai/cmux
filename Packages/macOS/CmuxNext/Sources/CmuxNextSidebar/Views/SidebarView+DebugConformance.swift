@@ -187,7 +187,12 @@ public func sidebarConformanceText(_ value: Any) -> String {
 /// The stored fields of `value` by name, as text (`sidebarConformanceText`).
 public func sidebarConformanceFields(_ value: Any) -> [String: String] {
     var fields: [String: String] = [:]
-    for child in Mirror(reflecting: value).children {
+    // A row that keeps its fields in one shared storage (`SidebarWorkspace`'s box) is read through it.
+    var mirror = Mirror(reflecting: value)
+    while mirror.children.count == 1, let only = mirror.children.first, only.label == "box" || only.label == "fields" {
+        mirror = Mirror(reflecting: only.value)
+    }
+    for child in mirror.children {
         guard let label = child.label else { continue }
         fields[label] = sidebarConformanceText(child.value)
     }
@@ -201,6 +206,14 @@ public func sidebarConformanceFieldDiffs(_ a: Any, _ b: Any) -> [(field: String,
         let (x, y) = (left[name] ?? "<none>", right[name] ?? "<none>")
         return x == y ? nil : (name, x, y)
     }
+}
+
+/// ``sidebarConformanceFieldDiffs(_:_:)`` for two values known to be unequal: never empty. When no field's text
+/// tells them apart (a field this reader cannot see into), the difference is reported whole, so two rows that are
+/// not equal are never read as no diff.
+public func sidebarConformanceUnequalDiffs(_ a: Any, _ b: Any) -> [(field: String, a: String, b: String)] {
+    let named = sidebarConformanceFieldDiffs(a, b)
+    return named.isEmpty ? [("(a field this check cannot name)", String(describing: a), String(describing: b))] : named
 }
 
 extension SidebarListViewComponents {
@@ -283,7 +296,7 @@ extension SidebarListViewComponents {
             var mapped = made
             (mapped.isArchived, mapped.isPinnedInGroup) = (row.isArchived, row.isPinnedInGroup)
             guard row != mapped else { continue }
-            for diff in sidebarConformanceFieldDiffs(row, mapped) { add("rows", id.rawValue, diff.field, shown: diff.a, fresh: diff.b) }
+            for diff in sidebarConformanceUnequalDiffs(row, mapped) { add("rows", id.rawValue, diff.field, shown: diff.a, fresh: diff.b) }
         }
         for id in b.rows.keys where a.rows[id] == nil { add("rows", id.rawValue, "listed", shown: "not listed", fresh: "listed") }
         for (id, group) in a.groups {
@@ -294,7 +307,7 @@ extension SidebarListViewComponents {
             var mapped = made
             mapped.isArchived = group.isArchived // the document's mark, as a row's
             guard group != mapped else { continue }
-            for diff in sidebarConformanceFieldDiffs(group, mapped) { add("structure", "group:\(id.rawValue)", diff.field, shown: diff.a, fresh: diff.b) }
+            for diff in sidebarConformanceUnequalDiffs(group, mapped) { add("structure", "group:\(id.rawValue)", diff.field, shown: diff.a, fresh: diff.b) }
         }
         for id in b.groups.keys where a.groups[id] == nil { add("structure", "group:\(id.rawValue)", "listed", shown: "not listed", fresh: "listed") }
         if a.order != b.order {
@@ -340,7 +353,7 @@ extension SidebarListViewComponents {
             switch row.key {
             case let .workspace(id):
                 guard let cached = workspaces[id], let live = modelRows[id], cached != live else { continue }
-                for diff in sidebarConformanceFieldDiffs(cached, live) {
+                for diff in sidebarConformanceUnequalDiffs(cached, live) {
                     add("cache", "\(row.key)", diff.field, shown: diff.a, fresh: diff.b)
                 }
             case let .group(id):
@@ -352,7 +365,7 @@ extension SidebarListViewComponents {
                         fresh: b.workspaces.map(\.id.rawValue).joined(separator: ","))
                 } else {
                     for (x, y) in zip(a.workspaces, b.workspaces) where x != y {
-                        for diff in sidebarConformanceFieldDiffs(x, y) {
+                        for diff in sidebarConformanceUnequalDiffs(x, y) {
                             add("cache", "\(row.key)/\(x.id.rawValue)", diff.field, shown: diff.a, fresh: diff.b)
                         }
                     }
@@ -378,7 +391,7 @@ extension SidebarListViewComponents {
                     }
                     var (a, b) = (shown, made)
                     if let x = a.content, let y = b.content, x != y {
-                        for diff in sidebarConformanceFieldDiffs(x, y) { add("layout", "\(shown.key)", "content." + diff.field, shown: diff.a, fresh: diff.b) }
+                        for diff in sidebarConformanceUnequalDiffs(x, y) { add("layout", "\(shown.key)", "content." + diff.field, shown: diff.a, fresh: diff.b) }
                     } else if (a.content == nil) != (b.content == nil) {
                         add("layout", "\(shown.key)", "content", shown: a.content == nil ? "nil" : "some", fresh: b.content == nil ? "nil" : "some")
                     }
