@@ -32,35 +32,57 @@ enum AgentSessionTab {
             let answer = AgentSessionOpenAnswer.fields(session: session, tab: shown.tab, pane: shown.pane, workspace: services.daemon(for: shown.pane).store.workspace(containing: shown.pane.handle))
             return context.registry.track(result: Task { .success(answer) })
         }
-        // A target that names nothing was refused by the lookup.
-        guard let pane = context.daemonPane(invocation) else { return }
-        let daemon = services.daemon(for: pane)
-        let pending: AgentTabPending
-        do {
-            pending = try services.agentTabs.open(in: pane.handle, of: daemon, session: session, linked: true, host: host, idempotencyKey: (DaemonCommandScope.current?.nextDerivedUUID("agent-session-tab") ?? UUID()).uuidString.lowercased()) // a repeated run: the same tab
-        } catch let refusal as AgentTabRefusal {
-            throw ActionFailure(message: refusal.message)
+        let coordinator = services.agentTabs.sessionOpenCoordinator
+        let reservation: AgentSessionOpenCoordinator.Reservation
+        switch coordinator.admit(session: session, host: host) {
+        case .existing(let work):
+            context.registry.track(result: work)
+            return
+        case .refused:
+            throw ActionFailure(message: AgentSessionOpenCoordinator.busyMessage)
+        case .reserved(let token):
+            reservation = token
         }
-        // The create reply can precede tab-added. Selection follows the stand-in to the daemon tab.
-        let revealed = shows && services.revealTab(pending.key, onMachine: daemon.machineID)
-        let workspace = daemon.store.location(of: pane)?.workspace
-        // The run answers the new tab's ids (`cmux agents chat new`, #23026), as New Agent Chat's
-        // script runs do, so the caller can find the chat it put there.
-        context.registry.track(result: Task { @MainActor in
-            do {
-                let created = try await pending.value()
-                if shows, !revealed, !services.revealTab(created.key, onMachine: daemon.machineID) {
-                    return .failure(ActionWorkFailure(refusal: .unavailable, reason: MiscHandlerStrings.sessionTabRevealFailed(created.key)))
-                }
-                daemon.logger.info("agent.openSessionTab: session \(session, privacy: .public) in tab \(created.key, privacy: .public)")
-                return .success(AgentSessionOpenAnswer.fields(session: session, tab: daemon.store.tab(id: created.key), tabID: created.key, pane: pane, workspace: workspace))
-            } catch is CancellationError {
-                return .success(["session": .string(session)]) // the person closed the tab first
-            } catch {
-                daemon.logger.error("agent.openSessionTab failed: \(String(describing: error), privacy: .public)")
-                return .failure(ActionWorkFailure("agent.openSessionTab", error))
+        // A target that names nothing was refused by the lookup.
+        do {
+            guard let pane = context.daemonPane(invocation) else {
+                coordinator.cancel(reservation)
+                return
             }
-        })
+            let daemon = services.daemon(for: pane)
+            let pending: AgentTabPending
+            do {
+                pending = try services.agentTabs.open(in: pane.handle, of: daemon, session: session, linked: true, host: host, idempotencyKey: (DaemonCommandScope.current?.nextDerivedUUID("agent-session-tab") ?? UUID()).uuidString.lowercased()) // a repeated run: the same tab
+            } catch let refusal as AgentTabRefusal {
+                coordinator.cancel(reservation)
+                throw ActionFailure(message: refusal.message)
+            }
+            // The create reply can precede tab-added. Selection follows the stand-in to the daemon tab.
+            let revealed = shows && services.revealTab(pending.key, onMachine: daemon.machineID)
+            let workspace = daemon.store.location(of: pane)?.workspace
+            // The run answers the new tab's ids (`cmux agents chat new`, #23026), as New Agent Chat's
+            // script runs do, so the caller can find the chat it put there.
+            let work: ActionResultWork = Task { @MainActor in
+                do {
+                    let created = try await pending.value()
+                    if shows, !revealed, !services.revealTab(created.key, onMachine: daemon.machineID) {
+                        return .failure(ActionWorkFailure(refusal: .unavailable, reason: MiscHandlerStrings.sessionTabRevealFailed(created.key)))
+                    }
+                    daemon.logger.info("agent.openSessionTab: session \(session, privacy: .public) in tab \(created.key, privacy: .public)")
+                    return .success(AgentSessionOpenAnswer.fields(session: session, tab: daemon.store.tab(id: created.key), tabID: created.key, pane: pane, workspace: workspace))
+                } catch is CancellationError {
+                    return .success(["session": .string(session)]) // the person closed the tab first
+                } catch {
+                    daemon.logger.error("agent.openSessionTab failed: \(String(describing: error), privacy: .public)")
+                    return .failure(ActionWorkFailure("agent.openSessionTab", error))
+                }
+            }
+            coordinator.attach(work, to: reservation)
+            context.registry.track(result: work)
+        } catch {
+            coordinator.cancel(reservation)
+            throw error
+        }
     }
 
     /// The tab showing `session` of `host` (in workspace `workspace`, by key or id) that is live: a store's tab in a pane
