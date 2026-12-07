@@ -68,6 +68,11 @@ impl Brain {
         if self.landed_refused {
             return Ok(());
         }
+        // The loop guard refuses every send now: telling is impossible until
+        // the person writes, and that turn carries it (budget_hold.rs).
+        if self.budget_held() {
+            return Ok(());
+        }
         let untold: Vec<String> = self
             .turn_landed
             .iter()
@@ -209,6 +214,8 @@ impl Brain {
                 self.save();
             }
         }
+        // A sleep since the last read is seen before a late wake says why.
+        self.observe_sleep(now_ms);
         let due: Vec<Wake> = self
             .state
             .wakes
@@ -230,7 +237,11 @@ impl Brain {
                 wake.note.trim().to_owned()
             };
             let late_text = if late > 60 {
-                format!(", {} late: the host was not running", human(late))
+                format!(
+                    ", {} late: {}",
+                    human(late),
+                    self.late_reason(wake.at_ms, now_ms)
+                )
             } else {
                 String::new()
             };

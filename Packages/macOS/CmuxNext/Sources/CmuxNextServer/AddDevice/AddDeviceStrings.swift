@@ -6,7 +6,7 @@ import Foundation
 public nonisolated struct AddDeviceStrings {
     public nonisolated init() {}
     private static func s(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, table: "AddDevice", bundle: .module)
+        String(localized: key, defaultValue: value, table: "AddDevice", bundle: .localizedModule)
     }
 
     static var title: String { s("addDevice.title", "Add a Device") }
@@ -125,7 +125,7 @@ public nonisolated struct AddDeviceStrings {
 
     // Settings > Devices (the rows and labels the page draws).
     static var removeFailed: String { s("devices.removeFailed", "cmux could not remove it from every place. Try again, or run cmux device remove in a terminal to see why.") }
-    static var phoneRole: String { s("devices.role.phone", "Phone: approvals and terminals") }
+    static var phoneRole: String { s("devices.role.phone", "Phone") }
     static func role(_ role: String) -> String {
         switch role {
         case "runs-agents": s("devices.role.runsAgents", "Runs your agents")
@@ -166,6 +166,8 @@ public nonisolated struct AddDeviceStrings {
     public static var fullAccessTitle: String { s("devices.fullAccess", "Full access") }
     /// What Full access allows, under the device's name (a description line: 60 characters at most).
     static var fullAccessHelp: String { s("devices.fullAccessHelp", "Its chats edit files and run commands here without asking") }
+    /// What Full access allows a paired phone (T45: this Mac's rights, on by default; the person turns it off per phone).
+    static var phoneFullAccessHelp: String { s("devices.fullAccessHelp.phone", "Does anything you can do here. Turn off to have it ask") }
     static var fullAccessOnFailed: String { s("devices.fullAccessOnFailed", "Still off: this Mac could not confirm it was you") }
     static var fullAccessOffFailed: String { s("devices.fullAccessOffFailed", "Full access could not be turned off. Try again.") }
     public static var activityTitle: String { s("devices.activity", "Recent activity") }

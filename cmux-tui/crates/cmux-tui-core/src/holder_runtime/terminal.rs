@@ -298,6 +298,7 @@ pub(crate) fn holder_local_launch(
             replay.is_empty() || terminal.service.snapshot(terminal.chan, base, &replay)
         }),
         terminal_id: crate::terminal_host::TerminalId::from_bytes(terminal.id).to_hex(),
+        waited: false,
     };
     Ok(LocalLaunch {
         master,
@@ -334,6 +335,11 @@ fn terminal_end(end: SinkEnd) -> TerminalEnd {
             TerminalEnd::ProcessEnded(TerminalExit::unknown(crate::terminal_end::EXIT_UNOBSERVED))
         }
         SinkEnd::Lost => TerminalEnd::host_lost("holder-lost"),
+        // A reboot ends the holder and its shells together: a host loss
+        // (`dead_before_adoption`), so the tab respawns with its screen, as a
+        // per-terminal host's tab does. Never a process end, which would end
+        // the tab for good.
+        SinkEnd::ShellGone => TerminalEnd::host_lost("host-process-ended-before-adoption"),
         // Detached for a daemon shutdown: never recorded (exit_state).
         SinkEnd::Detached => TerminalEnd::host_lost("holder-detached"),
     }

@@ -9,9 +9,16 @@
 // passive markup in srcdoc with the nonce'd frame script that refuses link clicks, and a frame that
 // leaves its document anyway shows the source. Other dev pages show their source only.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SplitEdge } from "../../../ui/SplitEdge";
+import { SplitEdge, useSplitOpenResize } from "../../../ui/SplitEdge";
 import { useT } from "../i18n";
-import { artifactFileName, documentName, previewHtml, type Artifact, type ArtifactKind } from "./artifactPreview";
+import {
+  artifactFileName,
+  documentName,
+  previewHtml,
+  type Artifact,
+  type ArtifactKind,
+  InArtifactPanel,
+} from "./artifactPreview";
 import {
   artifactCanRender,
   artifactFrameURL,
@@ -19,6 +26,7 @@ import {
   artifactNeedsRun,
   galleryArtifactDocument,
 } from "./artifactSandbox";
+import { useArtifactCoversPane } from "./artifactPanelModel";
 import { renderFrameCSS } from "./renderBase";
 import { copyText } from "./clipboard";
 import { CodeBlock } from "./CodeBlock";
@@ -109,6 +117,10 @@ export function ArtifactPanel({
     const timer = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
+  // Opening the panel narrows the chat and its composer beside it, and closing it widens them again: a
+  // split's resize (schemas/layout-motion/contract.json `resize`), one move of each box.
+  useSplitOpenResize("side panel");
+  const panel = useRef<HTMLElement>(null);
   // Closing hands focus back to what opened the panel (an Open button in the transcript): the panel
   // unmounts with focus inside it, which would otherwise drop to the page.
   useEffect(() => {
@@ -118,12 +130,32 @@ export function ArtifactPanel({
       if (opener?.isConnected && (!focused || focused === document.body)) opener.focus({ preventScroll: true });
     };
   }, []);
-  // The document's own name (its heading or <title>), else its language.
+  // Covering a narrow pane (opened there, or the pane narrowed under it), the panel hides the chat under
+  // it (conversation.css) and whatever in it had focus: focus moves into the panel, so Escape and Tab
+  // reach it rather than a hidden control. Focus on what stays in view (the Background tasks panel over
+  // it, the image viewer) stays put; beside a wide chat the chat keeps focus.
+  const covers = useArtifactCoversPane();
+  useEffect(() => {
+    const element = panel.current;
+    const active = document.activeElement;
+    if (!covers || !element || element.contains(active)) return;
+    const lost =
+      !(active instanceof HTMLElement) ||
+      active === document.body ||
+      (typeof active.checkVisibility === "function" && !active.checkVisibility({ visibilityProperty: true }));
+    if (lost) element.focus({ preventScroll: true });
+  }, [covers]);
+  // The document's own name (its heading or <title>), else its file's, else what it is: a table, or
+  // its language.
   const language = languageLabel(artifact.lang, t);
-  const title = documentName(artifact) || artifact.path?.split("/").pop() || language;
+  const title =
+    documentName(artifact) || artifact.path?.split("/").pop() || (artifact.table ? t("artifact.table") : language);
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the panel from its tabs, buttons or a focused frame's edge.
     <aside
+      ref={panel}
+      // Takes focus when it covers the pane (above); never a Tab stop of its own.
+      tabIndex={-1}
       className="acpmux-artifact"
       // Slides in from the pane's right edge (ui/presence.ts).
       data-enter="right"
@@ -150,7 +182,7 @@ export function ArtifactPanel({
       <div className="acpmux-artifact-bar">
         <span className="acpmux-artifact-title">{title}</span>
         {pinned && (
-          <span className="acpmux-artifact-source" title={sourceTitle}>
+          <span className="acpmux-artifact-source">
             {t("sidebar.pinned")}
             {sourceTitle ? ` · ${sourceTitle}` : ""}
           </span>
@@ -264,7 +296,10 @@ export function ArtifactPanel({
           <CodeBlock code={artifact.code} lang={artifact.lang} />
         ) : artifact.kind === "markdown" ? (
           <div className="acpmux-artifact-doc">
-            <Markdown>{artifact.code}</Markdown>
+            {/* Its tables are already open here: they offer no Open into the panel that shows them. */}
+            <InArtifactPanel.Provider value>
+              <Markdown>{artifact.code}</Markdown>
+            </InArtifactPanel.Provider>
           </div>
         ) : (
           // Each version is its own frame: a frame draws the first document it is sent, and a

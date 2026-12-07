@@ -1,3 +1,4 @@
+public import CmuxNextActions
 import Foundation
 
 /// What the Team section and the `cloud team-*` actions say. Keys live in
@@ -28,7 +29,14 @@ public struct CloudTeamStrings {
     public static var follow: String { t("cloudTeam.follow", "Follow") }
     public static var unfollow: String { t("cloudTeam.unfollow", "Unfollow") }
     public static var reassign: String { t("cloudTeam.reassign", "Reassign To") }
-    public static var copyLink: String { t("cloudTeam.copyLink", "Copy Link") }
+    /// A row's Copy Link, named for what the row is (Leo, 2026-12-06: "PANE COPY PANE LINK WORKSPACE
+    /// COPY WORKSPACE LINK"; Rust `copy_links`): Copy Chat Link or Copy Workspace Link.
+    public static func copyLink(_ kind: DeepLink.CloudSessionKind) -> String {
+        switch kind {
+        case .chat: t("cloudTeam.copyChatLink", "Copy Chat Link")
+        case .workspace: t("cloudTeam.copyWorkspaceLink", "Copy Workspace Link")
+        }
+    }
     public static var archive: String { t("cloudTeam.archive", "Archive") }
     public static var restore: String { t("cloudTeam.restore", "Restore") }
     public static var loading: String { t("cloudTeam.loading", "Loading…") }
@@ -75,6 +83,6 @@ public struct CloudTeamStrings {
     }
 
     private static func t(_ key: StaticString, _ english: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: english, table: "CloudTeam", bundle: .module)
+        String(localized: key, defaultValue: english, table: "CloudTeam", bundle: .localizedModule)
     }
 }

@@ -23,11 +23,20 @@ class App:
         self.homes = {"w1"}
         self.home = False
         self.quit = False
+        # The focused tab: a conversation until newSurface. `confirm` False models a daemon that refuses the new tab,
+        # so only its stand-in (ProvisionalTab, `pending_tab_`) ever shows, then rolls back.
+        self.tab = {"id": "tab_1", "kind": "conversation"}
+        self.confirm = True
 
     def topology(self):
+        focused = self.windows[self.active][-1]
+        tab = {**self.tab, "page": "home-dock"} if self.home else dict(self.tab)
+        workspaces = [{"id": w} for w in self.workspaces] + [{"id": f"home_{w}"} for w in self.homes]
+        for workspace in workspaces:
+            if workspace["id"] == focused:  # As snapshot.get: a workspace's panes hold its tabs.
+                workspace["panes"] = [{"tabs": [tab]}]
         return {"loaded": True, "windows": [{"id": w, "workspaces": list(ids)} for w, ids in self.windows.items()],
-                "workspaces": [{"id": w} for w in self.workspaces] + [{"id": f"home_{w}"} for w in self.homes],
-                "focus": {"window": self.active, "workspace": self.windows[self.active][-1], "tab": "tab_1"}}
+                "workspaces": workspaces, "focus": {"window": self.active, "workspace": focused, "tab": self.tab["id"]}}
 
     def create(self):
         workspace = f"ws_{len(self.workspaces) + 1}"
@@ -60,6 +69,8 @@ class App:
             if self.active not in self.homes:
                 self.windows[self.active].append(f"home_{self.active}")
             self.homes.add(self.active)
+        elif action == "newSurface":
+            self.tab = {"id": "tab_2", "kind": "terminal"} if self.confirm else {"id": "pending_tab_1", "kind": "terminal"}
         elif action == "quitKeepSessions":
             self.quit = True
         else:
@@ -89,6 +100,22 @@ class SeedTests(unittest.TestCase):
                 self.assertEqual(json.loads(front.read_text())["top_page"], "home")
                 self.assertTrue(app.quit)
 
+    def test_front_home_is_read_as_home_by_the_judge(self):
+        """The seed's front file is what run1 must reopen: Home docked in the workspace is Home, not that workspace's tab."""
+        with tempfile.TemporaryDirectory() as temp:
+            app = App()
+            front = Path(temp) / "front.json"
+            code, row = self.run_seed(app, "--windows", "1", "--total-workspaces", "120", "--front-out", str(front))
+            self.assertEqual(code, 0, row)
+            written = json.loads(front.read_text())
+            self.assertEqual((written["home"], written["page"]), (True, "home-dock"))
+            judge = importlib.util.spec_from_file_location("summary", Path(__file__).resolve().parents[1] / "launch-ready-summary.py")
+            summary = importlib.util.module_from_spec(judge)
+            judge.loader.exec_module(summary)
+            run = {"home": True, "page": "home-dock", "workspace": written["workspace"], "tab": written["tab"]}
+            self.assertEqual(summary.key(written), summary.key(run))
+            self.assertIsNone(summary.judge({"front": run, "marks": {}}, "last", written))
+
     def test_front_tab_leaves_the_last_terminal_in_front(self):
         with tempfile.TemporaryDirectory() as temp:
             app = App()
@@ -101,6 +128,20 @@ class SeedTests(unittest.TestCase):
             written = json.loads(front.read_text())
             self.assertEqual(written["top_page"], "workspace")
             self.assertEqual(written["workspace"], app.windows["w1"][-1])
+            self.assertEqual(written["tab"], "tab_2")
+            self.assertTrue(app.quit)
+
+    def test_front_tab_refuses_a_stand_in_the_daemon_never_made(self):
+        """A `pending_tab_` stand-in is kind terminal but rolls back if the daemon refuses: no terminal survives the quit."""
+        with tempfile.TemporaryDirectory() as temp:
+            app = App()
+            app.confirm = False
+            front = Path(temp) / "front.json"
+            with patch.object(seed, "wait", lambda check, *_: check()):
+                code, row = self.run_seed(app, "--windows", "1", "--total-workspaces", "3", "--front", "tab",
+                                          "--front-out", str(front))
+            self.assertEqual(code, 1, row)
+            self.assertIn("pending_tab_1", row["error"])
             self.assertTrue(app.quit)
 
     def test_default_keeps_additive_fixture_and_writes_front(self):

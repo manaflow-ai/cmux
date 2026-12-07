@@ -42,7 +42,8 @@ extension TabCell {
     func occlude(visible: CGRect?) {
         for key in TabOcclusion.keys { occlusionMaskIfMade?.removeAnimation(forKey: key) }
         guard let visible else {
-            if layer.mask != nil, layer.mask === occlusionMaskIfMade { layer.mask = nil }
+            // An opening tab's reveal (`openClip`) clips it again once nothing crosses it.
+            if layer.mask != nil, layer.mask === occlusionMaskIfMade { layer.mask = openClip }
             return
         }
         CATransaction.begin()

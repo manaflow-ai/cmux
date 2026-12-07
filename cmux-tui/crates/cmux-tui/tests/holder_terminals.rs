@@ -1461,9 +1461,15 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+#[path = "holder_terminals/adopted_prompt.rs"]
+mod adopted_prompt;
+#[path = "holder_terminals/exited_ptys.rs"]
+mod exited_ptys;
 #[path = "holder_terminals/holder_late_start.rs"]
 mod holder_late_start;
 #[path = "holder_terminals/quick_terminal.rs"]
 mod quick_terminal;
+#[path = "holder_terminals/reboot_scrollback.rs"]
+mod reboot_scrollback;
 #[path = "holder_terminals/scale.rs"]
 mod scale;

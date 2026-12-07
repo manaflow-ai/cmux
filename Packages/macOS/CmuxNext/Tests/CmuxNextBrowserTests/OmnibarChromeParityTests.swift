@@ -10,7 +10,7 @@ import Testing
 /// typing during page loads never flashes or loses keys, and the address
 /// rules match Chromium's `AutocompleteInput` / `url_fixer`.
 @MainActor
-@Suite(.closesItsWindows)
+@Suite(.closesItsWindows, .inTreePagesOff)
 struct OmnibarChromeParityTests {
     // MARK: Fixtures
 
@@ -131,7 +131,8 @@ struct OmnibarChromeParityTests {
             let rows = (0..<4).map { BrowserSuggestion(kind: .history, title: "\(typed) \($0)", detail: "", url: url, score: 1) }
             panel.show(rows, highlighted: 0, at: bar, pane: window.contentView!, in: window)
             #expect(panel.rowViews.count == 4)
-            #expect(panel.rowViews.first?.accessibilityLabel() == "\(typed) 0")
+            // A page row reads its title and host (SuggestionRowView.shownDetail).
+            #expect(panel.rowViews.first?.accessibilityLabel() == "\(typed) 0, example.com")
         }
         #expect(panel.rowViewsMade == 4, "20 keystrokes with 4 rows make 4 row views, not 80")
         panel.dismiss()

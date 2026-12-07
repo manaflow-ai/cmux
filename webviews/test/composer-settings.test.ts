@@ -15,12 +15,12 @@ test("machine load warnings are on by default and accept an explicit off value",
   expect(readComposerSettings({ showMachineLoadWarnings: "false" }).showMachineLoadWarnings).toBe(true);
 });
 
-test("attachments show inline by default; strip and both are the other views", () => {
+test("attachments show inline by default; strip is chosen, both reads as inline", () => {
   expect(DEFAULT_COMPOSER.attachmentView).toBe("inline");
   expect(readComposerSettings({}).attachmentView).toBe("inline");
   expect(readComposerSettings({ attachmentView: "strip" }).attachmentView).toBe("strip");
   expect(readComposerSettings({ attachmentView: "inline" }).attachmentView).toBe("inline");
-  expect(readComposerSettings({ attachmentView: "both" }).attachmentView).toBe("both");
+  expect(readComposerSettings({ attachmentView: "both" }).attachmentView).toBe("inline");
   for (const bad of ["Strip", "Both", "row", 1, true, null]) {
     expect(readComposerSettings({ attachmentView: bad }).attachmentView).toBe("inline");
   }
@@ -30,12 +30,12 @@ test("switching the attachment view round-trips and keeps the other settings", (
   // The host's push after each Settings change: the whole value with only attachmentView changed.
   let settings = readComposerSettings({ ...DEFAULT_COMPOSER, showDictation: false, spellChecking: true });
   const seen: string[] = [];
-  for (const view of ["strip", "inline", "both", "inline"] as const) {
+  for (const view of ["strip", "inline", "strip", "inline"] as const) {
     settings = readComposerSettings({ ...settings, attachmentView: view });
     seen.push(settings.attachmentView);
     expect(settings).toEqual({ ...DEFAULT_COMPOSER, showDictation: false, spellChecking: true, attachmentView: view });
   }
-  expect(seen).toEqual(["strip", "inline", "both", "inline"]);
+  expect(seen).toEqual(["strip", "inline", "strip", "inline"]);
 });
 
 test("the page's attachment view choice applies at once and asks the host to keep it", async () => {
@@ -115,4 +115,29 @@ test("new chats start on this Mac by default; Cloud only when the setting says s
   expect(readComposerSettings({ newChatsIn: "cloud" }).newChatsIn).toBe("cloud");
   expect(readComposerSettings({ newChatsIn: "Cloud" }).newChatsIn).toBe("local");
   expect(readComposerSettings({ newChatsIn: true }).newChatsIn).toBe("local");
+});
+
+// agentPane.composerLook and agentPane.emptyChatComposerPosition: a cmuxProfile can carry both; the
+// defaults are the page's behaviour before them (the standard composer; the composer at the bottom).
+test("the composer look setting is auto by default; studio is the one set look", () => {
+  expect(DEFAULT_COMPOSER.composerLook).toBe("auto");
+  expect(readComposerSettings({}).composerLook).toBe("auto");
+  expect(readComposerSettings({ composerLook: "studio" }).composerLook).toBe("studio");
+  for (const bad of ["Studio", "codex", "claude", true, null])
+    expect(readComposerSettings({ composerLook: bad }).composerLook).toBe("auto");
+});
+
+test("an empty chat's composer sits at the bottom by default; center only when the setting says so", () => {
+  expect(DEFAULT_COMPOSER.emptyChatComposerPosition).toBe("bottom");
+  expect(readComposerSettings({}).emptyChatComposerPosition).toBe("bottom");
+  expect(readComposerSettings({ emptyChatComposerPosition: "center" }).emptyChatComposerPosition).toBe("center");
+  for (const bad of ["Center", "middle", true])
+    expect(readComposerSettings({ emptyChatComposerPosition: bad }).emptyChatComposerPosition).toBe("bottom");
+});
+
+test("composer vim keys are opt-in and off by default", () => {
+  expect(DEFAULT_COMPOSER.composerVimKeys).toBe(false);
+  expect(readComposerSettings({}).composerVimKeys).toBe(false);
+  expect(readComposerSettings({ composerVimKeys: true }).composerVimKeys).toBe(true);
+  expect(readComposerSettings({ composerVimKeys: "true" }).composerVimKeys).toBe(false);
 });

@@ -70,16 +70,21 @@ export function chatMini(): string | null | undefined {
 }
 
 /// What the mini shows, redrawing on each answer; asks once per chat.
+/// One subscribe for every render: a new one each render made React unsubscribe and subscribe again
+/// on every commit of the pane (each streamed snapshot; 8 ms/s self in bench/orchestrator-16.bench.ts).
+function subscribeMini(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function shownMini(): string | null | undefined {
+  return shown;
+}
+
 export function useChatMini(sessionId: string | undefined): string | null | undefined {
-  const value = useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    () => shown,
-  );
+  const value = useSyncExternalStore(subscribeMini, shownMini);
   useEffect(() => {
     if (sessionId) void readChatMini();
   }, [sessionId]);

@@ -12,7 +12,8 @@
 //! `cmux link seed push --since-last` build on it.
 //!
 //! `--or-copy` is Bring Back Local's pull ([`bring_back`], which `cmux link
-//! agent move --sync pull` runs too): a folder with no seed to merge against
+//! agent move --sync pull` runs too): a projected folder comes back from its
+//! upper layer (`sync_cli::project_back`, `"mode":"projection"`); a folder with no seed to merge against
 //! (no record, a record of a copy or of another machine) is pulled as `cmux
 //! link sync pull` pulls a copy, a three-way merge against that copy's own
 //! record. Nothing else falls back: a seed pull that fails or conflicts is
@@ -22,14 +23,18 @@
 //!
 //! Output: one JSON line on stdout, the engine's `{"ok":true,"unchanged",
 //! "written","deleted","bytes","bundle_bytes","fast_forwarded","staged",
-//! "head","base":{"head","index","work"},"left_out"}` with `"mode":"seed"`
+//! "head","base":{"head","index","work"},"left_out","merged","conflict_files",
+//! "kept_edits"}` (the working-tree paths both sides changed, as the three-tree module settled
+//! them) with `"mode":"seed"`
 //! (or the copy's own summary with `"mode":"copy"`), exit 0. A conflict is
 //! `{"ok":false,"error","error_code":"sync_conflict","conflicts":[paths]}`
 //! with nothing changed here; any other failure `{"ok":false,"error",
 //! "error_code"}`: `seed.no_previous` when there is no base to merge
 //! against, `sync_no_base` when this repository lacks the base's commits,
 //! `machine_outdated` for a machine without `fs-v1`, or without
-//! `git-seed-export-v1` for a seeded folder. Both exit 1.
+//! `git-seed-export-v1` for a seeded folder, `seed.partial_folder` for a
+//! folder whose copy ended short (RFD 0206: it comes back once a chat there
+//! resumes the copy). Both exit 1.
 
 use std::path::Path;
 
@@ -53,6 +58,10 @@ pub(super) enum Base {
 
 /// The CLI's pull (module docs): its line and exit code.
 pub(super) fn run(socket: &Path, local: &Path, remote: &str, base: Base) -> (Value, i32) {
+    let projected = || sync_cli::project_back::recorded(socket, local, remote).is_some();
+    if let Some(line) = deferred(&base, projected) {
+        return (line, 0);
+    }
     match pull(socket, local, remote, base) {
         Back::Done(summary) => (summary, 0),
         Back::Conflict(conflicts, reasons) => {
@@ -73,6 +82,17 @@ pub(super) fn run(socket: &Path, local: &Path, remote: &str, base: Base) -> (Val
     }
 }
 
+/// Bring Back Local's first pass (the app's `--or-copy` pull before the chat freezes) of a
+/// projected folder: nothing yet. Its edits come back once, in the frozen pass
+/// ([`bring_back`], `link agent move --sync pull`), which frees the projection after they land.
+/// Pulled here too, the projection was freed before the chat froze: the frozen pass found none
+/// (`sync_failed`, "The folder's last changes didn't copy") and every Retry named an earlier
+/// move's projection ("no projection chat-move-... here"), so the chat could not come back.
+fn deferred(base: &Base, projected: impl FnOnce() -> bool) -> Option<Value> {
+    (matches!(base, Base::RecordOrCopy) && projected())
+        .then(|| json!({ "ok": true, "mode": "projection", "deferred": true }))
+}
+
 /// Bring Back Local's pull of `remote` into `local`: the seed's diff, or the
 /// copy's pull when the folder was not seeded there (module docs).
 pub(in crate::link) fn bring_back(socket: &Path, local: &Path, remote: &str) -> Back {
@@ -80,6 +100,13 @@ pub(in crate::link) fn bring_back(socket: &Path, local: &Path, remote: &str) -> 
 }
 
 fn pull(socket: &Path, local: &Path, remote: &str, base: Base) -> Back {
+    // A projected folder (RFD 0007) comes back from its upper layer: the edits only, applied
+    // against the manifest the chat started from (`sync_cli::project_back`).
+    if matches!(base, Base::RecordOrCopy)
+        && let Some(found) = sync_cli::project_back::recorded(socket, local, remote)
+    {
+        return sync_cli::project_back::bring_back(socket, &found, false);
+    }
     let failed = |error: SeedError| Back::Failed { code: error.code, error: error.message };
     let identity = match machine_gate::reach(socket) {
         Ok(identity) => identity,
@@ -89,6 +116,14 @@ fn pull(socket: &Path, local: &Path, remote: &str, base: Base) -> Back {
     if let Some(outdated) = machine_gate::outdated_identity(&identity, &fs) {
         let outdated = outdated.judged(socket);
         return failed(SeedError::new(outdated.code(), outdated.message()));
+    }
+    // A partial folder (RFD 0206: its copy ended short when the source went away) holds only
+    // what landed; pulled back, its missing files would read as deleted over the restored
+    // source here. It comes back once its copy resumes.
+    match partial_reason(socket, remote) {
+        Ok(None) => {}
+        Ok(Some(reason)) => return failed(partial_refusal(&reason)),
+        Err(error) => return failed(error),
     }
     let or_copy = matches!(base, Base::RecordOrCopy);
     // The capability itself, whatever the machine's build (an `identify`
@@ -138,6 +173,32 @@ fn pull(socket: &Path, local: &Path, remote: &str, base: Base) -> Back {
         },
     }
 }
+
+/// Why the machine folder `remote` holds only part of its files, as its partial note
+/// (cmux-git `sync_barrier::partial`, beside the sync barrier) says; none when it is whole.
+fn partial_reason(socket: &Path, remote: &str) -> Result<Option<String>, SeedError> {
+    let Some(marker) = super::barrier_marker(remote) else { return Ok(None) };
+    let note = sync_cli::remote_read(socket, &format!("{marker}.partial"))
+        .map_err(|error| SeedError::of(&error))?;
+    Ok(note
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
+        .filter(|reason| !reason.is_empty()))
+}
+
+/// Bring Back Local's refusal of a partial folder (RFD 0206, settled 2026-11-29): it names
+/// the next step, so the card says how the folder comes back whole.
+fn partial_refusal(reason: &str) -> SeedError {
+    SeedError::new(
+        PARTIAL_FOLDER,
+        format!(
+            "the folder on the machine is only partly copied ({reason}); nothing was brought \
+             back. Start a chat there again so the copy resumes, then bring it back"
+        ),
+    )
+}
+
+/// The closed code of [`partial_refusal`].
+const PARTIAL_FOLDER: &str = "seed.partial_folder";
 
 /// Which pull runs.
 #[derive(Debug)]
@@ -233,6 +294,7 @@ pub(super) fn keep(
         // The export answered, so the machine's checkout is whole.
         filling: None,
         hop: None,
+        snapshot: None,
     };
     // A record that could not be kept only makes the next pull merge from
     // the older base, where what came back already matches both sides.

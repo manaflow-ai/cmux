@@ -45,8 +45,8 @@ const answeredAsk = (reply: string): AcpmuxSnapshot =>
     ]),
   );
 
-/// An edited sibling is still running while the original branch has finished (Leo, 2026-10-24):
-/// the prompt keeps its version arrows, and the active branch's label carries the working spinner.
+/// An edited sibling is still running while the original branch has finished: prompts stay clean
+/// with no version switcher pill, spinner, or permanently pinned footer.
 const runningEditBranches = (): AcpmuxSnapshot => {
   const base = claude(
     chat([
@@ -234,19 +234,18 @@ export default agentPaneEntry({
       play: async (ctx) => ctx.hover({ text: "Now cover it with a test that fakes two timeouts" }),
     },
     "running-edit-branches": {
-      note: "An edited prompt runs in its sibling while the original branch finishes: the row shows 3/3 with previous/next arrows and a spinner on the running branch. Edit remains available during the run; switching back shows the finished branch without the spinner.",
+      note: "An edited prompt runs in its sibling while the original branch finishes: no version switcher pill, spinner, or permanently pinned footer renders.",
       snapshot: runningEditBranches(),
       play: async (ctx) => {
         await ctx.hover({ text: "Now cover it with two tests" });
-        const count = ctx.document.querySelector(".cv-user__version-count");
-        if (count?.textContent?.trim() !== "3/3") throw new Error(`expected 3/3, got ${count?.textContent}`);
-        if (!count.querySelector("svg")) throw new Error("the running branch has no spinner");
-        if (!ctx.document.querySelector('.cv-user__versions button[aria-label="Previous version"]'))
-          throw new Error("the running branch has no previous-version arrow");
+        if (ctx.document.querySelector(".cv-user__versions"))
+          throw new Error("unexpected prompt version switcher rendered");
+        if (ctx.document.querySelector(".cv-user__actions--versions"))
+          throw new Error("unexpected pinned version footer rendered");
       },
     },
     "finished-original-branch": {
-      note: "The original branch after the edited sibling finishes: the same prompt keeps its 1/3 version arrows, with no running spinner.",
+      note: "The original branch after the edited sibling finishes: the prompt draws cleanly without version switcher chrome.",
       snapshot: (() => {
         const snapshot = runningEditBranches();
         return {
@@ -259,7 +258,7 @@ export default agentPaneEntry({
       })(),
     },
     "answer-hover": {
-      note: "Hovering an answer shows its row under its left edge: Copy, Fork, Pin, Read aloud; no age (Codex parity).",
+      note: "Hovering an answer shows its row under its left edge: Copy, Fork, Pin, Read aloud, then its age (cmux#55888).",
       snapshot: turns(claude),
       play: async (ctx) => ctx.hover({ text: /uploader\.retry\.test\.ts/ }),
     },
@@ -269,18 +268,19 @@ export default agentPaneEntry({
       play: hoverTime("time.cv-user__time"),
     },
     "answer-time-tooltip": {
-      note: "Play: point at an answer's footer; its buttons show and no age does (Codex parity, 2026-11-11 standup: a time on hover at the row's end read as noise). A prompt keeps its age and tooltip.",
+      note: "Play: point at an answer's turn; its row shows with its age after the buttons (cmux#55888, which put the reply's age back), and hovering the age shows its exact date and time above it, as a prompt's does.",
       snapshot: yesterday(),
       play: async (ctx) => {
         const footer = ".acpmux-turnSummary .cv-turn-actions";
+        const age = `${footer} time.cv-turn-time`;
         await ctx.waitFor(() => ctx.document.querySelector(footer));
         await ctx.hover({ selector: footer });
         await ctx.waitFor(() => {
           const row = ctx.document.querySelector<HTMLElement>(footer);
           return row !== null && ctx.document.defaultView!.getComputedStyle(row).opacity === "1";
         });
-        if (ctx.document.querySelector(`${footer} time.cv-turn-time`))
-          throw new Error("the answer's footer draws an age");
+        if (!ctx.document.querySelector(age)) throw new Error("the answer's footer draws no age");
+        await hoverTime(age)(ctx);
       },
     },
     other: {

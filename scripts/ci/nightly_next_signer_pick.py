@@ -15,21 +15,46 @@ script, and nightly-next-one takes:
 
 The pick, in order:
 1. A free signer: a host in HOSTS with an online, idle signer runner, no busy signer runner and no open loop run's
-   nightly-next-one queued, pending or running for it. cmux15 first when both are free (signer #1).
+   nightly-next-one queued, pending or running for it. A wholly idle one first (no other runner of that Mac busy:
+   the build takes the whole Mac and waits for every job on it; WHOLLY_IDLE_FIRST), then HOSTS order (SIGNER_ORDER).
+   A host whose newest finished nightly-next-one failed goes after every healthy host, here and in step 2
+   (failed_last; read from the newest RECENT_DONE finished loop runs, advisory: a failed read keeps the pick).
 2. Else the host whose holder ends soonest: a host busy only with a signer tail job (keep-published-dsyms,
    the delta jobs; minutes), then a holder at or past FINISH_STEPS (notarizing or publishing), then the holder
-   that started first. A host that already has a nightly-next-one waiting for it is never picked: a second waiting
+   that started first. A tail in LONG_TAIL_JOBS (sign-live-code-variant: a whole-Mac signing job of 20 to 70 min)
+   is no short tail: it ranks with the builds, by its start (LONG_TAIL_IS_A_BUILD). Ties go to HOSTS order
+   (SIGNER_ORDER), never to the host name. A host that already has a nightly-next-one waiting for it is never picked: a second waiting
    job in its group would get GitHub to replace (cancel) the first.
+Before 1 and 2, a pick that started before this one in another open loop run and whose nightly-next-one does not
+exist yet (pending_picks: its pick-nightly-next-signer job running or done, its build job not created) takes its
+host first, as a waiting claim: the same pick, made for it, in order of its start (then job id). Why: 2026-11-29 the
+picks of runs 46240410133 and 46240936075 ran 6 s apart (verdicts 08:09:40Z and 08:09:46Z), neither saw the other,
+both took cmux15 "an idle signer with no nightly-next-one for it", and the second waited 32 min in
+nightly-next-one-push-cmux15 (08:09:52Z to 08:42:12Z) while ultra1 was wholly free. The earlier pick wins, so two
+concurrent picks compute the same split. A pick that started after this one is not counted (it counts this one),
+and a failed read of this run's own jobs keeps the pick without pending picks (advisory, like failed_last).
 3. Else, and on ANY failure (no census, a read that fails, a malformed answer): host cmux15 and the pin of the label
    alone, which is exactly the routing before this script (one group, either Mac).
 
 Reads, all bounded and none waiting on a rate limit: vars.CI_RUNNER_STATE (the runner census runner-heal publishes
-every two minutes, no API call), then with the job's GITHUB_TOKEN (actions: read, no other secret) one listing of
-nightly.yml's runs on nightly-next and one jobs listing for each open loop run (at most MAX_RUNS). Each request has
-a READ_TIMEOUT and is never retried. The script never fails the job.
+every two minutes, no API call), then one listing of nightly.yml's runs on nightly-next and one jobs listing for
+each open loop run (at most MAX_RUNS). Each request has a READ_TIMEOUT and is never retried with the same token. The
+reads go first as SPARE_READ_TOKEN (the glaeda-route App's read-only token decide already mints: its own hourly
+budget) and, on a 403 or 429 or with no spare, as the job's GITHUB_TOKEN (actions: read). With the GITHUB_TOKEN alone
+the shared budget ran dry and the pick fell back (run 45575194160, 2026-11-25: "HTTP Error 403: Forbidden"), so
+both builds took cmux15 and the second waited 10.5 min at the slot. Leo (ask-c0123d25e8): "why so long that they
+didnt publish either tho cuz it's been 5h". The script never fails the job.
+
+The hedge (nightly.yml's nightly-next-hedge): the OTHER signer Mac compiles the same tree, no signing, no publish,
+so a build that breaks on one Mac and not the other shows as a disagreement (the flake signal), not just a red
+nightly. Leo (ask-bedbdb1917): "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES. YOU CANNOT. YOU
+MUST HAVE MORE." hedge() names that Mac only when it is wholly free: an online idle signer runner, no busy runner
+of that host (a tail job: pkg, dSYMs, deltas) and no nightly-next-one holding or waiting for it. Else no hedge
+(hedge_pin empty, with the reason): the hedge never takes a Mac from a tail job or a build. The fallback pick (the
+label alone) has no hedge either, since its host is not known.
 
 usage: nightly_next_signer_pick.py   (env: GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_TOKEN, CI_RUNNER_STATE)
-Writes host=..., pin=... and reason=... to $GITHUB_OUTPUT.
+Writes host=..., pin=..., reason=..., hedge_host=..., hedge_pin=... and hedge_reason=... to $GITHUB_OUTPUT.
 """
 from __future__ import annotations
 
@@ -38,6 +63,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -48,27 +74,92 @@ import deadline_http  # noqa: E402
 import pr_runner_pool as pool  # noqa: E402
 from signing_runner import SIGNER_LABEL, member  # noqa: E402
 
-# The signer Macs, each its own slot (concurrency group nightly-next-one-push-<host>). Any other host never names a
-# group, so the group names stay a fixed set.
+# The signer Macs are every host whose glaeda runner carries SIGNER_LABEL in the runner census (signer_hosts), each
+# its own slot (concurrency group nightly-next-one-push-<host>). HOSTS is only the preference order among them: a
+# third Mac glaeda gives the signer label is picked with no cmux change (Leo, 2026-11-29: "and why is there a
+# cmux15-glaeda called as such anyways"; one named Mac signed or hedged every nightly). A host name is checked
+# against HOST_NAME before it names a group.
 HOSTS = ("cmux15", "ultra1")
+HOST_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+# SIGNER_ORDER (2026-12-05): the repository variable NIGHTLY_NEXT_SIGNER_ORDER (comma-separated hosts) sets the
+# preference order among free signers, so the Mac whose Release build is fastest goes first; the per-host build times
+# that set it are measured outside this repository. Its hosts go first, then the rest of HOSTS; unset or malformed
+# (a name HOST_NAME refuses), HOSTS as written.
+DEFAULT_HOSTS = HOSTS
+
+
+def host_order(raw: str | None) -> tuple[str, ...]:
+    names = [name.strip() for name in (raw or "").split(",") if name.strip()]
+    if not names or not all(HOST_NAME.fullmatch(name) for name in names):
+        return DEFAULT_HOSTS
+    return tuple(dict.fromkeys([*names, *DEFAULT_HOSTS]))
+
+
+HOSTS = host_order(os.environ.get("NIGHTLY_NEXT_SIGNER_ORDER"))
+# NIGHTLY_NEXT_SIGNER_EXCLUDE (comma-separated hosts): hosts that never sign or hedge. The fleet's reserved hosts
+# (machines/fleet/reservations.json) are published here through the same repository-variable path as
+# NIGHTLY_NEXT_SIGNER_ORDER; a reserved Mac's runner may still carry the signer label, and a build pinned to it waits
+# for a host we may not use (run 47693082357: the hedge queued 25+ min on a reserved Mac's runner). Malformed names are dropped.
+def host_set(raw: str | None) -> frozenset[str]:
+    return frozenset(n for n in (s.strip() for s in (raw or "").split(",")) if HOST_NAME.fullmatch(n))
+
+
+EXCLUDED = host_set(os.environ.get("NIGHTLY_NEXT_SIGNER_EXCLUDE"))
+# NIGHTLY_NEXT_SIGNER_LOAD (Leo, 2026-12-07, asking that the pick avoid a host whose load is over its core
+# count): JSON {"generated_at": ISO-8601, "hosts": {"<host>": {"load1": float, "cores": int}}}. A signer whose
+# 1-minute load is over its cores comes after every other one, at each step of the pick, the same way a host whose last
+# build failed does (an overloaded signer took 2-3x as long to build on 2026-12-07, at load ~105 on 30 cores). A
+# reading older than LOAD_MAX_AGE_SECONDS, or a malformed one, demotes nothing.
+LOAD_MAX_AGE_SECONDS = 30 * 60
+
+
+def overloaded_hosts(raw: str | None, now: dt.datetime | None = None) -> frozenset[str]:
+    try:
+        document = json.loads(raw or "")
+        generated = dt.datetime.fromisoformat(str(document["generated_at"]).replace("Z", "+00:00"))
+        now = now or dt.datetime.now(dt.timezone.utc)
+        if not 0 <= (now - generated).total_seconds() <= LOAD_MAX_AGE_SECONDS:
+            return frozenset()
+        return frozenset(host for host, reading in dict(document["hosts"]).items()
+                         if HOST_NAME.fullmatch(str(host))
+                         and float(reading["load1"]) > float(reading["cores"]) > 0)
+    except Exception:  # noqa: BLE001 - no reading demotes nothing
+        return frozenset()
 FALLBACK_HOST = "cmux15"
 FALLBACK_PIN = json.dumps([SIGNER_LABEL], separators=(",", ":"))
 ONE_JOB = "nightly-next-one"
+PICK_JOB = "pick-nightly-next-signer"
 # nightly-next-one's steps from which a holder is finishing (main's scripts/ci/nightly_next_rolling.py FINISH_STEPS;
 # tests/test_nightly_next_signer_pick.py checks nightly.yml still has both).
 FINISH_STEPS = ("Ask main's nightly-next tick at notarization", "Notarize app ticket through final DMG")
 RETRY_TITLE = re.compile(r"^Retry nightly-next \([1-9][0-9]* of [1-9][0-9]*\)$")
 RESUME_TITLE = re.compile(r"^Resume nightly-next\b")
 WAITING = ("queued", "pending", "waiting", "requested")
+# LONG_TAIL_IS_A_BUILD (goal nightly-30min, 2026-12-07): sign-live-code-variant takes the whole signer Mac (glaeda's
+# EXCLUSIVE_CLASS) for 22 to 71 min (runs 47855180202, 47848780823, 47842310441: overlay download, graft, notarize,
+# publish), not the minutes a dSYM or delta tail takes. Run 47855180202's pick (15:33Z) read cmux15, held by run
+# 47848780823's sign-live-code-variant, and cmux32, held by a short tail, both as "busy only with a signer tail job";
+# the tie went to the host name, so cmux15 won and nightly-next-one waited 58 min (15:42Z to 16:39Z) while cmux32
+# was free within minutes. Such a host now ranks with the building ones, by the tail's start.
+LONG_TAIL_JOBS = ("sign-live-code-variant",)
 RUNNER_PIN = re.compile(r"^glaeda-runner-[a-z0-9._-]+$")
 READ_TIMEOUT = 10.0
 MAX_RUNS = 6
+# The newest finished loop runs read for each host's last nightly-next-one outcome (one jobs listing each).
+RECENT_DONE = 2
+# The census's age the pick accepts. vars are read when the run starts, and the pick runs after resolve (~13 min):
+# runs 44990363506, 44992267457 and 44993740115 (2026-11-22) read censuses 30, 36 and 23 min old against the pool's
+# 5 min, so every pick fell back and every build queued in nightly-next-one-push-cmux15, one at a time. The pick
+# reads which signer runners are online and busy from the census, and the nightly-next-one builds holding or
+# waiting for each host from the live jobs listing; an older census can pin a runner that went offline since.
+CENSUS_MAX_AGE_SECONDS = 50 * 60
 
 
-def loop_run(run: Mapping[str, Any]) -> bool:
+def loop_run(run: Mapping[str, Any], finished: bool = False) -> bool:
     """A nightly.yml run on nightly-next whose nightly-next-one takes a slot group: a push (not a resume) or the
-    loop's retry dispatch. Every other run's nightly-next-one is run-scoped."""
-    if run.get("head_branch") not in (None, "nightly-next") or run.get("status") == "completed":
+    loop's retry dispatch. Every other run's nightly-next-one is run-scoped. Open runs only, or with finished, only
+    completed ones."""
+    if run.get("head_branch") not in (None, "nightly-next") or (run.get("status") == "completed") != finished:
         return False
     title = str(run.get("display_title") or "")
     if run.get("event") == "push":
@@ -91,19 +182,44 @@ def pin_for(runner: str) -> str:
     return json.dumps([SIGNER_LABEL, label], separators=(",", ":"))
 
 
+GUEST_POOL_LABEL = "glaeda-trusted-next-compile-guest"
+
+
+def guest_pin_for(host: str, pin: str) -> str:
+    """The compile-only guest runner on the Mac the signer pick took, or "" when the pick is the label-alone fallback
+    (no known Mac: a guest could compile on a different Mac than the one that signs). hq compile-guest-runner.sh installs it."""
+    if not HOST_NAME.fullmatch(host or "") or pin == FALLBACK_PIN:
+        return ""
+    try:  # the guest goes to the Mac the pin names, never a host the pin does not
+        labels = [str(label) for label in json.loads(pin)]
+    except (ValueError, TypeError):
+        return ""
+    if not any(label.startswith(pool.RUNNER_LABEL_PREFIX) and member(label[len(pool.RUNNER_LABEL_PREFIX):]) == host
+               for label in labels):
+        return ""
+    return json.dumps([GUEST_POOL_LABEL, f"glaeda-host-{host}-compile-guest"], separators=(",", ":"))
+
+
 def labels_of(runner: Mapping[str, Any]) -> set[str]:
     return pool.runner_labels(runner)
 
 
 def signers(runners: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
-    """HOSTS -> their runners carrying the signer label and their own runner label."""
-    out: dict[str, list[Mapping[str, Any]]] = {host: [] for host in HOSTS}
+    """Every signer host -> its runners carrying the signer label and their own runner label: HOSTS first (in that
+    order, even with no runner listed), then any other census host with a signer runner, by name."""
+    out: dict[str, list[Mapping[str, Any]]] = {host: [] for host in HOSTS if host not in EXCLUDED}
+    extra: dict[str, list[Mapping[str, Any]]] = {}
     for runner in runners:
         name = str(runner.get("name") or "")
         host = member(name)
-        if host in out and SIGNER_LABEL in labels_of(runner) and pool.runner_label(name) in labels_of(runner):
-            out[host].append(runner)
-    return out
+        if HOST_NAME.fullmatch(host) and host not in EXCLUDED and SIGNER_LABEL in labels_of(runner) \
+                and pool.runner_label(name) in labels_of(runner):
+            (out if host in out else extra).setdefault(host, []).append(runner)
+    return {**out, **dict(sorted(extra.items()))}
+
+
+def signer_hosts(runners: Sequence[Mapping[str, Any]]) -> list[str]:
+    return list(signers(runners))
 
 
 def holder_host(job: Mapping[str, Any], names: Sequence[str]) -> str:
@@ -125,11 +241,75 @@ def holder_host(job: Mapping[str, Any], names: Sequence[str]) -> str:
     return FALLBACK_HOST
 
 
-def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]]) -> tuple[str, str, str]:
-    """(host, pin, why) from the census runners and the open loop runs' nightly-next-one jobs (not this run's)."""
+def failed_last(jobs: Sequence[Mapping[str, Any]], names: Sequence[str]) -> set[str]:
+    """The HOSTS whose newest finished nightly-next-one (jobs newest first) failed: a host that just broke a build.
+    Why: 2026-11-27 the pick sent nightly-next-one to ultra1 four runs running ("an idle signer") while each
+    crashed Xcode's build service there (runs 46074261734, 46076637784, 46079235693); with a second signer free,
+    the next build goes to it instead."""
+    seen: dict[str, str] = {}
+    for job in jobs:
+        if job.get("name") != ONE_JOB or job.get("status") != "completed" or not job.get("runner_name"):
+            continue
+        host = holder_host(job, names)
+        if host and host not in seen and job.get("conclusion") in ("success", "failure"):
+            seen[host] = str(job.get("conclusion"))
+    return {host for host, conclusion in seen.items() if conclusion == "failure"}
+
+
+def pending_picks(jobs_by_run: Mapping[Any, Sequence[Mapping[str, Any]]], own: tuple[str, int]) -> list[tuple[str, int]]:
+    """(started_at, job id) of each other open loop run's pick-nightly-next-signer that started before own
+    ((started_at, job id), so a tie goes to the lower job id) and whose run has no nightly-next-one job yet: a pick whose claim no listing shows."""
+    out = []
+    for jobs in jobs_by_run.values():
+        if any(job.get("name") == ONE_JOB for job in jobs):
+            continue
+        for job in jobs:
+            started = str(job.get("started_at") or "")
+            if job.get("name") == PICK_JOB and job.get("status") in ("in_progress", "completed") and started \
+                    and job.get("conclusion") in (None, "", "success") and (started, int(job.get("id") or 0)) < own:
+                out.append((started, int(job.get("id") or 0)))
+    return sorted(out)
+
+
+# WHOLLY_IDLE_FIRST (goal nightly-30min, 2026-12-01): nightly-next-one takes the whole Mac (glaeda's EXCLUSIVE_CLASS), so
+# before its first step it waits for every other job on that Mac to end, not only the signer runners'. The pick
+# counted a host free from its signer runners alone, so a free signer whose Mac was mid-way through a trusted-main
+# DerivedData seed was as good as a wholly idle one: nightly-next-one run 46594107161's job 142466895617 on ultra1
+# waited 393 s in "Set up runner" (07:12:59Z to 07:19:35Z) for seed job 142465147304 on ultra1-glaeda-trusted-main
+# (07:08:56Z to 07:19:34Z), and cmux15's 04:09Z build waited 541 s the same way. Among free signers, a host with no
+# other busy runner now goes first; the order of step 1 is otherwise unchanged (sick last, then HOSTS order), and a
+# free signer that must drain still beats a host with a build on it.
+def drain_holders(runners: Sequence[Mapping[str, Any]],
+                  by_host: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, list[str]]:
+    """Every signer host -> the busy census runners on that Mac that are not its signer runners (sorted names): the
+    jobs a nightly-next-one picked there waits on before it starts."""
+    out: dict[str, list[str]] = {host: [] for host in by_host}
+    for runner in runners:
+        name = str(runner.get("name") or "")
+        host = member(name)
+        if host in out and runner.get("busy") and not any(name == str(r.get("name")) for r in by_host[host]):
+            out[host].append(name)
+    return {host: sorted(names) for host, names in out.items()}
+
+
+def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
+         sick: set[str] | frozenset[str] = frozenset(), pending: int = 0) -> tuple[str, str, str]:
+    """(host, pin, why) from the census runners and the open loop runs' nightly-next-one jobs (not this run's).
+    A host in sick (its last nightly-next-one failed) comes after every healthy one, at each step. pending earlier
+    picks (pending_picks) each take the host the same pick gives them first, as a waiting claim on it."""
+    claimed = []
+    for _ in range(pending):
+        host, pin, _ = pick(runners, [*holders, *claimed], sick)
+        if pin == FALLBACK_PIN:
+            break
+        claimed.append({"name": ONE_JOB, "status": "queued", "runner_name": "", "labels": json.loads(pin)})
+    if claimed:
+        host, pin, why = pick(runners, [*holders, *claimed], sick)
+        return host, pin, f"{why}; after {len(claimed)} earlier pick(s) whose build job is not listed yet"
     by_host = signers(runners)
+    order = sorted(by_host, key=lambda host: host in sick)
     names = [str(r.get("name") or "") for r in runners]
-    claims: dict[str, list[Mapping[str, Any]]] = {host: [] for host in HOSTS}
+    claims: dict[str, list[Mapping[str, Any]]] = {host: [] for host in by_host}
     for job in holders:
         if job.get("name") != ONE_JOB or job.get("status") not in (*WAITING, "in_progress"):
             continue
@@ -140,17 +320,33 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
               for host, found in by_host.items()}
     idle = {host: [r for r in found if not r.get("busy")] for host, found in online.items()}
     busy = {host: any(r.get("busy") for r in found) for host, found in by_host.items()}
-    for host in HOSTS:
+    others = drain_holders(runners, by_host)
+    long_tails: dict[str, list[Mapping[str, Any]]] = {host: [] for host in by_host}
+    for job in holders:  # LONG_TAIL_IS_A_BUILD: a long signer tail running (or set up) on a signer Mac
+        if job.get("name") in LONG_TAIL_JOBS and job.get("status") == "in_progress" and job.get("runner_name"):
+            host = member(str(job.get("runner_name")))
+            if host in long_tails:
+                long_tails[host].append(job)
+    for host in sorted(order, key=lambda host: (host in sick, bool(others[host]))):
         if idle[host] and not busy[host] and not claims[host]:
             runner = str(idle[host][0].get("name"))
-            return host, pin_for(runner), f"`{runner}` on {host}: an idle signer with no nightly-next-one for it"
+            note = "; its last nightly-next-one failed and no healthy signer is free" if host in sick else ""
+            if others[host]:
+                note += f"; the build first drains {', '.join(others[host])} (no free signer is wholly idle)"
+            return host, pin_for(runner), f"`{runner}` on {host}: an idle signer with no nightly-next-one for it{note}"
     ranked = []
-    for host in HOSTS:
+    for host in order:
         if not online[host] or any(job.get("status") in WAITING for job in claims[host]) or len(claims[host]) > 1:
             continue
         runner = str((idle[host] or online[host])[0].get("name"))
         if not claims[host]:
-            ranked.append(((0, ""), host, runner, "busy only with a signer tail job"))
+            if long_tails[host]:
+                tail = min(long_tails[host], key=lambda job: str(job.get("started_at") or "~"))
+                started = str(tail.get("started_at") or "")
+                ranked.append(((host in sick, 2, started or "~"), host, runner,
+                               f"its long tail {tail.get('name')} started first ({started or '?'})"))
+            else:
+                ranked.append(((host in sick, 0, ""), host, runner, "busy only with a signer tail job"))
             continue
         job = claims[host][0]
         started = str(job.get("started_at") or "")
@@ -158,40 +354,84 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
         if held and any(str(r.get("name")) == held for r in online[host]) and not idle[host]:
             runner = held
         if finishing(job):
-            ranked.append(((1, started), host, runner, "its nightly-next-one is notarizing or publishing"))
+            ranked.append(((host in sick, 1, started), host, runner, "its nightly-next-one is notarizing or publishing"))
         else:
-            ranked.append(((2, started or "~"), host, runner, f"its nightly-next-one started first ({started or '?'})"))
-    if ranked:
-        _, host, runner, why = sorted(ranked)[0]
+            ranked.append(((host in sick, 2, started or "~"), host, runner, f"its nightly-next-one started first ({started or '?'})"))
+    if ranked:  # a tie goes to HOSTS order (SIGNER_ORDER), never the host name
+        _, host, runner, why = min(ranked, key=lambda entry: (entry[0], order.index(entry[1])))
         return host, pin_for(runner), f"`{runner}` on {host}, no signer is free: {why}"
     return FALLBACK_HOST, FALLBACK_PIN, ("no signer is free and none can take a waiting build without replacing one; "
                                          "the signer label alone, as before")
 
 
-def api_get(repo: str, token: str) -> Callable[[str], Any]:
+def hedge(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
+          primary: str) -> tuple[str, str, str]:
+    """(host, pin, why) for the hedge compile on the signer Mac that is not primary, or ("", "", why) when that Mac
+    is not wholly free (a busy runner of the host, a nightly-next-one holding or waiting for it, or none online)."""
+    by_host = signers(runners)
+    others = [host for host in by_host if host != primary and by_host[host]]
+    if primary not in by_host or not others:
+        return "", "", f"no hedge: the primary pick {primary!r} is not one signer host, or no other signer has a runner"
+    names = [str(r.get("name") or "") for r in runners]
+    free = [host for host in others if not any(r.get("busy") for r in by_host[host])
+            and not any(job.get("name") == ONE_JOB and job.get("status") in (*WAITING, "in_progress")
+                        and holder_host(job, names) == host for job in holders)
+            and any(r.get("status") == "online" for r in by_host[host])]
+    host = (free or others)[0]
+    found = by_host[host]
+    if any(r.get("busy") for r in found):
+        return "", "", f"no hedge: {host} is busy (a tail job or a build holds it)"
+    if any(job.get("name") == ONE_JOB and job.get("status") in (*WAITING, "in_progress") and holder_host(job, names) == host
+           for job in holders):
+        return "", "", f"no hedge: a nightly-next-one holds or waits for {host}"
+    idle = sorted((r for r in found if r.get("status") == "online"), key=lambda r: str(r.get("name")))
+    if not idle:
+        return "", "", f"no hedge: no signer runner of {host} is online"
+    runner = str(idle[0].get("name"))
+    return host, pin_for(runner), f"`{runner}` on {host}: wholly free"
+
+
+def api_get(repo: str, tokens: Sequence[str]) -> Callable[[str], Any]:
+    """A reader that sends each request as the first token that still has budget: a 403 or 429 moves to the next."""
+    remaining = [token for token in tokens if token]
+
     def get(path: str) -> Any:
-        request = urllib.request.Request(f"https://api.github.com/repos/{repo}/{path}", headers={
-            "Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
-            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-nightly-next-signer-pick"})
-        _, body, _ = deadline_http.request(request, READ_TIMEOUT, follow_redirects=False, raise_errors=True)
-        return json.loads(body)
+        while True:
+            request = urllib.request.Request(f"https://api.github.com/repos/{repo}/{path}", headers={
+                "Accept": "application/vnd.github+json", "Authorization": f"Bearer {remaining[0]}",
+                "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-nightly-next-signer-pick"})
+            try:
+                _, body, _ = deadline_http.request(request, READ_TIMEOUT, follow_redirects=False, raise_errors=True)
+            except urllib.error.HTTPError as error:
+                if error.code in (403, 429) and len(remaining) > 1:
+                    remaining.pop(0)
+                    continue
+                raise
+            return json.loads(body)
     return get
 
 
 def evaluate(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
              now: dt.datetime | None = None) -> tuple[str, str, str]:
     """(host, pin, why); any failure is the fallback (cmux15, the label alone)."""
+    return evaluate_all(env, get, now)[0]
+
+
+def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
+                 now: dt.datetime | None = None) -> tuple[tuple[str, str, str], tuple[str, str, str]]:
+    """((host, pin, why), (hedge_host, hedge_pin, hedge_why)); any failure is the fallback and no hedge."""
     try:
         repo = env.get("GITHUB_REPOSITORY", "")
-        document = pool.runner_state(repo, raw=env.get("CI_RUNNER_STATE", ""), now=now)
+        document = pool.runner_state(repo, raw=env.get("CI_RUNNER_STATE", ""), now=now,
+                                     max_age_seconds=CENSUS_MAX_AGE_SECONDS)
         if document is None:
             raise LookupError("vars.CI_RUNNER_STATE is missing, stale or not a complete census")
         runners = pool.census_runners(document)
         if get is None:
-            token = env.get("GITHUB_TOKEN", "")
-            if not token:
-                raise LookupError("no GITHUB_TOKEN to read the open nightly-next runs")
-            get = api_get(repo, token)
+            tokens = [token for token in (env.get("SPARE_READ_TOKEN", ""), env.get("GITHUB_TOKEN", "")) if token]
+            if not tokens:
+                raise LookupError("no SPARE_READ_TOKEN or GITHUB_TOKEN to read the open nightly-next runs")
+            get = api_get(repo, tokens)
         own = str(env.get("GITHUB_RUN_ID") or "")
         listing = get("actions/workflows/nightly.yml/runs?" + urllib.parse.urlencode(
             {"branch": "nightly-next", "per_page": 30}))
@@ -199,26 +439,57 @@ def evaluate(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
         if len(runs) > MAX_RUNS:
             raise LookupError(f"{len(runs)} open nightly-next loop runs (more than {MAX_RUNS})")
         holders = []
+        jobs_by_run: dict[int, list[Mapping[str, Any]]] = {}
         for run in runs:
-            holders.extend(get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"])
-        return pick(runners, holders)
+            jobs_by_run[int(run["id"])] = get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"]
+            holders.extend(jobs_by_run[int(run["id"])])
+        pending = 0
+        if pending_picks(jobs_by_run, ("~", 0)):  # read this run's own pick start only when another pick is pending
+            try:  # advisory: a failed read of this run's own pick start keeps the pick without pending picks
+                own_jobs = get(f"actions/runs/{int(own)}/jobs?filter=latest&per_page=100")["jobs"]
+                mine = next(job for job in own_jobs if job.get("name") == PICK_JOB)
+                if mine.get("started_at"):
+                    pending = len(pending_picks(jobs_by_run, (str(mine["started_at"]), int(mine.get("id") or 0))))
+            except Exception as error:  # noqa: BLE001
+                print(f"::warning title=nightly-next signer pick::own pick start read failed ({type(error).__name__})")
+        done = []
+        try:  # the health read is advisory: a failure here keeps the pick, without it
+            for run in [run for run in listing["workflow_runs"] if loop_run(run, finished=True)][:RECENT_DONE]:
+                done.extend(get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"])
+        except Exception as error:  # noqa: BLE001
+            print(f"::warning title=nightly-next signer pick::last-outcome read failed ({type(error).__name__})")
+        sick = failed_last(done, [str(r.get("name") or "") for r in runners])
+        overloaded = overloaded_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
+        if overloaded:
+            print(f"nightly-next signer pick: load over cores, picked last: {', '.join(sorted(overloaded))}")
+        chosen = pick(runners, holders, set(sick) | set(overloaded), pending)
+        if chosen[1] == FALLBACK_PIN:
+            return chosen, ("", "", "no hedge: the pick fell back to the signer label alone")
+        return chosen, hedge(runners, holders, chosen[0])
     except Exception as error:  # noqa: BLE001 - never fail the job: the label alone is the routing before this
         why = f"pick failed ({type(error).__name__}: {str(error)[:200]}); the signer label alone, as before"
         print(f"::warning title=nightly-next signer pick::{why}")
-        return FALLBACK_HOST, FALLBACK_PIN, why
+        return (FALLBACK_HOST, FALLBACK_PIN, why), ("", "", "no hedge: the pick failed")
 
 
 def main(env: Mapping[str, str] = os.environ) -> int:
-    host, pin, why = evaluate(env)
-    if host not in HOSTS or not pin.startswith(f'["{SIGNER_LABEL}"'):
+    (host, pin, why), (hedge_host, hedge_pin, hedge_why) = evaluate_all(env)
+    if not HOST_NAME.fullmatch(host or "") or not pin.startswith(f'["{SIGNER_LABEL}"'):
         host, pin, why = FALLBACK_HOST, FALLBACK_PIN, f"refused an unexpected pick ({host!r}, {pin!r})"
-    print(f"nightly-next signer: host={host} pin={pin} ({why})")
+        hedge_host, hedge_pin, hedge_why = "", "", "no hedge: the pick was refused"
+    if hedge_pin and (not HOST_NAME.fullmatch(hedge_host or "") or hedge_host == host or not hedge_pin.startswith(f'["{SIGNER_LABEL}",')):
+        hedge_host, hedge_pin, hedge_why = "", "", f"no hedge: refused an unexpected hedge ({hedge_host!r}, {hedge_pin!r})"
+    guest_pin = guest_pin_for(host, pin)
+    print(f"nightly-next signer: host={host} pin={pin} ({why}); hedge: {hedge_host or 'none'} ({hedge_why})")
     if env.get("GITHUB_OUTPUT"):
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-            handle.write(f"host={host}\npin={pin}\nreason={why}\n")
+            handle.write(f"host={host}\npin={pin}\nreason={why}\n"
+                         f"hedge_host={hedge_host}\nhedge_pin={hedge_pin}\nhedge_reason={hedge_why}\n"
+                         f"guest_pin={guest_pin}\n")
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
-            handle.write(f"\nnightly-next signer: `{host}`, runs-on `{pin}` ({why})\n")
+            handle.write(f"\nnightly-next signer: `{host}`, runs-on `{pin}` ({why})\n"
+                         f"\nnightly-next hedge compile: `{hedge_host or 'none'}` ({hedge_why})\n")
     return 0
 
 

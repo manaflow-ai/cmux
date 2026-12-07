@@ -19,7 +19,7 @@
 use serde_json::{Value, json};
 
 use super::{Brain, EngineRequest, Phase, ReactionFields};
-use crate::engine::{EngineChoice, resolve};
+use crate::engine::EngineChoice;
 
 /// The efforts acpmux maps onto a harness (`default` clears the field).
 pub const EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max"];
@@ -88,6 +88,12 @@ impl Brain {
             if let Some(value) = turn_routing {
                 match crate::engine::parse_turn_routing(&value) {
                     Ok(value) => choice.turn_routing = value,
+                    Err(reason) => return error("invalid_value", reason),
+                }
+            }
+            if let Some(value) = reactions.computer.clone() {
+                match crate::engine::parse_computer(&value) {
+                    Ok(value) => choice.computer = value,
                     Err(reason) => return error("invalid_value", reason),
                 }
             }
@@ -195,7 +201,7 @@ impl Brain {
         let reactions = self.reaction_config_for(choice);
         let permission = self.chief_permission_mode(choice);
         let s = &self.settings;
-        let engine = resolve(choice, &s.harness, s.model.as_deref(), s.effort.as_deref());
+        let engine = self.resolve_engine(choice);
         let ends: Vec<Value> = s
             .trace_dir
             .as_deref()

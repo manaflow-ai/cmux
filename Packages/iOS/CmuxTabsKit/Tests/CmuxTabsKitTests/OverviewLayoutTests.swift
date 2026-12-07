@@ -130,4 +130,126 @@ struct OverviewLayoutTests {
         // The page points a card shows: the page width at the card's aspect.
         #expect(abs(g.cardPageHeight - 402 * 249.3 / 177) < 1e-9)
     }
+
+    /// A regular width and height (iPhone Duo's inner display): a card has the page's own aspect,
+    /// so the page zooms into it whole, with no empty band under a near-square page beside the
+    /// Workspaces list and no cut-off bottom of a tall one. A compact class keeps Safari's iPhone
+    /// card even with `wholePageCards` off, whatever the page.
+    @Test func aRegularPageZoomsIntoACardOfItsOwnShape() {
+        for page in [CGSize(width: 590, height: 669), CGSize(width: 951, height: 669), CGSize(width: 349, height: 951),
+                     CGSize(width: 669, height: 951)] {
+            var g = OverviewLayout(size: page, safeTop: 24, safeBottom: 20, count: 5)
+            #expect(abs(g.cardAspect - 249.3 / 177) < 1e-9)
+            g.wholePageCards = true
+            #expect(abs(g.cardAspect - page.height / page.width) < 1e-9)
+            #expect(abs(g.cardPageHeight - page.height) < 1e-9)
+            #expect(abs(g.card(0).height / g.card(0).width - page.height / page.width) < 1e-9)
+            // The lone card too.
+            g.count = 1
+            #expect(abs(g.card(0).height / g.card(0).width - page.height / page.width) < 1e-9)
+        }
+        // An iPhone's page is unchanged.
+        let phone = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 5)
+        #expect(phone.card(0).origin == CGPoint(x: 16, y: 122) && phone.card(0).width == 177)
+        #expect(abs(phone.card(0).height - 249.3) < 1e-9)
+    }
+
+    /// iPhone Duo's inner display in landscape (951 x 669 pt): the page runs under the floating
+    /// Workspaces list (320 pt) and the side strip (84 pt), which are its side insets. A card is the
+    /// band between them, the terminal's own frame (Aziz 2026-12-06: "the preview aspect ratio should
+    /// be the same aspect ratio as the terminal's aspect ratio within the active detail view bounds"),
+    /// and the zoom draws that band onto the card.
+    @Test func aCardIsThePagesBandBetweenItsSideInsets() {
+        for (leading, trailing) in [(CGFloat(320), CGFloat(84)), (0, 84), (0, 0)] {
+            var g = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 3,
+                                   safeLeading: leading, safeTrailing: trailing, wholePageCards: true)
+            let band = 951 - leading - trailing
+            #expect(abs(g.cardAspect - 669 / band) < 1e-9)
+            #expect(abs(g.card(0).height / g.card(0).width - 669 / band) < 1e-9)
+            #expect(g.shownMinX == leading && g.shownWidth == band)
+            // The card shows the page's whole height; its content (laid out at the page's size) reads
+            // that height over the page's whole width.
+            #expect(abs(g.cardPageHeight - 669) < 1e-9)
+            #expect(abs(g.cardPageAspect - 669 / 951) < 1e-9)
+            // The zoom's span: the whole page full screen, the band on the card, the band's leading
+            // edge on the card's leading edge.
+            let full = g.pageSpan(forWidth: 951)
+            #expect(full.minX == 0 && full.width == 951)
+            let onCard = g.pageSpan(forWidth: g.cardWidth)
+            #expect(abs(onCard.minX - leading) < 1e-9 && abs(onCard.width - band) < 1e-9)
+            let mid = g.pageSpan(forWidth: (951 + g.cardWidth) / 2)
+            #expect(abs(mid.minX - leading / 2) < 1e-9 && abs(mid.width - (951 + band) / 2) < 1e-9)
+            g.count = 1
+            #expect(abs(g.card(0).height / g.card(0).width - 669 / band) < 1e-9)
+        }
+        // Not on a phone: the whole width, Safari's card.
+        let phone = OverviewLayout(size: CGSize(width: 874, height: 402), safeTop: 0, safeBottom: 21, count: 3,
+                                   safeLeading: 62, safeTrailing: 62)
+        #expect(phone.shownMinX == 0 && phone.shownWidth == 874)
+        let phoneSpan = phone.pageSpan(forWidth: phone.cardWidth)
+        #expect(phoneSpan.minX == 0 && phoneSpan.width == 874)
+        #expect(abs(phone.cardAspect - 249.3 / 177) < 1e-9 && abs(phone.cardPageAspect - 249.3 / 177) < 1e-9)
+    }
+
+    /// The close button: Safari's 4 pt from the card's top and trailing edges on every iPhone card
+    /// (also the lone card and a Pro Max's rounder corner); on the inner display's larger cards it
+    /// stays concentric with the rounder corner (Aziz 2026-12-06: "the margins around the x of the
+    /// tab preview look wrong and too small, make it consistent with iPhone").
+    @Test func theCloseButtonNestsInTheCardsCorner() {
+        for count in [1, 2, 7] {
+            for width in [CGFloat(402), 440] {
+                let phone = OverviewLayout(size: CGSize(width: width, height: 900), safeTop: 62, safeBottom: 34, count: count)
+                #expect(phone.closeInset(radius: phone.cardRadius, close: 22) == 4)
+                #expect(phone.closeInset(radius: 55, close: 22) == 4)
+            }
+        }
+        let duo = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 3,
+                                 safeTrailing: 84, wholePageCards: true)
+        #expect(duo.cardRadius > 30)
+        #expect(abs(duo.closeInset(radius: duo.cardRadius, close: 22) - (duo.cardRadius - 11)) < 1e-9)
+        // A corner a 22 pt circle already nests in at 4 pt keeps 4.
+        #expect(duo.closeInset(radius: 13.7, close: 22) == 4)
+    }
+
+    /// The bars' bands the grid scrolls under (T29, Aziz 2026-12-05: "affected by top and
+    /// bottom boundaries"): the top band ends where the first row starts and the bottom band
+    /// starts where the last row stops, so a resting grid has no card under either.
+    @Test func edgeBandsMeetTheFirstAndLastRows() {
+        let g = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 173)
+        #expect(g.topEdgeBand == g.card(0).minY)
+        #expect(g.topEdgeBand == 122)
+        let last = g.card(172).maxY + OverviewLayout.titleRow
+        // Scrolled to the end, the last title row ends where the bottom band starts.
+        #expect(abs((last - g.maxOffset) - (g.size.height - g.bottomEdgeBand)) < 0.5)
+        #expect(g.size.height - g.bottomEdgeBand == g.barRect.minY - 12)
+    }
+
+    /// The live page (the active card, drawn above the grid) fades into the bars as the scroll
+    /// edge softens the other cards: no cut at a line, all of it at rest between the bars, and
+    /// none of the fade on the page or partway with the zoom.
+    @Test func livePageFadesIntoTheBarsWithoutACut() {
+        let g = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 20)
+        // On the page: all of it, everywhere.
+        for y in stride(from: CGFloat(0), through: 874, by: 1) { #expect(g.pageAlpha(atY: y, shown: 0) == 1) }
+        // On the grid: all of it between the bars (rows at rest), none under the top row and the bar.
+        #expect(g.pageAlpha(atY: g.topEdgeBand, shown: 1) == 1)
+        #expect(g.pageAlpha(atY: g.size.height - g.bottomEdgeBand, shown: 1) == 1)
+        #expect(g.pageAlpha(atY: 90, shown: 1) == 0)
+        #expect(g.pageAlpha(atY: g.barRect.midY, shown: 1) == 0)
+        // No step: one point never changes it by more than 1 / edgeFade.
+        var previous = g.pageAlpha(atY: 0, shown: 1)
+        for y in stride(from: CGFloat(0.5), through: 874, by: 0.5) {
+            let a = g.pageAlpha(atY: y, shown: 1)
+            #expect(abs(a - previous) <= 0.5 / OverviewLayout.edgeFade + 1e-9, "a step at y \(y)")
+            previous = a
+        }
+        // Halfway through the zoom, halfway faded.
+        #expect(abs(g.pageAlpha(atY: g.barRect.midY, shown: 0.5) - 0.5) < 1e-9)
+        // The mask's stops are the same function.
+        for stop in g.pageFadeStops(shown: 1) {
+            #expect(abs(stop.alpha - g.pageAlpha(atY: stop.location * 874, shown: 1)) < 1e-9)
+        }
+        let locations = g.pageFadeStops(shown: 1).map { $0.location }
+        #expect(locations == locations.sorted())
+    }
 }

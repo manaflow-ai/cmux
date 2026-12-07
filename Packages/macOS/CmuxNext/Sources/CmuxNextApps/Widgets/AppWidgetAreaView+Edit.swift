@@ -9,6 +9,8 @@ struct AppWidgetDrag {
     /// The pointer's offset from the tile's origin.
     let grab: CGSize
     var moved = false
+    /// The trackpad tick each time the other tiles make way (`DragReorderHaptics`).
+    var haptics = DragReorderHaptics<Int>()
 }
 
 /// Edit mode's gestures on the widget area: drag to arrange, the tile menu (resize, remove), and
@@ -21,6 +23,8 @@ extension AppWidgetAreaView {
                              grab: CGSize(width: point.x - view.frame.minX, height: point.y - view.frame.minY))
         // Above the others without leaving the view tree (which would restart its feeds).
         view.layer?.zPosition = 1
+        // The lift's own slot: quiet.
+        drag?.haptics.update(area.tiles.firstIndex { $0.instance == instance })
     }
 
     public override func mouseDragged(with event: NSEvent) {
@@ -36,6 +40,7 @@ extension AppWidgetAreaView {
         let frames = grid.layout(others.map(\.size), width: bounds.width).frames
         let index = grid.dropIndex(at: CGPoint(x: view.frame.midX, y: view.frame.midY), in: frames)
         others.insert(tile, at: index)
+        current.haptics.update(index)
         let reordered = others.map(\.instance) != current.order.map(\.instance)
         current.order = others
         drag = current
@@ -81,7 +86,7 @@ extension AppWidgetAreaView {
             menu.addItem(.separator())
         }
         for item in areaMenuItems() { menu.addItem(item) }
-        return menu
+        return NSMenu.withoutSystemItems(menu)
     }
 
     /// The area's own items (also the section header's menu): Edit Widgets or Done, Add Widget.
@@ -99,20 +104,28 @@ extension AppWidgetAreaView {
 /// A menu item that runs a closure (it is its own target, so the menu keeps it alive; AppKit calls
 /// menu actions on the main thread).
 nonisolated final class AppWidgetMenuItem: NSMenuItem {
-    private let run: @MainActor @Sendable () -> Void
+    private var run: (@MainActor @Sendable () -> Void)?
 
-    init(title: String, _ run: @escaping @MainActor @Sendable () -> Void) {
+    /// Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
+    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
+    convenience init(title: String, _ run: @escaping @MainActor @Sendable () -> Void) {
+        self.init(title: title, action: #selector(AppWidgetMenuItem.fire), keyEquivalent: "")
         self.run = run
-        super.init(title: title, action: #selector(fire), keyEquivalent: "")
         target = self
     }
 
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    /// A copy runs the same closure, targeting itself.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone)
+        if let item = copy as? AppWidgetMenuItem {
+            item.run = run
+            if target === self { item.target = item }
+        }
+        return copy
+    }
 
     @objc private func fire() {
-        let run = run
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
+        guard let run, Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated { run() } // main-proof: guarded by Thread.isMainThread above
     }
 }

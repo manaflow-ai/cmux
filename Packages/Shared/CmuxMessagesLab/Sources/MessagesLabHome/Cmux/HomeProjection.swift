@@ -72,6 +72,8 @@ final class HomeProjection: @preconcurrency ChatIntents {
     // morph and the bubbles are MessagesLab's.
     /// The "+" button.
     var onPickAttachments: () -> Void = {}
+    /// The "+" button's menu, shown at the button (`anchor`); nil: the "+" opens the file picker.
+    var onPlusMenu: ((NSView) -> Void)?
     /// A paste or a drop; true when taken.
     var onAttachmentPasteboard: (NSPasteboard) -> Bool = { _ in false }
     /// The words beside the attachments a taken paste carries; nil when none.
@@ -88,16 +90,20 @@ final class HomeProjection: @preconcurrency ChatIntents {
     var onAttachmentRefusal: (HomeAttachmentError) -> Void = { _ in }
     /// The field's text changed.
     var onDraftTextChange: () -> Void = {}
-    /// The content hashes of the field's attachments, in order, each time they change: a chip
+    /// The ids of the field's chips (``draftAttachmentIDs``), in order, each time they change: a chip
     /// added or removed, or the draft sent (design mode takes a pick off the page once its chip left).
     var onDraftAttachmentsChange: ([String]) -> Void = { _ in }
     /// What `onDraftAttachmentsChange` last heard, so a key typed reports nothing.
-    private var reportedDraftHashes: [String] = []
+    private var reportedDraftIDs: [String] = []
     /// Forward… on a bubble (u5402): the host asks where its text goes; nil offers no Forward….
     var onForward: ((String) -> Void)?
     /// Retry a committed person message in a Chief conversation. The app
     /// forwards this canonical owner message id to `chief.retry`.
     var onChiefRetry: ((MessageID) -> Void)?
+    /// Sign in on a signed-out Chief's failed-turn card: the host runs the agent's own login (a
+    /// terminal tab with `claude auth login` typed and run), given the agent the failure names
+    /// (`turn failed on claude`, else "claude"). Nil: the card offers no Sign in.
+    var onChiefSignIn: ((String) -> Void)? { didSet { refreshTurnFailureStates() } }
     /// My Chief-chat messages deleted here whose retraction the owner has not refused (#36019): shown
     /// as retracted from the click on, so the row leaves at once and no rebuild brings it back.
     var deleting: Set<MessageID> = []
@@ -111,9 +117,13 @@ final class HomeProjection: @preconcurrency ChatIntents {
     let tableShimmer = HomeTableShimmer()
     /// Inline video playback in the bubbles.
     let video = HomeVideo()
-    /// Prepared attachments in the field by content hash (the chips are
-    /// MessagesLab's draft; a removed chip's entry is ignored).
-    private var drafts: [String: LocalAttachment] = [:]
+    /// The web videos this transcript's messages link to (HomeWebVideos, HomeProjection+WebVideos).
+    let webVideos = HomeWebVideos()
+    /// Prepared attachments in the field by chip id (the chips are MessagesLab's draft; a removed
+    /// chip's entry is ignored). Each paste or drop is a chip of its own: the same picture pasted
+    /// three times is three chips, each sent (https://github.com/manaflow-ai/cmux/issues/50984), so
+    /// a chip's id is its content hash only for the first copy (``draftChipID(for:)``).
+    private var drafts: [ID: LocalAttachment] = [:]
     /// The last launch's attachments are going back in the field: each one
     /// is not written back on its own, the whole field is once they are in.
     private var restoringDraftAttachments = false
@@ -193,6 +203,8 @@ final class HomeProjection: @preconcurrency ChatIntents {
         // A finished picture redraws only the rows that show it (not every attachment row shown).
         media.onReady = { [weak self] hash in self?.refreshAttachments(only: hash) }
         tablePictures.onReady = { [weak self] source in self?.refreshTablePictures(source: source) }
+        core.videos = webVideos
+        webVideos.onChange = { [weak self] source in self?.refreshWebVideo(source) }
     }
 
     func start() {
@@ -215,6 +227,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         controller.intents = nil
         controller.approvalDecision = nil
         controller.turnFailureAction = nil
+        webVideos.stop()
     }
 
     // MARK: HomeStore -> projection
@@ -389,13 +402,13 @@ final class HomeProjection: @preconcurrency ChatIntents {
     /// The whole window again, without animation (MessagesLab has no action
     /// for it): `.replaceWindow`, then the pin or the first visible row's
     /// window position is restored.
-    private func rebuild() {
+    func rebuild() {
         guard let demo = controller.demo, let store = controller.store else { return }
         rebuilds += 1
         let pinned = store.state.ui.scroll.pinnedToBottom
         let anchor = demo.anchorProbe
         let roots = HomeMapping.roots(in: shown, aliases: aliases, summary: shownSummary, media: core.media, links: core.links)
-        let msgs = shown.map { HomeMapping.message($0, aliases: aliases, me: me, summary: shownSummary, media: core.media, links: core.links, roots: roots) }
+        let msgs = shown.map { HomeMapping.message($0, aliases: aliases, me: me, summary: shownSummary, media: core.media, links: core.links, roots: roots, videos: core.videos) }
         let pendingLocal = store.state.conversation.messages.filter { m in
             aliases.contains { $0.value == m.id } && !msgs.contains { $0.id == m.id }
         }
@@ -528,10 +541,9 @@ final class HomeProjection: @preconcurrency ChatIntents {
         }
         homeStore.setDraft("", for: conversation)
         homeStore.setDraftAttachments([], for: conversation)
-        for a in attachments {
-            media.useLocal(a.files, for: a.ref.hash)
-            drafts[a.ref.hash] = nil
-        }
+        for a in attachments { media.useLocal(a.files, for: a.ref.hash) }
+        // The field is empty and its undo forgotten: no chip it had, sent or deleted, comes back.
+        drafts.removeAll()
         reportDraftAttachments(draftAttachments)
         let homeStore = self.homeStore, conversation = self.conversation
         let plain = pieces.map(\.part)
@@ -606,21 +618,44 @@ final class HomeProjection: @preconcurrency ChatIntents {
 
     /// A prepared attachment enters the field as MessagesLab's chip, with its
     /// bubble picture made first (the morph and the bubble show it at once).
+    /// The same picture again is another chip, never folded into the first (#50984).
     func addDraft(_ attachment: LocalAttachment) async {
-        let hash = attachment.ref.hash
-        guard !stopped, controller.store?.state.ui.draft.attachments.contains(where: { $0.id == hash }) == false else { return }
+        guard !stopped, controller.store != nil else { return }
         await media.prepare(attachment)
         restoreDraft(attachment)
+    }
+
+    /// The content hash of chip `id` (``draftChipID(for:)``): the id without its copy's `#N`. A bubble
+    /// that flew from the field keeps its chips' ids; HomeStore's item names each copy by its hash.
+    static func contentHash(ofChip id: ID) -> String {
+        guard let mark = id.lastIndex(of: "#") else { return id }
+        let copy = id.suffix(from: mark).dropFirst()
+        let numbered = !copy.isEmpty && copy.allSatisfy({ $0.isASCII && $0.isNumber })
+        return numbered ? String(id.prefix(upTo: mark)) : id
+    }
+
+    /// The id of a new chip for `hash`: the hash for its first copy in the field, `hash#2`, `hash#3`…
+    /// for each other, never one the field or a deleted chip an undo can bring back still holds.
+    func draftChipID(for hash: String) -> ID {
+        let shown = Set(controller.store?.state.ui.draft.attachments.map(\.id) ?? [])
+        var id = hash, copy = 1
+        while shown.contains(id) || drafts[id] != nil {
+            copy += 1
+            id = "\(hash)#\(copy)"
+        }
+        return id
     }
 
     /// `offset`: where in the field's text (UTF-16) the attachment goes; nil: the caret, or the end
     /// when the field does not show this draft's text yet.
     private func restoreDraft(_ attachment: LocalAttachment, at offset: Int? = nil) {
         let hash = attachment.ref.hash
-        guard !stopped, let store = controller.store, !store.state.ui.draft.attachments.contains(where: { $0.id == hash }) else { return }
-        drafts[hash] = attachment
-        // In the field's text (Draft+InlineMarks.swift).
-        let picture = HomeMapping.attachment(attachment.ref, picture: media.asset(hash), progress: nil)
+        guard !stopped, controller.store != nil else { return }
+        let id = draftChipID(for: hash)
+        drafts[id] = attachment
+        // In the field's text (Draft+InlineMarks.swift), under the chip's own id.
+        var picture = HomeMapping.attachment(attachment.ref, picture: media.asset(hash), progress: nil)
+        picture.id = id
         controller.dispatch(.attachAt(picture, offset ?? controller.composeCaret()))
         saveDraft()
     }
@@ -636,12 +671,12 @@ final class HomeProjection: @preconcurrency ChatIntents {
         reportDraftAttachments(attachments)
     }
 
-    /// Tells the host the field's attachments when they differ from what it last heard.
+    /// Tells the host the field's chips (their ids) when they differ from what it last heard.
     private func reportDraftAttachments(_ attachments: [LocalAttachment]) {
-        let hashes = attachments.map(\.ref.hash)
-        guard hashes != reportedDraftHashes else { return }
-        reportedDraftHashes = hashes
-        onDraftAttachmentsChange(hashes)
+        let ids = draftAttachmentIDs
+        guard ids != reportedDraftIDs else { return }
+        reportedDraftIDs = ids
+        onDraftAttachmentsChange(ids)
     }
 
     /// The field's attachments from the cache, once, into a field without any, each at its mark
@@ -681,11 +716,18 @@ final class HomeProjection: @preconcurrency ChatIntents {
         (controller.store?.state.ui.draft.attachments ?? []).compactMap { drafts[$0.id] }
     }
 
+    /// The ids of the field's chips, in order: one per paste or drop, two copies of one picture
+    /// two ids (``draftChipID(for:)``).
+    var draftAttachmentIDs: [ID] {
+        (controller.store?.state.ui.draft.attachments ?? []).compactMap { drafts[$0.id] == nil ? nil : $0.id }
+    }
+
     var isRestoringDraftAttachments: Bool { restoringDraftAttachments }
 
-    func removeDraft(_ hash: String) {
-        drafts[hash] = nil
-        controller.dispatch(.removeDraftAttachment(hash))
+    /// Takes chip `id` out of the field (a chip's id is its hash, or `hash#N` for another copy).
+    func removeDraft(_ id: ID) {
+        drafts[id] = nil
+        controller.dispatch(.removeDraftAttachment(id))
         saveDraft()
     }
 
@@ -705,6 +747,11 @@ final class HomeProjection: @preconcurrency ChatIntents {
             let id = HomeMapping.id(item, aliases: aliases)
             guard let message = store.state.message(id) else { continue }
             refreshTablePictures(item, id: id, in: message)
+            // A picture the message holds twice is refreshed once, every copy at that time: no search
+            // of `updates` for repeats, which grew with a long chat's refresh (review of #51108).
+            var refreshed: Set<String> = []
+            // Copies under one id (`.cmuxSetAttachments` updates every part of it) take one update.
+            var queued: Set<ID> = []
             for part in item.parts {
                 if case .linkPreview(let link) = part {
                     refreshLinkPicture(link, in: message)
@@ -712,13 +759,15 @@ final class HomeProjection: @preconcurrency ChatIntents {
                 }
                 guard case .attachment(let ref) = part else { continue }
                 media.request(ref)
-                guard !tableHashes(item).contains(ref.hash) else { continue }
+                guard !tableHashes(item).contains(ref.hash), refreshed.insert(ref.hash).inserted else { continue }
                 let want = HomeMapping.attachment(ref, picture: media.asset(ref.hash), progress: Self.shownProgress(item, ref))
-                let have = message.parts.lazy.compactMap { p -> Attachment? in
-                    if case let .attachment(a) = p, a.id == ref.hash { return a }
-                    return nil
-                }.first
-                if let have, have != want { updates.append((id: id, attachment: want)) }
+                // Every copy of the picture in the message (the same one sent twice, #50984), each
+                // under its own id: `hash` from HomeStore's item, `hash#2` in the bubble that flew.
+                for case let .attachment(have) in message.parts where Self.contentHash(ofChip: have.id) == ref.hash {
+                    var shown = want
+                    shown.id = have.id
+                    if have != shown, queued.insert(shown.id).inserted { updates.append((id: id, attachment: shown)) }
+                }
             }
         }
     }
@@ -756,7 +805,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
     /// pictures that are ready now. A picture whose file could not be made shows as its words instead: its bubble
     /// goes, so the rows map again.
     private func redrawPictures(_ item: TranscriptItem, id: ID, in message: Message) {
-        let parts = HomeMapping.projectedParts(item, summary: shownSummary, media: core.media, links: core.links).parts
+        let parts = HomeMapping.projectedParts(item, summary: shownSummary, media: core.media, links: core.links, videos: webVideos).parts
         func isPicture(_ part: Part?) -> Bool {
             if case let .attachment(a)? = part { return HomeMapping.pictureSource(a.id) != nil }
             return false
@@ -836,6 +885,9 @@ final class HomeProjection: @preconcurrency ChatIntents {
     }
 
     func pickAttachments() { onPickAttachments() }
+    func plusClicked(anchor: NSView) {
+        if let onPlusMenu { onPlusMenu(anchor) } else { onPickAttachments() }
+    }
     func takeAttachments(from pasteboard: NSPasteboard) -> Bool { onAttachmentPasteboard(pasteboard) }
     func acceptsAttachments(from pasteboard: NSPasteboard) -> Bool { acceptsAttachmentDrag(pasteboard) }
     func attachmentPasteText(from pasteboard: NSPasteboard) -> String? { onAttachmentPasteText(pasteboard) }
@@ -869,7 +921,8 @@ final class HomeProjection: @preconcurrency ChatIntents {
     }
 
     func draftChanged() {
-        if sendNotice == CmuxStrings.threadRootNotReady { sendNotice = nil }  // the user moved on
+        // The user moved on. (No notice, no localized lookup: this runs on every key.)
+        if let notice = sendNotice, notice == CmuxStrings.threadRootNotReady { sendNotice = nil }
         // The text with its marks, and the attachments (Delete or a cut can take a chip with the text).
         saveDraft()
         // My typing dots for the other members (HomeStore+Typing); off once the field is empty.
@@ -914,6 +967,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
     }
 
     func toggleVideo(_ ref: PartRef, _ attachment: ID) {
+        if toggleWebVideo(ref, attachment) { return }
         guard let attachmentRef = attachmentRef(ref.messageId, attachment) else { return }
         video.toggle(ref, attachment: attachmentRef, source: media)
     }
@@ -921,18 +975,21 @@ final class HomeProjection: @preconcurrency ChatIntents {
     func videoState(_ ref: PartRef) -> HomeVideoState { video.state(ref) }
 
     func openVideo(_ ref: PartRef, _ attachment: ID) {
+        if openWebVideo(ref, attachment) { return }
         guard let attachmentRef = attachmentRef(ref.messageId, attachment) else { return }
         video.openLarge(ref, attachment: attachmentRef, source: media, in: controller.host)
     }
 
     private func attachmentRef(_ message: ID, _ attachment: ID) -> AttachmentRef? {
-        item(message)?.parts.lazy.compactMap { p -> AttachmentRef? in
-            if case .attachment(let r) = p, r.hash == attachment { return r }
+        let hash = Self.contentHash(ofChip: attachment)
+        return item(message)?.parts.lazy.compactMap { p -> AttachmentRef? in
+            if case .attachment(let r) = p, r.hash == hash { return r }
             return nil
         }.first
     }
 
     func openAttachment(_ message: ID, _ attachment: ID) {
+        if openWebVideoCard(attachment) { return }
         // cmux: the host's file host opens it in cmux beside Home (never Finder); else the
         // host's path-link opener; without a host it goes to the system as before.
         let fileHost = controller.fileHost, appLink = controller.onAppLink
@@ -950,6 +1007,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
     }
 
     func attachmentFile(_ message: ID, _ attachment: ID) async -> URL? {
+        if HomeWebVideos.source(attachment) != nil { return await webVideoFile(message, attachment) }
         guard let ref = attachmentRef(message, attachment), let blob = try? await media.original(ref) else { return nil }
         let name = ref.name, hash = ref.hash
         let opener = HomeAttachmentOpen(folder: HomeMedia.directory)
@@ -1049,6 +1107,8 @@ struct ProjectionCore {
     var media: HomeMapping.Media = { _ in nil }
     /// Link previews already fetched (`LinkPreviews.cached`); none in the harness.
     var links: HomeMapping.Links = { _ in nil }
+    /// The web videos the messages link to (HomeWebVideos); none in the harness (their Load Video cards).
+    var videos: HomeWebVideos?
     /// Chosen sender avatars by participant id (`setAvatars`).
     private(set) var avatars: [String: Participant.Avatar] = [:]
     private var installed = false
@@ -1071,7 +1131,7 @@ struct ProjectionCore {
         let roots = HomeMapping.roots(in: items, aliases: aliases, summary: summary, media: media, links: links)
         let conv = Conversation(id: id.rawValue, title: HomeMapping.title(summary, me: me),
                                 participants: HomeMapping.participants(summary, me: me, avatars: avatars, items: items),
-                                messages: items.map { HomeMapping.message($0, aliases: aliases, me: me, summary: summary, media: media, links: links, roots: roots) },
+                                messages: items.map { HomeMapping.message($0, aliases: aliases, me: me, summary: summary, media: media, links: links, roots: roots, videos: videos) },
                                 cmuxGroup: HomeMapping.showsSenders(summary, me: me, items: items))
         return (conv, HomeMapping.window(items))
     }
@@ -1093,7 +1153,7 @@ struct ProjectionCore {
         // Mapping every row again cost 3.5 ms per token at 60 rows on the main thread, which a
         // drag over the field waits for (DragWhileStreamingTests).
         if items == shown, new == summary { return HomeDiff() }
-        var d = HomeDiff.plan(old: shown, new: items, oldSummary: summary, newSummary: new, aliases: aliases, me: me, media: media, links: links,
+        var d = HomeDiff.plan(old: shown, new: items, oldSummary: summary, newSummary: new, aliases: aliases, me: me, media: media, links: links, videos: videos,
                               handOff: streamingTurns, opening: opening)
         // An agent that sent through my CLI appeared (or its last message left the window): its name and avatar
         // are in the participants before its message arrives (HomeAgentSender).

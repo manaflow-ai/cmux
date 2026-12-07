@@ -1,3 +1,5 @@
+import CmuxEgress
+import CmuxNextCompat
 public import Foundation
 import Observation
 
@@ -16,6 +18,9 @@ public final class VoiceRoomHost {
     private let makeSession: @MainActor (VoiceRoomAddress, URL?) -> VoiceRoomSession
     private var session: VoiceRoomSession?
     private var address: VoiceRoomAddress?
+    /// The armed follow of the microphone setting, cancelled by ``stop()`` and by the next follow: each reopen armed one
+    /// beside the live one, and both re-armed for as long as the room stayed open.
+    private var allowedRegistration: CancellableTracking?
 
     /// - Parameters:
     ///   - frames: Where screen keyframes stay on this Mac; nil keeps none.
@@ -38,6 +43,7 @@ public final class VoiceRoomHost {
     ///   - allowed: The Labs switch, read under Observation: when it turns false the room stops.
     public func open(_ address: VoiceRoomAddress, allowed: @escaping @MainActor () -> Bool) {
         if isOpen, self.address == address { return }
+        CmuxEgress.allowNamed(address.base)   // the room the person set in Settings
         session?.stop()
         let made = makeSession(address, frames)
         session = made
@@ -52,16 +58,19 @@ public final class VoiceRoomHost {
         session?.stop()
         session = nil
         address = nil
+        allowedRegistration?.cancel()
+        allowedRegistration = nil
         claims.release(self)
     }
 
     private func follow(_ allowed: @escaping @MainActor () -> Bool) {
-        withObservationTracking { _ = allowed() } onChange: { [weak self] in
+        allowedRegistration?.cancel()
+        allowedRegistration = CancellableTracking.track({ _ = allowed() }) { [weak self] in
             Task { @MainActor in
                 guard let self, self.isOpen else { return }
                 if allowed() { self.follow(allowed) } else { self.stop() }
             }
-        }
+        }.registration
     }
 
     /// The real session: on-device speech (a recorded clip in Debug when

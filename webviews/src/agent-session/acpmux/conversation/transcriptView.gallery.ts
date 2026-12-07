@@ -52,7 +52,7 @@ const snapshot = chat([
 /// row (on a loaded runner Verbose's click picked nothing new, and the turn stayed folded).
 async function openSubmenu(ctx: PlayContext): Promise<void> {
   await ctx.click({ role: "button", name: "Chat actions" });
-  await ctx.click({ role: "menuitem", name: "Transcript view" });
+  await ctx.click({ role: "menuitem", name: "Transcript View" });
   await ctx.waitFor(() => ctx.document.querySelector('[role="menuitemradio"][aria-checked="true"]'));
   const now = () => ctx.document.defaultView?.performance.now() ?? 0;
   let last = "";
@@ -152,9 +152,9 @@ export default agentPaneEntry({
       play: pick("Verbose", '.cv-command[aria-expanded="true"]'),
     },
     "default-verbose": {
-      note: "The setting agentPane.display.transcriptView is Verbose: a chat without a view of its own opens in Verbose.",
+      note: "The setting agentPane.display.detail is Verbose: a chat without a view of its own opens in Verbose.",
       snapshot,
-      display: { "agentPane.display.transcriptView": "verbose" },
+      display: { "agentPane.display.detail": "verbose" },
     },
   },
 });

@@ -5,7 +5,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { badgeCut, badgeGeometry, SenderIcon } from "./SenderIcon";
+import { badgeCut, badgeGeometry } from "./senderBadge";
+import { SenderIcon } from "./SenderIcon";
 import {
   configureSenderIconLook,
   DEFAULT_SENDER_ICON_LOOK,
@@ -148,6 +149,15 @@ test("a subagent of the chat's own family shows its family's mark while a badge 
   expect(foreignHarness("claude", "claude", "diamond")).toBe("claude");
   expect(foreignHarness("claude", "claude", "none")).toBeUndefined();
   expect(foreignHarness("codex", "claude", "none")).toBe("codex");
+});
+
+test("a harness's own subagent, which names no harness, wears its chat's mark, never the sparkle alone", () => {
+  expect(foreignHarness(undefined, "claude", "diamond")).toBe("claude");
+  expect(foreignHarness(undefined, "codex", "robot")).toBe("codex");
+  // Sender Badge None keeps the toned sparkle for the chat's own family, as before.
+  expect(foreignHarness(undefined, "claude", "none")).toBeUndefined();
+  // No chat harness known: nothing to show but the sparkle.
+  expect(foreignHarness(undefined, undefined, "diamond")).toBeUndefined();
 });
 
 test("a change of the badge setting redraws a mounted subagent list at once (review F1)", async () => {

@@ -38,12 +38,15 @@ public enum HoverCardPlacement: Sendable {
 /// one card. A retarget to a card of another size resizes the card on the same spring while it
 /// translates (`HoverCardPanel+Morph.swift`), instead of popping to the new size.
 @MainActor
-final class HoverCardPanel: NSPanel {
+final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
     /// Live instances (the debug single-card check counts them).
     nonisolated(unsafe) static var liveInstances = 0
 
     /// The card's material; its `contentView` holds the body.
     let glass: OverlaySurfaceView
+    /// The shared hover surface's look the glass draws (``HoverSurfaceLook``): set at init, and again on a
+    /// show after the setting changed (a test or the material gallery may pin the material between).
+    private var hoverLook: HoverSurfaceLook
     /// The window's content: the card and its shadow, which the slide translates.
     var host: PopupHostView? { contentView as? PopupHostView }
     /// How far a slide carries the card inside its window: the clear room kept around the
@@ -58,7 +61,7 @@ final class HoverCardPanel: NSPanel {
     static var cornerRadius: CGFloat { Metrics.panelCornerRadius }
     /// The window's clear band around the card: the shadow band plus the slide's room.
     static var windowMargin: CGFloat { PopupStyle.standard.shadowMargin + travel }
-    private(set) weak var body: NSView?
+    weak var body: NSView?
     /// Hears the pointer in the window's clear band (``HoverCardPanel/pointerMovedInBand()``).
     let bandTracker = HoverCardBandTracker()
     /// The body's edges pinned to the card (the card fits its body), and its fitted size, held
@@ -69,7 +72,7 @@ final class HoverCardPanel: NSPanel {
     var activeMorph: HoverCardMorph?
     /// The last card's content fading out at its own size, pinned to the fixed corner, while the
     /// next card's fades in over it (a tab card's glide, `HoverCardPanel+Glide.swift`).
-    var leavingBody: NSView?
+    var leavingBody: NSView?; var leavingGeneration = 0
     /// The last glide's content after its fade: hidden in the card, not taken out of the window, so the
     /// tab card's next swap (which shows it again, `TabHoverCardController`'s two views) lays out no
     /// view new to the window (msg 34360's cost check: 2 ms a show when it left the window).
@@ -85,7 +88,7 @@ final class HoverCardPanel: NSPanel {
     /// go to the parent window (`HoverCardPanel+ClickThrough.swift`).
     var forwardsPress = false
     /// A `.beside` card sits left of its target (no room on its right: a sidebar on the right).
-    private(set) var isLeading = false
+    var isLeading = false
     /// The card's frame on screen at rest, while a morph lays the window out larger.
     var restCardFrame: CGRect = .zero
     /// The shown card's text, one entry per line (`debug.hover_cards`); empty for a body that
@@ -97,10 +100,10 @@ final class HoverCardPanel: NSPanel {
     var anchorFrame: CGRect { anchor }
     private(set) var placement: HoverCardPlacement = .below
     /// The side the card rests on now: `placement`, or the other side when the screen has no room.
-    private(set) var restingPlacement: HoverCardPlacement = .below
+    var restingPlacement: HoverCardPlacement = .below
     private var applyTheme: (() -> Void)?
     /// A `.besideRow` card's geometry at rest: its row, its frame and its escape slot.
-    private(set) var escapeGeometry: HoverCardEscapeGeometry?
+    var escapeGeometry: HoverCardEscapeGeometry?
     /// The scope the card draws in; a retarget within it adopts nothing again.
     private weak var adoptedScope: ThemeScope?
     /// The clock shows are timed on (Core Animation's media time); tests pass their own.
@@ -109,14 +112,18 @@ final class HoverCardPanel: NSPanel {
     /// `HoverCardTiming.sweepInterval` is part of a sweep.
     private var lastPresentAt: CFTimeInterval?
 
-    init() {
+    /// `deferred` false makes the window-server window now (``HoverCardCoordinator/warm()``), not on the first show.
+    init(deferred: Bool = true) {
         // `PopupHostView` resets an overlay card to the popup radius; the host's radius below sets it back.
         // Bare themed glass, no solid card fill (`Glass.makeOverlayPanel`'s `cardFill`).
         glass = Glass.makeOverlayPanel(cornerRadius: Self.cornerRadius, tone: .neutralGlass(.transient))
         // The card is its clear window's whole content: before macOS 26 its blur samples what is
         // behind the window (the sidebar, a terminal), as its Liquid Glass refracts it.
         glass.samplesBehindWindow = true
-        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        // The shared hover surface: solid by default, the glass above when the setting says so.
+        hoverLook = HoverSurfaceLook.current
+        hoverLook.apply(to: glass)
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: deferred)
         Self.liveInstances += 1
         let host = adoptPopupStyle(card: glass)
         host.travelMargin = Self.travel
@@ -167,7 +174,7 @@ final class HoverCardPanel: NSPanel {
 
     /// The card is on screen (fading in or shown), not fading out.
     var isShowingCard: Bool { isVisible && parentWindowRef != nil && !isDismissing }
-    private var isDismissing = false
+    private var isDismissing = false; private var dismissGeneration = 0
 
     /// Shows `body` at `anchor` (screen) as a child of `parent`. `themeAnchor`
     /// is the view the card describes; the card draws in its theme scope.
@@ -177,6 +184,10 @@ final class HoverCardPanel: NSPanel {
                  themeAnchor: NSView?, sliding: Bool, interactive: Bool = false, cornerRadius: CGFloat? = nil,
                  entrance: HoverCardEntrance = .slide, retarget: HoverCardRetarget = .jump,
                  applyTheme: @escaping () -> Void) {
+        if HoverSurfaceLook.current != hoverLook {
+            hoverLook = HoverSurfaceLook.current
+            hoverLook.apply(to: glass)
+        }
         let wasDismissing = isDismissing
         let wasOnScreen = isVisible && parentWindowRef === parent
         // Where the card is on screen before this show: a visible card (shown, or fading out
@@ -200,8 +211,7 @@ final class HoverCardPanel: NSPanel {
         lastPresentAt = time
         let sameBody = body === newBody
         pendingRefit = nil
-        isDismissing = false
-        dismissCompletion = nil
+        isDismissing = false; dismissGeneration &+= 1; dismissCompletion = nil
         // A morph still running lays its card out at rest first: the next one starts from what
         // is drawn now (`previous`, read above).
         finishMorph()
@@ -215,54 +225,14 @@ final class HoverCardPanel: NSPanel {
             // SPINNER VIEW"). Another target's content (`sliding`) still fades over the last.
             crossfadeContent()
         }
-        if body !== newBody { MotionTrace.measure("hoverCard.swap") {
-            if newBody === leavingBody { endLeaving() }
-            if fadesBodies, let body { leave(body) } else { body?.removeFromSuperview() }
-            let container = glass.contentView
-            if newBody === parkedBody {
-                parkedBody = nil
-                newBody.isHidden = false
-            }
-            newBody.translatesAutoresizingMaskIntoConstraints = false
-            if newBody.superview !== container { container.addSubview(newBody) }
-            // Bottom and trailing just below required: `place()` lays the glass out at the last
-            // card's size before it measures and resizes, and a required pair there conflicted
-            // with the new body's fixed rows and width limits on every hover retarget (about 650
-            // of 1564 "Unable to simultaneously satisfy constraints" in 3 h of NIGHTLY logs, up
-            // to 39 a second, each solved and logged on the main thread). 999 still beats the
-            // fitting-size compression, so `fittingSize` and the resting layout are the same.
-            let bottom = newBody.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-            bottom.priority = .init(999)
-            let trailing = newBody.trailingAnchor.constraint(equalTo: container.trailingAnchor)
-            trailing.priority = .init(999)
-            edgeConstraints = [
-                newBody.topAnchor.constraint(equalTo: container.topAnchor),
-                bottom,
-                newBody.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                trailing,
-            ]
-            sizeConstraints = [newBody.widthAnchor.constraint(equalToConstant: 0), newBody.heightAnchor.constraint(equalToConstant: 0)]
-            NSLayoutConstraint.activate(edgeConstraints)
-            body = newBody
-            // A view that left a glide stays clear (`endLeaving`); it shows whole unless it fades in.
-            if fadesBodies { fadeIn(newBody) } else if let layer = newBody.layer { Motion.setModel(layer, "opacity", Float(1)) }
-        } }
+        install(newBody, fades: fadesBodies)
         isInteractive = interactive
         ignoresMouseEvents = !interactive
         acceptsMouseMovedEvents = interactive
         // The card draws in the theme scope of the view it describes and
         // follows that scope's changes while it shows, at full strength even
         // over an unfocused pane's subtle strip.
-        let scope = (themeAnchor?.themeScope ?? parent.themeScope).fullStrength
-        self.applyTheme = applyTheme
-        if adoptedScope !== scope {
-            scope.adopt(self)
-            scope.addResponder(self)
-            adoptedScope = scope
-            themeDidChange()
-        } else {
-            applyTheme()
-        }
+        adoptTheme(of: themeAnchor, parent: parent, applyTheme: applyTheme)
         if parentWindowRef !== parent {
             parentWindowRef?.removeChildWindow(self)
             parent.addChildWindow(self, ordered: .above)
@@ -310,6 +280,78 @@ final class HoverCardPanel: NSPanel {
             // where it rests, or grows out of its target (`grow()`; a plain fade when motion is off).
             Self.motion.enter(self, placement: restingPlacement, leading: isLeading, slides: entrance == .slide)
             if entrance == .morph { grow() }
+        }
+    }
+
+    /// Puts `newBody` in the card in place of the last body: the last fades out at its own size while
+    /// `newBody` fades in when `fades`, else the swap is at once (``warm(_:parent:)``); its last window gives it up first.
+    private func install(_ newBody: NSView, fades: Bool = false) {
+        guard body !== newBody else { return }
+        MotionTrace.measure("hoverCard.swap") {
+            if let holder = newBody.window as? HoverCardPanel, holder !== self { holder.giveUp(newBody) }
+            let fadeInFrom = takeLeavingOpacity(for: newBody)
+            if fades, let body { leave(body) } else { body?.removeFromSuperview() }
+            let container = glass.contentView
+            if newBody === parkedBody {
+                parkedBody = nil
+                newBody.isHidden = false
+            }
+            newBody.translatesAutoresizingMaskIntoConstraints = false
+            if newBody.superview !== container { container.addSubview(newBody) }
+            // Bottom and trailing just below required: `place()` lays the glass out at the last
+            // card's size before it measures and resizes, and a required pair there conflicted
+            // with the new body's fixed rows and width limits on every hover retarget (about 650
+            // of 1564 "Unable to simultaneously satisfy constraints" in 3 h of NIGHTLY logs, up
+            // to 39 a second, each solved and logged on the main thread). 999 still beats the
+            // fitting-size compression, so `fittingSize` and the resting layout are the same.
+            let bottom = newBody.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+            bottom.priority = .init(999)
+            let trailing = newBody.trailingAnchor.constraint(equalTo: container.trailingAnchor)
+            trailing.priority = .init(999)
+            edgeConstraints = [
+                newBody.topAnchor.constraint(equalTo: container.topAnchor),
+                bottom,
+                newBody.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                trailing,
+            ]
+            sizeConstraints = [newBody.widthAnchor.constraint(equalToConstant: 0), newBody.heightAnchor.constraint(equalToConstant: 0)]
+            NSLayoutConstraint.activate(edgeConstraints)
+            body = newBody
+            // A view that left a glide stays clear (`endLeaving`); it shows whole unless it fades in.
+            if fades { fadeIn(newBody, from: fadeInFrom) } else if let layer = newBody.layer { Motion.setModel(layer, "opacity", Float(1)) }
+        }
+    }
+
+    /// The card draws in the theme scope of `themeAnchor` (else `parent`'s), at full strength, and follows its changes.
+    private func adoptTheme(of themeAnchor: NSView?, parent: NSWindow, applyTheme: @escaping () -> Void) {
+        let scope = (themeAnchor?.themeScope ?? parent.themeScope).fullStrength
+        self.applyTheme = applyTheme
+        if adoptedScope !== scope {
+            scope.adopt(self)
+            scope.addResponder(self)
+            adoptedScope = scope
+            themeDidChange()
+        } else {
+            applyTheme()
+        }
+    }
+
+    /// Does a first show's one-time work with nothing on screen (``HoverCardCoordinator/warm()``): puts `card`'s
+    /// body in the card, adopts its theme, lays the card out at its size and draws it once off screen (text layout,
+    /// glyph and image caches). The first `present` of that body then only configures, places and orders it in.
+    func warm(_ card: HoverCardBody, parent: NSWindow) {
+        guard !isVisible else { return }
+        install(card.view)
+        adoptTheme(of: card.themeAnchor, parent: parent, applyTheme: card.applyTheme)
+        host?.cornerRadius = card.cornerRadius ?? Self.cornerRadius
+        glass.layoutSubtreeIfNeeded()
+        let size = glass.fittingSize
+        guard size.width > 0, size.height > 0 else { return }
+        setFrame(CGRect(origin: frame.origin, size: size).insetBy(dx: -Self.windowMargin, dy: -Self.windowMargin), display: false)
+        guard let content = contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+            content.cacheDisplay(in: content.bounds, to: bitmap)
         }
     }
 
@@ -387,8 +429,8 @@ final class HoverCardPanel: NSPanel {
         // A morph in flight (a glide or a growth) lays the card out at rest when it ends: the refit
         // runs then, from the size it reached. Ended now, its window lost the room the card glides in.
         if activeMorph != nil {
-            pendingRefit = (pendingRefit ?? false) || animated
-            return
+            if animated, retargetActiveMorph(folds: true) { pendingRefit = nil; return }
+            pendingRefit = (pendingRefit ?? false) || animated; return
         }
         // What is drawn now, read before a morph in flight lays its card out at rest (as `present` does).
         let previous = animated ? presentedCardFrame : nil
@@ -462,12 +504,12 @@ final class HoverCardPanel: NSPanel {
             if !isVisible { completion?() } else if let completion { dismissCompletion = completion }
             return
         }
-        isDismissing = true
+        isDismissing = true; dismissGeneration &+= 1; let gen = dismissGeneration
         dismissCompletion = completion
         // A fading card takes no click (the pointer goes back to what is under it).
         ignoresMouseEvents = true
         Self.motion.exit(self, completion: { [weak self] in
-            guard let self, self.isDismissing else { return }
+            guard let self, self.dismissGeneration == gen, self.isDismissing else { return }
             self.isDismissing = false
             self.finishMorph()
             self.endLeaving()

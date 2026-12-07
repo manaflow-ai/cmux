@@ -1,9 +1,11 @@
 import AppKit
+import CmuxNextDesign
 import WebKit
 
-/// `WKWebView` with cmux context menu wording. App shortcuts reach the host
-/// before the page: the host routes system and navigation keys app-wide and
-/// content keys in its window, before any view (the page is in-window).
+/// `WKWebView` with cmux context menu wording. The host routes app shortcuts
+/// app-wide before any view; the keys a page may own (Find and its
+/// neighbors) go to the page first, and the host runs its action when WebKit
+/// sends the key back unhandled (`KeyRouter+PageFirstKeys`).
 // webview-allow: the WebKit browser engine; BrowserEngineResolver picks it
 final class WebKitWebView: WKWebView {
     weak var owner: WebKitTab?
@@ -14,6 +16,13 @@ final class WebKitWebView: WKWebView {
     /// The last mouse-down or key-down the user gave this view: a page may
     /// enter pane fullscreen only shortly after one (transient activation).
     private(set) var lastUserInput: ContinuousClock.Instant?
+
+    /// Shown again in its window (a tab switch back): WebKit has noted it; the page hears it in this turn
+    /// (`WebKitTab+ShownInTurn`).
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        owner?.pageViewDidUnhide()
+    }
 
     override func mouseDown(with event: NSEvent) {
         // A Control-click opens a menu too: only automation's own press suppresses it.
@@ -76,6 +85,12 @@ final class WebKitWebView: WKWebView {
         }
         super.willOpenMenu(menu, with: event)
         adjustContextMenu(menu)
+        menu.confineTracking(at: event, in: self)
+    }
+
+    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+        super.didCloseMenu(menu, with: event)
+        menu.restoreTrackingDelegate()
     }
 
     /// The host rows for the last right-click's hit (none when the hit

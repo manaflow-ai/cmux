@@ -16,6 +16,7 @@ git_fixture_trap_exit 'rm -rf -- "$tmp"'
 repo="$tmp/repo"
 mkdir -p "$repo/scripts/measure" "$tmp/bin" "$tmp/home" "$tmp/account/.secrets" "$tmp/empty"
 cp "$script" "$repo/scripts/measure/tab-switch.sh"
+cp "$here/../remove-scratch.sh" "$repo/scripts/measure/"  # tab-switch.sh sources it
 git_fixture_init "$repo"
 # Stops the script at its first mktemp (right after the check), saying which env file the build would read.
 cat >"$tmp/bin/mktemp" <<'SH'

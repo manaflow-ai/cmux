@@ -5,13 +5,17 @@ extension AgentPaneView {
     /// 2.2): the model takes the tab's context, the page gets it as an
     /// `acpmux-newtab-adopt` event (WebKit runs it before any key typed after
     /// Cmd-T) and remounts the screen unless it already draws that context
-    /// (``prepareNewTab(_:)``), and the theme follows the scope the view moved into. A page still loading reads the context from its
-    /// handshake instead.
+    /// (``prepareNewTab(_:)``), and the theme follows the scope the view moved into. A page whose handshake the host did not
+    /// answer yet can be a page that does not listen yet: such a page loses the event. With no page host, the reply to its
+    /// `ready` calls this again (``AgentPaneBridge/reply(to:)``). With a page host no reply does: by a read of the page's
+    /// source, a page there gets no context with its document, and it asks `newTab.context` only after it listens.
     public func adoptNewTab(_ page: AgentPaneNewTab) {
         model.adoptNewTab(page)
         model.newTabPrepared = false
-        // With what a new chat of the window left, unless the host already gave it one (cmux#32276).
+        model.newTabAdoptUnheard = !model.hasHandshake
         show(page, sending: model.newTabForPage)
+        // The New Tab data a chat page was not sent (``AgentPaneShownPushes/push(_:to:newTabOnly:_:)``).
+        shownPushes.flush(self)
     }
 
     /// A parked spare takes `page`, the context a Cmd-T would give it, before the key (NewTabSparePool), unless it
@@ -29,12 +33,19 @@ extension AgentPaneView {
         return true
     }
 
+    /// Outcome of preparing a parked or reserved New Tab view (``AgentPaneNewTabPreparer``).
+    public enum PrepareNewTabResult {
+        case ready(prepared: Bool)
+        case deferred
+    }
+
     /// A chat without a session that is a new tab page after all
     /// (``AgentPaneModel/becomeNewTab(_:)``): the page shows it at once.
     public func becomeNewTab(_ page: AgentPaneNewTab) {
         model.becomeNewTab(page)
-        // With what a new chat of the window left, as a handshake gives it (cmux#32276).
         show(page, sending: model.newTabForPage)
+        // The New Tab data a chat page was not sent (``AgentPaneShownPushes/push(_:to:newTabOnly:_:)``).
+        shownPushes.flush(self)
     }
 
     /// The open tabs and workspaces changed while this page shows (Leo 2026-10-11: rows for New
@@ -82,5 +93,39 @@ extension AgentPaneView {
         guard model.newTab == page, let json = model.newTabScriptValue(sent ?? page) else { return }
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-newtab-adopt', {detail: \(json)}))")
         applyTheme()
+    }
+}
+
+/// Tracks parked and reserved New Tab views waiting for first paint and handshake before `prepareNewTab(_:)` runs.
+public struct AgentPaneNewTabPreparer {
+    private var awaitingPaint: Set<ObjectIdentifier> = []
+    private var awaitingHandshake: Set<ObjectIdentifier> = []
+
+    public init() {}
+
+    /// Prepares `view` once handshaked and painted; while still loading, registers at most one
+    /// callback per missing readiness signal (`whenPainted` / `whenHandshaked`) and returns `.deferred`.
+    public mutating func prepare(_ view: AgentPaneView, page: AgentPaneNewTab,
+                                 whenReady: (@MainActor () -> Void)? = nil) -> AgentPaneView.PrepareNewTabResult {
+        let id = ObjectIdentifier(view)
+        guard view.model.hasHandshake, view.model.hasPainted else {
+            if let whenReady {
+                if !view.model.hasPainted, awaitingPaint.insert(id).inserted {
+                    view.model.whenPainted { whenReady() }
+                }
+                if !view.model.hasHandshake, awaitingHandshake.insert(id).inserted {
+                    view.model.whenHandshaked { whenReady() }
+                }
+            }
+            return .deferred
+        }
+        awaitingPaint.remove(id)
+        awaitingHandshake.remove(id)
+        return .ready(prepared: view.prepareNewTab(page))
+    }
+
+    public mutating func reset() {
+        awaitingPaint.removeAll()
+        awaitingHandshake.removeAll()
     }
 }

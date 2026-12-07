@@ -15,7 +15,9 @@ mod frontend_projection;
 mod remote;
 // The scroll probe rebuilds its mirror with the app's own anchor, never a copy of it.
 #[cfg(unix)]
-pub(crate) use remote::{ScrolledBackAnchor, restore_scrolled_back_anchor, scrolled_back_anchor};
+pub(crate) use cmux_tui_core::scrolled_back_anchor::{
+    ScrolledBackAnchor, restore_scrolled_back_anchor, scrolled_back_anchor,
+};
 pub(crate) mod sidebar_doc;
 mod surface_handle;
 pub(crate) mod tree;
@@ -169,15 +171,15 @@ fn normalize_remote_layout_undo_error(error: anyhow::Error) -> anyhow::Error {
 
 fn localized_layout_ratio_error(error: LayoutRatioError) -> anyhow::Error {
     let messages = &crate::localization::catalog().layout;
-    let message = match error {
+    anyhow::anyhow!(match error {
         LayoutRatioError::UnknownPaneSplit { pane } => messages.unknown_pane_split(pane),
         LayoutRatioError::UnknownSplit { split } => messages.unknown_split(split),
         LayoutRatioError::UnrepresentableViewportWidth { split, ratio, width } => {
             messages.unrepresentable_viewport_width(split, ratio, width)
         }
         LayoutRatioError::RowSplitCompatReadonly { .. } => messages.row_split_readonly.into(),
-    };
-    anyhow::anyhow!(message)
+        LayoutRatioError::StaleLayoutRevision { .. } => error.to_string(),
+    })
 }
 
 fn normalize_remote_split_ratio_error(
@@ -212,14 +214,13 @@ fn validate_viewport_width(width: f32) -> anyhow::Result<()> {
 
 fn localized_viewport_width_error(error: ViewportWidthError) -> anyhow::Error {
     let messages = &crate::localization::catalog().layout;
-    match error {
-        ViewportWidthError::OutOfRange { .. } => {
-            anyhow::anyhow!(messages.viewport_width_out_of_range)
-        }
+    anyhow::anyhow!(match error {
+        ViewportWidthError::OutOfRange { .. } => messages.viewport_width_out_of_range.into(),
         ViewportWidthError::PaneNotResizable { pane } => {
-            anyhow::anyhow!(messages.pane_without_resizable_column(pane))
+            messages.pane_without_resizable_column(pane)
         }
-    }
+        ViewportWidthError::StaleLayoutRevision { .. } => error.to_string(),
+    })
 }
 
 fn normalize_remote_viewport_width_error(error: anyhow::Error, pane: PaneId) -> anyhow::Error {
@@ -408,6 +409,14 @@ impl Session {
         match self {
             Session::Local(_) => None,
             Session::Remote(remote) => remote.transport_disconnect_reason(),
+        }
+    }
+
+    /// Whether the daemon detached this client on someone's request (a kick).
+    pub(crate) fn disconnected_by_peer(&self) -> bool {
+        match self {
+            Session::Local(_) => false,
+            Session::Remote(remote) => remote.disconnected_by_peer(),
         }
     }
 

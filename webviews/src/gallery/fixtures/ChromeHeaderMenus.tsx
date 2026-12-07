@@ -2,6 +2,7 @@
 // l10n-allow-file: design-review fixture labels, not shipped UI.
 import { useState, type CSSProperties, type ReactNode } from "react";
 import "./ChromeHeaderMenus.css";
+import { KeyHint } from "../../ui/KeyHint";
 
 export type ChromeMenuId = "title" | "pane" | "developer" | null;
 export type ChromePaneKind = "agent" | "browser" | "terminal";
@@ -58,7 +59,7 @@ export const chromeTitleMenu: readonly ChromeMenuRow[] = [
   row("openIn", "Open in", "open", {
     children: [row("newWindow", "Open in new window", "open"), row("floatingChat", "Open as floating chat", "open")],
   }),
-  row("transcriptView", "Transcript view", "text", {
+  row("transcriptView", "Transcript View", "text", {
     separatorBefore: true,
     children: [
       row("normal", "Normal", "text"),
@@ -110,9 +111,9 @@ export const chromePaneMenu: readonly ChromeMenuRow[] = [
   row("views", "Views & tools", "tools", {
     children: [
       row("terminal", "Terminal", "terminal"),
-      row("newTerminal", "New terminal", "terminal"),
+      row("newTerminal", "New Terminal", "terminal"),
       row("browser", "Browser", "browser"),
-      row("newBrowser", "New browser", "browser"),
+      row("newBrowser", "New Browser", "browser"),
       row("preview", "Preview", "browser"),
       row("sessionInfo", "Session Info", "tools", { separatorBefore: true }),
       row("backgroundTasks", "Background tasks", "tools"),
@@ -130,7 +131,7 @@ export const chromePaneMenu: readonly ChromeMenuRow[] = [
       ...chromeTitleMenu,
       row("pin", "Pin", "pin", { separatorBefore: true, shortcut: "⌥⌘P" }),
       row("markUnread", "Mark as Unread", "unread"),
-      row("sideChat", "New side chat", "agent"),
+      row("sideChat", "New Side Chat", "agent"),
       row("forkTo", "Fork to…", "fork"),
       row("continue", "Hand off to…", "fork", {
         children: [row("codex", "Codex", "agent"), row("claude", "Claude Code", "agent")],
@@ -138,7 +139,7 @@ export const chromePaneMenu: readonly ChromeMenuRow[] = [
       row("copy", "Copy", "copy", {
         separatorBefore: true,
         children: [
-          row("copyLink", "Copy link", "copy"),
+          row("copyLink", "Copy Chat Link", "copy"),
           row("copyResponse", "Copy last response", "copy"),
           row("copyMarkdown", "Copy as Markdown", "copy"),
           row("saveMarkdown", "Save as Markdown…", "copy"),
@@ -381,7 +382,7 @@ export function ChromeHeaderMenus({
             >
               <GlyphIcon glyph={item.glyph} />
               <span>{item.label}</span>
-              {item.shortcut && <kbd>{item.shortcut}</kbd>}
+              {item.shortcut && <KeyHint keys={item.shortcut} />}
               {item.children && (
                 <span className="chrome-header-menu-arrow" aria-hidden>
                   ›
@@ -486,15 +487,3 @@ export function ChromeHeaderMenus({
     </div>
   );
 }
-
-// Owner registers these alongside A-D, in both density/theme modes and beside the browser pane.
-export const chromeHeaderMenuScenes = [
-  { id: "one-zen", props: { tabs: 1, visibility: "zen" } },
-  { id: "one-zen-hover", props: { tabs: 1, visibility: "zen", revealed: true } },
-  { id: "one-visible", props: { tabs: 1, visibility: "always" } },
-  { id: "three-zen", props: { tabs: 3, visibility: "zen" } },
-  { id: "one-always-strip", props: { tabs: 1, visibility: "zen", tabMode: "always" } },
-  { id: "one-title-menu", props: { tabs: 1, visibility: "zen", openMenu: "title" } },
-  { id: "three-pane-menu", props: { tabs: 3, visibility: "zen", openMenu: "pane" } },
-  { id: "three-developer-menu", props: { tabs: 3, visibility: "zen", openMenu: "developer" } },
-] as const;

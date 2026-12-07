@@ -1,6 +1,7 @@
 //! Workspace selector conflicts, provider-managed locking, identify capabilities, protocol key input and window titles.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]
 fn stale_workspace_selectors_report_revision_conflicts_before_lookup() {
@@ -10,7 +11,7 @@ fn stale_workspace_selectors_report_revision_conflicts_before_lookup() {
         mux.create_empty_workspace(Some("stale".into()), Some(key.into()), None).unwrap();
     mux.close_workspace_at_revision(workspace.workspace, Some(1)).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     for command in [
         Command::CloseWorkspace {
@@ -54,7 +55,7 @@ fn stale_workspace_selectors_report_revision_conflicts_before_lookup() {
 fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
     let mux = test_mux();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     // The packaged browser bootstraps its first workspace through the
     // receipted resource API (workspace.create, initial_content=empty).
@@ -63,9 +64,13 @@ fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
         session: Some("current".to_string()),
         ..crate::ResourceSelectors::default()
     };
-    let before =
-        handle_command(&mux, client, Command::ListWorkspaces { known: None, limit: None }, &writer)
-            .unwrap();
+    let before = handle_command(
+        &mux,
+        client,
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
+        &writer,
+    )
+    .unwrap();
     let before_revision = before["workspace_revision"].as_u64().unwrap();
     let created = mux
         .resource_create_empty_workspace_selected(
@@ -82,9 +87,13 @@ fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
 
     // The browser then snapshots the registry and sends its alt+n create
     // with the reported revision, exactly like SyncWorkspaceRegistry.
-    let listed =
-        handle_command(&mux, client, Command::ListWorkspaces { known: None, limit: None }, &writer)
-            .unwrap();
+    let listed = handle_command(
+        &mux,
+        client,
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
+        &writer,
+    )
+    .unwrap();
     let revision = listed["workspace_revision"].as_u64().unwrap();
     // A real registry change must advance the reported revision: clients
     // gate delta application and snapshot refreshes on it.
@@ -96,6 +105,7 @@ fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
             name: Some("alt-n".into()),
             key: Some("018f6e21-7b70-7e70-8000-0000000000aa".into()),
             first_tab: None,
+            name_source: None,
             mutation: MutationRequest {
                 origin: Some("chrome-gui".into()),
                 mutation_id: Some("alt-n-create".into()),
@@ -107,9 +117,13 @@ fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
     )
     .unwrap();
     assert_eq!(response["replayed"], false);
-    let after =
-        handle_command(&mux, client, Command::ListWorkspaces { known: None, limit: None }, &writer)
-            .unwrap();
+    let after = handle_command(
+        &mux,
+        client,
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
+        &writer,
+    )
+    .unwrap();
     assert_eq!(after["workspace_revision"].as_u64().unwrap(), revision + 1);
 }
 
@@ -120,7 +134,7 @@ fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
 fn resource_rename_and_move_keep_legacy_workspace_cas_consistent() {
     let mux = test_mux();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     mux.create_empty_workspace(
         Some("first".into()),
         Some("018f6e21-7b70-7e70-8000-0000000000b1".into()),
@@ -143,9 +157,13 @@ fn resource_rename_and_move_keep_legacy_workspace_cas_consistent() {
         &WorkspaceMutation::daemon("resource-rename", "resource-api").unwrap(),
     )
     .unwrap();
-    let listed =
-        handle_command(&mux, client, Command::ListWorkspaces { known: None, limit: None }, &writer)
-            .unwrap();
+    let listed = handle_command(
+        &mux,
+        client,
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
+        &writer,
+    )
+    .unwrap();
     let revision = listed["workspace_revision"].as_u64().unwrap();
     handle_command(
         &mux,
@@ -173,9 +191,13 @@ fn resource_rename_and_move_keep_legacy_workspace_cas_consistent() {
         &WorkspaceMutation::daemon("resource-move", "resource-api").unwrap(),
     )
     .unwrap();
-    let listed =
-        handle_command(&mux, client, Command::ListWorkspaces { known: None, limit: None }, &writer)
-            .unwrap();
+    let listed = handle_command(
+        &mux,
+        client,
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
+        &writer,
+    )
+    .unwrap();
     let revision = listed["workspace_revision"].as_u64().unwrap();
     handle_command(
         &mux,
@@ -202,7 +224,7 @@ fn provider_managed_mux_is_locked_before_authority_handshake() {
         )
         .unwrap();
     let writer = test_writer();
-    let ordinary = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let ordinary = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     let mutation_error = handle_command(
         &mux,
@@ -245,7 +267,7 @@ fn provider_managed_workspaces_reject_ordinary_server_mutations() {
         )
         .unwrap();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     handle_command(
         &mux,
@@ -340,8 +362,8 @@ fn ordinary_control_client_cannot_forge_provider_workspace_commits() {
         )
         .unwrap();
     let writer = test_writer();
-    let provider = mux.control_clients.register(ClientTransport::Unix, writer.clone());
-    let ordinary = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let provider = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let ordinary = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         provider,
@@ -389,7 +411,7 @@ fn identify_advertises_additive_capabilities() {
     let identity = handle_command(
         &mux,
         mux.local_test_client(0),
-        Command::Identify { machine_metadata: false, revisions: false },
+        Command::Identify { machine_metadata: false, revisions: false, restore_progress: false },
         &test_writer(),
     )
     .unwrap();
@@ -423,10 +445,16 @@ fn identify_advertises_additive_capabilities() {
         crate::git_ops::FINGERPRINT_CAPABILITY,
         crate::git_ops::BRANCHES_CAPABILITY,
         crate::git_ops::DIFF_COMMENTS_CAPABILITY,
+        crate::git_ops::REVIEW_CAPABILITY,
         crate::git_ops::DIFF_COMMENTS_SEND_CAPABILITY,
+        crate::git_ops::DIFF_COMMENTS_THREADS_CAPABILITY,
     ] {
         assert!(capabilities.iter().any(|value| value.as_str() == Some(expected)));
     }
+    #[cfg(unix)]
+    assert!(
+        capabilities.iter().any(|value| value.as_str() == Some(crate::language_packs::CAPABILITY))
+    );
 }
 
 #[test]

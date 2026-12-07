@@ -4,17 +4,38 @@ import CmuxNextDesign
 import CmuxNextIcons
 
 /// The trailing toolbar buttons (`BrowserToolbarButton`): media hub, zoom level,
-/// Favorites, Downloads, design mode, profile, theme, DevTools and More. Engine-neutral: the states come from
+/// Favorites, Downloads, design mode, theme, DevTools, profile and More. Engine-neutral: the states come from
 /// `BrowserToolbarPolicy` over the bound tab, and a press only reports the
 /// button (`onPress`); the App runs the button's catalog action. Holds no
 /// key handling: shortcuts go through the action registry.
 public final class BrowserToolbarButtonsView: NSStackView {
     /// A button was pressed. The App maps it to its action.
     public var onPress: ((BrowserToolbarButton) -> Void)?
+    /// Each render's facts, for the omnibar's Annotate Page button (`BrowserChromeView.wireActions`).
+    var onFacts: ((BrowserToolbarFacts) -> Void)?
     /// The display text of an action's shortcut, for the tooltips.
     public var shortcutHint: ((BrowserToolbarButton) -> String?)? { didSet { rebind() } }
     /// The tab's browser profile name, for the profile button's tooltip.
     public var profileName: String? { didSet { render() } }
+    /// The tab's browser profile, drawn on the profile button as its avatar (its letter or icon on its
+    /// color) in place of the plain person glyph; nil keeps the glyph (an incognito tab).
+    public var profileBadge: BrowserProfileBadge? {
+        didSet { if profileBadge != oldValue { applyProfileBadge() } }
+    }
+    /// The profile button's avatar, made the first time a profile shows (tests read it).
+    private(set) var profileAvatar: ProfileBadgeView?
+
+    private func applyProfileBadge() {
+        guard let button = buttons[.profile] else { return }
+        guard let profileBadge else { return button.glyphReplacement = nil }
+        let side = ProfileBadgeView.side(forGlyph: OmnibarStyle.toolbarIconSize, limit: OmnibarStyle.buttonSize - 4)
+        let avatar = profileAvatar ?? ProfileBadgeView(side: side)
+        avatar.setSide(side)
+        profileAvatar = avatar
+        // Attach before `show` so `ProfileBadgeView.updateLayer` sees its `BrowserChromeView` ancestor on first paint.
+        button.glyphReplacement = avatar
+        avatar.show(profileBadge)
+    }
     /// The App's downloads, read while rendering so an observable list
     /// redraws the button as downloads start and end. Set after `bind`, so
     /// it re-arms the observation to track the list.
@@ -97,13 +118,18 @@ public final class BrowserToolbarButtonsView: NSStackView {
         let view = ChromeIconButton(icon: .placeholder, label: "", action: #selector(pressed(_:)), target: self, toolbar: true)
         view.setAccessibilityIdentifier(button.identifier)
         view.rightClickPresses = button.opensMenu
-        // One ⋮ in the pane: More draws the tab bar's glyph at its size (Lawrence msg 19627).
-        if button == .overflow { view.iconSide = { OverflowButton.paneGlyphSize } }
+        view.opensOnPress = button.followsPress
+        // One ⋮ in the pane: uses the 45%-ink toolbar icon table when active, else the tab bar's glyph size.
+        if button == .overflow { view.iconSide = { OmnibarStyle.moreIconSize ?? OverflowButton.paneGlyphSize } }
         let order = BrowserToolbarButton.allCases
         view.tag = order.firstIndex(of: button) ?? 0
         buttons[button] = view
         insertArrangedSubview(view, at: order.prefix(view.tag).filter { buttons[$0] != nil }.count)
         if let state = states[button] { apply(state, to: view) }
+        if button == .profile {
+            view.onDensityChange = { [weak self] in self?.applyProfileBadge() }
+            applyProfileBadge()
+        }
         return view
     }
 
@@ -231,11 +257,11 @@ public final class BrowserToolbarButtonsView: NSStackView {
         }
     }
 
-    /// Width of the buttons shown at collapse `level`.
-    func width(collapse level: Int) -> CGFloat {
+    /// Width of the buttons shown at collapse `level`, `button` square and `spacing` apart (the chrome's toolbar
+    /// metrics, on the window's pixels).
+    func width(collapse level: Int, button: CGFloat, spacing: CGFloat) -> CGFloat {
         let count = BrowserToolbarButton.allCases.filter { $0.isShown(at: level, facts, pinned: pinned) }.count
-        let scale = OmnibarStyle.scale(of: self)
-        return CGFloat(count) * OmnibarStyle.buttonSize(scale: scale) + CGFloat(max(0, count - 1)) * OmnibarStyle.buttonSpacing(scale: scale)
+        return CGFloat(count) * button + CGFloat(max(0, count - 1)) * spacing
     }
 
     @objc private func pressed(_ sender: NSButton) {
@@ -251,6 +277,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
             if next != pinned { pinned = next }
         }
         let facts = currentFacts()
+        onFacts?(facts)
         // Which buttons take room at all, whatever the collapse level:
         // leaving 100 % at level 2 may let level 0 fit again.
         let shown = { [pinned] (facts: BrowserToolbarFacts) in BrowserToolbarButton.allCases.filter { $0.isShown(at: 0, facts, pinned: pinned) } }
@@ -308,20 +335,18 @@ public final class BrowserToolbarButtonsView: NSStackView {
         )
     }
 
-    /// `menu` (More) with a separator and Show in Toolbar at its end
-    /// (`showInToolbarItem`); `pin` is whether the rows are enabled and the
-    /// toggle by button id.
-    public func addingShowInToolbar(to menu: NSMenu, _ pin: (enabled: Bool, toggle: (String) -> Void)) -> NSMenu {
-        menu.addItem(.separator())
-        menu.addItem(showInToolbarItem(enabled: pin.enabled) { pin.toggle($0.rawValue) })
-        return menu
-    }
-
-    /// The More menu's Show in Toolbar item: one checked row per pinnable
+    /// The More menu's Show in Toolbar item (the last row of its Tools), with its pin icon: one checked row per pinnable
     /// button (`pinned`); choosing one calls `toggle`. Rows are disabled
     /// when `enabled` is false (a managed list).
     public func showInToolbarItem(enabled: Bool, toggle: @escaping (BrowserToolbarButton) -> Void) -> NSMenuItem {
+        Self.showInToolbarItem(pinned: pinned.map(\.rawValue), enabled: enabled, toggle: toggle)
+    }
+
+    /// Static variant for toolbars without a `BrowserToolbarButtonsView` instance (e.g. New Tab omnibar).
+    public static func showInToolbarItem(pinned: [String], enabled: Bool, toggle: @escaping (BrowserToolbarButton) -> Void) -> NSMenuItem {
         let item = NSMenuItem(title: BrowserToolbarButton.showInToolbarTitle, action: nil, keyEquivalent: "")
+        // Every other More row has its icon; without one this row starts its text an empty icon slot in (Leo 2026-11-22).
+        item.image = NSImage.menuSymbol("pin")
         let submenu = NSMenu(title: BrowserToolbarButton.showInToolbarTitle)
         submenu.autoenablesItems = false
         for button in BrowserToolbarButton.pinnable {
@@ -330,7 +355,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
             let row = NSMenuItem(title: button.pinTitle, action: #selector(MenuTrampoline.fire), keyEquivalent: "")
             row.target = trampoline
             row.representedObject = trampoline // the item keeps its target alive
-            row.state = pinned.contains(button) ? .on : .off
+            row.state = pinned.contains(button.rawValue) ? .on : .off
             row.isEnabled = enabled
             submenu.addItem(row)
         }

@@ -57,7 +57,8 @@ def test_it_signs_with_the_nightly_profile_and_keychain_group():
     with open(ROOT / entitlements, "rb") as handle:
         keys = plistlib.load(handle)
     assert keys["com.apple.application-identifier"] == "7WLXT3NR37.com.cmuxterm.app.nightly"
-    assert keys["keychain-access-groups"] == ["7WLXT3NR37.com.cmuxterm.app.nightly"]
+    assert keys["keychain-access-groups"] == [
+        "7WLXT3NR37.com.cmuxterm.app.nightly", "7WLXT3NR37.com.cmuxterm.app.shared"]  # one shared group (#46910)
     assert keys["com.apple.developer.web-browser.public-key-credential"] is True
     assert ("core.setOutput('profile_channel', nightlyProbe ? 'NIGHTLY' : notaryProbe ? 'RELEASE' : "
             "track === 'nightly-next' ? 'NIGHTLY' :") in WORKFLOW
@@ -103,6 +104,18 @@ def test_one_feed_and_the_retired_feed_only_keeps_its_metadata():
 def test_packaging_scripts_know_the_next_channel():
     metadata = (ROOT / "scripts/verify-app-bundle-channel-metadata.sh").read_text()
     assert re.search(r'nightly\)\n\s*EXPECTED_NAME="cmux NIGHTLY"\n\s*EXPECTED_BUNDLE_ID="com.cmuxterm.app.nightly"\n', metadata)
+
+
+def test_next_bundle_policy_is_stamped_without_changing_classic_defaults():
+    source_plist = plistlib.loads((ROOT / "Resources/Info.plist").read_bytes())
+    assert "SUAllowsAutomaticUpdates" not in source_plist
+    signer = (ROOT / "scripts/ci/release-signer/nightly_next_identity.py").read_text()
+    assert 'plist["SUAllowsAutomaticUpdates"] = False' in signer
+    inject = (ROOT / "scripts/ci/nightly-steps/inject-nightly-identities.sh").read_text()
+    block = inject[inject.index('if [ "$TRACK" = "nightly-next" ]'):inject.index("\n  fi", inject.index('if [ "$TRACK" = "nightly-next" ]'))]
+    assert "SUAllowsAutomaticUpdates" in block
+    assert "Set :SUAllowsAutomaticUpdates false" in block
+    assert "Add :SUAllowsAutomaticUpdates bool false" in block
 
 
 def test_a_pending_notarization_keeps_its_recovery_artifact():
@@ -171,9 +184,10 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     assert ('          if [ "$NIGHTLY_VARIANT" = "universal" ]; then\n            NIGHTLY_APPCAST="appcast.xml"\n'
             '          else\n            NIGHTLY_APPCAST="appcast-${NIGHTLY_VARIANT}.xml"\n          fi\n') in builder
     assert builder.count("NIGHTLY_APPCAST=") == 3, "the two assignments above, and its export"
-    # nightly-next builds only arm64, so it bakes and publishes only appcast-arm64.xml.
-    assert "const variants = fastBuild || track === 'nightly-next' ? ['arm64'] :" in WORKFLOW
-    assert "const feeds = track === 'nightly-next'\n              ? ['appcast-arm64.xml']\n" in WORKFLOW
+    # nightly-next builds only arm64, so it bakes and publishes only appcast-arm64.xml. Since #56983 every
+    # track but rc (nightly-next and NIGHTLY) is arm64 only.
+    assert "const variants = fastBuild || track !== 'rc' ? ['arm64'] :" in WORKFLOW
+    assert "const feeds = track !== 'rc'\n              ? ['appcast-arm64.xml']\n" in WORKFLOW
     upload = WORKFLOW[WORKFLOW.index("- name: Upload nightly-next appcasts to R2"):]
     upload = upload[:upload.index("\n      - name:", 10)]
     # publish-nightly-next-r2.py write-feed puts nightly-out/<feed> at NIGHTLY_NEXT_R2_PREFIX + <feed>
@@ -239,6 +253,37 @@ def test_the_retired_feed_gets_a_signed_handover_card_and_no_build():
     assert 'key="${NIGHTLY_NEXT_RETIRED_R2_PREFIX:?}notes/announcements.json$suffix"' in upload
     # Nothing writes an appcast under the retired prefix.
     assert not re.search(r"NIGHTLY_NEXT_RETIRED_R2_PREFIX[^\n]*appcast", WORKFLOW + upload)
+
+
+def test_chromium_default_user_data_dir_matches_bundle_id():
+    # Chromium 159 enables KeychainKeyProviderUserDataDirProtection by default on macOS:
+    # GetDefaultUserDataDirectory() reads CrProductDirName from Info.plist and compares it against
+    # DIR_USER_DATA (<Application Support>/<bundle id>/Chromium). Every bundle template and
+    # identity-rewriting script must keep CrProductDirName synced with CFBundleIdentifier.
+    source_plist = plistlib.loads((ROOT / "Resources/Info.plist").read_bytes())
+    assert source_plist.get("CrProductDirName") == "$(PRODUCT_BUNDLE_IDENTIFIER)/Chromium"
+    metadata = (ROOT / "scripts/verify-app-bundle-channel-metadata.sh").read_text()
+    assert 'expect_plist_value CrProductDirName "${EXPECTED_BUNDLE_ID}/Chromium"' in metadata
+    for rel in (
+        "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/app_build.rs",
+        "scripts/ci/nightly-steps/inject-nightly-identities.sh",
+        "scripts/ci/release-signer/nightly_next_identity.py",
+        "scripts/ci/nightly-next-legacy-identity.sh",
+        "scripts/ci/nightly-steps/legacy-identity-prepare-dmg.sh",
+        "scripts/ci/stable-next-identity.sh",
+        "scripts/reload.sh",
+        "scripts/reloads.sh",
+        "scripts/measure/launch-ready.sh",
+        "scripts/cmux-next/side-instance.sh",
+        "scripts/cmux-next/update-harness/layout/upd.py",
+        "scripts/cmux-next/rj_update.py",
+        "scripts/cmux-next/chief-per-build-live.py",
+        "scripts/cmux-next/legacy-session-adopt-live.py",
+        "scripts/cmux-next/readiness-soak.py",
+        "scripts/cmux-next/restore-journey.py",
+    ):
+        text = (ROOT / rel).read_text()
+        assert "CrProductDirName" in text, f"{rel} rewrites CFBundleIdentifier without updating CrProductDirName"
 
 
 def main() -> int:

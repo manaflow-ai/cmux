@@ -95,6 +95,8 @@ final class HomeService {
     private(set) var cloudChiefs = HomeCloudChiefs()
     /// Chief renames being saved, shown at once on every surface (``chiefName(of:)``).
     var chiefRenames = HomeChiefNames()
+    /// ``chiefNames`` and ``chiefName(of:)`` answered once per change of their inputs.
+    @ObservationIgnored let chiefNameCache = HomeChiefNameCache()
     #if DEBUG || CMUX_BENCH_HOOKS
     /// Every live Home view, for `debug.home.api` `chief_names` (each one's header name).
     @ObservationIgnored let debugHostViews = NSHashTable<HomeHostView>.weakObjects()
@@ -187,6 +189,15 @@ final class HomeService {
             guard let auth = self?.services.cloud.auth, let id = auth.user?.id else { return nil }
             return CloudIdentity.workerUserID(stackProjectID: auth.configuration.stackProjectID, stackUserID: id)
         })
+    /// New Chief's maker on this Mac's Chief owner (`chief.profile.create`), nil while the owner
+    /// is not connected. Tests give it a fake owner.
+    @ObservationIgnored lazy var localChiefCreator: @MainActor () -> HomeLocalChiefCreator? = { [weak self] in
+        guard let connection = self?.connection else { return nil }
+        return HomeLocalChiefCreator(connection: connection, me: Self.localUser)
+    }
+    /// New Chief's `chief.create` on the signed-in account's cloud Chiefs, the default for an engine
+    /// whose Chiefs are not this Mac's (Claude). Tests give it a fake owner.
+    @ObservationIgnored lazy var cloudChiefCreate: @MainActor (String) async throws -> HomeChiefRecord = { [weak self] in try await (self?.directory ?? { throw CancellationError() }()).createChief(named: $0) }
     /// The active team (`ActiveTeam`, Switch Active Team) as the Worker names it: Home lists its people only.
     var activeWorkerTeam: String? {
         let auth = services.cloud.auth
@@ -201,6 +212,7 @@ final class HomeService {
     var pendingSelection: ConversationID?
     /// Each chat's own bubble colours (`home.chatColors`), kept on this Mac, and the app's one Chat Colors… panel (AppKit).
     @ObservationIgnored let chatColors = HomeChatColorStore(defaults: .standard)
+    @ObservationIgnored private(set) lazy var clipboardHistory = HomeClipboardHistory { [weak services] in services?.settings } // the + menu's recent copies
     @ObservationIgnored private(set) lazy var chatColorsPanel = HomeChatColorsPanel(store: chatColors, design: .shared)
     @ObservationIgnored var cloudLinker: HomeCloudLink?
     /// Each conversation tab's view, by tab id; released with the tab.
@@ -236,7 +248,7 @@ final class HomeService {
             if self?.settleNotice != text { self?.settleNotice = text }
         }
         watchReplies()
-        DebugTimings.markLaunch("home.chief_owner_start"); chief.start()
+        DebugTimings.markLaunch("home.chief_owner_start"); chief.start(debugTunablesFile: services.debugSettings.fileURL)
         let local = services.machines.local
         let auth = services.cloud.auth
         let chief = chief
@@ -249,9 +261,12 @@ final class HomeService {
                 guard let self, let connection else { continue }
                 ensureHomeWorkspace(connection)
                 // The Chief's daemon link names this connection's socket, known only once it is up.
-                if homeWasOpened { publishAppLinks() }
+                // Before Home opens, links no running app holds are taken too (the Chief's agents
+                // outlive the app that published them).
+                if homeWasOpened { publishAppLinks() } else { claimUnclaimedAppLinks() }
             }
         }
+        observeActivation()
         observeChiefEngine()
         observeChiefTeleport()
         observeFeedRows()

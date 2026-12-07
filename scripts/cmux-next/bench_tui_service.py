@@ -16,6 +16,13 @@ the perf100 scenarios that need no app and no browser:
              daemon wrote to the attach sockets.
   S3  scale: --scale-terminals terminals in --scale-workspaces workspaces;
              threads and RSS per terminal.
+  S4  agents: --agents terminals each drawing like a streaming Claude Code
+             TUI (agent_tui_emit.py: a redrawn status region at --agent-fps,
+             a committed line every fourth frame), --attach of them attached,
+             one event subscription. Measures daemon CPU (user and system),
+             page faults and the top threads over --agent-window seconds
+             (Linux: per thread from /proc). Leo, 2026-11-29: "why is cmux
+             still loading so high. we benched vs claude code."
 
 Thread and memory numbers come from /proc on Linux and from ps/proc_pidinfo
 (through `ps -M` and `ps -o rss`) on macOS. Run it on rbx or a fleet host,
@@ -23,7 +30,7 @@ never on a laptop.
 
 Usage:
   bench_tui_service.py --binary target/release/cmux-tui [--label NAME]
-      [--scenarios S0,S1,S3] [--out FILE.json]
+      [--scenarios S0,S1,S3,S4] [--out FILE.json]
 """
 import argparse
 import json
@@ -36,6 +43,9 @@ import sys
 import tempfile
 import threading
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from state_wait import wait_stable  # noqa: E402
 
 LINUX = platform.system() == "Linux"
 HZ = os.sysconf("SC_CLK_TCK") if LINUX else 100
@@ -279,6 +289,13 @@ class Daemon:
     def hosts(self):
         return children(self.pid)
 
+    def settled(self, what, extra=lambda: None):
+        """Until the daemon's hosts and thread counts (and `extra`) read the same for about a second."""
+        def read():
+            hosts = sorted(self.hosts())
+            return hosts, ps_threads(self.pid), [ps_threads(pid) for pid in hosts], extra()
+        wait_stable(read, what, timeout=30, interval=0.2, reads=5)
+
     def snapshot(self):
         hosts = self.hosts()
         return {
@@ -341,10 +358,10 @@ def scenario_s0(binary, terminals, attach, idle):
         events = Drain(daemon.socket, {"id": 1, "cmd": "subscribe"})
         streams = [Drain(daemon.socket, {"id": 2, "cmd": "attach-surface", "surface": surface,
                                          "cols": 120, "rows": 40}) for surface in surfaces[:attach]]
-        time.sleep(3)  # bench settle; not product synchronization
+        daemon.settled(f"{terminals} idle terminals and {attach} attaches", lambda: [stream.bytes for stream in streams])
         loaded = daemon.snapshot()
         before = daemon.usage()
-        time.sleep(idle)
+        time.sleep(idle)  # sleep-ok: the measured idle window (--idle s of CPU between two usage reads)
         after = daemon.usage()
         result = {"startup_s": round(daemon.startup_s, 3), "empty": empty, "loaded": loaded,
                   "idle_window_s": idle, "idle": delta(before, after),
@@ -377,7 +394,8 @@ def flood(daemon, count, flood_bytes, timeout):
             surfaces.append(surface)
     streams = [Drain(daemon.socket, {"id": 2, "cmd": "attach-surface", "surface": surface, "cols": 120,
                                      "rows": 40}) for surface in surfaces]
-    time.sleep(1)  # bench settle
+    # Until the attaches are in place: hosts, threads and each stream's first bytes stop changing.
+    daemon.settled(f"{count} gated flood terminals", lambda: [stream.bytes for stream in streams])
     before = daemon.usage()
     sent_before = sum(stream.bytes for stream in streams)
     started = time.monotonic()
@@ -436,10 +454,10 @@ def scenario_s3(binary, terminals, workspaces):
                 else:
                     daemon.run_terminal(["/bin/cat"], f"scale-{index}", workspace=target)
         create_s = time.monotonic() - started
-        time.sleep(3)  # bench settle
+        daemon.settled(f"{terminals} terminals in {workspaces} workspaces")
         loaded = daemon.snapshot()
         before = daemon.usage()
-        time.sleep(10)
+        time.sleep(10)  # sleep-ok: the measured 10 s idle window (reported as idle_10s)
         after = daemon.usage()
         return {"terminals": terminals, "workspaces": workspaces, "create_s": round(create_s, 3),
                 "empty": empty, "loaded": loaded, "idle_10s": delta(before, after),
@@ -449,6 +467,68 @@ def scenario_s3(binary, terminals, workspaces):
                     "host_threads": loaded["host_threads"] / max(1, loaded["hosts"]),
                     "host_rss_kb": loaded["host_rss_kb"] / max(1, loaded["hosts"]),
                 }}
+    finally:
+        daemon.stop()
+
+
+def thread_times(pid):
+    """Per thread name (surface hosts folded): user, system ticks and minor faults (Linux)."""
+    found = {}
+    if not LINUX:
+        return found
+    for tid in os.listdir(f"/proc/{pid}/task"):
+        try:
+            with open(f"/proc/{pid}/task/{tid}/stat") as handle:
+                fields = handle.read().rsplit(")", 1)[1].split()
+            with open(f"/proc/{pid}/task/{tid}/comm") as handle:
+                name = handle.read().strip()
+        except OSError:
+            continue
+        if name.startswith("surface-") and name.endswith("-host"):
+            name = "surface-*-host"
+        found[(tid, name)] = (int(fields[11]), int(fields[12]), int(fields[7]))
+    return found
+
+
+def scenario_s4(binary, agents, attach, fps, window):
+    emit = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent_tui_emit.py")
+    daemon = Daemon(binary)
+    try:
+        for index in range(agents):
+            daemon.run_terminal([sys.executable, "-I", emit, str(fps)], f"agent-{index}")
+        surfaces = [surface for _, surface, _ in daemon.surfaces()]
+        events = Drain(daemon.socket, {"id": 1, "cmd": "subscribe"})
+        streams = [Drain(daemon.socket, {"id": 2, "cmd": "attach-surface", "surface": surface,
+                                         "cols": 120, "rows": 40}) for surface in surfaces[:attach]]
+        time.sleep(5)  # sleep-ok: every agent terminal drawing before the window
+        threads_before = thread_times(daemon.pid)
+        before = daemon.usage()
+        started = time.monotonic()
+        time.sleep(window)  # sleep-ok: the measured window (--agent-window s between two reads)
+        wall = time.monotonic() - started
+        after = daemon.usage()
+        threads_after = thread_times(daemon.pid)
+        user = system = faults = 0
+        by_name = {}
+        for key, (u1, s1, f1) in threads_after.items():
+            u0, s0, f0 = threads_before.get(key, (u1, s1, f1))
+            user, system, faults = user + u1 - u0, system + s1 - s0, faults + f1 - f0
+            by_name[key[1]] = by_name.get(key[1], 0) + (u1 - u0) + (s1 - s0)
+        used = delta(before, after)
+        top = sorted(by_name.items(), key=lambda item: -item[1])[:6]
+        result = {"agents": len(surfaces), "attached": len(streams), "fps": fps, "window_s": round(wall, 1),
+                  "daemon_cpu_pct": round(used["daemon_cpu"] * 100 / wall, 1),
+                  "host_cpu_pct": round(used["host_cpu"] * 100 / wall, 1),
+                  "attach_bytes": sum(stream.bytes for stream in streams)}
+        if LINUX:
+            result.update({"daemon_user_pct": round(user * 100 / HZ / wall, 1),
+                           "daemon_system_pct": round(system * 100 / HZ / wall, 1),
+                           "daemon_minor_faults_per_s": round(faults / wall),
+                           "top_threads_pct": {name: round(ticks * 100 / HZ / wall, 1) for name, ticks in top}})
+        for stream in streams:
+            stream.close()
+        events.close()
+        return result
     finally:
         daemon.stop()
 
@@ -466,6 +546,10 @@ def main():
     parser.add_argument("--flood-timeout", type=float, default=600)
     parser.add_argument("--scale-terminals", type=int, default=1000)
     parser.add_argument("--scale-workspaces", type=int, default=200)
+    parser.add_argument("--agents", type=int, default=25)
+    parser.add_argument("--agent-attach", type=int, default=3)
+    parser.add_argument("--agent-fps", type=float, default=20)
+    parser.add_argument("--agent-window", type=float, default=60)
     parser.add_argument("--out")
     args = parser.parse_args()
     wanted = {name.strip().upper() for name in args.scenarios.split(",")}
@@ -479,6 +563,9 @@ def main():
     if "S3" in wanted:
         report["S3"] = scenario_s3(args.binary, args.scale_terminals, args.scale_workspaces)
         print(json.dumps({"S3": report["S3"]}), flush=True)
+    if "S4" in wanted:
+        report["S4"] = scenario_s4(args.binary, args.agents, args.agent_attach, args.agent_fps, args.agent_window)
+        print(json.dumps({"S4": report["S4"]}), flush=True)
     text = json.dumps(report, indent=2)
     if args.out:
         with open(args.out, "w") as handle:

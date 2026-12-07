@@ -29,24 +29,21 @@ async fn the_session_list_and_info_carry_what_the_chats_transcript_says() {
     assert_eq!(stats["tokens24h"], 201_053, "{stats}");
     assert_eq!(stats["launcher"], "python3", "{stats}");
     // Nothing the person set decides its window (no flag, env or settings in its Claude home or
-    // folder), so this daemon started it with acpmux's own (#31936), and it reads as capped there.
-    let (_, window) = acpmux::harness_limits::CLAUDE_AUTOCOMPACT_WINDOW;
-    let window: u64 = window.parse().unwrap();
-    assert_eq!(stats["autocompact"], "capped", "{stats}");
-    assert_eq!(stats["autocompactCap"], window, "{stats}");
+    // folder) and the cmux settings name none (`agents.claudeAutocompactWindow`), so this daemon
+    // added no window of its own: it runs as Claude Code ships, uncapped.
+    assert_eq!(stats["autocompact"], "none", "{stats}");
+    assert_eq!(stats["autocompactCap"], Value::Null, "{stats}");
     assert_eq!(stats["subagents24h"], 0, "{stats}");
     assert!(stats["costUsd24h"].as_f64().is_some_and(|c| c > 0.0), "{stats}");
 
-    // A second turn, within the list's 5 s: its end has the next list read again, and only
-    // its own call is added; info carries what that read found.
+    // A second turn, within the list's 5 s: its end reads the chat's usage again (no pass
+    // needed), and only its own call is added. That read runs behind the turn's end, and since
+    // #47110 a warm list serves the cached stats at once, so the lists wait for its record:
+    // listed before it under load, the second turn read as the first's total (run 46561624669).
     c.request(method::SESSION_PROMPT, prompt).await.unwrap();
-    let list = c.request(method::MUX_SESSIONS, json!({"usage": true})).await.unwrap();
-    assert_eq!(stats_in(&list, &id)["tokens24h"], 2 * 201_053, "{}", stats_in(&list, &id));
-    let info = c.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
-    assert_eq!(info["usageStats"]["tokens24h"], 2 * 201_053, "{}", info["usageStats"]);
     // Each turn's end is followed by its usage, which watchers hear as session_changed.
     let mut recorded = Vec::new();
-    for _ in 0..100 {
+    for _ in 0..250 {
         recorded = hub.events(&id, 0, 10_000).unwrap();
         recorded.retain(|e| e.kind == "usage_stats");
         if recorded.len() == 2 {
@@ -56,15 +53,20 @@ async fn the_session_list_and_info_carry_what_the_chats_transcript_says() {
     }
     let tokens: Vec<_> = recorded.iter().map(|e| e.msg["tokens24h"].clone()).collect();
     assert_eq!(tokens, vec![json!(201_053), json!(2 * 201_053)]);
+    // The list and info carry what that read found.
+    let list = c.request(method::MUX_SESSIONS, json!({"usage": true})).await.unwrap();
+    assert_eq!(stats_in(&list, &id)["tokens24h"], 2 * 201_053, "{}", stats_in(&list, &id));
+    let info = c.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["usageStats"]["tokens24h"], 2 * 201_053, "{}", info["usageStats"]);
 
-    // That cap is the one the harness really runs with: a chat started the same way has it.
+    // No cap is what the harness really runs with: a chat started the same way has no window.
     let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
     let probe = s["sessionId"].as_str().unwrap().to_owned();
     let text = "env: CLAUDE_CODE_AUTO_COMPACT_WINDOW";
     let p = json!({"sessionId": probe, "prompt": [{"type": "text", "text": text}]});
     c.request(method::SESSION_PROMPT, p).await.unwrap();
     let preview = hub.session_summary(&hub.resolve(&probe).unwrap())["preview"].clone();
-    assert_eq!(preview, format!("CLAUDE_CODE_AUTO_COMPACT_WINDOW={window}"));
+    assert_eq!(preview, "CLAUDE_CODE_AUTO_COMPACT_WINDOW=");
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }

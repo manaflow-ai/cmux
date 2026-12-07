@@ -213,11 +213,28 @@ impl AgentPort for PlacedPort {
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         self.port(session).events(session, after)
     }
+    fn daemon(&self) -> Option<String> {
+        self.home.daemon()
+    }
+    fn session_on(&self, daemon: &str, id: &str) -> Result<Option<SessionSummary>, String> {
+        self.home.session_on(daemon, id)
+    }
+    fn events_on(
+        &self,
+        daemon: &str,
+        session: &str,
+        after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        self.home.events_on(daemon, session, after)
+    }
     fn end_session(&self, session: &str) -> Result<(), String> {
         self.port(session).end_session(session)
     }
     fn find(&self, name: &str) -> Result<Option<String>, String> {
         self.home.find(name)
+    }
+    fn session_names(&self) -> Result<Vec<String>, String> {
+        self.home.session_names()
     }
     fn session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
         self.port(id).session(id)
@@ -230,9 +247,6 @@ impl AgentPort for PlacedPort {
     }
     fn remove_queued(&self, session: &str, prompt_id: &str) -> Result<bool, String> {
         self.port(session).remove_queued(session, prompt_id)
-    }
-    fn task_list_set(&self, session: &str, items: &Value) -> Result<Value, String> {
-        self.port(session).task_list_set(session, items)
     }
     fn withdraw_steer(&self, session: &str, prompt_id: &str) -> Result<bool, String> {
         self.port(session).withdraw_steer(session, prompt_id)
