@@ -189,7 +189,8 @@ fn a_large_registry_of_an_older_build_keeps_its_index_until_the_zones_are_backfi
     assert_reads_match_the_rows(&registry, "before the backfill");
     // Records appended beside the backfill get their zone rows at the append.
     append(&registry, 3_000, 200);
-    // A stop after the first step: the next start changes nothing and the backfill goes on.
+    // A stop in the middle of the backfill: the next start settles the short tail that is left (its
+    // zones, not the index: the table is large) and the reads stay right.
     let reader =
         open_registry_database_read_only(&registry.session_journal_database_path().unwrap())
             .unwrap();
@@ -202,10 +203,10 @@ fn a_large_registry_of_an_older_build_keeps_its_index_until_the_zones_are_backfi
     drop(reader);
     drop(registry);
     let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
-    assert!(has_legacy_index(&registry) && !registry.subject_zones_complete_for_test());
+    assert!(has_legacy_index(&registry), "a start dropped the index of a large table");
     assert_reads_match_the_rows(&registry, "after a stop in the middle of the backfill");
     // The backfill's last step drops the index, after it read it.
-    assert!(run_backfill(&registry) >= 2);
+    assert!(run_backfill(&registry) >= 1);
     assert!(!has_legacy_index(&registry), "the backfill left the index");
     assert!(registry.subject_zones_complete_for_test());
     assert_reads_match_the_rows(&registry, "after the backfill");
