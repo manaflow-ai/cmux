@@ -18,7 +18,7 @@ import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, us
 import { type VirtualItem } from "@tanstack/react-virtual";
 import { experimentArm } from "../../../experiments/experiment";
 import { followShownScrollerFade, SHOWN_INK_PROPERTIES } from "../../../scrollers";
-import { MOTION_SEND_MS } from "../../../motion/scale.generated";
+import { MOTION_MS, MOTION_SEND_MS } from "../../../motion/scale.generated";
 import { bezierAt } from "../../../ui/cubicBezier";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { motionToken } from "../../../ui/motion/motionTokens";
@@ -130,8 +130,15 @@ const UNPOSITIONED = Symbol("unpositioned");
 type RowGlide = Pick<ListGlide, "ms" | "curve"> & { viewports?: number };
 type RailDrawn = { rowId: string; run: (row: HTMLElement) => void };
 /// Window within which a browser `scroll` event matching our last programmatic write counts as our own echo.
-const OWN_WRITE_MS = 120;
+const OWN_WRITE_MS = MOTION_MS.micro;
 const sendClockMs = (node: HTMLElement) => cssTimeMs(motionToken(node, "--agent-motion-send")) ?? MOTION_SEND_MS;
+const runThen = (fn: () => void, after: () => void) => {
+  try {
+    fn();
+  } finally {
+    after();
+  }
+};
 
 class SizeHolder {
   readonly setSize: { current: string };
@@ -140,6 +147,24 @@ class SizeHolder {
   }
   set(value: string) {
     this.setSize.current = value;
+  }
+}
+
+class OlderAskBox {
+  private onRetry: (byReader: boolean, up: boolean) => void = NOOP;
+  readonly ask = new OlderAsk(
+    {
+      now: () => performance.now(),
+      frame: (run) => requestAnimationFrame(run),
+      timer: (run, ms) => setTimeout(run, ms),
+      cancelTimer: (id) => {
+        if (id !== undefined) clearTimeout(id as ReturnType<typeof setTimeout>);
+      },
+    },
+    () => this.onRetry(false, false),
+  );
+  setRetry(fn: (byReader: boolean, up: boolean) => void) {
+    this.onRetry = fn;
   }
 }
 
@@ -237,6 +262,8 @@ function createVirtualPlacedLayout(
     gaps: estimateGaps,
   };
 }
+
+const EMPTY_PLACED_LAYOUT = createVirtualPlacedLayout(0, [], [], [], 0, 0, 0, 0);
 
 /// Maps TanStack Virtual's sparse/contiguous visible items to merged `{ first, last }` ranges for `drawRowFrames`.
 function rangesOfVirtualItems(items: readonly VirtualItem[]): { first: number; last: number }[] {
@@ -576,6 +603,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const origin = Math.max(olderRoomPx, footRoom);
   const paddingStart = contentStart + origin + firstGap;
 
+  const placedLayoutRef = useRef<PlacedLayout>(EMPTY_PLACED_LAYOUT);
+
   const measureRowElement = useCallback(
     (element: Element) => {
       const rawIndex = element.getAttribute("data-index");
@@ -619,7 +648,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const getScrollElement = useCallback(() => scroller.current, []);
 
   // Compute initialOffset once for mount so first render starts at the tail (or openAt).
-  const initialOffset = useMemo(() => {
+  const [initialOffset] = useState(() => {
     if (rows.length === 0) return 0;
     const vh = box.height > 0 ? box.height : 600;
     if (openAt) {
@@ -635,9 +664,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
     }
     return Math.max(0, paddingStart + estimatedRowsHeight + paddingEnd - vh);
-    // Only evaluated as TanStack Virtual's constructor initialOffset.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  });
 
   const initialRect = useMemo(() => ({ width: box.width, height: box.height }), [box.width, box.height]);
 
@@ -690,7 +717,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       origin,
     ],
   );
-  const placedLayoutRef = useRef(placedLayout);
   useLayoutEffect(() => {
     placedLayoutRef.current = placedLayout;
   });
@@ -839,21 +865,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Older history ask state machine (shared with AnchoredList: after-paint, velocity lookahead,
   // once-per-page key deduplication, 500ms retry, wheel-up-at-top retry).
-  const checkOlderRef = useRef<(byReader: boolean, up: boolean) => void>(NOOP);
-  const [olderAsk] = useState(
-    () =>
-      new OlderAsk(
-        {
-          now: () => performance.now(),
-          frame: (run) => requestAnimationFrame(run),
-          timer: (run, ms) => setTimeout(run, ms),
-          cancelTimer: (id) => {
-            if (id !== undefined) clearTimeout(id as ReturnType<typeof setTimeout>);
-          },
-        },
-        () => checkOlderRef.current(false, false),
-      ),
-  );
+  const [olderAskBox] = useState(() => new OlderAskBox());
+  const olderAsk = olderAskBox.ask;
   useEffect(() => () => olderAsk.reset(), [olderAsk]);
 
   const checkOlder = useCallback(
@@ -883,8 +896,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     [olderAsk, canLoadOlder, onLoadOlder, historyFrom, box.height, footRoom],
   );
   useLayoutEffect(() => {
-    checkOlderRef.current = checkOlder;
-  });
+    olderAskBox.setRetry(checkOlder);
+  }, [olderAskBox, checkOlder]);
 
   useLayoutEffect(() => {
     if (lastSessionRef.current === sessionId) return;
@@ -2155,13 +2168,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         stopFollowing();
       }
       foldOpeningRef.current = true;
-      try {
-        change();
-      } finally {
+      runThen(change, () => {
         queueMicrotask(() => {
           foldOpeningRef.current = false;
         });
-      }
+      });
     },
     [working, stopFollowing],
   );

@@ -209,7 +209,7 @@ test("premounted spare transcript that released rows while hidden restores immed
     vis = "hidden";
     await act(async () => {
       dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
-      await new Promise((r) => setTimeout(r, 10));
+      await new Promise((r) => setTimeout(r, 0));
     });
     expect(scroller().hasAttribute("data-rows-released")).toBe(true);
 
