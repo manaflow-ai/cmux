@@ -131,7 +131,6 @@ final class TabContentCache {
             localhost?.isSignInApprovalTab($0) == true
         })
         browserTabs.onIncognitoStartURLStored = { [weak self] tabID in self?.pageInstalls.bump([tabID], installed: false) }
-        browserTabs.isShown = { [weak self] key in self?.shownPages.contains(key) ?? false }
         wireNotices()
     }
 

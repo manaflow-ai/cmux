@@ -1374,6 +1374,8 @@ inputs = [
   "scripts/ci/git_fetch_retry.py",
   "tests/test_submodule_forward_only.py",
   "tests/git_fixture_env.py",
+  "scripts/ci/init-submodule.sh",
+  "scripts/ci/r2-cache.sh",
   ".github/workflows/ci-guards.yml",
 ]
 run = '''
@@ -1384,7 +1386,8 @@ status=0
 python3 scripts/ci/submodule_forward_only.py || status=1
 python3 tests/test_submodule_forward_only.py || status=1
 # A change to the lock, a Ghostty gitlink or the detector also downloads every mirrored copy and checks it.
-git submodule update --init --depth 1 ghostty ghostty-next
+bash scripts/ci/init-submodule.sh ghostty
+bash scripts/ci/init-submodule.sh ghostty-next
 args=()
 if git diff --name-only HEAD^1 HEAD -- scripts/ci/zig-packages.lock scripts/ci/zig_package_mirror.py ghostty ghostty-next | grep -q .; then
   args+=(--online)
