@@ -108,6 +108,8 @@ source "$ROOT_DIR/scripts/ci/lib/notary-auth.sh"
 source "$ROOT_DIR/scripts/ci/lib/notarization-ticket.sh"
 # shellcheck source=lib/notary-wait-recover.sh
 source "$ROOT_DIR/scripts/ci/lib/notary-wait-recover.sh"
+# shellcheck source=lib/staple-retry.sh
+source "$ROOT_DIR/scripts/ci/lib/staple-retry.sh"
 
 if [ ! -d "$APP_PATH/Contents" ]; then
   echo "Signed app not found: $APP_PATH" >&2
@@ -582,7 +584,7 @@ fi
 for unstapled_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
   if [ -e "$unstapled_helper/Contents/MacOS/cmux-screen-sharing" ] && ! "$XCRUN_TOOL" stapler validate "$unstapled_helper" >/dev/null 2>&1; then
     helper_ticket_log="$NOTARY_DIR/dmg-ticket.json"
-    [ -s "$helper_ticket_log" ] || "$XCRUN_TOOL" notarytool log "$DMG_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" > "$helper_ticket_log"
+    [ -s "$helper_ticket_log" ] || notary_log_retry "$DMG_SUBMIT_ID" "$helper_ticket_log"
     if ! verify_ticket_contents_cover_slices "$helper_ticket_log" "$unstapled_helper"; then
       echo "The DMG ticket does not cover the unstapled Screen Sharing helper; refusing to staple" >&2
       exit 1
@@ -591,7 +593,7 @@ for unstapled_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
 done
 # A DMG submission scans nested code and issues a ticket for the exact signed
 # app. Require that independently usable ticket before accepting the artifact.
-"$XCRUN_TOOL" stapler staple "$APP_PATH"
+staple_with_retry "$XCRUN_TOOL" "$APP_PATH"
 # The ticket file ships inside the stapled-app DMG: readable by every user,
 # whatever umask the notary sidecar writers left.
 if [ -f "$APP_PATH/Contents/CodeResources" ]; then chmod 0644 "$APP_PATH/Contents/CodeResources"; fi
@@ -739,7 +741,7 @@ if [ "$STAPLE_APP_IN_DMG" = true ] && [ -n "$STAPLED_DMG_HANDOFF_FILE" ]; then
   exit 0
 fi
 
-"$XCRUN_TOOL" stapler staple "$FINAL_DMG"
+staple_with_retry "$XCRUN_TOOL" "$FINAL_DMG"
 "$XCRUN_TOOL" stapler validate "$FINAL_DMG"
 
 # Validate the delivered app inside the final stapled DMG, not only the source

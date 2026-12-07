@@ -3,6 +3,7 @@ import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextRemote
 import CmuxNextWorkspaceRepair
 import Foundation
@@ -33,6 +34,7 @@ final class MachineRegistry {
     private static let nonCloudIDPrefixes = [SSHHost.machineIDPrefix, ServerReach.machineIDPrefix]
 
     let local: DaemonService
+    @ObservationIgnored let reopenCoordinator = ReopenCoordinator()
     /// Cloud machines in sidebar order (newest last).
     private(set) var cloud = KeyedList<CloudMachineSession>() // by machine id: a lookup is O(1), not a walk (176 machines)
     /// The account's Cloud machine cap from the last `/api/vm` list (nil
@@ -157,6 +159,11 @@ final class MachineRegistry {
     func workspace(id: String) -> (WorkspaceModel, DaemonService)? {
         if let workspace = local.store.workspace(id: id) { return (workspace, local) } // no daemon list for the common case
         return firstRemote { $0.store.workspace(id: id) != nil }.flatMap { daemon in daemon.store.workspace(id: id).map { ($0, daemon) } }
+    }
+
+    /// ``workspace(id:)`` for an observer of one workspace: a listed one comes from the indexes (no store's list is read).
+    func workspace(observingID id: String) -> (WorkspaceModel, DaemonService)? {
+        (local.store.workspace(indexedID: id) != nil ? local : firstRemote { $0.store.workspace(indexedID: id) != nil }).flatMap { d in d.store.workspace(indexedID: id).map { ($0, d) } } ?? workspace(id: id)
     }
 
     /// The daemon holding pane `pane` (by identity): this Mac's by one index lookup, else a remote's (``firstRemote(where:)``).

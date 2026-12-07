@@ -139,6 +139,8 @@ RELEASE_JOBS_FORK_GATED = {
     "restore-historical-notes": "restores nightly-next release notes under the publish lease; runs only on manaflow-ai/cmux (an owner-only job), on the nightly JIT runner",
     "nightly-next-pkg": "builds, signs, notarizes and uploads the pre-warming .pkg on the signing Mac; starts with the owner fork branch",
     "nightly-next-variant-from-r2": "reads the tested DMG back from R2 and uploads the variant artifact; ubuntu-24.04 behind the owner fork branch",
+    "shadow-release-publisher": "writes the shadow appcast and comparison rows under R2's nightly-next/shadow/ (no app reads "
+    "them, #75046); runs only on manaflow-ai/cmux's nightly-next ref (an owner-only job), on cmux-linux",
 }
 
 
@@ -191,16 +193,16 @@ TRUSTED_RUNNER_EXPRESSION = (
     + "'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"
 )
 # The pull-request and issue bots hold write tokens and may be started by an outsider's event, so they lead with the
-# PR control label (cmux-gcp-pr-control-jit-x64: one-job JIT VMs, deleted after the job, no persistent runner
+# PR control label (cmux-need-gate-control: one-job JIT VMs, deleted after the job, no persistent runner
 # registers it) after the fork branch, behind their own switch; the repair workflows lead with the repair label the
 # same way (main's copies, tests/test_ci_write_token_jit_label.py). Either operand turns off with its variable and
 # leaves the trusted selector after it unchanged, so it can only ever add that one literal label.
-PR_CONTROL_FIRST_OPERAND = "vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-gcp-pr-control-jit-x64' || "
-REPAIR_FIRST_OPERAND = "vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || "
+PR_CONTROL_FIRST_OPERAND = "vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-need-gate-control' || "
+REPAIR_FIRST_OPERAND = "vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-need-secret-repair' || "
 # The required merge gates (backend-migrations.yml) run on the reserved gate label alone, a literal no variable moves:
 # one-job GCP JIT VMs, deleted after the job. #70102 dropped its CI_GATE_SKIP_FLEET switch and the fallback after it
 # (goal linux-pickers-gone: no variable picks a Linux runner; #68244 had already retired that fallback's Blacksmith label).
-GATE_LABEL = "cmux-gcp-gate-jit-x64"
+GATE_LABEL = "cmux-need-gate"
 TRUSTED_GATE_EXPRESSION = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{GATE_LABEL}' }}}}"
 # The selector frozen to the label it resolved to (scripts/ci/one_linux_label.py freeze_line, 2026-11-24: CI_TRUSTED_RUNNER
 # held blacksmith-4vcpu-ubuntu-2404 and both skip switches '1'): one listed ephemeral label as a literal, which no
@@ -229,7 +231,7 @@ def trusted_runner_line(workflow: str, line: str) -> bool:
 # fork branch (tests/test_ci_write_token_jit_label.py; #67653 wrote the switch out): a VM made for that one job and
 # deleted after it, which no persistent runner carries and no variable moves. Outsider-triggered jobs only; a
 # merge-gating job still takes trusted_runner_line.
-OUTSIDER_JIT_LABELS = ("cmux-gcp-secret-jit-x64", "cmux-gcp-pr-control-jit-x64")
+OUTSIDER_JIT_LABELS = ("cmux-need-secret", "cmux-need-gate-control")
 OUTSIDER_JIT_LINE = re.compile(r"^\s*runs-on:\s*(?:" + "|".join(
     re.escape(f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{label}' }}}}")
     for label in OUTSIDER_JIT_LABELS) + r")\s*(?:#.*)?$")
@@ -241,16 +243,6 @@ OUTSIDER_JIT_LINE = re.compile(r"^\s*runs-on:\s*(?:" + "|".join(
 # jobs it needs.
 # (workflow, job) -> why a merge-gating job takes another route.
 TRUSTED_RUNNER_EXEMPT = {
-    ("merge-group-policy-checks.yml", "cla-assistant"): (
-        "merge_group-only restatement of a check every queued pull request already passed: one echo "
-        "step, permissions {}, no checkout; it routes on LINUX_RUNNER / RUNNER_POOLS.linux_4, which "
-        "the Linux failover variables can move between providers"
-    ),
-    ("merge-group-policy-checks.yml", "cla-policy-guard"): (
-        "merge_group-only restatement of a check every queued pull request already passed: one echo "
-        "step, permissions {}, no checkout; it routes on LINUX_RUNNER / RUNNER_POOLS.linux_4, which "
-        "the Linux failover variables can move between providers"
-    ),
 }
 # (workflow, job) -> why a job whose name could report a required context only through a part nothing resolves
 # (job_lists_routing.unresolved_name_jobs) is not one. Any other such job counts as merge-gating, so it must take
@@ -1422,7 +1414,6 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             if "needs." in workflow_jobs.runs_on(job)
             for picker in picker_reads_before_fork_branch(workflow_jobs.runs_on(job))
         }
-        self.assertIn(("ci-macos.yml", "late-placement"), reads)
         self.assertIn(("cmux-next-media.yml", "route"), reads)
 
     def test_picker_output_rule_reads_the_producer_gate(self) -> None:
@@ -1903,9 +1894,9 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         self.assertNotEqual(outsider_runner_errors("x.yml", legacy), [])
         self.assertEqual(outsider_runner_errors("language-boundaries.yml", legacy), [])
         # A one-job JIT literal after the fork branch passes; a persistent label or a missing fork branch does not.
-        jit = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}"
+        jit = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}"
         self.assertEqual(outsider_runner_errors("x.yml", f"jobs:\n  a:\n    runs-on: {jit} # ephemeral-required\n"), [])
-        for variant in (jit.replace("cmux-gcp-secret-jit-x64", "cmux-linux"),
+        for variant in (jit.replace("cmux-need-secret", "cmux-linux"),
                         jit.replace("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ", "")):
             with self.subTest(variant=variant):
                 self.assertNotEqual(outsider_runner_errors("x.yml", f"jobs:\n  a:\n    runs-on: {variant}\n"), [])

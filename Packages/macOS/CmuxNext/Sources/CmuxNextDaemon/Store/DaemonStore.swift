@@ -27,10 +27,8 @@ public final class DaemonStore: StateResourceQueries {
             return workspaceList
         }
         set {
-            guard listBeforeLift == nil else {
-                workspaceList = newValue
-                return
-            }
+            snapshotMemo.dropStaleList(comparing: newValue)
+            guard listBeforeLift == nil else { workspaceList = newValue; return }
             let old = workspaceList
             withMutation(keyPath: \.workspaces) { workspaceList = newValue }
             adoptUnread(from: old)
@@ -85,6 +83,8 @@ public final class DaemonStore: StateResourceQueries {
     /// applies a workspace again as it was (``tabListRevision`` moves for both). Not observed: its reader compares
     /// two values.
     @ObservationIgnored public private(set) var paneListRevision: UInt64 = 0
+    /// Lookups of one tab whose readers the store woke since creation (tests: an apply wakes what it changed).
+    @ObservationIgnored public private(set) var tabLookupsWoken = 0
     /// Tabs a pending close only hides while the daemon's read decides (``holdTabs(_:)``); the live tree still lists them.
     @ObservationIgnored var heldTabIDs: Set<String> = []
     public let session = SessionStateStore()
@@ -117,17 +117,12 @@ public final class DaemonStore: StateResourceQueries {
     public internal(set) var confirmedTransactions: [ClientTransactionID] = []
     /// Called once per echoed transaction id, on the main actor.
     @ObservationIgnored public var onTransactionConfirmed: ((ClientTransactionID) -> Void)?
-    /// `whenApplied` callbacks waiting for their transaction's echo.
-    @ObservationIgnored var appliedWaiters: [AppliedWaiter] = []
+    /// `whenApplied` callbacks waiting for their transaction's echo, and the echoes that confirm nothing yet (``AppliedWaits``).
+    @ObservationIgnored var appliedWaits = AppliedWaits()
     /// ``whenLoaded(_:)`` work waiting for the first live snapshot.
     @ObservationIgnored var loadedWaiters: [@MainActor () -> Void] = []
     /// A disconnect was applied: every waiter runs at the next flush.
     @ObservationIgnored var drainAppliedWaiters = false
-    struct AppliedWaiter {
-        var transaction: ClientTransactionID
-        var sequence: UInt64?
-        var body: @MainActor () -> Void
-    }
     /// Called on the main actor, synchronously, once the set of loaded
     /// workspaces changed (one joined or left, or a provisional one was
     /// confirmed): right after the event batch, snapshot, or intent that
@@ -301,30 +296,6 @@ public final class DaemonStore: StateResourceQueries {
         guard let tab = index.tabsBySurface[surface], tab.kind != .remoteTerminal else { return }
         tab.setObservedCwd(directories.note(directory, surface: surface))
     }
-    // The lookups below read `tabListRevision` first, so a tracked caller (a wait for a tab
-    // to appear or move) hears the tab list change; `tab(surface:)` (hot paths) does not
-    // (a wait by surface reads `tabListRevision` itself, as AppServices.locateTab does).
-    public func tab(terminal: TerminalID) -> TabModel? {
-        _ = tabListRevision
-        return index.tabsByTerminal[terminal]
-    }
-    /// The tab of a public terminal id (`term_…`, `CMUX_TUI_TERMINAL_ID`).
-    public func tab(terminalResource id: ResourceID) -> TabModel? {
-        _ = tabListRevision
-        return index.tabsByTerminalResource[id]
-    }
-    /// The tab with durable id `id` (`TabModel.id`).
-    public func tab(id: String) -> TabModel? {
-        _ = tabListRevision
-        return index.tabsByID[id]
-    }
-    /// The tab with durable id or tab resource id `id` (a tab first seen
-    /// without a `tab_` resource id keeps its first id; links name it by
-    /// the resource id).
-    public func tab(idOrResource id: String) -> TabModel? {
-        _ = tabListRevision
-        return index.tabsByID[id] ?? index.tabsByResource[ResourceID(rawValue: id)]
-    }
     /// The pane with public id or pane resource id `id`, in O(1) from the index. A miss reads
     /// `tabListRevision`, so a tracked caller hears a pane come.
     public func pane(idOrResource id: String) -> PaneModel? {
@@ -368,18 +339,6 @@ public final class DaemonStore: StateResourceQueries {
     /// The screen holding pane `handle`.
     public func screen(containing handle: PaneID) -> ScreenModel? {
         index.panesByHandle[handle].flatMap(index.screen(holding:))
-    }
-
-    /// The pane currently holding `surface`.
-    public func pane(containing surface: SurfaceID) -> PaneModel? {
-        _ = tabListRevision
-        return index.tabsBySurface[surface].flatMap(index.pane(holding:))
-    }
-
-    /// The pane holding `tab` (by identity).
-    public func pane(holding tab: TabModel) -> PaneModel? {
-        _ = tabListRevision
-        return index.pane(holding: tab)
     }
 
     /// The workspace that shows tab `id`: the workspace of the pane holding its surface.
@@ -462,8 +421,8 @@ public final class DaemonStore: StateResourceQueries {
         guard !isLoaded else { return }
         withOverlayLifted {
             applyTree(tree)
-            // A launch snapshot is not the live tree: the first live one applies in full.
-            snapshotMemo.reset()
+            // The records equal this tree: the memo the first live tree of the same daemon is diffed against.
+            recordLaunchMemo(tree)
             isProvisional = true
             // Launch snapshot tabs are restored tabs (pages made from them reload).
             restoredTabIDs = currentTabIDs
@@ -623,7 +582,11 @@ public final class DaemonStore: StateResourceQueries {
 
     /// Publishes a tab list change once the visible state is complete.
     func publishTabListChange() {
-        if index.takeTabListChange() { tabListRevision &+= 1 }
+        tabLookupsWoken &+= index.publishTabWaits()
+        if index.takeTabListChange() {
+            tabListRevision &+= 1
+            index.pruneTabWaits(liveTabs: index.tabsByID.count)
+        }
         if index.takePaneListChange() { paneListRevision &+= 1 }
     }
 

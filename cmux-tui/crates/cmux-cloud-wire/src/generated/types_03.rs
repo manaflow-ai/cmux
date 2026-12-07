@@ -670,6 +670,7 @@ wire_enum! {
         GithubRequireOrgAdmin = "github.requireOrgAdmin",
         GithubRepoAllowList = "github.repoAllowList",
         GithubAllowWorkflows = "github.allowWorkflows",
+        GithubAllowPersonalLoginProxy = "github.allowPersonalLoginProxy",
         IntegrationsAllowedProviders = "integrations.allowedProviders",
         McpServer = "mcp.server",
         McpRemoteTransport = "mcp.remoteTransport",

@@ -1488,6 +1488,38 @@ def handle_prompt(rid, params):
                      "content": {"type": "text", "text": "cursor " + json.dumps(res, sort_keys=True)}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    # "elicit-question: Q" asks Q through ACP `elicitation/create` the way
+    # Antigravity's `ask_question` does (`q1` select + `q1_other` write-in) and
+    # echoes the client's JSON reply.
+    if text.startswith("elicit-question:"):
+        question_text = text[16:].strip()
+        res = request("elicitation/create", {
+            "sessionId": sid,
+            "mode": "form",
+            "message": "The agent has a question.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q1": {
+                        "type": "string",
+                        "title": question_text,
+                        "oneOf": [
+                            {"const": "opt_a", "title": "Option A"},
+                            {"const": "opt_b", "title": "Option B"},
+                        ],
+                    },
+                    "q1_other": {
+                        "type": "string",
+                        "title": "Other",
+                        "description": f"Optional free-form answer to: {question_text}",
+                    },
+                },
+            },
+        })
+        update(sid, {"sessionUpdate": "agent_message_chunk",
+                     "content": {"type": "text", "text": "elicit " + json.dumps(res, sort_keys=True)}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     # "gate-ask: PATH" blocks on the FIFO at PATH (as "gate:"), then asks
     # like "ask:"; "drift-ask: MODE" changes its own mode to MODE, then asks.
     # Both let a test change the session between the dispatch and the ask.
@@ -2823,7 +2855,7 @@ def main():
                 "protocolVersion": 1,
                 "_meta": {"steering": {"supported": "1" in (os.environ.get("FAKE_CODEX_STEER"), os.environ.get("FAKE_CLAUDE_STEER"))}},
                 "agentInfo": {"name": os.environ.get("FAKE_AGENT_NAME", "fake"), "version": "0"},
-                "agentCapabilities": {"loadSession": os.environ.get("FAKE_NO_LOAD") != "1", "sessionCapabilities": {} if os.environ.get("FAKE_NO_FORK") == "1" else {"fork": {}},
+                "agentCapabilities": {"loadSession": os.environ.get("FAKE_NO_LOAD") != "1", "sessionCapabilities": {**({} if os.environ.get("FAKE_NO_FORK") == "1" else {"fork": {}}), **({"resume": {}} if os.environ.get("FAKE_SUPPORTS_RESUME") == "1" else {})},
                                       # FAKE_MCP_HTTP=1: it takes HTTP MCP servers, as Codex
                                       # (cmux-codex-acp) and Claude Code do.
                                       **({"mcpCapabilities": {"http": True, "sse": False}} if os.environ.get("FAKE_MCP_HTTP") == "1" else {}),
@@ -2944,7 +2976,15 @@ def main():
                 send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "Internal error", "data": {"details": "no rollout found for thread id " + params["sessionId"]}}})
         elif m == "session/load" and CLAUDE_STORE and not claude_load(params.get("cwd") or os.getcwd(), params["sessionId"]):
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "Internal error", "data": {"details": "No conversation found with session ID: " + params["sessionId"]}}})
-        elif m == "session/load":
+        elif m in ("session/load", "session/resume"):
+            # FAKE_LOAD_ERROR_FILE=<path>: if the file exists, fail with its JSON error object
+            # (allows swapping errors or removing the file to recover across retries in one test).
+            err_file = os.environ.get("FAKE_LOAD_ERROR_FILE")
+            if err_file and os.path.exists(err_file):
+                with open(err_file) as f:
+                    raw_err = json.load(f)
+                send({"jsonrpc": "2.0", "id": rid, "error": raw_err})
+                continue
             # FAKE_LOAD_ERROR=<details>: the load fails as codex-acp does while
             # another Codex holds the thread: "Internal error", the reason in data.details.
             if os.environ.get("FAKE_LOAD_ERROR") and not (
@@ -2952,6 +2992,10 @@ def main():
             ):
                 error = {"code": -32603, "message": "Internal error", "data": {"details": os.environ["FAKE_LOAD_ERROR"]}}
                 send({"jsonrpc": "2.0", "id": rid, "error": error})
+                continue
+            if m == "session/resume":
+                known.add(params["sessionId"])
+                send({"jsonrpc": "2.0", "id": rid, "result": {}})
                 continue
             # FAKE_LOAD_GATE=<path>: the load answers once that file exists, on
             # its own thread, and until then the session is unknown: a prompt
@@ -2980,6 +3024,20 @@ def main():
                 for _ in range(int(os.environ.get("FAKE_LOAD_REPLAY_CHUNKS", "1"))):
                     update(params["sessionId"], {"sessionUpdate": "agent_message_chunk",
                                                  "content": {"type": "text", "text": os.environ["FAKE_LOAD_REPLAY_REPLY"]}})
+            # FAKE_LOAD_REPLAY_FILE=<path>: the history also holds one later turn per line of that
+            # file (`prompt<TAB>reply`), read at each load: what another process ran since.
+            later = os.environ.get("FAKE_LOAD_REPLAY_FILE")
+            if later and os.path.exists(later):
+                with open(later) as f:
+                    for line in f.read().splitlines():
+                        asked, _, said = line.partition("\t")
+                        update(params["sessionId"], {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": asked}})
+                        update(params["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": said}})
+            # FAKE_LOAD_ANSWER=<json>: the load answers with that result, as an `agy` whose account
+            # had not loaded answers: its start mode, fewer modes and options, no models.
+            if os.environ.get("FAKE_LOAD_ANSWER"):
+                send({"jsonrpc": "2.0", "id": rid, "result": json.loads(os.environ["FAKE_LOAD_ANSWER"])})
+                continue
             # FAKE_LOAD_MODE=<id>: the load restores the chat's own mode, as an adapter that keeps
             # it with the conversation does (with FAKE_FULL_ACCESS=1, a full-access one too).
             load_mode = os.environ.get("FAKE_LOAD_MODE")

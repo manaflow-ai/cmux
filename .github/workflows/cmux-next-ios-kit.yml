@@ -215,7 +215,7 @@ jobs:
       lint_result: ${{ steps.scan.outcome }}
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -239,7 +239,7 @@ jobs:
     # A Linux runner: the controller's public route builds on the fleet and this job only waits for the answer, so no
     # Mac sits idle for the build (scripts/ci/fleet_ios_build.py). The hosted fallback never schedules: the job's if:
     # skips outside manaflow-ai.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40  # the reader waits up to 600 s queued plus 1500 s running
     permissions:
       contents: read
@@ -319,7 +319,7 @@ jobs:
     name: CmuxMobileKit iOS simulator test build (build fleet)
     needs: runner
     if: ${{ !cancelled() && needs.runner.result == 'success' && github.repository == 'manaflow-ai/cmux' && contains(fromJSON('["shadow","on"]'), vars.CMUX_IOS_KIT_SIM_FLEET || 'shadow') && contains(fromJSON('["shadow","on"]'), vars.CMUX_IOS_SIM_LINUX || 'shadow') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0'))) && !fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].reuse }}
-    runs-on: cmux-linux
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 90  # the build waits up to 600 s queued plus 1500 s running; the shadow pool run up to 2400 s
     permissions:
       contents: read
@@ -400,7 +400,7 @@ jobs:
     name: CmuxMobileKit tests (macOS swift test, iOS simulator)
     # Runs on every pull request this workflow's paths match (cmux-next-ios/**, the packages CmuxMobileKit links), with
     # no full-ci label: as a Tier B skip, iOS PRs merged untested and were fixed forward over days (Leo, 2026-11-22:
-    # "if 80% of code doesn't have a way of having a proper pr in the hour, then our fucking codebase is not good enough").
+    # "if 80% of code doesn't have a way of having a proper pr in the hour, then our codebase is not good enough").
     # Also skipped before it takes a Mac when it already passed on this tree (the runner job's same-tree decision).
     if: ${{ !cancelled() && needs.runner.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && !fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].reuse }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on) }}
@@ -702,10 +702,13 @@ jobs:
           ' "$client" "$RUNNER_TEMP/sim-linux" > "$RUNNER_TEMP/sim-linux/step.log" 2>&1 &
           echo "submitted in the background (pid $!)"
 
-      # The instant-list bench runs on its own below (no other suite on the cores). So do the suites
-      # that bound wall-clock time or the process footprint: among 2580 parallel tests in one process
-      # they measured their neighbours (reattach 1839 ms < 1000, 5194 ms < 5000, footprint 79 MB < 40 MB
-      # on base runs 45081481908 and 45081946888), each run a different one.
+      # The instant-list bench runs on its own below (no other suite on the cores). So do the tests
+      # that measure the process footprint: among 2580 parallel tests in one process they measured
+      # their neighbours (footprint 79 MB < 40 MB on base run 45081946888). The self-recovery suite
+      # (reattach 1839 ms < 1000, 5194 ms < 5000 on base runs 45081481908 and 45081946888) runs with
+      # the rest since T38: its sessions run on a clock the test moves. Swift Testing's width is the
+      # cores (tests/test_ci_kit_test_width.py): uncapped, a thousand tests in flight made each
+      # one's time limit measure its neighbours.
       # Every test step runs after a red step (`!cancelled()`), so a red Connection notices lint, which reads
       # webviews/ as well, never skips the kit tests: from 2026-11-25 a web-only finding (GitHubConnectCard.tsx)
       # skipped every base run's tests, so the kit's own reds went unseen. The job stays red from the step that
@@ -715,11 +718,15 @@ jobs:
       # CmuxMobileAuthTests, CmuxMobileDesignCoreTests, CmuxMobileModelTests, CmuxMobileNotificationsTests, CmuxMobileRealtimeTests and
       # CmuxMobileTransportTests run on Linux (swift-linux-packages.yml, group ios-kit); the simulator run below skips Realtime and Transport
       # too, and keeps Model for the one test Linux disables and Notifications for its UserNotifications tests.
-        run: swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip TerminalSelfRecoveryTests --skip MockTerminalStreamMemoryTests --skip CmuxMobileAuthTests --skip CmuxMobileDesignCoreTests --skip CmuxMobileModelTests --skip CmuxMobileNotificationsTests --skip CmuxMobileRealtimeTests --skip CmuxMobileTransportTests
+        run: |
+          export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}"
+          swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip MockTerminalStreamMemoryTests --skip CmuxMobileAuthTests --skip CmuxMobileDesignCoreTests --skip CmuxMobileModelTests --skip CmuxMobileNotificationsTests --skip CmuxMobileRealtimeTests --skip CmuxMobileTransportTests
 
       - name: swift test (macOS, measured suites alone)
         if: ${{ !cancelled() }}
-        run: swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter TerminalSelfRecoveryTests --filter MockTerminalStreamMemoryTests
+        env:
+          CMUX_KIT_MEASURED_ALONE: "1"
+        run: swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter MockTerminalStreamMemoryTests --filter AcpmuxHubMemCapTests/residentMemoryStaysFlatFrom1000To10000Chats
 
 
       # LiveCoordinator, the banner and the FFI-backed transport are iOS only, so
@@ -734,8 +741,10 @@ jobs:
         # per-bundle cutover) and the fleet pool runs the rest; with none listed it ends at once.
         if: ${{ !cancelled() && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith')) }}
         # About 3x its usual 10 min: a hung simulator ends the step, not the job's
-        # 60 min with a macOS runner held (run 43604565423, 2026-11-14).
-        timeout-minutes: 30
+        # 60 min with a macOS runner held (run 43604565423, 2026-11-14). 34: the main run's 1500 s bound and the
+        # measured-alone pass's 360 s, each with its 60 s to close its result bundle (scripts/ci/ios-kit-sim-mac-test.sh),
+        # and a minute to set up.
+        timeout-minutes: 34
         working-directory: cmux-next-ios/CmuxMobileKit
         env:
           CMUX_IOS_SIM_LINUX: ${{ vars.CMUX_IOS_SIM_LINUX || 'shadow' }}
@@ -817,7 +826,7 @@ jobs:
       - name: xcodebuild test (iOS simulator, Mac fallback)
         id: ios-sim-fallback
         if: ${{ !cancelled() && (vars.CMUX_IOS_SIM_LINUX || 'shadow') == 'on' && steps.sim-linux.outputs.verdict == 'none' && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith')) }}
-        timeout-minutes: 30
+        timeout-minutes: 34  # as the step above: the main run's bound plus the measured-alone pass
         working-directory: cmux-next-ios/CmuxMobileKit
         env:
           REASON: ${{ steps.sim-linux.outputs.reason }}
@@ -860,7 +869,7 @@ jobs:
         if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         # Advisory, as the macOS bench above.
         continue-on-error: true
-        # The same bound as the test step above: a hung simulator ends the step.
+        # A hung simulator ends the step (the bench has no measured-alone pass: 30 min, as the test step had).
         timeout-minutes: 30
         working-directory: cmux-next-ios/CmuxMobileKit
         env:
@@ -984,7 +993,7 @@ jobs:
     needs: [runner, kit-tests]
     name: CmuxMobileKit iOS simulator tests (fleet pool)
     if: ${{ !cancelled() && needs.runner.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name != 'pull_request' && contains(fromJSON('["shadow","on"]'), vars.CMUX_IOS_SIM_LINUX || 'shadow') && contains(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on, 'blacksmith') }}
-    runs-on: cmux-linux
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -1101,7 +1110,7 @@ jobs:
   base-red-notice:
     needs: kit-tests
     if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && needs.kit-tests.result == 'failure' }}
-    runs-on: cmux-linux
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       actions: read

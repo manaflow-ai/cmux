@@ -141,10 +141,15 @@ restore() {
   # It reads the names with a default and is cleared once the overlay is removed below.
   trap '[[ -z "${overlay:-}" ]] || rm -rf -- "$overlay" "$overlay.stamp" "$overlay.stamp.list"' EXIT
   trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
-  bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" \
-    || echo "clippy base seed: dependency entry not restored"
-  bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-" \
-    || echo "clippy base seed: workspace delta not restored"
+  # Each archive has its own destination. Wait for both before applying the overlay.
+  # Keep these as direct children so r2-cache can detect if this restore was killed.
+  local deps_pid overlay_pid
+  GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" &
+  deps_pid=$!
+  GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-" &
+  overlay_pid=$!
+  wait "$deps_pid" || echo "clippy base seed: dependency entry not restored"
+  wait "$overlay_pid" || echo "clippy base seed: workspace delta not restored"
   # x86_64-unknown-linux-gnu as the clippy job's warm target: libghostty-vt is built for baseline x86-64 (CMUX_GHOSTTY_VT_ZIG_CPU).
   local delta=""
   if [[ -n "$(find "$overlay" -mindepth 1 -print -quit 2>/dev/null)" ]] \

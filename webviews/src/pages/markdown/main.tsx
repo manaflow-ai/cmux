@@ -24,6 +24,8 @@ import {
   MARKDOWN_RUN_ALL_OP,
   MARKDOWN_RUN_BLOCK_OP,
   MARKDOWN_SELECTION_OP,
+  MARKDOWN_SEND_ALL_OP,
+  MARKDOWN_SEND_TARGETS_OP,
   MARKDOWN_SET_TABLE_WIDTHS_OP,
   resolveImageURL,
 } from "./host";
@@ -32,6 +34,9 @@ import { LinkRouter } from "./linkRouter";
 import { LinkResolver, type ResolvedLink } from "./links";
 import { htmlPreview } from "./htmlPreview";
 import { MarkdownPage } from "./MarkdownPage";
+import { MarkdownAnnotations, type MarkdownAnnotationHost } from "./MarkdownAnnotations";
+import { sendTargetsOf } from "../../annotations/sendTargets";
+import { type FileAnnotation, receiveFileAnnotations } from "./fileAnnotationStore";
 import { LinkOverlays } from "./overlays";
 import { Outline } from "./outline";
 import { MarkdownStore } from "./store";
@@ -295,13 +300,22 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
   });
   const find = bindMarkdownFind(store, scroller);
   // A callback ref: React calls it with the element on mount and null on unmount.
+  // The page's own annotations of the shown file, kept until sent.
+  const annotationHost = markdownAnnotationHost(
+    client,
+    () => editor,
+    scroller,
+    () => store.getState().config?.path,
+  );
   // Another document (a link, back, a reload from disk) brings its own comments in its config.
   let shownConfig = store.getState().config;
   store.subscribe(() => {
     const next = store.getState().config;
     if (next === shownConfig) return;
+    const opened = next?.path !== shownConfig?.path;
     shownConfig = next;
     editor?.setComments(parseComments(next?.comments));
+    if (opened) annotationHost.follow(next?.path);
   });
   const editorRef = (element: HTMLDivElement | null) => {
     if (!element) {
@@ -413,6 +427,7 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
         outline={outline}
         onPrint={printDocument}
       />
+      <MarkdownAnnotations host={annotationHost} strings={strings} />
     </UiProvider>,
   );
   void store.start();
@@ -487,4 +502,65 @@ function parseJSON(text: string | undefined): unknown {
   } catch {
     return null;
   }
+}
+
+/** What the page's annotations need (MarkdownAnnotations.tsx): the rich editor's document, and the
+ *  host's send. The page keeps its annotations, per file, until they are sent: they never go into a
+ *  chat's draft (Lucas, 2026-12-06: "for markdown we don't show them in the chat, we only send them").
+ *  A send (the dock's or one annotation's) hands them to the chosen pane as one message. */
+function markdownAnnotationHost(
+  client: PageClient | null,
+  editor: () => MarkdownEditor | null,
+  scroller: () => HTMLElement | null,
+  path: () => string | undefined,
+): MarkdownAnnotationHost & { follow(path: string | undefined): void } {
+  // Each file's annotations, for the page's life: another file and back shows them again.
+  const kept = new Map<string, FileAnnotation[]>();
+  // Only the file shown now: a send that ends after another file opened keeps its list, unshown.
+  const publish = (shown: string | undefined) =>
+    queueMicrotask(() => {
+      if (shown !== path()) return;
+      receiveFileAnnotations({ annotations: shown ? (kept.get(shown) ?? []) : [] }, shown);
+    });
+  const edit = (shown: string | undefined, next: (list: FileAnnotation[]) => FileAnnotation[]) => {
+    if (!shown) return;
+    kept.set(shown, next(kept.get(shown) ?? []));
+    publish(shown);
+  };
+  return {
+    root: () => editor()?.editorView()?.dom ?? null,
+    scroller,
+    path,
+    lines: () => editor()?.selectionQuote() ?? null,
+    follow(shown) {
+      receiveFileAnnotations({ annotations: shown ? (kept.get(shown) ?? []) : [] }, shown);
+    },
+    annotate(change) {
+      edit(path(), (list) => {
+        if (change.op === "remove") return list.filter((item) => item.id !== change.id);
+        if (change.op === "send") return list.filter((item) => item.id !== change.annotation.id);
+        return list.some((item) => item.id === change.annotation.id)
+          ? list.map((item) => (item.id === change.annotation.id ? change.annotation : item))
+          : [...list, change.annotation];
+      });
+    },
+    async sendTargets() {
+      if (!client) return null;
+      return sendTargetsOf(await client.call(MARKDOWN_SEND_TARGETS_OP, {}));
+    },
+    async sendAll(target, annotations) {
+      const shown = path();
+      const ok = client
+        ? await client.call(MARKDOWN_SEND_ALL_OP, { ...(target ? { target } : {}), annotations }).then(
+            () => true,
+            () => false,
+          )
+        : true;
+      if (ok) {
+        const sent = new Set(annotations.map((item) => item.id));
+        edit(shown, (list) => list.filter((item) => !sent.has(item.id)));
+      }
+      return ok;
+    },
+  };
 }

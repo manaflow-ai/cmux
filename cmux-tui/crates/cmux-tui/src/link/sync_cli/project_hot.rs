@@ -16,7 +16,9 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use cmux_projection::manifest::{Kind, Manifest};
+use cmux_projection::manifest::Kind;
+#[cfg(test)]
+use cmux_projection::manifest::Manifest;
 use serde_json::{Value, json};
 
 use super::project_back::{dial_answer_within, field};
@@ -43,6 +45,7 @@ pub(super) fn enabled_by(value: Option<&str>) -> bool {
 /// the folder, newest first), then the newest files; files only, none kept on the Mac, at most
 /// [`MAX_FILES`] files and [`MAX_BYTES`] bytes (a file past the bytes left is skipped, the next
 /// may fit).
+#[cfg(test)]
 pub(super) fn pick(manifest: &Manifest, dirty: &[String]) -> Vec<String> {
     let mut picker = Picker { manifest, picked: Vec::new(), seen: HashSet::new(), bytes: 0 };
     for name in INSTRUCTIONS {
@@ -78,10 +81,100 @@ pub(super) fn pick(manifest: &Manifest, dirty: &[String]) -> Vec<String> {
     picker.picked
 }
 
+/// Catalog-backed variant of [`pick`]: reads only the instruction subtrees, `dirty`, and the
+/// preselected `newest` file indices tracked during Pass 2, without holding a `Manifest` in RAM.
+pub(super) fn pick_catalog(
+    catalog: &super::project::catalog::Catalog,
+    dirty: &[String],
+    newest: &[u32],
+) -> Vec<String> {
+    let mut picker = CatalogPicker { catalog, picked: Vec::new(), seen: HashSet::new(), bytes: 0 };
+    for name in INSTRUCTIONS {
+        if let Some(index) = catalog.resolve(name) {
+            picker.walk(index);
+        }
+    }
+    let mut changed: Vec<(i64, u32)> = dirty
+        .iter()
+        .filter_map(|path| catalog.resolve(path))
+        .map(|index| {
+            let mtime =
+                catalog.entry(index).ok().flatten().map_or(i64::MIN, |entry| entry.mtime_ns);
+            (mtime, index)
+        })
+        .collect();
+    changed.sort_by_key(|&(mtime, _)| std::cmp::Reverse(mtime));
+    for (_, index) in changed {
+        picker.add(index);
+    }
+    if !picker.full() {
+        for &index in newest {
+            if picker.full() {
+                break;
+            }
+            picker.add(index);
+        }
+    }
+    picker.picked
+}
+
+struct CatalogPicker<'a> {
+    catalog: &'a super::project::catalog::Catalog,
+    picked: Vec<String>,
+    seen: HashSet<u32>,
+    bytes: u64,
+}
+
+impl CatalogPicker<'_> {
+    fn full(&self) -> bool {
+        self.picked.len() >= MAX_FILES
+    }
+
+    fn walk(&mut self, index: u32) {
+        let Ok(Some(entry)) = self.catalog.entry(index) else {
+            return;
+        };
+        match entry.kind {
+            Kind::File => self.add(index),
+            Kind::Dir => {
+                let (first, count) = (entry.first_child, entry.children);
+                for child in first..first.saturating_add(count) {
+                    if self.full() {
+                        return;
+                    }
+                    self.walk(child);
+                }
+            }
+            Kind::Link => {}
+        }
+    }
+
+    fn add(&mut self, index: u32) {
+        let Ok(Some(entry)) = self.catalog.entry(index) else {
+            return;
+        };
+        if self.full()
+            || entry.kind != Kind::File
+            || self.catalog.is_kept_home(index)
+            || self.bytes.saturating_add(entry.size) > MAX_BYTES
+            || !self.seen.insert(index)
+        {
+            return;
+        }
+        let Ok(path) = self.catalog.path_of(index) else {
+            return;
+        };
+        self.bytes = self.bytes.saturating_add(entry.size);
+        self.picked.push(path);
+    }
+}
+
+#[cfg(test)]
 fn mtime(manifest: &Manifest, index: u32) -> i64 {
     manifest.entry(index).map_or(i64::MIN, |entry| entry.mtime_ns)
 }
 
+#[cfg(test)]
 struct Picker<'a> {
     manifest: &'a Manifest,
     picked: Vec<String>,
@@ -89,6 +182,7 @@ struct Picker<'a> {
     bytes: u64,
 }
 
+#[cfg(test)]
 impl Picker<'_> {
     fn full(&self) -> bool {
         self.picked.len() >= MAX_FILES
@@ -136,12 +230,17 @@ pub(super) fn dirty(folder: &Path) -> Vec<String> {
         &["ls-files", "-z", "--others", "--exclude-standard"],
     ];
     for args in runs {
-        let Ok(out) = super::git_back::local(folder).args(args).output() else { continue };
-        if !out.status.success() {
+        // Bounded and never a lazy fetch: `diff HEAD` in a partial clone fetched every blob it
+        // lacked, and a big checkout's runs went on for minutes.
+        let Ok((0, mut out)) = super::git_back::git_read::bounded(folder, args) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if std::io::Read::read_to_end(&mut out, &mut bytes).is_err() {
             continue;
         }
         paths.extend(
-            out.stdout
+            bytes
                 .split(|&byte| byte == 0)
                 .filter(|path| !path.is_empty())
                 .filter_map(|path| std::str::from_utf8(path).ok().map(str::to_owned)),
@@ -177,10 +276,10 @@ pub(super) fn warm(socket: &Path, name: &str, paths: &[String]) {
     let ms = started.elapsed().as_millis();
     match answer.map(outcome) {
         Ok(Ok(Some(data))) => {
-            eprintln!("cmux link project: warmed {} files in {ms} ms: {data}", paths.len())
+            eprintln!("cmux link project: warmed {} files in {ms} ms: {data}", paths.len());
         }
         Ok(Ok(None)) => {
-            eprintln!("cmux link project: the machine does not warm (older than projection.warm)")
+            eprintln!("cmux link project: the machine does not warm (older than projection.warm)");
         }
         Ok(Err(answer)) => eprintln!("cmux link project: the warm was refused: {answer}"),
         Err(error) => eprintln!("cmux link project: no warm: {error:#}"),

@@ -16,10 +16,19 @@
 // A Cloud chat's prompt whose turn has a machine checkpoint taken before it ran adds Back to before
 // this turn after Fork (MessageActions.tsx RewindButton): one click puts the machine back there.
 import {
+  parseAnnotatedPrompt,
+  rememberSentAnnotations,
+  withoutAnnotationsBlock,
+  withoutAnnotationsRow,
+  withRequest,
+} from "../annotations/annotationModel";
+import { AnnotationChip } from "../annotations/AnnotationChip";
+import {
   Fragment,
   memo,
   useCallback,
   useContext,
+  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
@@ -34,6 +43,8 @@ import { liftInlineImages, withoutDataUris } from "../inlineImages";
 import { PendingDelivery } from "./PromptDelivery";
 import { resendsItself, usePendingShown } from "./promptDeliveryModel";
 import { ImageIcon, Pencil } from "./icons";
+import { Button } from "../../../ui/Button";
+import { Tooltip } from "../../../ui/Tooltip";
 import { ImageViewerContext } from "./imageViewerContext";
 import { useStableImage } from "./imageEntries";
 import { PromptText } from "./PromptText";
@@ -79,7 +90,16 @@ export function UserBubble({
   // Only a skill in the chat's list reads so (skillWords.ts).
   const skills = useContext(SkillWordsContext);
   // A linked file's note ("Attached file: …") went to the agent only too (userBubbleModel.ts).
-  const row = useMemo(() => shownSkills(withoutFileNotes(withoutVideoFrames(given)), skills), [given, skills]);
+  // Response annotations went before the words as one block (annotations/annotationModel.ts): the
+  // bubble draws the person's words and, over them, the annotations' chip.
+  const annotated = useMemo(() => parseAnnotatedPrompt(given.text ?? givenText), [given.text, givenText]);
+  useEffect(() => {
+    if (annotated?.annotations.length) rememberSentAnnotations(annotated.annotations);
+  }, [annotated]);
+  const row = useMemo(
+    () => shownSkills(withoutFileNotes(withoutVideoFrames(withoutAnnotationsRow(given))), skills),
+    [given, skills],
+  );
   // Read before the frames go: a video's note and first frame are its tile (sentVideos.ts).
   const videos = useMemo(() => sentVideosOf(given), [given]);
   // A repo tour's prompt reads as its first line; the rest is agent instructions (repoTour/).
@@ -88,7 +108,11 @@ export function UserBubble({
       tourBubbleText(givenText) ??
       withoutSkillDollars(
         withoutAttachedFileNotes(
-          withoutFramesNotes(givenText, frameTextOf(rowImageNames(given)), !given.pasted?.length),
+          withoutFramesNotes(
+            withoutAnnotationsBlock(givenText),
+            frameTextOf(rowImageNames(given)),
+            !given.pasted?.length,
+          ),
         ),
         skills,
       ),
@@ -196,7 +220,11 @@ export function UserBubble({
         onSend={async (value) => {
           if (!edit || through === undefined) return;
           // Skills go as `/$name` again, a named skill keeping its name where a command shares it, and skills added in the editor too.
-          const sent = withSkillDollars(value, skills, pickedSkillsOf(given.text ?? givenText, skills));
+          // A prompt that went with response annotations goes again with them (annotationModel.ts).
+          const sent = withRequest(
+            given.text ?? givenText,
+            withSkillDollars(value, skills, pickedSkillsOf(given.text ?? givenText, skills)),
+          );
           if (await edit.send(row.id, through, sent)) setEditing(false);
         }}
       />
@@ -210,9 +238,11 @@ export function UserBubble({
       <ForkButton onFork={() => undefined} unavailable={t("turn.forkLatestOnly")} />
     ) : null;
   // A prompt whose turn has not ended yet gets Edit and Fork when it ends (editPrompt.ts: both read
-  // the turn summary after it). Their places are kept from the send, so the row never widens and
-  // Copy never jumps left as the turn ends (snappy-bench `compaction`: a `/compact` turn ends within
-  // its watch).
+  // the turn summary after it). Until then they draw dimmed in their places and say why, so the row
+  // never widens and Copy never jumps left as the turn ends (snappy-bench `compaction`: a `/compact`
+  // turn ends within its watch), and the row's last glyph still ends on the bubble's edge. Their
+  // places were invisible boxes before, which left the shown age and Copy two buttons short of the
+  // bubble's edge under every prompt of a running turn (https://github.com/manaflow-ai/cmux/issues/74115).
   const awaitsTurn = own === undefined && !row.failed && !row.queued;
   const keepsEdit =
     awaitsTurn && through === undefined && edit !== undefined && row.steer === undefined && Boolean(row.text);
@@ -222,7 +252,7 @@ export function UserBubble({
   const showsLegacyImages = legacyBands && (Boolean(row.images?.length) || videos.length > 0);
   const showsLegacyFiles = legacyBands && Boolean(files?.length);
   // A prompt held while its agent starts keeps the footer too (time and Copy), so nothing moves
-  // once it goes (Leo, 2026-11-01: "then the stupid ass layout shift").
+  // once it goes (Leo, 2026-11-01: "then the stupid bad layout shift").
   const footer = (!row.failed || resendsItself(row.delivery)) && Boolean(text || hasAttachment || pending);
   // A prompt with no recorded place for its attachments (sent before placing, or from a composer in
   // the strip view) draws them at the end of its bubble in the inline view, never in a band over it.
@@ -260,6 +290,11 @@ export function UserBubble({
   );
   return (
     <>
+      {annotated?.annotations.length ? (
+        <div className="cv-user__annotations">
+          <AnnotationChip annotations={annotated.annotations} readOnly />
+        </div>
+      ) : null}
       {!legacyInBubble && legacyAttachments}
       {looseImages.length > 0 && <SentImages images={looseImages} />}
       {stripMedia.length > 0 && (
@@ -343,9 +378,9 @@ export function UserBubble({
                       <Pencil size={ROW_ICON} />
                     </button>
                   )}
-                  {keepsEdit && <ReservedAction />}
+                  {keepsEdit && <UnavailableEdit reason={t("turn.afterTurnEnds")} />}
                   {forkButton}
-                  {keepsFork && <ReservedAction />}
+                  {keepsFork && <ForkButton onFork={() => undefined} unavailable={t("turn.afterTurnEnds")} />}
                   <RewindButton rowId={row.id} />
                   <PinButton rowId={row.id} bookmark />
                 </>
@@ -373,9 +408,24 @@ function shownSkills(row: AcpmuxRow, skills: SkillCatalog): AcpmuxRow {
   };
 }
 
-/// An action's place, kept until the action arrives: a compact icon button's box, unseen and inert.
-function ReservedAction() {
-  return <span className="cv-iconbtn cv-iconbtn--compact cv-iconbtn--reserved" aria-hidden="true" />;
+/// Edit before it can be used: the Edit button's box and glyph, dimmed, its tooltip saying why
+/// (`reason`, ui/Tooltip), as ForkButton's `unavailable` draws Fork. Nothing happens on a click.
+function UnavailableEdit({ reason }: { reason: string }) {
+  const t = useT();
+  return (
+    <Tooltip label={reason}>
+      <Button
+        bare
+        type="button"
+        className="cv-iconbtn cv-iconbtn--compact cv-message-edit"
+        aria-label={`${t("message.edit")}: ${reason}`}
+        aria-disabled="true"
+        data-edit-state="unavailable"
+      >
+        <Pencil size={ROW_ICON} />
+      </Button>
+    </Tooltip>
+  );
 }
 
 function UserFooter({

@@ -338,3 +338,41 @@ fn antigravity_network_and_transient_entity_not_found_errors_are_continued() {
         "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found"
     ));
 }
+
+/// The three failed first replies seen on moved Cloud chats, each a code of its own.
+#[test]
+fn failure_cause_names_the_moved_chats_first_replies() {
+    use super::failure_cause;
+    assert_eq!(
+        failure_cause(
+            "Claude is not signed in here. This Cloud machine's Claude has no model route"
+        ),
+        "cloud.not_signed_in"
+    );
+    assert_eq!(
+        failure_cause("remote chain refused: the sandbox canary shows no sandbox"),
+        "cloud.sandbox_refused"
+    );
+    assert_eq!(
+        failure_cause("API Error: 400 No cmux inference gateway is online for this team"),
+        "gateway.offline"
+    );
+    assert_eq!(failure_cause("API Error: 529 overloaded_error"), "capacity");
+    assert_eq!(failure_cause("You've hit your limit · resets 3pm"), "rate_limit");
+    assert_eq!(failure_cause("something else"), "unknown");
+}
+
+#[test]
+fn cloud_v2_timeouts_and_outages_are_transport_errors() {
+    for m in [
+        "Cloud did not answer within 20 s (the chat's log). Try again.",
+        "Cloud did not answer within 20 s (the chat's thread). Try again.",
+        "Cloud is not available right now",
+        "Cloud is not reachable at http://127.0.0.1:4791",
+        "This chat's machine did not answer. Try again in a moment.",
+    ] {
+        assert!(is_transport_error(m), "{m}");
+        assert_eq!(transient_cause(m), Some("transport"), "{m}");
+        assert_eq!(resume_cause(m, m), Some("transport"), "{m}");
+    }
+}

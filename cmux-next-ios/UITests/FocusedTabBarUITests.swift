@@ -8,7 +8,7 @@ import XCTest
 ///   through the same router and `ShellModel.open(target:)`),
 /// - a row tap on Workspaces, then the composer's keyboard, the app sent to the background and
 ///   back, and an edge swipe let go early (the pop cancels),
-/// - a Feed row (its chat) and the Chief row on Home,
+/// - a Feed row (its chat), and a link to Chief (the Chief tab's root, its bar shown),
 /// - the launch restore of the last workspace.
 ///
 /// Each check prints a `CMUX_FOCUS_TABBAR` line; a failure attaches the screen.
@@ -32,14 +32,21 @@ final class FocusedTabBarUITests: XCTestCase {
         ("cmux://agent/claude/mock-t-claude?host=mac-studio", "ws-cmux"),
     ]
 
+    /// A link to the main Chief's conversation (the mock Chief's id): the Chief tab, whose root it is.
+    static let chiefLink = "cmux://conversation/conv_chief_local"
+
     @MainActor
-    func launch(restore: Bool = false, tab: String? = "home") -> XCUIApplication {
+    func launch(restore: Bool = false, tab: String? = "chief") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if let tab { app.launchArguments += ["-cmux-mobile-tab", tab] }
         if !restore { app.launchArguments += ["-cmux-mobile-no-restore"] }
         // The app's DEBUG tab bar probe: the real UITabBar's state, not the accessibility tree's.
         app.launchArguments += ["-cmux-mobile-tabbar-probe"]
+        // The address capsule this test drives (Settings › Horizontal tabs off).
+        app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
+        // The Feed tab this test walks (FeedGate: hidden unless a DEV build's features.feed is on).
+        app.launchArguments += ["-devswitch.features.feed", "on"]
         app.launch()
         app.passFirstRunSetup()
         return app
@@ -132,13 +139,13 @@ final class FocusedTabBarUITests: XCTestCase {
     // MARK: Paths
 
     /// A link opens its workspace from every root tab and over another workspace (the
-    /// reported bug: Home, `cmux://tab/…`, the workspace shown over the bar).
+    /// reported bug: Home, now Chief, `cmux://tab/…`, the workspace shown over the bar).
     @MainActor
     func testLinksFromEveryTabNeverShowTheTabBar() {
         let app = launch()
         expectRoot(app, "launch")
         for round in 1...3 {
-            for (index, origin) in ["Home", "Feed", "Settings", "Workspaces"].enumerated() {
+            for (index, origin) in ["Chief", "Feed", "Settings", "Workspaces"].enumerated() {
                 let link = Self.links[(round + index) % Self.links.count]
                 select(app, origin)
                 app.open(URL(string: link.url)!)
@@ -191,9 +198,10 @@ final class FocusedTabBarUITests: XCTestCase {
         attach(app, "rows-end")
     }
 
-    /// A Feed row opens its chat; the Chief row on Home its conversation.
+    /// A Feed row opens its chat (bar gone); a link to Chief opens the Chief tab, whose root is
+    /// the main Chief's conversation (bar shown, as on every tab's root).
     @MainActor
-    func testFeedChatAndHomeConversation() {
+    func testFeedChatAndChiefLink() {
         let app = launch(tab: "feed")
         for round in 1...3 {
             select(app, "Feed")
@@ -204,16 +212,14 @@ final class FocusedTabBarUITests: XCTestCase {
             expectFocusedWithoutPage(app, "r\(round)-feed-chat")
             edgeSwipe(app, commit: true)
             expectRoot(app, "r\(round)-feed-back")
-            select(app, "Home")
-            app.open(URL(string: "cmux://conversation/home/message/m1")!)
-            expectFocusedWithoutPage(app, "r\(round)-home-conversation")
-            edgeSwipe(app, commit: true)
-            if !app.tabBars.firstMatch.waitForExistence(timeout: 3) {
-                // Chief's page hides the navigation bar: its own back control.
-                let back = app.buttons["Back"].firstMatch
-                if back.exists { back.tap() } else { print("CMUX_FOCUS_TABBAR r\(round)-home-back: no way back (swipe and Back)") }
-            }
-            expectRoot(app, "r\(round)-home-back")
+            select(app, "Settings")
+            // The main Chief's conversation (the mock Chief's, `conv_chief_local`).
+            app.open(URL(string: Self.chiefLink)!)
+            let chiefSelected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: app.tabBars.buttons["Chief"])
+            XCTAssertEqual(XCTWaiter.wait(for: [chiefSelected], timeout: 15), .completed, "r\(round): the link opens the Chief tab")
+            expectRoot(app, "r\(round)-chief-link-root")
+            XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 10),
+                          "r\(round): the Chief tab's root is the conversation")
         }
     }
 
@@ -252,9 +258,11 @@ final class FocusedTabBarUITests: XCTestCase {
     }
 
     /// Pages pushed inside a focused screen keep the bar hidden: the page menu's pages when the
-    /// workspace lists them (Search Agent Chats, Screens, Panes), the agent tab's diff, Chief's
-    /// info. Then a link to Home's conversation while a workspace is up, Home's root (bar shown),
-    /// and Workspaces selected again (its workspace with the bar hidden, or its list with it shown).
+    /// workspace lists them (Search Agent Chats; Screens and Panes are in no menu until those
+    /// pages are redesigned), the agent tab's diff. Then a link to Chief while a workspace is up:
+    /// the Chief tab's root, the main Chief's conversation (bar shown), Chief's info pushed on it
+    /// and back; and Workspaces selected again (its workspace with the bar hidden, or its list
+    /// with it shown).
     @MainActor
     func testPagesPushedInsideAFocusedScreen() {
         let app = launch(tab: "workspaces")
@@ -265,7 +273,7 @@ final class FocusedTabBarUITests: XCTestCase {
             row.tap()
             expectFocused(app, "workspace.ws-cmux", "r\(round)-inner-open")
             var opened = 0
-            for title in ["Search Agent Chats", "Screens", "Panes"] {
+            for title in ["Search Agent Chats"] {
                 let menu = app.buttons["Page Menu"].firstMatch
                 guard menu.waitForExistence(timeout: 5), menu.isHittable else { break }
                 menu.tap()
@@ -282,7 +290,7 @@ final class FocusedTabBarUITests: XCTestCase {
                 expectFocused(app, "workspace.ws-cmux", "r\(round)-inner-\(title)-back")
             }
             // The agent tab's change summary pushes the diff inside the workspace (mock data has no
-            // Screens, Panes or agent chats in the page menu): this page must open.
+            // agent chats in the page menu): this page must open.
             let review = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Review'")).firstMatch
             XCTAssertTrue(review.waitForExistence(timeout: 10), "r\(round): no Review in the agent tab")
             if review.exists {
@@ -293,24 +301,25 @@ final class FocusedTabBarUITests: XCTestCase {
                 expectFocused(app, "workspace.ws-cmux", "r\(round)-inner-diff-back")
             }
             XCTAssertGreaterThan(opened, 0, "no page opened inside the workspace")
-            // Another tab's conversation over the open workspace, then Chief's info inside it.
-            app.open(URL(string: "cmux://conversation/home/message/m1")!)
-            expectFocusedWithoutPage(app, "r\(round)-cross-tab-conversation")
-            let info = app.buttons["Chief"].firstMatch
+            // A link to Chief over the open workspace: the Chief tab's root, then Chief's info on it.
+            app.open(URL(string: Self.chiefLink)!)
+            expectRoot(app, "r\(round)-cross-tab-chief-root")
+            XCTAssertTrue(app.tabBars.buttons["Chief"].isSelected, "r\(round): the link opens the Chief tab")
+            let info = app.descendants(matching: .any)["conversation.header.name"].firstMatch
             if info.waitForExistence(timeout: 5), info.isHittable {
                 info.tap()
-                expectFocusedWithoutPage(app, "r\(round)-chief-info")
+                XCTAssertTrue(app.descendants(matching: .any)["chief.settings.title"].waitForExistence(timeout: 10),
+                              "r\(round): Chief's info is pushed over the conversation")
+                attach(app, "r\(round)-chief-info")
                 edgeSwipe(app, commit: true)
-                expectFocusedWithoutPage(app, "r\(round)-chief-info-back")
+                if !app.descendants(matching: .any)["chief.settings.title"].waitForNonExistence(timeout: 5) {
+                    let back = app.buttons["Back"].firstMatch
+                    if back.exists { back.tap() }
+                }
             } else {
-                print("CMUX_FOCUS_TABBAR r\(round)-chief-info: SKIPPED (no Chief button)")
+                print("CMUX_FOCUS_TABBAR r\(round)-chief-info: SKIPPED (no header name)")
             }
-            edgeSwipe(app, commit: true)
-            if !app.tabBars.firstMatch.waitForExistence(timeout: 3) {
-                let back = app.buttons["Back"].firstMatch
-                if back.exists { back.tap() }
-            }
-            expectRoot(app, "r\(round)-home-root-after-workspace")
+            expectRoot(app, "r\(round)-chief-root-after-workspace")
             // Back on Workspaces: its workspace (bar hidden) or its list (bar shown).
             select(app, "Workspaces")
             if app.descendants(matching: .any)["workspace.ws-cmux"].waitForExistence(timeout: 5) {

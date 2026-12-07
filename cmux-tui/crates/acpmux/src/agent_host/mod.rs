@@ -34,6 +34,8 @@ mod persisted_format_tests;
 #[cfg(unix)]
 pub(crate) mod proc_table;
 pub mod program_wait;
+#[cfg(test)]
+pub(crate) mod record_loads;
 #[cfg(unix)]
 pub(crate) mod record_watch;
 #[cfg(all(test, acpmux_tests_rest, unix))]
@@ -597,6 +599,8 @@ pub fn random_hex(bytes: usize) -> Result<String> {
 
 /// Every record in `dir`: those this build reads, and those it cannot.
 pub fn load_records(dir: &Path) -> Result<(Vec<(PathBuf, HostRecord)>, Vec<UnreadableRecord>)> {
+    #[cfg(test)]
+    record_loads::count();
     // Debug builds only: while the file `ACPMUX_TEST_HOST_RECORDS_FAIL_FILE` names exists, the
     // records cannot be read, as on a disk that fails, so the daemon's integration tests can drive
     // that path. Release builds have no seam.

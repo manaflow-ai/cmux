@@ -14,7 +14,7 @@ on every attempt, event and picker output, takes one of three labels that only t
 except the tail jobs that hold a release key (Sentry, content signing, R2, a GitHub App key, the pr-media terms) and
 whose whole-Mac hold on the trusted signing runner would be long or wait-bound
 (test_nightly_owned_minis_only.HOSTED_TAIL_JOBS): the mini's nightly-only runners are shared and persistent, so these
-take an ephemeral one-job JIT VM (cmux-gcp-nightly-jit-x64) on every attempt, never GitHub-hosted Ubuntu (it starts
+take an ephemeral one-job JIT VM (cmux-need-secret-nightly) on every attempt, never GitHub-hosted Ubuntu (it starts
 nothing in manaflow-ai; Leo, 2026-11-21: "the ci must flow") and never Blacksmith, and they run only outside the push
 group. republish-nightly-deltas takes the signer only on nightly-next; classic and RC runs take the JIT VM
 (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED), as their release uploads may wait out the rate limit.
@@ -57,19 +57,20 @@ VISUAL_GATE = {"route-visual-gate-nightly", "macos-matrix-nightly"}
 # resolve-nightly-cmux-tui-client and published-build hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917),
 # so off their pinned first attempt they take the one mini, never cmux-linux, which pull request jobs share.
 LINUX_POOL_JOBS = {"prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
-                   "check-nightly-webviews", "early-nightly-webviews"}
+                   "check-nightly-webviews", "early-nightly-webviews", "nightly-next-hedge-verdict",
+                   "place-nightly-next-hedge"}
 # report-nightly-shelf-red holds issues: write, so it takes the nightly mini like the other nightly report jobs.
 # RFD 0021: the essential ones (test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS) take the nightly's reserved Linux
 # label on a first push, schedule or dispatch attempt, and cmux-linux on a rerun or loop retry, in this mode too.
 # test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS take it on every attempt (docs/ci/nightly-workflow-notes.md#note-52).
-PINNED_LINUX = "cmux-gcp-nightly-x64"
+PINNED_LINUX = "cmux-need-xl"
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 
 
 # The ephemeral route of a secret-holding job off the mini: the owned one-job JIT VM, never GitHub-hosted.
 EPHEMERAL = JIT_LABEL
 # nightly-tag-permission-probe.yml under any caller but nightly.yml (a standalone repair dispatch).
-REPAIR_JIT = "cmux-gcp-repair-jit-x64"
+REPAIR_JIT = "cmux-need-secret-repair"
 NIGHTLY_CALLER = "manaflow-ai/cmux/.github/workflows/nightly.yml@refs/heads/nightly-next"
 
 

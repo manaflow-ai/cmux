@@ -163,6 +163,7 @@ PLATFORM_MSGS = frozenset({
     "cloud.fold.read_failed",
     "cloud.fold.skipped",
     "cloud.fork_snapshot_delete_failed",
+    "cloud.guest.up",
     "cloud.idle.kept",
     "cloud.idle.pause_not_sent",
     "cloud.idle.policy_read_failed",
@@ -216,6 +217,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.pass.abandoned",
     "cloud.pass.slow",
     "cloud.pause.page_cache",
+    "cloud.pause.trace",
+    "cloud.pause.watchdog_hold",
     "cloud.person_layer.expired",
     "cloud.platform_stop_allocations_failed",
     "cloud.pool.cleared",
@@ -538,13 +541,26 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "vms": INT, "retry_after_s": INT, "acl_version": INT, "unreached": INT,
                  "carried": INT,
                  # cloud.spare.no_shape (cmux-platform#2882): the size a create no spare shape fits asked for.
-                 "cpu": INT, "memory_mb": INT, "disk_mb": INT, "named": INT}
+                 "cpu": INT, "memory_mb": INT, "disk_mb": INT, "named": INT,
+                 # "cloud machine guest call" (cmux-platform MachineGuest.ts GuestTiming): the route's sign-in, the
+                 # CloudDO or direct-exec call, and inside it the membership check, fence, wake, guest-ready hold,
+                 # driver setup, VM lookup and the VM API exec; then cmux-vm's own steps on that exec's answer (its
+                 # Server-Timing: own = rate limit and ownership read side by side, connect inside read, upstream the
+                 # provider). Before this the line read only total_ms and wake_ms (staging 2026-12-04: a 647 ms exec
+                 # with nothing to say where it went).
+                 "auth_ms": INT, "rpc_ms": INT, "member_ms": INT, "fence_ms": INT, "guest_wait_ms": INT,
+                 "driver_ms": INT, "find_ms": INT, "exec_ms": INT, "calls": INT, "reused": INT, "own_ms": INT,
+                 "rate_ms": INT, "read_ms": INT, "connect_ms": INT, "upstream_ms": INT,
+                 # cloud.guest.up (cmux-platform GuestReach.ts): the came-up probe's tries until the guest answered.
+                 "tries": INT}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
 # cloud coderouter edge / cloud platform edge no_rule (cmux-platform#2662): `kept`, whether the machine stays on the
 # refresh schedule (rechecked every 5 min for 2 h) or was forgotten.
-PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept")
+# cloud.pause.watchdog_hold `rehold` (a retry's second hold); cloud.guest.up `resumed` and `answered`.
+PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
+                "rehold", "resumed", "answered")
 # inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
 STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
@@ -552,11 +568,11 @@ STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 # ms. Any other name is dropped, so a step a newer platform adds prints nothing until it is listed here.
 # cloud.approval.run (cmux-platform#2295) carries an approved create's value.timings steps the same way.
 TRACE_MSGS = frozenset({"cloud.create.submit", "cloud.create.trace", "cloud.start.submit", "cloud.start.trace",
-                        "cloud.approval.run"})
+                        "cloud.approval.run", "cloud.pause.trace"})
 TRACE_STEPS = frozenset({
     "adopt", "answer", "attach_network", "bind_committed", "bind_file", "bind_wait", "budget", "carrier", "claim_prep",
     "driver", "edge", "ensure", "entitlements", "images", "needs_rule", "network", "plan_read", "power",
-    "prepare_network", "principal", "provider", "rate_limit", "real_state", "resources", "scaler", "setup", "spare_claim",
+    "pre_steps", "prepare_network", "principal", "provider", "rate_limit", "real_state", "resources", "scaler", "setup", "spare_claim",
     "stale_submit", "submit", "vm_api",
 })
 
@@ -594,7 +610,11 @@ def trace_steps(steps):
 # `call` and `verify` are our VM API calls' wall time, `provider` the provider's own ms when the VM API names it. Without
 # it a slow start reads only `power` (production 2026-11-26 22:42-23:42Z: 121058, 36714 and 32351 ms, all `power`), and
 # whether cmux-vm or the provider held the time cannot be told apart.
-POWER_SPLIT = ("find_ms", "call_ms", "verify_ms", "provider_ms")
+# cmux-vm's own steps inside the call (cmux-platform Driver.ts PowerTiming own_ms, rate_ms, read_ms, connect_ms,
+# admit_ms) are kept too: a start whose call took 428-926 ms with the provider at 75-446 ms (staging 2026-12-04) could
+# not say whether the rest was cmux-vm's rate limit, its ownership read or its admission.
+POWER_SPLIT = ("find_ms", "call_ms", "verify_ms", "provider_ms", "own_ms", "rate_ms", "read_ms", "connect_ms",
+               "admit_ms")
 
 
 # A start trace's `kind`, who the start was for (cmux-platform CloudCore.ts startKind: a person's, CLOUD_SPARE_RUNNING_MS's
@@ -1436,6 +1456,10 @@ MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TO
 # company-grant account made: our fleet, lanes and tests) or `user` (a customer's). The interim coordinator,
 # 2026-11-29: split each 7-day delete count into our machines and customers', with no ids; another word reads `other`.
 OWNER_KINDS = frozenset({"ours", "user"})
+# Who asked a carrier delete, when a client named itself (cmux-platform Cloud.ts DELETE_REQUESTERS, sent as
+# /v1/machines/{id}?requested_by=): `cli_stuck_start` is the CLI deleting a machine whose start never came up. The
+# reader dropped the field, so a 7-day count could not tell that path from a person's delete; another word reads `other`.
+DELETE_REQUESTERS = frozenset({"cli_stuck_start"})
 
 
 # machine.reap_stranded (cmux-platform Reaper.ts strandedHold): the guest's stranded count and its split into git work
@@ -1512,6 +1536,11 @@ def public_log(j):
     for k in PUBLIC_BOOLS:
         if isinstance(j.get(k), bool):
             out[k] = j[k]
+    if msg == "cloud.machine.woken_behind_ledger":
+        for k in ("quick_wakes", "held_ms"):
+            v = base.typed(INT, j.get(k))
+            if v is not None:
+                out[k] = v
     # The VM API's budget tag on a mesh ACL 429 (e.g. firewallRule.perMesh): camelCase, so not a TOKEN.
     if msg == "cloud mesh acl" and isinstance(j.get("budget"), str) and MESH_BUDGET_OK.match(j["budget"]):
         out["budget"] = j["budget"]
@@ -1551,6 +1580,8 @@ def public_log(j):
     # (no id); a word outside the two reads `other`, so nothing the line carries passes through unread.
     if msg in ("cloud.carrier.delete", "machine.reaped") and "owner_kind" in j:
         out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
+    if msg == "cloud.carrier.delete" and "requested_by" in j:
+        out["requested_by"] = j["requested_by"] if j["requested_by"] in DELETE_REQUESTERS else "other"
     if msg == "inference.gateway_token_stale" and "route" in j:
         out["route"] = j["route"] if j["route"] in STALE_TOKEN_ROUTES else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
@@ -1901,7 +1932,7 @@ COUNT_DAYS_MAX = 7
 COUNT_NEEDLES_MAX = 8
 # A count walks its days in chunks of COUNT_CHUNK_MINUTES and halves a chunk whose read filled PAGES pages, down to
 # COUNT_SPLIT_MIN_MINUTES (then that chunk counts as cut). A window read is capped at 60 minutes, so a 7-day count of
-# the machines each delete path removed (2026-11-29, Leo: "damn we cant be having machines vanish esp from users")
+# the machines each delete path removed (2026-11-29, Leo: "we cant be having machines vanish esp from users")
 # needed about 168 dispatches per msg.
 COUNT_CHUNK_MINUTES = 360
 COUNT_SPLIT_MIN_MINUTES = 5

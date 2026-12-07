@@ -49,7 +49,11 @@ final class DevSwitchesUITests: XCTestCase {
             XCTAssertTrue(waitFor(row, showing: "Today"), "\(appearance): the pick shows\n\(app.debugDescription)")
             pause(1)
             attach(app, "switches-\(appearance)-3-picked-today")
-            app.buttons["settings.devswitch.resetAll"].tap()
+            // Reset All closes the list: on a small phone, with every lane's switch, it is below the fold.
+            let resetAll = app.buttons["settings.devswitch.resetAll"]
+            for _ in 0..<4 where !(resetAll.exists && resetAll.isHittable) { app.swipeUp() }
+            resetAll.tap()
+            for _ in 0..<4 where !row.exists { app.swipeDown() }
             XCTAssertTrue(waitFor(row, showing: "Thumb Dock"), "\(appearance): Reset All returns the default")
             app.terminate()
         }
