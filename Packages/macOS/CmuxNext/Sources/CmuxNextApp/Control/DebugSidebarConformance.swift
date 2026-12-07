@@ -54,14 +54,13 @@ import CmuxNextSidebar
     /// One window against every row mapped now, by the app's pass, into a feed of the check's own (its scheduled
     /// work never runs), so nothing the window's feed remembers is read.
     static func check(_ bridge: SidebarBridge, window: WindowState, services: AppServices, limit: Int) -> [String: Any] {
-        let fresh = SidebarRowFeed(schedule: { _ in }), faces = services.home.chiefFaces
-        let (passed, launching, _) = SidebarBridge.passSections(services, window: window, feed: fresh,
-                                                                rows: fresh.laneRowSource(chiefAvatar: { SidebarChiefAvatar(home: faces[$0]) }))
+        let fresh = SidebarRowFeed(schedule: { _ in }), chiefs = services.home.chiefFaces
+        let (passed, launching, _) = SidebarBridge.passSections(services, window: window, feed: fresh, faces: bridge.faceBuffers,
+                                                                rows: fresh.laneRowSource(chiefAvatar: { SidebarChiefAvatar(home: chiefs[$0]) }))
         let oracle = SidebarRowSection.decorated(fresh.fill(passed), services.sidebarCustomization.rowDecorations)
         fresh.reset()
         var report = bridge.container.sidebarView.debugConformance(limit: limit, fresh: oracle)
-        (report["launching"], report["space"]) = (launching, window.profileID.rawValue)
-        return report
+        (report["launching"], report["space"]) = (launching, window.profileID.rawValue); return report
     }
 }
 #endif

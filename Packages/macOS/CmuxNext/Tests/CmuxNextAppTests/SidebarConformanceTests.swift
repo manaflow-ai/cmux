@@ -1,5 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextAgentLanes
+import CmuxNextBridge
 @testable import CmuxNextDaemon
 import CmuxNextDesign
 @testable import CmuxNextSettings
@@ -94,24 +96,20 @@ struct SidebarConformanceTests {
         #expect((report["model_rows"] as? Int ?? 0) >= 20, "the fixture's window lists its space's rows: \(report["model_rows"] ?? "none")")
     }
 
-    /// The oracle is not blind: with the window's row patches thrown away (the feed's `onChange` unset), a rename the
-    /// sidebar never drew is reported, as a stale row of the model and of the list.
+    /// The oracle is not blind: a row of the model overwritten with another title (as a lost or wrong row patch
+    /// leaves it) is reported as a stale row, with its field.
     @Test func theCheckSeesARowTheSidebarDidNotUpdate() async throws {
         let fixture = try await Fixture(total: 40)
         defer { fixture.close() }
         _ = await fixture.diffs()
-        fixture.bench.controller.sidebar.rowFeed.onChange = nil
-        fixture.tree.workspaces[0].name = "never drawn"
-        fixture.apply()
-        for _ in 0..<40 {
-            fixture.bench.drain()
-            await Task.yield()
-        }
-        try? await Task.sleep(for: .milliseconds(150))
-        fixture.bench.drain()
+        let model = fixture.bench.controller.sidebar.model
+        var wrong = try #require(model.sections.flatMap(\.workspaces).first)
+        wrong.title = "a title no store holds"
+        #expect(model.patchWorkspaces([wrong]))
         let report = DebugSidebarConformance.check(fixture.bench.controller.sidebar, window: fixture.bench.state, services: fixture.bench.services, limit: 8)
         let levels = report["levels"] as? [String: Int] ?? [:]
-        #expect((levels["rows"] ?? 0) > 0, "a row the sidebar never patched reads as conformant: \(Fixture.text(report))")
+        #expect((levels["rows"] ?? 0) > 0, "a wrong row in the model reads as conformant: \(Fixture.text(report))")
+        #expect(Fixture.text(report).contains("title"), "the diff does not name the field: \(Fixture.text(report))")
     }
 
     /// This process's physical footprint, bytes (`task_info` `TASK_VM_INFO`).
@@ -137,6 +135,23 @@ struct SidebarConformanceTests {
             }
         }
         run(100) // caches and pools reach their size
+        // Which half grows, were it to: the pass into a feed of its own (with the shared face buffers, and with none,
+        // each row then a batch of its own), and the list's report alone.
+        let services = fixture.bench.services, sidebar = fixture.bench.controller.sidebar
+        func pass(_ faces: SidebarFaceBatch?) {
+            let fresh = SidebarRowFeed(schedule: { _ in })
+            let (passed, _, _) = SidebarBridge.passSections(services, window: fixture.bench.state, feed: fresh, faces: faces, rows: fresh.laneRowSource(chiefAvatar: { _ in nil }))
+            _ = fresh.fill(passed)
+            fresh.reset()
+        }
+        func growth(_ body: () -> Void) -> Int {
+            let start = Self.footprint
+            for _ in 0..<300 { body() }
+            return Int((Double(Self.footprint) - Double(start)) / 1_048_576)
+        }
+        let shared = growth { pass(sidebar.faceBuffers) }, alone = growth { pass(nil) }
+        let list = growth { _ = sidebar.container.sidebarView.debugConformance(limit: 4) }
+        print("SIDEBAR-CONFORMANCE checks breakdown over 300 each: a feed made, 100 rows mapped with the window's face buffers, reset \(shared) MiB, the same with no face buffers \(alone) MiB, list report \(list) MiB")
         let before = Self.footprint
         run(600)
         let grew = Double(Self.footprint) - Double(before)
