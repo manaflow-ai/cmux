@@ -246,6 +246,8 @@ export type PaneBodyDeps = NewTabShown &
     cloudHintShown: boolean;
     cloudHint: CloudChatHintState;
     newTabRunMode: RunModeRows | undefined;
+    /// The project the New Tab page shows (its Cloud options are remembered per project).
+    onNewTabProject: (project: string | undefined) => void;
     cloudWaitsForCheck: boolean;
     cloudHeld: "checking" | { refusal: string; prompt: string; cwd?: string | undefined } | undefined;
     setCloudHeld: React.Dispatch<
@@ -582,6 +584,7 @@ export function drawPaneBody({
   cloudHintShown,
   cloudHint,
   newTabRunMode,
+  onNewTabProject,
   cloudStart,
   cloudWaitsForCheck,
   cloudHeld,
@@ -970,12 +973,12 @@ export function drawPaneBody({
                       readChatCommands={readSessionCommands}
                       key={newTabGeneration}
                       environments
-                      {...(newTab.isSplit === true ? { isSplit: true } : {})}
                       onLeaveDraft={leaveNewTabDraft}
                       takeDraft={takeNewTabDraft}
                       initialNewProject={initialNewProject}
                       {...(cloudPickPending ? { cloudPick: takeCloudPick } : {})}
                       {...(cloudHintShown ? { cloudHint: { onClose: cloudHint.close } } : {})}
+                      onProjectShown={onNewTabProject}
                       {...(newTabRunMode
                         ? {
                             runMode: newTabRunMode,

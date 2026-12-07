@@ -209,8 +209,7 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
             }
         case "tab.open":
-            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent,
-               let surface = AgentPaneOpenTab.decodeSurface(params?["surface"]) {
+            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent {
                 let text = params?["text"] as? String ?? ""
                 let cwd = (params?["cwd"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(Self.maximumOpenTabText)) }
                 var open = AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: kind == .terminal ? cwd : nil,
@@ -218,9 +217,8 @@ extension AgentPaneRequest {
                                             run: kind != .terminal || params?["run"] as? Bool != false,
                                             keep: params?["keep"] as? Bool == true,
                                             profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
-                                            inPlace: surface != nil || params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
+                                            inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
                                             beside: kind == .browser && params?["beside"] as? Bool == true)
-                open.surface = surface
                 // A machine that does not parse is refused, never opened as a tab of this Mac's localhost.
                 if kind == .browser, params?["machine"] != nil {
                     guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
@@ -279,6 +277,11 @@ extension AgentPaneRequest {
                 // A permission mode picked for a new chat (newChatMode.ts): kept past the launch.
                 var pick = AgentPaneRememberedPick(agent: "")
                 pick.newChatMode = mode
+                self = .rememberNewTab(pick)
+            } else if let repo = AgentPaneLastPicks.AddedRepo(params?["addedRepo"]) {
+                // A GitHub repository added as a project (addedRepos.ts): the folder menu lists it past the launch.
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.addedRepo = repo
                 self = .rememberNewTab(pick)
             } else if params?["harnessHint"] as? String == "dismissed" {
                 // Integrate a harness dismissed for good (a page choice like the agent pick).

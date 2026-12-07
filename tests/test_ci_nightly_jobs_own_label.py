@@ -79,7 +79,7 @@ def test_nightly_jobs_take_their_own_label() -> None:
 
 
 def test_detector_sees_a_bulk_nightly_job() -> None:
-    job = {"runs-on": "${{ github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}"}
+    job = {"runs-on": "${{ github.run_attempt == 1 && 'cmux-need-xl' || 'cmux-linux' }}"}
     ctx = next(contexts("nightly.yml", "refs/heads/main"))
     ctx["github.run_attempt"] = 2
     labels = {x for item in _runs_on_cells(job) for x in item for x in _labels(evaluate(x, ctx))}
