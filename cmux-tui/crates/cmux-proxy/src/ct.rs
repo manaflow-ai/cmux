@@ -381,12 +381,14 @@ pub fn parse_serialized_sct_list_at(
         if sct.len() < 32 + 8 + 2 + 4 {
             return Err(CtPolicyError::MalformedSctList("v1 SCT entry too short"));
         }
-        let log_id: [u8; 32] = take_sct_bytes(&mut sct, 32, "v1 SCT entry too short")?
-            .try_into()
-            .map_err(|_| CtPolicyError::MalformedSctList("v1 SCT entry too short"))?;
-        let ts_bytes: [u8; 8] = take_sct_bytes(&mut sct, 8, "v1 SCT entry too short")?
-            .try_into()
-            .map_err(|_| CtPolicyError::MalformedSctList("v1 SCT entry too short"))?;
+        let log_id: [u8; 32] =
+            take_sct_bytes(&mut sct, 32, "v1 SCT entry too short")?
+                .try_into()
+                .map_err(|_| CtPolicyError::MalformedSctList("v1 SCT entry too short"))?;
+        let ts_bytes: [u8; 8] =
+            take_sct_bytes(&mut sct, 8, "v1 SCT entry too short")?
+                .try_into()
+                .map_err(|_| CtPolicyError::MalformedSctList("v1 SCT entry too short"))?;
         let timestamp_ms = u64::from_be_bytes(ts_bytes);
         if let Some(limit) = max_ts_ms
             && timestamp_ms > limit
