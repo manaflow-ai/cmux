@@ -135,12 +135,12 @@ test("a terminal asked for on a link that dropped before the machine answered is
   }
 }, 120_000);
 
-test("termCwd: the first place that is a folder, home when none is", () => {
+test("termCwd: the first place that is a folder, home when none is", async () => {
   const home = join(dataDir, "home");
   mkdirSync(join(home, "chats", "c1"), { recursive: true });
-  expect(termCwd(home, [undefined, join(home, "gone"), join(home, "chats", "c1")])).toBe(join(home, "chats", "c1"));
-  expect(termCwd(home, ["~/chats/c1"])).toBe(join(home, "chats", "c1"));
-  expect(termCwd(home, ["chats/c1"])).toBe(join(home, "chats", "c1"));
-  expect(termCwd(home, [join(home, "gone"), null])).toBe(home);
-  expect(termCwd(home, [])).toBe(home);
+  expect(await termCwd(home, [undefined, join(home, "gone"), join(home, "chats", "c1")])).toBe(join(home, "chats", "c1"));
+  expect(await termCwd(home, ["~/chats/c1"])).toBe(join(home, "chats", "c1"));
+  expect(await termCwd(home, ["chats/c1"])).toBe(join(home, "chats", "c1"));
+  expect(await termCwd(home, [join(home, "gone"), null])).toBe(home);
+  expect(await termCwd(home, [])).toBe(home);
 });

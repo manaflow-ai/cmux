@@ -123,10 +123,27 @@ const terms = new Map<string, { proc: ReturnType<typeof Bun.spawn>; closing?: bo
 const TERM_HAVE_MS = Number(process.env.CLOUD_TS_TERM_HAVE_MS ?? 30_000);
 /** A shell that outlives its hangup by this long is killed. */
 const TERM_KILL_MS = 3000;
-function openTerm(m: TermOpen) {
+/**
+ * Terminals whose folder is being looked up (`termCwd`, off this thread): the open asked for last, and whether the
+ * terminal was closed meanwhile. A second open of the same terminal is that one; a close ends it before its shell.
+ */
+const opening = new Map<string, { m: TermOpen; closed?: boolean }>();
+async function openTerm(asked: TermOpen) {
+  const was = opening.get(asked.termId);
+  if (was) return void (was.m = asked);
+  const o: { m: TermOpen; closed?: boolean } = { m: asked };
+  opening.set(asked.termId, o);
+  let cwd: string;
+  try {
+    cwd = await termCwd(home, [asked.sessionId ? sessions.get(asked.sessionId)?.cwd : undefined, asked.sessionId ? index[asked.sessionId]?.cwd : undefined, asked.cwd]);
+  } finally {
+    opening.delete(asked.termId);
+  }
+  if (o.closed || terms.has(asked.termId)) return;
+  const m = o.m;
   const shell = process.env.SHELL ?? "/bin/sh";
   const proc = Bun.spawn(m.cmd ?? [shell, "-l"], {
-    cwd: termCwd(home, [m.sessionId ? sessions.get(m.sessionId)?.cwd : undefined, m.sessionId ? index[m.sessionId]?.cwd : undefined, m.cwd]),
+    cwd,
     env: { ...process.env, TERM: "xterm-256color" },
     terminal: {
       cols: m.cols,
@@ -139,7 +156,7 @@ function openTerm(m: TermOpen) {
   void proc.exited.then((code) => {
     terms.delete(m.termId);
     // Closed and opened again under the same id (its client's socket died and came back): the new shell, no exit.
-    if (t.again) return openTerm(t.again);
+    if (t.again) return void openTerm(t.again);
     send({ op: "term.exit", termId: m.termId, code });
   });
 }
@@ -553,15 +570,20 @@ async function handle(m: ToMachine) {
       // whose socket closed asks for its terminal again): one shell.
       const had = terms.get(m.termId);
       if (had?.closing) had.again = m;
-      if (!had) openTerm(m);
+      if (!had) void openTerm(m);
       return;
     }
     case "term.input":
       return terms.get(m.termId)?.proc.terminal?.write(Buffer.from(m.data, "base64"));
-    case "term.resize":
+    case "term.resize": {
+      const o = opening.get(m.termId);
+      if (o) o.m = { ...o.m, cols: m.cols, rows: m.rows };
       return terms.get(m.termId)?.proc.terminal?.resize(m.cols, m.rows);
+    }
     case "term.close":
     {
+      const o = opening.get(m.termId);
+      if (o) o.closed = true;
       // The hangup a closed terminal sends: an interactive shell ignores SIGTERM, and stayed on the machine for good.
       const t = terms.get(m.termId);
       if (!t || t.closing) return;
