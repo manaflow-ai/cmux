@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import type { CreateThreadRequest, FromControl, MachineInfo, ThreadInfo, ToMachine } from "@cloud-ts/protocol";
@@ -642,4 +643,86 @@ describe("security: PlatformEdge (CLOUD_TS_GITHUB_EDGE_URL) zero-token zero-expi
       edgeServer.stop(true);
     }
   }, 60_000);
+
+  test("no git tokens in plain SQLite: legacy github.logins rows purged on init and environments never persist plaintext gitToken", async () => {
+    const { environments } = await import("../server/control/src/features/environments.ts");
+    const { repos } = await import("../server/control/src/features/repos.ts");
+    const dataDir = mkdtempSync(join(tmpdir(), "cloud-ts-sec-sqlite-"));
+    const sealKey = "test-seal-key-for-sqlite-hardening-32bytes";
+
+    // First boot: create an environment with a gitToken and secret env var, and plant a legacy github.logins sealed row.
+    const app1 = await start({
+      port: 0,
+      dataDir,
+      pool: {},
+      warmAgents: "",
+      idlePauseMs: 0,
+      development: false,
+      features: [githubFeature({ fetch: fakeGithub(Date.now).fetch }), environments, repos],
+      env: { ...process.env, CLOUD_TS_SEAL_KEY: sealKey },
+    });
+    let envId = "";
+    try {
+      const res = await fetch(`${app1.url}/v1/environments`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "sqlite-sec-env",
+          setup: "",
+          env: { SECRET_API_KEY: "super-secret-env-val" },
+          gitToken: "ghp_NeverStoreThisInPlainSqlite123456",
+          build: false,
+        }),
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { environment: { id: string; hasGitToken: boolean } };
+      envId = body.environment.id;
+      expect(body.environment.hasGitToken).toBe(true);
+
+      // Wait briefly for background waitUntil sealed writes to flush.
+      await Bun.sleep(50);
+
+      // Verify raw env_environments JSON contains NEITHER the gitToken NOR the env secret value.
+      const envRows = app1.control.ctx.sql.all<{ json: string }>("SELECT json FROM env_environments");
+      const dump = envRows.map((r) => r.json).join("\n");
+      expect(dump).not.toContain("ghp_NeverStoreThisInPlainSqlite123456");
+      expect(dump).not.toContain("super-secret-env-val");
+
+      // Verify sealed table holds ciphertext, never plaintext.
+      const sealedRows = app1.control.ctx.sql.all<{ store: string; k: string; v: string }>("SELECT store, k, v FROM sealed");
+      expect(sealedRows.some((r) => r.store === "env.gitTokens" && r.k === envId)).toBe(true);
+      expect(sealedRows.map((r) => r.v).join("\n")).not.toContain("ghp_NeverStoreThisInPlainSqlite123456");
+      expect(sealedRows.map((r) => r.v).join("\n")).not.toContain("super-secret-env-val");
+
+      // Plant a legacy github.logins row in `sealed` and a legacy plaintext gitToken in `env_environments` to test startup scrubbing.
+      app1.control.ctx.sql.run("INSERT OR REPLACE INTO sealed (store, k, v, at) VALUES ('github.logins', 'sess_old', 'stale-ciphertext', ?)", Date.now());
+      const cur = JSON.parse(envRows[0]!.json) as Record<string, unknown>;
+      cur.gitToken = "ghp_LegacyPlaintextToken9876543210";
+      app1.control.ctx.sql.run("UPDATE env_environments SET json = ? WHERE id = ?", JSON.stringify(cur), envId);
+    } finally {
+      app1.stop();
+    }
+
+    // Second boot against the same SQLite DB: legacy github.logins purged AND legacy plaintext gitToken scrubbed.
+    const app2 = await start({
+      port: 0,
+      dataDir,
+      pool: {},
+      warmAgents: "",
+      idlePauseMs: 0,
+      development: false,
+      features: [githubFeature({ fetch: fakeGithub(Date.now).fetch }), environments, repos],
+      env: { ...process.env, CLOUD_TS_SEAL_KEY: sealKey },
+    });
+    try {
+      const legacyLogins = app2.control.ctx.sql.all<{ k: string }>("SELECT k FROM sealed WHERE store = 'github.logins'");
+      expect(legacyLogins).toHaveLength(0);
+
+      const scrubbedRows = app2.control.ctx.sql.all<{ json: string }>("SELECT json FROM env_environments");
+      expect(scrubbedRows.map((r) => r.json).join("\n")).not.toContain("ghp_LegacyPlaintextToken9876543210");
+    } finally {
+      app2.stop();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

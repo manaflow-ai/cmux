@@ -1119,6 +1119,12 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       if (!gitCredentialProviders.includes(provider)) gitCredentialProviders.push(provider);
       if (!snapshotHooks.includes(sealForSnapshot)) snapshotHooks.push(sealForSnapshot);
       // Note: Personal logins are NEVER stored in SQLite (loginStore removed intentionally).
+      // Actively purge any legacy personal GitHub login rows left in `sealed` from earlier versions.
+      try {
+        c.sql.run("DELETE FROM sealed WHERE store = 'github.logins'");
+      } catch {
+        // `sealed` table may not exist yet on fresh databases.
+      }
       const ds = (deviceStore = sealed(c, "github.devices"));
       if (!ds.on) return;
       return (async () => {
