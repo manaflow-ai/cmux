@@ -48,11 +48,17 @@ extension WindowManager {
     @discardableResult
     /// `holdingKeysFrom`: Cmd-Shift-N's window; keys typed there meanwhile go to the new page (cx-kql5h).
     /// `space`: the window opens on that space (a window is a view of a space, as in Arc), its first workspace pinned there.
-    func newWindow(frame: CGRect? = nil, space: ProfileID? = nil, holdingKeysFrom keyWindow: NSWindow? = nil) -> String {
+    /// `preparing`: makes `space` first (New Window's own space, `RoomHandlers.create`); the keys are held from the call on.
+    func newWindow(frame: CGRect? = nil, space: ProfileID? = nil, holdingKeysFrom keyWindow: NSWindow? = nil,
+                   preparing: (@MainActor () async throws -> Void)? = nil) -> String {
         let windowID = UUID().uuidString.lowercased(), input = services.keyRouter.newTabInputCoordinator
         let keys = input.beginIncoming(in: keyWindow, followsNewWindow: true)
-        if let space { state(for: windowID).enterProfile(space) }
+        if let space, preparing == nil { state(for: windowID).enterProfile(space) }
         Task { [services] in
+            if let preparing {
+                do { try await preparing() } catch { input.endIncoming(keys, pageMade: false); return services.daemon.logger.error("new window failed: \(String(describing: error), privacy: .public)") }
+                if let space { state(for: windowID).enterProfile(space) }
+            }
             let made = await createWorkspace(into: windowID, frame: frame, newTabPage: true, inputToken: keys, profile: space)
             input.endIncoming(keys, pageMade: made != nil); withExtendedLifetime(services) {}
         }
