@@ -4673,7 +4673,7 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
         tiers = self.fleet_client_tiers()
         self.assertEqual(tiers, ["fast-tier"])
         # note-560: the gateway client is the Linux read's Mac fallback.
-        self.assertEqual(set(self.client_jobs()), {f"{tier}-fleet-mac" for tier in tiers})
+        self.assertEqual(set(self.client_jobs()), {f"{tier}-mac-fleet" for tier in tiers})
         placement = self.jobs()["macos-placement"]
         self.assertEqual(placement["outputs"]["fleet_jobs"], "${{ steps.place.outputs.fleet_jobs }}")
 
@@ -4887,7 +4887,7 @@ esac
         jobs = self.jobs()
         for tier in self.fleet_client_tiers():
             # note-560: the gateway client is the Linux read's Mac fallback; either one's verdict is reported.
-            job, client, read = jobs[tier], f"{tier}-fleet-mac", f"{tier}-fleet"
+            job, client, read = jobs[tier], f"{tier}-mac-fleet", f"{tier}-fleet"
             with self.subTest(tier=tier):
                 self.assertNotIn("gateway_runner", one_runs_on(job), "the tier itself never runs on the gateway")
                 self.assertIn(client, job["needs"])
