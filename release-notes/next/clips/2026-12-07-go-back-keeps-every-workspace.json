@@ -1,0 +1,149 @@
+{
+  "caption": "Go Back reaches A after its last tab closed, and Go Forward still reaches C.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "Workspace A",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "A"
+      ],
+      "wait": 1
+    },
+    {
+      "title": "Workspace B",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "B"
+      ],
+      "wait": 1
+    },
+    {
+      "title": "Workspace C",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "C"
+      ],
+      "wait": 1
+    },
+    {
+      "title": "Visit A",
+      "cmux": [
+        "workspace",
+        "name:A",
+        "focus"
+      ],
+      "wait": 1.5
+    },
+    {
+      "title": "A second tab in A",
+      "cmux": [
+        "tab",
+        "create",
+        "terminal",
+        "--workspace",
+        "name:A",
+        "--name",
+        "a2"
+      ],
+      "wait": 1
+    },
+    {
+      "title": "Use it",
+      "cmux": [
+        "tab",
+        "name:a2",
+        "focus"
+      ],
+      "wait": 2.5
+    },
+    {
+      "title": "Visit B",
+      "cmux": [
+        "workspace",
+        "name:B",
+        "focus"
+      ],
+      "wait": 2.5
+    },
+    {
+      "title": "Visit C",
+      "cmux": [
+        "workspace",
+        "name:C",
+        "focus"
+      ],
+      "wait": 2.5
+    },
+    {
+      "title": "An agent closes a2",
+      "cmux": [
+        "tab",
+        "name:a2",
+        "close"
+      ],
+      "wait": 1.2,
+      "clip": true
+    },
+    {
+      "title": "⌥⌘, to B",
+      "cmux": [
+        "action",
+        "run",
+        "focusHistoryBack"
+      ],
+      "wait": 1.2,
+      "clip": true
+    },
+    {
+      "title": "⌥⌘, to A",
+      "cmux": [
+        "action",
+        "run",
+        "focusHistoryBack"
+      ],
+      "wait": 1.2,
+      "clip": true
+    },
+    {
+      "title": "⌥⌘. to B",
+      "cmux": [
+        "action",
+        "run",
+        "focusHistoryForward"
+      ],
+      "wait": 1.2,
+      "clip": true
+    },
+    {
+      "title": "⌥⌘. to C",
+      "cmux": [
+        "action",
+        "run",
+        "focusHistoryForward"
+      ],
+      "wait": 1.2,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0,
+    0.05,
+    0.45,
+    0.6
+  ]
+}
