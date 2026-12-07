@@ -193,8 +193,6 @@ python3 tests/test_ios_internal_builder.py
 python3 tests/test_ios_internal_notes.py
 python3 tests/test_ios_internal_yolo.py
 python3 tests/test_job_input_fingerprint.py
-python3 tests/test_next_batch.py
-python3 tests/test_next_batch_groups.py
 python3 tests/test_nightly_fallback_covers.py
 python3 tests/test_nightly_prebuild.py
 python3 tests/test_nightly_release_product_key.py

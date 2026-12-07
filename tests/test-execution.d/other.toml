@@ -839,14 +839,6 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_new_tab_startup_bench.py"
 
 [[test]]
-path = "tests/test_next_batch.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_next_batch_groups.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_next_closes_issues.py"
 lane = "linux-guard"
 

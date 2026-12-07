@@ -136,7 +136,7 @@ def push_event():
 
 
 def dispatch_event(base_sha=""):
-    """The batch queue's tour of a group branch (docs/ci/cmux-next-batch.md#groups)."""
+    """A dispatched tour of a group branch."""
     return {"github": {"event_name": "workflow_dispatch", "repository": REPO, "repository_owner": "manaflow-ai",
                        "ref": "refs/heads/next-batch/1-1", "sha": "c" * 40, "run_id": 9002, "event": {}},
             "inputs": {"base_sha": base_sha}, "vars": {}}

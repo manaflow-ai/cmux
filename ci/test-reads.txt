@@ -116,7 +116,6 @@
 .github/workflows/cmux-next-base-autofix.yml
 .github/workflows/cmux-next-base-linux.yml
 .github/workflows/cmux-next-base-tier-kick.yml
-.github/workflows/cmux-next-batch.yml
 .github/workflows/cmux-next-car-guards.yml
 .github/workflows/cmux-next-cef-shim-compile.yml
 .github/workflows/cmux-next-closes-issues.yml
@@ -926,7 +925,6 @@ docs/benches/coverage-map.md
 docs/benches/relevance-map.toml
 docs/benches/templates/bridge.md
 docs/ci/app-ffi-release.md
-docs/ci/cmux-next-batch.md
 docs/ci/cmux-next-workflow-notes.md
 docs/ci/health-report.md
 docs/ci/landing.md

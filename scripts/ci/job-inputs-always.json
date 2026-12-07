@@ -156,53 +156,6 @@
         ]
       }
     },
-    ".github/workflows/cmux-next-batch.yml": {
-      "debounce": {
-        "why": "a router: it reads the diff (or the pull request) to decide which other jobs run, so it runs on every pull request",
-        "suggested_inputs": [
-          ".cargo/",
-          ".claude/",
-          ".claude/settings.json",
-          ".github/",
-          ".github/CODEOWNERS",
-          ".github/actions/",
-          ".github/actions/cache-restore/action.yml",
-          ".github/actions/ghostty-zig-packages/",
-          ".github/actions/runner-cargo-home/",
-          ".github/actions/setup-cmux-tui-rust/",
-          ".github/actions/setup-cmux-tui-rust/action.yml",
-          ".github/actions/tree-result/",
-          ".github/actions/tree-result/action.yml",
-          ".github/checkout-lean.json",
-          ".github/design-surfaces.json",
-          ".github/github-token-budget.json",
-          ".github/runners.json",
-          ".github/scripts/",
-          ".github/single-host-fallbacks.json",
-          ".github/warm-sources.json",
-          ".github/workflow-job-bounds.json",
-          ".github/workflows/",
-          ".github/workflows/app-ffi-release.yml",
-          ".github/workflows/backend-migrations.yml",
-          ".github/workflows/ci-guards.yml",
-          ".github/workflows/ci-macos.yml",
-          ".github/workflows/ci-web.yml",
-          ".github/workflows/ci.yml",
-          ".github/workflows/classic-migration-staging.yml",
-          ".github/workflows/cloud-journey-pr.yml",
-          ".github/workflows/cmux-next-car-guards.yml",
-          ".github/workflows/cmux-next-fast-tier-seed.yml",
-          ".github/workflows/cmux-next-guards.yml",
-          ".github/workflows/cmux-next-ios-kit.yml",
-          ".github/workflows/cmux-next-web.yml",
-          ".github/workflows/cmux-next.yml",
-          ".github/workflows/cmux-tui-spec.yml",
-          ".github/workflows/cmux-tui.yml",
-          ".github/workflows/gallery-health.yml"
-        ],
-        "suggested_inputs_more": 729
-      }
-    },
     ".github/workflows/cmux-next-closes-issues.yml": {
       "close": {
         "why": "runs on the closed event of a merged pull request to close the issues it names; reads only the event",
@@ -514,7 +467,6 @@
           ".github/actions/setup-cmux-tui-rust/",
           ".github/checkout-lean.json",
           ".github/workflows/",
-          ".github/workflows/cmux-next-batch.yml",
           ".github/workflows/risk-tier-tests.yml",
           "Native/OptChat/optchat-chief/inspector/",
           "Native/OptChat/optchat-chief/inspector/index.html",
@@ -558,7 +510,6 @@
           ".github/actions/setup-cmux-tui-rust/",
           ".github/checkout-lean.json",
           ".github/workflows/",
-          ".github/workflows/cmux-next-batch.yml",
           ".github/workflows/risk-tier-tests.yml",
           "Native/OptChat/optchat-chief/inspector/",
           "Native/OptChat/optchat-chief/inspector/index.html",
@@ -600,7 +551,6 @@
         "suggested_inputs": [
           ".github/CODEOWNERS",
           ".github/workflows/",
-          ".github/workflows/cmux-next-batch.yml",
           ".github/workflows/risk-tier-tests.yml",
           "Native/OptChat/optchat-chief/src/acpmux_peer.rs",
           "Packages/macOS/CmuxNext/",

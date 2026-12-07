@@ -323,14 +323,6 @@
     "cmux-next-base-autofix.yml#action-exports": {
       "class": "apple-app-build"
     },
-    "cmux-next-batch.yml#build": {
-      "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-batch.yml#regen": {
-      "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-car-guards.yml#mac": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."

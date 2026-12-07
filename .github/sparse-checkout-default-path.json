@@ -51,8 +51,6 @@
   "cmux-next-base-autofix.yml:push-preflight",
   "cmux-next-base-autofix.yml:window",
   "cmux-next-base-tier-kick.yml:kick",
-  "cmux-next-batch.yml:build",
-  "cmux-next-batch.yml:debounce",
   "cmux-next-cef-shim-compile.yml:shim-compile-fleet",
   "cmux-next-closes-issues.yml:close",
   "cmux-next-closes-issues.yml:gate",

@@ -1517,28 +1517,6 @@ mkdir -p node_modules/.bin
         self.assertEqual(merged.returncode, 0, merged.stdout + merged.stderr)
         self.assertEqual(swift.read_text(encoding="utf-8"), 'let keys = [\n    "a",\n    "lane",\n    "base",\n    "z",\n]\n')
 
-    def test_kept_generated_files_are_ones_the_ci_merger_rebuilds(self):
-        """A kept copy is only safe where a rebuild replaces it: next_batch.py's
-        merger rebuilds the web, Swift and SDK classes and blocks any other path
-        both sides changed. A generated file with no check (the app permission
-        scopes) would keep a stale copy silently."""
-        import sys
-        sys.path.insert(0, str(SOURCE / "scripts/ci"))
-        import next_batch
-        files = [path for path in subprocess.run(["git", "ls-files", "-z"], cwd=SOURCE, check=True,
-                                                 capture_output=True, text=True).stdout.split("\0") if path]
-        # The paths go through a file, never `input=`: a pipe write can block for good (scripts/cmux-next/git_batch.py).
-        with tempfile.TemporaryFile() as paths:
-            paths.write("\0".join(files).encode())
-            paths.seek(0)
-            attributes = subprocess.run(["git", "check-attr", "merge", "--stdin", "-z"], cwd=SOURCE, check=True,
-                                        stdin=paths, capture_output=True, text=True).stdout.split("\0")
-        kept = [path for path, _, value in zip(attributes[0::3], attributes[1::3], attributes[2::3])
-                if value == "cmux-generated-v1"]
-        self.assertTrue(kept)
-        self.assertEqual([path for path in kept
-                          if next_batch.classify(path) not in {"web", "swift", "sdk", "generated"}], [])
-
     def test_hand_written_sdk_files_still_merge_normally(self):
         shutil.copyfile(SOURCE / ".gitattributes", self.repo / ".gitattributes")
         self.assertEqual(self.install().returncode, 0)

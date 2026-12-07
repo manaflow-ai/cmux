@@ -66,7 +66,6 @@ on:
       - Agent brand icons
       - Auth and session lifecycle
       - cmux-next base autofix
-      - cmux-next batch queue
       - cmux NEXT Stable
       - cmux-next frame pacing
       - cmux-next media
@@ -125,7 +124,6 @@ env:
     .github/workflows/agent-brands.yml
     .github/workflows/auth-refresh-tests.yml
     .github/workflows/cmux-next-base-autofix.yml
-    .github/workflows/cmux-next-batch.yml
     .github/workflows/stable-next.yml
     .github/workflows/cmux-next-frame-pacing.yml
     .github/workflows/cmux-next-media.yml

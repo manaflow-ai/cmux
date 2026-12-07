@@ -693,7 +693,7 @@ def named(step_list, name):
 
 
 # cmux-next lanes whose bot re-runs stay on the minis through attempt 3; attempt 4 leaves them.
-MINIS_FIRST_THROUGH_ATTEMPT_3 = frozenset({"cmux-next.yml", "cmux-next-batch.yml", "cmux-tui-artifacts.yml"})
+MINIS_FIRST_THROUGH_ATTEMPT_3 = frozenset({"cmux-next.yml", "cmux-tui-artifacts.yml"})
 # nightly.yml jobs that run on owned Macs only by design (Lawrence, 2026-10-30, a7b6a61175c: "Nightlies never use
 # Blacksmith"; tests/test_nightly_sign_runner.py OWNED_ONLY_JOBS pins their route). They have no non-owned label to
 # leave for. A re-run reads the picker's mini only on the attempt that picked it, so a later attempt falls through to

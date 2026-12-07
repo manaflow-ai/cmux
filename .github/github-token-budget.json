@@ -74,8 +74,6 @@
     "cmux-next-base-autofix.yml: Start the cmux-tui publish of the bot head": "baseline 2026-11-04",
     "cmux-next-base-autofix.yml: Wait for the GhosttyKit release": "polls (tests/test_ci_no_github_token_polling.py): per feat-cmux-next push touching its paths, only while the ghostty gitlink has no published GhosttyKit release: one release read every 120 s, at most 45 passes, one run at a time; a candidate for workflow_run on build-ghosttykit.yml",
     "cmux-next-base-linux.yml: List the paths changed since the last green run": "polls (tests/test_ci_no_github_token_polling.py): one runs list read (up to 3 tries) only when refs/cmux-ci/base-linux-tip has no recorded tip",
-    "cmux-next-batch.yml: Run the batch": "polls (tests/test_ci_no_github_token_polling.py): a batch, only when CMUX_NEXT_BATCH_ENABLED=1: the flagged loop pages GraphQL with one 10 s retry on a timeout; the batch also waits for its dispatched runs, one read every 15 s to find a run (10 min) and every 90 s for it to finish",
-    "cmux-next-batch.yml: Wait for quiet, then dispatch a batch": "polls (tests/test_ci_no_github_token_polling.py): only when CMUX_NEXT_BATCH_ENABLED=1: one debounce sleep between two run listings, then a dispatch; the flagged loop (GraphQL paging with one 10 s retry) is in the batch subcommand this step does not run",
     "cmux-next-chromium-staleness.yml: Open, update, or close the chromium-stale issue": "baseline 2026-11-04",
     "cmux-next-dev-daily-dispatch.yml: Dispatch the current feat-cmux-next tip when needed": "baseline 2026-11-04",
     "cmux-next-dev-daily.yml: Download the exact Release app artifact": "baseline 2026-11-04",

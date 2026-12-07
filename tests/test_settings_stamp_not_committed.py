@@ -97,7 +97,6 @@ class OneListOfTheExports(unittest.TestCase):
         "scripts/cmux-next/tests/pr-autofix.test.sh",         # its fixture is exactly them
         "scripts/ci/run-swift-testing-suites.sh",             # puts them in the fleet's artifact
         "scripts/cmux-next/generated_outputs.py",             # maps them to the inputs that own them
-        "scripts/ci/next_batch.py",                           # knows only a mini can rebuild them
         "scripts/cmux-next/pr-autofix-apply.sh",              # lets a repair push them
         "scripts/cmux-next/swift-exports-key.py",             # keys the export cache on them
         "scripts/ci/generated_files_guard.py",                # hands it to generated_outputs.py

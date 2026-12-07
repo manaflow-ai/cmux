@@ -99,7 +99,6 @@ REMAINING: dict[str, int] = {
     "cmux-next-base-autofix.yml": 5,
     "cmux-next-base-linux.yml": 2,
     "cmux-next-base-tier-kick.yml": 1,
-    "cmux-next-batch.yml": 2,
     "cmux-next-chromium-staleness.yml": 1,
     "cmux-next-compile-preflight.yml": 1,
     "cmux-next-degenerate-lab-seed.yml": 1,

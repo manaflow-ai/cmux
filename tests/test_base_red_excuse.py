@@ -1353,7 +1353,7 @@ class GlaedaKeptLog(unittest.TestCase):
                          "a new job log reader: ask glaeda_log.cached_job_log first, or name why not")
         self.assertEqual(set(self.UNCACHED_LOG_READERS) - uncached, set(), "this reader asks glaeda-gh now: drop it")
         self.assertGreaterEqual(readers - uncached, {"base_red_excuse.py", "classify_failures.py", "guard_attribution.py",
-                                                      "main_compile_attribution.py", "next_batch.py",
+                                                      "main_compile_attribution.py",
                                                       "affected_tests_replay.py"})
 
 
@@ -15377,8 +15377,7 @@ def view_case(passing, failing):
 # the base's failing step really fails fake().
 HEAD_FAKE_IN_PASSING = ((FAKE_ISSUE, FAKE_FAILED), (NEW_RED,))
 BASE_FAKE_FAILS = (("ok: refused as expected",), (FAKE_ISSUE, FAKE_FAILED))
-COMPARATORS = ("signature", "step_errors", "compare_window", "crash_signals", "ratchet_unmatched",
-               "next_batch.expand_job")
+COMPARATORS = ("signature", "step_errors", "compare_window", "crash_signals", "ratchet_unmatched")
 # Every function of base_red_excuse.py that compares a head's red with a base's, or decides from a log's lines whether
 # a red is excused: each reads failed_views alone (a FailedView parameter, never a raw log), and none places a line
 # itself. A function with a FailedView parameter that is not here fails the scan too.
@@ -15432,17 +15431,14 @@ RAW_LOG_READERS = {
 LOG_FETCHERS = frozenset({"annotation_evidence", "lost_runner_log", "read_head", "base_evidence", "unplaced_base_evidence", "unplaced_head_evidence", "compile_base_evidence", "shared_generated_host", "shared_catalog_host", "pr_only_step_verdict", "other_pr_setup_verdict", "passed_on_base_verdict", "guard_routes_view", "guard_group_report",
                           "web_test_verdict", "cut_short_web_verdict", "windows", "ws_check_verdict", "rollup_no_verdict", "log"})
 RAW_NAME = re.compile(r"^(?:\w+_)?logs?$")
-# next_batch's expand_job may read its raw log only into these (keying a red as its own) and failed_view.
-# unjudged: an unplaced log split by its echoes, no step judged (owned_unnamed; #41329's review follow-up F3).
-NEXT_BATCH_RAW_SINKS = frozenset({"failed_view", "no_verdict", "read", "unjudged"})
 
 
-def raw_log_reads(source, next_batch_source=None):
-    """Each place in SOURCE (base_red_excuse.py) and NEXT_BATCH_SOURCE (next_batch.py) where a comparator could read
+def raw_log_reads(source):
+    """Each place in SOURCE (base_red_excuse.py) where a comparator could read
     a raw log, as `function: why`: a comparator with a raw-log parameter or name, or calling step_owners, a log read
     or failed_view itself; step_owners called outside STEP_OWNERS_READERS; a log read from GitHub outside
-    LOG_FETCHERS; a function taking a FailedView not in VIEW_COMPARATORS; a raw-log parameter not in RAW_LOG_READERS;
-    and next_batch's expand_job handing its raw log to anything but NEXT_BATCH_RAW_SINKS."""
+    LOG_FETCHERS; a function taking a FailedView not in VIEW_COMPARATORS; and a raw-log parameter not in
+    RAW_LOG_READERS."""
     import ast
     found = []
 
@@ -15485,39 +15481,15 @@ def raw_log_reads(source, next_batch_source=None):
                 found.append(f"{fn.name}: reads a log from GitHub (line {node.lineno}) outside LOG_FETCHERS")
     for listed in sorted((VIEW_COMPARATORS | STEP_OWNERS_READERS | RAW_LOG_READERS.keys()) - names):
         found.append(f"{listed}: listed, but no such function")
-    if next_batch_source is not None:
-        tree = ast.parse(next_batch_source)
-        expand = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
-                      and node.name == "expand_job")
-        parents = {child: parent for parent in ast.walk(expand) for child in ast.iter_child_nodes(parent)}
-        for node in ast.walk(expand):
-            if isinstance(node, ast.Call) and called(node) == "step_owners":
-                found.append(f"next_batch.expand_job: calls step_owners (line {node.lineno})")
-            if not (isinstance(node, ast.Name) and RAW_NAME.match(node.id) and isinstance(node.ctx, ast.Load)):
-                continue
-            parent = parents.get(node)
-            if isinstance(parent, ast.Compare) and any(isinstance(c, ast.Constant) and c.value is None
-                                                       for c in parent.comparators):
-                continue  # `log is None`
-            if isinstance(parent, ast.Attribute) and parent.attr == "strip":
-                continue  # `not log.strip()`
-            if isinstance(parent, ast.Call) and node in parent.args and called(parent) in NEXT_BATCH_RAW_SINKS:
-                continue
-            found.append(f"next_batch.expand_job: reads its raw log (line {node.lineno}) outside failed_view and "
-                         "the own-red keys")
     return found
 
 
 # Every call that reads a log through failed_view names its role, `base=`, which has no default anywhere on the way:
-# failed_view itself, and next_batch's expand_job and failed_jobs, which hand theirs on (ROLE_PASSERS). Each other
-# caller is listed with the role of each of its calls, in source order, by where that call's log comes from: a base
+# failed_view itself. Each caller is listed with the role of each of its calls, in source order, by where that call's log comes from: a base
 # run's log is evidence (True: its FAILED sections alone), a head's or a stack's is its red (False: FAILED and
-# ERRORED). The follow-up to #40542's Codex F1 at 8dc7e0dc: next_batch read every base run with failed_view's default
-# head role, so a base's ERRORED continue-on-error section was base evidence and next-batch said "no new failures" for
-# a red judge() refuses. A missing role, a default, a role that is not a literal, or a caller not listed fails the scan.
-ROLE_READERS = {"failed_view", "expand_job", "failed_jobs"}
-ROLE_PASSERS = {("next_batch", "failed_jobs"): "hands its run's role to expand_job",
-                ("next_batch", "expand_job"): "hands its job's role to failed_view"}
+# ERRORED). The follow-up to #40542's Codex F1 at 8dc7e0dc: a base run read with failed_view's default head role made
+# a base's ERRORED continue-on-error section base evidence for a red judge() refuses. A missing role, a default, a role that is not a literal, or a caller not listed fails the scan.
+ROLE_READERS = {"failed_view"}
 ROLES = {
     ("base_red_excuse", "read_head"): (False,),  # the head's red job
     ("base_red_excuse", "risk_evidence_quota_only"): (False,),  # the risk evidence head's red job
@@ -15525,18 +15497,13 @@ ROLES = {
     ("base_red_excuse", "base_evidence"): (True,),  # a compared base run's job
     ("base_red_excuse", "compile_base_evidence"): (True,),  # a red base job compile_errors_verdict compares
     ("base_red_excuse", "other_pr_setup_verdict"): (True,),  # another PR's red job, evidence like a base's
-    ("next_batch", "probe_base"): (True, True),  # the base probe's run, then its rerun
-    ("next_batch", "failing_on_base"): (True,),  # the base's newest push run
-    ("next_batch", "base_tier_failures"): (True,),  # the base tier's runs
-    ("next_batch", "validate"): (False, False),  # the stack's heavy tier run, then its rerun
-    ("next_batch", "judge_web"): (False, True),  # the stack's web run, then the base's
 }
 
 
 def role_reads(sources):
     """Each failed_view role that does not follow its log in SOURCES ({module: source}), as `module.function: why`:
     a ROLE_READERS function whose `base` is not keyword-only with no default, a call to one with no `base=`, with a
-    role that is not a literal True or False (except a ROLE_PASSERS function handing on its own `base`), with a role
+    role that is not a literal True or False, with a role
     ROLES does not list for its caller in that order, or from a caller ROLES does not list."""
     import ast
     found, seen = [], set()
@@ -15572,17 +15539,10 @@ def role_reads(sources):
                     roles.append(None)
                 elif isinstance(role, ast.Constant) and isinstance(role.value, bool):
                     roles.append(role.value)
-                elif (module, fn.name) in ROLE_PASSERS and isinstance(role, ast.Name) and role.id == "base":
-                    roles.append("passed")
                 else:
                     found.append(f"{where}: a role that is not a literal True or False (line {call.lineno}: "
                                  f"base={ast.unparse(role)})")
                     roles.append(None)
-            if (module, fn.name) in ROLE_PASSERS:
-                if any(role != "passed" for role in roles):
-                    found.append(f"{where}: hands on a role that is not its own `base` ({roles})")
-                seen.add((module, fn.name))
-                continue
             if (module, fn.name) not in ROLES:
                 found.append(f"{where}: reads a log through failed_view but is no listed caller (ROLES): name the "
                              "role of each of its calls by where its log comes from")
@@ -15591,7 +15551,7 @@ def role_reads(sources):
             if tuple(roles) != ROLES[(module, fn.name)]:
                 found.append(f"{where}: roles {tuple(roles)} where its logs' sources give "
                              f"{ROLES[(module, fn.name)]} (True: a base run's, False: a head's or a stack's)")
-    for module, name in sorted((ROLES.keys() | ROLE_PASSERS.keys()) - seen):
+    for module, name in sorted(ROLES.keys() - seen):
         found.append(f"{module}.{name}: listed in ROLES, but it makes no such call")
     return found
 
@@ -16505,7 +16465,6 @@ class FailedViewIsTheOnlyReader(unittest.TestCase):
     # base_red_excuse.py with failed_steps_log.py, whose step_owners and failed_steps_log it runs as its own: the scan
     # reads both, so code moved to the vendored file is scanned the same.
     SOURCE = (ROOT / "scripts/ci/base_red_excuse.py").read_text() + "\n\n" + FAILED_STEPS_LOG.read_text()
-    NEXT_BATCH = (ROOT / "scripts/ci/next_batch.py").read_text()
 
     def test_codex_repro_a_passing_steps_failing_test_never_hides_a_new_error(self):
         # At 35f63387 the head's tests were read from its whole log: the passing negative case's fake() matched the
@@ -16537,78 +16496,52 @@ class FailedViewIsTheOnlyReader(unittest.TestCase):
                 self.assertEqual(excuse.signature(view)[1], set())
 
     def test_no_comparator_reads_a_raw_log_or_places_a_line_itself(self):
-        self.assertEqual(raw_log_reads(self.SOURCE, self.NEXT_BATCH), [])
+        self.assertEqual(raw_log_reads(self.SOURCE), [])
 
     def test_every_failed_view_caller_names_the_role_its_log_has(self):
-        self.assertEqual(role_reads({"base_red_excuse": self.SOURCE, "next_batch": self.NEXT_BATCH}), [])
+        self.assertEqual(role_reads({"base_red_excuse": self.SOURCE}), [])
 
     def test_a_reader_called_without_a_role_raises(self):
         job, text = view_case(*HEAD_FAKE_IN_PASSING)
         with self.assertRaises(TypeError):
             excuse.failed_view(job, text, **UNKNOWN)
-        sys.path.insert(0, str(ROOT / "scripts/ci"))
-        import next_batch
-        controller = next_batch.Controller.__new__(next_batch.Controller)
-        controller.job_log = lambda job_id: text
-        with self.assertRaises(TypeError):
-            controller.expand_job(job["name"], job["id"], job)
-        with self.assertRaises(TypeError):
-            controller.failed_jobs(1, detail=True)
 
     def test_the_role_scan_catches_a_wrong_or_missing_role(self):
-        # Each fixture puts back a way a log is read with the wrong role: 8dc7e0dc's default head role on next_batch's
-        # base reads, a base run read as a head's, a stack's read as a base's, a role that is not a literal, and a new
-        # caller no list names.
+        # Each fixture puts back a way a log is read with the wrong role: 8dc7e0dc's default head role, a base run read
+        # as a head's, a head read as a base's, and a new caller no list names.
         def mutated(source, old, new):
             self.assertEqual(source.count(old), 1, old)
             return source.replace(old, new)
-        excuse_source, batch = self.SOURCE, self.NEXT_BATCH
+        excuse_source = self.SOURCE
         fixtures = {
             "failed_view's default role is back (8dc7e0dc)": (
                 mutated(excuse_source, "*, step_names, base: bool) ->", "*, step_names, base: bool = False) ->"),
-                batch, "base_red_excuse.failed_view: its role `base` has a default"),
-            "expand_job's role has a default": (
-                excuse_source, mutated(batch, "job: dict | None = None, *, base: bool)",
-                                       "job: dict | None = None, *, base: bool = False)"),
-                "next_batch.expand_job: its role `base` has a default"),
-            "a base run read with no role": (
-                excuse_source, mutated(batch, 'OUTRIGHT_RED, detail=True, base=True)', "OUTRIGHT_RED, detail=True)"),
-                "next_batch.failing_on_base: calls a failed_view reader with no role"),
-            "the base's web run read as the stack's": (
-                excuse_source, mutated(batch, 'failed_jobs(base[0]["id"], detail=True, base=True)',
-                                       'failed_jobs(base[0]["id"], detail=True, base=False)'),
-                "next_batch.judge_web: roles (False, False)"),
-            "the base tier read as the stack's": (
-                excuse_source, mutated(batch, 'expand_job(name, job["id"], job, base=True)',
-                                       'expand_job(name, job["id"], job, base=False)'),
-                "next_batch.base_tier_failures: roles (False,)"),
+                "base_red_excuse.failed_view: its role `base` has a default"),
             "a base job read as the head's": (
                 mutated(excuse_source, 'path=run.get("path")),\n                       base=True)',
                         'path=run.get("path")),\n                       base=False)'),
-                batch, "base_red_excuse.base_evidence: roles (False,)"),
+                "base_red_excuse.base_evidence: roles (False,)"),
             "the head read as a base": (
                 mutated(excuse_source, "step_names=names, base=False)", "step_names=names, base=True)"),
-                batch, "base_red_excuse.read_head: roles (True,)"),
+                "base_red_excuse.read_head: roles (True,)"),
             "a role that is not a literal": (
-                excuse_source, mutated(batch, 'failed_jobs(run["id"], detail=True, base=False)',
-                                       'failed_jobs(run["id"], detail=True, base=bool(run))'),
-                "next_batch.judge_web: a role that is not a literal"),
+                mutated(excuse_source, "step_names=names, base=False)", "step_names=names, base=bool(names))"),
+                "base_red_excuse.read_head: a role that is not a literal"),
             "a new unlisted caller": (
                 excuse_source + "\n\ndef new_reader(job, text):\n"
                 "    return failed_view(job, text, step_names=None, base=True)\n",
-                batch, "base_red_excuse.new_reader: reads a log through failed_view but is no listed caller"),
+                "base_red_excuse.new_reader: reads a log through failed_view but is no listed caller"),
         }
-        for label, (source, next_batch, want) in fixtures.items():
+        for label, (source, want) in fixtures.items():
             with self.subTest(fixture=label):
-                said = role_reads({"base_red_excuse": source, "next_batch": next_batch})
+                said = role_reads({"base_red_excuse": source})
                 self.assertTrue(any(line.startswith(want) for line in said), said)
 
     def test_the_scan_catches_the_bug_reintroduced(self):
         # Each fixture puts back a way a comparator read a raw log: 35f63387's signature() reading a head's tests from
-        # the whole log, a comparator placing lines itself, judge() reading a log, next_batch keying a raw log, and a
-        # new reader no list names.
-        def mutated(old, new, source=None):
-            source = self.SOURCE if source is None else source
+        # the whole log, a comparator placing lines itself, judge() reading a log, and a new reader no list names.
+        def mutated(old, new):
+            source = self.SOURCE
             self.assertEqual(source.count(old), 1, old)
             return source.replace(old, new)
         fixtures = {
@@ -16617,26 +16550,22 @@ class FailedViewIsTheOnlyReader(unittest.TestCase):
                 'def signature(view: "FailedView | Unplaced", log: str = "")').replace(
                 "    tests = test_reds.failed_names(test_reds.lines_of(text))\n    return steps,",
                 "    tests = test_reds.failed_names(test_reds.lines_of(log or text))\n    return steps,"),
-                None, "signature: takes a raw log"),
+                "signature: takes a raw log"),
             "compare_window places lines itself": (mutated(
                 "    head_crash = crash_signals(head_view)",
                 "    head_crash = {status for _, _, status in step_owners(head_view.job, '', step_names=None)}"),
-                None, "compare_window: calls step_owners"),
+                "compare_window: calls step_owners"),
             "judge reads a log": (mutated(
                 "        got = read_head(repo, base, sha, name, job, github, run_reads, evidence)",
                 "        head_log = github.log(repo, job)\n"
                 "        got = read_head(repo, base, sha, name, job, github, run_reads, evidence)"),
-                None, "judge: reads a raw log"),
+                "judge: reads a raw log"),
             "a new unlisted reader": (self.SOURCE + "\n\ndef new_errors(job, head_log):\n    return head_log\n",
-                                      None, "new_errors: takes a raw log"),
-            "next_batch keys a raw log": (self.SOURCE, mutated(
-                "        crashes = base_red_excuse.crash_signals(view)",
-                "        crashes = base_red_excuse.crash_signals(log)", self.NEXT_BATCH),
-                "next_batch.expand_job: reads its raw log"),
+                                      "new_errors: takes a raw log"),
         }
-        for label, (source, next_batch, want) in fixtures.items():
+        for label, (source, want) in fixtures.items():
             with self.subTest(fixture=label):
-                said = raw_log_reads(source, next_batch)
+                said = raw_log_reads(source)
                 self.assertTrue(any(line.startswith(want) for line in said), said)
 
     def verdicts(self, comparator, head, base):
@@ -16664,74 +16593,7 @@ class FailedViewIsTheOnlyReader(unittest.TestCase):
             except excuse.Refused as why:
                 return {str(why).split(": ", 1)[1]}
             return set()
-        if comparator == "next_batch.expand_job":
-            sys.path.insert(0, str(ROOT / "scripts/ci"))
-            import next_batch
-            controller = next_batch.Controller.__new__(next_batch.Controller)
-            keys = []
-            for job, text, base in ((head_job, head_log, False), (base_job, base_log, True)):
-                controller.job_log = lambda job_id, text=text: text
-                keys.append(controller.expand_job(job["name"], job["id"], job, base=base))
-            return keys[0] - keys[1]
         raise AssertionError(comparator)
-
-    def test_next_batch_and_judge_agree_on_a_base_errored_section(self):
-        # Codex's finding on #40542 at 8dc7e0dc: next_batch read its base runs through failed_view's head role, so a
-        # base's ERRORED continue-on-error section (a passing lint step that prints an error) was base evidence, and
-        # next-batch said "no new failures" for this pair while judge() refused it. Each pair is (head, base), each
-        # side (steps, lines) as view_case reads them; judge refusing and next-batch finding a new failure must agree.
-        lint_then_rollup = ([("Lint", "success", 10, 12), ("Rollup", "failure", 20, 21)],
-                            [("Lint", 10, "##[group]Run scripts/lint.sh"), ("Lint", 11, NEW_RED),
-                             ("Lint", 11.5, EXIT), ("Rollup", 20, "##[group]Run scripts/rollup.sh"),
-                             ("Rollup", 20.6, "##[error]red check: Lint")])
-        repro = (VIEW_STEPS, [("Negative cases", 10, "##[group]Run python3 negative.py"),
-                              ("Negative cases", 11, FAKE_ISSUE), ("Negative cases", 11, FAKE_FAILED),
-                              ("Check", 20, "##[group]Run scripts/check.sh"), ("Check", 21, NEW_RED),
-                              ("Check", 21, EXIT)])
-        fails_fake = (VIEW_STEPS, [("Negative cases", 10, "##[group]Run python3 negative.py"),
-                                   ("Negative cases", 11, "ok: refused as expected"),
-                                   ("Check", 20, "##[group]Run scripts/check.sh"), ("Check", 21, FAKE_ISSUE),
-                                   ("Check", 21, FAKE_FAILED), ("Check", 21, EXIT)])
-        pairs = {"the reviewer's pair: an ERRORED lint section and a failed rollup on both sides":
-                     (lint_then_rollup, lint_then_rollup, True),
-                 "the Codex repro of F1 at 35f63387": (repro, fails_fake, True),
-                 "the same failed step's red on both sides": (repro, repro, False)}
-        sys.path.insert(0, str(ROOT / "scripts/ci"))
-        import next_batch
-
-        def job(job_id, run_id, sha, steps):
-            return {"id": job_id, "run_id": run_id, "head_sha": sha, "name": "cmux-next static checks",
-                    "status": "completed", "conclusion": "failure", "steps": framed_steps(steps)}
-
-        for label, ((head_steps, head_lines), (base_steps, base_lines), refused) in pairs.items():
-            with self.subTest(pair=label):
-                github = FakeGitHub()
-                github.jobs = {1: job(1, 10, HEAD, head_steps), 2: job(2, 20, BASE_SHA, base_steps)}
-                github.logs = {1: framed_log(head_lines, "cmux-next static checks"),
-                               2: framed_log(base_lines, "cmux-next static checks")}
-                try:
-                    excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github)
-                    judged = "excused"
-                except excuse.Refused as why:
-                    judged = f"refused: {why}"
-                controller = next_batch.Controller.__new__(next_batch.Controller)
-                controller.args = unittest.mock.Mock(repo=REPO)
-                controller.gh = unittest.mock.Mock()
-                # The base run is a post-merge batch run (cmux-next-post-merge.yml since 2026-11-21) whose web
-                # suite gave a verdict: next_batch reads a batch run as the base's only then.
-                web_status = {"id": 99, "run_id": 20, "head_sha": BASE_SHA, "name": "web / Web status",
-                              "status": "completed", "conclusion": "success", "steps": []}
-                controller.gh.api.side_effect = lambda route, **_: {"jobs": [
-                    copy.deepcopy(found) for found in [*github.jobs.values(), web_status]
-                    if f"/runs/{found['run_id']}/" in route]}
-                controller.gh.runs.return_value = [{"id": 20, "head_branch": next_batch.BASE, "status": "completed",
-                                                    "event": "workflow_dispatch", "display_title": "batch merge",
-                                                    "conclusion": "failure", "head_sha": BASE_SHA}]
-                controller.job_log = lambda job_id: github.logs[job_id]
-                batch = controller.judge_web({"id": 10, "conclusion": "failure"}, BASE_SHA)
-                self.assertEqual(judged.startswith("refused"), refused, judged)
-                self.assertEqual(batch.startswith("failed: "), refused,
-                                 f"next-batch said {batch!r} where judge() {judged}")
 
     def test_swapping_head_and_base_mirrors_every_comparator(self):
         # Head and base are read alike: what one side's passing step prints is no failure of a head and no evidence
@@ -16746,8 +16608,7 @@ class FailedViewIsTheOnlyReader(unittest.TestCase):
         want = {
             "the Codex repro": {"signature": ("error " + excuse.normalise_error(NEW_RED), "test fake()"),
                                 "step_errors": ("Check: " + excuse.normalise_error(NEW_RED), None),
-                                "compare_window": ("New.swift", "fake()"),
-                                "next_batch.expand_job": ("error " + excuse.normalise_error(NEW_RED), "test fake()")},
+                                "compare_window": ("New.swift", "fake()")},
             "crash signals": {"crash_signals": ("signal 6", "signal 11")},
             "panic ratchet": {"ratchet_unmatched": (None, "clippy::unwrap_used 9 > baseline 3")},
         }
@@ -17177,8 +17038,7 @@ class UnnamedFailureRefusedInTheSharedReading(unittest.TestCase):
     """#41222's review, earlier F1: "Move the refusal into the shared path every consumer goes through ... Cover each
     entry point (classify, read, expand_job)". test_reds.read() records a failure no parser names as results that are
     not whole, so read_head refuses it for every judge() path (placed, whole-log, fixed on base, per step, quarantine,
-    per-test), and the command line with it; next_batch's expand_job keys it as the job's own
-    (tests/test_next_batch.py)."""
+    per-test), and the command line with it."""
 
     UNNAMED = ["test src/lib.rs - parse (line 3) ... FAILED",
                "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"]
@@ -20278,7 +20138,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # comments; it checks out only its own script (scripts/ci/merged_before_compile.py), never base's tree.
             "cmux-next-merged-before-compile.yml"),
         "guard checks of their own whose reds are judged as any job's: no guard test declares its reads yet": (
-            "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
+            "classic-api-guard.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
@@ -20384,9 +20244,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         # The same drift in the other lists that name a guard job: each must be a job name GitHub reports today
         # (pr_red_checks_comment's static checks name was its 101-character `name:`, never reported: GitHub cuts it).
         sys.path.insert(0, str(ROOT / "scripts/ci"))
-        import base_red_checks, car_guards, next_batch, pr_red_checks_comment  # noqa: E401,PLC0415
+        import base_red_checks, car_guards, pr_red_checks_comment  # noqa: E401,PLC0415
         names = self.reported_names()
-        copies = [base_red_checks.CHECKS_JOB, next_batch.CHECKS_JOB, excuse.FFI_PIN_JOB, excuse.GUARD_GROUP_JOB,
+        copies = [base_red_checks.CHECKS_JOB, excuse.FFI_PIN_JOB, excuse.GUARD_GROUP_JOB,
                   *car_guards.REUSE["guard"],
                   *(value for kind, value in pr_red_checks_comment.TRACKED if kind == "name")]
         self.assertEqual(sorted(set(copies) - names), [])

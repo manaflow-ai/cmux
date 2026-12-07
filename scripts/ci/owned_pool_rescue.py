@@ -408,7 +408,6 @@ SIDE_WORKFLOW_PATHS = frozenset({
     ".github/workflows/agent-brands.yml",
     ".github/workflows/auth-refresh-tests.yml",
     ".github/workflows/cmux-next-base-autofix.yml",
-    ".github/workflows/cmux-next-batch.yml",
     ".github/workflows/cmux-next-frame-pacing.yml",
     ".github/workflows/cmux-next-media.yml",
     ".github/workflows/cmux-next-pr-autofix.yml",

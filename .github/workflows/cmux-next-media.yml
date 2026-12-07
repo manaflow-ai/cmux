@@ -55,7 +55,7 @@ name: cmux-next media
 #     no pull request tours without the label. To tour a newer head, remove
 #     and re-add the label, or run `cmux-ci capture` (stills for the
 #     description, which pr-capture-check accepts).
-#   - on a workflow_dispatch with base_sha: the batch queue's group tours, or
+#   - on a workflow_dispatch with base_sha: a group branch's tour, or
 #     by hand on a branch; it posts no comment, the tour is the run's artifact.
 # The route job decides; when no tour is wanted it takes no Mac and the PR
 # gets no comment.
@@ -84,8 +84,8 @@ on:
       - 'webviews/**'
       - 'agent-chat/**'
       - 'scripts/cmux-next/media/tours/**'
-  # The batch queue tours a group's combined branch (docs/ci/cmux-next-batch.md#groups):
-  # base_sha is the stack's base, so the path map takes the union of the members' tours.
+  # A dispatch tours a branch's combined change: base_sha is the stack's base, so the
+  # path map takes the union of the members' tours.
   workflow_dispatch:
     inputs:
       base_sha:
@@ -324,7 +324,7 @@ jobs:
           OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
           # The tour's Xcode the plan used (steps.xcode), else the pin.
           PR_XCODE_APP: ${{ steps.xcode.outputs.xcode_app || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '') }}
-          # A batch dispatch (docs/ci/cmux-next-batch.md#groups) tours a branch of this repository.
+          # A dispatch tours a branch of this repository.
           SAME_REPO: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
           FORCE_MAC: ${{ contains(github.event.pull_request.labels.*.name, 'media-tour-mac') }}
           # A planned clip needs both apps whatever the paths say.

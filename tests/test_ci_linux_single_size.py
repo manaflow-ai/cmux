@@ -79,7 +79,6 @@ SINGLE_SIZE: dict[str, int] = {
     "cmux-art-publish.yml": 0,
     "cmux-browser-host-release.yml": 0,
     "cmux-next-chromium-staleness.yml": 0,
-    "cmux-next-batch.yml": 0,
     "cmux-next-crash-class.yml": 0,
     "cmux-next-dev-daily-dispatch.yml": 0,
     "cmux-next-fast-gates.yml": 0,

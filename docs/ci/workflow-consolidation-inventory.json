@@ -325,7 +325,6 @@
         "ci-macos.yml",
         "cmux-next-base-linux.yml",
         "cmux-next-base-tier-kick.yml",
-        "cmux-next-batch.yml",
         "cmux-next-compile-preflight.yml",
         "cmux-next-daemon-macos-shadow.yml",
         "cmux-next-fast-tier-batch.yml",
@@ -1028,12 +1027,6 @@
     },
     {
       "path": ".github/workflows/cmux-next-base-tier-kick.yml",
-      "area": "next-build-batch",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cmux-next-batch.yml",
       "area": "next-build-batch",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"

@@ -137,9 +137,9 @@ class ClassifyTests(unittest.TestCase):
                 self.assertEqual(self.tier(path), "high")
 
     def test_everything_that_enforces_risk_evidence_is_the_gate(self):
-        # gh-merge-green and next-autoland are what refuse a red `risk evidence`; a normal pull
+        # gh-merge-green is what refuses a red `risk evidence`; a normal pull
         # request could otherwise drop that refusal with no person looking.
-        for path in ("scripts/gh-merge-green", "scripts/ci/next_batch.py", ".github/workflows/risk-tier-tests.yml",
+        for path in ("scripts/gh-merge-green", ".github/workflows/risk-tier-tests.yml",
                      "scripts/ci/risk_tier.py", ".github/workflows/risk-tier.yml", ".github/CODEOWNERS"):
             with self.subTest(path=path):
                 self.assertEqual(risk.classify_path(path), ("high", "the risk gate itself"))
@@ -193,9 +193,6 @@ class ClassifyTests(unittest.TestCase):
                      "services/iroh-relay-minter/Cargo.lock", "web/services/auth/package-lock.json"):
             with self.subTest(path=path):
                 self.assertEqual(self.tier(path), "normal")
-
-    def test_the_batch_lander_workflow_is_the_gate(self):
-        self.assertEqual(risk.classify_path(".github/workflows/cmux-next-batch.yml"), ("high", "the risk gate itself"))
 
     def test_a_top_level_migration_is_high(self):
         self.assertEqual(risk.classify_path("migrations/0002_sessions.sql")[0], "high")

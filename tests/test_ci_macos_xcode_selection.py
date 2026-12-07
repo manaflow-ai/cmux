@@ -114,9 +114,6 @@ EXEMPT = {
     ("nightly.yml", "prepare-nightly-variant"):
         "takes Blacksmith macOS only while Blacksmith Linux overflow is off; builds nothing, only "
         "lipo -thin, whose bytes match llvm-lipo's on Linux whatever the Xcode",
-    ("cmux-next-batch.yml", "build"):
-        "submits the stack to the build fleet and waits; the build runs on a "
-        "fleet worker, never with this runner's Xcode",
     ("cmux-next.yml", "swift-canary-fleet"):
         "build-fleet gateway: checks nothing out and only runs cmux-ci "
         "compile-check; the compile runs on a fleet worker, never with this "
