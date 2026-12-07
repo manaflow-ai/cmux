@@ -11,6 +11,7 @@
 ///   github.repos.list  the repositories read (a search reads further and finds `owner/name` by name)
 ///   github.connect     nothing to open: `opened: false` when gh has an account, else how to add one
 /// Off (no `cloud-v2` harness), and whenever the bridge has never answered, each call goes to the host as before.
+import { cloudV2Refused, cloudV2RefusedHold } from "./cloudV2Refused";
 import { translate } from "./i18n";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -85,12 +86,15 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
     return { ...last.picker, repos };
   };
   let running: Promise<CloudV2Picker | undefined> | undefined;
+  // A read the host refused holds the next ones back, a fresh one too (cloudV2Refused.ts).
+  const refusedHold = cloudV2RefusedHold();
   // What the bridge tells of the open list. `fresh`: read now, whatever was read before. The first answer told
   // is the one drawn (what the bridge kept, at once); a newer one that follows is kept for the next read. A read
   // that hears nothing leaves what was read last; undefined when nothing ever was.
   const open = (fresh = false): Promise<CloudV2Picker | undefined> => {
     if (!fresh && last && now() - last.at < CLOUD_V2_PICKER_FRESH_MS) return Promise.resolve(last.picker);
     if (running) return running;
+    if (refusedHold.held(now())) return Promise.resolve(last?.picker);
     // A read that just heard nothing is not made again for a while: each one starts and ends a chat of the bridge.
     if (!fresh && failed !== undefined && now() - failed < CLOUD_V2_PICKER_RETRY_MS)
       return Promise.resolve(last?.picker);
@@ -112,7 +116,16 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
         if (!any) failed = now();
         resolve(last?.picker);
       };
-      port.told(heard).then(done, done);
+      port.told(heard).then(
+        () => {
+          refusedHold.let();
+          done();
+        },
+        (error: unknown) => {
+          if (cloudV2Refused(error)) refusedHold.refused(now());
+          done();
+        },
+      );
     });
     running = reading;
     return reading;

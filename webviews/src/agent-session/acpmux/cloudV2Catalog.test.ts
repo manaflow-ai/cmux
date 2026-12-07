@@ -93,3 +93,33 @@ test("the catalog is read from the answer's _meta, and from nothing else", () =>
   expect(cloudV2CatalogOf({ catalog: lists })).toBeUndefined();
   expect(cloudV2CatalogOf(undefined)).toBeUndefined();
 });
+
+test("a read the host refused holds the next opens back instead of asking at each", async () => {
+  let tries = 0;
+  let clock = 1_000;
+  const p = page([], {
+    told: async () => {
+      tries += 1;
+      throw Object.assign(new Error("refused"), { code: "transport.path_invalid" });
+    },
+  });
+  const call = cloudV2CatalogCall(p.port, p.host, () => clock);
+  expect(await call("cloud.snapshot.list", {})).toEqual({ snapshots: [] });
+  await call("cloud.snapshot.list", {});
+  expect(tries).toBe(1);
+  clock += 60_001;
+  await call("cloud.snapshot.list", {});
+  expect(tries).toBe(2);
+  // Any other failure (no client yet) is not held: the next open asks again.
+  let other = 0;
+  const q = page([], {
+    told: async () => {
+      other += 1;
+      throw new Error("no client");
+    },
+  });
+  const plain = cloudV2CatalogCall(q.port, q.host, () => 1_000);
+  await plain("cloud.snapshot.list", {});
+  await plain("cloud.snapshot.list", {});
+  expect(other).toBe(2);
+});
