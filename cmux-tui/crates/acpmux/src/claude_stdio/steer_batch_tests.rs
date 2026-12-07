@@ -480,7 +480,7 @@ async fn messages_past_the_cap_split_into_lines_of_whole_messages() {
     assert_eq!(answered, 7);
 }
 
-/// Leo, 2026-11-05 ("WTF IS THIS", at "Not sent: steer: the turn ended before Claude Code read the
+/// Leo, 2026-11-05 ("What is this", at "Not sent: steer: the turn ended before Claude Code read the
 /// message"): a steer that loses the race with its turn's end is never dropped. The turn ends with
 /// no echo of the steer, so Claude Code never read it, and the steer answers `STEER_NO_TURN`: the
 /// hub runs it as the next prompt (`hub/steer_end.rs`), with nothing for the person to retry.

@@ -35,7 +35,7 @@ while :; do
     exit 1
   fi
   # Each attempt's own output stays in the log, so a failure other than "no ticket yet" shows.
-  echo "attempt $attempt after ${waited} s: no ticket yet ($(tail -n 1 <<<"$out"))"
+  echo "attempt $attempt after ${waited} s: no ticket yet ($(tail -n 1 < <(printf '%s\n' "$out")))"
   sleep "$retry"
 done
 "$xcrun" stapler validate "$app"

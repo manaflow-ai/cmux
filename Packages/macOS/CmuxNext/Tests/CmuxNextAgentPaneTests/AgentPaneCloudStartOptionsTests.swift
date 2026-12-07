@@ -57,7 +57,8 @@ struct AgentPaneCloudStartOptionsTests {
         #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "2xl"])?.size == .xxl)
         #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "huge"]) == nil)
         #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "sm", "extra": 1]) == nil)
-        #expect(AgentPaneRequest(method: "cloud.spare.warm", params: ["size": "md"]) == .cloudSpareWarm(.init(size: .md)))
+        let warm = AgentPaneRequest(body: ["method": "cloud.spare.warm", "params": ["size": "md"]])
+        #expect(warm == .cloudSpareWarm(.init(size: .md)))
     }
 
     @Test func malformedOptionsRefuseTheStart() {
@@ -107,11 +108,11 @@ struct AgentPaneCloudStartOptionsTests {
         #expect(!none.hasCloudOptions)
     }
 
-    @Test func aSnapshotReplacesTheSizeAndEnvironmentAndNeverPinsAMachine() throws {
+    @Test func aSnapshotReplacesEnvironmentWhileKeepingSize() throws {
         let start = try #require(AgentPaneCloudStart(params: Self.params(["snapshot": "snap_1", "size": "lg", "environment": "env_1"])))
         #expect(start.snapshot == "snap_1")
-        #expect(start.requestedSize == nil)
-        #expect(start.size == nil)
+        #expect(start.requestedSize == .lg)
+        #expect(start.size == .lg)
         #expect(start.environment == nil)
     }
 
@@ -119,10 +120,14 @@ struct AgentPaneCloudStartOptionsTests {
         let team = AgentPaneRequest(body: ["method": "cloud.snapshot.list", "params": [:] as [String: Any]])
         guard case .cloudSnapshotList(let all) = team else { Issue.record("\(team)"); return }
         #expect(all.machine == nil)
-        let one = AgentPaneRequest(body: ["method": "cloud.snapshot.list", "params": ["machine": "vm_1"]])
+        #expect(all.team == nil)
+        let one = AgentPaneRequest(body: ["method": "cloud.snapshot.list", "params": ["machine": "vm_1", "team": "team_acme"]])
         guard case .cloudSnapshotList(let request) = one else { Issue.record("\(one)"); return }
         #expect(request.machine == "vm_1")
+        #expect(request.team == "team_acme")
         let bad = AgentPaneRequest(body: ["method": "cloud.snapshot.list", "params": ["other": 1]])
         guard case .unsupported = bad else { Issue.record("\(bad)"); return }
+        let badTeam = AgentPaneRequest(body: ["method": "cloud.snapshot.list", "params": ["team": "not valid team"]])
+        guard case .unsupported = badTeam else { Issue.record("\(badTeam)"); return }
     }
 }

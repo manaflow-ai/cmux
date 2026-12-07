@@ -76,7 +76,8 @@ async function render(
       return {
         files: [".env"],
         variables: [
-          { name: "STRIPE_KEY", file: ".env", secret: true },
+          { name: "STRIPE_KEY", file: ".env", secret: true, hosts: ["api.stripe.com"] },
+          { name: "DB_PASSWORD", file: ".env", secret: true, hosts: [] },
           { name: "PORT", file: ".env", secret: false },
         ],
       };
@@ -98,20 +99,33 @@ test("shows folder names and dependency environments, and picks without values",
   const patches: Partial<CloudOptionsState>[] = [];
   await render(container, {}, (patch) => patches.push(patch));
 
-  expect([...container.querySelectorAll("code")].map((node) => node.textContent)).toEqual(["STRIPE_KEY", "PORT"]);
+  expect([...container.querySelectorAll("code")].map((node) => node.textContent)).toEqual([
+    "STRIPE_KEY",
+    "DB_PASSWORD",
+    "PORT",
+  ]);
   expect(container.textContent).toContain("api");
   expect(container.textContent).toContain("API_URL");
-  // The environment selector offers Auto and the account's environments.
+  // The environment selector offers Auto and the account's environments, and Edit environment stays enabled on Auto.
   const select = container.querySelector("select")!;
   expect([...select.options].map((o) => o.value)).toEqual(["auto", "env_api"]);
+  const editButton = container.querySelector<HTMLButtonElement>("button")!;
+  expect(editButton.disabled).toBe(false);
 
   const switches = [...container.querySelectorAll<HTMLElement>('[role="switch"]')];
-  // Include all, the two folder names, then the dependency.
+  // A secret with no host (DB_PASSWORD) opens the Vault secrets editor instead of a switch; a secret with a host
+  // (STRIPE_KEY) is picked like a plain one and says where the vault sends it.
+  expect(container.querySelector("[data-folder-secret='DB_PASSWORD']")).not.toBeNull();
+  expect(container.querySelector("[data-folder-routed='STRIPE_KEY']")).not.toBeNull();
+  expect(container.textContent).toContain("sent only to api.stripe.com");
+  // Include all, STRIPE_KEY, PORT, then the dependency.
   expect(switches.length).toBe(4);
-  await act(async () => switches[1]!.click());
+  await act(async () => switches[2]!.click());
   expect(patches.at(-1)).toEqual({
-    envVars: [{ name: "STRIPE_KEY", scope: "folder", secretRef: "folder:.env#STRIPE_KEY" }],
+    envVars: [{ name: "PORT", scope: "folder", secretRef: "folder:.env#PORT" }],
   });
+  await act(async () => switches[0]!.click());
+  expect(patches.at(-1)?.envVars?.map((v) => v.name)).toEqual(["STRIPE_KEY", "PORT"]);
   await act(async () => switches[3]!.click());
   expect(patches.at(-1)).toEqual({
     envVars: [{ name: "API_URL", value: "http://api", scope: "dependency", secretRef: "env:env_api" }],

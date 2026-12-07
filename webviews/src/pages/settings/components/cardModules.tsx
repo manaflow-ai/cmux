@@ -95,8 +95,12 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     import("./ServerCard").then(({ ServerCard }) => () => <ServerCard />),
   cloudEnvironments: () =>
     import("./CloudEnvironmentsCard").then(({ CloudEnvironmentsCard }) => () => <CloudEnvironmentsCard />),
+  environmentVault: () =>
+    import("./EnvironmentVaultCard").then(({ EnvironmentVaultCard }) => () => <EnvironmentVaultCard />),
   cloudCompute: () =>
     import("./CloudComputeCard").then(({ CloudComputeCard }) => () => <CloudComputeCard />),
+  billing: () =>
+    import("./BillingCard").then(({ BillingCard }) => () => <BillingCard />),
   cloudModels: () =>
     import("./ModelsCard").then(({ CloudModelsCard }) => (focus, _workspace, reveal) => (
       <CloudModelsCard focus={focus} reveal={reveal} />
@@ -120,6 +124,8 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
           </>
         ),
     ),
+  accountDelete: () =>
+    import("./AccountDeleteCard").then(({ AccountDeleteCard }) => () => <AccountDeleteCard />),
   looksGallery: () =>
     import("./LooksGalleryCard").then(({ LooksGalleryCard }) => (_focus, _workspace, reveal) => (
       <LooksGalleryCard reveal={reveal} />
