@@ -2,7 +2,9 @@ import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextControl
 @testable import CmuxNextDaemon
+import CmuxNextRemote
 import Foundation
+import Observation
 import Testing
 
 /// The control snapshot publisher's work per daemon change, with display frames the test runs itself (no display
@@ -43,9 +45,9 @@ struct ControlSnapshotSequenceTests {
     }
 
     /// One workspace with one tab, a started publisher on manual frames, its first publish done.
-    private static func rig() async -> Rig {
+    private static func rig(services fixture: AppServices? = nil) async -> Rig {
         _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current([:]))
+        let services = fixture ?? AppServices(environment: AppEnvironment.current([:]))
         let store = services.daemon.store
         _ = store.apply(.connected(DaemonIdentity(generation: "boot"), generationChanged: true))
         let pane = PaneSnapshot(id: PaneID(rawValue: 1), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 1))])
@@ -62,6 +64,15 @@ struct ControlSnapshotSequenceTests {
         let rig = Rig(services: services, router: router, frames: frames, publisher: publisher)
         await Self.settle(rig)
         return rig
+    }
+
+    private static func addSSH(_ index: Int, to services: AppServices) throws -> SSHMachineSession {
+        let host = try SSHHost(destination: SSHDestination(parsing: "test@topology-\(index).invalid"))
+        let paths = SSHPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("cmux-topology-\(UUID().uuidString)"))
+        let session = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"),
+                                        paths: paths, environment: { [:] }, mainWork: services.mainWork)
+        services.machines.add(session)
+        return session
     }
 
     /// Runs the main-actor work the change queued (observation hops) and the frames it asked for, until both are
@@ -84,6 +95,82 @@ struct ControlSnapshotSequenceTests {
         #expect(rig.router.snapshots.current.topology.daemonSequence == target, "a read waiting on the barrier would not wake")
         #expect(rig.publisher.builds == builds, "\(rig.publisher.builds - builds) topology builds for a batch that changed nothing it shows")
         #expect(rig.publisher.sequencePublishes > 0)
+    }
+
+    @Test func remoteSequencesAdvanceWithoutRebuildingTopology() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let remote = try Self.addSSH(0, to: services)
+        defer { remote.close() }
+        let pending = try Self.addSSH(1, to: services)
+        defer { pending.close() }
+        let store = remote.daemon.store
+        _ = store.apply(.connected(DaemonIdentity(generation: "remote-boot"), generationChanged: true))
+        store.apply(snapshot: DaemonTree(workspaces: []))
+        let rig = await Self.rig(services: services)
+        defer { rig.publisher.stop() }
+
+        let published = rig.router.snapshots.current.topology
+        let key = ControlSessions.key(remote.daemon)
+        #expect(published.sessions.map(\.machineID) == [services.daemon.machineID, remote.machineID, pending.machineID])
+        #expect(published.sessionSequences[key] == store.appliedSequence)
+        #expect(published.sessionSequences[ControlSessions.key(pending.daemon)] == nil)
+        let builds = rig.publisher.builds
+
+        for _ in 0..<2 {
+            let target = store.appliedSequence + 7
+            store.advanceAppliedSequence(to: target)
+            await Self.settle(rig)
+            #expect(rig.router.snapshots.current.topology.sessionSequences[key] == target)
+            #expect(rig.publisher.builds == builds)
+        }
+    }
+
+    @Test func sequenceTraversalUnderRemoteMachineLoad() throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let remoteCount = 650
+        let passes = 200
+        let machines = services.machines
+        defer { for session in machines.ssh { session.close() } }
+        for index in 0..<remoteCount { _ = try Self.addSSH(index, to: services) }
+
+        func previous() -> ControlTopology {
+            withObservationTracking {
+                for daemon in machines.daemons { _ = daemon.store.sequenceFacts }
+            } onChange: {}
+            var snapshot = ControlTopology()
+            snapshot.daemonSequence = services.daemon.store.appliedSequence
+            for daemon in machines.remoteDaemons where daemon.store.isLoaded {
+                snapshot.sessionSequences[ControlSessions.key(daemon)] = daemon.store.appliedSequence
+            }
+            return snapshot
+        }
+        func current() -> ControlTopology {
+            withObservationTracking {
+                machines.forEachDaemon { _ = $0.store.sequenceFacts }
+            } onChange: {}
+            var snapshot = ControlTopology()
+            ControlSnapshotPublisher.applySequences(to: &snapshot, services)
+            return snapshot
+        }
+        func measure(_ pass: () -> ControlTopology) -> Duration {
+            ContinuousClock().measure {
+                for _ in 0..<passes {
+                    _ = pass()
+                    // Fire the one-shot observation before arming again.
+                    let store = services.daemon.store
+                    store.advanceAppliedSequence(to: store.appliedSequence + 1)
+                }
+            }
+        }
+
+        let old = previous(), new = current()
+        #expect(old.sessionSequences == new.sessionSequences)
+        #expect(old.daemonSequence == new.daemonSequence)
+        _ = measure(previous)
+        _ = measure(current)
+        print("CONTROL-SEQUENCE-TRAVERSAL \(remoteCount) remotes x \(passes) passes: arrays \(measure(previous)), direct \(measure(current))")
     }
 
     @Test func aModelChangePublishesOnTheNextFrame() async {

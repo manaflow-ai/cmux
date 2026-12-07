@@ -1,3 +1,5 @@
+public import CmuxNextDaemon
+
 /// One cmux-tui session the app federates (plans/cmux-next/data-model.md
 /// 1.1): the home session (the local daemon) or a remote one (SSH, Cloud).
 public struct ControlSessionInfo: Sendable, Hashable {
@@ -34,6 +36,18 @@ public struct ControlSessionInfo: Sendable, Hashable {
     }
 }
 
+extension DaemonConnectionState {
+    /// The connection state exposed in control session replies.
+    public var controlSessionState: String {
+        switch self {
+        case .connecting: "connecting"
+        case .connected: "connected"
+        case .disconnected: "disconnected"
+        case .failed: "failed"
+        }
+    }
+}
+
 /// Unique session qualifiers (data-model.md 1.3): a session's name when no
 /// other session shares it, else its name plus a `registry_id` prefix.
 public struct ControlSessionNaming: Sendable {
@@ -45,6 +59,33 @@ public struct ControlSessionNaming: Sendable {
         public init(id: String, name: String?) {
             self.id = id
             self.name = name
+        }
+    }
+
+    /// The machine's short name, with a nondefault session name appended.
+    public func qualifierName(machine rawMachine: String?, session: String?, defaultSessionNames: Set<String>) -> String? {
+        let machine = rawMachine.map(shortHost)
+        guard let session, !session.isEmpty, !defaultSessionNames.contains(session) else { return machine ?? session }
+        guard let machine else { return session }
+        // An SSH label already names its session (`host/session`).
+        return machine.hasSuffix("/" + session) ? machine : "\(machine)-\(session)"
+    }
+
+    private func shortHost(_ name: String) -> String {
+        // IP addresses and SSH labels stay whole. DNS names use their first label.
+        if name.utf8.contains(UInt8(ascii: "/")) || name.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 || $0 == 58 }) {
+            return name
+        }
+        return name.split(separator: ".").first.map(String.init) ?? name
+    }
+
+    /// Assign collision-resolved names after all session candidates are known.
+    public func assignQualifiers(to sessions: inout [ControlSessionInfo], candidates: [Candidate]) {
+        let qualifiersByID = qualifiers(candidates)
+        sessions = sessions.map { session in
+            var updated = session
+            updated.qualifier = qualifiersByID[session.id] ?? session.id
+            return updated
         }
     }
 
