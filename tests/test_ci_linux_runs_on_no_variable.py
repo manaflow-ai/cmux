@@ -42,8 +42,12 @@ OVERFLOW_SWITCH = re.compile(
     r"(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
     # A job whose environment is empty on pull_request reads the switch there only (its protected-environment runs stay owned).
     r"(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?"
-    # A secret-free job on the pr-control or gate JIT label overflows the same way (tests/test_ci_overflow_holds_no_secret.py).
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'(?:cmux-linux|cmux-need-gate(?:-control)?)'\s*}}\s*(?:\s#.*)?$")
+    # A secret-free job on the pr-control, gate JIT, or Docker-requiring pool label overflows the same way
+    # (tests/test_ci_overflow_holds_no_secret.py); overflow VMs carry Docker while cmux-has-netem keeps the owned
+    # fallback off container/lane-host runners without Docker.
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-need-gate(?:-control)?)'|"
+    r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-netem\"|\"cmux-has-netem\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
+    r"\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
@@ -192,6 +196,12 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.LINUX_RUNNER || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
+            "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
+            "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}""")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub(
+            "", fork + """vars.LINUX_RUNNER || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + "vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
         # The Namespace switch alone, without the Blacksmith one behind it, is not the sanctioned tail.

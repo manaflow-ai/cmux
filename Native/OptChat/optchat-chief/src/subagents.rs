@@ -286,7 +286,7 @@ pub fn family_preset(preset: &str, family: crate::acpmux::Family) -> Option<Stri
     match family {
         crate::acpmux::Family::Claude => Some(format!("{preset}-claude")),
         crate::acpmux::Family::Codex => Some(format!("{preset}-codex")),
-        crate::acpmux::Family::Other => None,
+        crate::acpmux::Family::Other => Some(format!("{preset}-other")),
     }
 }
 
@@ -1000,24 +1000,30 @@ impl Spawner {
                 " ({} unavailable: {why}; using default {default})",
                 launch.harness
             );
+            let family_of = |h: &str| {
+                self.families.get(h).copied().unwrap_or_else(|| {
+                    if self.families.is_empty() && h == self.settings.harness {
+                        crate::acpmux::Family::Claude
+                    } else {
+                        crate::acpmux::Family::from_name(h.split('-').next().unwrap_or(h))
+                    }
+                })
+            };
+            let old_family = family_of(&launch.harness);
             launch.harness = default.into();
             launch.model = None;
+            let family = family_of(default);
+            if family != old_family || family == crate::acpmux::Family::Other {
+                launch.effort = crate::effort::turn_effort(None, family);
+            }
             if peer.is_none() {
-                let family = self
-                    .families
-                    .get(default)
-                    .copied()
-                    .unwrap_or(crate::acpmux::Family::Claude);
-                let base = self
-                    .families
-                    .get(&self.settings.harness)
-                    .copied()
-                    .unwrap_or(crate::acpmux::Family::Claude);
+                let base = family_of(&self.settings.harness);
                 launch.preset = self.settings.preset.as_ref().and_then(|p| {
                     if family == base {
                         Some(p.clone())
                     } else {
                         family_preset(p, family)
+                            .filter(|name| self.agents.preset_installed(name) != Some(false))
                     }
                 });
             }
@@ -1134,11 +1140,17 @@ impl Spawner {
         };
         if e.harness == s.harness {
             s.model = s.model.or_else(|| e.model.clone());
+            s.effort = e.effort.clone().or(s.effort);
             return s;
         }
         let preset = match e.other_family {
             None => s.preset.clone(),
-            Some(family) => match s.preset.as_deref().and_then(|p| family_preset(p, family)) {
+            Some(family) => match s
+                .preset
+                .as_deref()
+                .and_then(|p| family_preset(p, family))
+                .filter(|p| self.agents.preset_installed(p) != Some(false))
+            {
                 Some(preset) => Some(preset),
                 None => {
                     (self.log)(&format!(
@@ -1151,11 +1163,18 @@ impl Spawner {
         };
         if e.other_family.is_some() {
             // The family preset carries its own instructions (a Claude
-            // preset's system prompt, AGENTS.md for codex).
+            // preset's system prompt, AGENTS.md for codex and other harnesses).
             s.claude_md = None;
         }
         s.harness = e.harness.clone();
         s.model = e.model.clone();
+        s.effort = match e.other_family {
+            Some(family) => e
+                .effort
+                .clone()
+                .or_else(|| crate::effort::turn_effort(None, family)),
+            None => e.effort.clone().or(s.effort),
+        };
         s.preset = preset;
         s
     }
@@ -1797,9 +1816,7 @@ impl Spawner {
             floor,
             launch: SubagentSettings {
                 cwd: dir,
-                effort: saved
-                    .effort
-                    .or_else(|| queued.engine.as_ref().and_then(|e| e.effort.clone())),
+                effort: saved.effort.or_else(|| run.effort.clone()),
                 // The model its spawn chose (#31164), else the engine's.
                 model: saved.model.or(run.model.clone()),
                 ..run
@@ -1976,9 +1993,7 @@ impl Spawner {
         // How hard they think: as asked, else as hard as the calling turn.
         let mut launch = SubagentSettings {
             cwd: dir.clone(),
-            effort: effort
-                .or_else(|| plan.engine.as_ref().and_then(|e| e.effort.clone()))
-                .or_else(|| run.effort.clone()),
+            effort: effort.or_else(|| run.effort.clone()),
             ..run.clone()
         };
         // A subagent that runs here when others of the spawn run on peers.
