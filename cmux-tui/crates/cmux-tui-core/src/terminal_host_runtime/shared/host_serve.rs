@@ -396,10 +396,16 @@ pub(crate) fn serve_client_with_snapshot_timeout(
             }
         }
         let (snapshot_sequence, replay_gap) = if smart_renderer {
-            match host.smart.subscribe(client, tap.clone()) {
+            let subscribed = match host.smart.subscribe(client, tap.clone()) {
                 Ok(boundary) => (boundary, None),
                 Err(gap) => (host.smart.applied_cursor.load(Ordering::Acquire), Some(gap)),
+            };
+            // The next owner's mirror now receives every published byte:
+            // let a reader held for it publish again.
+            if tap.room.is_some() {
+                host.smart.successor_hold.release();
             }
+            subscribed
         } else {
             let _broadcast = host.broadcast_lock.lock().recover_poison();
             host.taps.lock().recover_poison().insert(client, tap.clone());
@@ -576,8 +582,14 @@ pub(crate) fn serve_client_with_snapshot_timeout(
                     {
                         break;
                     }
-                    if !command_host.fence_client_detach(client, frame.request_id, &command_sender)
-                    {
+                    let for_successor = frame.payload.as_slice()
+                        == crate::terminal_host_protocol::DETACH_FOR_SUCCESSOR;
+                    if !command_host.fence_client_detach(
+                        client,
+                        frame.request_id,
+                        &command_sender,
+                        for_successor,
+                    ) {
                         break;
                     }
                     command_sender.wake_writer();
