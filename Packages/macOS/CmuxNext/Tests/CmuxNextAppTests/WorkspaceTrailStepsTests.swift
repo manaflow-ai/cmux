@@ -101,18 +101,33 @@ struct WorkspaceTrailStepsTests {
         controller.state.workspaceID.flatMap { id in services.machines.local.store.workspaces.first { $0.id == id }?.key?.rawValue }
     }
 
+    /// Focuses the pane the window shows, as the key window's first responder does after a jump or a
+    /// Back. The test window is never key, so a workspace switch alone settles no pane focus and the
+    /// trail records nothing.
+    private static func focusShownPane(_ controller: WindowController) async throws {
+        func shown() -> WorkspaceContentController? {
+            controller.workspaceContent.flatMap { $0.workspace.id == controller.state.workspaceID && !$0.panes.isEmpty ? $0 : nil }
+        }
+        for _ in 0..<300 where shown() == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let content = try #require(shown(), "the window never showed workspace \(controller.state.workspaceID ?? "-")")
+        let pane = try #require(content.panes.values.first)
+        PaneHandlers.focus(pane.layoutPaneID, in: content)
+    }
+
     /// Shows tab `surface` the way a person's jump does, and waits until the trail recorded it.
     private static func visit(_ surface: UInt64, _ services: AppServices, _ controller: WindowController) async throws {
         let id = try tab(surface, services).id
         try #require(services.revealTab(id), "tab \(surface) could not be shown")
+        try await focusShownPane(controller)
         for _ in 0..<300 where services.locationTrail.trail.current?.location.key.tab != id { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(services.locationTrail.trail.current?.location.key.tab == id, "the trail never recorded tab \(surface)")
+        try #require(services.locationTrail.trail.current?.location.key.tab == id, "the trail never recorded tab \(surface) (focus \(controller.focus.state.target), pane \(controller.focus.state.pane ?? "-"))")
     }
 
     private static func press(_ action: ActionID, _ services: AppServices, _ controller: WindowController,
                               until key: String) async throws -> String? {
         _ = services.registry.perform(action, invocation: ActionInvocation(origin: .user))
         for _ in 0..<300 where workspaceKey(controller, services) != key { try await Task.sleep(for: .milliseconds(10)) }
+        try await focusShownPane(controller)
         // The landing settle reaches the trail: the step is no longer pending.
         for _ in 0..<300 where services.locationTrail.trail.pending != nil { try await Task.sleep(for: .milliseconds(10)) }
         return workspaceKey(controller, services)
