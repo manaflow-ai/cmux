@@ -89,6 +89,11 @@ class Summary(unittest.TestCase):
         self.assertIn("streaming split_right: the action's own turn took 64 ms", lane.misses(phases)[0])
         self.assertIsNone(lane.chrome_next_frame({"quiet": {"error": "this build has no debug.action_stages"}}))
 
+    def test_a_result_the_app_lays_out_at_the_next_frame_is_no_wait(self):
+        rounds = [reply(local_in_turn=False, local=9.0, commit=9.0, chrome=9.0)] * 2
+        self.assertFalse(stages.summary(rounds)["target"]["ok"])
+        self.assertTrue(stages.summary(rounds, at_frame=True)["target"]["ok"])
+
     def test_compare_pairs_the_rows_both_arms_ran(self):
         small = {"split_right": stages.summary([reply()]), "rename": stages.summary([{"error": "x"}])}
         large = {"split_right": stages.summary([reply(commit=90.0, chrome=100.0, frames=6)]), "rename": stages.summary([reply()])}

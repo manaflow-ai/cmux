@@ -88,8 +88,10 @@ def dominant(stages: dict, input_wait) -> dict | None:
     return best
 
 
-def summary(replies: list) -> dict:
-    """One row's summary from its rounds' `debug.action_stages` replies (pure)."""
+def summary(replies: list, at_frame: bool = False) -> dict:
+    """One row's summary from its rounds' `debug.action_stages` replies (pure). `at_frame`: the action's result is
+    read from the view, which the app lays out at the next frame on purpose (a divider's new place), so applying
+    after the handler returned is not a wait."""
     ran = [r for r in replies if isinstance(r, dict) and isinstance(r.get("stages_ms"), dict)]
     out: dict = {"rounds": len(replies), "ran": len(ran)}
     failed = [r for r in replies if not (isinstance(r, dict) and isinstance(r.get("stages_ms"), dict))]
@@ -128,16 +130,16 @@ def summary(replies: list) -> dict:
                 spans.setdefault(str(span.get("name")), []).append(span["ms"])
     out["spans_ms"] = dict(sorted(((name, round(sum(v) / len(ran), 2)) for name, v in spans.items()), key=lambda i: -i[1])[:12])
     out["dominant"] = dominant(stages, out["input_wait_ms"])
-    out["target"] = target(out)
+    out["target"] = target(out, at_frame=at_frame)
     return out
 
 
-def target(row: dict) -> dict:
+def target(row: dict, at_frame: bool = False) -> dict:
     """The stated target of one row: applied locally in the handler's turn every round, the turn within
     TARGET_MAIN_MS (p95), the chrome within TARGET_FRAMES display frames (p95). {"ok", "why": [...]} (pure)."""
     why = []
     ran = row.get("ran") or 0
-    if ran and row.get("local_in_turn", 0) < ran:
+    if ran and row.get("local_in_turn", 0) < ran and not at_frame:
         why.append(f"applied after the handler returned in {ran - row.get('local_in_turn', 0)} of {ran} rounds (it waited for something)")
     commit = ((row.get("stages_ms") or {}).get("commit") or {}).get("p95")
     if commit is None:
@@ -194,7 +196,7 @@ class Driver:
             params["content"] = content
         return self.arm.call("debug.action_stages", params, timeout=60)
 
-    def row(self, name: str, body, rounds: int | None = None, before=None, after=None):
+    def row(self, name: str, body, rounds: int | None = None, before=None, after=None, at_frame: bool = False):
         """`body()` (one staged run) `rounds` times, each between `before()` and `after()` (plain actions)."""
         replies, misses = [], 0
         for _ in range(rounds or self.rounds):
@@ -211,7 +213,7 @@ class Driver:
                 misses += 1
                 if misses >= MAX_MISSES:
                     break
-        self.rows[name] = summary(replies)
+        self.rows[name] = summary(replies, at_frame=at_frame)
         row = self.rows[name]
         get = lambda stage: ((row.get("stages_ms") or {}).get(stage) or {}).get("p50")  # noqa: E731
         self.arm.say(f"stages {name}: wait {(row.get('input_wait_ms') or {}).get('p50')} ms, turn {get('commit')} ms, chrome {get('chrome')} ms, "
@@ -238,13 +240,14 @@ class Driver:
         # Panes.
         row("split_right", lambda: stage("split_right", "pane_added", key=("d", "command")), after=lambda: act("closePane"))
         row("split_down", lambda: stage("split_down", "pane_added", key=("d", "command", "shift")), after=lambda: act("closePane"))
-        row("split_terminal_right", lambda: stage("split_terminal_right", "pane_added", run="new.terminal.right", content="prompt"),
+        # Its content is the terminal's first drawn frame: the prompt trace follows only a tab the pane itself asks for.
+        row("split_terminal_right", lambda: stage("split_terminal_right", "pane_added", run="new.terminal.right"),
             after=lambda: act("closePane"))
         row("close_pane", lambda: stage("close_pane", "pane_removed", run="closePane"), before=lambda: act("splitRight"))
         act("splitRight")
         time.sleep(1)
         flip = iter(["resizePaneRight", "resizePaneLeft"] * self.rounds)
-        row("resize_divider", lambda: stage("resize_divider", "resized", run=next(flip), content="none"))
+        row("resize_divider", lambda: stage("resize_divider", "resized", run=next(flip), content="none"), at_frame=True)
         row("zoom_pane", lambda: stage("zoom_pane", "zoom", run="toggleSplitZoom", content="none"), rounds=self.rounds + self.rounds % 2)
         if made(self.rows["zoom_pane"]) % 2:  # a row cut short left the pane zoomed
             act("toggleSplitZoom")
@@ -261,20 +264,31 @@ class Driver:
             after=lambda: self.close_workspace())
         go(bench)
         time.sleep(1)
+        # A person switches with the sidebar's own shortcuts (`goToWorkspace` as a person's run opens the palette):
+        # Cmd-number to a workspace this window never showed (cold), the previous and next workspace back and forth
+        # (warm: parked a moment ago), and back to the bench workspace after more were shown than the app keeps parked.
         others = [ref for ref in getattr(arm, "created", []) if ref not in (bench, far)]
-        cold = iter(others[: self.rounds])
-        if others:
-            for _ in range(min(self.rounds, len(others))):
-                self.row_once("switch_workspace_cold", lambda: stage("switch_workspace_cold", "workspace", run="goToWorkspace", workspace=next(cold)))
-                self.row_once("switch_workspace_warm", lambda: stage("switch_workspace_warm", "workspace", run="goToWorkspace", workspace=bench))
-            crowd = others[self.rounds: self.rounds + 12]
+        for index in range(1, self.rounds + 1):
+            self.row_once("switch_workspace_cold", lambda index=index: stage("switch_workspace_cold", "workspace", run="selectWorkspaceByNumber", index=index))
+            go(bench)
+            time.sleep(0.4)
+        beside = stage("switch_workspace_warm_setup", "workspace", run="prevSidebarTab")  # not a row: it shows the neighbour once
+        neighbour = beside.get("workspace") if applied(beside) else None
+        if neighbour and neighbour != bench:
+            for _ in range(self.rounds):
+                self.row_once("switch_workspace_warm", lambda: stage("switch_workspace_warm", "workspace", run="nextSidebarTab"))
+                self.row_once("switch_workspace_warm", lambda: stage("switch_workspace_warm", "workspace", run="prevSidebarTab"))
+            crowd = others[: 12]
             if len(crowd) >= 10:
                 for _ in range(2):
                     for ref in crowd:
                         go(ref)
+                    go(neighbour)
                     time.sleep(0.5)
-                    self.row_once("switch_workspace_evicted", lambda: stage("switch_workspace_evicted", "workspace", run="goToWorkspace", workspace=bench))
-            self.close_rows()
+                    self.row_once("switch_workspace_evicted", lambda: stage("switch_workspace_evicted", "workspace", run="nextSidebarTab"))
+                    go(neighbour)
+                    time.sleep(0.4)
+        self.close_rows()
         go(bench)
         time.sleep(1)
         self.chromium()

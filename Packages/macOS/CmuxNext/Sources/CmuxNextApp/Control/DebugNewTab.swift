@@ -169,7 +169,7 @@ enum DebugNewTab {
 /// `expect` names what the window shows once the action applied: `workspace` (another workspace), `tab` (the focused
 /// pane shows another tab), `tab_removed` (the tab it showed is gone), `pane_added`, `pane_removed`, `resized` (the
 /// focused pane's frame), `zoom`, `name` (the workspace's). `content`: `prompt` (a new terminal's first prompt drawn),
-/// `none`, else the content's own readiness. The reply adds `content_kind`, the dispatch's answer (`dispatch`), the
+/// `none`, else the content's own readiness. The reply adds `workspace` (the one shown after), `content_kind`, the dispatch's answer (`dispatch`), the
 /// action budget's sample (`action_commit_ms`), the terminal's marks (`terminal_ms`) and the handler's `spans`.
 extension DebugNewTab {
     static func stagesMethod(_ services: AppServices) -> ControlMethod {
@@ -288,6 +288,7 @@ extension DebugNewTab {
         let kind: String? = controller.content?.focusedPane?.currentContent?.kind.rawValue
         result["expect"] = .string(expect)
         result["dispatch"] = dispatch
+        result["workspace"] = controller.content.map { JSONValue.string($0.workspace.id) } ?? JSONValue.null
         result["content_kind"] = kind.map { JSONValue.string($0) } ?? JSONValue.null
         result["action"] = sample.map { JSONValue.string($0.id.rawValue) } ?? JSONValue.null
         result["action_commit_ms"] = sample.map { JSONValue.number($0.milliseconds) } ?? JSONValue.null
