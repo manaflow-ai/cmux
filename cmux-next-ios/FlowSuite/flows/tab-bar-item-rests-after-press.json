@@ -1,6 +1,6 @@
 {
   "id": "tab-bar-item-rests-after-press",
-  "title": "A page that opens while a finger is held on the root tab bar's selected item (a link, a notification, the launch restore, a row's page): the bar stays until the finger lifts or the system cancels the touch, then hides over the page; back on the list the selected item (icon, badge, title) is drawn at its resting size, never 1.16x and clipped by its pill; a press that slides off the bar or ends on another tab, and plain taps and presses with nothing opening, leave every item at rest; light and dark, with and without the Workspaces badge",
+  "title": "A page that opens while a finger is held on the root tab bar's selected item (a link, a notification, the launch restore, a row's page): the bar stays until the finger lifts or the system cancels the touch and the release settles (500 ms), then hides over the page; back on the list the selected item (icon, badge, title) is drawn at its resting size, never 1.16x and clipped by its pill; a press that slides off the bar or ends on another tab, and plain taps and presses with nothing opening, leave every item at rest; with no finger on the bar a pushed page hides it at once, as before; light and dark, with and without the Workspaces badge",
   "source": [
     "regression:tab-bar-item-rests-after-press"
   ],
