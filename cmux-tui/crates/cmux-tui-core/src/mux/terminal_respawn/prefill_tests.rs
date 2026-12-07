@@ -278,7 +278,7 @@ fn only_an_agent_at_work_when_its_terminal_was_lost_resumes_by_itself() {
         agent: Some(("claude".into(), "abc-123".into())),
         agent_launch: None,
     };
-    let lost = 10_000_000;
+    let lost = 100_000_000;
     let at = |state, since_ms| AgentAtLoss { state, since_ms, lost_at_ms: lost };
     let runs = |at_loss| agent_prefill(&record, true, at_loss).expect("it is offered").run;
 
