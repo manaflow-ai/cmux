@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47759513096",
+  "recorded_at": "2026-12-07T06:01:18Z",
+  "reason": "cmux-tui a8f1bad10150 changes the image's cmux-tui (pinned 4804f380b56a)",
+  "dry_run": false,
+  "cmux_tui": "a8f1bad101506f89b54a0d8bf45dccbb99e6330f",
+  "fixes": [
+    {
+      "sha": "92dbe610407d830e67453e2e403b4cc2800d1591",
+      "mergedAt": "2026-12-07T05:11:00Z",
+      "subject": "acpmux Auto: a chat whose folder could not come back is not moved to the Cloud (it sat \"coming back\" for good) (#73669)"
+    },
+    {
+      "sha": "2e6cc37dce968981370c1b57320fe3d4c84ab577",
+      "mergedAt": "2026-12-07T05:08:08Z",
+      "subject": "acpmux admission: an idle session whose lane failed holds no lane (#49155)"
+    },
+    {
+      "sha": "97870e542ed0c617991489cdd1e2bf8dcb667559",
+      "mergedAt": "2026-12-06T21:07:19-08:00",
+      "subject": "cmux next: terminals start again after a logout or WindowServer restart (#76337)"
+    },
+    {
+      "sha": "6c751d1d8bceedbe3255f18bd9a60f049d6bddd7",
+      "mergedAt": "2026-12-07T05:05:28Z",
+      "subject": "acpmux: scratch-HOME daemons stop once unused and run no machine disk care (#75586)"
+    },
+    {
+      "sha": "fb493b62c3308a6efdde11355a0defb67713075c",
+      "mergedAt": "2026-12-07T05:05:21Z",
+      "subject": "link project: git state reads never lazy-fetch, stop after 20 s, 4 repos at a time (#73933)"
+    },
+    {
+      "sha": "7dbff9c92a7edbd6ae279648df9edae20488a871",
+      "mergedAt": "2026-12-06T20:49:22-08:00",
+      "subject": "cmux-remote-browser-host: enable Chromium sandbox and helper sandbox context (CMUX-2525) (#75594)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T06:01:18Z",
+    "snapshot_id": "sh-a3412d1a62b44a01aa7d6b5a9912c0f6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47759513096): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "baf353a5205b99c094ef516c6f32e733c6092007",
+    "image": "cloud-native-auto-a8f1bad1-47759513096-1",
+    "revision": "ci-47759513096-1",
+    "at": "2026-12-07T06:01:18Z"
+  },
+  "rolled_back": false
+}
