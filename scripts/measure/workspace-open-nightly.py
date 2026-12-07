@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ import uuid
 NEXT_SCRIPTS = Path(__file__).resolve().parents[1] / "cmux-next"
 sys.path.insert(0, str(NEXT_SCRIPTS))
 import bench_memory as bm
+import bench_relaunch_reconnect as relaunch
 import idle_cost_load as load
 
 PAINT = re.compile(r"chat-open painted ms=(\d+).*\bseen=true\b")
@@ -28,7 +30,7 @@ STREAM_CHUNKS_PER_SECOND = 30
 NIGHTLY_URL = "https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-{build}.dmg"
 
 
-def running_side_copy(side):
+def running_side_copy(side, expected_source=None):
     marker = dict(line.split("=", 1) for line in (side / ".side-instance").read_text().splitlines() if "=" in line)
     bundle = Path(marker["app"]).resolve()
     pid = int((side / "pid").read_text())
@@ -37,12 +39,15 @@ def running_side_copy(side):
     executable = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
     actual = subprocess.check_output(["ps", "-ww", "-p", str(pid), "-o", "comm="], text=True).strip()
     socket = Path(marker["socket"])
-    if (pid <= 1 or bundle.parent != side.resolve() or ".nightly.side-" not in marker["bundle"]
+    family = ".side-" if expected_source else ".nightly.side-"
+    embedded = info.get("CMUXCommit", "")
+    if (pid <= 1 or bundle.parent != side.resolve() or family not in marker["bundle"]
             or marker.get("live") != "" or marker["bundle"] != info["CFBundleIdentifier"]
             or Path(actual).resolve() != executable or not socket.is_socket()
             or str(socket) != info["LSEnvironment"]["CMUX_NEXT_SOCKET_PATH"]
-            or not re.fullmatch(r"[0-9a-f]{7,40}", info.get("CMUXCommit", ""))):
-        raise RuntimeError("expected the PID, socket and bundle of an unmodified Nightly side instance")
+            or not re.fullmatch(r"[0-9a-f]{7,40}", embedded)
+            or (expected_source and not expected_source.startswith(embedded))):
+        raise RuntimeError("expected the PID, socket and exact source of an unmodified benchmark side instance")
     return bundle, socket, pid, info
 
 
@@ -88,13 +93,8 @@ def read_log(process, events, ready):
             ready.set()
 
 
-def select_workspace(app, events, session, workspace, timeout, pid=None):
+def wait_for_paint(events, session, begin, deadline):
     session_field = f"session={session}"
-    before_cpu = bm.usage(pid) if pid is not None else None
-    cpu_start = time.monotonic()
-    begin = time.time()
-    deadline = cpu_start + timeout
-    action(app, "goToWorkspace", workspace=workspace, focus=True, wait=False)
     last_mark = None
     while (remaining := deadline - time.monotonic()) > 0:
         try:
@@ -109,16 +109,53 @@ def select_workspace(app, events, session, workspace, timeout, pid=None):
             continue
         last_mark = message.replace(session, "<fixture>")
         if receipt := PAINT.search(message):
-            sample = {"status": "painted", "selection_ms": round((when - begin) * 1000, 2),
-                      "pane_ms": int(receipt[1]), "mark": last_mark}
-            if pid is not None:
-                after_cpu = bm.usage(pid)
-                if before_cpu is None or after_cpu is None or after_cpu[3] < before_cpu[3]:
-                    raise RuntimeError("could not read the Nightly app's cumulative CPU time")
-                sample["app_cpu_ms"] = round((after_cpu[3] - before_cpu[3]) / 1_000_000, 3)
-                sample["cpu_window_ms"] = round((time.monotonic() - cpu_start) * 1000, 3)
-            return sample
+            return {"status": "painted", "paint_epoch": when, "pane_ms": int(receipt[1]), "mark": last_mark}
     return {"status": "paint_timeout", "mark": last_mark}
+
+
+def cpu_sample(pid, bundle):
+    app_cpu = bm.usage(pid)
+    if app_cpu is None:
+        raise RuntimeError("could not read the app’s cumulative CPU time")
+    renderers = {}
+    for proc, _, command in bm.process_table():
+        if bm.in_bundle(command, str(bundle)) is not None and "--type=renderer" in command:
+            usage = bm.usage(proc)
+            if usage is not None:
+                renderers[proc] = usage[3]
+    return app_cpu[3], renderers
+
+
+def cpu_delta(before, after, started):
+    app_before, renderer_before = before
+    app_after, renderer_after = after
+    if app_after < app_before:
+        raise RuntimeError("app cumulative CPU time moved backwards")
+    renderer_ns = sum(cpu - renderer_before.get(pid, 0) for pid, cpu in renderer_after.items())
+    return {"app_cpu_ms": round((app_after - app_before) / 1_000_000, 3),
+            "renderer_cpu_ms": round(renderer_ns / 1_000_000, 3),
+            "renderer_processes_exited": len(renderer_before.keys() - renderer_after.keys()),
+            "cpu_window_ms": round((time.monotonic() - started) * 1000, 3)}
+
+
+def select_workspace(app, events, session, workspace, timeout, app_process=None):
+    before_cpu = cpu_sample(*app_process) if app_process else None
+    started = time.monotonic()
+    begin = time.time()
+    action(app, "goToWorkspace", workspace=workspace, focus=True, wait=False)
+    sample = wait_for_paint(events, session, begin, started + timeout)
+    if sample["status"] == "painted":
+        if app_process:
+            sample.update(cpu_delta(before_cpu, cpu_sample(*app_process), started))
+        sample["selection_ms"] = round((sample.pop("paint_epoch") - begin) * 1000, 2)
+    return sample
+
+
+def streaming_control(pid, bundle, window_ms):
+    before = cpu_sample(pid, bundle)
+    started = time.monotonic()
+    time.sleep(window_ms / 1000)
+    return cpu_delta(before, cpu_sample(pid, bundle), started)
 
 
 def history_probe(socket, session):
@@ -160,8 +197,9 @@ def send_streams(binary, env, sessions, seconds):
                        timeout=15, check=True)
 
 
-def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming=0):
-    bundle, socket, pid, info = running_side_copy(side)
+def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming=0, *,
+            expected_source=None, artifact_digest=None, relaunch_app=None):
+    bundle, socket, pid, info = running_side_copy(side, expected_source)
     app = bm.App(str(bundle), str(socket))
     fixture = str(NEXT_SCRIPTS / "chat_open_agent.py")
     local = bm.FakeChats(app, str(bundle), fixture)
@@ -171,7 +209,10 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
     report = {"build": info["CFBundleVersion"], "commit": source_commit(info["CMUXCommit"]),
               "bundle_commit": info["CMUXCommit"], "pairs": pairs,
               "history_rows": rows, "history_limit": HISTORY_LIMIT, "timeout_s": timeout, "samples": [],
-              "remote_route": "loopback_ws_warm", "render_breakdown": None}
+              "remote_route": "loopback_ws_warm", "render_breakdown": None,
+              "target_fixture": {"chat_panes": 1, "seeded_history_rows": rows}}
+    if artifact_digest:
+        report.update(commit=expected_source, artifact_sha256=artifact_digest)
     with tempfile.TemporaryDirectory(prefix="wsopen-") as scratch:
         peer = load.PeerDaemon(str(bundle), scratch, fixture)
         attempted_connect = False
@@ -204,16 +245,19 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                     routes.reverse()
                 for route, session in routes:
                     name = f"Workspace open benchmark {index} {route}"
-                    samples.append((index, route, session, open_chat_workspace(app, session, name)))
+                    workspace = open_chat_workspace(app, session, name) if workspace_fill else None
+                    samples.append((index, route, session, name, workspace))
 
             topology = app.call("snapshot.get")
             shown = len(((topology.get("topology") or topology).get("workspaces")) or [])
-            if shown < workspace_fill + 2 * pairs:
+            if workspace_fill and shown < workspace_fill + 2 * pairs:
                 raise RuntimeError(f"only {shown} workspaces appear in the app's topology")
             report["load"] = {"extra_workspaces": workspace_fill, "workspaces_seen": shown,
                               "streaming_chats": streaming, "chunks_per_second_per_chat": STREAM_CHUNKS_PER_SECOND}
-            log = ["/usr/bin/log", "stream", "--process", str(pid), "--style", "ndjson",
-                   "--predicate", 'subsystem == "com.cmuxterm.app.next" AND category == "chat-open"']
+            executable = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
+            predicate = ('subsystem == "com.cmuxterm.app.next" AND category == "chat-open" AND '
+                         f"processImagePath == {json.dumps(str(executable))}")
+            log = ["/usr/bin/log", "stream", "--style", "ndjson", "--predicate", predicate]
             with subprocess.Popen(log, stdout=subprocess.PIPE, text=True) as process:
                 try:
                     events, ready = Queue(), Event()
@@ -227,7 +271,7 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                             if opened["status"] != "painted" or not load.pin_chat(app, workspace):
                                 raise RuntimeError("a foregrounded streaming fixture could not be pinned")
                         before_send = stream_latest(local_socket, live_sessions)
-                        stream_seconds = 2 * pairs * timeout + 60
+                        stream_seconds = 4 * pairs * timeout + (150 if relaunch_app else 60)
                         stream_deadline = time.monotonic() + stream_seconds
                         send_streams(binary, local.env, live_sessions, stream_seconds)
                         settled = time.monotonic() + 12
@@ -238,14 +282,29 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                             if time.monotonic() >= settled:
                                 raise RuntimeError("some background chats never started streaming")
                             time.sleep(0.25)
+                        # Observe a second advance before timing, beyond the first submitted turn.
+                        first_update = earlier
+                        while True:
+                            earlier = stream_latest(local_socket, live_sessions)
+                            if all(old != new for old, new in zip(first_update, earlier)):
+                                break
+                            if time.monotonic() >= settled:
+                                raise RuntimeError("some live fixtures stopped after their first update")
+                            time.sleep(0.25)
 
-                    for index, route, session, workspace in samples:
-                        sample = select_workspace(app, events, session, workspace, timeout, pid=pid)
+                    for index, route, session, name, workspace in samples:
+                        workspace = workspace or open_chat_workspace(app, session, name)
+                        sample = select_workspace(app, events, session, workspace, timeout, app_process=(pid, bundle))
+                        if live_sessions and sample["status"] == "painted":
+                            sample["streaming_only_cpu"] = streaming_control(pid, bundle, sample["cpu_window_ms"])
                         report["samples"].append({"pair": index, "route": route, **sample})
                         print(f"workspace-open pair={index} route={route} {sample['status']} "
                               f"selection_ms={sample.get('selection_ms')} app_cpu_ms={sample.get('app_cpu_ms')}",
                               flush=True)
 
+                    if relaunch_app:
+                        report["relaunch"] = measure_relaunch(side, bundle, socket, pid, session, events,
+                                                            relaunch_app, local_socket, live_sessions, expected_source)
                     if live_sessions:
                         later = stream_latest(local_socket, live_sessions)
                         advancing = sum(old != new for old, new in zip(earlier, later))
@@ -270,37 +329,97 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                 peer.stop()
 
 
-def measure_published(build, report_path, pairs, rows, timeout, workspace_fill=0, streaming=0):
+def measure_relaunch(side, bundle, socket, pid, session, events, launch, daemon_socket, live_sessions, source):
+    # Restore the last selected target’s transcript while its daemon and other chats keep running.
+    before = relaunch.daemon_pids(str(bundle))
+    stream_before = stream_latest(daemon_socket, live_sessions)
+    relaunch.quit_app(str(socket), str(bundle))
+    after_quit = relaunch.daemon_pids(str(bundle))
+    problem = relaunch.kept_daemon("warm", sorted(after_quit), bm.dev_reapers(str(bundle)))
+    if problem or before != after_quit:
+        raise RuntimeError(problem or "the daemon PID changed when the app quit")
+    started, begin = time.monotonic(), time.time()
+    with launch() as launcher:
+        try:
+            sample = wait_for_paint(events, session, begin, started + 90)
+            if sample["status"] == "painted":
+                # A matching event means this app is running. Locate the copy by its exact executable
+                # alongside its new renderer counters before slower socket and daemon assertions.
+                _, _, new_pid, _ = running_side_copy(side, source)
+                if new_pid == pid:
+                    raise RuntimeError("relaunch reused the original process")
+                sample.update(cpu_delta((0, {}), cpu_sample(new_pid, bundle), started))
+                sample["relaunch_to_paint_ms"] = round((sample.pop("paint_epoch") - begin) * 1000, 2)
+            if launcher.wait(timeout=120):
+                raise RuntimeError("could not relaunch the side instance")
+        finally:
+            if launcher.poll() is None:
+                launcher.terminate()
+    if relaunch.daemon_pids(str(bundle)) != before:
+        raise RuntimeError("the daemon PID changed on app reconnect")
+    stream_after = stream_latest(daemon_socket, live_sessions)
+    advanced = sum(old != new for old, new in zip(stream_before, stream_after))
+    if advanced != len(live_sessions):
+        raise RuntimeError(f"only {advanced} of {len(live_sessions)} streams advanced across reconnect")
+    sample.update(daemon_pids=sorted(before), verified_advancing_streams=advanced)
+    return sample
+
+
+def measure_copy(args):
     side = NEXT_SCRIPTS / "side-instance.sh"
     name = "wsopen-" + uuid.uuid4().hex[:8]
     # The copy's Unix socket must fit macOS's 104-byte limit, including in a CI job's TMPDIR.
     with tempfile.TemporaryDirectory(prefix="wsopen-nightly-", dir="/tmp") as scratch:
         root = Path(scratch).resolve()
         env = dict(os.environ, CMUX_SIDE_ROOT=str(root / "side"))
-        dmg, mount = root / "nightly.dmg", root / "mounted"
-        mount.mkdir()
-        subprocess.run(["curl", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "600",
-                        "-o", dmg, NIGHTLY_URL.format(build=build)], check=True)
-        subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg], check=True)
-        try:
-            source, = mount.glob("*.app")
+        if args.build:
+            dmg, mount = root / "nightly.dmg", root / "mounted"
+            mount.mkdir()
+            subprocess.run(["curl", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "600",
+                            "-o", dmg, NIGHTLY_URL.format(build=args.build)], check=True)
+            subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg], check=True)
+            try:
+                source, = mount.glob("*.app")
+                with (source / "Contents/Info.plist").open("rb") as handle:
+                    version = plistlib.load(handle)["CFBundleVersion"]
+                if version != args.build:
+                    raise RuntimeError(f"requested Nightly {args.build}, downloaded {version}")
+                subprocess.run([side, "make", name, "--from", source, "--neutral-shell"], env=env, check=True)
+            finally:
+                subprocess.run(["hdiutil", "detach", mount], check=True)
+        else:
+            digest = hashlib.sha256()
+            with args.app_zip.open("rb") as handle:
+                for block in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(block)
+            if digest.hexdigest() != args.sha256:
+                raise RuntimeError("the app zip does not match the requested SHA-256")
+            unpacked = root / "artifact"
+            subprocess.run(["ditto", "-x", "-k", args.app_zip, unpacked], check=True)
+            source, = unpacked.glob("*.app")
             with (source / "Contents/Info.plist").open("rb") as handle:
-                version = plistlib.load(handle)["CFBundleVersion"]
-            if version != build:
-                raise RuntimeError(f"requested Nightly {build}, downloaded {version}")
+                commit = plistlib.load(handle).get("CMUXCommit", "")
+            if not re.fullmatch(r"[0-9a-f]{7,40}", commit) or not args.source.startswith(commit):
+                raise RuntimeError("the app zip does not carry the requested source commit")
             subprocess.run([side, "make", name, "--from", source, "--neutral-shell"], env=env, check=True)
-        finally:
-            subprocess.run(["hdiutil", "detach", mount], check=True)
+
+        def launch():
+            return subprocess.Popen([side, "launch", name, "--env", "CMUX_DEV_KEEP_HELPERS=1",
+                                     "--", "--skip-onboarding"], env=env)
+
         try:
-            subprocess.run([side, "launch", name, "--", "--skip-onboarding"], env=env, check=True)
+            with launch() as launcher:
+                if launcher.wait(timeout=120):
+                    raise RuntimeError("could not launch the side instance")
             subprocess.run([side, "agents-ready", name, "--timeout", "120"], env=env, check=True)
-            measure(Path(env["CMUX_SIDE_ROOT"]) / name, report_path, pairs, rows, timeout, workspace_fill, streaming)
+            measure(Path(env["CMUX_SIDE_ROOT"]) / name, args.report, args.pairs, args.rows, args.timeout,
+                    args.workspace_fill, args.streaming, expected_source=args.source, artifact_digest=args.sha256,
+                    relaunch_app=launch if args.relaunch else None)
         finally:
             command = [side, "remove", name]
             # A shutdown helper can leave a final client.log while remove clears the copy's state.
             if subprocess.run(command, env=env).returncode:
                 subprocess.run(command, env=env, check=True)
-
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -308,6 +427,10 @@ if __name__ == "__main__":
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--side", type=Path, help="directory of a disposable, running Nightly side instance")
     source.add_argument("--build", help="published Nightly build number")
+    source.add_argument("--app-zip", type=Path, help="exact managed build zip already materialized on the worker")
+    parser.add_argument("--sha256", help="expected SHA-256 of --app-zip")
+    parser.add_argument("--source", help="exact source commit expected in --app-zip")
+    parser.add_argument("--relaunch", action="store_true", help="also measure relaunch into the same live daemon")
     parser.add_argument("--pairs", type=int, default=20)
     parser.add_argument("--rows", type=int, default=0, help="fixture size; 0 uses one answered turn with tool calls")
     parser.add_argument("--timeout", type=int, default=45, help="seconds allowed for paint per selection")
@@ -318,12 +441,21 @@ if __name__ == "__main__":
             and 1 <= args.timeout <= 120 and 0 <= args.streaming <= min(args.workspace_fill, 16)
             and 0 <= args.workspace_fill <= 1500):
         parser.error("expected 1–100 pairs, 0–100000 even rows, 1–120 seconds, 0–1500 additional workspaces, up to 16 streams")
-    if args.streaming and 2 * args.pairs * args.timeout + 60 > 3600:
+    if args.relaunch and (args.side or not args.streaming):
+        parser.error("--relaunch requires a disposable app bundle and at least one verified live stream")
+    if args.streaming and 4 * args.pairs * args.timeout + (150 if args.relaunch else 60) > 3600:
         parser.error("the stream cannot cover the requested sampling window")
     if args.report.exists():
         parser.error("report path already exists")
     if args.build and not re.fullmatch(r"[0-9]+", args.build):
         parser.error("build must be the numeric Nightly build number")
+    if args.app_zip:
+        if not re.fullmatch(r"[0-9a-f]{64}", args.sha256 or "") or not re.fullmatch(r"[0-9a-f]{40}", args.source or ""):
+            parser.error("--app-zip requires the expected --sha256 and full --source commit")
+    elif args.sha256 or args.source:
+        parser.error("--sha256 and --source apply to --app-zip")
     args.report.parent.mkdir(parents=True, exist_ok=True)
-    run = measure if args.side else measure_published
-    run(args.side or args.build, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming)
+    if args.side:
+        measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming)
+    else:
+        measure_copy(args)
