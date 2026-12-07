@@ -716,7 +716,7 @@ struct TransportPage: View {
         } footer: {
             if tailscaleUp {
                 Text(verbatim: String(localized: "mobile.transport.tailscale.footerUp",
-                                      defaultValue: "Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to built-in on, a Mac that isn't on your tailnet is reached the built-in way instead.",
+                                      defaultValue: "Tailscale must also be running on each Mac. With Fall back to built-in on, Macs off your tailnet use the built-in connection.",
                                       bundle: .module))
             } else {
                 Text(verbatim: String(localized: "mobile.transport.tailscale.footerDown",

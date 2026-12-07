@@ -183,7 +183,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       if (!el) return;
       const target = Math.max(0, offset + adjustments);
       if (behavior === "smooth" && typeof el.scrollTo === "function" && motionMode(el.ownerDocument, el) === "full") {
-        el.scrollTo({ top: target, behavior: "smooth" });
+        el.scrollTo({ top: target, behavior: motionMode(el.ownerDocument) === "full" ? "smooth" : "auto" });
       } else {
         writeScrollTop(el, target, "anchor");
         onProgrammaticWriteRef.current?.(el.scrollTop);

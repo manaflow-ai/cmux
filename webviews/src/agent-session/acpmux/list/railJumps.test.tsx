@@ -226,7 +226,7 @@ const browseRailTo = async (index: number) => {
   const list = doc.querySelector<HTMLElement>(".acpmux-minimap__list")!;
   await act(async () => {
     list.dispatchEvent(new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: -10 }));
-    // scroll-writer-ok: the prompt rail's own list, not the transcript.
+    // The prompt rail's own list, not the transcript.
     list.scrollTop = index * 10;
     list.dispatchEvent(new dom.window.Event("scroll", { bubbles: true }));
   });
@@ -681,7 +681,7 @@ for (const list of ["anchored", "shipped"] as const)
         const delta = view.screenY("user-12")! - y;
         await act(async () => {
           view.rowNode("user-12")!.dispatchEvent(new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: delta }));
-          // scroll-writer-ok: the reader's own scroll, as a browser moves the view.
+          // The reader's own scroll, as a browser moves the view.
           view.scroller.scrollTop += delta;
           view.scroller.dispatchEvent(new dom.window.Event("scroll"));
         });

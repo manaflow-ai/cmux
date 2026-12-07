@@ -66,11 +66,18 @@ class ReadsPastPostMergeTier(unittest.TestCase):
                 whole.append(f"{entry['root']}: {sorted(broad)}")
         self.assertEqual(whole, [], "list the files a root join reads in a `// affected-reads:` comment")
 
-    def test_phone_contract_inputs_plan_the_ios_workspace(self):
+    def test_phone_contract_inputs_plan_the_ios_workspace_while_it_reads_them(self):
+        """The phone API contract test (cmux-mobile-host's phone_api_contract) reads the daemon's and acpmux's schemas,
+        so a change to them plans the iOS workspace. #73277 put the iPhone host back to 2026-11-22 without that test:
+        while no iOS Rust source reads the schemas by path, a change to them plans nothing there."""
         module = planner()
+        contract = ROOT / "cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs"
         for path in ("cmux-tui/spec/sdk-schema.json", "cmux-tui/crates/acpmux/spec/acpmux-protocol.json"):
             roots = [job["root"] for job in module.plan_paths(ROOT, [path], reads_only=True)]
-            self.assertIn("cmux-next-ios/rust", roots, path)
+            if contract.is_file():
+                self.assertIn("cmux-next-ios/rust", roots, path)
+            else:
+                self.assertNotIn("cmux-next-ios/rust", roots, path)
 
 
 if __name__ == "__main__":

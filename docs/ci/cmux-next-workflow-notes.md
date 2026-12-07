@@ -4133,6 +4133,11 @@ Above `if: ${{ ((!cancelled() && inputs.dev_daily != true && inputs.base_tier !=
 Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
 into feat-cmux-next skips it unless labeled full-ci; the feat-cmux-next push runs it.
 
+With the base tier coalescing (`vars.CMUX_NEXT_BASE_TIER_COALESCE`), a push still runs it once per
+pure-checks-coalesce window (the window's first push, and every hand push), like fast-tier-cargo. When only
+the base tier ran it, the job was red on the base for days while every push run showed it skipped, and each
+full-ci PR into feat-cmux-next failed on breaks it did not make (#74874, 2026-12-05).
+
 ## note-431
 
 Above `- name: UI text says only what you can act on` in `.github/workflows/cmux-next.yml`.

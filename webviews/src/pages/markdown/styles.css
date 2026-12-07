@@ -2416,7 +2416,7 @@ body {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition:
+  transition: /* motion-allow: the open waits half of --cmux-motion-quick for the close to clear (#75293) */
     transform var(--md-outline-spring-duration) var(--md-outline-spring) var(--md-outline-open-delay),
     opacity var(--cmux-motion-quick) linear var(--md-outline-open-delay),
     visibility 0s linear var(--md-outline-open-delay);

@@ -5,29 +5,16 @@ import CmuxNextDesign
 /// "Search Bar Layout" in the tab bar's empty-area menu, above its vertical tabs rows (Lucas 2026-12-04: "order this
 /// above turn on vertical tabs"; "change it to Search Bar Layout and have it say Separate, Compact"): a submenu of
 /// the two layouts, the one in effect checked. A choice writes `browser.addressBarLayout`, so every window follows.
-/// That menu's own rows come from the action catalog, which ships in the pinned app library and has no action for
-/// this setting, so the two choices are actions of the row's own registry, as the toolbar's app rows are
-/// (`AppToolbarButtons`): `makeMenuItem` builds them and the registry runs and enables them, with no selector of their
-/// own (check-menu-actions.py). A menu with no vertical tabs row (a pane with no tab bar) gets none.
+/// A hand row: that menu's own rows come from the action catalog, which ships in the pinned app library. A menu with
+/// no vertical tabs row (a pane with no tab bar) gets none.
 @MainActor
-public final class SearchBarLayoutMenuRow: NSObject {
+public final class SearchBarLayoutMenuRow: NSObject, NSMenuItemValidation {
     static let identifier = NSUserInterfaceItemIdentifier("cmux.setting.browser.addressBarLayout")
-    /// The choices' actions. Not the app's registry: there they would join the palette and the control catalog as a
-    /// bare "Separate" and "Compact".
-    let registry = ActionRegistry()
+    private let isManaged: () -> Bool
+    private let write: (OmnibarPlacement) -> Void
 
     init(isManaged: @escaping () -> Bool, write: @escaping (OmnibarPlacement) -> Void) {
-        super.init()
-        for layout in OmnibarPlacement.allCases {
-            // A layout an administrator set shows its state and takes no click; the layout in effect writes nothing.
-            registry.register(Action(id: Self.actionID(of: layout), title: Self.title(of: layout), isEnabled: { !isManaged() }) {
-                if layout != OmnibarPlacement.current { write(layout) }
-            })
-        }
-    }
-
-    static func actionID(of layout: OmnibarPlacement) -> ActionID {
-        ActionID(rawValue: "settings.browser.addressBarLayout.\(layout.rawValue)")
+        (self.isManaged, self.write) = (isManaged, write)
     }
 
     /// `menu` with the row. The settings bring the written layout back to every pane (`SettingsApplier.applyPlacement`).
@@ -48,14 +35,16 @@ public final class SearchBarLayoutMenuRow: NSObject {
         let isVerticalTabsRow = { (item: NSMenuItem) in ActionRegistry.menuRun(of: item)?.id.rawValue.hasPrefix("tabs.verticalTabs.") == true }
         guard let below = menu.items.firstIndex(where: isVerticalTabsRow) else { return menu }
         let item = NSMenuItem(title: Self.title, action: nil, keyEquivalent: "")
-        // The item keeps the row and its registry: a choice holds its target (the registry's) weakly.
+        // The item keeps the row: a choice holds its target weakly.
         item.representedObject = self
         item.identifier = Self.identifier
         // Icons are all or none in a group of rows (`ActionRegistry.styleV2`).
         if menu.items[below].image != nil { item.image = NSImage.menuSymbol("menubar.rectangle") }
         let choices = NSMenu(title: Self.title)
         for layout in OmnibarPlacement.allCases {
-            guard let choice = registry.makeMenuItem(for: Self.actionID(of: layout)) else { continue }
+            let choice = NSMenuItem(title: Self.title(of: layout), action: #selector(choose(_:)), keyEquivalent: "")
+            choice.target = self
+            choice.representedObject = layout.rawValue
             choice.state = OmnibarPlacement.current == layout ? .on : .off
             choices.addItem(choice)
         }
@@ -63,6 +52,14 @@ public final class SearchBarLayoutMenuRow: NSObject {
         menu.insertItem(item, at: below)
         return menu
     }
+
+    @objc func choose(_ sender: NSMenuItem) {
+        guard let layout = (sender.representedObject as? String).flatMap(OmnibarPlacement.init(rawValue:)), layout != OmnibarPlacement.current else { return }
+        write(layout)
+    }
+
+    /// A layout an administrator set shows its state and takes no click.
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { !isManaged() }
 
     /// The setting's own title and choice titles (Settings shows the same words).
     static var title: String { String(localized: "settings.browser.addressBarLayout", defaultValue: "Search Bar Layout", bundle: .localizedModule) }

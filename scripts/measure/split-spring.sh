@@ -178,6 +178,13 @@ if [[ -z "$app" ]]; then
   # Only an EXIT trap while reload.sh runs: bash runs a TERM/INT/HUP trap only after the foreground pipeline ends (a
   # hung reload never does), while an EXIT trap alone runs at once when such a signal ends the script.
   echo "split-spring: building the app (reload.sh --tag $tag)"
+# Xcode resolves the app's Swift packages while reload.sh builds.  Fleet Macs use a
+# loopback GitHub egress proxy that can accept a connection and then stall for the
+# whole controller timeout; use the shared bounded probe so Xcode inherits the
+# direct route when that proxy is unhealthy.
+# shellcheck source=scripts/ci/github-egress-direct.sh
+source "scripts/ci/github-egress-direct.sh"
+github_egress_probe
   follow_log "$(./scripts/lib/reload-log-path.sh "$tag")"
   trap 'unfollow_log; heartbeat_stop' EXIT
   CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"

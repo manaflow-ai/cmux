@@ -82,6 +82,9 @@ DYLIB_COMMANDS = (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_LAZY_
 SYSTEM_PREFIXES = ("/usr/lib/", "/System/Library/")
 HASH_BYTES = 5
 FLOOR_DIR = Path(__file__).resolve().parent / "macos-floor"
+# The committed floor lists floor_list() picks from, by name: the CI router reads these paths as build inputs
+# (tests/test_cmux_next_route.py native_script_reads), and a glob names none.
+FLOOR_LISTS = ("macos-floor/swift-exports-14.bin", "macos-floor/swift-exports-15.bin")
 PLATFORM_MACOS = 1
 PLATFORM_MACCATALYST = 6
 FILE_TYPES = {1: "object", 2: "execute", 6: "dylib", 8: "bundle", 9: "dylib_stub", 10: "dsym", 11: "kext_bundle"}

@@ -31,13 +31,17 @@ public final class SettingsBillingUsage: PageProvider {
     /// `planName`: a plan id's product name (nil: keep the CLI's). `accountUsage`: the control plane's account usage,
     /// nil when it could not be read. `runCLI` is the bundled CLI's runner (a fake in tests).
     public init(cli: @escaping @MainActor () async -> URL?, planName: @escaping @MainActor (String) -> String? = { _ in nil },
-                accountUsage: @escaping @MainActor () async -> JSONValue? = { nil },
+                accountUsage: @escaping @MainActor () async -> JSONValue? = SettingsBillingUsage.noAccountUsage,
                 runCLI: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run) {
         self.cli = cli
         self.planName = planName
         self.accountUsage = accountUsage
         self.runCLI = runCLI
     }
+
+    /// The default `accountUsage`: none read. A named function, not a `{ nil }` literal: an async closure default
+    /// is emitted in every calling module and can link with the wrong context size (crash_ratchet.py, cx-bsue).
+    public static func noAccountUsage() async -> JSONValue? { nil }
 
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard op == Self.summaryOp else { throw PageError.unknownOp(op) }
