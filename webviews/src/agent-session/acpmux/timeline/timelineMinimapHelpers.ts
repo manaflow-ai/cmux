@@ -127,18 +127,37 @@ export function slotIndexForTurn(turnIndex: number, slotCount: number, count: nu
   return Math.round((clamped / (count - 1)) * (slotCount - 1));
 }
 
-/** Maps a pointer's clientY against the rail's live DOMRect to a turn index across the full thread. */
-export function turnIndexAtClientY(railNode: HTMLElement | null, count: number, clientY: number): number | undefined {
+export type ScrubTarget = Readonly<{
+  turnIndex: number;
+  loTurnIndex: number;
+  fraction: number;
+  ratio: number;
+}>;
+
+/** Maps a pointer's clientY against the rail's live DOMRect to both a discrete turn index and continuous sub-turn fraction. */
+export function scrubTargetAtClientY(
+  railNode: HTMLElement | null,
+  count: number,
+  clientY: number,
+): ScrubTarget | undefined {
   if (!railNode || count <= 0) return undefined;
   const rect = railNode.getBoundingClientRect();
   if (rect.height <= 0) return undefined;
-  if (count === 1) return 0;
-  const y = Math.max(0, Math.min(rect.height, clientY - rect.top));
-  if (Math.abs(rect.height - count * ROW_PITCH) < 1) {
-    return Math.max(0, Math.min(count - 1, Math.floor(y / ROW_PITCH)));
-  }
-  const ratio = Math.max(0, Math.min(1, y / rect.height));
-  return Math.round(ratio * (count - 1));
+  const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+  if (count === 1) return { turnIndex: 0, loTurnIndex: 0, fraction: ratio, ratio };
+  const pos = ratio * count;
+  const loTurnIndex = Math.max(0, Math.min(count - 1, Math.floor(pos)));
+  const fraction = Math.max(0, Math.min(1, pos - loTurnIndex));
+  const turnIndex =
+    Math.abs(rect.height - count * ROW_PITCH) < 1
+      ? loTurnIndex
+      : Math.max(0, Math.min(count - 1, Math.round(ratio * (count - 1))));
+  return { turnIndex, loTurnIndex, fraction, ratio };
+}
+
+/** Maps a pointer's clientY against the rail's live DOMRect to a turn index across the full thread. */
+export function turnIndexAtClientY(railNode: HTMLElement | null, count: number, clientY: number): number | undefined {
+  return scrubTargetAtClientY(railNode, count, clientY)?.turnIndex;
 }
 
 export function isRelatedTargetInside(container: HTMLElement | null, relatedTarget: EventTarget | null): boolean {

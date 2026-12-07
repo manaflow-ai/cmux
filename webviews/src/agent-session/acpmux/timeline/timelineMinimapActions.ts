@@ -15,6 +15,22 @@ import {
   type readMinimapExperiments,
 } from "./timelineMinimapHelpers";
 
+export {
+  commitMinimapScrub,
+  computeScrubScrollOffset,
+  createRemoteScrubState,
+  handleMinimapLostCapture,
+  handleMinimapPointerCancel,
+  handleMinimapPointerDown,
+  handleMinimapPointerLeave,
+  handleMinimapPointerMove,
+  handleMinimapPointerUp,
+  handleMinimapTickKeyDown,
+  type MinimapRailHandlerContext,
+  type MinimapScrubSession,
+  type RemoteScrubState,
+} from "./timelineMinimapScrub";
+
 export function commitMinimapJump(args: {
   turnIndex: number;
   entries: MinimapModelResult["entries"];

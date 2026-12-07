@@ -1,7 +1,6 @@
 // Pretext-free, zero-effect full-thread timeline scrubber backed directly by @tanstack/virtual-core.
 // Single spatial model: always spans 0%..100% of the conversation (1:1 up to 48 turns, proportional
 // beyond) with one MinimapPhase state machine driving ticks, fisheye wave, PreviewCard, and jumps.
-import type React from "react";
 import { useReducer, useRef, useState } from "react";
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { useMessageScroller } from "../../../ui/chat/messageScrollerContext";
@@ -29,23 +28,30 @@ import "../threadMinimap/threadMinimap.css";
 import {
   buildMinimapNavDataAttrs,
   buildMinimapRailStyle,
-  commitMinimapJump,
   deriveMinimapCardState,
+  handleMinimapLostCapture,
+  handleMinimapPointerCancel,
+  handleMinimapPointerDown,
+  handleMinimapPointerLeave,
+  handleMinimapPointerMove,
+  handleMinimapPointerUp,
+  handleMinimapTickKeyDown,
   prefetchMinimapPreview,
   requestPromptIndexOnce,
+  type MinimapRailHandlerContext,
+  type MinimapScrubSession,
+  type RemoteScrubState,
 } from "./timelineMinimapActions";
 import {
   INITIAL_MINIMAP_PHASE,
   buildMinimapModel,
   buildMinimapSlots,
   computeRailSlotCount,
-  isPointInsideElement,
   isRelatedTargetInside,
   minimapPhaseReducer,
   readMinimapExperiments,
   resolveMinimapPlacement,
   shouldHideMinimap,
-  turnIndexAtClientY,
   visibleSlotBand,
 } from "./timelineMinimapHelpers";
 import { TimelineMinimapCard, TimelineMinimapList } from "./TimelineMinimapParts";
@@ -92,7 +98,8 @@ export function TimelineMinimap({
   const railRef = useRef<HTMLElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const askedIndexSessionRef = useRef<string | undefined>(undefined);
-  const lastJumpedIdRef = useRef<string | null>(null);
+  const scrubRef = useRef<MinimapScrubSession | null>(null);
+  const remoteScrubRef = useRef<RemoteScrubState | null>(null);
   const [phase, dispatch] = useReducer(minimapPhaseReducer, INITIAL_MINIMAP_PHASE);
   const [previews, setPreviews] = useState<Readonly<Record<string, readonly ReplyBlock[]>>>({});
   const scroller = virtualizer.getScrollElement();
@@ -126,18 +133,6 @@ export function TimelineMinimap({
     });
   };
 
-  const jumpToTurn = (turnIndex: number, allowRemoteLoad: boolean) =>
-    commitMinimapJump({
-      turnIndex,
-      entries,
-      virtualizer,
-      topInset,
-      warmIndexOnce,
-      loadThrough,
-      allowRemoteLoad,
-      lastJumpedIdRef,
-    });
-
   const band = visibleSlotBand({
     entries,
     virtualizer,
@@ -166,89 +161,20 @@ export function TimelineMinimap({
   });
   const railWidth = Math.max(ROW_WIDTH, placement.width);
   const navAttrs = buildMinimapNavDataAttrs({ side, phase, show });
-
-  const handlePointerEnter = () => {
-    warmIndexOnce();
-  };
-
-  const handlePointerMove = (event: React.PointerEvent<HTMLElement>) => {
-    if (phase.kind !== "scrub" && event.target instanceof Element && event.target.closest(".acpmux-minimap__show")) {
-      return;
-    }
-    const turnIndex = turnIndexAtClientY(event.currentTarget, count, event.clientY);
-    if (turnIndex === undefined) return;
-    maybeLoadPreview(entries.at(turnIndex));
-    if (phase.kind === "scrub") {
-      dispatch({ type: "scrubMove", turnIndex });
-      jumpToTurn(turnIndex, false);
-    } else {
-      dispatch({ type: "hover", turnIndex });
-    }
-  };
-
-  const handlePointerDown = (event: React.PointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
-    if (event.target instanceof Element && event.target.closest(".acpmux-minimap__show")) return;
-    const turnIndex = turnIndexAtClientY(event.currentTarget, count, event.clientY);
-    if (turnIndex === undefined) return;
-    event.preventDefault();
-    warmIndexOnce();
-    lastJumpedIdRef.current = null;
-    if (typeof event.currentTarget.setPointerCapture === "function") {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }
-    dispatch({ type: "scrubStart", turnIndex });
-    maybeLoadPreview(entries.at(turnIndex));
-    jumpToTurn(turnIndex, false);
-  };
-
-  const handlePointerUp = (event: React.PointerEvent<HTMLElement>) => {
-    if (phase.kind !== "scrub") return;
-    const finalTurn = turnIndexAtClientY(event.currentTarget, count, event.clientY) ?? phase.turnIndex;
-    if (
-      typeof event.currentTarget.hasPointerCapture === "function" &&
-      event.currentTarget.hasPointerCapture(event.pointerId)
-    ) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    const insideRail = isPointInsideElement(event.currentTarget, event.clientX, event.clientY);
-    dispatch({ type: "scrubEnd", insideRail, turnIndex: finalTurn });
-    jumpToTurn(finalTurn, true);
-  };
-
-  const handleScrubAbort = (event: React.PointerEvent<HTMLElement>) => {
-    if (phase.kind !== "scrub") return;
-    if (
-      typeof event.currentTarget.hasPointerCapture === "function" &&
-      event.currentTarget.hasPointerCapture(event.pointerId)
-    ) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    dispatch({ type: "scrubEnd", insideRail: false, turnIndex: phase.turnIndex });
-  };
-
-  const handlePointerLeave = (event: React.PointerEvent<HTMLElement>) => {
-    if (phase.kind === "scrub" || isRelatedTargetInside(cardRef.current, event.relatedTarget)) return;
-    dispatch({ type: "leave" });
-  };
-
-  const handleKeyDownTick = (event: React.KeyboardEvent<HTMLButtonElement>, currentTurnIndex: number) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      jumpToTurn(currentTurnIndex, true);
-      return;
-    }
-    let next: number | undefined;
-    if (event.key === "ArrowUp") next = Math.max(0, currentTurnIndex - 1);
-    else if (event.key === "ArrowDown") next = Math.min(count - 1, currentTurnIndex + 1);
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = count - 1;
-    if (next === undefined || next === currentTurnIndex) return;
-    event.preventDefault();
-    dispatch({ type: "focus", turnIndex: next });
-    maybeLoadPreview(entries.at(next));
-    jumpToTurn(next, true);
-  };
+  const railCtx = (): MinimapRailHandlerContext => ({
+    entries,
+    virtualizer,
+    topInset,
+    sessionId,
+    phase,
+    cardRef,
+    scrubRef,
+    remoteScrubRef,
+    warmIndexOnce,
+    maybeLoadPreview,
+    loadThrough,
+    dispatch,
+  });
 
   return (
     <div className="acpmux-minimap">
@@ -260,15 +186,13 @@ export function TimelineMinimap({
           aria-label={t("minimap.label")}
           style={buildMinimapRailStyle({ side, left: placement.left, boxTop, railWidth, height, exp })}
           {...navAttrs}
-          onPointerEnter={handlePointerEnter}
-          onPointerMove={handlePointerMove}
-          onPointerDown={handlePointerDown}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handleScrubAbort}
-          onLostPointerCapture={() => {
-            if (phase.kind === "scrub") dispatch({ type: "scrubEnd", insideRail: false, turnIndex: phase.turnIndex });
-          }}
-          onPointerLeave={handlePointerLeave}
+          onPointerEnter={warmIndexOnce}
+          onPointerMove={(event) => handleMinimapPointerMove(event, railCtx())}
+          onPointerDown={(event) => handleMinimapPointerDown(event, railCtx())}
+          onPointerUp={(event) => handleMinimapPointerUp(event, railCtx())}
+          onPointerCancel={(event) => handleMinimapPointerCancel(event, railCtx())}
+          onLostPointerCapture={() => handleMinimapLostCapture(railCtx())}
+          onPointerLeave={(event) => handleMinimapPointerLeave(event, railCtx())}
           onBlur={(event) => {
             if (
               isRelatedTargetInside(railRef.current, event.relatedTarget) ||
@@ -296,7 +220,7 @@ export function TimelineMinimap({
               dispatch({ type: "focus", turnIndex });
               maybeLoadPreview(entries.at(turnIndex));
             }}
-            onKeyDownTick={handleKeyDownTick}
+            onKeyDownTick={(event, turnIndex) => handleMinimapTickKeyDown(event, turnIndex, railCtx())}
           />
         </nav>
       </ContextMenu>

@@ -25,12 +25,29 @@
 .acpmux-minimap__rail {
   position: absolute;
   margin: 0;
+  /* Prevent text selection or native gesture capture from interrupting live mousedown+mousemove scrubbing. */
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
   /* Keep rail hover transforms and highlight opacity in their own compositing surface. The
      transcript scroller has an edge mask; without a stable boundary Chromium can re-raster the
      masked transcript whenever the rail's lit ticks or glass card changes (#25766). */
   isolation: isolate;
   will-change: transform;
   animation: acpmux-minimap-in var(--cmux-motion-micro) cubic-bezier(0.23, 1, 0.32, 1);
+}
+/* Extend hit area flush to the pane edge and slightly above/below the end ticks (Fitts's Law) without shifting visuals. */
+.acpmux-minimap__rail::before {
+  content: "";
+  position: absolute;
+  top: -12px;
+  bottom: -12px;
+  left: -16px;
+  right: -4px;
+}
+.acpmux-minimap__rail[data-side="right"]::before {
+  left: -4px;
+  right: -16px;
 }
 /* The prompt rail fades in only when it appears in a chat already drawn without it (ThreadMinimap.tsx
    `data-arrive`): a chat opened, switched to or drawn again after a restart paints its rail final on

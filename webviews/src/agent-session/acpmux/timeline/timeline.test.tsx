@@ -15,11 +15,17 @@ import {
   computeRailSlotCount,
   jumpToVirtualTurn,
   minimapPhaseReducer,
+  scrubTargetAtClientY,
   slotIndexForTurn,
   turnIndexForSlot,
   visibleSlotBand,
 } from "./timelineMinimapHelpers";
-import { commitMinimapJump, deriveMinimapCardState } from "./timelineMinimapActions";
+import {
+  commitMinimapJump,
+  commitMinimapScrub,
+  createRemoteScrubState,
+  deriveMinimapCardState,
+} from "./timelineMinimapActions";
 import { createMockChatTransport, type RowPage } from "./transport";
 import { createLocalAcpmuxTransport } from "./localAcpmuxTransport";
 
@@ -492,5 +498,103 @@ describe("TimelineMinimap pretext-free helpers", () => {
     // user-626 shifted by +20 * 200 = +4000px (start = 76 + 4000 = 4076); scrollTop must stay locked at 4076 - 55 = 4021!
     expect(scrollTop).toBe(4021);
     if (typeof detach === "function") detach();
+  });
+
+  test("commitMinimapScrub scrubs loaded turns continuously to maxScroll and single-flight coalesces unloaded drags", async () => {
+    const loadedRows = [
+      row("user-1", "user", "First prompt"),
+      row("asst-1", "assistant", "First reply"),
+      row("user-2", "user", "Second prompt"),
+      row("asst-2", "assistant", "Second reply"),
+    ];
+    const model = buildMinimapModel({ rows: loadedRows, sessionId: "s-scrub", show: "prompts" });
+    const railEl = {
+      getBoundingClientRect: () => ({ top: 100, height: 20, left: 16, right: 52, bottom: 120, width: 36 }),
+    } as unknown as HTMLElement;
+
+    const writtenOffsets: number[] = [];
+    const jumpedRows: Array<{ id: string; topOffset: number | undefined }> = [];
+    const fakeVirt = {
+      getSnapshot: () => ({ totalSize: 2400, viewportHeight: 400 }),
+      getItemStart: (index: number) => [35, 200, 1035, 1200][index],
+      scrollToOffset: (offset: number) => writtenOffsets.push(offset),
+      jumpToRow: (id: string, topOffset?: number) => {
+        jumpedRows.push({ id, topOffset });
+        return true;
+      },
+    } as never;
+
+    const remote = createRemoteScrubState();
+    // Drag halfway through turn 0 (clientY = 105 -> ratio 0.25 -> lo=0, frac=0.5 => midpoint between 0 and 1000 = 500)
+    const midTurn0 = scrubTargetAtClientY(railEl, 2, 105)!;
+    commitMinimapScrub({
+      target: midTurn0,
+      entries: model.entries,
+      virtualizer: fakeVirt,
+      topInset: 0,
+      sessionId: "s-scrub",
+      warmIndexOnce: () => {},
+      remoteState: remote,
+      snapToTurn: false,
+    });
+    expect(writtenOffsets.at(-1)).toBe(500);
+
+    // Drag to very bottom (clientY = 120 -> ratio 1.0 -> reaches maxScroll = 2400 - 400 = 2000, past last turn start!)
+    const bottom = scrubTargetAtClientY(railEl, 2, 120)!;
+    commitMinimapScrub({
+      target: bottom,
+      entries: model.entries,
+      virtualizer: fakeVirt,
+      topInset: 0,
+      sessionId: "s-scrub",
+      warmIndexOnce: () => {},
+      remoteState: remote,
+      snapToTurn: false,
+    });
+    expect(writtenOffsets.at(-1)).toBe(2000);
+
+    // Unloaded turns: rapid mousemove across 3 unloaded turns runs single-flight and coalesces intermediate moves.
+    const unloaded = buildMinimapModel({
+      rows: [row("user-900", "user", "Tail")],
+      sessionId: "s-remote",
+      show: "prompts",
+      earlier: PromptHeads.of([
+        { seq: 10, at: 1000, text: "T1", reply: "R1" },
+        { seq: 20, at: 2000, text: "T2", reply: "R2" },
+        { seq: 30, at: 3000, text: "T3", reply: "R3" },
+      ]),
+    });
+    const resolvers: Array<() => void> = [];
+    const requestedSeqs: number[] = [];
+    const loadThrough = (seq: number) =>
+      new Promise<boolean>((resolve) => {
+        requestedSeqs.push(seq);
+        resolvers.push(() => resolve(true));
+      });
+    const remoteState = createRemoteScrubState();
+    const fireMove = (idx: number) =>
+      commitMinimapScrub({
+        target: { turnIndex: idx, loTurnIndex: idx, fraction: 0, ratio: idx / 3 },
+        entries: unloaded.entries,
+        virtualizer: fakeVirt,
+        topInset: 0,
+        sessionId: "s-remote",
+        warmIndexOnce: () => {},
+        loadThrough,
+        remoteState,
+        snapToTurn: false,
+      });
+
+    fireMove(2); // starts seq 30 immediately
+    fireMove(1); // queued seq 20 while seq 30 is in flight
+    fireMove(0); // overwrites queue with latest seq 10 (seq 20 coalesced away!)
+    expect(requestedSeqs).toEqual([30]);
+
+    resolvers.shift()!();
+    await Promise.resolve();
+    await Promise.resolve();
+    // Immediately pumped latest dragged target (seq 10), skipping stale seq 20!
+    expect(requestedSeqs).toEqual([30, 10]);
+    expect(jumpedRows.slice(-2).map((j) => j.id)).toEqual(["user-30", "user-10"]);
   });
 });
