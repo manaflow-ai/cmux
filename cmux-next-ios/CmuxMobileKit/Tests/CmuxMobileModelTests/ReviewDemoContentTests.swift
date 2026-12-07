@@ -9,7 +9,7 @@ import Testing
 @Suite struct ReviewDemoContentTests {
     private func signedOutStore() -> AppStore {
         let defaults = UserDefaults(suiteName: "review-demo-\(UUID())") ?? .standard
-        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: TabMemory(defaults: defaults))
+        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
         store.resetForSignOut(defaults: defaults)
         return store
     }

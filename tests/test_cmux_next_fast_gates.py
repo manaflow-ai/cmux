@@ -3507,7 +3507,15 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
                 self.assertIn("needs.resolve.outputs.base", ctrl[0]["env"]["BASE_SHA"])
                 self.assertIn("inputs.pr", ctrl[0]["env"]["PR"])
 
-        guard_steps = [s for s in fg["jobs"]["static-checks"]["steps"]
+        static = fg["jobs"]["static-checks"]
+        route = fg["jobs"]["compile-route"]
+        self.assertEqual(static["needs"], "compile-route")
+        self.assertIn("needs.compile-route.result == 'success' && needs.compile-route.outputs.static == 'false'",
+                      static["if"])
+        self.assertIn("steps.route.outputs.static", route["outputs"]["static"])
+        route_step = next(s for s in route["steps"] if s.get("id") == "route")
+        self.assertIn('fast_gate_static_checks.py --route --changed "$RUNNER_TEMP/changed.txt"', route_step["run"])
+        guard_steps = [s for s in static["steps"]
                        if "fast_gate_static_checks.py" in s.get("run", "")]
         self.assertEqual(len(guard_steps), 1)
         self.assertIn("steps.controller.outputs.verdict != 'pass'", guard_steps[0]["if"])
