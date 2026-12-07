@@ -1834,6 +1834,7 @@ jobs:
       # ios-reliability-matrix's protocol job saves this on each feat-cmux-next push (cargo test --locked --workspace);
       # `cargo test --no-run` below builds the same artifacts, so a warm entry leaves only the change to compile.
       - name: Restore the cargo build cache
+        id: ios-rust-cache
         if: ${{ steps.merge.outputs.reach == 'true' }}
         timeout-minutes: 6
         continue-on-error: true
@@ -1846,7 +1847,22 @@ jobs:
           key: ios-reliability-matrix-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
-      - name: Compile the cmux-next-ios/rust workspace at the merge
+      # The compile step's name carries the receipt the CI dashboard reads (cmuxterm-hq build-fleet/ci-dash/fleet_use.py
+      # warm_of_steps): the restore step runs under the 10 s that timing records keep, so its own name never reaches them.
+      # warm: the exact key; seeded: an older entry left a target dir; cold: nothing restored.
+      - name: Read the cargo cache state
+        id: ios-rust-state
+        if: ${{ steps.merge.outputs.reach == 'true' }}
+        timeout-minutes: 1
+        env:
+          HIT: ${{ steps.ios-rust-cache.outputs.cache-hit }}
+        run: |
+          if [[ "$HIT" == true ]]; then state=warm
+          elif [[ -d cmux-next-ios/rust/target ]]; then state=seeded
+          else state=cold; fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
+      - name: Compile the cmux-next-ios/rust workspace at the merge (${{ steps.ios-rust-state.outputs.state || 'cold' }} cargo cache)
         if: ${{ steps.merge.outputs.reach == 'true' }}
         timeout-minutes: 20
         working-directory: cmux-next-ios/rust

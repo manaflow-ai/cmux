@@ -6249,7 +6249,9 @@ jobs:
           path: ${{ steps.vm-cas.outputs.path }}
           key: ${{ steps.vm-cas.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.vm-cas.outputs.prefix }}
-      - name: Compile the cmux NEXT DEV Release app
+      # The name carries the receipt the CI dashboard reads (cmuxterm-hq build-fleet/ci-dash/fleet_use.py warm_of_steps):
+      # warm on this commit's own compile cache, seeded from an older one, cold with none.
+      - name: Compile the cmux NEXT DEV Release app (${{ steps.vm-cas-restore.outputs.cache-hit == 'true' && 'warm' || steps.vm-cas-restore.outputs.cache-matched-key != '' && 'seeded' || 'cold' }} compile cache)
         id: compile-cmux-next-dev-release
         if: (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.push-head-preflight.outputs.current == 'true' && (format('{0}', vars.CMUX_NEXT_DEV_LANDING_COMPILE) == '0' || github.repository != 'manaflow-ai/cmux')) || (github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && github.ref == 'refs/heads/feat-cmux-next' && ((inputs.same_tree_sha == '' && inputs.dev_daily_sha == github.sha && needs.push-head-preflight.outputs.current == 'true') || (inputs.same_tree_sha != '' && inputs.dev_daily_sha == inputs.same_tree_sha && inputs.same_tree_state == 'ready')))
         env:
