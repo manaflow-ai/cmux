@@ -67,13 +67,15 @@ struct AgentPaneQuestionReturnGestureTests {
         let pending = try #require(try JSONSerialization.jsonObject(
             with: Data(AgentPaneRelayedAllowTests.pendingQuestion().utf8)) as? [String: Any])
         view.model.transport.decisions.observe(pending, replyTo: nil)
-        let targets = [PageQuestionKeyTarget(sessionID: "s", permissionID: "p1")]
         view.refreshQuestionKeyBinding()
-        #expect(!page.hasQuestionKeyTargets(targets), "the Chromium page is still being made")
+        // The owner's cache is set only when a bind found a channel, and stays set after the fake's
+        // install fails (its frame tree has no frame), unlike the channel's own targets.
+        #expect(view.questionKeyBinding == nil, "the Chromium page is still being made")
         release.yield()
         await page.chromiumStart?.value
-        for _ in 0..<100 where !page.hasQuestionKeyTargets(targets) { await Task.yield() }
-        #expect(page.hasQuestionKeyTargets(targets), "the channel became ready and nothing bound the waiting question")
+        for _ in 0..<100 where view.questionKeyBinding == nil { await Task.yield() }
+        #expect(view.questionKeyBinding?.contexts.keys.contains("p1") == true,
+                "the channel became ready and nothing bound the waiting question")
     }
 
     @Test func pageVisibilityRevokesTheOwnersCachedBindingAndRequiresANewReturn() throws {

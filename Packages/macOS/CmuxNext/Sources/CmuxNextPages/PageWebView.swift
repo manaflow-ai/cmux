@@ -81,8 +81,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// (``PageChromiumHosting/focusViewChanged(_:)``).
     weak var chromiumFocusHost: (any PageChromiumHosting)?
     /// The isolated question-key channel changed: its Chromium execution context was destroyed, or
-    /// the channel became ready at the end of the page's Chromium setup. Owners clear their cached
-    /// binding and bind again against the current channel and document context.
+    /// the channel became ready at the end of the page's Chromium setup. Owners bind again against
+    /// the current channel and document context.
     public var onQuestionKeyChannelChanged: (@MainActor () -> Void)?
     /// The file of the last drag from outside that entered the Chromium page and that ``fileDrop``
     /// takes, with when it entered; the page's drop opens it once.
