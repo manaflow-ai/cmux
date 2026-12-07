@@ -350,6 +350,7 @@ class Arm:
         self.report: dict = {"workspaces_wanted": workspaces, "agents": {"wanted": self.agents}}
         self.seen: dict = {}  # every agent process seen so far in this arm
         self.app = self.bench = self.mux_socket = None
+        self.lane_modules: dict = {}
 
     def say(self, text):
         print(f"large-session: {self.name}: {text}", flush=True)
@@ -746,11 +747,14 @@ class Arm:
             name = os.path.basename(path)[len("large_session_lane_"):-3]
             if self.opts.lanes not in ("all", "") and name not in self.opts.lanes.split(","):
                 continue
+            if self.opts.only_lanes and name not in self.opts.only_lanes.split(","):
+                continue
             began = time.monotonic()
             try:
                 spec = importlib.util.spec_from_file_location(f"large_session_lane_{name}", path)
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
+                self.lane_modules[name] = module
                 result = module.run(self)
                 out[name] = result if isinstance(result, dict) else {"error": f"the lane returned {type(result).__name__}, not a dict"}
             except Exception as error:  # noqa: BLE001  a lane's failure must not lose the arm
@@ -981,6 +985,16 @@ class Arm:
         except (OSError, ValueError, IndexError) as error:
             out["launch_times_error"] = str(error)[:200]
         self.report["relaunch"] = out
+        # A lane may measure on the relaunched session: `after_relaunch(arm, began)`, `began` the monotonic time the
+        # relaunch started; what it returns is `competitors.<name>.after_relaunch`.
+        for name, module in self.lane_modules.items():
+            if not hasattr(module, "after_relaunch"):
+                continue
+            try:
+                result = module.after_relaunch(self, began)
+            except Exception as error:  # noqa: BLE001  a lane's failure must not lose the arm
+                result = {"error": f"{type(error).__name__}: {error}"}
+            self.report.setdefault("competitors", {}).setdefault(name, {})["after_relaunch"] = result
         self.say(f"relaunch: {json.dumps(out)}")
 
     def run(self):
@@ -1081,6 +1095,7 @@ def main(argv=None) -> int:
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--burst-seconds", type=float, default=60, help="seconds per burst pattern (keys, resize, sidebar, mixed); 0: none")
     ap.add_argument("--seed", type=int, default=1, help="the mixed burst's fixed seed")
+    ap.add_argument("--only-lanes", default="", help="run only these lanes (comma list); empty: every lane --lanes allows")
     ap.add_argument("--lanes", default="all", help="competitor lanes to run (large_session_lane_<name>.py): all, none, or names")
     ap.add_argument("--rate", type=float, default=2.0)
     ap.add_argument("--tick-lanes", type=int, default=20)
