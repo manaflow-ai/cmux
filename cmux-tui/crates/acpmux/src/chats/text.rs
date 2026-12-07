@@ -1302,11 +1302,13 @@ impl ChatText {
                 (id, bytes.len())
             }
         };
-        on_disk.extend(
-            appended.iter().filter(|&&i| placed[i].1 > 0).map(|&i| held[i].0.clone()),
-        );
-        let with_text: HashSet<&str> =
-            held.iter().zip(&placed).filter(|(_, p)| p.1 > 0).map(|((k, _), _)| k.as_str()).collect();
+        on_disk.extend(appended.iter().filter(|&&i| placed[i].1 > 0).map(|&i| held[i].0.clone()));
+        let with_text: HashSet<&str> = held
+            .iter()
+            .zip(&placed)
+            .filter(|(_, p)| p.1 > 0)
+            .map(|((k, _), _)| k.as_str())
+            .collect();
         let mut dead: Vec<&str> =
             on_disk.iter().map(String::as_str).filter(|key| !with_text.contains(key)).collect();
         dead.sort_unstable();

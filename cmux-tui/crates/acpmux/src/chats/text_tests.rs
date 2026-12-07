@@ -390,7 +390,9 @@ fn a_chat_let_go_of_for_room_then_gone_leaves_every_saved_file() {
         Some(vec![turn("x", &words)])
     };
     let holds_secret = || {
-        saved_files(&path).iter().any(|(_, bytes)| bytes.windows(15).any(|w| w == b"alphasecretword"))
+        saved_files(&path)
+            .iter()
+            .any(|(_, bytes)| bytes.windows(15).any(|w| w == b"alphasecretword"))
     };
     text.update(&[chat("b", 1), chat("a", 1)], &read);
     assert_eq!(text.held().0, 2);
