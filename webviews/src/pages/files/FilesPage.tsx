@@ -163,7 +163,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
     (target: CreateTarget, name: string) => {
       setCreatingIn(null);
       if (target.kind === "folder") {
-        store.showNotice("New Folder is not available yet.");
+        void store.createFolder(target.folder, name);
         return;
       }
       void store.createFile(target.folder, name);

@@ -34,6 +34,13 @@ public nonisolated enum FileTreeLocalSupport {
         case outsideRoot
     }
 
+    public enum MkdirError: Error, Sendable, Equatable {
+        case alreadyExists
+        case failed
+    }
+
+    private static let maximumGitStatusEntries = 2_000
+
     /// Resolves `path` ('/'-separated, "" for root) inside `folder`, running local symlink checks off main.
     public static func resolveOffMain(_ path: String?, in folder: URL, onMachine: Bool) async throws -> URL {
         if onMachine { return try resolve(path, in: folder, onMachine: true) }
@@ -106,7 +113,135 @@ public nonisolated enum FileTreeLocalSupport {
         }
     }
 
+    /// Creates a local directory off the main actor without creating missing intermediates.
+    public static func createDirectory(_ directory: URL) async throws {
+        let task = Task.detached(priority: .userInitiated) {
+            do {
+                try FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: false, attributes: nil)
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError {
+                throw MkdirError.alreadyExists
+            } catch {
+                throw MkdirError.failed
+            }
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Returns an inline `data:` URL for a local image file up to `maxBytes`, or `nil` for non-images or oversized files.
+    public static func imageDataURL(for file: URL, maxBytes: Int = maximumInlineBytes) async -> String? {
+        guard let mime = imageMimeType(for: file.pathExtension) else { return nil }
+        let task = Task.detached(priority: .userInitiated) { () -> String? in
+            if Task.isCancelled { return nil }
+            guard let size = try? file.blockingResourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size > 0, size <= maxBytes else {
+                return nil
+            }
+            guard let data = try? Data(blockingContentsOf: file), data.count <= maxBytes else { return nil }
+            return "data:\(mime);base64,\(data.base64EncodedString())"
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private static func imageMimeType(for ext: String) -> String? {
+        switch ext.lowercased() {
+        case "png": "image/png"
+        case "jpg", "jpeg": "image/jpeg"
+        case "gif": "image/gif"
+        case "webp": "image/webp"
+        case "svg": "image/svg+xml"
+        case "ico": "image/x-icon"
+        case "bmp": "image/bmp"
+        case "avif": "image/avif"
+        default: nil
+        }
+    }
+
+    /// Reads local git working-tree status badges relative to `folder` (`M`, `U`, `A`, `D`, `R`), returning `{}` outside a git repo.
+    public static func gitStatus(in folder: URL) async -> [String: String] {
+        let task = Task.detached(priority: .utility) { () -> [String: String] in
+            if Task.isCancelled { return [:] }
+            guard let prefixData = runGit(["-C", folder.path, "rev-parse", "--show-prefix"]) else { return [:] }
+            if Task.isCancelled { return [:] }
+            let rawPrefix = String(decoding: prefixData, as: UTF8.self).trimmingCharacters(in: .newlines)
+            let prefix = rawPrefix.isEmpty ? "" : (rawPrefix.hasSuffix("/") ? rawPrefix : rawPrefix + "/")
+            guard let statusData = runGit(["-C", folder.path, "status", "--porcelain=v1", "-z", "--untracked-files=normal"]) else { return [:] }
+            return parseGitStatusZ(statusData, strippingPrefix: prefix)
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private static func runGit(_ arguments: [String]) -> Data? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = arguments
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.blockingRun()
+        } catch {
+            return nil
+        }
+        let data = (try? out.fileHandleForReading.blockingReadToEnd()) ?? Data()
+        process.blockingWaitUntilExit()
+        return process.terminationStatus == 0 ? data : nil
+    }
+
+    private static func parseGitStatusZ(_ data: Data, strippingPrefix prefix: String) -> [String: String] {
+        guard !data.isEmpty else { return [:] }
+        let tokens = data.split(separator: 0, omittingEmptySubsequences: false)
+        var statuses: [String: String] = [:]
+        var index = 0
+        while index < tokens.count && statuses.count < maximumGitStatusEntries {
+            let slice = tokens[index]
+            index += 1
+            guard slice.count >= 4 else { continue }
+            let start = slice.startIndex
+            let x = slice[start]
+            let y = slice[start + 1]
+            let sep = slice[start + 2]
+            guard sep == 0x20 else { continue }
+            let rawPath = String(decoding: slice[(start + 3)...], as: UTF8.self)
+            let isRenameOrCopy = x == 0x52 || x == 0x43 || y == 0x52 || y == 0x43 // 'R' or 'C'
+            if isRenameOrCopy { index += 1 }
+            if x == 0x21 && y == 0x21 { continue } // '!!' ignored
+            let badge: String
+            if x == 0x3F && y == 0x3F { badge = "U" } // '??'
+            else if x == 0x52 || y == 0x52 { badge = "R" } // 'R'
+            else if x == 0x44 || y == 0x44 { badge = "D" } // 'D'
+            else if x == 0x41 || y == 0x41 { badge = "A" } // 'A'
+            else { badge = "M" }
+            var relative = rawPath
+            if !prefix.isEmpty {
+                guard relative.hasPrefix(prefix) else { continue }
+                relative = String(relative.dropFirst(prefix.count))
+            }
+            while relative.hasSuffix("/") { relative.removeLast() }
+            guard !relative.isEmpty else { continue }
+            statuses[relative] = badge
+        }
+        return statuses
+    }
+
     public static func userMessage(for error: any Error, fallback: String) -> String {
+        if let mkdirError = error as? MkdirError {
+            switch mkdirError {
+            case .alreadyExists: return "A folder with that name already exists."
+            case .failed: return fallback
+            }
+        }
         if let openError = error as? FileOpenFailure {
             switch openError {
             case .notFound: return "The file no longer exists."

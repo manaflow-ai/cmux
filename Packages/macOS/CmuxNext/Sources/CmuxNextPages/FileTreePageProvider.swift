@@ -2,12 +2,13 @@ public import CmuxNextFiles
 public import CmuxNextSettings
 public import Foundation
 
-/// The owner side of the Files page (`cmux.files.*`, cx-p4rt): `root`, `list`, `read`, `save`, `open`.
+/// The owner side of the Files page (`cmux.files.*`, cx-p4rt): `root`, `list`, `read`, `save`, `mkdir`, `gitStatus`, `open`.
 /// Lives in `CmuxNextPages` so `CmuxNextApp` only wires the session host's remote git closures.
 @MainActor
 public final class FileTreePageProvider: PageProvider {
     private let folder: URL?, onMachine: Bool
     private let files: any FilePageFiles
+    private let initialFile: String?
     private let noFolderMessage: String, unavailableMessage: String
     private let listRemote: (@MainActor (URL) async throws -> Data?)?
     private let reachesThroughLink: (@MainActor (String) async -> Bool)?
@@ -17,6 +18,7 @@ public final class FileTreePageProvider: PageProvider {
         folder: URL?,
         onMachine: Bool = false,
         files: any FilePageFiles = LocalFilePageFiles(),
+        initialFile: String? = nil,
         noFolderMessage: String,
         unavailableMessage: String,
         listRemote: (@MainActor (URL) async throws -> Data?)? = nil,
@@ -26,6 +28,7 @@ public final class FileTreePageProvider: PageProvider {
         self.folder = folder
         self.onMachine = onMachine
         self.files = files
+        self.initialFile = initialFile
         self.noFolderMessage = noFolderMessage
         self.unavailableMessage = unavailableMessage
         self.listRemote = listRemote
@@ -37,7 +40,12 @@ public final class FileTreePageProvider: PageProvider {
         guard let folder else { throw PageError(code: "cmux.files.no_folder", message: noFolderMessage, retryable: false) }
         switch op {
         case "cmux.files.root":
-            return ["folder": .string(folder.path), "name": .string(folder.lastPathComponent)]
+            var reply: [String: CmuxNextSettings.JSONValue] = [
+                "folder": .string(folder.path),
+                "name": .string(folder.lastPathComponent),
+            ]
+            if let initialFile, !initialFile.isEmpty { reply["initialFile"] = .string(initialFile) }
+            return .object(reply)
         case "cmux.files.list":
             return try await list(try await resolveOffMain(params["path"]?.stringValue, in: folder))
         case "cmux.files.read":
@@ -50,6 +58,17 @@ public final class FileTreePageProvider: PageProvider {
             }
             let file = try await resolveOffMain(params["path"]?.stringValue, in: folder)
             return try await saveFile(file, text: text, baseHash: params["baseHash"]?.stringValue)
+        case "cmux.files.mkdir":
+            guard !onMachine else { throw PageError(code: "cmux.files.unavailable", message: unavailableMessage, retryable: false) }
+            let dir = try await resolveOffMain(params["path"]?.stringValue, in: folder)
+            guard dir.standardizedFileURL != folder.standardizedFileURL else {
+                throw PageError.invalidParams("path must name a folder inside the root")
+            }
+            return try await createDirectory(dir)
+        case "cmux.files.gitStatus":
+            guard !onMachine else { return ["statuses": .object([:])] }
+            let statuses = await FileTreeLocalSupport.gitStatus(in: folder)
+            return ["statuses": .object(statuses.mapValues { .string($0) })]
         case "cmux.files.open":
             let file = try await resolveOffMain(params["path"]?.stringValue, in: folder)
             if let failure = await open(file) { throw PageError(code: "cmux.files.open_failed", message: failure, retryable: false) }
@@ -95,7 +114,19 @@ public final class FileTreePageProvider: PageProvider {
                 "readOnly": .bool(snap.readOnlyReason != nil || tooLarge),
             ]
             if let reason = tooLarge ? "too_large" : snap.readOnlyReason?.rawValue { result["readOnlyReason"] = .string(reason) }
+            if !onMachine, !tooLarge, let dataUrl = await FileTreeLocalSupport.imageDataURL(for: file) {
+                result["dataUrl"] = .string(dataUrl)
+            }
             return .object(result)
+        } catch {
+            throw PageError(code: "cmux.files.open_failed", message: FileTreeLocalSupport.userMessage(for: error, fallback: unavailableMessage), retryable: false)
+        }
+    }
+
+    private func createDirectory(_ directory: URL) async throws -> CmuxNextSettings.JSONValue {
+        do {
+            try await FileTreeLocalSupport.createDirectory(directory)
+            return .null
         } catch {
             throw PageError(code: "cmux.files.open_failed", message: FileTreeLocalSupport.userMessage(for: error, fallback: unavailableMessage), retryable: false)
         }

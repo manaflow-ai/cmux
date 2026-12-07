@@ -6,6 +6,8 @@ import {
   type FileEntry,
   type FileReadResult,
   type FileSaveResult,
+  type GitBadge,
+  type GitStatusResult,
   type Listing,
   type RootInfo,
 } from "./types";
@@ -37,6 +39,7 @@ const sampleContents: Record<string, string> = {
 export class MockFilesProvider implements PageClient {
   readonly opened: string[] = [];
   readonly truncated = new Set<string>();
+  gitStatuses: Record<string, GitBadge> = {};
   openFailure?: string;
   private readonly contents = new Map<string, string>(Object.entries(sampleContents));
 
@@ -59,6 +62,10 @@ export class MockFilesProvider implements PageClient {
         return this.read(path) as R;
       case FilesOps.save:
         return this.save(path, String(body.text ?? "")) as R;
+      case FilesOps.mkdir:
+        return this.mkdir(path) as R;
+      case FilesOps.gitStatus:
+        return { statuses: { ...this.gitStatuses } } as GitStatusResult as R;
       case FilesOps.open:
         if (this.openFailure) throw pageError("cmux.files.open_failed", this.openFailure);
         this.opened.push(path);
@@ -117,5 +124,21 @@ export class MockFilesProvider implements PageClient {
     const leaf = parts[parts.length - 1];
     if (leaf && !(leaf in node)) node[leaf] = null;
     return { hash: `mock-${text.length}`, written: true };
+  }
+
+  private mkdir(path: string): null {
+    const parts = path.split("/").filter(Boolean);
+    if (!parts.length) throw pageError("cmux.files.open_failed", "Invalid folder path.");
+    let node: MockTree = this.tree;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i]!;
+      const next = node[seg];
+      if (!next || typeof next !== "object") throw pageError("cmux.files.open_failed", "Parent folder not found.");
+      node = next;
+    }
+    const leaf = parts[parts.length - 1]!;
+    if (leaf in node) throw pageError("cmux.files.open_failed", "A folder with that name already exists.");
+    node[leaf] = {};
+    return null;
   }
 }

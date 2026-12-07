@@ -9,6 +9,7 @@ import {
   type FileReadResult,
   type FileSaveResult,
   type GitBadge,
+  type GitStatusResult,
   type Listing,
   type MarkdownViewMode,
   type RootInfo,
@@ -127,6 +128,10 @@ export class FilesStore {
   private history: (string | null)[] = [null];
   private historyIndex = 0;
   private drafts = new Map<string, { text: string; baseHash: string }>();
+  private gitStatuses: Record<string, GitBadge> = {};
+  private gitStatusEpoch = 0;
+  private gitVersion = 0;
+  private lastGitVersion = 0;
   private prefetchedSearch = false;
   private selectionEpoch = 0;
   private openAttempt = 0;
@@ -167,11 +172,14 @@ export class FilesStore {
     }
     this.recents = readStoredRecents(this.root.folder);
     this.emit();
+    void this.fetchGitStatus();
     await this.list("");
+    if (this.root.initialFile) this.openFile(this.root.initialFile);
   }
 
   async refresh(): Promise<void> {
     const unique = new Set<string>(["", ...this.expanded]);
+    void this.fetchGitStatus();
     await Promise.all([...unique].sort().map((folder) => this.list(folder)));
   }
 
@@ -194,7 +202,8 @@ export class FilesStore {
         const path = joinPath(folder, entry.name);
         const hay = path.toLowerCase();
         if (hay.includes(q)) {
-          hits.push({ path, name: entry.name, folder, kind: entry.kind, ...(entry.git ? { git: entry.git } : {}) });
+          const git = entry.git ?? this.gitBadgeFor(path);
+          hits.push({ path, name: entry.name, folder, kind: entry.kind, ...(git ? { git } : {}) });
         }
       }
     }
@@ -263,7 +272,7 @@ export class FilesStore {
 
   async createFile(folder: string, rawName: string): Promise<boolean> {
     const name = rawName.trim().replace(/^\/+|\/+$/g, "");
-    if (!name || name.includes("/") || name.includes("..") || !this.client) return false;
+    if (!name || name === "." || name === ".." || name.includes("/") || !this.client) return false;
     const targetPath = joinPath(folder, name);
     this.notice = undefined;
     try {
@@ -273,7 +282,29 @@ export class FilesStore {
       });
       if (folder) this.expanded.add(folder);
       await this.list(folder);
+      void this.fetchGitStatus();
       this.openFile(targetPath);
+      return true;
+    } catch (error) {
+      this.notice = userMessage(error, SENTENCES);
+      this.emit();
+      return false;
+    }
+  }
+
+  async createFolder(folder: string, rawName: string): Promise<boolean> {
+    const name = rawName.trim().replace(/^\/+|\/+$/g, "");
+    if (!name || name === "." || name === ".." || name.includes("/") || !this.client) return false;
+    const targetPath = joinPath(folder, name);
+    this.notice = undefined;
+    try {
+      await this.client.call(FilesOps.mkdir, { path: targetPath });
+      if (folder) this.expanded.add(folder);
+      this.expanded.add(targetPath);
+      await this.list(folder);
+      this.setSelection(targetPath);
+      this.emit();
+      void this.fetchGitStatus();
       return true;
     } catch (error) {
       this.notice = userMessage(error, SENTENCES);
@@ -324,6 +355,7 @@ export class FilesStore {
         error: undefined,
       };
       this.emit();
+      void this.fetchGitStatus();
     } catch (error) {
       if (this.readSeq !== seq || this.activeFile?.path !== targetPath) return;
       this.notice = userMessage(error, SENTENCES);
@@ -552,19 +584,45 @@ export class FilesStore {
     this.emit();
   }
 
+  private async fetchGitStatus(): Promise<void> {
+    if (!this.client) return;
+    const epoch = ++this.gitStatusEpoch;
+    try {
+      const result = await this.client.call<GitStatusResult>(FilesOps.gitStatus, {});
+      if (this.gitStatusEpoch !== epoch) return;
+      this.gitStatuses = result?.statuses ?? {};
+      this.gitVersion++;
+      this.emit();
+    } catch {
+      // Best-effort: older hosts or non-git folders simply omit git badges.
+    }
+  }
+
+  private gitBadgeFor(path: string): GitBadge | undefined {
+    const direct = this.gitStatuses[path];
+    if (direct) return direct;
+    let cur = parentPath(path);
+    while (cur) {
+      if (this.gitStatuses[cur] === "U") return "U";
+      cur = parentPath(cur);
+    }
+    return undefined;
+  }
+
   private rows(): Row[] {
     const rows: Row[] = [];
     const walk = (folder: string, depth: number) => {
       for (const entry of this.folders.get(folder)?.entries ?? []) {
         const path = joinPath(folder, entry.name);
         const expanded = entry.kind === "directory" && this.expanded.has(path);
+        const git = entry.git ?? this.gitBadgeFor(path);
         rows.push({
           path,
           name: entry.name,
           kind: entry.kind,
           depth,
           expanded,
-          ...(entry.git ? { git: entry.git } : {}),
+          ...(git ? { git } : {}),
         });
         if (expanded) walk(path, depth + 1);
       }
@@ -575,7 +633,11 @@ export class FilesStore {
 
   private emit(): void {
     const previous = this.snapshot;
-    const same = previous.folders === this.folders && sameSet(previous.expanded, this.expanded);
+    const same =
+      previous.folders === this.folders &&
+      sameSet(previous.expanded, this.expanded) &&
+      this.lastGitVersion === this.gitVersion;
+    this.lastGitVersion = this.gitVersion;
     this.snapshot = {
       root: this.root,
       failed: this.failed,

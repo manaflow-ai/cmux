@@ -365,3 +365,36 @@ test("a copy failure that arrives after the selection moved or a newer copy bega
   await Promise.all([older, newer]);
   expect(store.getSnapshot().notice).toBeUndefined();
 });
+
+test("creates folders, opens initialFile on start, and applies git status badges", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const files = structuredClone(sampleTree);
+  const provider = new MockFilesProvider(files, {
+    folder: "/Users/you/code/app",
+    name: "app",
+    initialFile: "docs/setup.md",
+  });
+  provider.gitStatuses = {
+    "README.md": "M",
+    "src/main.ts": "A",
+    docs: "U",
+  };
+  const store = new FilesStore(provider);
+
+  await store.start();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(store.getSnapshot().activeFile?.path).toBe("docs/setup.md");
+  expect(store.getSnapshot().rows.find((row) => row.path === "README.md")?.git).toBe("M");
+  expect(store.getSnapshot().rows.find((row) => row.path === "docs/setup.md")?.git).toBe("U");
+
+  const created = await store.createFolder("src", "hooks");
+  expect(created).toBe(true);
+  expect(store.getSnapshot().selected).toBe("src/hooks");
+  expect(store.getSnapshot().rows.some((row) => row.path === "src/hooks" && row.kind === "directory")).toBe(true);
+
+  const duplicate = await store.createFolder("src", "hooks");
+  expect(duplicate).toBe(false);
+  expect(store.getSnapshot().notice).toBe("A folder with that name already exists.");
+});
