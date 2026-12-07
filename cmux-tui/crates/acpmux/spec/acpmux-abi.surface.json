@@ -9787,6 +9787,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/compact_hint": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/complete": {
       "/*untyped*": {
         "ty": "json",
@@ -36686,6 +36692,12 @@
       }
     },
     "response:_acpmux/cold_archive": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/compact_hint": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true

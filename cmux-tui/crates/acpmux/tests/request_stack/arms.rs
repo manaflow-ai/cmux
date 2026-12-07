@@ -348,6 +348,13 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         // `archived: false` brings a log back: an in-memory store has no archive file, so the
         // chat `$S` stays as it is for the rows after this one.
         (method::MUX_COLD_ARCHIVE, Run(json!({"sessionId": "$S", "archived": false}))),
+        (
+            method::MUX_COMPACT_HINT,
+            Any(
+                json!({"sessionId": "$S", "hintId": "stack-smoke", "ackUrl": "http://example.com/nope"}),
+                "rejects non-loopback ackUrl without mutating session state",
+            ),
+        ),
         // This hub runs no holder loop, so the switch answers `auto.unavailable` (the arm's own
         // answer); `$S` has no kept changes, so `show` lists none.
         (method::MUX_AUTO_SESSION_SET, Run(json!({"sessionId": "$S", "auto": false}))),

@@ -162,6 +162,7 @@
     "method:_acpmux/chats_window",
     "method:_acpmux/chats_window_close",
     "method:_acpmux/cold_archive",
+    "method:_acpmux/compact_hint",
     "method:_acpmux/complete",
     "method:_acpmux/composer_set",
     "method:_acpmux/composers",

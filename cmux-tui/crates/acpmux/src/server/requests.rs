@@ -3120,6 +3120,11 @@ async fn dispatch_method(
         // A deleted chat back inside its grace, and the deleted chats (`hub/soft_delete.rs`).
         method::MUX_UNDELETE => hub.undelete(session_key(&params)?),
         method::MUX_DELETED => Ok(hub.deleted_chats()),
+        // External turn-boundary compaction hook (`hub/compact_hint.rs`): local-only because
+        // `ackUrl` triggers an outbound HTTP POST and the hint schedules a model compaction.
+        method::MUX_COMPACT_HINT => {
+            crate::hub::compact_hint::handle_request(hub, conn.origin.web_class(), &params)
+        }
         // A true archive: the chat's log goes into one compressed file (`hub/cold_archive.rs`).
         method::MUX_COLD_ARCHIVE => {
             // Local only, as `_acpmux/retention` (`server/worktrees.rs`): it rewrites the disk.
