@@ -240,6 +240,8 @@ extension ControlRouter {
             var immediate = reply
             if let target = request.target { immediate["resolved"] = resolvedJSON(target, in: call.snapshot.topology) }
             immediate["created"] = []
+            // The last published sequence, with no build: never below a sequence an earlier reply gave (a later read with
+            // it as its barrier builds a stale snapshot first).
             immediate["sequence"] = JSONValue.number(Double(snapshots.current.topology.daemonSequence))
             return mapReply(.object(immediate))
         }
@@ -291,11 +293,11 @@ extension ControlRouter {
         }
         if let failure { return .failure(ControlError.actionWork(failure, action: action, method: method)) }
         if let failure = scope.failures.first { return .failure(Self.scopeError(failure, action: action, method: method)) }
-        // No daemon command: the work queue's frame already published the
-        // app-local change (selection, focus, settings).
+        // No daemon command: the work queue's frame marked the app-local change (selection, focus, settings) stale,
+        // and this read builds it.
         let barriers = scope.snapshotBarriers()
-        guard !barriers.isEmpty else { return .success(await snapshots.showing(scope.created, after: snapshots.current, replyBy: replyBy())) }
-        guard let snapshot = await snapshots.snapshot(reflecting: Self.sequenceBarrier(barriers, in: snapshots.current.topology),
+        guard !barriers.isEmpty else { return .success(await snapshots.showing(scope.created, after: await snapshots.fresh(), replyBy: replyBy())) }
+        guard let snapshot = await snapshots.snapshot(reflecting: Self.sequenceBarrier(barriers, in: await snapshots.fresh().topology),
                                                       deadline: deadline) else {
             return .failure(Self.stillRunning(method, action: action))
         }

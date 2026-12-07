@@ -17,9 +17,12 @@ enum TabSearchFactsBuilder {
                               closed: cache?.closedTabs { closed(services) } ?? closed(services), titles: titles(services, cache: cache))
     }
 
-    /// The agent chats' names of every machine's workspaces; with `cache`, only the workspaces whose names changed.
+    /// The agent chats' names of every machine's workspaces; with `cache`, only the workspaces whose names changed are
+    /// named again, and the workspace list is read again only after it changed.
     static func titles(_ services: AppServices, cache: ControlWorkspaceInfoCache?) -> [String: String] {
-        titles(workspaceModels(in: services.machines), TabTitleResolver(services: services), cache: cache)
+        let resolver = TabTitleResolver(services: services)
+        guard let cache else { return titles(workspaceModels(in: services.machines), resolver) }
+        return cache.tabTitles.titles({ workspaceModels(in: services.machines) }) { titles([$0], resolver) }
     }
 
     /// Every workspace model across local and remote daemons in `MachineRegistry.daemons` order,

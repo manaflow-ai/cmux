@@ -33,11 +33,35 @@ import Testing
         #expect(await builds.count == 1, "the read after the context publish built nothing")
     }
 
+    /// A mark made while a build runs (after it read ``ControlSnapshotStore/staleMarks``) is not ended by that build's publish.
+    @Test func aMarkDuringABuildStaysStale() {
+        let store = ControlSnapshotStore()
+        store.markStale()
+        let asOf = store.staleMarks
+        store.markStale()
+        store.publish(rebuilt: true, asOf: asOf) { $0.topology = ControlTopology() }
+        #expect(store.isStale, "the build's publish ended a mark made after the build started")
+    }
+
+    /// A read that waits for a snapshot builds a stale one first: the publisher builds a change at once only while a
+    /// reader waits, so a change marked before the reader started waiting is built for it.
+    @Test func aWaitingReadBuildsAStaleSnapshotFirst() async {
+        let store = ControlSnapshotStore()
+        let builds = BuildCounter()
+        store.setRefresher { await builds.build(store) }
+        store.markStale()
+        let read = await store.snapshot(where: { $0.topology.isLoaded }, deadline: .now + .seconds(10))
+        #expect(read != nil, "the waiting read timed out on a stale snapshot nobody built")
+        #expect(await builds.count == 1)
+    }
+
     private actor BuildCounter {
         var count = 0
         func build(_ store: ControlSnapshotStore) {
             count += 1
-            store.publish(rebuilt: true) { $0.topology = ControlTopology() }
+            var topology = ControlTopology()
+            topology.isLoaded = true
+            store.publish(rebuilt: true) { $0.topology = topology }
         }
     }
 }

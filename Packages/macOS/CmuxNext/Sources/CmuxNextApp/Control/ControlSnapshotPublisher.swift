@@ -6,15 +6,15 @@ import CmuxNextFocusUI
 import Observation
 import os
 
-/// Publishes the control snapshot (architecture.md 5a) after the model
-/// settles: at most once per display frame, on the frame after something the
-/// snapshot reads changed. A publish maps only the workspaces whose entries
-/// went stale (``ControlWorkspaceInfoCache``), so there is no interval between
-/// publishes to hide its cost.
+/// Publishes the control snapshot (architecture.md 5a) when a reader needs it: a change only marks the snapshot stale,
+/// and the next read builds it (`ControlSnapshotStore.fresh`, `snapshot(where:)`), once for any number of changes. A
+/// read waiting on its write barrier (`hasWaiters`) gets each change built at once. With no control client nothing is
+/// built: each change built the snapshot on the next display frame. A build maps only the workspaces whose entries
+/// went stale (``ControlWorkspaceInfoCache``).
 ///
 /// The build runs inside Observation tracking (one armed at a time, `SingleArmedTracking`), so any daemon record, window
-/// state, focus, or settings property it read schedules the next publish; key-window changes (not observable) and every
-/// main-actor work queue frame invalidate explicitly. Readers never touch main-actor state: they get the last published value.
+/// state, focus, or settings property it read marks the snapshot stale inside the mutation; key-window changes (not
+/// observable) and every main-actor work queue frame mark it explicitly. Connection tasks never touch main-actor state.
 ///
 /// The daemon sequences (read-your-writes barriers) are tracked apart from the build: a daemon batch
 /// that changes nothing the topology shows (busy terminals' activity, a status tick elsewhere) only
@@ -24,15 +24,13 @@ import os
 final class ControlSnapshotPublisher {
     private let router: ControlRouter
     private unowned let services: AppServices
-    private let frames: any ControlFrameSource
     /// Where the key-window and app-activation changes come from: the app's `NotificationCenter.default`. A test
     /// passes its own, so the windows other tests in the process open, key and close never publish its snapshot.
     private let notifications: NotificationCenter
-    private var isScheduled = false
     private var isStopped = false
     private var observers: [MainActorObservation] = []
-    /// Per-workspace control values kept between publishes (cx-9c8m).
-    let workspaceInfos = ControlWorkspaceInfoCache()
+    /// Per-workspace control values kept between publishes (cx-9c8m); a stale entry marks the snapshot stale at once.
+    let workspaceInfos: ControlWorkspaceInfoCache
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "control.snapshot")
     /// Something the last build read changed since it ran. Set in the observation callback, which runs
     /// synchronously inside the mutation, so a sequence change that follows in the same batch sees it.
@@ -43,11 +41,12 @@ final class ControlSnapshotPublisher {
     private(set) var builds = 0
     private(set) var sequencePublishes = 0
 
-    init(router: ControlRouter, services: AppServices, frames: any ControlFrameSource, notifications: NotificationCenter = .default) {
+    /// `frames` is not used: no publish waits for a display frame (a read builds the snapshot, a waiter's change at once).
+    init(router: ControlRouter, services: AppServices, frames _: any ControlFrameSource, notifications: NotificationCenter = .default) {
         self.router = router
         self.services = services
-        self.frames = frames
         self.notifications = notifications
+        workspaceInfos = ControlWorkspaceInfoCache { [snapshots = router.snapshots] in snapshots.markStale() }
     }
 
     func start() {
@@ -61,7 +60,8 @@ final class ControlSnapshotPublisher {
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.willCloseNotification,
                      NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
             observers.append(MainActorObservation(name, center: center) { [weak self] in
-                self?.invalidate()
+                self?.router.snapshots.markStale()
+                self?.modelChanged()
             })
         }
         publishNow()
@@ -73,17 +73,6 @@ final class ControlSnapshotPublisher {
         router.workQueue.setAfterFrame(nil)
         router.snapshots.setRefresher(nil)
         observers.removeAll()
-    }
-
-    /// Schedules one publish on the next frame (coalesced: every change before it lands in that publish).
-    func invalidate() {
-        guard !isScheduled, !isStopped else { return }
-        isScheduled = true
-        frames.scheduleFrame { [weak self] in
-            guard let self else { return }
-            self.isScheduled = false
-            self.publishNow()
-        }
     }
 
     /// A control work-queue frame ran (a CLI call changed main-actor state): mark the snapshot stale; build it now
@@ -98,17 +87,17 @@ final class ControlSnapshotPublisher {
         if router.snapshots.isStale { publishNow() }
     }
 
-    /// A compat read waiting on the write barrier publishes on this turn
-    /// (the store just applied a batch); otherwise the next frame does.
+    /// Something the snapshot shows changed (marked stale where it changed): a read waiting on its write barrier gets it
+    /// built on this turn. Any other read builds it when it comes.
     private func modelChanged() {
-        if router.snapshots.hasWaiters { publishNow() } else { invalidate() }
+        if router.snapshots.hasWaiters { publishNow() }
     }
 
-    /// Publishes now. Compat intents call this so a CLI read that follows a
-    /// CLI write sees it (the scheduled publish lands a frame later).
+    /// Builds the topology and publishes it now.
     func publishNow() {
         guard !isStopped else { return }
         let started = ContinuousClock.now
+        let asOf = router.snapshots.staleMarks // a change during the build stays stale
         builds += 1
         topologyDirty.store(false, ordering: .releasing)
         // What the build walks unobserved: the windows, each one's mounted content and panes, and the active window.
@@ -119,15 +108,16 @@ final class ControlSnapshotPublisher {
         let (built, settings, tabSearch) = tracking.track(shape: shape + (services.windows.active.map { [ObjectIdentifier($0)] } ?? [])) {
             (Self.topology(services, cache: workspaceInfos, sequences: false), services.settings?.snapshot.root, TabSearchFactsBuilder.facts(services, cache: workspaceInfos))
         } onChange: { [weak self, snapshots = router.snapshots] in
-            // Runs synchronously inside the mutation: the next read builds it, whatever made the change; publish after it lands.
+            // Runs synchronously inside the mutation: the next read builds it, whatever made the change. Marked before
+            // the waiters are read: a reader that starts waiting after this sees the mark and asks for the build itself.
             self?.topologyDirty.store(true, ordering: .releasing)
             snapshots.markStale()
-            Task { @MainActor in self?.modelChanged() }
+            if snapshots.hasWaiters { Task { @MainActor in self?.modelChanged() } }
         }
         // Outside the tracking: a sequence alone never rebuilds (observeSequences).
         var topology = built
         Self.applySequences(to: &topology, services)
-        router.snapshots.publish(rebuilt: true) { snapshot in
+        router.snapshots.publish(rebuilt: true, asOf: asOf) { snapshot in
             snapshot.topology = topology
             snapshot.settings = settings
             snapshot.tabSearch = tabSearch
