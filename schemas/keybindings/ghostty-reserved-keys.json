@@ -29,7 +29,7 @@
   },
   "scopedActions": ["omnibar.openInForegroundTab"],
   "approvedDeviations": [
-    {"key": "cmd+[", "ghostty": "goto_split:previous", "cmux": "browserBack", "why": "a web page's own Back (Chrome, Safari); elsewhere cmux consumes it (user 2026-09-30). Not Go Back since 2026-12-02 (Lawrence: only Opt-Cmd-, / .)"},
-    {"key": "cmd+]", "ghostty": "goto_split:next", "cmux": "browserForward", "why": "a web page's own Forward (Chrome, Safari); elsewhere cmux consumes it (user 2026-09-30). Not Go Forward since 2026-12-02 (Lawrence: only Opt-Cmd-, / .)"}
+    {"key": "cmd+[", "ghostty": "goto_split:previous", "cmux": "browserBack", "why": "a web page's own Back (Chrome, Safari) (user 2026-09-30). Not Go Back since 2026-12-02 (Lawrence: only Opt-Cmd-, / .). cmux unbinds Ghostty's default super+[ since 2026-12-06 (Lawrence: a second pane key that is Back in a page is a conflict), so elsewhere the key does nothing"},
+    {"key": "cmd+]", "ghostty": "goto_split:next", "cmux": "browserForward", "why": "a web page's own Forward (Chrome, Safari) (user 2026-09-30). Not Go Forward since 2026-12-02 (Lawrence: only Opt-Cmd-, / .). cmux unbinds Ghostty's default super+] since 2026-12-06 (Lawrence: a second pane key that is Forward in a page is a conflict), so elsewhere the key does nothing"}
   ]
 }
