@@ -113,7 +113,7 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
         "Select All",
         "Attach Files…",
         "Insert Mention",
-        "✓Scroll to bottom when I send",
+        "✓Scroll to Bottom When I Send",
       ],
       selected: "Rename the retry helper",
       undone: true,
@@ -125,13 +125,13 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
 
   test("the composer menu toggles send-to-bottom and keeps its checked state", async () => {
     const page = await stage();
-    expect(await openMenu(page)).toContain("✓Scroll to bottom when I send");
-    await pick(page, "Scroll to bottom when I send");
-    expect(await openMenu(page)).toContain("Scroll to bottom when I send");
-    const toggle = page.getByRole("menuitemcheckbox", { name: "Scroll to bottom when I send" });
+    expect(await openMenu(page)).toContain("✓Scroll to Bottom When I Send");
+    await pick(page, "Scroll to Bottom When I Send");
+    expect(await openMenu(page)).toContain("Scroll to Bottom When I Send");
+    const toggle = page.getByRole("menuitemcheckbox", { name: "Scroll to Bottom When I Send" });
     expect(await toggle.getAttribute("aria-checked")).toBe("false");
-    await pick(page, "Scroll to bottom when I send");
-    expect(await openMenu(page)).toContain("✓Scroll to bottom when I send");
+    await pick(page, "Scroll to Bottom When I Send");
+    expect(await openMenu(page)).toContain("✓Scroll to Bottom When I Send");
     expect(await toggle.getAttribute("aria-checked")).toBe("true");
     await page.close();
   });
@@ -140,7 +140,7 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
   test("the composer menu omits Attachments Inline and Attachments at Top", async () => {
     const page = await stage();
     const rows = await openMenu(page);
-    expect(rows).toContain("✓Scroll to bottom when I send");
+    expect(rows).toContain("✓Scroll to Bottom When I Send");
     expect(rows).not.toContain("Attachments Inline");
     expect(rows).not.toContain("✓Attachments Inline");
     expect(rows).not.toContain("Attachments at Top");
