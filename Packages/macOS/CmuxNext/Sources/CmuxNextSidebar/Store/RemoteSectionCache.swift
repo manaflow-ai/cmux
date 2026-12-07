@@ -25,8 +25,10 @@ private final class RemoteSectionCancel {
 /// `SidebarSameTurn` runs ahead of the rows pass): a slot mapped inside the pass arms its reads twice, once in its own
 /// observation and once in the pass's (nested tracking merges into the outer one). When an input every machine reads
 /// changes (the sidebar document, the personal order, the local icon), every slot goes stale and the pass would arm
-/// every machine twice; mapped before it, the pass arms the revision only. Only a new machine or a changed `key`
-/// maps inside the pass.
+/// every machine twice; mapped before it, the pass arms the revision only. A new machine, or every machine when `key`
+/// or the feed's inputs changed (a space switch, a mute), maps inside the pass with no observation of its own: the
+/// pass's tracking holds its reads once, as the walk did, and the slot stays stale, so the next run's `refresh` maps
+/// it under its own observation, outside the pass. No run arms a machine's reads twice.
 ///
 /// Reuse names the slot's rows and listings to the feed again (`SidebarRowFeed.renew`), so `fill` keeps them and
 /// patches any row mapped since. A slot whose rows the feed forgot, or whose listing went stale or flipped, maps again.
@@ -95,7 +97,7 @@ private final class RemoteSectionCancel {
         for (machine, slot) in slots where slot.stale {
             guard let compute = slot.compute else { continue }
             refreshes += 1
-            map(slot, machine: machine, key: slot.key, feed: feed, compute: compute)
+            map(slot, machine: machine, feed: feed, compute: compute)
         }
     }
 
@@ -109,15 +111,17 @@ private final class RemoteSectionCancel {
         computations += 1
         let slot = slots[machine] ?? Slot(key: key)
         slots[machine] = slot
-        return map(slot, machine: machine, key: key, feed: feed, compute: compute)
+        // Inside the pass's tracking: no observation of its own (it would arm the reads a second time). The pass's
+        // tracking hears a change of what it read; the next run maps it before the pass, under its own.
+        disarm(slot)
+        let (sections, renewal) = feed.recording(compute)
+        (slot.key, slot.compute, slot.sections, slot.renewal, slot.stale) = (key, compute, sections, renewal, true)
+        return sections
     }
 
-    /// Maps `slot` with `compute` under the slot's own observation (dropping the one it had).
-    @discardableResult
-    private func map(_ slot: Slot, machine: String, key: AnyHashable, feed: SidebarRowFeed, compute: @escaping () -> [SidebarSection]) -> [SidebarSection] {
+    /// Maps `slot` with `compute` under the slot's own observation (dropping the one it had), outside the pass.
+    private func map(_ slot: Slot, machine: String, feed: SidebarRowFeed, compute: @escaping () -> [SidebarSection]) {
         disarm(slot)
-        slot.key = key
-        slot.compute = compute
         slot.stale = false
         slot.armed = true
         let generation = slot.generation, cancel = slot.cancel
@@ -129,7 +133,6 @@ private final class RemoteSectionCancel {
             MainDelivery().run { self?.markStale(machine, generation: generation) }
         }
         (slot.sections, slot.renewal) = (sections, renewal)
-        return sections
     }
 
     /// Drops every slot and its observation (the window closed: `SidebarRowFeed.reset`). A slot holds its last

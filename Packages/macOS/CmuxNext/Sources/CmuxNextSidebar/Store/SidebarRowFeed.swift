@@ -448,6 +448,8 @@ public final class SidebarRowFeed {
         guard let listing = parkedListings.removeValue(forKey: id) else { return nil }
         listing.parked = false
         listings[id] = listing
+        // A listing made outside a pass (`RemoteSectionCache.refresh`) can park before any fill armed it: arm it now.
+        if !listing.armed { unarmedListings.append(id) }
         return listing
     }
 

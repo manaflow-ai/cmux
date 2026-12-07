@@ -164,6 +164,7 @@ struct SidebarRowsPassArmCostTests {
         let fixture = try await fixture(machines: machines)
         defer { fixture.controller.teardown(); fixture.controller.window?.close() }
         _ = fixture.pass()
+        _ = fixture.pass() // the first pass mapped every machine in its tracking; this one maps each under its own
         var cached: [Double] = [], walk: [Double] = [], fill: [Double] = [], remapped = 0
         for run in 0..<runs {
             // One machine's workspaces change (a snapshot), then the pass runs.
@@ -197,7 +198,8 @@ struct SidebarRowsPassArmCostTests {
     func aCachedMachineFollowsItsChangesAndOthersKeepTheirRows() async throws {
         let fixture = try await Self.fixture(machines: 8)
         defer { fixture.controller.teardown(); fixture.controller.window?.close() }
-        let first = fixture.pass()
+        _ = fixture.pass()
+        let first = fixture.pass() // the first pass mapped every machine in its tracking; this one maps each under its own
         let ids = fixture.remotes.map(\.daemon.machineID)
         #expect(ids.allSatisfy { Self.rows(first, machine: $0).count == 2 }, "every machine lists its 2 workspaces")
         fixture.remotes[3].daemon.store.apply(snapshot: Self.tree("vm-3", workspaces: 3))
@@ -238,15 +240,27 @@ struct SidebarRowsPassArmCostTests {
         #expect(Self.rows(after, machine: fixture.remotes[2].daemon.machineID).count == 3)
     }
 
-    /// A change of the pass's by-value inputs maps every machine again.
+    /// A change of the pass's by-value inputs maps every machine again, inside the pass with no observation of its own
+    /// (the pass's tracking holds its reads once); the next run maps each under its own, outside the pass, and the
+    /// run after it maps none.
     @Test(.timeLimit(.minutes(3)))
     func aChangedContextMapsEveryMachineAgain() async throws {
         let fixture = try await Self.fixture(machines: 6)
         defer { fixture.controller.teardown(); fixture.controller.window?.close() }
         _ = fixture.pass()
-        let before = fixture.cache.computations
+        _ = fixture.pass()
+        var (computed, refreshed) = (fixture.cache.computations, fixture.cache.refreshes)
         _ = fixture.pass(context: 1)
-        #expect(fixture.cache.computations - before == 6)
+        #expect(fixture.cache.computations - computed == 6 && fixture.cache.refreshes == refreshed)
+        (computed, refreshed) = (fixture.cache.computations, fixture.cache.refreshes)
+        _ = fixture.pass(context: 1)
+        #expect(fixture.cache.computations == computed && fixture.cache.refreshes - refreshed == 6)
+        (computed, refreshed) = (fixture.cache.computations, fixture.cache.refreshes)
+        let fired = Fired()
+        _ = fixture.pass(context: 1) { fired.count += 1 }
+        #expect(fixture.cache.computations == computed && fixture.cache.refreshes == refreshed)
+        fixture.remotes[4].daemon.store.apply(snapshot: Self.tree("vm-4", workspaces: 3))
+        #expect(fired.count >= 1, "the rows pass did not wake for a change after the inputs changed")
     }
 
     /// The last remote machine leaving drops its slot (no machine is left to start the pass).
@@ -263,26 +277,31 @@ struct SidebarRowsPassArmCostTests {
 
     /// Every machine changed at once, as when an input every machine reads changes (the sidebar document, the
     /// personal order): every slot maps again before the pass, outside its tracking, so the pass arms the revision
-    /// only and no machine is armed twice. Its cost next to the walk's, at 650 machines.
+    /// only and no machine is armed twice. And a change of the pass's inputs: every machine maps in the pass (armed
+    /// once, by the pass), then before the next run. Each next to the walk's cost, at 650 machines.
     @Test(.timeLimit(.minutes(6)))
     func everyMachineMappedAgainCostsAboutTheWalk() async throws {
         let fixture = try await Self.fixture(machines: 650)
         defer { fixture.controller.teardown(); fixture.controller.window?.close() }
         _ = fixture.pass()
-        var all: [Double] = [], walk: [Double] = []
+        var all: [Double] = [], walk: [Double] = [], keyed: [Double] = [], after: [Double] = []
         for run in 1...5 {
+            // The inputs change (a space switch, a mute): every machine maps in the pass, then before the next.
+            keyed.append(fixture.timedPass(context: run).sectionsMs)
+            after.append(fixture.timedPass(context: run).sectionsMs)
             for (index, remote) in fixture.remotes.enumerated() {
                 remote.daemon.store.apply(snapshot: Self.tree("vm-\(index)", workspaces: 2 + run % 2))
             }
             let (computed, refreshed) = (fixture.cache.computations, fixture.cache.refreshes)
-            all.append(fixture.timedPass().sectionsMs)
+            all.append(fixture.timedPass(context: run).sectionsMs)
             #expect(fixture.cache.computations == computed, "machines mapped inside the pass's tracking (armed twice)")
             #expect(fixture.cache.refreshes - refreshed == fixture.remotes.count)
             walk.append(fixture.timedPass(cached: false).sectionsMs)
-            _ = fixture.pass() // the walk's pass named every row again; the cache's next pass starts from its own
+            _ = fixture.pass(context: run) // the walk's pass named every row again; the cache's next pass starts from its own
         }
-        let (allMs, walkMs) = (Self.median(all), Self.median(walk))
-        print(String(format: "ROWSARM allstale machines=650 cached_ms=%.2f walk_ms=%.2f", allMs, walkMs))
+        let (allMs, walkMs, keyedMs, afterMs) = (Self.median(all), Self.median(walk), Self.median(keyed), Self.median(after))
+        print(String(format: "ROWSARM allstale machines=650 cached_ms=%.2f keyed_ms=%.2f next_ms=%.2f walk_ms=%.2f", allMs, keyedMs, afterMs, walkMs))
         #expect(allMs <= walkMs * 1.5, "every machine mapped again costs well over the walk: \(allMs) vs \(walkMs)")
+        #expect(keyedMs <= walkMs * 1.5 && afterMs <= walkMs * 1.5, "a change of the inputs costs well over the walk: \(keyedMs), \(afterMs) vs \(walkMs)")
     }
 }
