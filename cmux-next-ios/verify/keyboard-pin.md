@@ -161,6 +161,12 @@ It is off by default.
   Its display link runs only while a composer field is focused, and the file's
   writes run off the main thread. The launch argument
   `-cmux-mobile-kbd-pin-trace` and its probe are unchanged.
+- Checked in a simulator by `UITests/CaretTraceUITests.swift`: the switch turned
+  on through the link, Chief's composer focused and typed in, the switch turned
+  off; the file holds the start, the focus, the keyboard's notifications,
+  readings with every token and no two alike in a row, the stop, and nothing
+  typed after it. `CmuxMobileShellTests/CaretTraceTests` covers the switch's
+  default and the rolling file.
 - Where: in the app's container, `Documents/caret-trace/caret-trace.txt`. Past
   2 MiB it becomes `caret-trace.1.txt` (the previous one becomes
   `caret-trace.2.txt`, and the one before that is deleted), so at most three
