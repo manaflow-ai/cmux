@@ -2435,6 +2435,14 @@ path = "tests/test_ci_fast_checks_cargo_workspace.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fast_checks_cargo_mem_clamp.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fast_checks_cargo_disk_room.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_signing_runner_claim.py"
 lane = "linux-guard"
 

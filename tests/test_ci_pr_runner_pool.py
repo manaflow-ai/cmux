@@ -4535,7 +4535,7 @@ class IrohReleaseGateWiring(unittest.TestCase):
             self.assertIn(word, pool["if"])
         self.assertIn("python3 scripts/ci/e2e_runner_pool.py", pool["run"])
         self.assertNotIn("--queue-rounds", pool["run"])
-        self.assertIn("glaeda-*) ;;", pool["run"])
+        self.assertIn("glaeda-*|mac-std|mac-light|mac-gui) ;;", pool["run"])
         self.assertTrue(janitor.may_hold_owned_pool(
             {"run_attempt": 1, "event": "workflow_dispatch", "path": ".github/workflows/iroh-release-gate.yml",
              "head_repository": {"id": 1}, "repository": {"id": 1}}, []))
