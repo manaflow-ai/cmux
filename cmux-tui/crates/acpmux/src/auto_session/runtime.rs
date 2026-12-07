@@ -45,6 +45,7 @@ mod settle;
 mod signals;
 mod switch;
 mod tasks;
+mod wishes;
 
 use std::sync::Arc;
 

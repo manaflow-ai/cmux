@@ -52,7 +52,8 @@ use cmux_auto_session::AutoCloud;
 use cmux_auto_session::consts::{LEASE_MS, RENEW_MS, SELF_STOP_MS};
 use cmux_auto_session::fake::FakeAutoCloud;
 use cmux_auto_session::wire::{
-    Cwd, Fence, Holder, InboxPost, LeaseRequest, MachineSetting, Role, SessionView, SnapshotPost,
+    Cwd, Fence, Holder, InboxPost, LeaseRequest, MachineSetting, MoveRequest, Role, SessionView,
+    SnapshotPost,
 };
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
@@ -405,6 +406,31 @@ async fn an_auto_chat_renews_and_keeps_a_whole_copy_in_the_cloud() {
     assert_eq!(off["autoSession"]["auto"], false, "{off}");
     assert!(!rig.view(&id).auto);
     assert_eq!(rig.record(&id), None);
+}
+
+/// A move asked elsewhere (the phone, the web) reaches the laptop that holds the chat at once,
+/// not at its next renewal: the AutoCloud probe measured 2–14 s from the move to the machine,
+/// most of it the wait for that renewal.
+#[tokio::test]
+async fn a_move_asked_elsewhere_is_given_without_waiting_for_a_renewal() {
+    let _hermetic = &HERMETIC;
+    let mut rig = Rig::new().await;
+    let setting = MachineSetting { team: TEAM.into(), machine: MACHINE.into() };
+    rig.store.set_machine(&setting).await.unwrap();
+    let id = rig.auto_chat().await;
+    let renewals = |rig: &Rig| rig.cloud.calls().iter().filter(|call| **call == "lease").count();
+    let before = renewals(&rig);
+
+    let wished = rig.cloud.as_phone().move_(&id, &MoveRequest::cloud()).await.unwrap();
+    assert_eq!(wished.holder, rig.me, "the laptop holds the chat until it gives it");
+
+    // No time passes: no renewal is due, so only the watch can tell the laptop.
+    let (store, vm) = (rig.store.clone(), Holder::vm(MACHINE));
+    until("the laptop gave the chat to the machine", || {
+        store.peek(&id).is_some_and(|view| view.holder == vm && view.epoch == 2)
+    })
+    .await;
+    assert_eq!(renewals(&rig), before, "the give came from the wish, not a renewal");
 }
 
 #[tokio::test]
