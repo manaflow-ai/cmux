@@ -20,7 +20,11 @@ extension AgentPaneView {
     /// a window that becomes key gives the keys to its focus model's target, which is then this chat.
     func takeKeysForDrop() {
         onDropFocus?()
-        guard let window, !window.isKeyWindow else { return }
+        // Key already here: this window, or its Chromium page window (a child window), which the focus
+        // model keeps; making the parent key would take the keys from the page (review of cmux#76484).
+        guard let window else { return }
+        let key = NSApp.keyWindow
+        if key === window || key?.parent === window { return }
         if !WindowPlacement.noActivate { NSApp.activate() }
         window.makeKeyAndOrderFront(nil)
     }
@@ -42,6 +46,7 @@ extension AgentPaneView {
         model.transport.gestures.record()
         model.droppedPaths.stash(files, kind: .drop)
         model.droppedPaths.stashSource(files, items: files.count, claimed: nil, kind: .drop)
+        if model.dropsGoAsLocalPaths || model.remoteChat { pushDroppedPaths() } // as a Finder drop does
         takeKeysForDrop()
         let script = """
         const transfer = new DataTransfer();
