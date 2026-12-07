@@ -129,12 +129,12 @@ export function folderUsedAt(folder: string): number | undefined {
   return folderUseTime(folder.replace(/(.)\/+$/, "$1"));
 }
 
-/// Merges the added repositories (newest first) into the folder blocks (newest first, each with the time its
-/// newest folder was used): each repository goes before the first block used before it. A block with no known
-/// time (a folder no chat here worked in) is older than any repository.
+/// Merges the added repositories (and recent Cloud folders), newest first, into the folder blocks (newest first,
+/// each with the time its newest folder was used): each goes before the first block used before it. A block with
+/// no known time (a folder no chat here worked in) is older than any of them.
 export function mergeByRecentUse<B>(
   blocks: readonly { block: B; at: number | undefined }[],
-  repos: readonly { repo: AddedRepo; block: B }[],
+  repos: readonly { repo: { at: number }; block: B }[],
 ): B[] {
   const merged: B[] = [];
   let next = 0;
