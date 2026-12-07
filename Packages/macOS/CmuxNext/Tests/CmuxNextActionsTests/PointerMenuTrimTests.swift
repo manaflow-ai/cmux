@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct PointerMenuTrimTests {
     private static let tabTrimmed: Set<ActionID> = [
-        "terminal.keep", "terminal.setTheme", "terminal.clearTheme", "palette.toggleTabUnread",
+        "terminal.keep", "palette.toggleTabUnread",
         "palette.toggleFullWidthTab", "tab.muteOtherAudio", "agentChat.toggleNotificationMute",
         "hibernateTab", "wakeTab", "neverHibernateSite", "cloudMove", "cloudBringBack",
         "browser.resetPinnedTab", "tab.screenshot",
