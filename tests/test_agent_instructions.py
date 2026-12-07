@@ -57,6 +57,11 @@ class CheckAgentInstructions(unittest.TestCase):
         r = self.check({"CLAUDE.md": "# Repo\n", "docs/changelog.md": "Ghostty's side: renders faster.\n"})
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_instructions_only_skips_plans(self):
+        tmp = self.repo({"CLAUDE.md": "# Repo\n", "plans/x.md": "Leo's side, read this first.\n"})
+        self.assertEqual(self.run_check(tmp, "--instructions-only").returncode, 0)
+        self.assertEqual(self.run_check(tmp).returncode, 1)
+
     def test_grow_this_page_directive_fails(self):
         self.fails_with({"CLAUDE.md": "# Repo\n", "plans/a.md": "Start here. If you find something that isn't listed, add a line.\n"},
                         "add a line")

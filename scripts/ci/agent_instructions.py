@@ -116,12 +116,12 @@ def dead_links(root: Path, path: str, text: str) -> list[str]:
     return out
 
 
-def check(root: Path, baseline: dict[str, int]) -> tuple[list[str], dict[str, int]]:
+def check(root: Path, baseline: dict[str, int], briefs: bool = True) -> tuple[list[str], dict[str, int]]:
     problems: list[str] = []
     sizes: dict[str, int] = {}
     files = [p for p in tracked_files(root) if not excluded(p)]
     for path in files:
-        auto, skill, brief = is_auto_loaded(path), is_skill(path), is_brief(path)
+        auto, skill, brief = is_auto_loaded(path), is_skill(path), briefs and is_brief(path)
         if not (auto or skill or brief):
             continue
         text = read(root, path)
@@ -157,12 +157,14 @@ def check(root: Path, baseline: dict[str, int]) -> tuple[list[str], dict[str, in
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
+    parser.add_argument("--instructions-only", action="store_true",
+                        help="skip the plans/ pages: for a pull request run that plans/ changes do not start")
     parser.add_argument("--update-baseline", action="store_true", help="lower recorded sizes to today's; never adds a file")
     args = parser.parse_args()
     root = Path(args.root)
     baseline_path = root / BASELINE
     baseline = json.loads(baseline_path.read_text()) if baseline_path.is_file() else {}
-    problems, sizes = check(root, baseline)
+    problems, sizes = check(root, baseline, briefs=not args.instructions_only)
     if args.update_baseline:
         kept = {p: min(sizes[p], s) for p, s in sorted(baseline.items()) if p in sizes}
         baseline_path.write_text(json.dumps(kept, indent=2) + "\n")
