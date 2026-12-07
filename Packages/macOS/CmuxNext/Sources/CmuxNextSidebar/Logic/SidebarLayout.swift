@@ -24,6 +24,12 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     public var pinnedChatsY: CGFloat?
     /// The Earlier chats block's top, under the workspaces; nil without one.
     public var earlierChatsY: CGFloat?
+    /// The Rust handle that holds these rows too (``SidebarLayoutHandle``), made at the first splice after `make` and
+    /// shared by this value's copies; nil before one. How splices are answered: no part of `==` or the hash.
+    var handle: SidebarLayoutHandle?
+    /// The handle's token for exactly these rows; 0 when it holds other rows (another copy's, or these before a
+    /// change it was not told of) and the next splice seeds it again.
+    var token: UInt64 = 0
 
     public init(rows: [SidebarRow], totalHeight: CGFloat, gapY: CGFloat?, gapHeight: CGFloat, gapShift: CGFloat) {
         self.rows = rows
@@ -34,7 +40,8 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         self.index = SidebarLayoutKeyIndex(rows: rows)
     }
 
-    public static let empty = SidebarLayout(rows: [], totalHeight: 0, gapY: nil, gapHeight: 0, gapShift: 0)
+    /// Made per use: a layout carries its handle, so none is shared through a stored value.
+    public static var empty: SidebarLayout { SidebarLayout(rows: [], totalHeight: 0, gapY: nil, gapHeight: 0, gapShift: 0) }
 
     public func row(for key: SidebarRowKey) -> SidebarRow? { index.position(of: key).map { rows[$0] } }
 
@@ -43,7 +50,10 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
 
     /// Replaces `rows[range]` with `new` and moves every row after them by `dy` (a group's fold,
     /// `folding`): the cost is the replaced rows plus one move per later row; no key is hashed again.
+    ///
+    /// The handle is not told (a drag's look, a group drag's gap): `SidebarLayoutChange` is the one caller that keeps it.
     mutating func replaceRows(_ range: Range<Int>, with new: [SidebarRow], shiftingFollowingBy dy: CGFloat) {
+        token = 0
         rows.replaceSubrange(range, with: new)
         if dy != 0 {
             Self.shiftY(of: &rows, from: range.lowerBound + new.count, by: dy)
@@ -77,22 +87,28 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     /// Gives the workspace row at `position` new content of a new height (a row update that changed its height) and moves
     /// every row after it by the difference: one vector add of their y, as a fold; no row is built again and no key is
     /// hashed again, so the cost is the same at 100 rows as at 10,000.
+    ///
+    /// The handle follows with two numbers (`cmux_sidebar_layout_resize`): a height change seeds nothing again.
     mutating func resizeRow(at position: Int, to height: CGFloat, content: WorkspaceRowContent) {
+        if !rows[position].sharesTreePlace(with: content) { token = 0 }
         let dy = height - rows[position].height
         rows[position].height = height
         rows[position].content = content
         guard dy != 0 else { return }
         Self.shiftY(of: &rows, from: position + 1, by: dy)
         totalHeight += dy
+        if let handle, token != 0 { token = handle.resize(token: token, position: position, height: height) }
     }
 
     /// Replaces the row at `position` with `row` of the same key and frame (a header's fold flag).
     mutating func setRow(_ row: SidebarRow, at position: Int) {
+        token = 0
         rows[position] = row
     }
 
     /// Changes `rows[range]` in place, keys and frames kept (a splice's renumbering of the rows after it): no row is copied.
     mutating func updateRows(_ range: Range<Int>, _ change: (inout SidebarRow) -> Void) {
+        token = 0
         for i in range { change(&rows[i]) }
     }
 
@@ -115,35 +131,12 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     }
 
     /// Replaces a workspace row's content in place, keeping its frame
-    /// (a row update whose height is unchanged, `SidebarListView.patchRows`).
+    /// (a row update whose height is unchanged, `SidebarListView.patchRows`). The handle keeps its token unless the
+    /// row's place in the session tree changed (`sharesTreePlace`): that is all a rule reads of a drawn row's content.
     mutating func setContent(_ content: WorkspaceRowContent, for key: SidebarRowKey) {
         guard let i = index.position(of: key) else { return }
+        if !rows[i].sharesTreePlace(with: content) { token = 0 }
         rows[i].content = content
-    }
-
-    /// Row whose hit area contains `y`, or nil in padding, a section or
-    /// group gap, or the drop gap. A row's hit area is its frame plus half
-    /// the `rowSpacing` to a neighbor on each side, so consecutive rows'
-    /// hit areas meet; the pill stays inset in the frame.
-    public func row(at y: CGFloat) -> SidebarRow? {
-        guard let i = lastIndex(startingAtOrBefore: y) else { return nil }
-        if y < rows[i].maxY { return rows[i] }
-        guard i + 1 < rows.count else { return nil }
-        let gap = rows[i + 1].y - rows[i].maxY
-        guard gap > 0, gap <= rowSpacing else { return nil }
-        return y < rows[i].maxY + gap / 2 ? rows[i] : rows[i + 1]
-    }
-
-    /// Index of the last row whose top is at or above `y` (rows are sorted
-    /// by y). Binary search keeps hit testing O(log n).
-    func lastIndex(startingAtOrBefore y: CGFloat) -> Int? {
-        var low = 0
-        var high = rows.count
-        while low < high {
-            let mid = (low + high) / 2
-            if rows[mid].y <= y { low = mid + 1 } else { high = mid }
-        }
-        return low == 0 ? nil : low - 1
     }
 
     public static func make(

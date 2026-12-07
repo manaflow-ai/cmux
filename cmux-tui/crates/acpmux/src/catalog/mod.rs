@@ -9,17 +9,16 @@
 //!    from `web/data/model-catalog` by `web/tools/refresh-model-catalog-snapshot.ts`).
 //!
 //! A stored copy older than the bundled one (an app update shipped newer
-//! data) loses to it. Over whichever copy is in use, the public model feed
-//! ([`feed`], read directly) adds the models the copy's harness rules select
-//! and it lacks, so a stale or unreachable catalog never hides a new model.
-//! The daemon fetches both at start and every hour with If-None-Match;
+//! data) loses to it. The daemon reads no other host for models: the catalog
+//! servers read models.dev and project it through cmux's rules
+//! (`web/services/model-catalog`), so a new model reaches the pickers with the
+//! next publish. The daemon fetches at start and every hour with If-None-Match;
 //! `catalog.refresh` fetches now. A body that is too big, not valid, or of a
 //! newer major schema version never replaces the current copy. Every change
 //! is announced to every connection as `catalog.changed`.
 
 use cmux_json::JsonSet as _;
 
-pub mod feed;
 pub mod fetch;
 pub mod schema;
 
@@ -40,8 +39,8 @@ pub const RPC_GET: &str = "catalog.get";
 pub const RPC_REFRESH: &str = "catalog.refresh";
 /// `catalog.changed {schemaVersion, generatedAt, source, delivery}`: sent to every connection when the catalog in use changes.
 pub const EVENT_CHANGED: &str = "catalog.changed";
-/// How often the daemon checks for a new catalog and feed: each check is a conditional GET that
-/// costs no body when nothing changed, so a model released today shows within the hour.
+/// How often the daemon checks for a new catalog: each check is a conditional GET that costs no
+/// body when nothing changed, so a newly published catalog shows within the hour.
 pub const REFRESH_EVERY: Duration = Duration::from_secs(60 * 60);
 /// A refresh request within this long of the last network read answers from the current copy.
 pub const MIN_FETCH_SPACING: Duration = Duration::from_secs(10);
@@ -70,14 +69,10 @@ struct StoredCopy {
 }
 
 struct State {
-    /// The catalog in use: `base` with the feed's additions.
+    /// The catalog in use: `base` without its disabled models.
     catalog: Arc<Catalog>,
     /// The fetched, stored or bundled copy.
     base: Arc<Catalog>,
-    feed: Option<Arc<feed::FeedSnapshot>>,
-    feed_etag: Option<String>,
-    feed_at_ms: Option<u64>,
-    feed_error: Option<String>,
     source: Source,
     etag: Option<String>,
     fetched_at_ms: Option<u64>,
@@ -89,7 +84,6 @@ pub struct CatalogService {
     state: Mutex<State>,
     dir: Mutex<Option<PathBuf>>,
     fetcher: Mutex<Option<Arc<dyn Fetcher>>>,
-    feed_fetcher: Mutex<Option<Arc<dyn Fetcher>>>,
     /// One network read at a time.
     refreshing: tokio::sync::Mutex<()>,
     changed: broadcast::Sender<Value>,
@@ -114,6 +108,7 @@ fn bundled() -> Catalog {
             harnesses: Vec::new(),
             models: Default::default(),
             providers: Default::default(),
+            search_words: None,
         }
     })
 }
@@ -131,15 +126,26 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::config::write_atomic_checked(path, bytes).map_err(std::io::Error::other)
 }
 
+/// Drops every model row marked `disabled` (the live catalog's kill switch) from `catalog`. Their
+/// ids go to [`schema::CatalogHarness::disabled`]; a default model that is disabled is cleared.
+fn drop_disabled(catalog: &mut Catalog) {
+    for harness in &mut catalog.harnesses {
+        let (off, on): (Vec<_>, Vec<_>) = std::mem::take(&mut harness.models)
+            .into_iter()
+            .partition(|m| m.status.as_deref() == Some("disabled"));
+        harness.models = on;
+        harness.disabled = off.into_iter().map(|m| m.id).collect();
+        if harness.default_model.as_ref().is_some_and(|d| harness.disabled.contains(d)) {
+            harness.default_model = None;
+        }
+    }
+}
+
 impl State {
-    /// Takes `base` as the copy in use, with the last feed read's additions over it and its
-    /// disabled models dropped.
+    /// Takes `base` as the copy in use, with its disabled models dropped.
     fn set_base(&mut self, base: Catalog) {
-        let mut catalog = match &self.feed {
-            Some(snapshot) => feed::overlay(&base, snapshot),
-            None => base.clone(),
-        };
-        feed::drop_disabled(&mut catalog);
+        let mut catalog = base.clone();
+        drop_disabled(&mut catalog);
         self.catalog = Arc::new(catalog);
         self.base = Arc::new(base);
     }
@@ -160,15 +166,11 @@ impl CatalogService {
     /// Starts from `catalog` as the bundled copy (tests).
     pub fn with_bundled(catalog: Catalog) -> Self {
         let mut in_use = catalog.clone();
-        feed::drop_disabled(&mut in_use);
+        drop_disabled(&mut in_use);
         Self {
             state: Mutex::new(State {
                 base: Arc::new(catalog),
                 catalog: Arc::new(in_use),
-                feed: None,
-                feed_etag: None,
-                feed_at_ms: None,
-                feed_error: None,
                 source: Source::Bundled,
                 etag: None,
                 fetched_at_ms: None,
@@ -177,7 +179,6 @@ impl CatalogService {
             }),
             dir: Mutex::new(None),
             fetcher: Mutex::new(None),
-            feed_fetcher: Mutex::new(None),
             refreshing: tokio::sync::Mutex::new(()),
             changed: broadcast::channel(16).0,
         }
@@ -215,9 +216,10 @@ impl CatalogService {
         }
     }
 
-    /// Reads the public model feed with `fetcher` on every refresh ([`feed::FeedFetcher`] in the daemon).
-    pub fn attach_feed(&self, fetcher: Arc<dyn Fetcher>) {
-        *self.feed_fetcher.lock().unwrap_or_else(PoisonError::into_inner) = Some(fetcher);
+    /// The daemon's network reads: the cmux catalog URLs ([`HttpsFetcher::current`]) and no
+    /// other host. Those servers serve models.dev already projected through cmux's rules.
+    pub fn attach_daemon(&self, dir: PathBuf) {
+        self.attach(dir, Some(Arc::new(HttpsFetcher::current())));
     }
 
     /// The catalog in use.
@@ -242,9 +244,6 @@ impl CatalogService {
         let mut v = json!({"schemaVersion": state.catalog.schema_version, "generatedAt": state.catalog.generated_at, "source": state.catalog.source, "delivery": state.source});
         if let Some(at) = state.fetched_at_ms {
             v.set("fetchedAt", json!(at));
-        }
-        if let Some(at) = state.feed_at_ms {
-            v.set("feedAt", json!(at));
         }
         v
     }
@@ -300,20 +299,10 @@ impl CatalogService {
             Some(_) if recent && !force => (false, self.state().last_error.clone()),
             Some(fetcher) => self.fetch_once(fetcher.as_ref()).await,
         };
-        let feed_fetcher = self.feed_fetcher.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let (feed_changed, feed_error) = match feed_fetcher {
-            None => (false, None),
-            Some(_) if recent && !force => (false, self.state().feed_error.clone()),
-            Some(fetcher) => self.fetch_feed_once(fetcher.as_ref()).await,
-        };
-        let changed = changed || feed_changed;
         let mut reply = self.summary();
         reply.set("changed", json!(changed));
         if let Some(error) = error {
             reply.set("error", json!(error));
-        }
-        if let Some(error) = feed_error {
-            reply.set("feedError", json!(error));
         }
         if changed {
             let _ = self.changed.send(self.summary());
@@ -347,57 +336,6 @@ impl CatalogService {
         }
     }
 
-    /// Reads the public feed once; true when the catalog in use changed. The body is parsed off
-    /// the async runtime, and only the models of the providers the rules name are kept.
-    async fn fetch_feed_once(&self, fetcher: &dyn Fetcher) -> (bool, Option<String>) {
-        let (keep, etag) = {
-            let state = self.state();
-            let keep = feed::providers_used(&state.base);
-            // A copy that names a provider the last read did not keep needs the whole feed again.
-            let covered = state.feed.as_ref().is_some_and(|f| f.covers(&keep));
-            (keep, if covered { state.feed_etag.clone() } else { None })
-        };
-        let result = match fetcher.fetch(etag.as_deref()).await {
-            Ok(FetchOutcome::NotModified) => Ok(None),
-            Ok(FetchOutcome::Body { body, etag }) => {
-                let parsed = match tokio::runtime::Handle::try_current() {
-                    Ok(_) => tokio::task::spawn_blocking(move || feed::parse(&body, &keep))
-                        .await
-                        .unwrap_or_else(|e| Err(e.to_string())),
-                    Err(_) => feed::parse(&body, &keep),
-                };
-                parsed.map(|snapshot| Some((snapshot, etag)))
-            }
-            Err(e) => Err(e),
-        };
-        let (changed, error) = {
-            let mut state = self.state();
-            let before = state.catalog.clone();
-            let error = match result {
-                Ok(Some((snapshot, etag))) => {
-                    state.feed = Some(Arc::new(snapshot));
-                    state.feed_etag = etag;
-                    state.feed_at_ms = Some(now_ms());
-                    let base = state.base.as_ref().clone();
-                    state.set_base(base);
-                    None
-                }
-                Ok(None) => {
-                    state.feed_at_ms = Some(now_ms());
-                    None
-                }
-                Err(e) => Some(e),
-            };
-            state.feed_error = error.clone();
-            (*before != *state.catalog, error)
-        };
-        // Logged with the state unlocked (`log_lock_tests.rs`).
-        if let Some(e) = &error {
-            tracing::warn!("model feed refresh: {e}; keeping the current models");
-        }
-        (changed, error)
-    }
-
     /// Fetches at once and then every [`REFRESH_EVERY`], until the task is dropped.
     pub async fn run(self: Arc<Self>) {
         let mut every = tokio::time::interval(REFRESH_EVERY);
@@ -414,5 +352,5 @@ impl CatalogService {
 mod log_lock_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
-#[path = "feed_tests.rs"]
-mod feed_tests;
+#[path = "service_tests.rs"]
+mod service_tests;
