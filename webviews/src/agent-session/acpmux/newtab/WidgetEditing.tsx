@@ -10,11 +10,20 @@ import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../.
 import { Icon } from "../icons/Icon";
 import { useNt } from "./strings";
 import { useSizeName } from "./useSizeName";
-import { droppedCell, movedCell } from "./widgetEditingModel";
+import { droppedCell, droppedSlot, movedCell } from "./widgetEditingModel";
+import { DragReorderHaptics } from "../../../ui/dragReorderHaptics";
 import { cssEscape } from "../../../cssEscape";
 
 /// How edit mode offers a resize: Apple's size menu (badge), a corner that steps to the next size
 /// (corner), or the sizes as chips under the tile (chips).
+/// The grid's one drag: the tile held and the trackpad tick at each new place it would land
+/// (ui/dragReorderHaptics.ts). Each frame is its own component, so the drag lives here, set by the
+/// frame the drag starts on (`dataTransfer` cannot be read while the drag is over another frame).
+const gridDrag: { held: string | null; haptics: DragReorderHaptics<number> } = {
+  held: null,
+  haptics: new DragReorderHaptics<number>(),
+};
+
 export type WidgetEditLook = "badge" | "corner" | "chips";
 
 const GRID_DRAG_TYPE = "application/x-cmux-grid-widget";
@@ -97,6 +106,9 @@ export function GridWidgetFrame({
         // Not text/plain: a drop on the composer must not type the widget's id.
         event.dataTransfer.setData(GRID_DRAG_TYPE, id);
         setDragging(true);
+        gridDrag.held = id;
+        gridDrag.haptics.reset();
+        gridDrag.haptics.update(order.indexOf(id));
       }}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes(GRID_DRAG_TYPE)) return;
@@ -104,6 +116,7 @@ export function GridWidgetFrame({
         const box = event.currentTarget.getBoundingClientRect();
         const side = event.clientX > box.left + box.width / 2 ? "after" : "before";
         if (side !== drop) setDrop(side);
+        if (gridDrag.held) gridDrag.haptics.update(droppedSlot(order, gridDrag.held, id, side === "after"));
       }}
       onDragLeave={() => setDrop(undefined)}
       onDrop={(event) => {
@@ -115,6 +128,7 @@ export function GridWidgetFrame({
       onDragEnd={() => {
         setDragging(false);
         setDrop(undefined);
+        gridDrag.held = null;
       }}
     >
       <div className="nt-widget-content" inert>

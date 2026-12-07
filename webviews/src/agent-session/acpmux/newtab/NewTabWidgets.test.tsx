@@ -6,7 +6,7 @@ import { WIDGET_OPS, type WidgetTilePlacement } from "../../../apps/scene/widget
 import { MockWidgetsHost } from "../../../apps/scene/widgetsMock";
 import { teardownDom } from "../../../../test/support/domTeardown";
 import { NewTabWidgets } from "./NewTabWidgets";
-import { droppedCell, moveEdit, movedCell } from "./widgetEditingModel";
+import { droppedCell, droppedSlot, moveEdit, movedCell } from "./widgetEditingModel";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
 const globals = globalThis as Record<string, unknown>;
@@ -219,4 +219,14 @@ test("drag and keyboard moves become the daemon's move before the next tile", ()
   expect(moveEdit(order, ["w2", "w1", "w3"], "w1")).toEqual({ op: "move", instance: "w1", before: "w3" });
   expect(moveEdit(order, ["w2", "w3", "w1"], "w1")).toEqual({ op: "move", instance: "w1" });
   expect(moveEdit(order, order, "w1")).toBeUndefined();
+});
+
+// The drag's trackpad tick follows where the tile would land (ui/dragReorderHaptics.ts): one tile's
+// after-side and the next one's before-side are the same place, so crossing between them is quiet.
+test("a widget drag's tick place is where the held tile would land", () => {
+  const order = ["w1", "w2", "w3", "w4"];
+  expect(droppedSlot(order, "w1", "w2", true)).toBe(1);
+  expect(droppedSlot(order, "w1", "w3", false)).toBe(1);
+  expect(droppedSlot(order, "w1", "w3", true)).toBe(2);
+  expect(droppedSlot(order, "w4", "w1", false)).toBe(0);
 });
