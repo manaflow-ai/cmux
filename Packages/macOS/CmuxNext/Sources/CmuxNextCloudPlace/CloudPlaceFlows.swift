@@ -72,16 +72,21 @@ public final class CloudPlaceFlows {
     /// The reducer's op for one request and its reply bytes (`cloud_move_place_reduce`, `_view`); injected by tests.
     public typealias Core = @Sendable (_ operation: String, _ request: Data) -> Data?
 
-    /// Each session's move as the chat draws it (the reducer's `View`, as JSON), set on every step.
-    public private(set) var views: [String: Data] = [:]
-    /// Each session's place mode (`local`, `cloud`, `auto`), kept across launches; none is Auto's default off.
-    public private(set) var modes: [String: String] = [:]
+    /// Each session's move as the chat draws it (the reducer's `View`, as JSON), set on every step. Keyed cells: a chat's
+    /// header observes its own session's view only, so one chat's move step wakes that chat's header, not every one.
+    let views = ObservedMap<String, Data>()
+    /// Each session's place mode (`local`, `cloud`, `auto`), kept across launches; none is Auto's default off. Keyed cells,
+    /// as ``views``: a header reads its own session's mode.
+    let modeCells = ObservedMap<String, String>()
+    /// Every session's place mode (reads every cell; per chat, ``mode(of:onCloud:)``).
+    public var modes: [String: String] { Dictionary(uniqueKeysWithValues: modeCells.entries.map { ($0.key, $0.value) }) }
     /// Each session Keep Running is on for (high priority, `priority::Priority::High`), with when it was turned on (Unix ms,
     /// the slot rule's `litAtMs`: the earliest keeps its slot), kept across launches; none is normal priority.
     public private(set) var priorities: [String: UInt64] = [:]
     /// Sessions whose move landed and whose card has had its moment: the header leaves its `move` out, so a remounted
     /// page never shows a finished move again. The view stays for Evacuate's rows; the next move's begin shows it again.
-    public private(set) var settled: Set<String> = []
+    /// Keyed cells (true: settled), as ``views``.
+    let settled = ObservedMap<String, Bool>()
 
     /// Each session's flow, as the reducer last returned it.
     @ObservationIgnored private var flows: [String: Data] = [:]
@@ -91,7 +96,9 @@ public final class CloudPlaceFlows {
     /// read with the same facts makes no encode and no FFI call. New facts (a turn, a pin, a plan) drop every answer.
     @ObservationIgnored var controlAsked: (facts: ControlFacts, answers: [String: [String: Any]])?
     /// Each session's last `ComputerStatus`, kept while its facts (`at`, `start`) are the same and no move is in them.
-    @ObservationIgnored var statuses: [String: (at: String, start: Int, status: Any?)] = [:]
+    @ObservationIgnored var statuses: [String: (at: String, start: StartKey?, status: Any?)] = [:]
+    /// The kept start a status was made under (``keptStatus(session:place:)``): its revisions and whether it had a start.
+    struct StartKey: Equatable { var revision: StartRevision, has: Bool }
     /// Sessions whose hybrid start is being read off the main actor (``readStart(_:stateDir:session:)``).
     @ObservationIgnored var startReads: Set<String> = []
     /// What stops each session's running move (its Task), set by the action that runs it.
@@ -106,21 +113,33 @@ public final class CloudPlaceFlows {
     /// the next move to Cloud offers it to Rust's own-machine rule (`before`), so a Hybrid round trip resumes that machine
     /// instead of making another. One entry per chat brought back, dropped once a move to Cloud records it in the ledger again.
     @ObservationIgnored public private(set) var lastMachines: [String: String] = [:]
+    /// Bumped when ``autoMoved`` or ``evacuated`` changed (a move landed): Evacuate's `canBringBack` is counted again.
+    public private(set) var bringBackRevision = 0
     /// The running (or last) Evacuate or Bring Back All; each change of it re-sends the header.
     public internal(set) var evacuation: Evacuation?
     /// Each running move's trigger and direction, to record who moved it once it landed.
     @ObservationIgnored private var started: [String: (auto: Bool, evacuate: Bool, toCloud: Bool)] = [:]
-    /// Bumped once per change in the hybrid start drivers' folder; `placeJSON` reads it, so the header re-reads `start`.
+    /// Bumped when every chat's `start` may have changed (another drivers' folder, or a change in it whose session could not be
+    /// read); `placeJSON` reads it, so every header re-reads `start`. One session's Show bumps that session's
+    /// ``sessionStartRevisions`` instead, so only its header re-reads.
     public private(set) var startRevision = 0
+    /// Each session's own start revision, bumped once per Show its driver renames into the folder (keyed cells: one chat's
+    /// Show wakes that chat's header only).
+    let sessionStartRevisions = ObservedMap<String, Int>()
     /// Bumped once per AutoSize row the Cloud wire added (``autoSize(frame:team:)``); `placeJSON` reads it, so the header
     /// re-reads `autosize`.
     public private(set) var autoSizeRevision = 0
     /// The cmux-tui sessions folder (`CMUX_TUI_STATE_DIR`) the hybrid start drivers write under; nil reads no `start`.
     @ObservationIgnored var startState: URL?
     /// Each session's `start` as of a revision, so a header read costs one FFI read per Show, not per read.
-    @ObservationIgnored var starts: [String: (revision: Int, start: Any?)] = [:]
-    /// Bumped once per off-main start read that landed; `placeJSON` reads it, so the header shows the new `start`.
-    public internal(set) var startsLanded = 0
+    @ObservationIgnored var starts: [String: (revision: StartRevision, start: Any?)] = [:]
+    /// Off-main start reads that landed, counted (tests wait on it); not observed: ``landedStarts`` wakes the one header.
+    @ObservationIgnored public internal(set) var startsLanded = 0
+    /// Each session's landed start reads that changed what its header shows (keyed cells): `placeJSON` reads its own session's.
+    let landedStarts = ObservedMap<String, Int>()
+    /// The `evacuate` every chat header shows, made once per change of what it reads (``CloudPlaceDriver/evacuateJSON()``),
+    /// never once per header; written only when it differs.
+    public internal(set) var evacuateShown: Data?
     @ObservationIgnored private var startWatch: Task<Void, Never>?
     @ObservationIgnored let core: Core
     @ObservationIgnored private let defaults: UserDefaults
@@ -141,7 +160,9 @@ public final class CloudPlaceFlows {
         if let kept = defaults.stringArray(forKey: key + ".autoMoved") { autoMoved = Set(kept) }
         if let kept = defaults.stringArray(forKey: key + ".evacuated") { evacuated = Set(kept) }
         // main-actor-ok: read once at launch; one session id and one short word per chat the person picked a mode for.
-        if let data = defaults.data(forKey: key), let kept = try? JSONDecoder().decode([String: String].self, from: data) { modes = kept }
+        if let data = defaults.data(forKey: key), let kept = try? JSONDecoder().decode([String: String].self, from: data) {
+            for (session, mode) in kept { modeCells[session] = mode }
+        }
         // main-actor-ok: read once at launch; one session id and a timestamp per chat with Keep Running on.
         if let data = defaults.data(forKey: key + ".priority"), let kept = try? JSONDecoder().decode([String: UInt64].self, from: data) { priorities = kept }
         // main-actor-ok: read once at launch; one session id and machine id per chat brought back from Cloud.
@@ -164,14 +185,14 @@ public final class CloudPlaceFlows {
     /// The mode the person picked; a chat with none runs where it is (a chat on Cloud reads Cloud, never Local).
     public func mode(of session: String, onCloud: Bool = false) -> String {
         let here = onCloud ? "cloud" : "local"
-        guard let picked = modes[session] else { return here }
+        guard let picked = modeCells[session] else { return here }
         // AutoCloud is gated behind labs.autoCloud until launch: a kept Auto pick reads as where the chat runs.
         return picked == "auto" && !autoAllowed() ? here : picked
     }
 
     public func setMode(_ mode: String, of session: String) {
-        guard ["local", "cloud", "auto"].contains(mode), mode != "auto" || autoAllowed(), modes[session] != mode else { return }
-        modes[session] = mode
+        guard ["local", "cloud", "auto"].contains(mode), mode != "auto" || autoAllowed(), modeCells[session] != mode else { return }
+        modeCells[session] = mode
         // main-actor-ok: on the person's pick; one session id and one short word per chat the person picked a mode for.
         if let data = try? JSONEncoder().encode(modes) { defaults.set(data, forKey: modesKey) }
     }
@@ -226,7 +247,7 @@ public final class CloudPlaceFlows {
         guard let session else { return .go }
         flows[session] = nil
         cancelled.remove(session)
-        settled.remove(session)
+        settled[session] = nil
         started[session] = (auto: { if case .auto = trigger { true } else { false } }(), evacuate: trigger == .evacuate, toCloud: toCloud)
         return report(session, ["event": "begin", "session": session, "direction": toCloud ? "toCloud" : "toLocal", "trigger": trigger.json,
                                 "from": from, "to": to, "cargo": cargo.json, "atMs": nowMs])
@@ -254,11 +275,13 @@ public final class CloudPlaceFlows {
     public func live(_ session: String?) -> Next {
         guard let session else { return .go }
         if let kind = started.removeValue(forKey: session) {
+            let before = (autoMoved, evacuated)
             // Auto may bring back only what Auto moved; a person's move either way ends that.
             if kind.auto && kind.toCloud { autoMoved.insert(session) } else { autoMoved.remove(session) }
             defaults.set(Array(autoMoved), forKey: modesKey + ".autoMoved")
             if kind.toCloud && kind.evacuate { evacuated.insert(session) } else { evacuated.remove(session) }
             defaults.set(Array(evacuated), forKey: modesKey + ".evacuated")
+            if before != (autoMoved, evacuated) { bringBackRevision &+= 1 }
         }
         return report(session, ["event": "live", "atMs": nowMs])
     }
@@ -321,7 +344,7 @@ public final class CloudPlaceFlows {
             guard let self else { return }
             self.lingers[session] = nil
             guard self.state(of: session) == "live" else { return }
-            self.settled.insert(session)
+            self.settled[session] = true
         }
     }
 
@@ -381,6 +404,8 @@ public final class CloudPlaceFlows {
     /// Reads each chat's hybrid start from the drivers under `state` (Rust's `cloud_hybrid_start`), re-read
     /// once per Show: a driver renames its `<session>.show` into `hybrid-start/` after each one, so a folder
     /// watch there wakes once per state and nothing polls.
+    /// A folder event names no file, so each one lists the folder's `<session>.show` files off the main actor and bumps the
+    /// revision of only the sessions whose Show was replaced (``startsChanged(_:)``): one chat's Show wakes that chat's header.
     public func watchStarts(state: URL?) {
         guard state != startState || (state != nil && startWatch == nil) else { return }
         startState = state
@@ -390,12 +415,65 @@ public final class CloudPlaceFlows {
         guard let state else { return }
         // The drivers' folder sits beside the sessions folder (cmux-cloud-start-core `hybrid_show`).
         let folder = state.deletingLastPathComponent().appending(path: "hybrid-start", directoryHint: .isDirectory)
+        // A Show renamed in after this and before the first listing is newer than this: that listing counts it as changed.
+        let armedAt = Date()
+        // task-owner: the drivers' folder watch of this state folder; cancelled when the folder changes or the store goes.
         startWatch = Task { @MainActor [weak self] in
-            for await _ in await FolderChanges(folders: [folder]).events() {
+            let events = await FolderChanges(folders: [folder]).events()
+            var listing = await Self.showListing(folder, since: [:], newerThan: armedAt)
+            self?.startsChanged(listing.changed)
+            for await _ in events {
+                listing = await Self.showListing(folder, since: listing.shows, newerThan: nil)
                 guard let self else { return }
-                startRevision &+= 1
+                startsChanged(listing.changed)
             }
         }
+    }
+
+    /// The hybrid start of `sessions` changed (their driver renamed a new Show in): their headers re-read `start`. Nil: a
+    /// change whose session could not be read, and every header re-reads.
+    func startsChanged(_ sessions: Set<String>?) {
+        guard let sessions else { startRevision &+= 1; return }
+        for session in sessions { sessionStartRevisions[session] = (sessionStartRevisions[session] ?? 0) &+ 1 }
+    }
+
+    /// One `<session>.show` file as listed: which file it is now (a Show is replaced by a rename) and the session it names.
+    nonisolated struct ShowFile: Equatable, Sendable { var inode: UInt64, modified: Date?, size: UInt64, session: String? }
+
+    /// The folder's `.show` files, and the sessions whose Show is new, replaced or gone since `before` (or, for a file `before`
+    /// does not hold, modified at or after `newerThan`); nil when one of them names no session. Off the main actor: a listing
+    /// and one short read per changed file.
+    @concurrent nonisolated static func showListing(_ folder: URL, since before: [String: ShowFile], newerThan: Date?) async
+        -> (shows: [String: ShowFile], changed: Set<String>?) {
+        let manager = FileManager.default
+        let names = ((try? manager.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".show") }
+        var shows: [String: ShowFile] = [:]
+        var changed: Set<String>? = []
+        for name in names {
+            guard let attributes = try? manager.attributesOfItem(atPath: folder.appending(path: name).path) else { continue }
+            var file = ShowFile(inode: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0, modified: attributes[.modificationDate] as? Date,
+                                size: (attributes[.size] as? NSNumber)?.uint64Value ?? 0, session: nil)
+            if let kept = before[name], kept.inode == file.inode, kept.modified == file.modified, kept.size == file.size {
+                shows[name] = kept
+                continue
+            }
+            file.session = showSession(folder.appending(path: name))
+            shows[name] = file
+            let fresh = before[name] != nil || newerThan.map { armed in file.modified.map { modified in modified >= armed } ?? true } ?? true
+            guard fresh else { continue }
+            if let session = file.session { changed?.insert(session) } else { changed = nil }
+        }
+        for (name, gone) in before where shows[name] == nil {
+            if let session = gone.session { changed?.insert(session) } else { changed = nil }
+        }
+        return (shows, changed)
+    }
+
+    /// The session a Show line names (`{"show": {"session", ...}}`, cmux-cloud-start-core `hybrid_show::show_line`).
+    nonisolated static func showSession(_ file: URL) -> String? {
+        guard let data = try? Data(contentsOf: file),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return (object["show"] as? [String: Any])?["session"] as? String
     }
 
     // MARK: The chat's place, for pane.tabState
@@ -414,7 +492,7 @@ public final class CloudPlaceFlows {
         if let offered { place["modes"] = offered }
         if let cloudName { place["cloudName"] = cloudName }
         _ = views[session] // observed: a new view re-sends the header
-        if !settled.contains(session), let move = parsedViews[session] { place["move"] = move }
+        if settled[session] != true, let move = parsedViews[session] { place["move"] = move }
         if let control, let answer = controlAnswer(session: session, control: control) {
             if let blocked = answer["blocked"] { place["blocked"] = blocked }
             if let holders = answer["holders"] { place["holders"] = holders }
