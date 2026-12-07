@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47761613216",
+  "recorded_at": "2026-12-07T06:38:11Z",
+  "reason": "cmux-tui 45364d4f26d0 changes the image's cmux-tui (pinned a8f1bad10150)",
+  "dry_run": false,
+  "cmux_tui": "45364d4f26d076dde4e8df7b8b5d03d3b3e97818",
+  "fixes": [
+    {
+      "sha": "08825125945cae702f68853a66b65819fdfed602",
+      "mergedAt": "2026-12-07T05:35:04Z",
+      "subject": "fix(cmux-tui): bound orphan host lifetime after owner death (#48627)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T06:38:11Z",
+    "snapshot_id": "sh-18ea05328f49465db62b446e67c1f23f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47761613216): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "dc7a5b74d20a0f13345c9aeb6d9567b41538ad0b",
+    "image": "cloud-native-auto-45364d4f-47761613216-1",
+    "revision": "ci-47761613216-1",
+    "at": "2026-12-07T06:38:11Z"
+  },
+  "rolled_back": false
+}
