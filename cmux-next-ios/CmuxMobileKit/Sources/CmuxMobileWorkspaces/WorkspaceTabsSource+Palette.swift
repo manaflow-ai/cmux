@@ -318,7 +318,7 @@ extension WorkspaceTabsSource {
                                 systemImage: muted ? "bell" : "bell.slash") { [weak self] in
             mutes.setMuted(!muted, mac: workspace.macID, session: session)
             self?.show(muted ? "Notifications from this chat are on again on this iPhone."
-                             : "This chat's notifications arrive quietly on this iPhone.")
+                             : "This chat's notifications arrive quietly on this iPhone.", symbol: ToastSymbol.done)
         }]
     }
 }
