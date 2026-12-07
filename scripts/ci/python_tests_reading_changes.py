@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the Python tests that read a file this change edits: python_tests_reading_changes.py [--paths-file F] [--list]
+"""Run the Python tests that read a file this change edits: python_tests_reading_changes.py [--paths-file F] [--list] [--shard K/N]
 
 A pull request that edits a file a Python test reads (a workflow's matrix, docs/privacy.md's generated table) but
 not the test, and routes no step that runs the test, merges green and reds the base: #66350 (ci-web.yml's shard
@@ -10,7 +10,8 @@ spell, through the tests/ helpers they import: test_reads()), and this runs the 
 Detector: tests/test_python_tests_reading_changes.py fails when a test reading a file is not selected for it.
 
 The change comes from $CI_PATHS_FILE (ci/run sets it), --paths-file, or the merge commit's diff against its first
-parent. Nothing selected is a pass.
+parent. Nothing selected is a pass. --shard K/N runs only the K-th of N parts of the selection, balanced by measured seconds
+(run_python_test_lane.py's shard, scripts/ci/python-test-lane-seconds.json): ci/steps.toml runs it as SHARDS steps.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import focused_tests  # noqa: E402
+import run_python_test_lane  # noqa: E402
 
 LANE = "linux-guard"
 INPUTS = "ci/test-reads.txt"  # the step's `inputs_from`: every path a linux-guard test reads, derived
@@ -66,6 +68,19 @@ def select(files: list[str], root: Path = ROOT) -> list[dict]:
 # the base, under its own commit.
 CAP = 250
 
+# One step ran the whole selection: a pull request that edits .github/workflows/pr-checks.yml selects about 300 tests
+# (every reader of the workflows folder), about 4800 s of test time, and the step ran past its 900 s (cmux#75058,
+# 2026-12-06). ci/steps.toml runs SHARDS steps python-tests-reading-changes-1..SHARDS, each --shard K/SHARDS;
+# tests/test_python_tests_reading_changes.py checks the table matches and that each part fits its time.
+SHARDS = 4
+
+
+def shard_seconds(paths: list[str], count: int = SHARDS, seconds: dict[str, float] | None = None) -> list[float]:
+    """The predicted test seconds of each of COUNT parts of PATHS, as --shard splits them."""
+    seconds = run_python_test_lane.recorded_seconds() if seconds is None else seconds
+    return [sum(seconds.get(p, run_python_test_lane.UNKNOWN_SECONDS)
+                for p in run_python_test_lane.shard(paths, seconds, k, count)) for k in range(1, count + 1)]
+
 
 def base_push_files(event: str, files: list[str], tests: list[dict], own: list[str],
                     cap: int = CAP) -> list[str] | None:
@@ -81,6 +96,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE"))
     parser.add_argument("--write", action="store_true", help=f"regenerate {INPUTS} from the tests")
     parser.add_argument("--list", action="store_true", help="print the selection, run nothing")
+    parser.add_argument("--shard", type=run_python_test_lane.shard_argument,
+                        help="K/N: run only the K-th of N parts of the selection, balanced by measured seconds")
     args = parser.parse_args(argv)
     if args.write:
         (ROOT / INPUTS).write_text(render(), encoding="utf-8")
@@ -97,6 +114,10 @@ def main(argv: list[str]) -> int:
     for t in tests:
         print(f"{t['path']}  <- {t['why']}")
     print(f"{len(files)} changed path(s) select {len(tests)} {LANE} test(s)")
+    if args.shard and tests:
+        part = run_python_test_lane.shard([t["path"] for t in tests], run_python_test_lane.recorded_seconds(), *args.shard)
+        print(f"part {args.shard[0]} of {args.shard[1]}: {len(part)} test(s)")
+        tests = [t for t in tests if t["path"] in set(part)]
     if args.list or not tests:
         return 0
     cmd = [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"), "--lane", LANE,

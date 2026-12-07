@@ -76,7 +76,50 @@ class ReadsSelectTests(unittest.TestCase):
         import ci_steps
         table = ci_steps.load()
         got = ci_steps.route(table, ["docs/privacy.md", ".github/workflows/ci-web.yml"], pr_scope=True)
-        self.assertIn("python-tests-reading-changes", got["linux"])
+        self.assertIn("python-tests-reading-changes-1", got["linux"])
+
+
+class ShardTests(unittest.TestCase):
+    """cmux#75058 (2026-12-06): a pull request that edited .github/workflows/pr-checks.yml selected 296 tests, about
+    4800 s of test time, and the one step ran past its 900 s. The selection now runs as SHARDS balanced steps."""
+
+    def setUp(self) -> None:
+        import ci_steps
+        import python_tests_reading_changes as step
+        self.step = step
+        self.table = ci_steps.load()
+
+    def steps(self) -> dict:
+        return {name: s for name, s in self.table.steps.items() if str(name).startswith("python-tests-reading-changes")}
+
+    def test_the_step_table_runs_each_part_once(self) -> None:
+        got = self.steps()
+        want = {f"python-tests-reading-changes-{k}" for k in range(1, self.step.SHARDS + 1)}
+        self.assertEqual(set(got), want, "ci/steps.toml must run python-tests-reading-changes-1..SHARDS, nothing else")
+        for k in range(1, self.step.SHARDS + 1):
+            s = got[f"python-tests-reading-changes-{k}"]
+            run = s.run
+            self.assertIn(f"--shard {k}/{self.step.SHARDS}", run)
+            self.assertIn(f"new_red_only.sh python-tests-reading-changes-{k} ", run)
+
+    def test_a_whole_workflows_selection_fits_each_shard_inside_its_time(self) -> None:
+        """The detector: each part of a pr-checks.yml selection, at measured seconds over the step's 8 parallel
+        tests (an unmeasured test counts run_python_test_lane.UNKNOWN_SECONDS), finishes in three quarters of its timeout (contended-run seconds)."""
+        import run_python_test_lane as lane
+        paths = [t["path"] for t in self.step.select([".github/workflows/pr-checks.yml"])]
+        self.assertGreater(len(paths), 100)
+        seconds = lane.recorded_seconds()
+        parts = self.step.shard_seconds(paths, seconds=seconds)
+        longest = max(seconds.get(p, lane.UNKNOWN_SECONDS) for p in paths)
+        for k, total in enumerate(parts, 1):
+            wall = max(total / 8, longest)
+            self.assertLess(wall, 900 * 3 / 4, f"part {k} predicts {wall:.0f} s of {total:.0f} s test time: raise SHARDS")
+
+    def test_every_part_together_is_the_whole_selection(self) -> None:
+        import run_python_test_lane as lane
+        paths = [f"tests/test_{i}.py" for i in range(30)]
+        parts = [lane.shard(paths, {"tests/test_0.py": 100.0}, k, self.step.SHARDS) for k in range(1, self.step.SHARDS + 1)]
+        self.assertEqual(sorted(sum(parts, [])), sorted(paths))
 
 
 class BasePushSelectionTests(unittest.TestCase):
