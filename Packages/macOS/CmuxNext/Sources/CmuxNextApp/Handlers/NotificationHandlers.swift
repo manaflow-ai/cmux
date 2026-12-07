@@ -118,16 +118,17 @@ enum NotificationHandlers {
         }
     }
 
-    /// Runs an unread verb: `notifications::plan` names the unread tabs it acknowledges and the one it opens. Jump to
-    /// Latest Unread picks from every place a sidebar dot shows (`DaemonStore.unreadDotPlaces`); the read verbs read notifications.
+    /// Runs an unread verb: `notifications::plan` names the unread tabs it acknowledges and the one it opens. Jump to Latest
+    /// Unread picks from the sidebar's dots past the one shown now (`DaemonStore.unreadDotPlaces`); a workspace's own mark shows it as left.
     static func run(_ verb: WindowRules.UnreadVerb, _ context: AppActionContext) throws {
-        let places = verb == .jumpToUnread ? context.daemon.store.unreadDotPlaces() : context.daemon.store.unreadNotificationPlaces()
+        let window = context.services.windows.active, places = verb != .jumpToUnread ? context.daemon.store.unreadNotificationPlaces() : context.daemon.store.unreadDotPlaces(shownTab: window?.focusedPane?.stripModel.selectedID?.rawValue, shownWorkspace: window?.state.workspaceID)
         guard let plan = WindowRules().unreadPlan(verb, createdAt: places.map(\.createdAtMs)), plan.refusal == nil else {
             throw ActionFailure(message: MiscHandlerStrings.noUnread)
         }
-        let acknowledged = plan.acknowledge.filter(places.indices.contains).map { places[$0].tab.surface }
+        let acknowledged = plan.acknowledge.filter(places.indices.contains).compactMap { places[$0].tab?.tab.surface }
         if !acknowledged.isEmpty { try acknowledge(acknowledged, context) }
-        if let index = plan.open, places.indices.contains(index) { try open(LocatedTab(places[index]), context) }
+        guard let place = plan.open.flatMap({ places.indices.contains($0) ? places[$0] : nil }) else { return }
+        if let (pane, tab) = place.tab { try open(LocatedTab(tab: tab, pane: pane, workspace: place.workspace), context) } else if ActionRunScope.viewChangeAllowed() { context.window(showing: place.workspace.id) }
     }
 
     /// Shows the tab and opens its notification: it is read unless
