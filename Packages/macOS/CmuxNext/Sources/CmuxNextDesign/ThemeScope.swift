@@ -39,10 +39,9 @@ public final class ThemeScope {
         if let shown, shown.pinsBackdrop { return shown.backdropSelection }
         return pinsNoBackdrop ? nil : selectedBackdropSelection ?? parent?.backdropSelection
     }
-    /// The glass tint over art: the one a workspace chose (``pinBackdropTint(_:)``; a room reads
-    /// its shown workspace's), else `1 - appearance.pictureOpacity` (``setWindowBackdropTint(_:)``,
-    /// inherited from the app); nil keeps the work's own tint. The legibility floor still applies
-    /// on top.
+    /// The glass tint over art: the one a workspace chose (``pinBackdropTint(_:)``; a room reads its shown
+    /// workspace's), else `1 - appearance.pictureOpacity` (``setWindowBackdropTint(_:)``, inherited from
+    /// the app); nil keeps the work's own tint. The legibility floor still applies on top.
     public var backdropTintOpacity: Double? { shown?.pinnedTint ?? pinnedTint ?? inheritedWindowTint }
     private var pinnedTint: Double?
     /// `1 - appearance.pictureOpacity` and `appearance.backgroundOpacity` over art, set on the app's scope.
