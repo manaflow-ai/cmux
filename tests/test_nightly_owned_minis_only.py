@@ -15,7 +15,7 @@ legacy-identity copies) on Linux.
    elastic cmux-linux slot, the reserved nightly Linux label. Each HOSTED_TAIL_JOBS job holds a release secret
    (so never the nightly mini's shared light runners) and runs only in the tail (run_tail: on nightly-next
    the dispatched run outside the push group), so a JIT VM's start never holds the push group or the
-   feed. On every attempt each takes the owned one-job JIT label cmux-gcp-nightly-jit-x64 (an ephemeral
+   feed. On every attempt each takes the owned one-job JIT label cmux-gcp-nightly-x64 (an ephemeral
    GCP VM), never GitHub-hosted Ubuntu: hosted runners start nothing in manaflow-ai (Leo, 2026-11-21:
    "the ci must flow"), and hosted ubuntu-24.04 had 307 jobs queued, the oldest for 39 min, on 2026-11-08. On the
    trusted signing runner each would hold the whole Mac (glaeda's exclusive class) for a long or
@@ -66,7 +66,9 @@ RAW = yaml.safe_load(WORKFLOW_TEXT)
 
 # The owned one-job JIT label (an ephemeral GCP VM per job): every attempt of each job below. It replaced
 # GitHub-hosted ubuntu-24.04, which starts nothing in manaflow-ai (Leo, 2026-11-21: "the ci must flow").
-JIT_LABEL = "cmux-gcp-nightly-jit-x64"
+# The #75351 move put the hosted tail jobs and republish-nightly-deltas on the nightly Linux label that the pinned and
+# memory-heavy jobs also name; each job's own expectation below says how it takes it.
+JIT_LABEL = "cmux-gcp-nightly-x64"
 
 
 def hosted_route(name: str, attempt: object) -> str:
