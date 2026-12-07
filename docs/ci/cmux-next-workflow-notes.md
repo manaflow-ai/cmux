@@ -5142,10 +5142,10 @@ Above `push-head-preflight` in `.github/workflows/cmux-next.yml` (moved here to 
 
 Its Linux control jobs (this one, the placements, release-compile-fast-admission, dev-landing-place) take
 cmux-linux, the persistent runner pool, on a push's or same-repo PR's attempt 1 (cmuxterm-hq decisions/junctions.md:
-one label for every own-branch Linux job). They took cmux-gcp-pr-control-jit-x64, one-job JIT VMs, until that label
+one label for every own-branch Linux job). They took cmux-need-gate-control, one-job JIT VMs, until that label
 queued 1,860 jobs (oldest about 2 h, 2026-11-21) while the pool had about 300 runners idle. compile-status and its
 handoff stay on that label: each holds a statuses write App token (# ephemeral-required on its runs-on).
-Not cmux-gcp-nightly-jit-x64: on 2026-11-20 these jobs filled it (333 queued) and the nightly's own
+Not cmux-need-secret-nightly: on 2026-11-20 these jobs filled it (333 queued) and the nightly's own
 pick-nightly-app-runner waited behind them; that label serves nightly runs only. A re-run falls through to the pools.
 
 ## note-affected-set-replay
