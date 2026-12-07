@@ -355,6 +355,8 @@ type Props = NewTabScreenActions & {
   /// to the host on that click so Cloud can copy it (cloud.startChat copies only the pane's own folders,
   /// AgentPaneHandOff); the sending Return keeps its own gesture.
   onProjectPicked?(cwd: string): void;
+  /// The project the page shows now (none: no folder): the Cloud options are remembered per project.
+  onProjectShown?(project: string | undefined): void;
   onCloudMachinePicked?(machine: CloudMachine | undefined, peer?: string | null): void;
   /// The machine acpmux lists that the person last picked for a new chat (lastNewChatPlace.ts, cmux#46019):
   /// the page starts there until a place is picked.
@@ -618,6 +620,10 @@ export function NewTabScreen(props: Props) {
   }, [pending]);
   const projectPending = pending && !reserveOver;
   const project = none ? undefined : (recent ?? seeded);
+  const reportProject = useEffectEvent((shown: string | undefined) => props.onProjectShown?.(shown));
+  useEffect(() => {
+    reportProject(project);
+  }, [project]);
   const field = useRef<MarkdownFieldHandle | null>(null);
   const shellEntryDraft = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {

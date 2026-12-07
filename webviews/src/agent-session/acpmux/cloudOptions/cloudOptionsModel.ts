@@ -172,7 +172,9 @@ export function cloudOptionsForSend(
   mcpServers?: string[];
 } {
   const activeTeam = teams.find((row) => row.active)?.id;
-  const team = value.team && value.team !== activeTeam ? value.team : undefined;
+  // A team the account no longer lists (a project's remembered pick, chatCloudOptions.ts) goes as none: the active team.
+  const listed = teams.length === 0 || teams.some((row) => row.id === value.team);
+  const team = value.team && value.team !== activeTeam && listed ? value.team : undefined;
   const size = allowedSize(isCloudSize(value.size) ? value.size : teamDefault, plan);
   const environment = environmentForStart(value.environment);
   const envVars = sendableEnvVars(value.envVars);
