@@ -67,8 +67,8 @@ struct ProfileMenuBuilderTests {
         #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.currentProfile" })
     }
 
-    /// Usage sits alongside Settings… and Check for Updates… when available, and drops out when unavailable.
-    /// Redundant Cloud, Extensions and History rows stay out of the default bottom-left menu.
+    /// Usage and Cloud sit alongside Settings… and Check for Updates… when available, and drop out when unavailable.
+    /// Redundant Extensions and History rows stay out of the default bottom-left menu.
     @Test func usageShowsWhenAvailableAndRedundantRowsStayOut() throws {
         let registry = ActionRegistry.standard()
         for id: ActionID in ["openSettings", "chief.openUsage", "palette.checkForUpdates", "palette.openCloudPane",
@@ -77,9 +77,9 @@ struct ProfileMenuBuilderTests {
         let ids = menu.items.compactMap { $0.identifier?.rawValue }
         let settings = try #require(ids.firstIndex(of: "cmux.action.openSettings"))
         #expect(ids[settings + 1] == "cmux.action.chief.openUsage")
-        #expect(ids[settings + 2] == "cmux.action.palette.checkForUpdates")
-        #expect(!ids.contains("cmux.action.palette.openCloudPane"))
-        #expect(!menu.items.contains { ["Extensions", "History", "Cloud"].contains($0.title) })
+        #expect(ids[settings + 2] == "cmux.action.palette.openCloudPane")
+        #expect(ids[settings + 3] == "cmux.action.palette.checkForUpdates")
+        #expect(!menu.items.contains { ["Extensions", "History"].contains($0.title) })
 
         registry.bindUnavailable("chief.openUsage", reason: "No local Chief")
         let without = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
@@ -87,20 +87,20 @@ struct ProfileMenuBuilderTests {
     }
 
     /// The signed-in menu stays concise: person row (opens Settings > Accounts), active Team Management submenu
-    /// right under it, New Workspace (⌘N) and New Window (⇧⌘N), Settings…, Usage, Check for Updates…, then Help and
-    /// Sign Out. Redundant Extensions, History, Cloud and buried browser profile CRUD rows are gone.
+    /// right under it, New Workspace (⌘N) and New Window (⇧⌘N), Settings…, Usage, Cloud, Check for Updates…, then Help and
+    /// Sign Out. Redundant Extensions, History and buried browser profile CRUD rows are gone.
     @Test func theSignedInMenuIsShortLikeCodex() throws {
         let menu = Self.signedInMenu()
         let outline = menu.items.map { $0.isSeparatorItem ? "|" : $0.title }
         #expect(outline == [
             "Sample User", "cmux-lab", "|",
             "New Workspace", "New Window", "|",
-            "Settings…", "Usage", "Check for Updates…", "|",
+            "Settings…", "Usage", "Cloud", "Check for Updates…", "|",
             "Help", "Sign Out",
         ])
         #expect(menu.items.first?.identifier?.rawValue == "profileMenu.person")
         #expect(menu.items[1].identifier?.rawValue == "profileMenu.teamMenu")
-        for gone in ["Extensions", "History", "Cloud", "Show Chief", "Show Chief Pet", "Hide Chief Pet",
+        for gone in ["Extensions", "History", "Show Chief", "Show Chief Pet", "Hide Chief Pet",
                      "Bookmarks", "Downloads", "Developers", "New Tab", "Incognito Window", "Default"] {
             #expect(!outline.contains(gone), "\(gone) is still in the account menu")
         }

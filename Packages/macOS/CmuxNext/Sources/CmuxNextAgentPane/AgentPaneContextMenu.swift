@@ -375,7 +375,14 @@ enum AgentPaneContextMenu {
             return
         }
         // Empty space (no message, no image, nothing to edit) gets the chat's own menu, its sections kept.
-        let chat = target == nil && edits.isEmpty && image.isEmpty ? chatMenu.filter { $0.menu == nil } : []
+        // When `inspectors` already provides Point at Element… (and its Option-alternate Inspect Element),
+        // drop any duplicate Point at Element… from `chatMenu` and trim dangling separators.
+        let rawChat = target == nil && edits.isEmpty && image.isEmpty ? chatMenu.filter { $0.menu == nil } : []
+        var chat = inspectors.isEmpty ? rawChat : rawChat.filter {
+            $0.identifier?.rawValue != "cmux.action.agentPane.togglePointerInspector" && $0.title != AgentPaneMenuStrings.pointAtElement
+        }
+        while chat.last?.isSeparatorItem == true { chat.removeLast() }
+        while chat.first?.isSeparatorItem == true { chat.removeFirst() }
         add([header, image, opens, row, part, copies, message, links, chat, inspectors], to: menu)
     }
 
@@ -471,11 +478,11 @@ enum AgentPaneMenuStrings {
     }
 
     static var copyMessage: String {
-        String(localized: "agentPane.menu.copyMessage", defaultValue: "Copy message", bundle: .localizedModule)
+        String(localized: "agentPane.menu.copyMessage", defaultValue: "Copy Message", bundle: .localizedModule)
     }
 
     static var copyMessageAsMarkdown: String {
-        String(localized: "agentPane.menu.copyMessageAsMarkdown", defaultValue: "Copy message as Markdown", bundle: .localizedModule)
+        String(localized: "agentPane.menu.copyMessageAsMarkdown", defaultValue: "Copy Message as Markdown", bundle: .localizedModule)
     }
 
     /// Compatibility for callers that still refer to the old plain-text key.
@@ -529,7 +536,7 @@ enum AgentPaneMenuStrings {
     }
 
     static var attachSelectionAsContext: String {
-        String(localized: "agentPane.menu.attachSelectionAsContext", defaultValue: "Attach selection as context", bundle: .localizedModule)
+        String(localized: "agentPane.menu.attachSelectionAsContext", defaultValue: "Attach Selection as Context", bundle: .localizedModule)
     }
 
     static var askAboutThis: String {
@@ -546,7 +553,7 @@ enum AgentPaneMenuStrings {
     }
 
     static var pinAsChapter: String {
-        String(localized: "agentPane.menu.pinAsChapter", defaultValue: "Pin as chapter", bundle: .localizedModule)
+        String(localized: "agentPane.menu.pinAsChapter", defaultValue: "Pin as Chapter", bundle: .localizedModule)
     }
 
     static var forkFromHere: String {

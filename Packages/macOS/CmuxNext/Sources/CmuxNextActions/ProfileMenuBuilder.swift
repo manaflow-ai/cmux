@@ -23,8 +23,8 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     }
 
     /// The menu (``ProfileMenuSpec``): the current profile's row (its `avatar`, clicking opens Settings > Accounts
-    /// when bound), New Workspace and New Window with their shortcuts, Settings…, Usage (when available) and Check
-    /// for Updates…, then Help. ``addAccountRows(to:who:avatar:)`` swaps the profile's row for the signed-in person's
+    /// when bound), New Workspace and New Window with their shortcuts, Settings…, Usage (when available), Cloud and
+    /// Check for Updates…, then Help. ``addAccountRows(to:who:avatar:)`` swaps the profile's row for the signed-in person's
     /// row (opening Settings > Accounts) plus a top-level Team Management submenu row when teams exist, and ends the
     /// menu with Sign Out or Sign In.
     public func make(profile: ProfileMenuProfile, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec()) -> NSMenu {
@@ -33,7 +33,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         menu.addItem(profileRow(profile, avatar: avatar, accounts: spec.accounts))
         let sections: [[NSMenuItem]] = [
             spec.creation.compactMap(row),
-            [spec.settings, spec.usage, spec.updates].compactMap(availableRow),
+            [spec.settings, spec.usage, spec.cloud, spec.updates].compactMap(availableRow),
             helpRow(spec.help).map { [$0] } ?? [],
         ]
         for section in sections where !section.isEmpty {

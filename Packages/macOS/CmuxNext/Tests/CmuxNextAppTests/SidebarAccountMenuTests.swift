@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextCloud
 @testable import CmuxNextApp
 import Testing
 
@@ -76,5 +77,30 @@ struct SidebarAccountMenuTests {
         let emailOnly = try #require(SidebarAccount(name: nil, email: "leo@cmux.com"))
         #expect(emailOnly.avatar.toolTip == "leo@cmux.com")
         #expect(emailOnly.avatar.initial == "L")
+    }
+
+    /// Production cmux.com shows a plain Sign In row with no backend subtitle; dev backends keep the line.
+    @Test func productionSignInOmitsBackendSubtitleWhileDevKeepsIt() throws {
+        let registry = ActionRegistry.standard()
+        registry.bind("palette.auth.signIn") {}
+        let prodMenu = NSMenu()
+        SidebarAccount.addRows(
+            to: prodMenu,
+            account: nil,
+            registry: registry,
+            backend: CloudConfiguration.BackendLabel(kind: "production", title: "cmux.com", detail: nil),
+        )
+        let prodSignIn = try #require(prodMenu.items.first { $0.representedObject as? String == "palette.auth.signIn" })
+        if #available(macOS 14.4, *) { #expect(prodSignIn.subtitle == nil) }
+
+        let devMenu = NSMenu()
+        SidebarAccount.addRows(
+            to: devMenu,
+            account: nil,
+            registry: registry,
+            backend: CloudConfiguration.BackendLabel(kind: "development", title: "Development backend", detail: "dev.cmux.dev"),
+        )
+        let devSignIn = try #require(devMenu.items.first { $0.representedObject as? String == "palette.auth.signIn" })
+        if #available(macOS 14.4, *) { #expect(devSignIn.subtitle?.contains("dev.cmux.dev") == true) }
     }
 }

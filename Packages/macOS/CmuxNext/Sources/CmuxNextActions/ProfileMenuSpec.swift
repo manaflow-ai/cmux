@@ -7,12 +7,12 @@
 /// What the profile menu holds, laid out as a concise account-and-app menu: the signed-in person's row
 /// (clicking opens Settings > Accounts), an active Team submenu row right under it (team switcher plus
 /// bound team management actions), New Workspace and New Window with their shortcuts, Settings…, Usage
-/// (when available) and Check for Updates…, then Help and Sign Out (or Sign In). A row or action the
+/// (when available), Cloud and Check for Updates…, then Help and Sign Out (or Sign In). A row or action the
 /// build does not register is left out, and a submenu with no row is left out (items whose feature does
 /// not exist are omitted, not disabled).
 ///
-/// Extensions, History, Bookmarks, Downloads, Developers, Cloud, New Tab and Incognito Window stay out:
-/// the browser's More (⋮) menu, the File menu and the sidebar own them.
+/// Extensions, History, Bookmarks, Downloads, Developers, New Tab and Incognito Window stay out:
+/// the browser's More (⋮) menu and the File menu own them.
 public nonisolated struct ProfileMenuSpec: Sendable {
     /// One plain row: an action, its menu-only title (nil keeps the
     /// action's own) and its symbol.
@@ -28,9 +28,11 @@ public nonisolated struct ProfileMenuSpec: Sendable {
     /// Settings…: the one settings area. How cmux looks is its Appearance page;
     /// the menu has no second Personalization… row (David Beyer 2026-11-20).
     public var settings: Row
-    /// Usage, alongside Settings… and Check for Updates… (and under Settings in `sidebar.profileMenu.style: "account"`):
+    /// Usage, alongside Settings…, Cloud and Check for Updates… (and under Settings in `sidebar.profileMenu.style: "account"`):
     /// the usage page. Left out where the build has no usage to show.
     public var usage: Row
+    /// cmux Cloud, alongside Settings… and Usage (PRIORITIES 1.14).
+    public var cloud: Row
     /// Check for Updates…, under Settings (Austin 2026-10-20): the app menu has it, and the
     /// profile menu is the sidebar's app menu.
     public var updates: Row
@@ -49,6 +51,7 @@ public nonisolated struct ProfileMenuSpec: Sendable {
         ]
         settings = Row(action: "openSettings", title: nil, symbol: "gear")
         usage = Row(action: "chief.openUsage", title: Self.text("menu.profile.usage", "Usage"), symbol: "chart.bar")
+        cloud = Row(action: "palette.openCloudPane", title: Self.text("menu.profile.cloud", "Cloud"), symbol: "cloud")
         updates = Row(action: "palette.checkForUpdates", title: nil, symbol: "arrow.down.circle")
         accounts = Row(action: "accounts.show", title: nil, symbol: "person.crop.circle")
         teamManagement = [
