@@ -801,7 +801,8 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// bar and the transcript still scrolls under it. The
     /// conversation's own (`additionalSafeAreaInsets` of the child): SwiftUI owns the safe area
     /// of the view it hosts. The keyboard is unchanged: it covers the bar, and the message box
-    /// rides its top. A pushed Chief (no tab bar) gets nothing.
+    /// rides its top. A pushed Chief (no tab bar) gets nothing, and so does a bar that is not
+    /// along the bottom edge (iPhone Duo's side bar, ``liesAlongBottom(_:viewHeight:)``).
     private func clearTabBar() {
         guard root != nil, conversation.isViewLoaded else { return }
         let content = conversation.view!
@@ -860,12 +861,21 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     /// The extra bottom safe area that puts the message field ``tabBarGap`` above a tab bar at
     /// `barFrame` (in a view `viewHeight` tall whose own bottom safe area is `safeBottom`; the
-    /// field rests `fieldDrop` below that safe area's edge).
+    /// field rests `fieldDrop` below that safe area's edge). Nothing for a bar that does not lie
+    /// along the bottom edge (``liesAlongBottom(_:viewHeight:)``): nothing under the field to clear.
     static func tabBarInset(viewHeight: CGFloat, barFrame: CGRect, safeBottom: CGFloat,
                             fieldDrop: CGFloat = ConversationViewController.restingFieldDrop) -> CGFloat {
-        let barTop = barFrame.minY
-        guard barTop < viewHeight else { return 0 }
-        return max(0, (viewHeight - barTop) - safeBottom + fieldDrop + tabBarGap)
+        guard liesAlongBottom(barFrame, viewHeight: viewHeight) else { return 0 }
+        return max(0, (viewHeight - barFrame.minY) - safeBottom + fieldDrop + tabBarGap)
+    }
+
+    /// Whether a tab bar at `frame` lies along the bottom edge of a view `viewHeight` tall: wider
+    /// than tall, its top above that edge and its bottom on it (or past it, while it slides off).
+    /// Every iPhone's bar does. iPhone Duo's side bar (taller than wide, from the window's top)
+    /// and a bar across the top of a wide display do not; measured from their top, the window's
+    /// whole height went into the bottom safe area and the field sat above the window.
+    static func liesAlongBottom(_ frame: CGRect, viewHeight: CGFloat) -> Bool {
+        frame.width > frame.height && frame.minY < viewHeight && frame.maxY >= viewHeight - 1
     }
 
     /// The back swipe from the left edge, as in Messages. On iOS 26 and later

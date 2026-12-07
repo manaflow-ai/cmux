@@ -346,7 +346,8 @@ final class ChiefTabUITests: XCTestCase {
                           "\(name) (\(control.frame)) lies inside the window (\(window)); \(geometry(app))", file: file, line: line)
             XCTAssertTrue(control.isHittable, "\(name) takes a tap; \(geometry(app))", file: file, line: line)
         }
-        assertMessageBoxClearsTheTabBar(app, file: file, line: line)
+        // A wide layout may draw its tabs somewhere the accessibility tree does not call a tab bar.
+        if app.tabBars.firstMatch.exists { assertMessageBoxClearsTheTabBar(app, file: file, line: line) }
     }
 
     /// What the root and the shell measured, and the frames a test judges, in one line.
