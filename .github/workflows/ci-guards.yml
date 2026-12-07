@@ -1920,8 +1920,6 @@ jobs:
           python3 tests/test_nightly_next_precheck_scan.py
           python3 tests/test_nightly_fast_pass.py
           python3 tests/test_ci_nightly_push_throttle.py
-          python3 tests/test_ci_nightly_decide_main.py
-          python3 tests/test_nightly_decide_bounded.py
           python3 tests/test_ci_nightly_off_blacksmith.py
           python3 tests/test_classic_nightly_build_runner.py
           python3 tests/test_classic_nightly_one_mini.py

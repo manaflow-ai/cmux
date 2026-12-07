@@ -2283,5 +2283,35 @@ class SlowSpillReplay(unittest.TestCase):
         self.assertEqual(runner_pools.SLOW_SPILL_MINUTES, 20.0)
 
 
+
+class NeedClassMembers(unittest.TestCase):
+    """RFD 0185 section 5.3: a pool member may be a label array (a need class's words); single labels read as
+    before. Leo, 2026-12-06: "Stop having the Glaeda labels; we're retiring them in favour of better easier ones"."""
+
+    def pools(self, members):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "runners.json"
+            path.write_text(json.dumps({"pools": {"mac_s": {"why": "t", "members": members}}}))
+            return runner_pools.load_pools(path)
+
+    def test_an_array_member_round_trips(self):
+        pools = self.pools([["cmux-mac", "cmux-s"], "mac-std"])
+        current, dropped = runner_pools.parse_value(json.dumps({"mac_s": ["cmux-mac", "cmux-s"]}), pools)
+        self.assertEqual((current["mac_s"], dropped), ("cmux-mac+cmux-s", []))
+        self.assertEqual(json.loads(runner_pools.render(current))["mac_s"], ["cmux-mac", "cmux-s"])
+        self.assertEqual(runner_pools.value_problems(current, pools), [])
+        current, _ = runner_pools.parse_value(json.dumps({"mac_s": "mac-std"}), pools)
+        self.assertEqual(json.loads(runner_pools.render(current))["mac_s"], "mac-std")
+
+    def test_an_array_outside_the_members_or_a_bad_member_is_refused(self):
+        pools = self.pools([["cmux-mac", "cmux-s"], "mac-std"])
+        current, dropped = runner_pools.parse_value(json.dumps({"mac_s": ["cmux-mac", "cmux-m"]}), pools)
+        self.assertNotIn("mac_s", current)
+        self.assertTrue(dropped)
+        for bad in ([], ["a+b"], ["x", "x"], ["cmux-mac", 1]):
+            with self.subTest(member=bad), self.assertRaises(ValueError):
+                self.pools([bad, "mac-std"])
+
+
 if __name__ == "__main__":
     unittest.main()
