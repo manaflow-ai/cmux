@@ -170,6 +170,9 @@ public final class AgentLaneStore {
             && old.sidebarRequiresOpen == new.sidebarRequiresOpen && old.cwd == new.cwd
             && old.pullRequests == new.pullRequests && old.chat == new.chat && old.createdAt == new.createdAt
             && old.markKey == new.markKey && old.agentSession == new.agentSession
+            && old.snoozedUntil == new.snoozedUntil && old.snoozedUntilNeeded == new.snoozedUntilNeeded
+            && old.snoozedAt == new.snoozedAt && old.snoozeWokeAt == new.snoozeWokeAt
+            && old.settledReason == new.settledReason && old.neverSettle == new.neverSettle
     }
 
     /// ``names`` and ``sessionStarts`` from the whole store (a whole-store write): O(lanes).

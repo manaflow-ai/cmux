@@ -86,6 +86,8 @@ mod chat_send;
 #[cfg(unix)]
 pub(crate) mod chat_start;
 #[cfg(unix)]
+mod chat_triage;
+#[cfg(unix)]
 mod chief;
 mod chief_target;
 #[cfg(unix)]
@@ -1150,23 +1152,9 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     };
     // `chat send SESSION` and `chat --resume SESSION`: the next prompt to a running agent chat,
     // wherever it runs (chat_send.rs); `chat send --to` stays the message below.
+    // `chat send|cd|move|pause|resume|snooze|unsnooze|wake|settle|reopen|unsettle|never-settle`.
     #[cfg(unix)]
-    if let Some(code) = chat_send::run_if_requested(args) {
-        return code;
-    }
-    // `chat cd SESSION DIR|--repo R`: a Cloud chat goes on in another folder (chat_cd.rs).
-    #[cfg(unix)]
-    if let Some(code) = chat_cd::run_if_requested(args) {
-        return code;
-    }
-    // `chat move SESSION --on local|cloud|auto`: Local, Cloud or AutoCloud (chat_move.rs).
-    #[cfg(unix)]
-    if let Some(code) = chat_move::run_if_requested(args) {
-        return code;
-    }
-    // `chat pause|resume SESSION`: the Cloud machine that runs the chat (chat_pause.rs).
-    #[cfg(unix)]
-    if let Some(code) = chat_pause::run_if_requested(args) {
+    if let Some(code) = chat_triage::run_chat_verb(args) {
         return code;
     }
     // `chat send` from a coding agent is the agent's message, not the owner's

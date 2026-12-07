@@ -51,4 +51,16 @@ import Testing
         // It begins and ends at rest, with the scroll.
         #expect(values.first == rest && values.last == rest, "the leading fade does not start and end at rest")
     }
+
+    @Test func leadingOcclusionMasksTheStartWithoutTruncatingTheEnd() {
+        let geometry = TitleFadeGeometry(textWidth: 60, span: 120, visibleWidth: 120, leadingPadding: 0,
+                                         trailingPadding: 0, fadeWidth: 16, leadingOcclusion: 20)
+        #expect(!geometry.isTruncated)
+        #expect(geometry.isLeadingOccluded)
+        #expect(geometry.needsMask)
+        let stops = geometry.maskLocations
+        #expect(abs(stops[0] - 20.0 / 120.0) < 0.001)
+        #expect(stops[1] > stops[0] && stops[1] <= 36.0 / 120.0 + 0.001)
+        #expect(stops[2] == 1 && stops[3] == 1 && stops[4] == 1)
+    }
 }

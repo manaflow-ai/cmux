@@ -89,6 +89,11 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
     /// When the chat was archived (Unix ms), from the `archived` tag's value (`_acpmux/archive` writes
     /// the time); nil when it is not archived or the tag holds no time (`"1"`, `"true"`).
     public var archivedAtMs: UInt64?
+    /// Why the chat was settled (`tags.settled`: `"merged"`, `"closed"`, `"idle"`, `"manual"`).
+    /// Non-nil distinguishes a Done/Settled chat from a plain Archive.
+    public var settledReason: String?
+    /// Per-chat opt-out from automatic settling (`tags.autoSettle == "never"`).
+    public var neverSettle = false
 
     public init(model: String? = nil, turnStartedAtMs: UInt64? = nil, prompt: String? = nil,
                 laneState: String? = nil, laneSinceMs: UInt64? = nil, cwd: String? = nil,
@@ -162,6 +167,28 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
         return nil
     }
 
+    /// The settle reason (`tags.settled`: `"merged"`, `"closed"`, `"idle"`, `"manual"`); nil if unset.
+    public static func settledReason(_ summary: [String: Any], nowMs: Double = Date().timeIntervalSince1970 * 1000) -> String? {
+        guard let raw = (summary["tags"] as? [String: Any])?["settled"] else { return nil }
+        if let text = raw as? String, !text.isEmpty { return text }
+        if let obj = raw as? [String: Any] {
+            if let expires = (obj["expires_at"] as? NSNumber)?.doubleValue, expires <= nowMs { return nil }
+            if let text = obj["value"] as? String, !text.isEmpty { return text }
+        }
+        return nil
+    }
+
+    /// Whether the chat opted out of auto-settle (`tags.autoSettle == "never"`).
+    public static func neverSettle(_ summary: [String: Any], nowMs: Double = Date().timeIntervalSince1970 * 1000) -> Bool {
+        guard let raw = (summary["tags"] as? [String: Any])?["autoSettle"] else { return false }
+        if let text = raw as? String { return text == "never" }
+        if let obj = raw as? [String: Any] {
+            if let expires = (obj["expires_at"] as? NSNumber)?.doubleValue, expires <= nowMs { return false }
+            return (obj["value"] as? String) == "never"
+        }
+        return false
+    }
+
     /// A summary's detail; nil when it names none of them.
     public static func of(summary: [String: Any]) -> AgentChatDetail? {
         let turn = summary["turn"] as? [String: Any]
@@ -191,6 +218,8 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
                                      commandsRunning: count(summary["commandsRunning"]),
                                      archived: archived(summary))
         if detail.archived { detail.archivedAtMs = archivedAtMs(summary) }
+        detail.settledReason = settledReason(summary)
+        detail.neverSettle = neverSettle(summary)
         detail.subagents = subagents(summary["recentSubagents"])
         detail.subagentsSeen = count(summary["subagentsSeen"])
         detail.queued = count(summary["queued"])
@@ -499,53 +528,6 @@ public final class AgentTurnStateStore {
     /// The source of the app's own acpmux watch.
     public nonisolated static let localSource = "local"
 
-    /// One chat that carries acpmux's `archived` tag: what the sidebar's Archived fold lists.
-    public nonisolated struct ArchivedChat: Hashable, Sendable {
-        public var id: String
-        public var title: String
-        public var cwd: String?
-        /// When it was archived (Unix ms); nil when the tag holds no time.
-        public var archivedAtMs: UInt64?
-        /// The watch that reported it (``AgentTurnStateStore/localSource`` or a mirrored acpmux's host).
-        public var source: String
-
-        public init(id: String, title: String, cwd: String? = nil, archivedAtMs: UInt64? = nil, source: String = AgentTurnStateStore.localSource) {
-            self.id = id
-            self.title = title
-            self.cwd = cwd
-            self.archivedAtMs = archivedAtMs
-            self.source = source
-        }
-    }
-
-    /// The archived chats by session id, kept as each session's facts arrive (one write per archive,
-    /// unarchive or rename of an archived chat, never a walk over every session). Its own observable, so a
-    /// reader of the archived chats redraws only when they change.
-    @Observable @MainActor
-    public final class ArchivedChats {
-        public private(set) var byID: [String: ArchivedChat] = [:]
-
-        public init() {}
-
-        public var count: Int { byID.count }
-
-        public func contains(_ id: String) -> Bool { byID[id] != nil }
-
-        /// Sets or removes one chat; writes only a change.
-        public func set(_ id: String, _ chat: ArchivedChat?) {
-            guard byID[id] != chat else { return }
-            byID[id] = chat
-        }
-
-        /// The archived chats, newest archive first (an unknown time last, then by title): `limit` of them.
-        public func newest(limit: Int) -> [ArchivedChat] {
-            Array(byID.values.sorted { a, b in
-                if a.archivedAtMs != b.archivedAtMs { return (a.archivedAtMs ?? 0) > (b.archivedAtMs ?? 0) }
-                return a.title.localizedStandardCompare(b.title) == .orderedAscending
-            }.prefix(max(0, limit)))
-        }
-    }
-
     /// The chats acpmux reports archived, this Mac's and the mirrored acpmux's.
     public let archivedChats = ArchivedChats()
 
@@ -651,7 +633,7 @@ public final class AgentTurnStateStore {
             archivedChats.set(session, detail.flatMap { detail in
                 guard detail.archived else { return nil }
                 return ArchivedChat(id: session, title: generatedTitle ?? title ?? sessionName ?? session, cwd: detail.cwd,
-                                    archivedAtMs: detail.archivedAtMs, source: source)
+                                    archivedAtMs: detail.archivedAtMs, settledReason: detail.settledReason, source: source)
             })
         }
     }

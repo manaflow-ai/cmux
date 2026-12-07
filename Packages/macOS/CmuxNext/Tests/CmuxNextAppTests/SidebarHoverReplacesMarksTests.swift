@@ -52,7 +52,7 @@ struct SidebarHoverReplacesMarksTests {
                     row.needsLayout = true
                     row.layoutSubtreeIfNeeded()
                     let resting = Self.statusMarksDrawn(in: row)
-                    let titleWidth = row.title.frame.width
+                    let restTitleFrame = row.title.frame
                     row.isHovered = true
                     row.layoutSubtreeIfNeeded()
                     // A display pass follows layout on hover. It used to restore the blue dot and
@@ -63,7 +63,9 @@ struct SidebarHoverReplacesMarksTests {
                     try #require(!controls.isEmpty, "\(spot) pinned \(pinned): no hover control on the hovered row")
                     #expect(Self.statusMarksDrawn(in: row).isEmpty,
                             "\(spot), \(style), \(marks), pinned \(pinned): \(Self.statusMarksDrawn(in: row)) still draw beside the hover controls")
-                    #expect(row.title.frame.width == titleWidth, "\(spot) \(marks): the title moved on hover (a layout shift)")
+                    #expect(row.title.frame == restTitleFrame, "\(spot) \(marks): the title moved on hover (a layout shift)")
+                    #expect(row.pinButton.frame.maxX <= row.title.frame.minX + 0.5 || row.title.leadingOcclusion > 0,
+                            "\(spot) \(marks): the left pin overlays the title without fading it")
                     // The hover ends: every mark the row drew at rest is back.
                     row.isHovered = false
                     row.layoutSubtreeIfNeeded()

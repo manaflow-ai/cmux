@@ -142,8 +142,9 @@ pub(super) fn person_prompt(hub: &Arc<Hub>, conn: &Conn, s: &Arc<Session>, agent
     let chief = crate::hub::is_chief(&s.meta());
     if !chief && counts_as_person_prompt(agent_message, conn.is_trigger(), in_session) {
         hub.person_prompted(crate::store::now_ms());
-        // Only the person's own message brings a settled chat back (`hub/auto_settle.rs`).
+        // Only the person's own message brings a settled or snoozed chat back.
         hub.unsettle_on_person_prompt(s);
+        hub.wake_snoozed_on_person_prompt(s);
     }
     if !agent_message && local_person(hub, conn) {
         // After its log and its peers' load, which restore the pairs this resumes.

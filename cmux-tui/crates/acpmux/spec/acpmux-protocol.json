@@ -1334,6 +1334,30 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/snooze",
+      "params": {
+        "$ref": "#/types/SnoozeParams"
+      },
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/settle",
+      "params": {
+        "$ref": "#/types/SettleParams"
+      },
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/auto_settle",
+      "params": {
+        "$ref": "#/types/AutoSettleParams"
+      },
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/undelete",
       "params": {
         "$ref": "#/types/UndeleteParams"
@@ -4277,6 +4301,18 @@
           ],
           "description": "None: the chat's owner."
         }
+      },
+      "type": "object"
+    },
+    "AutoSettleParams": {
+      "additionalProperties": false,
+      "properties": {
+        "_meta": {
+          "$ref": "#/types/RequestMeta"
+        },
+        "never": true,
+        "opId": true,
+        "sessionId": true
       },
       "type": "object"
     },
@@ -10400,6 +10436,18 @@
       },
       "type": "object"
     },
+    "SettleParams": {
+      "additionalProperties": false,
+      "properties": {
+        "_meta": {
+          "$ref": "#/types/RequestMeta"
+        },
+        "opId": true,
+        "sessionId": true,
+        "settled": true
+      },
+      "type": "object"
+    },
     "SideParams": {
       "additionalProperties": false,
       "properties": {
@@ -10442,6 +10490,20 @@
       "required": [
         "signatures"
       ],
+      "type": "object"
+    },
+    "SnoozeParams": {
+      "additionalProperties": false,
+      "properties": {
+        "_meta": {
+          "$ref": "#/types/RequestMeta"
+        },
+        "opId": true,
+        "preset": true,
+        "sessionId": true,
+        "until": true,
+        "wake": true
+      },
       "type": "object"
     },
     "StartModeParams": {

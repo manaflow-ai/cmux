@@ -992,7 +992,19 @@ pub enum Command {
         ttl: Option<u64>,
     },
     #[command(hide = true)]
+    SettleCmd { session: String },
+    #[command(hide = true)]
     UnsettleCmd { session: String },
+    #[command(hide = true)]
+    AutoSettleCmd {
+        session: String,
+        #[arg(long)]
+        never: bool,
+    },
+    #[command(hide = true)]
+    SnoozeCmd { session: String, until: String },
+    #[command(hide = true)]
+    UnsnoozeCmd { session: String },
     #[command(hide = true)]
     SessionSearch(crate::cli::session_search::SearchArgs),
     #[command(hide = true)]
@@ -1667,35 +1679,13 @@ pub fn flatten(c: Command) -> Command {
             SessionCmd::Tag { session, assignments, remove, ttl } => {
                 Command::TagCmd { session, assignments, remove, ttl }
             }
-            // The tags `hub/auto_settle.rs` reads: archived with a reason, and the override.
-            SessionCmd::Settle { session } => Command::TagCmd {
-                session,
-                assignments: vec![
-                    format!("archived={}", crate::store::now_ms()),
-                    format!(
-                        "{}={}",
-                        crate::hub::auto_settle::SETTLED_TAG,
-                        crate::hub::auto_settle::Reason::Manual.as_str()
-                    ),
-                ],
-                remove: vec!["unsettled".into()],
-                ttl: None,
-            },
+            SessionCmd::Settle { session } => Command::SettleCmd { session },
             SessionCmd::Unsettle { session } => Command::UnsettleCmd { session },
-            SessionCmd::AutoSettle { session, mode } => match mode {
-                AutoSettleMode::Never => Command::TagCmd {
-                    session,
-                    assignments: vec!["autoSettle=never".into()],
-                    remove: vec![],
-                    ttl: None,
-                },
-                AutoSettleMode::Follow => Command::TagCmd {
-                    session,
-                    assignments: vec![],
-                    remove: vec!["autoSettle".into()],
-                    ttl: None,
-                },
-            },
+            SessionCmd::AutoSettle { session, mode } => {
+                Command::AutoSettleCmd { session, never: matches!(mode, AutoSettleMode::Never) }
+            }
+            SessionCmd::Snooze { session, until } => Command::SnoozeCmd { session, until },
+            SessionCmd::Unsnooze { session } => Command::UnsnoozeCmd { session },
             SessionCmd::Limits { session, max, clear } => {
                 Command::LimitsCmd { session, max, clear }
             }

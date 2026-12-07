@@ -8,16 +8,24 @@ import CmuxNextIcons
 /// (`SidebarContextTarget.priorityChat`), which offers Restore for an archived chat. Also the fold's Show More row
 /// (`showMore`), which only takes a click.
 final class SidebarArchivedChatRowView: NSView {
+    enum Mode { case archived, done }
+
+    private let mode: Mode
     private(set) var chat: SidebarArchivedChat?
     var onAction: ((SidebarPriorityAction) -> Void)?
 
     private let title = ChromeLabel(labelWithString: "")
     private let detail = ChromeLabel(labelWithString: "")
-    private let restore = SidebarIconButton(symbol: "arrow.uturn.backward", label: Strings.priorityRestore)
+    private let restore: SidebarIconButton
     private var pointerHover: PointerHover?
     private var isHovered = false { didSet { if isHovered != oldValue { needsLayout = true; needsDisplay = true } } }
 
-    init() {
+    init(mode: Mode = .archived) {
+        self.mode = mode
+        self.restore = SidebarIconButton(
+            symbol: "arrow.uturn.backward",
+            label: mode == .done ? Strings.priorityReopen : Strings.priorityRestore
+        )
         super.init(frame: .zero)
         wantsLayer = true
         title.lineBreakMode = .byTruncatingTail
@@ -26,7 +34,7 @@ final class SidebarArchivedChatRowView: NSView {
         restore.isHidden = true
         restore.onPress = { [weak self] in
             guard let self, let chat = self.chat else { return }
-            self.onAction?(.restore(chat.id))
+            self.onAction?(self.mode == .done ? .reopen(chat.id) : .restore(chat.id))
         }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -40,12 +48,18 @@ final class SidebarArchivedChatRowView: NSView {
     nonisolated override var wantsUpdateLayer: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// The row of `chat`, its archive age as of `now`.
+    /// The row of `chat`, its settle reason or archive age as of `now`.
     func configure(_ chat: SidebarArchivedChat, now: Date = Date()) {
         self.chat = chat
         title.stringValue = chat.title
+        let reason: String? = switch chat.settledReason {
+        case "merged": Strings.settleReasonMerged
+        case "closed": Strings.settleReasonClosed
+        case "idle": Strings.settleReasonIdle
+        default: nil
+        }
         let age = chat.archivedAt.flatMap { SidebarPriorityRowView.elapsed(from: $0, to: now) }
-        detail.stringValue = Self.tagText(project: chat.project, age: age)
+        detail.stringValue = Self.tagText(project: chat.project, age: reason ?? age)
         setAccessibilityLabel([chat.title, detail.stringValue.isEmpty ? nil : detail.stringValue].compactMap(\.self).joined(separator: ", "))
         needsLayout = true
         needsDisplay = true
@@ -118,7 +132,11 @@ final class SidebarArchivedChatRowView: NSView {
     override func mouseDown(with event: NSEvent) {}
 
     private func press() {
-        if let chat { onAction?(.openArchived(chat.id)) } else { onAction?(.showMoreArchived) }
+        if let chat {
+            onAction?(mode == .done ? .openDone(chat.id) : .openArchived(chat.id))
+        } else {
+            onAction?(mode == .done ? .showMoreDone : .showMoreArchived)
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -134,10 +152,12 @@ final class SidebarArchivedChatRowView: NSView {
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         guard let chat else { return super.accessibilityCustomActions() }
+        let label = mode == .done ? Strings.priorityReopen : Strings.priorityRestore
         return (super.accessibilityCustomActions() ?? []) + [
-            NSAccessibilityCustomAction(name: Strings.priorityRestore) { [weak self] in
-                self?.onAction?(.restore(chat.id))
-                return self != nil
+            NSAccessibilityCustomAction(name: label) { [weak self] in
+                guard let self else { return false }
+                self.onAction?(self.mode == .done ? .reopen(chat.id) : .restore(chat.id))
+                return true
             },
         ]
     }

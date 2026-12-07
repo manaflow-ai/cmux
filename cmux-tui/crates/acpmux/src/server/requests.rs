@@ -32,6 +32,7 @@ mod session_open;
 mod session_resources;
 mod signature;
 mod start_reason;
+mod triage;
 pub use session_open::FEATURE as SESSION_RESUME_FEATURE;
 #[cfg(test)]
 #[path = "requests/hold_attach_tests.rs"]
@@ -3092,30 +3093,9 @@ async fn dispatch_method(
         // One tag with one value, so a page relay can allow it without
         // reading tag names (`_acpmux/tag` may set any tag).
         // An `opId` runs it once (`hub/op_once.rs`): a resend after a lost reply answers the
-        // first result and writes nothing, so a late resend never undoes a later unarchive.
-        method::MUX_ARCHIVE => {
-            hub.op_once
-                .run(m, &params, || async {
-                    let s = hub.resolve(session_key(&params)?)?;
-                    let archived =
-                        params.get("archived").and_then(Value::as_bool).ok_or_else(|| {
-                            RpcError::invalid_params("archived must be true or false")
-                        })?;
-                    // `hub/inactive_archive.rs`: nothing logged when nothing changes (an unarchive of a
-                    // chat that is not archived); `changed` says which.
-                    // An unarchive also takes a settled chat's reason (`hub/auto_settle.rs`).
-                    let changed = if archived {
-                        hub.set_archived(&s, true, false)?
-                    } else {
-                        hub.unarchive(&s)?
-                    };
-                    let mut summary = hub.session_summary(&s);
-                    if let Some(obj) = summary.as_object_mut() {
-                        obj.insert("changed".into(), Value::Bool(changed));
-                    }
-                    Ok(summary)
-                })
-                .await
+        // first result and writes nothing, so a late resend never undoes a later change.
+        method::MUX_ARCHIVE | method::MUX_SNOOZE | method::MUX_SETTLE | method::MUX_AUTO_SETTLE => {
+            heap(|| triage::request(hub, m, &params)).await
         }
         // A deleted chat back inside its grace, and the deleted chats (`hub/soft_delete.rs`).
         method::MUX_UNDELETE => hub.undelete(session_key(&params)?),

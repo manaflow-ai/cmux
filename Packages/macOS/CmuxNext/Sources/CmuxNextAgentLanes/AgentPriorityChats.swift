@@ -49,7 +49,13 @@ public final class AgentPriorityChats {
     /// `_acpmux/archive` for a session on the acpmux socket at the first argument.
     private let archiveRequest: @Sendable (_ socketPath: String, _ sessionId: String) async throws -> Void
     /// `_acpmux/archive {archived: false}`: an archive's Undo (toasts v2). Nil: Undo only shows the row again here.
-    private let unarchiveRequest: (@Sendable (_ socketPath: String, _ sessionId: String) async throws -> Void)?
+    let unarchiveRequest: (@Sendable (_ socketPath: String, _ sessionId: String) async throws -> Void)?
+    /// `_acpmux/snooze` (`target == nil` wakes the chat).
+    let snoozeRequest: (@Sendable (_ socketPath: String, _ sessionId: String, _ target: SnoozeTarget?) async throws -> Void)?
+    /// `_acpmux/settle` (`settled: true` marks done, `false` reopens).
+    let settleRequest: (@Sendable (_ socketPath: String, _ sessionId: String, _ settled: Bool) async throws -> Void)?
+    /// `_acpmux/auto_settle` (`never: true` opts out of auto-settle).
+    let autoSettleRequest: (@Sendable (_ socketPath: String, _ sessionId: String, _ never: Bool) async throws -> Void)?
     /// Whether a chat's pull request checks fail (Red CI), by default the session tree feed's answer.
     private let checksFailing: @MainActor (AgentActivityLane) -> Bool
 
@@ -60,7 +66,10 @@ public final class AgentPriorityChats {
                 checksFailing: (@MainActor (AgentActivityLane) -> Bool)? = nil,
                 archivedChats: AgentTurnStateStore.ArchivedChats? = nil,
                 archive: @escaping @Sendable (_ socketPath: String, _ sessionId: String) async throws -> Void,
-                unarchive: (@Sendable (_ socketPath: String, _ sessionId: String) async throws -> Void)? = nil) {
+                unarchive: (@Sendable (_ socketPath: String, _ sessionId: String) async throws -> Void)? = nil,
+                snooze: (@Sendable (_ socketPath: String, _ sessionId: String, _ target: SnoozeTarget?) async throws -> Void)? = nil,
+                settle: (@Sendable (_ socketPath: String, _ sessionId: String, _ settled: Bool) async throws -> Void)? = nil,
+                autoSettle: (@Sendable (_ socketPath: String, _ sessionId: String, _ never: Bool) async throws -> Void)? = nil) {
         self.marks = marks
         self.stores = stores
         self.machines = machines
@@ -68,6 +77,9 @@ public final class AgentPriorityChats {
         self.archivedChats = archivedChats ?? AgentTurnStateStore.shared.archivedChats
         self.archiveRequest = archive
         self.unarchiveRequest = unarchive
+        self.snoozeRequest = snooze
+        self.settleRequest = settle
+        self.autoSettleRequest = autoSettle
     }
 
     /// The chats as they are now, built once for everything that reads them at one change (the
@@ -261,9 +273,7 @@ public final class AgentPriorityChats {
 
     @discardableResult
     public func snooze(_ id: String, now: Date = Date()) -> Bool {
-        guard let lane = lane(id) else { return false }
-        marks.snooze(lane, now: now)
-        return true
+        snooze(id, choice: .oneHour, now: now)
     }
 
     /// Hides the chat here at once, then archives it in the acpmux that reports it (this Mac's or

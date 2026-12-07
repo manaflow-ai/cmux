@@ -1268,13 +1268,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         let weak = weak.clone();
         crate::supervise::restarting("resume", &hub.fatal, move || Hub::resume_loop(weak.clone()));
     }
-    // Chats settle on their own by `agents.autoSettle.*` (`hub/auto_settle.rs`).
-    {
-        let weak = weak.clone();
-        crate::supervise::restarting("auto-settle", &hub.fatal, move || {
-            Hub::auto_settle_loop(weak.clone())
-        });
-    }
+    // Chats settle on their own (`hub/auto_settle.rs`) and timed snoozes wake on their deadline (`hub/snooze.rs`).
+    Hub::spawn_triage_loops(&hub);
     // The Live opt-in as the settings file says it (`presence.live`, off by default;
     // `hub/presence_setting.rs`): a teammate sees this machine's presence only while it is on.
     {

@@ -298,3 +298,43 @@ async fn a_reopened_pull_request_keeps_it() {
     assert_eq!(tag(&session, SETTLED_TAG), None);
     hub.shutdown_all().await;
 }
+
+/// Snoozing defers idle auto-settle so a chat snoozed until next week is not silently settled,
+/// while a merged or closed PR still settles it on its own.
+#[test]
+fn snooze_defers_idle_settle_while_pr_merge_still_settles() {
+    let now = 100 * DAY_MS;
+    let snoozed_idle = Facts { snoozed: true, ..facts(&[], DAY_MS) };
+    assert_eq!(decide(&ALL, &snoozed_idle, states(&[]), now), None);
+    assert_eq!(idle_due_at(&ALL, &snoozed_idle), None);
+
+    let snoozed_pr = Facts { snoozed: true, ..facts(&[1], DAY_MS) };
+    let merged = [(1, PrState::Merged)];
+    assert_eq!(decide(&ALL, &snoozed_pr, states(&merged), now), Some(Reason::Merged));
+}
+
+/// Manual settle clears any active snooze tags and stamps `settled=manual`; per-chat never-settle
+/// toggles cleanly through `set_auto_settle_override`.
+#[tokio::test]
+async fn manual_settle_clears_snooze_and_never_settle_override_toggles() {
+    let (hub, session) = chat().await;
+    hub.snooze(&session, crate::hub::snooze::SnoozeUntil::UntilNeeded).unwrap();
+    assert!(tag(&session, crate::hub::snooze::SNOOZED_UNTIL_TAG).is_some());
+
+    assert!(hub.settle_manual(&session).unwrap());
+    assert_eq!(tag(&session, SETTLED_TAG).as_deref(), Some("manual"));
+    assert!(tag(&session, ARCHIVED_TAG).is_some());
+    assert_eq!(tag(&session, crate::hub::snooze::SNOOZED_UNTIL_TAG), None);
+
+    // Reopen brings it back and clears settled/archived.
+    assert!(hub.unarchive(&session).unwrap());
+    assert_eq!(tag(&session, SETTLED_TAG), None);
+    assert_eq!(tag(&session, ARCHIVED_TAG), None);
+
+    // Never-settle override toggles on and off.
+    hub.set_auto_settle_override(&session, true).unwrap();
+    assert_eq!(tag(&session, OVERRIDE_TAG).as_deref(), Some(NEVER));
+    hub.set_auto_settle_override(&session, false).unwrap();
+    assert_eq!(tag(&session, OVERRIDE_TAG), None);
+    hub.shutdown_all().await;
+}

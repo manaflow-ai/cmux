@@ -40,18 +40,31 @@ public final class MarqueeLabel: NSView {
 
     public var leadingPadding: CGFloat = 0 { didSet { if oldValue != leadingPadding { needsLayout = true } } }
     public var fadeWidth: CGFloat = Metrics.space6 { didSet { if oldValue != fadeWidth { needsLayout = true } } }
+    /// Leading points that an overlay control draws over (a workspace row's left hover pin): the title stays in
+    /// place and fades out behind it, mirroring `trailingOcclusion`.
+    public var leadingOcclusion: CGFloat = 0 { didSet { if oldValue != leadingOcclusion { needsLayout = true } } }
     /// Trailing points that something draws over (a sidebar row's hover
     /// actions, cx-qno.22): the title stays where it is, fades out before
     /// them, and its marquee ends there. The frame never changes.
     public var trailingOcclusion: CGFloat = 0 { didSet { if oldValue != trailingOcclusion { needsLayout = true } } }
-    /// The next layout fades the title's end to a new `trailingOcclusion`
-    /// (Motion `hover`), as the actions over it fade in or out.
+    /// The next layout fades the title's mask to a new occlusion as the actions over it fade in or out.
     private var fadesOcclusion = false
+    private var occlusionFadeToken: MotionFade = .hover
+
+    /// Sets `leadingOcclusion`, fading the title's start behind the overlay when `animated`.
+    public func setLeadingOcclusion(_ occlusion: CGFloat, animated: Bool, token: MotionFade = .hoverReveal) {
+        guard occlusion != leadingOcclusion else { return }
+        if animated {
+            fadesOcclusion = true
+            occlusionFadeToken = token
+        }
+        leadingOcclusion = occlusion
+    }
 
     /// Sets `trailingOcclusion`, fading the title's end to it when `animated`.
     public func setTrailingOcclusion(_ occlusion: CGFloat, animated: Bool) {
         guard occlusion != trailingOcclusion else { return }
-        fadesOcclusion = animated
+        if animated { fadesOcclusion = true }
         trailingOcclusion = occlusion
     }
 
@@ -113,12 +126,14 @@ public final class MarqueeLabel: NSView {
         super.layout()
         let geometry = TitleFadeGeometry(
             textWidth: text.textWidth, span: bounds.width, visibleWidth: max(0, bounds.width - trailingOcclusion),
-            leadingPadding: leadingPadding, trailingPadding: 0, fadeWidth: fadeWidth, wordStarts: text.wordStarts
+            leadingPadding: leadingPadding, trailingPadding: 0, fadeWidth: fadeWidth,
+            wordStarts: text.wordStarts, leadingOcclusion: leadingOcclusion
         )
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fade.apply(geometry, frame: bounds, animated: fadesOcclusion)
+        fade.apply(geometry, frame: bounds, animated: fadesOcclusion, fadeToken: occlusionFadeToken)
         CATransaction.commit()
         fadesOcclusion = false
+        occlusionFadeToken = .hover
     }
 }

@@ -95,6 +95,18 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
     /// hand-off that process is the terminal: the chat follows it (Claude Code, Codex; writable there or View Only)
     /// or only shows what it had (`heldByTerminal`). The chat's tab then gives its place to that terminal.
     public let watches: Bool
+    /// When a timed snooze expires (`tags.snoozedUntil` as Unix ms); nil when not snoozed or snoozed until needed.
+    public let snoozedUntil: Date?
+    /// Snoozed until the agent needs the person (`tags.snoozedUntil == "needed"`).
+    public let snoozedUntilNeeded: Bool
+    /// When the current snooze began (`tags.snoozedAt`).
+    public let snoozedAt: Date?
+    /// When the chat most recently woke from a snooze (`tags.snoozeWokeAt`), cleared once seen.
+    public let snoozeWokeAt: Date?
+    /// Why the chat was settled (`tags.settled`: `"merged"`, `"closed"`, `"idle"`, `"manual"`).
+    public let settledReason: String?
+    /// Per-chat opt-out from automatic settling (`tags.autoSettle == "never"`).
+    public let neverSettle: Bool
 
     public init(id: String, name: String, title: String, peer: String?, parent: String?, state: State, since: Date?, error: String?,
                 workspaceID: String? = nil, harness: String? = nil, step: String? = nil, unread: Bool = false, project: String? = nil,
@@ -104,7 +116,9 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                 turnPrompt: String? = nil, turnActivity: String? = nil,
                 chiefChildren: String? = nil, chiefParticipant: String? = nil,
                 agentSession: String? = nil, shortName: String? = nil, branch: String? = nil, workingBelow: Bool = false,
-                heldByTerminal: Bool = false, watches: Bool = false, inTurn: Bool = false) {
+                heldByTerminal: Bool = false, watches: Bool = false, inTurn: Bool = false,
+                snoozedUntil: Date? = nil, snoozedUntilNeeded: Bool = false, snoozedAt: Date? = nil,
+                snoozeWokeAt: Date? = nil, settledReason: String? = nil, neverSettle: Bool = false) {
         self.id = id
         self.watches = watches || heldByTerminal
         self.branch = branch
@@ -138,7 +152,23 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.markKey = markKey
         self.preview = preview
+        self.snoozedUntil = snoozedUntil
+        self.snoozedUntilNeeded = snoozedUntilNeeded
+        self.snoozedAt = snoozedAt
+        self.snoozeWokeAt = snoozeWokeAt
+        self.settledReason = settledReason
+        self.neverSettle = neverSettle
     }
+
+    /// Whether the daemon considers this chat snoozed at `now`.
+    public func isSnoozed(at now: Date) -> Bool {
+        if snoozedUntilNeeded { return true }
+        guard let snoozedUntil else { return false }
+        return now < snoozedUntil
+    }
+
+    /// Whether the chat carries a settle reason (`tags.settled`).
+    public var isSettled: Bool { settledReason != nil }
 
     /// A person should look: it waits on them, failed or was lost.
     public var needsAttention: Bool { state == .input || state == .failed || state == .lost }
@@ -165,6 +195,14 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
         let title = (lane["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let unread = (summary["unread"] as? Bool) ?? false
         let project = (summary["cwd"] as? String).map { ($0 as NSString).lastPathComponent }.flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }
+        let tags = summary["tags"] as? [String: Any]
+        let snoozeRaw = tagValue(tags, key: "snoozedUntil")
+        let snoozedUntilNeeded = snoozeRaw == "needed"
+        let snoozedUntil = snoozedUntilNeeded ? nil : tagDate(tags, key: "snoozedUntil")
+        let snoozedAt = tagDate(tags, key: "snoozedAt")
+        let snoozeWokeAt = tagDate(tags, key: "snoozeWokeAt")
+        let settledReason = tagValue(tags, key: "settled")
+        let neverSettle = tagValue(tags, key: "autoSettle") == "never"
         return AgentActivityLane(id: id, name: name, title: title ?? name, peer: summary["peer"] as? String, parent: parent,
                                  state: state, since: since, error: error, workspaceID: workspaceID,
                                  harness: harness, step: step, unread: unread, project: project,
@@ -177,14 +215,35 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                                  sidebarRequiresOpen: (lane["requiresOpen"] as? Bool) ?? false,
                                  turnPrompt: turn?["prompt"] as? String,
                                  turnActivity: nonEmpty(turn?["activity"]),
-                                 chiefChildren: nonEmpty((summary["tags"] as? [String: Any])?["mux.children"]),
-                                 chiefParticipant: nonEmpty((summary["tags"] as? [String: Any])?["cmux.chief.participant"]),
+                                 chiefChildren: nonEmpty(tags?["mux.children"]),
+                                 chiefParticipant: nonEmpty(tags?["cmux.chief.participant"]),
                                  agentSession: nonEmpty(summary["agentSessionId"]), shortName: nonEmpty(summary["shortName"]),
                                  branch: nonEmpty(summary["gitBranch"]), workingBelow: summary["workingBelow"] as? Bool ?? false,
                                  heldByTerminal: nonEmpty(summary["watching"]) != nil
-                                     && (summary["tags"] as? [String: Any])?["held"] as? String == "terminal",
+                                     && tags?["held"] as? String == "terminal",
                                  watches: nonEmpty(summary["watching"]) != nil,
-                                 inTurn: ["running", "waiting"].contains(summary["status"] as? String ?? ""))
+                                 inTurn: ["running", "waiting"].contains(summary["status"] as? String ?? ""),
+                                 snoozedUntil: snoozedUntil, snoozedUntilNeeded: snoozedUntilNeeded,
+                                 snoozedAt: snoozedAt, snoozeWokeAt: snoozeWokeAt,
+                                 settledReason: settledReason, neverSettle: neverSettle)
+    }
+
+    /// Reads an active tag's string value from `tags`, handling both flat strings and `{value, expires_at}` objects.
+    private static func tagValue(_ tags: [String: Any]?, key: String, nowMs: Double = Date().timeIntervalSince1970 * 1000) -> String? {
+        guard let raw = tags?[key] else { return nil }
+        if let text = raw as? String { return text.isEmpty ? nil : text }
+        if let obj = raw as? [String: Any] {
+            if let expires = (obj["expires_at"] as? NSNumber)?.doubleValue, expires <= nowMs { return nil }
+            if let text = obj["value"] as? String, !text.isEmpty { return text }
+            if let num = obj["value"] as? NSNumber { return num.stringValue }
+        }
+        if let num = raw as? NSNumber { return num.stringValue }
+        return nil
+    }
+
+    private static func tagDate(_ tags: [String: Any]?, key: String) -> Date? {
+        guard let text = tagValue(tags, key: key), let ms = Double(text), ms > 0 else { return nil }
+        return Date(timeIntervalSince1970: ms / 1000)
     }
 
     /// A summary's epoch-milliseconds field as a date; nil when absent or not a number.

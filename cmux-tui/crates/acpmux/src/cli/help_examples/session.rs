@@ -361,6 +361,21 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "session snooze",
+        &[
+            ("Hide a chat for an hour", "acpmux session snooze fix-login --until 1h"),
+            (
+                "Hide until the agent needs input or approval",
+                "acpmux session snooze fix-login --until until-needed",
+            ),
+            ("Hide until tomorrow at 9am", "acpmux session snooze fix-login --until tomorrow"),
+        ],
+    ),
+    (
+        "session unsnooze",
+        &[("Wake a snoozed chat immediately", "acpmux session unsnooze fix-login")],
+    ),
+    (
         "session rules",
         &[
             ("Show a session's per-tool rules", "acpmux session rules coord"),

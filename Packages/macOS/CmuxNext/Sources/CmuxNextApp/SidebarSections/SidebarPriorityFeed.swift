@@ -16,7 +16,7 @@ extension SidebarPriorityFeed {
                   hooks: Hooks(shortcut: { [weak services] in services?.registry.shortcutDisplay(for: Self.toggleAction) },
                                open: { [weak services] lane in if let services { Self.open(lane, services: services) } },
                                rowAction: { [weak services] action in
-                                   if let services { SidebarPriorityRowActions.perform(action, in: services.registry) }
+                                   if let services { SidebarPriorityRowActions.perform(action, in: services.registry, chats: .app, window: services.windows.active?.window) }
                                },
                                toggleShown: { [weak services] in _ = services?.registry.perform(Self.toggleAction, invocation: ActionInvocation(origin: .user)) },
                                isOpened: { AgentPriorityChats.app.openedSessions.contains($0) },
@@ -57,7 +57,8 @@ extension SidebarPriorityFeed {
         AgentPriorityChats.app.machines = .init(remote: { [weak machines] in machines?.priorityMachines ?? [] },
                                                 peer: { [weak machines] in machines?.machineName(peer: $0) },
                                                 local: { nil }) // This Mac's rows gain its name with `sidebar.showLocalMachine` (#22763).
-        SidebarPriorityRowActions(chats: .app, unavailable: { preferences().priorityViewEnabled ? nil : SidebarPriorityPanel.unavailableReason }).bind(into: registry)
+        SidebarPriorityRowActions(chats: .app, unavailable: { preferences().priorityViewEnabled ? nil : SidebarPriorityPanel.unavailableReason }, toastWindow: { [weak services] in services?.windows.active?.window }).bind(into: registry)
+        services.palette.sources.extraProviders.append(ChatTriageActions.paletteProvider(chats: .app, focusedSession: { [weak services] in services.flatMap { s in AppActionContext(services: s).scope(ActionInvocation()).pane?.currentTabKey.flatMap { s.agentTabs.session(of: $0) } } }, activeWindow: { [weak services] in services?.windows.active?.window }))
         AgentNeedsInputJump(chats: .app, tabs: { AgentNeedsInputJump.tabs(of: context.services.daemon.store) })
             .bind(into: registry, open: { Self.open($0, services: context.services) }, reveal: { _ = context.services.revealTab($0) })
     }

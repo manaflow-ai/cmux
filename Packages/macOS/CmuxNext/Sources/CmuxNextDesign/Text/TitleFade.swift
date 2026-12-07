@@ -54,14 +54,14 @@ public final class TitleFade {
     /// first glyph at `minX`, `width` equal to `geometry.span`. Call inside
     /// a transaction with actions disabled. `animated` fades the mask stops
     /// (Motion `hover`), for a tab's x appearing over the title's end.
-    public func apply(_ geometry: TitleFadeGeometry, frame: CGRect, animated: Bool) {
+    public func apply(_ geometry: TitleFadeGeometry, frame: CGRect, animated: Bool, fadeToken: MotionFade = .hover) {
         stopFollowing()
         let previous = self.geometry
         self.geometry = geometry
         var rest = frame
         rest.size.width = geometry.layerWidth(marquee: isMarqueeActive)
         textLayer.frame = rest
-        guard geometry.isTruncated else {
+        guard geometry.needsMask else {
             // A scrolled title springs back from where it is, as a pointer leaving does
             // (`stopMarquee`); only a layout that does not animate snaps it home.
             if isMarqueeActive { stopMarquee(animated: animated) }
@@ -95,19 +95,21 @@ public final class TitleFade {
             // ease open, then the mask goes.
             CATransaction.begin()
             CATransaction.setMainCompletion { [weak self] in self?.dropOpenMask() }
-            gate.set(mask, "locations", to: open, fade: .hover)
+            gate.set(mask, "locations", to: open, fade: fadeToken)
             CATransaction.commit()
             return
         }
+        if !geometry.isTruncated, isMarqueeActive { stopMarquee(animated: animated) }
         let (x, width) = geometry.maskFrame
         mask.frame = CGRect(x: x, y: 0, width: width, height: frame.height)
         let wasMasked = textLayer.mask === mask
         textLayer.mask = mask
         let locations = geometry.maskLocations.map { NSNumber(value: Double($0)) }
         if animated, (mask.locations ?? []) != locations {
-            // A title that was not clipped starts fully visible.
-            let from: [NSNumber]? = wasMasked ? nil : [0, locations[1], 1, 1, 1]
-            gate.set(mask, "locations", to: locations, fade: .hover, from: from)
+            // A title that was not masked starts fully visible.
+            let openLead = NSNumber(value: Double(geometry.leadingPadding / max(1, width)))
+            let from: [NSNumber]? = wasMasked ? nil : [0, openLead, 1, 1, 1]
+            gate.set(mask, "locations", to: locations, fade: fadeToken, from: from)
         } else if !animated {
             mask.removeAnimation(forKey: "locations")
             mask.locations = locations
@@ -155,7 +157,7 @@ public final class TitleFade {
             return CGRect(x: x, y: 0, width: maskWidth, height: height)
         }
         func locations(_ geometry: TitleFadeGeometry) -> [NSNumber] {
-            let stops = geometry.isTruncated ? geometry.maskLocations : [0, geometry.leadingPadding / max(1, geometry.leadingPadding + geometry.span), 1, 1, 1]
+            let stops = geometry.needsMask ? geometry.maskLocations : [0, geometry.leadingPadding / max(1, geometry.leadingPadding + geometry.span), 1, 1, 1]
             return stops.map { NSNumber(value: Double($0)) }
         }
         geometry = target.geometry

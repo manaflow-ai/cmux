@@ -233,9 +233,10 @@ extension SidebarListViewComponents {
                                             frame: centered(image, in: inView(button.frame, of: button)))
                 return (glyph, [button])
             }
-            // The Pin's slot on hover: two slots in from the trailing column, past the ✕ and the ⋮ (`layoutPin`). Not
-            // the slots' last frames: at rest the unread dot holds the column and the ✕ sits one slot in.
-            let slot = SidebarStyle.trailingColumnFrame(rowWidth: row.bounds.width, centerY: row.bounds.midY, side: SidebarStyle.controlSize, slot: 2)
+            // The Pin's slot on hover: the leading icon column on the left (`layoutPin`), aligned with pinned tiles.
+            let columns = SidebarStyle.columns(rowWidth: row.bounds.width, depth: row.treeDepth)
+            let scale = row.window?.backingScaleFactor ?? 2
+            let slot = SidebarStyle.leadingPinFrame(columns: columns, centerY: row.bounds.midY, control: SidebarStyle.controlSize, scale: scale)
             return (SidebarPinGlyph(image: nil, tint: nil, alpha: 0, frame: slot), [])
         }
         guard let tile = view as? SidebarItemRowView, let mark = tile.pinSquareView as? NSImageView, !mark.isHidden,

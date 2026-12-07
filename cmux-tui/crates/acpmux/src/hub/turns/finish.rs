@@ -556,6 +556,9 @@ impl Hub {
                         }
                     }
                     self.write_turn_result(session, msg, git);
+                    if !detached && !Self::is_stalled_error(&e.message) {
+                        self.wake_snoozed_on_agent_needs_user(session);
+                    }
                 }
             }
             stopped_early

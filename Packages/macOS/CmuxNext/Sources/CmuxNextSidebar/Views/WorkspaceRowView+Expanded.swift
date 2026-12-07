@@ -55,24 +55,16 @@ extension WorkspaceRowView {
         return columns.trailingEdge(before: timeLabel.frame)
     }
 
-    /// The hover pin, with the menu button (hover, not renaming): left of it, fading in and out in place with it, on
-    /// every row the App wires a pin to (`SidebarModel.workspacePin`), at every density. Pin on an unpinned row, Unpin
-    /// on a pinned one (David Beyer 2026-11-20: pinning by drag is awkward). No row draws a pin at rest (Leo
-    /// 2026-10-21: "no empty pin symbol by default"). Returns its minX while it shows.
-    func layoutPin(rowWidth: CGFloat, showMore: Bool, moreFrame: NSRect, control: CGFloat, fades: Bool) -> CGFloat? {
-        // The pin state is read only while the controls show: a row at rest asks nothing.
+    /// Hover pin overlays the LEFT edge of the row with a smooth fade-in (no layout shift; aligns with #73048).
+    func layoutPin(columns: SidebarColumns, showMore: Bool, centerY: CGFloat, control: CGFloat, fades: Bool) -> Bool {
         let pinned = showMore ? isPinned?() : nil
-        setHoverShown(pinSlot, pinned != nil, fades: fades)
-        guard let pinned else { return nil }
-        pinSlot.made.map { applyPin($0, pinned: pinned) }
-        if SidebarTunables.rowCloseSpot.value.atEnd {
-            let center = SidebarStyle.trailingColumnCenterX(rowWidth: rowWidth)
-            let nextSlot = Int(round((center - moreFrame.midX) / SidebarStyle.trailingSlotPitch)) + 1
-            pinSlot.frame = trailingActionFrame(rowWidth: rowWidth, cy: moreFrame.midY, control: control, minimumSlot: nextSlot)
-        } else {
-            pinSlot.frame = moreFrame.offsetBy(dx: -SidebarStyle.trailingSlotPitch, dy: 0)
+        if pinned != nil {
+            pinSlot.frame = SidebarStyle.leadingPinFrame(columns: columns, centerY: centerY, control: control, scale: window?.backingScaleFactor ?? 2)
         }
-        return pinSlot.frame.minX
+        setHoverShown(pinSlot, pinned != nil, fades: fades, token: .hoverReveal)
+        guard let pinned else { return false }
+        pinSlot.made.map { applyPin($0, pinned: pinned) }
+        return true
     }
 
     /// The title, the second line and the meta line, top to bottom from `top`.

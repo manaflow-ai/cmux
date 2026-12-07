@@ -350,6 +350,54 @@ public final class AgentChatsModel {
         }
     }
 
+    /// Snooze (`until`: preset or `"until-needed"`) or wake (`until == nil`) on the Mac.
+    public func snooze(_ chat: AgentChatListing, until: String?) async {
+        guard let backend, busyID == nil else { return }
+        busyID = chat.id
+        defer { busyID = nil }
+        do {
+            let now = try await backend.snoozeAgentChat(chat, until: until, on: macID)
+            if let index = chats.firstIndex(where: { $0.id == chat.id }) { chats[index] = now }
+            remember()
+            theme.haptics.success()
+        } catch {
+            failure = Self.message(error)
+            theme.haptics.error()
+        }
+    }
+
+    /// Settle (mark done) or reopen on the Mac.
+    public func setSettled(_ chat: AgentChatListing, _ settled: Bool) async {
+        guard let backend, busyID == nil else { return }
+        busyID = chat.id
+        defer { busyID = nil }
+        do {
+            let now = try await backend.setAgentChatSettled(chat, settled: settled, on: macID)
+            if let index = chats.firstIndex(where: { $0.id == chat.id }) { chats[index] = now }
+            remember()
+            theme.haptics.success()
+        } catch {
+            failure = Self.message(error)
+            theme.haptics.error()
+        }
+    }
+
+    /// Toggle per-chat Never Auto-Settle on the Mac.
+    public func toggleNeverSettle(_ chat: AgentChatListing) async {
+        guard let backend, busyID == nil else { return }
+        busyID = chat.id
+        defer { busyID = nil }
+        do {
+            let now = try await backend.setAgentChatNeverSettle(chat, never: !chat.neverSettle, on: macID)
+            if let index = chats.firstIndex(where: { $0.id == chat.id }) { chats[index] = now }
+            remember()
+            theme.haptics.success()
+        } catch {
+            failure = Self.message(error)
+            theme.haptics.error()
+        }
+    }
+
     /// Runs `work` for `chat` with its row busy; its refusal is shown.
     func run(_ chat: AgentChatListing, _ work: () async -> String?) async {
         guard busyID == nil else { return }
@@ -385,7 +433,7 @@ struct AgentChatsScreen: View {
     var body: some View {
         @Bindable var model = model
         content
-            .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
+            .navigationTitle(Self.scopeTitle(model.scope))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarOwned(.visible)
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
@@ -403,7 +451,7 @@ struct AgentChatsScreen: View {
                                 .accessibilityIdentifier("agentChats.stopAll")
                         }
                     } label: {
-                        Label("Filter", systemImage: model.scope == .archived ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                        Label("Filter", systemImage: model.scope != .chats ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                     }
                     .accessibilityLabel("Filter")
                     .accessibilityIdentifier("agentChats.filter")
@@ -451,6 +499,15 @@ struct AgentChatsScreen: View {
         case .loaded:
             AgentChatsList(model: model, macName: source.macName, openHere: openHere,
                            openNew: { await source.openAgentChatInNewWorkspace($0) })
+        }
+    }
+
+    private static func scopeTitle(_ scope: AgentChatScope) -> String {
+        switch scope {
+        case .chats: "Agent Chats"
+        case .snoozed: "Snoozed Chats"
+        case .done: "Done Chats"
+        case .archived: "Archived Chats"
         }
     }
 
@@ -538,6 +595,12 @@ struct AgentChatsList: View {
     private var emptyState: some View {
         if !model.query.trimmingCharacters(in: .whitespaces).isEmpty {
             ContentUnavailableView.search(text: model.query)
+        } else if model.scope == .snoozed {
+            ContentUnavailableView("No Snoozed Chats", systemImage: "moon.zzz",
+                                   description: Text("Chats you snooze show here until they wake."))
+        } else if model.scope == .done {
+            ContentUnavailableView("No Done Chats", systemImage: "checkmark.circle",
+                                   description: Text("Chats you mark done or that settle automatically show here."))
         } else if model.scope == .archived {
             ContentUnavailableView("No Archived Chats", systemImage: "archivebox",
                                    description: Text("Chats you archive show here."))
@@ -562,9 +625,56 @@ struct AgentChatsList: View {
                 Task { await model.run(chat) { await openNew(chat) } }
             }
             Divider()
+            if chat.isSnoozed() {
+                Button("Wake Now", systemImage: "sun.max") {
+                    Task { await model.snooze(chat, until: nil) }
+                }
+            } else if !chat.archived {
+                Menu("Snooze", systemImage: "moon.zzz") {
+                    Button("In 1 Hour") { Task { await model.snooze(chat, until: "1h") } }
+                    Button("Tonight") { Task { await model.snooze(chat, until: "tonight") } }
+                    Button("Tomorrow 9 AM") { Task { await model.snooze(chat, until: "tomorrow") } }
+                    Button("Next Week") { Task { await model.snooze(chat, until: "next-week") } }
+                    Button("Until Agent Needs Me") { Task { await model.snooze(chat, until: "until-needed") } }
+                }
+            }
+            if chat.isSettled {
+                Button("Reopen", systemImage: "arrow.uturn.backward") {
+                    Task { await model.setSettled(chat, false) }
+                }
+            } else if !chat.archived {
+                Button("Mark Done", systemImage: "checkmark.circle") {
+                    Task { await model.setSettled(chat, true) }
+                }
+            }
+            Button(chat.neverSettle ? "Allow Auto-Settle" : "Never Auto-Settle",
+                   systemImage: chat.neverSettle ? "checkmark.shield" : "shield") {
+                Task { await model.toggleNeverSettle(chat) }
+            }
+            Divider()
             archiveButton(chat)
         }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if chat.isSnoozed() {
+                Button("Wake", systemImage: "sun.max") {
+                    Task { await model.snooze(chat, until: nil) }
+                }.tint(.orange)
+            } else if !chat.archived {
+                Button("Snooze", systemImage: "moon.zzz") {
+                    Task { await model.snooze(chat, until: "1h") }
+                }.tint(.orange)
+            }
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if chat.isSettled {
+                Button("Reopen", systemImage: "arrow.uturn.backward") {
+                    Task { await model.setSettled(chat, false) }
+                }.tint(.blue)
+            } else if !chat.archived {
+                Button("Done", systemImage: "checkmark.circle") {
+                    Task { await model.setSettled(chat, true) }
+                }.tint(.green)
+            }
             archiveButton(chat).tint(chat.archived ? .blue : .indigo)
         }
         .accessibilityIdentifier("agentChats.row.\(chat.id)")

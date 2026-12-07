@@ -17,9 +17,19 @@ public struct AgentChatListing: Identifiable, Hashable, Sendable {
     public var archived: Bool
     /// The last prompt, for search and the row's second line.
     public var lastPrompt: String?
+    /// Snoozed until a deadline (`tags.snoozedUntil` as Unix ms).
+    public var snoozedUntil: Date?
+    /// Snoozed until the agent needs the person (`tags.snoozedUntil == "needed"`).
+    public var snoozedUntilNeeded: Bool
+    /// Why the chat was settled (`tags.settled`: `"merged"`, `"closed"`, `"idle"`, `"manual"`).
+    public var settledReason: String?
+    /// Per-chat opt-out from automatic settling (`tags.autoSettle == "never"`).
+    public var neverSettle: Bool
 
     public init(id: String, title: String?, harness: String, cwd: String, status: String, updatedAt: Date?,
-                archived: Bool, lastPrompt: String? = nil) {
+                archived: Bool, lastPrompt: String? = nil,
+                snoozedUntil: Date? = nil, snoozedUntilNeeded: Bool = false,
+                settledReason: String? = nil, neverSettle: Bool = false) {
         self.id = id
         self.title = title
         self.harness = harness
@@ -28,7 +38,19 @@ public struct AgentChatListing: Identifiable, Hashable, Sendable {
         self.updatedAt = updatedAt
         self.archived = archived
         self.lastPrompt = lastPrompt
+        self.snoozedUntil = snoozedUntil
+        self.snoozedUntilNeeded = snoozedUntilNeeded
+        self.settledReason = settledReason
+        self.neverSettle = neverSettle
     }
+
+    public func isSnoozed(at now: Date = Date()) -> Bool {
+        if snoozedUntilNeeded { return true }
+        guard let snoozedUntil else { return false }
+        return now < snoozedUntil
+    }
+
+    public var isSettled: Bool { settledReason != nil }
 
     /// The title the list shows (the Mac's `handlers.agentChats.untitled`).
     public var displayTitle: String {
@@ -51,9 +73,11 @@ public struct AgentChatPage: Hashable, Sendable {
     }
 }
 
-/// Which chats the list shows: the Mac's lists (archived hidden), or its archived ones.
+/// Which chats the list shows: active Chats, Snoozed, Done (settled), or plain Archived.
 public enum AgentChatScope: String, CaseIterable, Hashable, Sendable {
     case chats = "Chats"
+    case snoozed = "Snoozed"
+    case done = "Done"
     case archived = "Archived"
 }
 
@@ -61,10 +85,16 @@ extension AgentChatListing {
     /// The chats of `scope` that match `query`, in the given (newest first) order. A query
     /// matches the title, the folder, the agent and the last prompt, as the Mac's chats page
     /// searches title, folder and harness; every word must match (case and accents ignored).
-    public static func filter(_ chats: [AgentChatListing], scope: AgentChatScope, query: String) -> [AgentChatListing] {
+    public static func filter(_ chats: [AgentChatListing], scope: AgentChatScope, query: String, now: Date = Date()) -> [AgentChatListing] {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         return chats.filter { chat in
-            guard chat.archived == (scope == .archived) else { return false }
+            let matchesScope: Bool = switch scope {
+            case .chats: !chat.archived && !chat.isSnoozed(at: now)
+            case .snoozed: !chat.archived && chat.isSnoozed(at: now)
+            case .done: chat.archived && chat.isSettled
+            case .archived: chat.archived && !chat.isSettled
+            }
+            guard matchesScope else { return false }
             guard !words.isEmpty else { return true }
             let haystack = [chat.displayTitle, chat.cwd, chat.harness, chat.lastPrompt ?? ""].joined(separator: "\n")
             return words.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
@@ -139,6 +169,12 @@ public protocol AgentChatsBackend: AnyObject {
     func openAgentChatInNewWorkspace(_ chat: AgentChatListing, on macID: String) async throws -> Workspace
     /// Archive (true) or Unarchive (false) on the Mac; returns the chat as the Mac has it now.
     func setAgentChatArchived(_ chat: AgentChatListing, archived: Bool, on macID: String) async throws -> AgentChatListing
+    /// Snooze (`until`: preset/ms/`"needed"`) or wake (`until == nil`) via `_acpmux/snooze`.
+    func snoozeAgentChat(_ chat: AgentChatListing, until: String?, on macID: String) async throws -> AgentChatListing
+    /// Settle (mark done: `settled: true`) or reopen (`settled: false`) via `_acpmux/settle`.
+    func setAgentChatSettled(_ chat: AgentChatListing, settled: Bool, on macID: String) async throws -> AgentChatListing
+    /// Toggle per-chat auto-settle opt-out via `_acpmux/auto_settle`.
+    func setAgentChatNeverSettle(_ chat: AgentChatListing, never: Bool, on macID: String) async throws -> AgentChatListing
     /// Open Chat Folder in Terminal: a new terminal tab beside the chat's tab, in the chat's
     /// folder. Returns it once the Mac lists it.
     func openChatFolderInTerminal(_ tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab
@@ -166,6 +202,15 @@ extension AgentChatsBackend {
         AgentChatChanges(revision: revision, ids: [])
     }
     public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? { nil }
+    public func snoozeAgentChat(_ chat: AgentChatListing, until: String?, on macID: String) async throws -> AgentChatListing {
+        throw WorkspaceCreationError(String(localized: "Snooze isn't available on this Mac."), isForPerson: true)
+    }
+    public func setAgentChatSettled(_ chat: AgentChatListing, settled: Bool, on macID: String) async throws -> AgentChatListing {
+        throw WorkspaceCreationError(String(localized: "Settle isn't available on this Mac."), isForPerson: true)
+    }
+    public func setAgentChatNeverSettle(_ chat: AgentChatListing, never: Bool, on macID: String) async throws -> AgentChatListing {
+        throw WorkspaceCreationError(String(localized: "Auto-settle settings aren't available on this Mac."), isForPerson: true)
+    }
 }
 
 /// One of the Mac's acpmux chats as Toggle Terminal and Chat pairs it with a terminal: the harness

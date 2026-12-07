@@ -23,6 +23,14 @@ public final class AgentPriorityMarks {
         public var collapsed = false
         /// The Archived fold is open (folded by default).
         public var archivedOpen = false
+        /// The Snoozed fold is open (folded by default).
+        public var snoozedOpen = false
+        /// The Done fold is open (folded by default).
+        public var doneOpen = false
+        /// Optimistically woken sessions awaiting daemon tag clear.
+        public var woken: Set<String> = []
+        /// Per-chat never-settle optimistic overrides awaiting daemon confirm.
+        public var neverSettle: [String: Bool] = [:]
         /// Session id to the place (0 is the top) the person dragged it to: it shows there until
         /// they drag it again, whatever its state (Leo 2026-10-21).
         public var placed: [String: Int] = [:]
@@ -32,11 +40,29 @@ public final class AgentPriorityMarks {
         public nonisolated struct Snooze: Codable, Hashable, Sendable {
             public var stamp: String
             public var until: Date
+            public var untilNeeded: Bool
+
+            public init(stamp: String, until: Date, untilNeeded: Bool = false) {
+                self.stamp = stamp
+                self.until = until
+                self.untilNeeded = untilNeeded
+            }
+
+            enum CodingKeys: String, CodingKey { case stamp, until, untilNeeded }
+
+            public init(from decoder: any Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                stamp = try c.decode(String.self, forKey: .stamp)
+                until = try c.decode(Date.self, forKey: .until)
+                untilNeeded = try c.decodeIfPresent(Bool.self, forKey: .untilNeeded) ?? false
+            }
         }
 
         public init() {}
 
-        enum CodingKeys: String, CodingKey { case pinned, read, snoozed, archived, collapsed, placed, archivedOpen, filter }
+        enum CodingKeys: String, CodingKey {
+            case pinned, read, snoozed, archived, collapsed, placed, archivedOpen, snoozedOpen, doneOpen, filter
+        }
 
         /// Each mark may be missing: marks saved by an older build still load.
         public init(from decoder: any Decoder) throws {
@@ -47,14 +73,25 @@ public final class AgentPriorityMarks {
             archived = try c.decodeIfPresent(Set<String>.self, forKey: .archived) ?? []
             collapsed = try c.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
             archivedOpen = try c.decodeIfPresent(Bool.self, forKey: .archivedOpen) ?? false
+            snoozedOpen = try c.decodeIfPresent(Bool.self, forKey: .snoozedOpen) ?? false
+            doneOpen = try c.decodeIfPresent(Bool.self, forKey: .doneOpen) ?? false
             placed = try c.decodeIfPresent([String: Int].self, forKey: .placed) ?? [:]
             // A filter a later build added reads as All here.
             filter = (try? c.decodeIfPresent(SidebarPriorityFilter.self, forKey: .filter)) ?? .all
         }
 
         public func isSnoozed(_ id: String, stamp: String, now: Date) -> Bool {
+            if woken.contains(id) { return false }
             guard let snooze = snoozed[id] else { return false }
-            return snooze.stamp == stamp && now < snooze.until
+            guard snooze.stamp == stamp else { return false }
+            return snooze.untilNeeded || now < snooze.until
+        }
+
+        /// Combined snooze check across local marks and daemon tags.
+        public func isLaneSnoozed(_ lane: AgentActivityLane, now: Date) -> Bool {
+            if woken.contains(lane.id) { return false }
+            if isSnoozed(lane.id, stamp: AgentPriorityMarks.stamp(lane), now: now) { return true }
+            return lane.isSnoozed(at: now)
         }
     }
 
@@ -100,8 +137,39 @@ public final class AgentPriorityMarks {
     }
 
     public func snooze(_ lane: AgentActivityLane, for duration: TimeInterval = 60 * 60, now: Date = Date()) {
+        state.woken.remove(lane.id)
         state.snoozed[lane.id] = State.Snooze(stamp: Self.stamp(lane), until: now.addingTimeInterval(duration))
     }
+
+    public func snooze(_ lane: AgentActivityLane, target: SnoozeTarget) {
+        state.woken.remove(lane.id)
+        switch target {
+        case .until(let date):
+            state.snoozed[lane.id] = State.Snooze(stamp: Self.stamp(lane), until: date, untilNeeded: false)
+        case .untilNeeded:
+            state.snoozed[lane.id] = State.Snooze(stamp: Self.stamp(lane), until: .distantFuture, untilNeeded: true)
+        }
+    }
+
+    /// Wakes a snoozed chat immediately (clearing local mark and suppressing stale daemon snooze tag until synced).
+    public func wake(_ id: String) {
+        state.snoozed.removeValue(forKey: id)
+        state.woken.insert(id)
+    }
+
+    /// Clears a pending optimistic wake once the daemon confirmed (or refused).
+    public func clearWoken(_ id: String) { state.woken.remove(id) }
+
+    /// Records an optimistic per-chat Never Auto-Settle override (nil clears the override).
+    public func setNeverSettle(_ id: String, never: Bool?) {
+        state.neverSettle[id] = never
+    }
+
+    /// Opens or folds the Snoozed fold.
+    public func setSnoozedOpen(_ open: Bool) { state.snoozedOpen = open }
+
+    /// Opens or folds the Done fold.
+    public func setDoneOpen(_ open: Bool) { state.doneOpen = open }
 
     /// Hides the chat; its pin stays until acpmux stops listing it, so a refused archive keeps it.
     public func archive(_ id: String) { if !state.archived.contains(id) { state.archived.insert(id) } }
@@ -135,6 +203,8 @@ public final class AgentPriorityMarks {
         next.archived.formIntersection(ids)
         next.read = next.read.filter { ids.contains($0.key) }
         next.snoozed = next.snoozed.filter { ids.contains($0.key) }
+        next.woken.formIntersection(ids)
+        next.neverSettle = next.neverSettle.filter { ids.contains($0.key) }
         next.placed = next.placed.filter { ids.contains($0.key) }
         guard next != state else { return }
         state = next
