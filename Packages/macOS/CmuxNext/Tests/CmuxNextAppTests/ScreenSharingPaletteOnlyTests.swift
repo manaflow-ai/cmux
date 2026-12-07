@@ -49,6 +49,11 @@ struct ScreenSharingPaletteOnlyTests {
         #expect(screenItems.count == 1)
         #expect(screenItems.allSatisfy { $0.isHidden && $0.allowsKeyEquivalentWhenHidden })
         #expect(screenItems.first?.keyEquivalent.lowercased() == "s", "Cmd-Shift-S works from the menu bar in every window")
+        // AppKit validates the item before File opens and before a key equivalent runs: it stays hidden.
+        for item in screenItems {
+            item.menu?.update()
+            #expect(item.isHidden, "validation shows Screen Sharing in File again")
+        }
         #expect(Self.runs(bar).contains("remote.connect"), "File is drawn")
     }
 

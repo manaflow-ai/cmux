@@ -113,9 +113,11 @@ final class ActionMenuTarget: NSObject, NSMenuItemValidation {
         // action a setting turns off (`browser.import.enabled`) or one hidden from menus for now (the
         // space rows while the person has one space; its key still runs it, through the key router).
         let canonical = registry.canonicalID(for: payload.id)
-        menuItem.isHidden = registry.disabledFeature(for: payload.id) != nil || registry.settingOffReason(canonical) != nil
+        let off = registry.disabledFeature(for: payload.id) != nil || registry.settingOffReason(canonical) != nil
             || ActionTargetVisibility.isHiddenFromMenus(canonical, in: registry)
-        if menuItem.isHidden { return false }
+        // A palette-only action's item (``ActionRegistry/makeMainMenuItem(for:)``) stays hidden and enabled: it holds the key.
+        menuItem.isHidden = off || canonical.isPaletteOnly
+        if off { return false }
         // A standalone key window claims the run: its close items stay
         // enabled (they close it), actions on main window content are off.
         var invocation = ActionInvocation(target: payload.target, arguments: payload.arguments)
