@@ -15,6 +15,12 @@ use crate::agent_link::AgentLink;
 const OWNER_QUERY_BYTES: usize = 1024;
 const OWNER_REPLY_BYTES: usize = 32 * 1024;
 
+#[cfg(test)]
+thread_local! {
+    /// The rows of this daemon's own chats a lookup built (`located_summaries_for`).
+    static LOCATED_OWN_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl Hub {
     /// Validates the selector on the owner-query `_acpmux/resolve` ingress.
     pub(crate) fn validate_owner_selector(query: &str) -> Result<&str, RpcError> {
@@ -279,10 +285,22 @@ impl Hub {
         closed: bool,
         own_only: bool,
     ) -> Vec<Value> {
+        #[cfg(test)]
+        let counted = |_: &Arc<Session>| LOCATED_OWN_ROWS.with(|c| c.set(c.get() + 1));
+        #[cfg(not(test))]
+        let counted = |_: &Arc<Session>| ();
         let mut v: Vec<Value> = if closed {
-            self.sessions().iter().map(|s| self.cached_closed_summary(s, true)).collect()
+            self.sessions()
+                .iter()
+                .inspect(|s| counted(s))
+                .map(|s| self.cached_closed_summary(s, true))
+                .collect()
         } else {
-            self.indexed_live_sessions().iter().map(|s| self.session_summary(s)).collect()
+            self.indexed_live_sessions()
+                .iter()
+                .inspect(|s| counted(s))
+                .map(|s| self.session_summary(s))
+                .collect()
         };
         if !own_only {
             // A hub move keeps the chat's id, so a peer's or the hub's row with the id of a chat
