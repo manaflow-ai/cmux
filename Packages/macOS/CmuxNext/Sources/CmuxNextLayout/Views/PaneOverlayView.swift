@@ -156,7 +156,7 @@ final class PaneOverlayView: NSView {
     /// Whether the hairline border is showing (for `debug.layers`).
     var showsBorder: Bool { showsContentFrame && border.opacity > 0 }
 
-    private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    private var scale: CGFloat { window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
 
     /// The layers follow the frame in the same call. The root sets this
     /// view's frame from the layout pass (or animation frame) that places

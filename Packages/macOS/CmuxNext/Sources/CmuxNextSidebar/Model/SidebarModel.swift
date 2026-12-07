@@ -20,21 +20,26 @@ public final class SidebarModel {
             access(keyPath: \.sections)
             return storedSections
         }
-        set {
-            // A group's indent comes only from the groups this list holds (`resolvingGroupDepths`).
-            let newValue = newValue.map { $0.resolvingGroupDepths() }
-            // An unchanged set is no structural change (an intent that edits nothing).
-            guard newValue != storedSections else { return }
-            if !isReprojecting { sourceSections = newValue; sourceRowPatches.removeAll(keepingCapacity: true) }
-            let paths = Self.groupPaths(in: newValue)
-            withMutation(keyPath: \.sections) {
-                storedSections = newValue
-                groupPaths = paths
-                sectionsRevision &+= 1
-                structureRevision = sectionsRevision
-            }
-            rowIndex = nil
+        set { store(newValue, change: nil) }
+    }
+
+    /// Stores `newValue` as a structural set. `change`: the set's differences from the stored sections when the
+    /// caller found them already (`reprojectSections`), so the rows are not read a second time.
+    private func store(_ newValue: [SidebarSection], change: RustSidebarSections.Pair?) {
+        // A group's indent comes only from the groups this list holds (`resolvingGroupDepths`).
+        let newValue = newValue.map { $0.resolvingGroupDepths() }
+        // An unchanged set is no structural change (an intent that edits nothing). Found by each section's changed
+        // window: a row that is a copy of the stored one is not compared field by field.
+        guard !(change ?? RustSidebarSections.Pair(from: storedSections, to: newValue)).isSame else { return }
+        if !isReprojecting { sourceSections = newValue; sourceRowPatches.removeAll(keepingCapacity: true) }
+        let paths = Self.groupPaths(in: newValue)
+        withMutation(keyPath: \.sections) {
+            storedSections = newValue
+            groupPaths = paths
+            sectionsRevision &+= 1
+            structureRevision = sectionsRevision
         }
+        rowIndex = nil
     }
     /// Rust-owned projection settings. The document remains the placement owner.
     public var sectionCustomization = SidebarProjectionCustomization.defaults {
@@ -580,66 +585,39 @@ public final class SidebarModel {
         arrangedSectionIDs = docDrag?.document?.shown?.layout.sections.map(\.id) ?? []
         arrangedCustomization = sectionCustomization
         let next = holdingLaunchOrder(Self.folding(Self.hidingItems(hiddenItemRefs, in: shown), collapsedSections).map { $0.resolvingGroupDepths() })
-        if writesRowsInPlace(next) { return }
+        // How the set differs from the stored sections, found once (each section's changed window): the in-place row
+        // write, the loose-row rules and the store all read it, and none compares or hashes the rows again.
+        let from = sectionsRevision, pair = RustSidebarSections.Pair(from: storedSections, to: next) // one skeleton per set
+        if writesRowsInPlace(pair) { return }
         // A set that only adds one loose workspace row (Cmd-N's stand-in, a scripted create): the list splices that row
         // into the layout it shows (`rowInsertion`, SIDEBAR INSERT 2), no layout of every row.
-        let from = sectionsRevision, pair = RustSidebarSections.Pair(from: storedSections, to: next) // one skeleton per set
         let added = filterText.isEmpty ? SidebarSection.looseInsertion(pair) : nil
         // A set that only closes or moves one loose workspace row: the list takes it out (and puts it back) the same way.
         let removal = splicesRemovals && filterText.isEmpty && added == nil ? looseRemoval(pair) : nil
         // A set that adds and closes several loose rows (a batch of sessions started and ended, a row moved to another
         // computer's list): the list takes each out and splices each in the same way (cmuxterm-hq#13493).
         let edits = splicesEdits && filterText.isEmpty && added == nil && removal == nil ? looseEdits(pair) : nil
-        setDisplayedSections(next) // the setter skips an unchanged list
+        setDisplayedSections(next, change: pair) // the store skips an unchanged list
         rowEdits = edits.map { SidebarLooseEdits(from: from, to: sectionsRevision, content: contentRevision, sections: $0) }
-        rowInsertion = added.map { SidebarRowInsertion(from: from, to: sectionsRevision, content: contentRevision, section: storedSections[$0.section], node: $0.node) }
+        rowInsertion = added.map {
+            SidebarRowInsertion(from: from, to: sectionsRevision, content: contentRevision, section: storedSections[$0.section], node: $0.node,
+                                before: pair.old[$0.section])
+        }
         rowRemoval = removal.map { removal in
             let insertion = removal.insertion.map {
-                SidebarRowInsertion(from: from, to: sectionsRevision, content: contentRevision, section: $0.section, node: $0.node)
+                SidebarRowInsertion(from: from, to: sectionsRevision, content: contentRevision, section: $0.section, node: $0.node, before: $0.before)
             }
             return SidebarRowRemoval(from: from, to: sectionsRevision, content: contentRevision, section: removal.section,
-                                     node: removal.node, workspace: removal.workspace, insertion: insertion)
+                                     node: removal.node, workspace: removal.workspace, insertion: insertion, before: removal.before)
         }
     }
 
     /// Applies a derived display update without replacing the unfiltered
     /// document source used by a later settings re-projection.
-    func setDisplayedSections(_ next: [SidebarSection]) {
+    func setDisplayedSections(_ next: [SidebarSection], change: RustSidebarSections.Pair? = nil) {
         isReprojecting = true
         defer { isReprojecting = false }
-        sections = next
-    }
-
-    /// Whether `sections` list workspace `id` once (a scan that stops at a second listing; no index is built).
-    private static func listsOnce(_ id: WorkspaceID, in sections: [SidebarSection]) -> Bool {
-        var seen = 0
-        for section in sections {
-            for node in section.nodes {
-                switch node {
-                case let .workspace(ws): if ws.id == id { seen += 1 }
-                case let .group(group): seen += group.workspaces.lazy.filter { $0.id == id }.count
-                case .item: break
-                }
-                if seen > 1 { return false }
-            }
-        }
-        return seen == 1
-    }
-
-    /// The one loose workspace row `next` takes out of the stored sections, or moves, with nothing else changed: the
-    /// section the removal leaves, the row's old node index, its workspace, and for a move its section and node in
-    /// `next`. Nil for any other change, or for a workspace listed more than once (another listing would take its row).
-    private func looseRemoval(_ pair: RustSidebarSections.Pair)
-        -> (section: SidebarSection, node: Int, workspace: SidebarWorkspace, insertion: (section: SidebarSection, node: Int)?)? {
-        let (old, next) = (pair.old, pair.new)
-        if let gone = SidebarSection.looseRemoval(pair), case let .workspace(ws) = old[gone.section].nodes[gone.node],
-           Self.listsOnce(ws.id, in: old) {
-            return (next[gone.section], gone.node, ws, nil)
-        }
-        guard let move = SidebarSection.looseMove(pair),
-              case let .workspace(ws) = old[move.removal.section].nodes[move.removal.node],
-              Self.listsOnce(ws.id, in: old) else { return nil }
-        return (move.middle[move.removal.section], move.removal.node, ws, (next[move.insertion.section], move.insertion.node))
+        store(next, change: change)
     }
 
     /// The last structural set when it only added one loose workspace row (`setSections`); the list reads it at the
@@ -655,38 +633,13 @@ public final class SidebarModel {
     /// Off, a batch of adds and closes lays the list out in full as before the batch splice (a bench's before numbers).
     @ObservationIgnored var splicesEdits = true
 
-    /// The loose rows `next` takes out of the stored sections and adds, per changed section, when nothing else changed
-    /// and each such workspace is listed once: taken out where it was listed, added where it was not, or both for a
-    /// move to another section. Nil for any other change. A walk of the changed sections' nodes and the row index.
-    private func looseEdits(_ pair: RustSidebarSections.Pair) -> [SidebarLooseEdits.Section]? {
-        let (old, next) = (pair.old, pair.new)
-        guard let edits = SidebarSection.looseEdits(pair) else { return nil }
-        var gone: Set<WorkspaceID> = [], added: Set<WorkspaceID> = []
-        var sections: [SidebarLooseEdits.Section] = []
-        for edit in edits {
-            var removed: [SidebarWorkspace] = []
-            for k in edit.removed {
-                guard case let .workspace(ws) = old[edit.section].nodes[k], listedPaths(of: ws.id).count == 1,
-                      gone.insert(ws.id).inserted else { return nil }
-                removed.append(ws)
-            }
-            for k in edit.inserted {
-                guard case let .workspace(ws) = next[edit.section].nodes[k], added.insert(ws.id).inserted else { return nil }
-            }
-            sections.append(SidebarLooseEdits.Section(section: next[edit.section], removedNodes: edit.removed, removed: removed,
-                                                    insertedNodes: edit.inserted))
-        }
-        // An added workspace is new to the list, or one this set takes out of its other place (a move).
-        for id in added where !gone.contains(id) { guard listedPaths(of: id).isEmpty else { return nil } }
-        return sections
-    }
-
     /// Writes `next` when it changes only listed rows' content, every row in its place (a create's stand-in row
     /// becoming its workspace's row, SIDEBAR INSERT): in place and told to `onRowsPatched`, as `patchWorkspaces` does,
     /// so the list lays out no row and the cost is the changed rows', never every row's. False, writing nothing, for a
     /// structural change, a filter, a row that moves (`movesRows`) or a workspace listed twice.
-    private func writesRowsInPlace(_ next: [SidebarSection]) -> Bool {
-        guard filterText.isEmpty, let changes = SidebarSection.rowContentChanges(from: storedSections, to: next) else { return false }
+    private func writesRowsInPlace(_ pair: RustSidebarSections.Pair) -> Bool {
+        let next = pair.new
+        guard filterText.isEmpty, let changes = SidebarSection.rowContentChanges(pair) else { return false }
         guard !changes.isEmpty else { return true } // nothing changed
         for change in changes {
             guard listedPaths(of: change.new.id).count == 1, !movesRows(from: change.old, to: change.new),

@@ -15,7 +15,7 @@ there (teamleaderleo/glaeda scripts/glaeda-cmux-runner-hook TRUSTED_NEXT_SIGNING
 2. Any other event or ref (a dispatch, main's schedule) takes the same route: glaeda admits only the exact
    nightly-next push on the signer, so such a job is refused and fails closed rather than reaching a shared mini.
    republish-nightly-deltas is the exception (test_nightly_trusted_routing.RESERVED_LINUX_CONTROLS): on every ref
-   and attempt it takes the nightly's reserved Linux label cmux-gcp-nightly-x64, which no pull request job may name,
+   and attempt it takes the nightly's reserved Linux label cmux-need-xl, which no pull request job may name,
    so its rate-limit waits never hold the signer. #75070 folded its signer arm (vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER,
    set nowhere) out, and #75351 moved the JIT label it took (offline under the cost ceiling) to the reserved one.
 3. One-mini mode (vars.CI_NIGHTLY_MINI set, tests/test_nightly_one_mini.py) overrides 2: Lawrence,
@@ -27,7 +27,7 @@ there (teamleaderleo/glaeda scripts/glaeda-cmux-runner-hook TRUSTED_NEXT_SIGNING
 5. The GitHub-release upload (publish-nightly-next-github) is no signing job: it holds the release App key and
    signs nothing, and on the signer it held cmux15 whole while the next signs waited (run 41900945757; 289-406 s a
    build in runs 42547726872-42563930397). Leo, 2026-11-08: "no. if this is still a good idea, we can still do
-   it." It runs on an ephemeral one-job JIT VM (cmux-gcp-nightly-jit-x64, every attempt; GitHub-hosted Ubuntu until
+   it." It runs on an ephemeral one-job JIT VM (cmux-need-secret-nightly, every attempt; GitHub-hosted Ubuntu until
    2026-11-21) in release-next, as publish-release-notes does with the same key, and never on a mini, shared or not.
 """
 

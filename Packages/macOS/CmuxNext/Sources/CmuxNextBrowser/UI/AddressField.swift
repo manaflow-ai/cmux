@@ -9,7 +9,9 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
     override var densityFont: NSFont { OmnibarStyle.font }
     /// The bar's inks (`OmnibarInk`), not the theme's: the field draws on the bar's fill, glass or card.
     override var themedTextColor: NSColor { OmnibarStyle.textPrimary } // theme-scoped
-    override var themedPlaceholderColor: NSColor { OmnibarStyle.textSecondary } // theme-scoped
+    override var themedPlaceholderColor: NSColor { // theme-scoped
+        isInNewTabRow ? OmnibarStyle.newTabMutedInk : OmnibarStyle.textSecondary
+    }
     /// The theme's caret when it reads on the bar, else the primary ink.
     override var themedCaretColor: NSColor { // theme-scoped
         let ink = OmnibarStyle.ink

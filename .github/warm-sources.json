@@ -65,7 +65,7 @@
     "shotdiff.yml:shotdiff": {"class": "linux-rust", "warm": [], "exempt": "cold: builds and tests the release cmux-shotdiff crate without a shared Cargo target"},
     "cloud-journey-pr.yml:seed": {"class": "linux-rust", "warm": ["actions-cache"]},
     "nightly-pr-build.yml:swift-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse", "actions-cache"]},
-    "cmux-next.yml:fast-tier-fleet-mac": {"class": "mac-test", "warm": ["deriveddata-reuse"]},
+    "cmux-next.yml:fast-tier-mac-fleet": {"class": "mac-test", "warm": ["deriveddata-reuse"]},
     "migrate-journey-pr.yml:migrate": {"class": "linux-rust", "warm": ["actions-cache"]},
     "nightly.yml:nightly-next-hedge": {"class": "mac-sign", "warm": ["deriveddata-reuse", "ssd-cas", "actions-cache"]},
     "stable-next-update-e2e.yml:update": {"class": "mac-build", "warm": [], "exempt": "downloads the published Stable build and updates it end to end; compiles no app or package"},
