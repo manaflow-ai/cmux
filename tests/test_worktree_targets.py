@@ -208,7 +208,7 @@ class TargetsTests(unittest.TestCase):
         trunk = f.farm / "trunk-clone"
         other = f.farm / "other-project"
         for path, url in ((clone, GITHUB), (trunk, GITHUB), (other, "https://github.com/acme/elsewhere.git")):
-            subprocess.run(["git", "clone", "-q", str(f.origin), str(path)], check=True, env=f.env())
+            subprocess.run(["git", "clone", "-q", "-b", "main", str(f.origin), str(path)], check=True, env=f.env())
             git(path, "config", "remote.origin.url", url)
             (path / "cmux-tui").mkdir(exist_ok=True)
         git(clone, "checkout", "-q", "-b", "feature")
