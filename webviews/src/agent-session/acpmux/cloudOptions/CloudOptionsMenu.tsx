@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useState } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { openCloudEnvironment } from "../cloudEnvironment";
@@ -15,8 +15,6 @@ import { cloudOptionsFace, cloudSizeCompact, type CloudSnapshotRow } from "./clo
 import { useDefaultCloudSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
 import { EnvQuickSection } from "./EnvQuickSection";
-import { McpSection } from "./McpSection";
-import { setMcpSettingsOpener } from "./mcpSettingsOpener";
 import { SnapshotSection } from "./SnapshotSection";
 import { TeamSection } from "./TeamSection";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
@@ -95,16 +93,6 @@ export function CloudOptionsMenu({
       openAppLink(settingsLink(environment ? `${SETTINGS_PATHS[section]}/${environment}` : SETTINGS_PATHS[section])),
     );
   };
-  const openSettingsRef = useRef(openSettings);
-  useEffect(() => {
-    openSettingsRef.current = openSettings;
-  });
-
-  // The MCP section's "Manage" row: Settings > Integrations > Connections.
-  useEffect(() => {
-    setMcpSettingsOpener(() => openSettingsRef.current("connections"));
-    return () => setMcpSettingsOpener(undefined);
-  }, []);
 
   const upgrade = (planId: CloudPlanId) => {
     setOpen(false);
@@ -221,13 +209,6 @@ export function CloudOptionsMenu({
               call={call}
               onOpenSetup={(environment) => openSettings("projects", environment)}
             />
-          </Submenu>
-          <Submenu
-            className="acpmux-cloud-options-sub"
-            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
-            label={<SubmenuRowLabel icon="extension" label={t("cloudOptions.mcp.title")} />}
-          >
-            <McpSection {...section} bare />
           </Submenu>
         </MenuPopup>
       </Menu>

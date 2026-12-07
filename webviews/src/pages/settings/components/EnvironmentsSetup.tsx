@@ -17,6 +17,7 @@ import {
   nestedEnvDirectoriesFromFiles,
   normalizeDirectory,
   readDirectoryEnvVars,
+  renameDirectoryEnvFile,
   ROOT_DIRECTORY,
   writeDirectoryEnvVars,
 } from "../../cloud/environmentDirectories";
@@ -520,6 +521,8 @@ function DirectoryEnvironmentValues({
   const [addedDirs, setAddedDirs] = useState<string[]>([]);
   const [addingDir, setAddingDir] = useState(false);
   const [dirInput, setDirInput] = useState("");
+  const [renamingDir, setRenamingDir] = useState<string | null>(null);
+  const [renameInput, setRenameInput] = useState("");
   const [nestedRows, setNestedRows] = useState<VariableDraft[]>([]);
 
   const directories = useMemo(() => {
@@ -555,6 +558,31 @@ function DirectoryEnvironmentValues({
     setAddedDirs((now) => now.filter((item) => item !== dir));
     store.edit({ files: writeDirectoryEnvVars(draft.files, dir, []) });
     if (directory === dir) setDirectory(ROOT_DIRECTORY);
+  };
+
+  const confirmRenameDirectory = () => {
+    const oldDir = renamingDir;
+    setRenamingDir(null);
+    if (!oldDir) return;
+    const nextDir = normalizeDirectory(renameInput);
+    setRenameInput("");
+    if (!nextDir || nextDir === ROOT_DIRECTORY || nextDir === oldDir) return;
+    setAddedDirs((now) => [...now.filter((item) => item !== oldDir && item !== nextDir), nextDir]);
+    const activePairs =
+      directory === oldDir
+        ? nestedRows.filter((row) => row.name.trim() !== "").map((row) => ({ name: row.name.trim(), value: row.value }))
+        : undefined;
+    const nextFiles = renameDirectoryEnvFile(draft.files, oldDir, nextDir, activePairs);
+    store.edit({ files: nextFiles });
+    if (directory === oldDir) {
+      setDirectory(nextDir);
+      const nextPairs = readDirectoryEnvVars(nextFiles, nextDir);
+      setNestedRows([
+        ...nextPairs.map((pair): VariableDraft => ({ id: rowId(), name: pair.name, value: pair.value })),
+        { id: rowId(), name: "", value: "" },
+      ]);
+    }
+    onCommit();
   };
 
   const commitNestedRows = (nextList: VariableDraft[]) => {
@@ -594,28 +622,65 @@ function DirectoryEnvironmentValues({
         {directories.map((dir) => {
           const active = dir === directory;
           const isRoot = dir === ROOT_DIRECTORY;
+          const isRenaming = !isRoot && renamingDir === dir;
           return (
             <span key={dir || "/"} className="project-setup-dir-tab-wrap" data-active={active ? "" : undefined}>
-              <button
-                type="button"
-                role="tab"
-                className="project-setup-dir-tab"
-                aria-selected={active}
-                data-project-setup-dir={dir || "/"}
-                onClick={() => selectDirectory(dir)}
-              >
-                {dir || "/"}
-              </button>
-              {!isRoot && (
-                <button
-                  type="button"
-                  className="project-setup-dir-close"
-                  aria-label={`${t(L.envRemove)} ${dir}`}
-                  data-project-setup-dir-remove={dir}
-                  onClick={() => removeDirectory(dir)}
-                >
-                  ×
-                </button>
+              {isRenaming ? (
+                <Input
+                  className="field project-setup-dir-input"
+                  type="text"
+                  ref={(node) => {
+                    if (node && node.ownerDocument.activeElement !== node) {
+                      node.focus();
+                      if ("select" in node && typeof node.select === "function") node.select();
+                    }
+                  }}
+                  aria-label={t(L.envVariables)}
+                  data-project-setup-dir-rename={dir}
+                  value={renameInput}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      setRenamingDir(null);
+                      setRenameInput("");
+                    } else if (event.key === "Enter") {
+                      event.preventDefault();
+                      confirmRenameDirectory();
+                    }
+                  }}
+                  onBlur={confirmRenameDirectory}
+                  onChange={(event) => setRenameInput(event.target.value)}
+                />
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    role="tab"
+                    className="project-setup-dir-tab"
+                    aria-selected={active}
+                    data-project-setup-dir={dir || "/"}
+                    onClick={() => selectDirectory(dir)}
+                    onDoubleClick={() => {
+                      if (isRoot) return;
+                      setAddingDir(false);
+                      setRenamingDir(dir);
+                      setRenameInput(dir);
+                    }}
+                  >
+                    {dir || "/"}
+                  </button>
+                  {!isRoot && (
+                    <button
+                      type="button"
+                      className="project-setup-dir-close"
+                      aria-label={`${t(L.envRemove)} ${dir}`}
+                      data-project-setup-dir-remove={dir}
+                      onClick={() => removeDirectory(dir)}
+                    >
+                      ×
+                    </button>
+                  )}
+                </>
               )}
             </span>
           );

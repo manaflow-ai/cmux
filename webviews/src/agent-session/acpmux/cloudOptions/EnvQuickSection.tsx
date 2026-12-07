@@ -7,12 +7,14 @@ import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/en
 import { DOTENV_LINE_BREAK, parseDotenv } from "../../../pages/shared/dotenv";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
+import { useScrollEdges } from "../../../ui/scrollEdges";
 import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import {
   buildQuickDirectoryPatch,
+  buildQuickDirectoryRenamePatch,
   folderDisplayName,
   MASKED_VALUE,
   matchingFolderEnvironment,
@@ -98,6 +100,7 @@ export function EnvQuickSection({
   onOpenSetup,
 }: EnvQuickSectionProps) {
   const t = useT();
+  const scrollEdges = useScrollEdges();
   const listNodeRef = useRef<HTMLUListElement | null>(null);
   const [slotCount, setSlotCount] = useState(1);
   const slotCountRef = useRef(1);
@@ -112,6 +115,8 @@ export function EnvQuickSection({
   const [addedDirs, setAddedDirs] = useState<string[]>([]);
   const [addingDir, setAddingDir] = useState(false);
   const [dirInput, setDirInput] = useState("");
+  const [renamingDir, setRenamingDir] = useState<string | null>(null);
+  const [renameInput, setRenameInput] = useState("");
   const [rows, setRows] = useState<QuickEnvRow[]>(() => {
     if (!useCache || !cachedNativeEnvironments) return [];
     const env = quickEnvironment(cachedNativeEnvironments, value.environment, cwd, repo);
@@ -169,9 +174,13 @@ export function EnvQuickSection({
     return [...merged];
   }, [environment, addedDirs]);
 
-  const attachList = useCallback((node: HTMLUListElement | null) => {
-    listNodeRef.current = node;
-  }, []);
+  const attachList = useCallback(
+    (node: HTMLUListElement | null) => {
+      listNodeRef.current = node;
+      scrollEdges(node);
+    },
+    [scrollEdges],
+  );
 
   useEffect(() => {
     const el = listNodeRef.current;
@@ -335,6 +344,67 @@ export function EnvQuickSection({
     switchDirectory(normalized);
   };
 
+  const startRenameDirectory = (dir: string) => {
+    if (dir === ROOT_DIRECTORY || readOnly) return;
+    setAddingDir(false);
+    setRenamingDir(dir);
+    setRenameInput(dir);
+  };
+
+  const confirmRenameDirectory = () => {
+    const oldDir = renamingDir;
+    setRenamingDir(null);
+    if (!oldDir) return;
+    const nextDir = normalizeDirectory(renameInput);
+    setRenameInput("");
+    if (!nextDir || nextDir === ROOT_DIRECTORY || nextDir === oldDir) return;
+    setAddedDirs((now) => {
+      const filtered = now.filter((item) => item !== oldDir && item !== nextDir);
+      return [...filtered, nextDir];
+    });
+    const wasActive = directory === oldDir;
+    if (wasActive) {
+      setDirectory(nextDir);
+      latestDirRef.current = nextDir;
+    }
+    const env = latestEnvRef.current;
+    if (!env || disabled) return;
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = undefined;
+    }
+    const built = buildQuickDirectoryRenamePatch(env, oldDir, nextDir, wasActive ? latestRowsRef.current : undefined);
+    if (!built.hasChanges) return;
+    setStatus({ kind: "saving" });
+    void call("cloud.environment.update", { id: env.id, patch: built.patch })
+      .then((reply) => {
+        if (!mountedRef.current) return;
+        const saved =
+          reply && Array.isArray((reply as CloudEnvironment).env_vars)
+            ? (reply as CloudEnvironment)
+            : applyPatchFallback(env, built.patch);
+        latestEnvRef.current = saved;
+        if (latestDirRef.current === nextDir) {
+          syncedKey.current = `${saved.id}:${nextDir}:${saved.updated_at}:${saved.env_vars.length}:${saved.secrets.length}:${saved.files?.length ?? 0}`;
+          const nextRows = ensureTrailingBlank(quickRowsForDirectory(saved, nextDir), slotCountRef.current);
+          latestRowsRef.current = nextRows;
+          setRows(nextRows);
+        }
+        setListing((now) => {
+          if (now.state !== "ready") return now;
+          const updated = now.environments.map((row) => (row.id === saved.id ? saved : row));
+          if (useCache) cachedNativeEnvironments = updated;
+          return { state: "ready", environments: updated };
+        });
+        setStatus({ kind: "saved" });
+      })
+      .catch((error) => {
+        if (!mountedRef.current) return;
+        const code = (error as { code?: string } | undefined)?.code;
+        setStatus({ kind: "failed", reason: code === "transport.gesture_required" ? "click" : "save" });
+      });
+  };
+
   const renderedRows: QuickEnvRow[] = readOnly
     ? rows.filter((row) => row.name !== "" || row.value !== "" || row.storedSecret)
     : ensureTrailingBlank(rows, slotCount);
@@ -433,7 +503,7 @@ export function EnvQuickSection({
                   data-envq-open-setup=""
                   onClick={() => onOpenSetup(environment?.id)}
                 >
-                  <Icon name="settings" size={14} />
+                  <Icon name="link.open.newtab" size={14} />
                 </Button>
               )}
             </div>
@@ -468,6 +538,7 @@ export function EnvQuickSection({
                 {directories.map((dir) => {
                   const active = dir === directory;
                   const isRoot = dir === ROOT_DIRECTORY;
+                  const isRenaming = !isRoot && renamingDir === dir;
                   return (
                     <span
                       key={dir || "/"}
@@ -481,28 +552,71 @@ export function EnvQuickSection({
                           : undefined
                       }
                     >
-                      <button
-                        type="button"
-                        role="tab"
-                        className="cloud-options-envq-dir-tab"
-                        aria-selected={active}
-                        title={dir || "/"}
-                        data-envq-dir={dir || "/"}
-                        onClick={() => switchDirectory(dir)}
-                      >
-                        <Icon name="folder" size={11} />
-                        <span className="cloud-options-envq-dir-tab-label">{dir || "/"}</span>
-                      </button>
-                      {!isRoot && !readOnly && (
-                        <button
-                          type="button"
-                          className="cloud-options-envq-dir-close"
-                          aria-label={t("cloudOptions.envQuick.remove", { name: dir })}
-                          data-envq-dir-remove={dir}
-                          onClick={() => dirRemove(dir)}
-                        >
-                          <Icon name="action.close" size={10} />
-                        </button>
+                      {isRenaming ? (
+                        <Input
+                          variant="filled"
+                          size="sm"
+                          className="cloud-options-envq-dir-input"
+                          type="text"
+                          ref={(node) => {
+                            if (node && node.ownerDocument.activeElement !== node) {
+                              node.focus();
+                              if ("select" in node && typeof node.select === "function") node.select();
+                            }
+                          }}
+                          autoComplete="off"
+                          autoCapitalize="off"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          aria-label={t("cloudOptions.envQuick.directory")}
+                          data-envq-dir-rename={dir}
+                          value={renameInput}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              setRenamingDir(null);
+                              setRenameInput("");
+                              return;
+                            }
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              confirmRenameDirectory();
+                              return;
+                            }
+                            if (!PASSES.has(event.key)) event.stopPropagation();
+                          }}
+                          onBlur={confirmRenameDirectory}
+                          onChange={(event) => setRenameInput(event.target.value)}
+                        />
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            role="tab"
+                            className="cloud-options-envq-dir-tab"
+                            aria-selected={active}
+                            title={dir || "/"}
+                            data-envq-dir={dir || "/"}
+                            onClick={() => switchDirectory(dir)}
+                            onDoubleClick={() => startRenameDirectory(dir)}
+                          >
+                            <Icon name="folder" size={11} />
+                            <span className="cloud-options-envq-dir-tab-label">{dir || "/"}</span>
+                          </button>
+                          {!isRoot && !readOnly && (
+                            <button
+                              type="button"
+                              className="cloud-options-envq-dir-close"
+                              aria-label={t("cloudOptions.envQuick.remove", { name: dir })}
+                              data-envq-dir-remove={dir}
+                              onClick={() => dirRemove(dir)}
+                            >
+                              <Icon name="action.close" size={10} />
+                            </button>
+                          )}
+                        </>
                       )}
                     </span>
                   );
@@ -595,7 +709,11 @@ export function EnvQuickSection({
             </div>
           </div>
         ) : (
-          <ul ref={attachList} className="cloud-options-envq-rows" aria-label={t("cloudOptions.env.title")}>
+          <ul
+            ref={attachList}
+            className="cloud-options-envq-rows ui-scroll-edge-fade"
+            aria-label={t("cloudOptions.env.title")}
+          >
             {renderedRows.map((row, index) => {
               const isBlank = !readOnly && row.name === "" && row.value === "" && !row.storedSecret;
               const isFirstBlank = isBlank && index === firstBlankIndex;

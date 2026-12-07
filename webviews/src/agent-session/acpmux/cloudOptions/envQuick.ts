@@ -398,3 +398,60 @@ export function buildQuickDirectoryPatch(
   const patch: EnvironmentPatch = changed ? { files: nextFiles } : {};
   return { patch, hasChanges: changed, invalid, heldSecrets: [] };
 }
+
+/// Computes the `cloud.environment.update` patch that renames a nested `<oldDir>/.env` file to `<newDir>/.env`.
+export function buildQuickDirectoryRenamePatch(
+  environment: CloudEnvironment,
+  oldDir: string,
+  newDir: string,
+  activeDraftRows?: readonly QuickEnvRow[],
+): QuickDraftBuild {
+  if (oldDir === newDir || oldDir === ROOT_DIRECTORY || newDir === ROOT_DIRECTORY) {
+    return { patch: {}, hasChanges: false, invalid: [], heldSecrets: [] };
+  }
+  const oldPath = directoryEnvFilePath(oldDir);
+  const newPath = directoryEnvFilePath(newDir);
+  const clean = (path: string) =>
+    path
+      .replaceAll("\\", "/")
+      .replace(/^(\.\/)+/, "")
+      .replace(/^\/+/, "");
+  const existingFiles = (environment.files ?? []).map((file): EnvironmentFile => ({
+    path: file.path,
+    ...(file.content !== undefined ? { content: file.content } : {}),
+  }));
+  const invalid: string[] = [];
+  const sourceVars: EnvironmentVariable[] = [];
+  if (activeDraftRows) {
+    const ordered = new Map<string, string>();
+    for (const row of activeDraftRows) {
+      if (row.name.trim() === "" && row.value === "") continue;
+      const name = row.name.trim();
+      if (!NAME.test(name)) {
+        invalid.push(name || "(empty)");
+        continue;
+      }
+      ordered.delete(name);
+      ordered.set(name, row.value);
+    }
+    for (const [name, value] of ordered) sourceVars.push({ name, value });
+  } else {
+    for (const row of quickRowsForDirectory(environment, oldDir)) {
+      sourceVars.push({ name: row.name, value: row.value });
+    }
+  }
+  const merged = new Map<string, string>();
+  for (const row of quickRowsForDirectory(environment, newDir)) merged.set(row.name, row.value);
+  for (const item of sourceVars) {
+    merged.delete(item.name);
+    merged.set(item.name, item.value);
+  }
+  const otherFiles = existingFiles.filter((file) => {
+    const cleaned = clean(file.path);
+    return cleaned !== oldPath && cleaned !== newPath;
+  });
+  const content = formatDotenv([...merged].map(([name, value]) => ({ name, value })));
+  const nextFiles = content ? [...otherFiles, { path: newPath, content }] : otherFiles;
+  const changed = JSON.stringify(nextFiles) !== JSON.stringify(existingFiles);
+  return { patch: changed ? { files: nextFiles } : {}, hasChanges: changed, invalid, heldSecrets: [] };
+}

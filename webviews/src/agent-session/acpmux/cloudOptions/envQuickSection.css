@@ -281,6 +281,11 @@
   list-style: none;
 }
 
+/* Fade only the bottom edge when more rows sit below so row 1's input borders stay crisp at the top. */
+.cloud-options-envq-rows.ui-scroll-edge-fade[data-fade-top] {
+  --ui-scroll-fade-top: 0px;
+}
+
 /* Reserve exact row height during initial load so the footer never jumps vertically. */
 .cloud-options-envq-skeleton {
   height: 28px;

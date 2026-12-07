@@ -481,3 +481,44 @@ test("last blank row shows an add button that appends another blank row", async 
   await settleReact();
   expect(container.querySelectorAll("[data-envq-blank]").length).toBe(blanksBefore + 1);
 });
+
+test("double-clicking a nested directory tab renames it and moves its .env file", async () => {
+  const monorepo = environment({
+    files: [
+      { path: "README.txt", content: "keep" },
+      { path: "asdasd/.env", content: "APP_PORT=4000\n" },
+    ],
+  });
+  const { calls, call } = host([monorepo]);
+  const container = await render(call);
+  const tab = container.querySelector<HTMLButtonElement>("[data-envq-dir='asdasd']")!;
+  await act(async () => tab.click());
+  await settleReact();
+  await act(async () => {
+    tab.dispatchEvent(new dom!.window.MouseEvent("dblclick", { bubbles: true }));
+  });
+  await settleReact();
+  const renameInput = container.querySelector<HTMLInputElement>("[data-envq-dir-rename='asdasd']")!;
+  expect(renameInput.value).toBe("asdasd");
+  await typeInto(renameInput, "apps/web");
+  await act(async () => {
+    renameInput.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+  });
+  await settleReact();
+  expect(container.querySelector("[data-envq-dir='apps/web']")?.getAttribute("aria-selected")).toBe("true");
+  expect(container.querySelector("[data-envq-dir='asdasd']")).toBeNull();
+  expect(rowNames(container)).toEqual(["APP_PORT"]);
+  expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
+    {
+      id: "env_personal",
+      patch: {
+        files: [
+          { path: "README.txt", content: "keep" },
+          { path: "apps/web/.env", content: "APP_PORT=4000\n" },
+        ],
+      },
+    },
+  ]);
+});

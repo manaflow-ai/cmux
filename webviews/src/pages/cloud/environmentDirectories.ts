@@ -92,3 +92,39 @@ export function writeDirectoryEnvVars(
   const content = formatDotenv(variables);
   return content ? [...otherFiles, { path: target, content }] : otherFiles;
 }
+
+/** Moves `<oldDirectory>/.env` to `<newDirectory>/.env`, preserving all other files and merging if target exists. */
+export function renameDirectoryEnvFile(
+  files: readonly EnvironmentFile[] | undefined,
+  oldDirectory: string,
+  newDirectory: string,
+  overrideVariables?: readonly EnvironmentVariable[],
+): EnvironmentFile[] {
+  if (oldDirectory === newDirectory || oldDirectory === ROOT_DIRECTORY || newDirectory === ROOT_DIRECTORY) {
+    return (files ?? []).map((file): EnvironmentFile => ({
+      path: file.path,
+      ...(file.content !== undefined ? { content: file.content } : {}),
+    }));
+  }
+  const oldPath = directoryEnvFilePath(oldDirectory);
+  const newPath = directoryEnvFilePath(newDirectory);
+  const movedVars = overrideVariables ?? readDirectoryEnvVars(files, oldDirectory);
+  const existingTargetVars = readDirectoryEnvVars(files, newDirectory);
+  const merged = new Map<string, string>();
+  for (const item of existingTargetVars) merged.set(item.name, item.value);
+  for (const item of movedVars) {
+    merged.delete(item.name);
+    merged.set(item.name, item.value);
+  }
+  const otherFiles = (files ?? [])
+    .filter((file) => {
+      const cleaned = cleanFilePath(file.path);
+      return cleaned !== oldPath && cleaned !== newPath;
+    })
+    .map((file): EnvironmentFile => ({
+      path: file.path,
+      ...(file.content !== undefined ? { content: file.content } : {}),
+    }));
+  const content = formatDotenv([...merged].map(([name, value]) => ({ name, value })));
+  return content ? [...otherFiles, { path: newPath, content }] : otherFiles;
+}
