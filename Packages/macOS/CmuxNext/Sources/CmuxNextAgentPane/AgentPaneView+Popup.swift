@@ -13,7 +13,15 @@ extension AgentPaneView {
             guard let model = WebPopupHost.Model(params) else { return AgentPaneReply.failure(code: "invalid_params", message: "Bad popup") }
             let host = popupHostStorage ?? WebPopupHost(
                 webView: webView, zoom: { [weak self] in self?.webView.pageZoom ?? 1 },
-                send: { [weak self] event in self?.sendPopupEvent(event) })
+                send: { [weak self] event in
+                    // A pick in the popup panel is the person's click, as a right-click menu's is (``contextMenu``):
+                    // the pane never saw it, so without this the row's action (Cloud options' Open Settings, a
+                    // `cmux://settings` link) found no gesture and opened nothing. Script cannot make this AppKit event.
+                    if let self, event["type"] as? String == "pick" {
+                        AgentPanePersonInput.record(self.model.transport.gestures, sources: self.eventSources)
+                    }
+                    self?.sendPopupEvent(event)
+                })
             popupHostStorage = host
             if method == "popup.update" {
                 host.update(model)
