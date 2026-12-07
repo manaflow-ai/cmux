@@ -76,6 +76,13 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         return image
     }
 
+    /// The team new Cloud machines and chats are made for (`cloud.activeTeam`): `personal` or a team id; a missing,
+    /// empty or non-string value is `personal`.
+    public func activeTeam(in root: JSONValue) -> String {
+        guard let team = root.value(at: Self.activeTeamPath)?.stringValue, !team.isEmpty else { return Self.activeTeamDefault }
+        return team
+    }
+
     /// The default size for new Cloud machines and pre-warmed spares (`cloud.defaultMachineSize`,
     /// Settings > Cloud > Default Machine Size); a missing or unknown value is `auto`.
     public func defaultMachineSize(in root: JSONValue) -> CloudDefaultMachineSize {

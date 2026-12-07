@@ -237,6 +237,28 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 Err(refusal) => json!({ "refusal": refusal }),
             }
         }
+        // The team Cloud machines and chats are made in (`identity::cloud_team`, the
+        // `cloud.activeTeam` setting): `{team}`, null for the install's own (personal) team.
+        b"cloud_identity_cloud_team" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                #[serde(default)]
+                setting: Option<String>,
+                #[serde(default)]
+                install_team: Option<String>,
+                #[serde(default)]
+                managed_stack_team: Option<String>,
+                stack_project_id: String,
+            }
+            let request: Request = read(request)?;
+            json!({ "team": identity::cloud_team(
+                request.setting.as_deref(),
+                request.install_team.as_deref(),
+                request.managed_stack_team.as_deref(),
+                &request.stack_project_id,
+            ) })
+        }
         // The backend ids of an account and its active team (`identity::worker_user_id`,
         // `personal_team_id`, `team_header`): `{workerUser, personalTeam, teamHeader}`, each null
         // when its input (`stackUser`, `team`) is absent. The app hashes no id itself.
