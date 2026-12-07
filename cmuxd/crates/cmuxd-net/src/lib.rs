@@ -6,6 +6,7 @@ pub mod keys;
 pub mod local;
 pub mod noise;
 pub mod paths;
+pub mod process_mem;
 pub mod resume;
 pub mod transport;
 #[cfg(unix)]
@@ -21,6 +22,7 @@ pub use paths::{
     EnsureLockGuard, acquire_ensure_lock, create_startup_log_file, default_local_endpoint,
     default_state_dir, resolve_state_dir, sanitize_component, session_socket_path,
 };
+pub use process_mem::process_rss_bytes;
 pub use resume::{ResumeCursor, handle_resume_subscribe, send_resume_subscribe};
 pub use transport::{BoxFuture, FrameTransport, NetError, PeerIdentity};
 #[cfg(unix)]

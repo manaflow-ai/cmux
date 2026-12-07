@@ -1,8 +1,8 @@
 use crate::runtime::DaemonRuntime;
 use cmuxd_kernel::KernelCommand;
 use cmuxd_proto::{
-    AgentSessionId, ErrorEnvelope, KernelEvent, MethodSpec, PaneId, SplitDirection, TabId, TabKind,
-    TerminalId,
+    AgentSessionId, ErrorEnvelope, KernelEvent, MethodSpec, PaneId, SplitDirection, SplitPlacement,
+    TabId, TabKind, TerminalId,
 };
 use cmuxd_rpc::RpcRouter;
 use serde::Deserialize;
@@ -15,6 +15,8 @@ struct SplitPaneParams {
     pane_id: Option<PaneId>,
     #[serde(default = "default_split_dir")]
     direction: SplitDirection,
+    #[serde(default)]
+    placement: SplitPlacement,
     #[serde(default = "default_ratio")]
     ratio_bps: u16,
 }
@@ -95,6 +97,7 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
                 let evs = rt.apply_command(KernelCommand::SplitPane {
                     pane_id: target,
                     direction: p.direction,
+                    placement: p.placement,
                     ratio_bps: p.ratio_bps,
                 })?;
                 if let Some(rec) = evs.first()
@@ -103,7 +106,9 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
                         screen_id,
                         source_pane_id,
                         new_pane_id,
+                        split_id,
                         direction,
+                        placement,
                         ratio_bps,
                     } = &rec.event
                 {
@@ -112,7 +117,9 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
                         "screen_id": screen_id,
                         "source_pane_id": source_pane_id,
                         "pane_id": new_pane_id,
+                        "split_id": split_id,
                         "direction": direction,
+                        "placement": placement,
                         "ratio_bps": ratio_bps,
                         "seq": rec.seq.as_u64()
                     }));

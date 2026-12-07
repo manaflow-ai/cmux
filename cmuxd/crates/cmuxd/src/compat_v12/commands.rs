@@ -1,12 +1,15 @@
 //! Command dispatcher and workspace/pane/conversation handlers for v12 & `cmux.protocol/2`.
 
 use crate::compat_v12::dock_cmds::{
-    handle_column_update, handle_ensure_home, handle_move_tab, handle_move_tab_to_column,
-    handle_screen_get, handle_set_column_dock,
+    handle_bind_conversation_tab, handle_column_update, handle_ensure_home, handle_move_tab,
+    handle_move_tab_to_column, handle_screen_get, handle_set_column_dock,
 };
 use crate::compat_v12::helpers::{
     V12CommandOutcome, V12ConnState, default_user_cwd, extract_input_bytes, pane_ancestors,
-    resolve_new_terminal_cwd, resolve_or_create_target_pane, spawn_terminal_tab_in_pane,
+    resolve_new_terminal_cwd, resolve_or_create_target_pane, spawn_terminal_tab_in_pane, v2_err,
+};
+use crate::compat_v12::ordered_tx::{
+    Mutating, OrderedLock, ReadOnly, TreeCommitToken, current_tree_rev,
 };
 use crate::compat_v12::projections::{
     handle_flush_launch_snapshot, handle_get_frontend_projection, handle_put_frontend_projection,
@@ -25,7 +28,9 @@ use crate::compat_v12::surface_cmds::{
     handle_process_info, handle_read_screen, handle_read_scrollback, handle_rename_tab,
     handle_send_input, handle_send_key,
 };
-use crate::compat_v12::tree::{V12Meta, build_daemon_tree, build_v12_identify, numeric_handle};
+use crate::compat_v12::tree::{
+    V12Meta, build_daemon_tree, build_v12_identify_with_rev, numeric_handle,
+};
 use crate::compat_v12::workspace_cmds::{
     handle_close_pane, handle_close_tabs, handle_close_terminal, handle_close_workspace,
     handle_focus_pane, handle_focus_workspace, handle_move_tab_to_workspace, handle_move_workspace,
@@ -34,7 +39,7 @@ use crate::compat_v12::workspace_cmds::{
 use crate::runtime::DaemonRuntime;
 use cmuxd_conversations::{ConversationCommandContext, ConversationManager};
 use cmuxd_kernel::{KernelCommand, resolve_project_actions};
-use cmuxd_proto::{KernelEvent, SplitDirection, TabKind};
+use cmuxd_proto::{KernelEvent, TabKind, parse_split_spec};
 use cmuxd_term::{SpawnCwdKind, TerminalDeviceKind};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -49,17 +54,20 @@ pub fn dispatch_v12_command(
 ) -> V12CommandOutcome {
     let cmd = msg.get("cmd").and_then(Value::as_str).unwrap_or("");
     match cmd {
-        "identify" => V12CommandOutcome::ok(build_v12_identify(rt)),
+        "identify" => {
+            V12CommandOutcome::ok(build_v12_identify_with_rev(rt, current_tree_rev(rt, meta)))
+        }
         "ping" => V12CommandOutcome::ok(json!({ "pong": true })),
         "client-hello" => {
             V12CommandOutcome::ok(rt.frontend_auth.handle_hello(&mut conn.hello, msg))
         }
         "set-client-info" => handle_set_client_info(rt, conn, msg),
         "subscribe" => {
-            conn.subscribed = true;
+            let rev = current_tree_rev(rt, meta);
+            conn.tree_sub.subscribe(rev);
             V12CommandOutcome::ok(json!({
                 "generation": rt.generation.to_string(),
-                "workspace_revision": rt.workspace_revision(),
+                "workspace_revision": rev,
             }))
         }
         "list-workspaces" | "get-tree" => V12CommandOutcome::ok(build_daemon_tree(rt, meta)),
@@ -99,7 +107,7 @@ pub fn dispatch_v12_command(
         "scroll-surface" => handle_scroll_surface(rt, conn, msg),
         "copy" => handle_copy_surface(rt, conn, msg),
         "vt-state" => handle_vt_state_cmd(rt, conn, msg),
-        "resize-split" | "set-split-ratio" | "set-ratio" => handle_resize_split(rt, msg),
+        "resize-split" | "set-split-ratio" | "set-ratio" => handle_resize_split(rt, meta, msg),
         "move-workspace" => handle_move_workspace(rt, meta, msg),
         "move-tab" => handle_move_tab(rt, meta, msg),
         "move-tab-to-column" => handle_move_tab_to_column(rt, meta, msg),
@@ -115,12 +123,12 @@ pub fn dispatch_v12_command(
         }
         "new-conversation-tab" => handle_new_conversation_tab(rt, meta, msg),
         "bind-conversation-tab-session" => handle_bind_conversation_tab(rt, meta, msg),
-        "focus-pane" => handle_focus_pane(rt, msg),
-        "focus-tab" | "select-tab" => handle_focus_tab(rt, msg),
-        "rename-tab" | "rename-surface" => handle_rename_tab(rt, msg),
+        "focus-pane" => handle_focus_pane(rt, meta, msg),
+        "focus-tab" | "select-tab" => handle_focus_tab(rt, meta, msg),
+        "rename-tab" | "rename-surface" => handle_rename_tab(rt, meta, msg),
         "close-surface" | "close-tabs" | "close-tab" => handle_close_tabs(rt, meta, msg),
         "close-pane" | "close-screen" => handle_close_pane(rt, meta, msg),
-        "reopen-closed-tab" => handle_reopen_tab(rt),
+        "reopen-closed-tab" => handle_reopen_tab(rt, meta),
         "close-terminal" => handle_close_terminal(rt, meta, msg),
         "attach-surface" => handle_attach_surface(rt, meta, conn, msg),
         "detach-attached-view" => handle_detach_attached_view(rt, conn, msg),
@@ -162,7 +170,7 @@ pub fn dispatch_protocol_v2_op(
     meta: &Arc<Mutex<V12Meta>>,
     conn: &V12ConnState,
     msg: &Value,
-) -> Value {
+) -> (Value, Option<TreeCommitToken>) {
     let id = msg.get("id").cloned().unwrap_or_else(|| json!(""));
     let op = msg
         .get("operation")
@@ -177,22 +185,28 @@ pub fn dispatch_protocol_v2_op(
             principal: &conn.principal,
             is_unix: true,
         };
-        return rt.conversations.dispatch_v2(&ctx, id, op, &params);
+        return (rt.conversations.dispatch_v2(&ctx, id, op, &params), None);
     }
 
     match op {
-        "client.list" => json!({
-            "id": id,
-            "ok": true,
-            "result": rt.clients.list_json(conn.registered_client_id),
-        }),
-        "client.metadata.update" => json!({
-            "id": id,
-            "ok": true,
-            "result": rt.clients.metadata_update(conn.registered_client_id, &params),
-        }),
+        "client.list" => (
+            json!({
+                "id": id,
+                "ok": true,
+                "result": rt.clients.list_json(conn.registered_client_id),
+            }),
+            None,
+        ),
+        "client.metadata.update" => (
+            json!({
+                "id": id,
+                "ok": true,
+                "result": rt.clients.metadata_update(conn.registered_client_id, &params),
+            }),
+            None,
+        ),
         "workspace.ensure_home" => handle_ensure_home(rt, meta, id),
-        "screen.get" => handle_screen_get(rt, meta, id, &params),
+        "screen.get" => (handle_screen_get(rt, meta, id, &params), None),
         "column.update" => handle_column_update(rt, meta, id, &params),
         "project.actions.list" => {
             let folder = params
@@ -206,7 +220,7 @@ pub fn dispatch_protocol_v2_op(
             } else {
                 resolve_project_actions(Path::new(folder))
             };
-            json!({ "id": id, "ok": true, "result": result })
+            (json!({ "id": id, "ok": true, "result": result }), None)
         }
         "terminal.input.write" => {
             let raw_tid = params
@@ -214,26 +228,16 @@ pub fn dispatch_protocol_v2_op(
                 .or_else(|| params.get("terminal"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let tid = meta
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .resolve_terminal(raw_tid);
+            let tid = V12Meta::lock(meta).resolve_terminal(raw_tid);
             let bytes = extract_input_bytes(&params);
-            match (tid, bytes) {
+            let resp = match (tid, bytes) {
                 (Some(t), Some(b)) => match rt.terminals.write(&t, &b) {
                     Ok(()) => json!({ "id": id, "ok": true, "result": {} }),
-                    Err(e) => json!({
-                        "id": id,
-                        "ok": false,
-                        "error": { "code": "not_found", "message": e.to_string(), "retryable": false }
-                    }),
+                    Err(e) => v2_err(id, "not_found", &e.to_string()),
                 },
-                _ => json!({
-                    "id": id,
-                    "ok": false,
-                    "error": { "code": "validation.invalid", "message": "missing terminal_id or bytes", "retryable": false }
-                }),
-            }
+                _ => v2_err(id, "validation.invalid", "missing terminal_id or bytes"),
+            };
+            (resp, None)
         }
         "terminal.history.clear" => {
             let raw_tid = params
@@ -241,39 +245,33 @@ pub fn dispatch_protocol_v2_op(
                 .or_else(|| params.get("terminal"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let tid = meta
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .resolve_terminal(raw_tid);
-            match tid {
+            let tid = V12Meta::lock(meta).resolve_terminal(raw_tid);
+            let resp = match tid {
                 Some(t) => match rt.terminals.clear_history(&t, None) {
                     Ok(()) => json!({ "id": id, "ok": true, "result": {} }),
-                    Err(e) => json!({
-                        "id": id,
-                        "ok": false,
-                        "error": { "code": "not_found", "message": e, "retryable": false }
-                    }),
+                    Err(e) => v2_err(id, "not_found", &e),
                 },
-                None => json!({
-                    "id": id,
-                    "ok": false,
-                    "error": { "code": "validation.invalid", "message": "missing terminal_id", "retryable": false }
-                }),
-            }
+                None => v2_err(id, "validation.invalid", "missing terminal_id"),
+            };
+            (resp, None)
         }
-        "workspace.agent_start.get" => {
-            json!({ "id": id, "ok": true, "result": { "cwd": default_user_cwd() } })
-        }
-        other => json!({
-            "id": id,
-            "ok": false,
-            "error": {
-                "code": "validation.invalid",
-                "message": format!("unknown variant `{other}`"),
-                "details": { "error": format!("unknown variant `{other}`") },
-                "retryable": false
-            }
-        }),
+        "workspace.agent_start.get" => (
+            json!({ "id": id, "ok": true, "result": { "cwd": default_user_cwd() } }),
+            None,
+        ),
+        other => (
+            json!({
+                "id": id,
+                "ok": false,
+                "error": {
+                    "code": "validation.invalid",
+                    "message": format!("unknown variant `{other}`"),
+                    "details": { "error": format!("unknown variant `{other}`") },
+                    "retryable": false
+                }
+            }),
+            None,
+        ),
     }
 }
 
@@ -332,7 +330,8 @@ fn handle_create_workspace(
         .to_string();
     let cwd = resolve_new_terminal_cwd(rt, meta, None, msg, None, SpawnCwdKind::Window);
 
-    let evs = match rt.apply_command(KernelCommand::CreateWorkspace { title, cwd }) {
+    let mut tx = OrderedLock::<Mutating>::begin(rt, meta);
+    let evs = match tx.apply_kernel(KernelCommand::CreateWorkspace { title, cwd }) {
         Ok(e) => e,
         Err(e) => return V12CommandOutcome::err(&e.code, e.message),
     };
@@ -340,20 +339,17 @@ fn handle_create_workspace(
     else {
         return V12CommandOutcome::err("internal", "workspace creation produced no event");
     };
-
-    if let Some(key) = msg.get("key").and_then(Value::as_str) {
-        let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        m.workspace_keys
-            .insert(workspace_id.as_str().to_string(), key.to_string());
-        m.persist_meta();
-    }
-
-    V12CommandOutcome::ok_mutating(workspace_mutation_json(
-        rt,
-        meta,
-        workspace_id.as_str(),
-        true,
-    ))
+    let ws_str = workspace_id.as_str().to_string();
+    let persist = if let Some(key) = msg.get("key").and_then(Value::as_str) {
+        tx.meta_mut()
+            .workspace_keys
+            .insert(ws_str.clone(), key.to_string());
+        true
+    } else {
+        false
+    };
+    let token = tx.commit(rt, persist);
+    V12CommandOutcome::ok_committed(workspace_mutation_json(rt, meta, &ws_str, true), token)
 }
 
 fn handle_new_tab(
@@ -376,30 +372,37 @@ fn handle_new_tab(
     } else {
         SpawnCwdKind::Tab
     };
-    let (surf_h, tid_wire) = match spawn_terminal_tab_in_pane(rt, meta, &pane_id, msg, None, kind) {
-        Ok(v) => v,
-        Err(e) => return V12CommandOutcome::err("internal", e),
-    };
+    let (surf_h, tid_wire, token) =
+        match spawn_terminal_tab_in_pane(rt, meta, &pane_id, msg, None, kind) {
+            Ok(v) => v,
+            Err(e) => return V12CommandOutcome::err("internal", e),
+        };
     if is_create_terminal {
         let (ws_h, scr_h, key) = pane_ancestors(rt, meta, &pane_id);
-        V12CommandOutcome::ok_mutating(json!({
-            "surface": surf_h,
-            "terminal_id": tid_wire,
-            "terminal_incarnation": "1",
-            "pane": numeric_handle(pane_id.as_str()),
-            "screen": scr_h,
-            "workspace": ws_h,
-            "key": key,
-            "lifecycle": "running",
-            "terminal_revision": rt.workspace_revision(),
-            "replayed": false,
-        }))
+        V12CommandOutcome::ok_committed(
+            json!({
+                "surface": surf_h,
+                "terminal_id": tid_wire,
+                "terminal_incarnation": "1",
+                "pane": numeric_handle(pane_id.as_str()),
+                "screen": scr_h,
+                "workspace": ws_h,
+                "key": key,
+                "lifecycle": "running",
+                "terminal_revision": token.rev(),
+                "replayed": false,
+            }),
+            token,
+        )
     } else {
-        V12CommandOutcome::ok_mutating(json!({
-            "surface": surf_h,
-            "terminal_id": tid_wire,
-            "terminal_incarnation": "1",
-        }))
+        V12CommandOutcome::ok_committed(
+            json!({
+                "surface": surf_h,
+                "terminal_id": tid_wire,
+                "terminal_incarnation": "1",
+            }),
+            token,
+        )
     }
 }
 
@@ -412,19 +415,17 @@ fn handle_split(
         Ok(p) => p,
         Err(e) => return V12CommandOutcome::err("not_found", e),
     };
-    let dir = match msg
-        .get("dir")
-        .or_else(|| msg.get("direction"))
-        .and_then(Value::as_str)
-    {
-        Some("down") | Some("horizontal") => SplitDirection::Horizontal,
-        _ => SplitDirection::Vertical,
-    };
+    let (direction, placement) = parse_split_spec(
+        msg.get("dir")
+            .or_else(|| msg.get("direction"))
+            .and_then(Value::as_str),
+    );
     let source_cwd =
         resolve_new_terminal_cwd(rt, meta, Some(&source_pane), msg, None, SpawnCwdKind::Split);
     let evs = match rt.apply_command(KernelCommand::SplitPane {
         pane_id: source_pane,
-        direction: dir,
+        direction,
+        placement,
         ratio_bps: 5_000,
     }) {
         Ok(e) => e,
@@ -433,7 +434,7 @@ fn handle_split(
     let Some(KernelEvent::PaneSplit { new_pane_id, .. }) = evs.first().map(|r| &r.event) else {
         return V12CommandOutcome::err("internal", "split emitted no PaneSplit event");
     };
-    let (surf_h, tid_wire) = match spawn_terminal_tab_in_pane(
+    let (surf_h, tid_wire, token) = match spawn_terminal_tab_in_pane(
         rt,
         meta,
         new_pane_id,
@@ -444,12 +445,15 @@ fn handle_split(
         Ok(v) => v,
         Err(e) => return V12CommandOutcome::err("internal", e),
     };
-    V12CommandOutcome::ok_mutating(json!({
-        "surface": surf_h,
-        "pane": numeric_handle(new_pane_id.as_str()),
-        "terminal_id": tid_wire,
-        "terminal_incarnation": "1",
-    }))
+    V12CommandOutcome::ok_committed(
+        json!({
+            "surface": surf_h,
+            "pane": numeric_handle(new_pane_id.as_str()),
+            "terminal_id": tid_wire,
+            "terminal_incarnation": "1",
+        }),
+        token,
+    )
 }
 
 fn handle_new_conversation_tab(
@@ -465,14 +469,9 @@ fn handle_new_conversation_tab(
         _ => None,
     };
     if let Some(ref key) = mut_key {
-        let existing = meta
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .conversation_tab_keys
-            .get(key)
-            .copied();
-        if let Some(surf_h) = existing
-            && crate::compat_v12::helpers::find_tab_by_handle(rt, surf_h).is_some()
+        let lock = OrderedLock::<ReadOnly>::read(rt, meta);
+        if let Some(&surf_h) = lock.meta().conversation_tab_keys.get(key)
+            && lock.state().find_tab_by_handle(surf_h).is_some()
         {
             return V12CommandOutcome::ok(json!({
                 "surface": surf_h,
@@ -485,21 +484,13 @@ fn handle_new_conversation_tab(
         Ok(p) => p,
         Err(e) => return V12CommandOutcome::err("not_found", e),
     };
-    if let Some(split_obj) = msg.get("split").and_then(Value::as_object) {
-        let dir = match split_obj.get("direction").and_then(Value::as_str) {
-            Some("down") | Some("horizontal") => SplitDirection::Horizontal,
-            _ => SplitDirection::Vertical,
-        };
-        if let Ok(evs) = rt.apply_command(KernelCommand::SplitPane {
-            pane_id: pane_id.clone(),
-            direction: dir,
-            ratio_bps: 5_000,
-        }) && let Some(KernelEvent::PaneSplit { new_pane_id, .. }) =
-            evs.first().map(|r| &r.event)
-        {
-            pane_id = new_pane_id.clone();
-        }
-    }
+    let split_spec = msg.get("split").and_then(Value::as_object).map(|s| {
+        parse_split_spec(
+            s.get("direction")
+                .or_else(|| s.get("dir"))
+                .and_then(Value::as_str),
+        )
+    });
     let title = msg
         .get("title")
         .or_else(|| msg.get("name"))
@@ -515,7 +506,26 @@ fn handle_new_conversation_tab(
     } else {
         TabKind::Agent
     };
-    let evs = match rt.apply_command(KernelCommand::CreateTab {
+    let mut conv_ref = serde_json::Map::new();
+    for field in ["agent_session", "page", "route", "conversation", "owner"] {
+        if let Some(v) = msg.get(field) {
+            conv_ref.insert(field.into(), v.clone());
+        }
+    }
+
+    let mut tx = OrderedLock::<Mutating>::begin(rt, meta);
+    if let Some((direction, placement)) = split_spec
+        && let Ok(evs) = tx.apply_kernel(KernelCommand::SplitPane {
+            pane_id: pane_id.clone(),
+            direction,
+            placement,
+            ratio_bps: 5_000,
+        })
+        && let Some(KernelEvent::PaneSplit { new_pane_id, .. }) = evs.first().map(|r| &r.event)
+    {
+        pane_id = new_pane_id.clone();
+    }
+    let evs = match tx.apply_kernel(KernelCommand::CreateTab {
         pane_id,
         kind,
         title,
@@ -529,69 +539,22 @@ fn handle_new_conversation_tab(
         return V12CommandOutcome::err("internal", "tab creation emitted no event");
     };
     let surf_h = numeric_handle(tab_id.as_str());
-    let mut conv_ref = serde_json::Map::new();
-    for field in ["agent_session", "page", "route", "conversation", "owner"] {
-        if let Some(v) = msg.get(field) {
-            conv_ref.insert(field.into(), v.clone());
-        }
+    let persist = !conv_ref.is_empty() || mut_key.is_some();
+    if !conv_ref.is_empty() {
+        tx.meta_mut()
+            .conversation_refs
+            .insert(surf_h, Value::Object(conv_ref));
     }
-    if !conv_ref.is_empty() || mut_key.is_some() {
-        let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        if !conv_ref.is_empty() {
-            m.conversation_refs.insert(surf_h, Value::Object(conv_ref));
-        }
-        if let Some(key) = mut_key {
-            m.conversation_tab_keys.insert(key, surf_h);
-        }
-        m.persist_meta();
+    if let Some(key) = mut_key {
+        tx.meta_mut().conversation_tab_keys.insert(key, surf_h);
     }
-    V12CommandOutcome::ok_mutating(json!({
-        "surface": surf_h,
-        "tab_resource_id": format!("tab_{surf_h}"),
-        "replayed": false,
-    }))
-}
-
-fn handle_bind_conversation_tab(
-    rt: &Arc<DaemonRuntime>,
-    meta: &Arc<Mutex<V12Meta>>,
-    msg: &Value,
-) -> V12CommandOutcome {
-    let Some(surf_h) = msg.get("surface").and_then(Value::as_u64) else {
-        return V12CommandOutcome::err("invalid_params", "missing surface");
-    };
-    let session = msg
-        .get("session")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let harness = msg
-        .get("harness")
-        .and_then(Value::as_str)
-        .unwrap_or("claude")
-        .to_string();
-    {
-        let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = m.conversation_refs.entry(surf_h).or_insert_with(|| {
-            json!({
-                "agent_session": {
-                    "host": format!("install:{}", rt.registry_id),
-                    "host_name": "local",
-                    "session": session,
-                    "harness": harness,
-                }
-            })
-        });
-        if let Some(obj) = entry
-            .get_mut("agent_session")
-            .and_then(Value::as_object_mut)
-        {
-            obj.insert("session".into(), json!(session));
-            obj.insert("harness".into(), json!(harness));
-        }
-        m.persist_meta();
-    }
-    V12CommandOutcome::ok_mutating(
-        json!({ "surface": surf_h, "session": session, "replayed": false }),
+    let token = tx.commit(rt, persist);
+    V12CommandOutcome::ok_committed(
+        json!({
+            "surface": surf_h,
+            "tab_resource_id": format!("tab_{surf_h}"),
+            "replayed": false,
+        }),
+        token,
     )
 }

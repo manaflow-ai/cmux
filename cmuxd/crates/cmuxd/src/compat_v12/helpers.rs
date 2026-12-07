@@ -1,6 +1,9 @@
 //! Shared state, outcome types, handle lookups, and PTY tab spawning for `compat_v12`.
 
 use crate::compat_v12::attach_stream::ActiveAttach;
+use crate::compat_v12::ordered_tx::{
+    Mutating, OrderedLock, ReadOnly, TreeCommitToken, TreeSubscription, publish_tree_commit,
+};
 use crate::compat_v12::tree::{V12Meta, numeric_handle, terminal_wire_id, workspace_uuid};
 use crate::runtime::DaemonRuntime;
 use base64::Engine as _;
@@ -21,7 +24,7 @@ static NEXT_CLIENT_ID: AtomicU64 = AtomicU64::new(1);
 /// Per-connection mutable state tracked for a v12 client (control or per-surface attach socket).
 pub struct V12ConnState {
     pub client_id: u64,
-    pub subscribed: bool,
+    pub tree_sub: TreeSubscription,
     pub attach_frames_v1: bool,
     pub shared_sizing: bool,
     pub open_device_kinds: bool,
@@ -44,7 +47,7 @@ impl Default for V12ConnState {
     fn default() -> Self {
         Self {
             client_id: NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed),
-            subscribed: false,
+            tree_sub: TreeSubscription::Unsubscribed,
             attach_frames_v1: false,
             shared_sizing: false,
             open_device_kinds: false,
@@ -92,7 +95,7 @@ pub struct V12CommandOutcome {
     pub reply: Option<Value>,
     pub before_reply_events: Vec<Value>,
     pub initial_events: Vec<Value>,
-    pub tree_changed: bool,
+    pub tree_commit: Option<TreeCommitToken>,
     pub shutdown_requested: bool,
 }
 
@@ -102,19 +105,23 @@ impl V12CommandOutcome {
             reply: Some(json!({ "ok": true, "data": data })),
             before_reply_events: Vec::new(),
             initial_events: Vec::new(),
-            tree_changed: false,
+            tree_commit: None,
             shutdown_requested: false,
         }
     }
 
-    pub fn ok_mutating(data: Value) -> Self {
+    pub fn ok_committed(data: Value, token: TreeCommitToken) -> Self {
         Self {
             reply: Some(json!({ "ok": true, "data": data })),
             before_reply_events: Vec::new(),
             initial_events: Vec::new(),
-            tree_changed: true,
+            tree_commit: Some(token),
             shutdown_requested: false,
         }
+    }
+
+    pub fn ok_mutating(rt: &DaemonRuntime, meta: &Mutex<V12Meta>, data: Value) -> Self {
+        Self::ok_committed(data, publish_tree_commit(rt, meta))
     }
 
     pub fn raw(reply: Value) -> Self {
@@ -122,7 +129,7 @@ impl V12CommandOutcome {
             reply: Some(reply),
             before_reply_events: Vec::new(),
             initial_events: Vec::new(),
-            tree_changed: false,
+            tree_commit: None,
             shutdown_requested: false,
         }
     }
@@ -132,7 +139,7 @@ impl V12CommandOutcome {
             reply: None,
             before_reply_events: Vec::new(),
             initial_events: Vec::new(),
-            tree_changed: false,
+            tree_commit: None,
             shutdown_requested: false,
         }
     }
@@ -146,10 +153,19 @@ impl V12CommandOutcome {
             })),
             before_reply_events: Vec::new(),
             initial_events: Vec::new(),
-            tree_changed: false,
+            tree_commit: None,
             shutdown_requested: false,
         }
     }
+}
+
+/// Shared `cmux.protocol/2` error response envelope (eliminates inline duplicates).
+pub(crate) fn v2_err(id: Value, code: &str, msg: &str) -> Value {
+    json!({
+        "id": id,
+        "ok": false,
+        "error": { "code": code, "message": msg, "retryable": false }
+    })
 }
 
 pub(crate) fn spawn_terminal_tab_in_pane(
@@ -159,11 +175,9 @@ pub(crate) fn spawn_terminal_tab_in_pane(
     msg: &Value,
     cwd_override: Option<&str>,
     kind: SpawnCwdKind,
-) -> Result<(u64, String), String> {
+) -> Result<(u64, String, TreeCommitToken), String> {
     let cwd = resolve_new_terminal_cwd(rt, meta, Some(pane_id), msg, cwd_override, kind);
-    meta.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .note_working_dir(&cwd);
+    V12Meta::lock(meta).note_working_dir(&cwd);
     let cols = msg.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16;
     let rows = msg.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16;
 
@@ -211,8 +225,9 @@ pub(crate) fn spawn_terminal_tab_in_pane(
                 .to_string()
         });
 
-    let evs = rt
-        .apply_command(KernelCommand::CreateTab {
+    let mut tx = OrderedLock::<Mutating>::begin(rt, meta);
+    let evs = tx
+        .apply_kernel(KernelCommand::CreateTab {
             pane_id: pane_id.clone(),
             kind: TabKind::Terminal,
             title,
@@ -223,29 +238,27 @@ pub(crate) fn spawn_terminal_tab_in_pane(
     let Some(KernelEvent::TabCreated { tab_id, .. }) = evs.first().map(|r| &r.event) else {
         return Err("CreateTab produced no TabCreated event".into());
     };
-    let _ = rt.apply_command(KernelCommand::BindTerminal {
+    let tab_id = tab_id.clone();
+    let _ = tx.apply_kernel(KernelCommand::BindTerminal {
         terminal_id: Some(info.terminal_id.clone()),
         tab_id: Some(tab_id.clone()),
         cwd,
         cols: info.cols,
         rows: info.rows,
     });
-
-    let tid_wire = {
-        let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        let wire = msg
-            .get("terminal_id")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| terminal_wire_id(&info.terminal_id, &m));
-        m.terminal_wire_ids
-            .insert(info.terminal_id.clone(), wire.clone());
-        m.wire_to_terminal
-            .insert(wire.clone(), info.terminal_id.clone());
-        m.persist_meta();
-        wire
-    };
-    Ok((numeric_handle(tab_id.as_str()), tid_wire))
+    let tid_wire = msg
+        .get("terminal_id")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| terminal_wire_id(&info.terminal_id, tx.meta()));
+    tx.meta_mut()
+        .terminal_wire_ids
+        .insert(info.terminal_id.clone(), tid_wire.clone());
+    tx.meta_mut()
+        .wire_to_terminal
+        .insert(tid_wire.clone(), info.terminal_id);
+    let token = tx.commit(rt, true);
+    Ok((numeric_handle(tab_id.as_str()), tid_wire, token))
 }
 
 pub(crate) fn resolve_or_create_target_pane(
@@ -258,7 +271,17 @@ pub(crate) fn resolve_or_create_target_pane(
     {
         return Ok(pid);
     }
-    if let Some(ws_id) = find_workspace_by_param(rt, meta, msg) {
+    if let Some(s_h) = msg.get("surface").and_then(Value::as_u64) {
+        let store = rt.lock_kernel();
+        if let Some(tab_id) = store.state.find_tab_by_handle(s_h)
+            && let Some(tab) = store.state.tabs.get(&tab_id)
+        {
+            return Ok(tab.pane_id.clone());
+        }
+    }
+    let has_explicit_ws = msg.get("workspace").and_then(Value::as_u64).is_some()
+        || msg.get("key").and_then(Value::as_str).is_some();
+    if has_explicit_ws && let Some(ws_id) = find_workspace_by_param(rt, meta, msg) {
         let store = rt.lock_kernel();
         if let Some(ws) = store.state.workspaces.get(&ws_id)
             && let Some(scr) = store.state.screens.get(&ws.active_screen)
@@ -281,8 +304,9 @@ pub(crate) fn resolve_or_create_target_pane(
         .unwrap_or("Workspace 1")
         .to_string();
     let cwd = resolve_new_terminal_cwd(rt, meta, None, msg, None, SpawnCwdKind::Window);
-    let evs = rt
-        .apply_command(KernelCommand::CreateWorkspace { title, cwd })
+    let mut tx = OrderedLock::<Mutating>::begin(rt, meta);
+    let evs = tx
+        .apply_kernel(KernelCommand::CreateWorkspace { title, cwd })
         .map_err(|e| e.message)?;
     if let Some(KernelEvent::WorkspaceCreated {
         workspace_id,
@@ -290,13 +314,16 @@ pub(crate) fn resolve_or_create_target_pane(
         ..
     }) = evs.first().map(|r| &r.event)
     {
-        if let Some(key) = msg.get("key").and_then(Value::as_str) {
-            let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
-            m.workspace_keys
-                .insert(workspace_id.as_str().to_string(), key.to_string());
-            m.persist_meta();
-        }
-        return Ok(pane_id.clone());
+        let ws_str = workspace_id.as_str().to_string();
+        let pane_id = pane_id.clone();
+        let persist = if let Some(key) = msg.get("key").and_then(Value::as_str) {
+            tx.meta_mut().workspace_keys.insert(ws_str, key.to_string());
+            true
+        } else {
+            false
+        };
+        let _ = tx.commit(rt, persist);
+        return Ok(pane_id);
     }
     Err("unable to create default workspace".into())
 }
@@ -306,63 +333,35 @@ pub(crate) fn find_workspace_by_param(
     meta: &Arc<Mutex<V12Meta>>,
     msg: &Value,
 ) -> Option<WorkspaceId> {
-    let store = rt.lock_kernel();
+    let lock = OrderedLock::<ReadOnly>::read(rt, meta);
     if let Some(key) = msg.get("key").and_then(Value::as_str) {
-        let m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        return store
-            .state
+        return lock
+            .state()
             .workspaces
             .keys()
-            .find(|id| workspace_uuid(id.as_str(), &m) == key)
+            .find(|id| workspace_uuid(id.as_str(), lock.meta()) == key)
             .cloned();
     }
     if let Some(h) = msg.get("workspace").and_then(Value::as_u64) {
-        return store
-            .state
-            .workspaces
-            .keys()
-            .find(|id| numeric_handle(id.as_str()) == h)
-            .cloned();
+        return lock.state().find_workspace_by_handle(h);
     }
-    store.state.active_workspace.clone()
+    lock.state().active_workspace.clone()
 }
 
 pub(crate) fn find_pane_by_handle(rt: &DaemonRuntime, h: u64) -> Option<PaneId> {
-    rt.lock_kernel()
-        .state
-        .panes
-        .keys()
-        .find(|id| numeric_handle(id.as_str()) == h)
-        .cloned()
+    rt.lock_kernel().state.find_pane_by_handle(h)
 }
 
 pub(crate) fn find_tab_by_handle(rt: &DaemonRuntime, h: u64) -> Option<TabId> {
-    rt.lock_kernel()
-        .state
-        .tabs
-        .keys()
-        .find(|id| numeric_handle(id.as_str()) == h)
-        .cloned()
+    rt.lock_kernel().state.find_tab_by_handle(h)
 }
 
 pub(crate) fn find_terminal_for_surface(rt: &DaemonRuntime, surf_h: u64) -> Option<TerminalId> {
-    let store = rt.lock_kernel();
-    store
-        .state
-        .tabs
-        .values()
-        .find(|t| numeric_handle(t.id.as_str()) == surf_h)
-        .and_then(|t| t.terminal_id.clone())
+    rt.lock_kernel().state.find_terminal_for_surface(surf_h)
 }
 
 pub(crate) fn find_surface_for_terminal(rt: &DaemonRuntime, tid: &TerminalId) -> Option<u64> {
-    let store = rt.lock_kernel();
-    store
-        .state
-        .tabs
-        .values()
-        .find(|t| t.terminal_id.as_ref() == Some(tid))
-        .map(|t| numeric_handle(t.id.as_str()))
+    rt.lock_kernel().state.find_surface_for_terminal(tid)
 }
 
 pub(crate) fn resolve_surface_terminal(
@@ -377,10 +376,7 @@ pub(crate) fn resolve_surface_terminal(
         return Some((s, t));
     }
     if let Some(raw) = expected_tid
-        && let Some(t) = meta
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .resolve_terminal(raw)
+        && let Some(t) = V12Meta::lock(meta).resolve_terminal(raw)
     {
         let s = find_surface_for_terminal(rt, &t).unwrap_or_else(|| numeric_handle(t.as_str()));
         return Some((s, t));
@@ -393,12 +389,11 @@ pub(crate) fn pane_ancestors(
     meta: &Arc<Mutex<V12Meta>>,
     pane_id: &PaneId,
 ) -> (u64, u64, String) {
-    let store = rt.lock_kernel();
-    if let Some(pane) = store.state.panes.get(pane_id) {
+    let lock = OrderedLock::<ReadOnly>::read(rt, meta);
+    if let Some(pane) = lock.state().panes.get(pane_id) {
         let ws_h = numeric_handle(pane.workspace_id.as_str());
         let scr_h = numeric_handle(pane.screen_id.as_str());
-        let m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        let key = workspace_uuid(pane.workspace_id.as_str(), &m);
+        let key = workspace_uuid(pane.workspace_id.as_str(), lock.meta());
         return (ws_h, scr_h, key);
     }
     (1, 1, "00000000-0000-4000-8000-000000000001".into())
@@ -452,7 +447,7 @@ pub(crate) fn resolve_new_terminal_cwd(
 
     let ghostty_cfg = read_ghostty_working_dir_config();
     if ghostty_cfg.inherits(kind) {
-        let candidate_tids = collect_cwd_candidate_terminals(rt, pane_id);
+        let candidate_tids = rt.lock_kernel().state.cwd_candidate_terminals(pane_id);
         for tid in candidate_tids {
             if let Some(dir) = rt.terminals.live_cwd(&tid) {
                 return dir;
@@ -467,9 +462,7 @@ pub(crate) fn resolve_new_terminal_cwd(
                 return dir;
             }
         }
-        if let Some(last) = meta
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        if let Some(last) = V12Meta::lock(meta)
             .last_working_dir
             .as_deref()
             .and_then(sanitize_cwd_candidate)
@@ -483,55 +476,4 @@ pub(crate) fn resolve_new_terminal_cwd(
         return configured;
     }
     home
-}
-
-fn collect_cwd_candidate_terminals(
-    rt: &DaemonRuntime,
-    pane_id: Option<&PaneId>,
-) -> Vec<TerminalId> {
-    let store = rt.lock_kernel();
-    let state = &store.state;
-    let ws_id = pane_id
-        .and_then(|p| state.panes.get(p))
-        .map(|p| p.workspace_id.clone())
-        .or_else(|| state.active_workspace.clone());
-    let mut pane_order: Vec<PaneId> = Vec::new();
-    if let Some(pid) = pane_id {
-        pane_order.push(pid.clone());
-    }
-    if let Some(ws) = ws_id.as_ref().and_then(|id| state.workspaces.get(id))
-        && let Some(scr) = state.screens.get(&ws.active_screen)
-    {
-        if !pane_order.contains(&scr.active_pane) {
-            pane_order.push(scr.active_pane.clone());
-        }
-        for leaf in scr.layout.leaves() {
-            if !pane_order.contains(&leaf) {
-                pane_order.push(leaf);
-            }
-        }
-    }
-    let mut tids = Vec::new();
-    for pid in pane_order {
-        let Some(pane) = state.panes.get(&pid) else {
-            continue;
-        };
-        if let Some(ref active_tab) = pane.active_tab
-            && let Some(tid) = state
-                .tabs
-                .get(active_tab)
-                .and_then(|t| t.terminal_id.clone())
-            && !tids.contains(&tid)
-        {
-            tids.push(tid);
-        }
-        for tab_id in &pane.tab_order {
-            if let Some(tid) = state.tabs.get(tab_id).and_then(|t| t.terminal_id.clone())
-                && !tids.contains(&tid)
-            {
-                tids.push(tid);
-            }
-        }
-    }
-    tids
 }

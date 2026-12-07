@@ -50,6 +50,7 @@ pub trait IdGenerator: Send {
     fn next_workspace(&mut self) -> WorkspaceId;
     fn next_screen(&mut self) -> ScreenId;
     fn next_pane(&mut self) -> PaneId;
+    fn next_split(&mut self) -> u64;
     fn next_tab(&mut self) -> TabId;
     fn next_terminal(&mut self) -> TerminalId;
     fn next_agent(&mut self) -> AgentSessionId;
@@ -61,6 +62,8 @@ pub struct SeqIdGen {
     pub workspace: u64,
     pub screen: u64,
     pub pane: u64,
+    #[serde(default)]
+    pub split: u64,
     pub tab: u64,
     pub terminal: u64,
     pub agent: u64,
@@ -86,6 +89,11 @@ impl IdGenerator for SeqIdGen {
     fn next_pane(&mut self) -> PaneId {
         self.pane += 1;
         PaneId::from_counter(self.pane)
+    }
+
+    fn next_split(&mut self) -> u64 {
+        self.split += 1;
+        self.split
     }
 
     fn next_tab(&mut self) -> TabId {

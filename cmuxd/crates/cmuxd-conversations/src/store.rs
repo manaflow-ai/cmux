@@ -1,5 +1,6 @@
 //! Durable in-memory + atomic-snapshot store backing `cmuxd-conversations`.
 
+use crate::frontend_auth::{ct_eq, hex_encode, random_bytes};
 use crate::types::{
     CONVERSATIONS_SNAPSHOT_FILE, ConversationError, CreateLedgerEntry, CreateOutcome,
     ImportOutcome, ImportedMessage, InboxOp, InboxState, LedgerEntry, OpOutcome, OpResult,
@@ -16,9 +17,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static RANDOM_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// In-memory conversation store with crash-safe atomic JSON snapshot persistence.
 #[derive(Debug)]
@@ -502,53 +500,4 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 fn sha256_json(val: &Value) -> String {
     let serialized = serde_json::to_vec(val).unwrap_or_default();
     sha256_hex(&serialized)
-}
-
-pub(crate) fn hex_encode(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(DIGITS[usize::from(b >> 4)] as char);
-        out.push(DIGITS[usize::from(b & 0x0f)] as char);
-    }
-    out
-}
-
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
-/// Cryptographically strong random bytes via `/dev/urandom` on Unix, with a SHA-256 counter
-/// fallback on platforms where `/dev/urandom` is unavailable.
-fn random_bytes<const N: usize>() -> [u8; N] {
-    let mut out = [0u8; N];
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        if let Ok(mut f) = fs::File::open("/dev/urandom")
-            && f.read_exact(&mut out).is_ok()
-        {
-            return out;
-        }
-    }
-    let mut offset = 0usize;
-    while offset < N {
-        let ctr = RANDOM_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut h = Sha256::new();
-        h.update(now_unix_ms().to_le_bytes());
-        h.update(std::process::id().to_le_bytes());
-        h.update(ctr.to_le_bytes());
-        let digest = h.finalize();
-        let take = (N - offset).min(digest.len());
-        out[offset..offset + take].copy_from_slice(&digest[..take]);
-        offset += take;
-    }
-    out
 }

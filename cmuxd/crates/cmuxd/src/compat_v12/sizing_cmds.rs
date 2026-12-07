@@ -2,7 +2,8 @@
 //! cell-pixels, scroll, copy, vt-state, and split-ratio handlers for `compat_v12`.
 
 use crate::compat_v12::helpers::{V12CommandOutcome, V12ConnState, find_terminal_for_surface};
-use crate::compat_v12::tree::numeric_handle;
+use crate::compat_v12::ordered_tx::{Mutating, OrderedLock};
+use crate::compat_v12::tree::{V12Meta, numeric_handle};
 use crate::runtime::DaemonRuntime;
 use cmuxd_kernel::KernelCommand;
 use cmuxd_term::{
@@ -10,7 +11,7 @@ use cmuxd_term::{
     size_state_json, vt_state_event,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 fn resize_reply(o: SizingMutationOutcome) -> V12CommandOutcome {
     V12CommandOutcome::ok(json!({
@@ -475,7 +476,11 @@ pub(crate) fn handle_vt_state_cmd(
     }
 }
 
-pub(crate) fn handle_resize_split(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
+pub(crate) fn handle_resize_split(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
     let split_id = msg
         .get("split")
         .and_then(Value::as_u64)
@@ -491,38 +496,39 @@ pub(crate) fn handle_resize_split(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Co
         return V12CommandOutcome::err("invalid_params", "missing ratio");
     };
     let ratio_bps = (ratio.clamp(0.1, 0.9) * 10_000.0).round() as u16;
-    let screen_id = {
-        let store = rt.lock_kernel();
-        match msg.get("screen").and_then(Value::as_u64) {
-            Some(sh) => store
-                .state
-                .screens
-                .keys()
-                .find(|id| numeric_handle(id.as_str()) == sh)
-                .cloned(),
-            None => store
-                .state
-                .active_workspace
-                .as_ref()
-                .and_then(|w| store.state.workspaces.get(w))
-                .map(|w| w.active_screen.clone())
-                .or_else(|| store.state.screens.keys().next().cloned()),
-        }
+    let mut tx = OrderedLock::<Mutating>::begin(rt, meta);
+    let screen_id = match msg.get("screen").and_then(Value::as_u64) {
+        Some(sh) => tx.state().find_screen_by_handle(sh),
+        None => tx
+            .state()
+            .screen_for_split(split_id)
+            .or_else(|| {
+                tx.state()
+                    .active_workspace
+                    .as_ref()
+                    .and_then(|w| tx.state().workspaces.get(w))
+                    .map(|w| w.active_screen.clone())
+            })
+            .or_else(|| tx.state().screens.keys().next().cloned()),
     };
     let Some(screen_id) = screen_id else {
         return V12CommandOutcome::err("not_found", "screen not found");
     };
-    match rt.apply_command(KernelCommand::ResizeSplit {
+    if let Err(e) = tx.apply_kernel(KernelCommand::ResizeSplit {
         screen_id,
         split_id,
         ratio_bps,
     }) {
-        Ok(_) => V12CommandOutcome::ok_mutating(json!({
-            "split": split_id, "ratio": f64::from(ratio_bps) / 10_000.0,
-            "layout_revision": rt.workspace_revision(),
-        })),
-        Err(e) => V12CommandOutcome::err(&e.code, e.message),
+        return V12CommandOutcome::err(&e.code, e.message);
     }
+    let token = tx.commit(rt, false);
+    V12CommandOutcome::ok_committed(
+        json!({
+            "split": split_id, "ratio": f64::from(ratio_bps) / 10_000.0,
+            "layout_revision": token.rev(),
+        }),
+        token,
+    )
 }
 
 fn parse_grid(msg: &Value) -> (u16, u16) {

@@ -2,7 +2,8 @@
 //! handlers backed by crash-safe `cmuxd-kernel::v12_store` persistence.
 
 use crate::compat_v12::helpers::V12CommandOutcome;
-use crate::compat_v12::tree::{V12Meta, build_daemon_tree};
+use crate::compat_v12::ordered_tx::{OrderedLock, ReadOnly};
+use crate::compat_v12::tree::{V12Meta, build_daemon_tree_locked};
 use crate::runtime::DaemonRuntime;
 pub use cmuxd_kernel::{ProjectionKey, StoredProjection, load_projections};
 use serde_json::{Value, json};
@@ -13,12 +14,13 @@ pub(crate) fn flush_launch_snapshot_now(rt: &DaemonRuntime, meta: &Arc<Mutex<V12
     let Some(ref dir) = rt.state_dir else {
         return false;
     };
-    let tree = build_daemon_tree(rt, meta);
-    let projections = meta
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .projections
-        .clone();
+    let (tree, projections) = {
+        let lock = OrderedLock::<ReadOnly>::read(rt, meta);
+        (
+            build_daemon_tree_locked(rt, &lock),
+            lock.meta().projections.clone(),
+        )
+    };
     cmuxd_kernel::write_launch_snapshot(
         dir,
         &rt.session_name,
@@ -47,7 +49,7 @@ pub(crate) fn handle_get_frontend_projection(
         Ok(k) => k,
         Err(e) => return V12CommandOutcome::err("invalid_params", e),
     };
-    let m = meta.lock().unwrap_or_else(|e| e.into_inner());
+    let m = V12Meta::lock(meta);
     let (schema_version, revision, projection) = match m.projections.get(&key) {
         Some(rec) => (rec.schema_version, rec.revision, rec.projection.clone()),
         None => (0, 0, Value::Null),
@@ -82,7 +84,7 @@ pub(crate) fn handle_put_frontend_projection(
     let projection = msg.get("projection").cloned().unwrap_or(Value::Null);
 
     let next_rev = {
-        let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = V12Meta::lock(meta);
         let current_rev = m.projections.get(&key).map(|r| r.revision).unwrap_or(0);
         if let Some(exp) = expected
             && exp != current_rev

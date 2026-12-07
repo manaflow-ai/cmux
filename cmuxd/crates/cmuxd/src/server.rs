@@ -63,7 +63,10 @@ impl DaemonServer {
             runtime.frontend_auth.set_install_key(key);
         }
         let router = build_router(Arc::clone(&runtime));
-        let v12_meta = Arc::new(Mutex::new(V12Meta::new(config.state_dir)));
+        let v12_meta = Arc::new(Mutex::new(V12Meta::with_initial_rev(
+            config.state_dir,
+            runtime.workspace_revision(),
+        )));
         let _ = flush_launch_snapshot_now(&runtime, &v12_meta);
         Ok(Self {
             server,
@@ -194,15 +197,9 @@ impl DaemonServer {
         if let Some(tid) = active_tid
             && let Some(active_cwd) = self.runtime.terminals.live_cwd(&tid)
         {
-            self.v12_meta
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .note_working_dir(&active_cwd);
+            V12Meta::lock(&self.v12_meta).note_working_dir(&active_cwd);
         }
-        self.v12_meta
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .flush_all();
+        V12Meta::lock(&self.v12_meta).flush_all();
         let _ = flush_launch_snapshot_now(&self.runtime, &self.v12_meta);
         self.runtime.compact_all();
         drop(self.server);

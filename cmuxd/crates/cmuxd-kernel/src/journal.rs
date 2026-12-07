@@ -100,6 +100,11 @@ pub fn replay_from_snapshot(
     records: &[EventRecord],
 ) -> Result<KernelState, KernelError> {
     let mut state = snapshot.map(|s| s.state).unwrap_or_default();
+    let mut legacy_ids = crate::clock::SeqIdGen {
+        split: state.max_split_id(),
+        ..Default::default()
+    };
+    state.normalize_split_ids(&mut legacy_ids);
     for rec in records {
         if rec.seq <= state.head_seq {
             continue;

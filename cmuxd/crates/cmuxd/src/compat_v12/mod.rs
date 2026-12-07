@@ -5,6 +5,7 @@ pub mod attach_stream;
 pub mod commands;
 pub mod dock_cmds;
 pub mod helpers;
+pub mod ordered_tx;
 pub mod projections;
 pub mod sizing_cmds;
 pub mod surface_cmds;
@@ -18,7 +19,7 @@ use crate::compat_v12::attach_stream::{
 };
 use crate::compat_v12::commands::{dispatch_protocol_v2_op, dispatch_v12_command};
 use crate::compat_v12::helpers::{V12ConnState, find_surface_for_terminal};
-use crate::compat_v12::tree::{V12Meta, build_daemon_tree, build_tab_changed_event};
+use crate::compat_v12::tree::{V12Meta, build_tab_changed_event};
 use crate::runtime::DaemonRuntime;
 use cmuxd_conversations::{ConversationManager, ConversationWireEvent};
 use cmuxd_proto::{MAX_FRAME_BYTES, Request, Response, StreamFrame, decode_json_line};
@@ -53,11 +54,7 @@ where
     let mut size_rx = rt.terminals.subscribe_size_state();
     let mut conv_rx = rt.conversations.subscribe();
     let mut detached_rx = rt.clients.subscribe_detached();
-    let mut tree_rx = meta
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .tree_notify
-        .subscribe();
+    let mut tree_rx = V12Meta::lock(&meta).subscribe_tree();
     let mut raw = Vec::new();
 
     let loop_res = run_connection_loop(
@@ -102,7 +99,7 @@ async fn run_connection_loop<R, W>(
     size_rx: &mut tokio::sync::broadcast::Receiver<cmuxd_term::TerminalSizeStateEvent>,
     conv_rx: &mut tokio::sync::broadcast::Receiver<ConversationWireEvent>,
     detached_rx: &mut tokio::sync::broadcast::Receiver<u64>,
-    tree_rx: &mut tokio::sync::broadcast::Receiver<()>,
+    tree_rx: &mut watch::Receiver<u64>,
     raw: &mut Vec<u8>,
     shutdown_tx: &watch::Sender<bool>,
 ) -> io::Result<()>
@@ -137,7 +134,7 @@ where
                     continue;
                 }
                 if handle_incoming_line(
-                    &line_buf, rt, router, meta, ctx, conn, write_half, shutdown_tx
+                    &line_buf, rt, router, meta, ctx, conn, tree_rx, write_half, shutdown_tx
                 ).await? {
                     break;
                 }
@@ -180,8 +177,11 @@ where
                     }
                 }
             }
-            meta_res = meta_rx.recv(), if conn.subscribed => {
+            meta_res = meta_rx.recv(), if conn.tree_sub.is_subscribed() => {
                 if let Ok(ev) = meta_res {
+                    if tree_rx.has_changed().unwrap_or(false) {
+                        flush_tree_if_newer(rt, meta, conn, tree_rx, write_half).await?;
+                    }
                     write_meta_event(rt, meta, &ev, write_half).await?;
                 }
             }
@@ -192,7 +192,7 @@ where
                     {
                         break;
                     }
-                    if conn.subscribed
+                    if conn.tree_sub.is_subscribed()
                         && let Some(frame) = ConversationManager::format_event_for_subscriber(
                             &ev,
                             &conn.principal,
@@ -203,7 +203,7 @@ where
                     }
                 }
             }
-            det_res = detached_rx.recv(), if conn.subscribed => {
+            det_res = detached_rx.recv(), if conn.tree_sub.is_subscribed() => {
                 if let Ok(detached_id) = det_res
                     && detached_id != conn.registered_client_id
                 {
@@ -215,11 +215,9 @@ where
                     write_json_line(write_half, &line).await?;
                 }
             }
-            kev_res = tree_rx.recv(), if conn.subscribed => {
-                if kev_res.is_ok() {
-                    let tree = build_daemon_tree(rt, meta);
-                    let line = json!({ "event": "tree-changed", "tree": tree });
-                    write_json_line(write_half, &line).await?;
+            tree_res = tree_rx.changed(), if conn.tree_sub.is_subscribed() => {
+                if tree_res.is_ok() {
+                    flush_tree_if_newer(rt, meta, conn, tree_rx, write_half).await?;
                 }
             }
             _ = tokio::task::yield_now(), if has_idle_history => {
@@ -248,6 +246,20 @@ async fn sleep_until_opt(deadline: Option<std::time::Instant>) {
     }
 }
 
+async fn flush_tree_if_newer<W: AsyncWrite + Unpin>(
+    rt: &DaemonRuntime,
+    meta: &Mutex<V12Meta>,
+    conn: &mut V12ConnState,
+    tree_rx: &mut watch::Receiver<u64>,
+    write_half: &mut W,
+) -> io::Result<()> {
+    let _ = tree_rx.borrow_and_update();
+    if let Some(ev) = conn.tree_sub.prepare_if_newer(rt, meta) {
+        write_json_line(write_half, &ev).await?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_incoming_line<W: AsyncWrite + Unpin>(
     raw: &[u8],
@@ -256,6 +268,7 @@ async fn handle_incoming_line<W: AsyncWrite + Unpin>(
     meta: &Arc<Mutex<V12Meta>>,
     ctx: &RpcContext,
     conn: &mut V12ConnState,
+    tree_rx: &mut watch::Receiver<u64>,
     write_half: &mut W,
     shutdown_tx: &watch::Sender<bool>,
 ) -> io::Result<bool> {
@@ -269,12 +282,15 @@ async fn handle_incoming_line<W: AsyncWrite + Unpin>(
     };
 
     if val.get("protocol").and_then(Value::as_str) == Some("cmux.protocol/2") {
-        let resp = dispatch_protocol_v2_op(rt, meta, conn, &val);
+        let (resp, tree_commit) = dispatch_protocol_v2_op(rt, meta, conn, &val);
         write_json_line(write_half, &resp).await?;
+        if tree_commit.is_some() {
+            flush_tree_if_newer(rt, meta, conn, tree_rx, write_half).await?;
+        }
         return Ok(false);
     }
 
-    if val.get("cmd").and_then(Value::as_str).is_some() {
+    if let Some(cmd_name) = val.get("cmd").and_then(Value::as_str) {
         let id = val.get("id").cloned().unwrap_or_else(|| json!(0));
         let outcome = dispatch_v12_command(rt, meta, conn, &val);
         for ev in outcome.before_reply_events {
@@ -289,10 +305,11 @@ async fn handle_incoming_line<W: AsyncWrite + Unpin>(
         for ev in outcome.initial_events {
             write_json_line(write_half, &ev).await?;
         }
-        if outcome.tree_changed {
-            meta.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .notify_tree_changed();
+        if cmd_name == "subscribe" {
+            let _ = tree_rx.borrow_and_update();
+        }
+        if outcome.tree_commit.is_some() {
+            flush_tree_if_newer(rt, meta, conn, tree_rx, write_half).await?;
         }
         if outcome.shutdown_requested {
             let _ = shutdown_tx.send(true);
@@ -361,9 +378,7 @@ async fn write_meta_event<W: AsyncWrite + Unpin>(
                         .state
                         .sync_terminal_runtime(terminal_id, Some(&clean), 0, 0, None);
                 }
-                meta.lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .note_working_dir(&clean);
+                V12Meta::lock(meta).note_working_dir(&clean);
             }
             build_tab_changed_event(rt, meta, terminal_id)
         }

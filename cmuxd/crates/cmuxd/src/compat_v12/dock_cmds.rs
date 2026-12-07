@@ -4,15 +4,17 @@
 
 use crate::compat_v12::helpers::{
     V12CommandOutcome, default_user_cwd, find_pane_by_handle, find_tab_by_handle,
-    spawn_terminal_tab_in_pane,
+    spawn_terminal_tab_in_pane, v2_err,
 };
+use crate::compat_v12::ordered_tx::{Mutating, OrderedLock, ReadOnly, TreeCommitToken};
 use crate::compat_v12::tree::{V12Meta, numeric_handle, workspace_uuid};
 use crate::runtime::DaemonRuntime;
 use cmuxd_kernel::{
     KernelCommand, apply_set_column_dock, build_screen_get_doc, is_pinned_dock_pane,
-    update_dock_allow_tabs, upsert_screen_dock, valid_dock_edge, valid_dock_mode,
+    remove_pane_docks, update_dock_allow_tabs, upsert_screen_dock, valid_dock_edge,
+    valid_dock_mode,
 };
-use cmuxd_proto::{KernelEvent, PaneId, SplitDirection, TabId, WorkspaceId};
+use cmuxd_proto::{KernelEvent, PaneId, SplitDirection, SplitPlacement, TabId, WorkspaceId};
 use cmuxd_term::SpawnCwdKind;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -22,52 +24,57 @@ pub(crate) fn handle_ensure_home(
     rt: &Arc<DaemonRuntime>,
     meta: &Arc<Mutex<V12Meta>>,
     id: Value,
-) -> Value {
-    let existing = {
-        let candidate = meta
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .home_workspace_id
-            .clone();
-        candidate.filter(|wid| {
-            rt.lock_kernel()
-                .state
-                .workspaces
-                .contains_key(&WorkspaceId::new(wid.as_str()))
-        })
-    };
-    if let Some(wid) = existing {
+) -> (Value, Option<TreeCommitToken>) {
+    let mut tx = OrderedLock::<Mutating>::begin(rt, meta);
+    if let Some(wid) = tx.meta().home_workspace_id.clone()
+        && tx
+            .state()
+            .workspaces
+            .contains_key(&WorkspaceId::new(wid.as_str()))
+    {
         let h = numeric_handle(&wid);
-        return json!({
-            "id": id,
-            "ok": true,
-            "result": { "replayed": true, "value": { "workspace_id": format!("ws_{h}") } }
-        });
+        return (
+            json!({
+                "id": id,
+                "ok": true,
+                "result": { "replayed": true, "value": { "workspace_id": format!("ws_{h}") } }
+            }),
+            None,
+        );
     }
-    let evs = match rt.apply_command(KernelCommand::CreateWorkspace {
+    let evs = match tx.apply_kernel(KernelCommand::CreateWorkspace {
         title: "Home".to_string(),
         cwd: default_user_cwd(),
     }) {
         Ok(e) => e,
-        Err(e) => return v2_err(id, &e.code, &e.message),
+        Err(e) => return (v2_err(id, &e.code, &e.message), None),
     };
     let Some(KernelEvent::WorkspaceCreated { workspace_id, .. }) = evs.first().map(|r| &r.event)
     else {
-        return v2_err(id, "internal", "failed to create home workspace");
+        return (
+            v2_err(id, "internal", "failed to create home workspace"),
+            None,
+        );
     };
     let wid = workspace_id.as_str().to_string();
     let h = numeric_handle(&wid);
-    {
-        let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        m.home_workspace_id = Some(wid);
-        m.persist_meta();
-        m.notify_tree_changed();
+    // Keep Home anchored at index 0 even if other workspaces already exist.
+    if tx.state().workspace_order.first() != Some(workspace_id) {
+        let _ = tx.apply_kernel(KernelCommand::MoveWorkspace {
+            workspace_id: workspace_id.clone(),
+            target_index: 0,
+        });
     }
-    json!({
-        "id": id,
-        "ok": true,
-        "result": { "replayed": false, "value": { "workspace_id": format!("ws_{h}") } }
-    })
+    tx.meta_mut().home_workspace_id = Some(wid);
+    let token = tx.commit(rt, true);
+    (
+        json!({
+            "id": id,
+            "ok": true,
+            "result": { "replayed": false, "value": { "workspace_id": format!("ws_{h}") } }
+        }),
+        Some(token),
+    )
 }
 
 /// Handle `cmux.protocol/2` `screen.get`.
@@ -78,11 +85,12 @@ pub(crate) fn handle_screen_get(
     params: &Value,
 ) -> Value {
     let raw = params.get("screen").and_then(Value::as_str).unwrap_or("");
-    let Some((scr_id, scr_h, leaf_panes)) = find_screen_by_resource(rt, raw) else {
+    let lock = OrderedLock::<ReadOnly>::read(rt, meta);
+    let Some((scr_id, scr_h, leaf_panes)) = lock.state().find_screen_leaves_by_resource(raw) else {
         return v2_err(id, "not_found", "screen not found");
     };
-    let m = meta.lock().unwrap_or_else(|e| e.into_inner());
-    let docks = m
+    let docks = lock
+        .meta()
         .screen_docks
         .get(&scr_id)
         .map(Vec::as_slice)
@@ -97,40 +105,36 @@ pub(crate) fn handle_column_update(
     meta: &Arc<Mutex<V12Meta>>,
     id: Value,
     params: &Value,
-) -> Value {
+) -> (Value, Option<TreeCommitToken>) {
     let raw_scr = params.get("screen").and_then(Value::as_str).unwrap_or("");
     let raw_col = params.get("column").and_then(Value::as_str).unwrap_or("");
-    let Some((scr_id, _, _)) = find_screen_by_resource(rt, raw_scr) else {
-        return v2_err(id, "not_found", "screen not found");
-    };
     let Some(col_id) = raw_col
         .strip_prefix("col_")
         .unwrap_or(raw_col)
         .parse::<u64>()
         .ok()
     else {
-        return v2_err(id, "validation.invalid", "invalid column id");
+        return (v2_err(id, "validation.invalid", "invalid column id"), None);
     };
     let allow_tabs = params.get("allow_tabs").and_then(Value::as_bool);
-    let updated = {
-        let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        let ok = update_dock_allow_tabs(&mut m.screen_docks, &scr_id, col_id, allow_tabs);
-        if ok {
-            m.persist_meta();
-            m.notify_tree_changed();
-        }
-        ok
+    let mut tx = OrderedLock::<Mutating>::begin(rt, meta);
+    let Some((scr_id, _, _)) = tx.state().find_screen_leaves_by_resource(raw_scr) else {
+        return (v2_err(id, "not_found", "screen not found"), None);
     };
-    if !updated {
-        return v2_err(id, "not_found", "column not found");
+    if !update_dock_allow_tabs(&mut tx.meta_mut().screen_docks, &scr_id, col_id, allow_tabs) {
+        return (v2_err(id, "not_found", "column not found"), None);
     }
-    json!({
-        "id": id, "ok": true,
-        "result": { "replayed": false, "value": { "column": raw_col, "allow_tabs": allow_tabs } }
-    })
+    let token = tx.commit(rt, true);
+    (
+        json!({
+            "id": id, "ok": true,
+            "result": { "replayed": false, "value": { "column": raw_col, "allow_tabs": allow_tabs } }
+        }),
+        Some(token),
+    )
 }
 
-/// Handle v12 `move-tab` (move tab to target pane and/or reorder to `index`).
+/// Handle v12 `move-tab` (event-sourced cross-pane move and/or same-pane indexed reorder).
 pub(crate) fn handle_move_tab(
     rt: &Arc<DaemonRuntime>,
     meta: &Arc<Mutex<V12Meta>>,
@@ -147,51 +151,50 @@ pub(crate) fn handle_move_tab(
         .or_else(|| msg.get("target_pane"))
         .and_then(Value::as_u64)
         .and_then(|h| find_pane_by_handle(rt, h));
-    let src_pane = rt
-        .lock_kernel()
-        .state
-        .tabs
-        .get(&tab_id)
-        .map(|t| t.pane_id.clone());
-    let Some(dst_pane) = target_pane.or(src_pane.clone()) else {
-        return V12CommandOutcome::err("not_found", "target pane not found");
+    let req_idx = msg.get("index").and_then(Value::as_u64).map(|i| i as usize);
+
+    let mut tx = OrderedLock::<Mutating>::begin(rt, meta);
+    let Some(src_pane) = tx.state().tabs.get(&tab_id).map(|t| t.pane_id.clone()) else {
+        return V12CommandOutcome::err("not_found", "tab not found");
     };
-    let req_idx = msg.get("index").and_then(Value::as_u64);
-    if is_pinned_dock_first_tab(rt, meta, surf_h)
-        && (src_pane.as_ref() != Some(&dst_pane) || req_idx.is_some_and(|i| i > 0))
+    let dst_pane = target_pane.unwrap_or_else(|| src_pane.clone());
+    if is_pinned_dock_first_tab_locked(tx.state(), tx.meta(), &tab_id)
+        && (src_pane != dst_pane || req_idx.is_some_and(|i| i > 0))
     {
         return V12CommandOutcome::err("dock-column-pinned", "pinned dock tab cannot be moved");
     }
-    if src_pane.as_ref() != Some(&dst_pane)
-        && let Err(e) = rt.apply_command(KernelCommand::MoveTab {
-            tab_id: tab_id.clone(),
-            target_pane_id: dst_pane.clone(),
-        })
-    {
+    let effective_index = req_idx.map(|idx| {
+        let dst_pinned = tx.state().panes.get(&dst_pane).is_some_and(|p| {
+            !p.tab_order.is_empty()
+                && is_pinned_dock_pane(
+                    &tx.meta().screen_docks,
+                    p.screen_id.as_str(),
+                    dst_pane.as_str(),
+                )
+        });
+        let min_idx = usize::from(
+            dst_pinned
+                && (src_pane != dst_pane
+                    || tx
+                        .state()
+                        .panes
+                        .get(&dst_pane)
+                        .is_some_and(|p| p.tab_order.len() > 1)),
+        );
+        idx.max(min_idx)
+    });
+    if let Err(e) = tx.apply_kernel(KernelCommand::MoveTab {
+        tab_id: tab_id.clone(),
+        target_pane_id: dst_pane.clone(),
+        index: effective_index,
+    }) {
         return V12CommandOutcome::err(&e.code, e.message);
     }
-    if let Some(idx) = req_idx {
-        let dst_pinned = {
-            let scr = rt
-                .lock_kernel()
-                .state
-                .panes
-                .get(&dst_pane)
-                .map(|p| p.screen_id.as_str().to_string());
-            let m = meta.lock().unwrap_or_else(|e| e.into_inner());
-            scr.is_some_and(|s| is_pinned_dock_pane(&m.screen_docks, &s, dst_pane.as_str()))
-        };
-        let mut store = rt.lock_kernel();
-        if let Some(pane) = store.state.panes.get_mut(&dst_pane)
-            && let Some(pos) = pane.tab_order.iter().position(|t| t == &tab_id)
-        {
-            let removed = pane.tab_order.remove(pos);
-            let min_idx = usize::from(dst_pinned && !pane.tab_order.is_empty());
-            let at = (idx as usize).clamp(min_idx, pane.tab_order.len());
-            pane.tab_order.insert(at, removed);
-        }
-    }
-    V12CommandOutcome::ok_mutating(tab_move_reply(rt, meta, &tab_id, &dst_pane))
+    let persist = src_pane != dst_pane
+        && !tx.state().panes.contains_key(&src_pane)
+        && remove_pane_docks(&mut tx.meta_mut().screen_docks, src_pane.as_str());
+    let token = tx.commit(rt, persist);
+    V12CommandOutcome::ok_committed(tab_move_reply(rt, meta, &tab_id, &dst_pane), token)
 }
 
 /// Handle v12 `move-tab-to-column` (supports `dock`, `width`, `respawn`, and `pinned-dock-alone-v1`).
@@ -221,6 +224,17 @@ pub(crate) fn handle_move_tab_to_column(
         )
     };
     let dock_obj = msg.get("dock").and_then(Value::as_object);
+    let edge = dock_obj
+        .and_then(|d| d.get("edge"))
+        .and_then(Value::as_str)
+        .unwrap_or("right");
+    let mode = dock_obj
+        .and_then(|d| d.get("mode"))
+        .and_then(Value::as_str)
+        .unwrap_or("docked");
+    if dock_obj.is_some() && (!valid_dock_edge(edge) || !valid_dock_mode(mode)) {
+        return V12CommandOutcome::err("invalid_params", "invalid dock edge or mode");
+    }
     let pinned = dock_obj
         .and_then(|d| d.get("pinned"))
         .and_then(Value::as_bool)
@@ -231,6 +245,11 @@ pub(crate) fn handle_move_tab_to_column(
         .and_then(Value::as_f64)
         .unwrap_or(0.32)
         .clamp(0.1, 1.0);
+    let placement = if edge == "left" {
+        SplitPlacement::Before
+    } else {
+        SplitPlacement::After
+    };
 
     let dest_pane = if pane_tab_count == 1 && pinned && !has_respawn {
         src_pane.clone()
@@ -238,6 +257,7 @@ pub(crate) fn handle_move_tab_to_column(
         let evs = match rt.apply_command(KernelCommand::SplitPane {
             pane_id: src_pane.clone(),
             direction: SplitDirection::Vertical,
+            placement,
             ratio_bps: ((width * 10_000.0) as u16).clamp(1_000, 9_000),
         }) {
             Ok(e) => e,
@@ -249,6 +269,7 @@ pub(crate) fn handle_move_tab_to_column(
         if let Err(e) = rt.apply_command(KernelCommand::MoveTab {
             tab_id: tab_id.clone(),
             target_pane_id: new_pane_id.clone(),
+            index: None,
         }) {
             return V12CommandOutcome::err(&e.code, e.message);
         }
@@ -258,19 +279,15 @@ pub(crate) fn handle_move_tab_to_column(
         new_pane_id.clone()
     };
 
+    let mut tx = OrderedLock::<Mutating>::begin(rt, meta);
+    let mut persist = false;
     if let Some(d) = dock_obj {
-        let edge = d.get("edge").and_then(Value::as_str).unwrap_or("right");
-        let mode = d.get("mode").and_then(Value::as_str).unwrap_or("docked");
-        if !valid_dock_edge(edge) || !valid_dock_mode(mode) {
-            return V12CommandOutcome::err("invalid_params", "invalid dock edge or mode");
-        }
         let role = d
             .get("role")
             .and_then(Value::as_str)
             .map(ToString::to_string);
-        let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
         upsert_screen_dock(
-            &mut m.screen_docks,
+            &mut tx.meta_mut().screen_docks,
             scr_id.as_str(),
             dest_pane.as_str(),
             width,
@@ -279,9 +296,10 @@ pub(crate) fn handle_move_tab_to_column(
             role,
             pinned,
         );
-        m.persist_meta();
+        persist = true;
     }
-    V12CommandOutcome::ok_mutating(tab_move_reply(rt, meta, &tab_id, &dest_pane))
+    let token = tx.commit(rt, persist);
+    V12CommandOutcome::ok_committed(tab_move_reply(rt, meta, &tab_id, &dest_pane), token)
 }
 
 /// Handle v12 `set-column-dock`.
@@ -292,18 +310,6 @@ pub(crate) fn handle_set_column_dock(
 ) -> V12CommandOutcome {
     let Some(pane_h) = msg.get("pane").and_then(Value::as_u64) else {
         return V12CommandOutcome::err("invalid_params", "missing pane");
-    };
-    let Some(pane_id) = find_pane_by_handle(rt, pane_h) else {
-        return V12CommandOutcome::err("not_found", "pane not found");
-    };
-    let Some(scr_id) = rt
-        .lock_kernel()
-        .state
-        .panes
-        .get(&pane_id)
-        .map(|p| p.screen_id.clone())
-    else {
-        return V12CommandOutcome::err("not_found", "pane not found");
     };
     let dock_flag = msg.get("dock").and_then(Value::as_bool).unwrap_or(true);
     let edge = msg.get("edge").and_then(Value::as_str).unwrap_or("right");
@@ -316,9 +322,16 @@ pub(crate) fn handle_set_column_dock(
         .and_then(Value::as_str)
         .map(ToString::to_string);
     let pinned_req = msg.get("pinned").and_then(Value::as_bool);
-    let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
+
+    let mut tx = OrderedLock::<Mutating>::begin(rt, meta);
+    let Some(pane_id) = tx.state().find_pane_by_handle(pane_h) else {
+        return V12CommandOutcome::err("not_found", "pane not found");
+    };
+    let Some(scr_id) = tx.state().panes.get(&pane_id).map(|p| p.screen_id.clone()) else {
+        return V12CommandOutcome::err("not_found", "pane not found");
+    };
     match apply_set_column_dock(
-        &mut m.screen_docks,
+        &mut tx.meta_mut().screen_docks,
         scr_id.as_str(),
         pane_id.as_str(),
         dock_flag,
@@ -328,13 +341,16 @@ pub(crate) fn handle_set_column_dock(
         pinned_req,
     ) {
         Ok((col, dock_json)) => {
-            m.persist_meta();
-            V12CommandOutcome::ok_mutating(json!({
-                "screen": numeric_handle(scr_id.as_str()),
-                "column": col,
-                "dock": dock_json,
-                "changed": true,
-            }))
+            let token = tx.commit(rt, true);
+            V12CommandOutcome::ok_committed(
+                json!({
+                    "screen": numeric_handle(scr_id.as_str()),
+                    "column": col,
+                    "dock": dock_json,
+                    "changed": true,
+                }),
+                token,
+            )
         }
         Err(code) => V12CommandOutcome::err(code, "column cannot be undocked"),
     }
@@ -346,54 +362,77 @@ pub(crate) fn is_pinned_dock_first_tab(
     meta: &Arc<Mutex<V12Meta>>,
     tab_handle: u64,
 ) -> bool {
-    let Some(tab_id) = find_tab_by_handle(rt, tab_handle) else {
+    let lock = OrderedLock::<ReadOnly>::read(rt, meta);
+    let Some(tab_id) = lock.state().find_tab_by_handle(tab_handle) else {
         return false;
     };
-    let (pane_id, scr_id, is_first) = {
-        let store = rt.lock_kernel();
-        let Some(tab) = store.state.tabs.get(&tab_id) else {
-            return false;
-        };
-        let Some(pane) = store.state.panes.get(&tab.pane_id) else {
-            return false;
-        };
-        (
-            pane.id.as_str().to_string(),
-            pane.screen_id.as_str().to_string(),
-            pane.tab_order.first() == Some(&tab_id),
-        )
-    };
-    if !is_first {
-        return false;
-    }
-    let m = meta.lock().unwrap_or_else(|e| e.into_inner());
-    is_pinned_dock_pane(&m.screen_docks, &scr_id, &pane_id)
+    is_pinned_dock_first_tab_locked(lock.state(), lock.meta(), &tab_id)
 }
 
-type ScreenLeaves = (String, u64, Vec<(String, u64)>);
+fn is_pinned_dock_first_tab_locked(
+    state: &cmuxd_kernel::KernelState,
+    meta: &V12Meta,
+    tab_id: &TabId,
+) -> bool {
+    let Some(tab) = state.tabs.get(tab_id) else {
+        return false;
+    };
+    let Some(pane) = state.panes.get(&tab.pane_id) else {
+        return false;
+    };
+    pane.tab_order.first() == Some(tab_id)
+        && is_pinned_dock_pane(
+            &meta.screen_docks,
+            pane.screen_id.as_str(),
+            pane.id.as_str(),
+        )
+}
 
-fn find_screen_by_resource(rt: &DaemonRuntime, raw: &str) -> Option<ScreenLeaves> {
-    let target_h = raw
-        .strip_prefix("screen_")
-        .unwrap_or(raw)
-        .parse::<u64>()
-        .ok()?;
-    let store = rt.lock_kernel();
-    store.state.screens.values().find_map(|scr| {
-        let h = numeric_handle(scr.id.as_str());
-        (h == target_h).then(|| {
-            let leaves = scr
-                .layout
-                .leaves()
-                .into_iter()
-                .map(|p| {
-                    let ph = numeric_handle(p.as_str());
-                    (p.as_str().to_string(), ph)
-                })
-                .collect();
-            (scr.id.as_str().to_string(), h, leaves)
-        })
-    })
+pub(crate) fn handle_bind_conversation_tab(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
+    let Some(surf_h) = msg.get("surface").and_then(Value::as_u64) else {
+        return V12CommandOutcome::err("invalid_params", "missing surface");
+    };
+    let session = msg
+        .get("session")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let harness = msg
+        .get("harness")
+        .and_then(Value::as_str)
+        .unwrap_or("claude")
+        .to_string();
+    let mut tx = OrderedLock::<Mutating>::begin(rt, meta);
+    let entry = tx
+        .meta_mut()
+        .conversation_refs
+        .entry(surf_h)
+        .or_insert_with(|| {
+            json!({
+                "agent_session": {
+                    "host": format!("install:{}", rt.registry_id),
+                    "host_name": "local",
+                    "session": session,
+                    "harness": harness,
+                }
+            })
+        });
+    if let Some(obj) = entry
+        .get_mut("agent_session")
+        .and_then(Value::as_object_mut)
+    {
+        obj.insert("session".into(), json!(session));
+        obj.insert("harness".into(), json!(harness));
+    }
+    let token = tx.commit(rt, true);
+    V12CommandOutcome::ok_committed(
+        json!({ "surface": surf_h, "session": session, "replayed": false }),
+        token,
+    )
 }
 
 fn tab_move_reply(
@@ -402,21 +441,18 @@ fn tab_move_reply(
     tab_id: &TabId,
     pane_id: &PaneId,
 ) -> Value {
-    let (scr_h, ws_id, idx) = {
-        let store = rt.lock_kernel();
-        let pane = store.state.panes.get(pane_id);
-        let scr_h = pane
-            .map(|p| numeric_handle(p.screen_id.as_str()))
-            .unwrap_or(1);
-        let ws_id = pane
-            .map(|p| p.workspace_id.as_str().to_string())
-            .unwrap_or_else(|| "ws-1".to_string());
-        let idx = pane
-            .and_then(|p| p.tab_order.iter().position(|t| t == tab_id))
-            .unwrap_or(0);
-        (scr_h, ws_id, idx)
-    };
-    let key = workspace_uuid(&ws_id, &meta.lock().unwrap_or_else(|e| e.into_inner()));
+    let lock = OrderedLock::<ReadOnly>::read(rt, meta);
+    let pane = lock.state().panes.get(pane_id);
+    let scr_h = pane
+        .map(|p| numeric_handle(p.screen_id.as_str()))
+        .unwrap_or(1);
+    let ws_id = pane
+        .map(|p| p.workspace_id.as_str().to_string())
+        .unwrap_or_else(|| "ws-1".to_string());
+    let idx = pane
+        .and_then(|p| p.tab_order.iter().position(|t| t == tab_id))
+        .unwrap_or(0);
+    let key = workspace_uuid(&ws_id, lock.meta());
     json!({
         "surface": numeric_handle(tab_id.as_str()),
         "pane": numeric_handle(pane_id.as_str()),
@@ -426,13 +462,5 @@ fn tab_move_reply(
         "index": idx,
         "moved": true,
         "undoable": false,
-    })
-}
-
-fn v2_err(id: Value, code: &str, msg: &str) -> Value {
-    json!({
-        "id": id,
-        "ok": false,
-        "error": { "code": code, "message": msg, "retryable": false }
     })
 }

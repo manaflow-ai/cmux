@@ -1,6 +1,7 @@
+use crate::clock::IdGenerator;
 use cmuxd_proto::{
-    AgentKind, AgentSessionId, EventSeq, PaneId, ScreenId, SplitDirection, TabId, TabKind,
-    TerminalId, WorkspaceId,
+    AgentKind, AgentSessionId, EventSeq, PaneId, ScreenId, SplitDirection, SplitPlacement, TabId,
+    TabKind, TerminalId, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +14,8 @@ pub const MAX_CLOSED_TAB_UNDO: usize = 64;
 pub enum SplitNode {
     Leaf(PaneId),
     Split {
+        #[serde(default)]
+        id: u64,
         direction: SplitDirection,
         ratio_bps: u16,
         first: Box<SplitNode>,
@@ -44,54 +47,113 @@ impl SplitNode {
         }
     }
 
-    /// Update `ratio_bps` of the split node at binary-heap index `target_id` (root = 1).
-    pub fn set_ratio_at(&mut self, target_id: u64, cur_id: u64, new_ratio_bps: u16) -> bool {
+    /// Returns true if a split node with persistent `target_id` exists in this subtree.
+    pub fn contains_split(&self, target_id: u64) -> bool {
         match self {
             Self::Leaf(_) => false,
             Self::Split {
+                id, first, second, ..
+            } => {
+                *id == target_id
+                    || first.contains_split(target_id)
+                    || second.contains_split(target_id)
+            }
+        }
+    }
+
+    /// Largest persistent split ID in this subtree (`0` if leaf-only or unassigned).
+    pub fn max_split_id(&self) -> u64 {
+        match self {
+            Self::Leaf(_) => 0,
+            Self::Split {
+                id, first, second, ..
+            } => (*id).max(first.max_split_id()).max(second.max_split_id()),
+        }
+    }
+
+    /// Backfill missing (`id == 0`) split IDs after recovering a legacy snapshot.
+    pub fn assign_missing_ids(&mut self, ids: &mut dyn IdGenerator) {
+        if let Self::Split {
+            id, first, second, ..
+        } = self
+        {
+            if *id == 0 {
+                *id = ids.next_split();
+            }
+            first.assign_missing_ids(ids);
+            second.assign_missing_ids(ids);
+        }
+    }
+
+    fn collect_split_ids(&self, out: &mut Vec<u64>) {
+        if let Self::Split {
+            id, first, second, ..
+        } = self
+        {
+            out.push(*id);
+            first.collect_split_ids(out);
+            second.collect_split_ids(out);
+        }
+    }
+
+    /// Update `ratio_bps` of the split node with persistent `target_id`.
+    pub fn set_ratio_by_id(&mut self, target_id: u64, new_ratio_bps: u16) -> bool {
+        match self {
+            Self::Leaf(_) => false,
+            Self::Split {
+                id,
                 ratio_bps,
                 first,
                 second,
                 ..
             } => {
-                if cur_id == target_id {
+                if *id == target_id {
                     *ratio_bps = new_ratio_bps.clamp(1_000, 9_000);
                     true
                 } else {
-                    first.set_ratio_at(target_id, cur_id.saturating_mul(2), new_ratio_bps)
-                        || second.set_ratio_at(
-                            target_id,
-                            cur_id.saturating_mul(2).saturating_add(1),
-                            new_ratio_bps,
-                        )
+                    first.set_ratio_by_id(target_id, new_ratio_bps)
+                        || second.set_ratio_by_id(target_id, new_ratio_bps)
                 }
             }
         }
     }
 
-    /// Replace leaf `target` with a split containing `[target, new_pane]`.
+    /// Replace leaf `target` with a split node, placing `new_pane` before or after `target`.
     pub fn split_leaf(
         &mut self,
         target: &PaneId,
         new_pane: PaneId,
+        split_id: u64,
         direction: SplitDirection,
+        placement: SplitPlacement,
         ratio_bps: u16,
     ) -> bool {
         match self {
             Self::Leaf(id) if id == target => {
                 let existing = id.clone();
+                let (first, second) = match placement {
+                    SplitPlacement::Before => (Self::Leaf(new_pane), Self::Leaf(existing)),
+                    SplitPlacement::After => (Self::Leaf(existing), Self::Leaf(new_pane)),
+                };
                 *self = Self::Split {
+                    id: split_id.max(1),
                     direction,
                     ratio_bps: ratio_bps.clamp(1_000, 9_000),
-                    first: Box::new(Self::Leaf(existing)),
-                    second: Box::new(Self::Leaf(new_pane)),
+                    first: Box::new(first),
+                    second: Box::new(second),
                 };
                 true
             }
             Self::Leaf(_) => false,
             Self::Split { first, second, .. } => {
-                first.split_leaf(target, new_pane.clone(), direction, ratio_bps)
-                    || second.split_leaf(target, new_pane, direction, ratio_bps)
+                first.split_leaf(
+                    target,
+                    new_pane.clone(),
+                    split_id,
+                    direction,
+                    placement,
+                    ratio_bps,
+                ) || second.split_leaf(target, new_pane, split_id, direction, placement, ratio_bps)
             }
         }
     }
@@ -127,6 +189,7 @@ impl SplitNode {
             Self::Leaf(ref id) if id == target => Ok(None),
             Self::Leaf(_) => Err(self),
             Self::Split {
+                id,
                 direction,
                 ratio_bps,
                 first,
@@ -134,6 +197,7 @@ impl SplitNode {
             } => match first.remove_leaf(target) {
                 Ok(None) => Ok(Some(*second)),
                 Ok(Some(new_first)) => Ok(Some(Self::Split {
+                    id,
                     direction,
                     ratio_bps,
                     first: Box::new(new_first),
@@ -142,12 +206,14 @@ impl SplitNode {
                 Err(orig_first) => match second.remove_leaf(target) {
                     Ok(None) => Ok(Some(orig_first)),
                     Ok(Some(new_second)) => Ok(Some(Self::Split {
+                        id,
                         direction,
                         ratio_bps,
                         first: Box::new(orig_first),
                         second: Box::new(new_second),
                     })),
                     Err(orig_second) => Err(Self::Split {
+                        id,
                         direction,
                         ratio_bps,
                         first: Box::new(orig_first),
@@ -252,6 +318,33 @@ impl KernelState {
         Self::default()
     }
 
+    /// Maximum persistent split ID across every screen in kernel state.
+    pub fn max_split_id(&self) -> u64 {
+        self.screens
+            .values()
+            .map(|s| s.layout.max_split_id())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Assign persistent non-zero split IDs to any legacy (`id == 0`) split nodes.
+    pub fn normalize_split_ids(&mut self, ids: &mut dyn IdGenerator) {
+        for scr in self.screens.values_mut() {
+            scr.layout.assign_missing_ids(ids);
+        }
+    }
+
+    /// Locate the unique screen owning persistent split `split_id`.
+    pub fn screen_for_split(&self, split_id: u64) -> Option<ScreenId> {
+        if split_id == 0 {
+            return None;
+        }
+        self.screens
+            .values()
+            .find(|scr| scr.layout.contains_split(split_id))
+            .map(|scr| scr.id.clone())
+    }
+
     /// Verify all structural and focus invariants across the state graph.
     pub fn check_invariants(&self) -> Result<(), String> {
         if self.workspace_order.len() != self.workspaces.len() {
@@ -268,6 +361,7 @@ impl KernelState {
         let mut seen_screens = BTreeSet::new();
         let mut seen_panes = BTreeSet::new();
         let mut seen_tabs = BTreeSet::new();
+        let mut seen_splits = BTreeSet::new();
 
         for ws_id in &self.workspace_order {
             let ws = self
@@ -289,6 +383,16 @@ impl KernelState {
                     .ok_or_else(|| format!("screen {scr_id} missing"))?;
                 if &scr.workspace_id != ws_id {
                     return Err(format!("screen {scr_id} workspace mismatch"));
+                }
+                let mut split_ids = Vec::new();
+                scr.layout.collect_split_ids(&mut split_ids);
+                for sid in split_ids {
+                    if sid == 0 {
+                        return Err(format!("screen {scr_id} has unassigned split_id 0"));
+                    }
+                    if !seen_splits.insert(sid) {
+                        return Err(format!("duplicate split_id {sid} across layouts"));
+                    }
                 }
                 let leaves = scr.layout.leaves();
                 if leaves.is_empty() {

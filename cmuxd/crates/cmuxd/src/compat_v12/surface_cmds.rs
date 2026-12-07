@@ -83,7 +83,7 @@ pub(crate) fn handle_attach_surface(
     // Validate expected_terminal_id agrees with the placed surface when both are supplied.
     if let Some(raw_expected) = expected_tid {
         let matches = {
-            let m = meta.lock().unwrap_or_else(|e| e.into_inner());
+            let m = V12Meta::lock(meta);
             m.resolve_terminal(raw_expected).as_ref() == Some(&tid)
                 || format!("term_{}", terminal_wire_id(&tid, &m)) == raw_expected
                 || terminal_wire_id(&tid, &m) == raw_expected
@@ -267,11 +267,7 @@ pub(crate) fn handle_send_input(
     let tid = msg
         .get("terminal_id")
         .and_then(Value::as_str)
-        .and_then(|raw| {
-            meta.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .resolve_terminal(raw)
-        })
+        .and_then(|raw| V12Meta::lock(meta).resolve_terminal(raw))
         .or_else(|| {
             msg.get("surface")
                 .and_then(Value::as_u64)
@@ -372,7 +368,11 @@ pub(crate) fn handle_send_key(
     }
 }
 
-pub(crate) fn handle_focus_tab(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
+pub(crate) fn handle_focus_tab(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
     let Some(surf_h) = msg.get("surface").and_then(Value::as_u64) else {
         return V12CommandOutcome::err("invalid_params", "missing surface");
     };
@@ -380,12 +380,16 @@ pub(crate) fn handle_focus_tab(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Comma
         return V12CommandOutcome::err("not_found", "surface not found");
     };
     match rt.apply_command(KernelCommand::FocusTab { tab_id }) {
-        Ok(_) => V12CommandOutcome::ok_mutating(json!({})),
+        Ok(_) => V12CommandOutcome::ok_mutating(rt, meta, json!({})),
         Err(e) => V12CommandOutcome::err(&e.code, e.message),
     }
 }
 
-pub(crate) fn handle_rename_tab(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
+pub(crate) fn handle_rename_tab(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
     let Some(surf_h) = msg.get("surface").and_then(Value::as_u64) else {
         return V12CommandOutcome::err("invalid_params", "missing surface");
     };
@@ -399,7 +403,7 @@ pub(crate) fn handle_rename_tab(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Comm
         return V12CommandOutcome::err("not_found", "surface not found");
     };
     match rt.apply_command(KernelCommand::RenameTab { tab_id, title }) {
-        Ok(_) => V12CommandOutcome::ok_mutating(json!({})),
+        Ok(_) => V12CommandOutcome::ok_mutating(rt, meta, json!({})),
         Err(e) => V12CommandOutcome::err(&e.code, e.message),
     }
 }

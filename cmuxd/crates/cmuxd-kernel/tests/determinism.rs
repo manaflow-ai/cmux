@@ -2,7 +2,7 @@ use cmuxd_kernel::{
     DurableKernelStore, EventLog, KernelCommand, KernelState, ManualClock, SeqIdGen,
     SnapshotEnvelope, read_journal_records, replay_from_snapshot, write_journal_record,
 };
-use cmuxd_proto::{AgentKind, EventRecord, EventSeq, SplitDirection, TabKind};
+use cmuxd_proto::{AgentKind, EventRecord, EventSeq, SplitDirection, SplitPlacement, TabKind};
 use std::io::{Cursor, Write};
 
 #[test]
@@ -36,6 +36,7 @@ fn workspace_split_close_focus_undo_lifecycle() {
             KernelCommand::SplitPane {
                 pane_id: pane1.clone(),
                 direction: SplitDirection::Vertical,
+                placement: SplitPlacement::After,
                 ratio_bps: 5_000,
             },
             &mut ids,
@@ -247,6 +248,11 @@ fn generate_random_command(state: &KernelState, rng: &mut Rng, step: usize) -> K
             } else {
                 SplitDirection::Vertical
             },
+            placement: if rng.pick(2) == 0 {
+                SplitPlacement::Before
+            } else {
+                SplitPlacement::After
+            },
             ratio_bps: 3000 + (rng.pick(4000) as u16),
         },
         1 => KernelCommand::FocusPane {
@@ -322,6 +328,7 @@ fn durable_kernel_store_compacts_and_recovers_from_torn_crash_tail() {
         KernelCommand::SplitPane {
             pane_id: cmuxd_proto::PaneId::new("pane-1"),
             direction: SplitDirection::Vertical,
+            placement: SplitPlacement::After,
             ratio_bps: 5_000,
         },
         KernelCommand::CreateTab {

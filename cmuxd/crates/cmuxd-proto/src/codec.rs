@@ -182,3 +182,13 @@ pub fn decode_binary_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CodecE
     let (_, payload) = decode_binary_payload(bytes)?;
     serde_json::from_slice(payload).map_err(|e| CodecError::Json(e.to_string()))
 }
+
+/// Deterministic 64-bit FNV-1a hash shared across `cmuxd` crates for stable IDs and socket digests.
+pub fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}

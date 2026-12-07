@@ -66,6 +66,19 @@ impl KernelState {
                 }
                 Ok(vec![KernelEvent::WorkspaceClosed { workspace_id }])
             }
+            KernelCommand::MoveWorkspace {
+                workspace_id,
+                target_index,
+            } => {
+                if !self.workspaces.contains_key(&workspace_id) {
+                    return Err(KernelError::NotFound(format!("workspace {workspace_id}")));
+                }
+                let to_index = target_index.min(self.workspace_order.len().saturating_sub(1));
+                Ok(vec![KernelEvent::WorkspaceMoved {
+                    workspace_id,
+                    to_index,
+                }])
+            }
             KernelCommand::CreateScreen {
                 workspace_id,
                 title,
@@ -101,6 +114,7 @@ impl KernelState {
             KernelCommand::SplitPane {
                 pane_id,
                 direction,
+                placement,
                 ratio_bps,
             } => {
                 let pane = self
@@ -112,7 +126,9 @@ impl KernelState {
                     screen_id: pane.screen_id.clone(),
                     source_pane_id: pane_id,
                     new_pane_id: ids.next_pane(),
+                    split_id: ids.next_split(),
                     direction,
+                    placement,
                     ratio_bps: ratio_bps.clamp(1_000, 9_000),
                 }])
             }
@@ -125,10 +141,15 @@ impl KernelState {
                     .screens
                     .get(&screen_id)
                     .ok_or_else(|| KernelError::NotFound(format!("screen {screen_id}")))?;
+                if !scr.layout.contains_split(split_id) {
+                    return Err(KernelError::NotFound(format!(
+                        "split {split_id} on screen {screen_id}"
+                    )));
+                }
                 Ok(vec![KernelEvent::SplitResized {
                     workspace_id: scr.workspace_id.clone(),
                     screen_id,
-                    split_id: split_id.max(1),
+                    split_id,
                     ratio_bps: ratio_bps.clamp(1_000, 9_000),
                 }])
             }
@@ -241,6 +262,7 @@ impl KernelState {
             KernelCommand::MoveTab {
                 tab_id,
                 target_pane_id,
+                index,
             } => {
                 let tab = self
                     .tabs
@@ -255,6 +277,7 @@ impl KernelState {
                     from_pane_id: tab.pane_id.clone(),
                     to_workspace_id: dst.workspace_id.clone(),
                     to_pane_id: target_pane_id,
+                    index,
                 }])
             }
             KernelCommand::BindTerminal {

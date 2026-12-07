@@ -18,6 +18,27 @@ pub struct KernelStore {
     durable: Option<DurableKernelStore>,
 }
 
+impl KernelStore {
+    /// Apply one deterministic kernel command while holding the kernel lock (WAL + ring log).
+    pub fn apply_locked(&mut self, cmd: KernelCommand) -> Result<Vec<EventRecord>, ErrorEnvelope> {
+        let clock = SystemClock;
+        let KernelStore {
+            state,
+            ids,
+            log,
+            durable,
+        } = self;
+        let records = state.apply(cmd, ids, &clock).map_err(map_kernel_error)?;
+        for rec in &records {
+            log.append(rec.clone());
+            if let Some(wal) = durable.as_mut() {
+                let _ = wal.append(rec, state);
+            }
+        }
+        Ok(records)
+    }
+}
+
 /// Shared runtime state wired into all `cmuxd` RPC handlers.
 pub struct DaemonRuntime {
     pub kernel: Mutex<KernelStore>,
@@ -56,7 +77,8 @@ impl DaemonRuntime {
             durable = Some(store);
         }
 
-        let ids = seed_id_gen_from_state(&state);
+        let mut ids = seed_id_gen_from_state(&state);
+        state.normalize_split_ids(&mut ids);
         let terminals = TerminalManager::default();
         terminals.seed_counter(ids.terminal.saturating_add(1));
         let agents = AgentEngine::open(state_dir)?;
@@ -101,28 +123,15 @@ impl DaemonRuntime {
     }
 
     pub fn apply_command(&self, cmd: KernelCommand) -> Result<Vec<EventRecord>, ErrorEnvelope> {
-        let clock = SystemClock;
-        let records = {
-            let mut store = self.lock_kernel();
-            let KernelStore {
-                state,
-                ids,
-                log,
-                durable,
-            } = &mut *store;
-            let records = state.apply(cmd, ids, &clock).map_err(map_kernel_error)?;
-            for rec in &records {
-                log.append(rec.clone());
-                if let Some(wal) = durable.as_mut() {
-                    let _ = wal.append(rec, state);
-                }
-            }
-            records
-        };
-        for rec in &records {
+        let records = self.lock_kernel().apply_locked(cmd)?;
+        self.broadcast_events(&records);
+        Ok(records)
+    }
+
+    pub fn broadcast_events(&self, records: &[EventRecord]) {
+        for rec in records {
             let _ = self.event_tx.send(rec.clone());
         }
-        Ok(records)
     }
 
     pub fn events_after(&self, after_seq: EventSeq) -> ReplaySlice {
@@ -183,6 +192,7 @@ fn seed_id_gen_from_state(state: &KernelState) -> SeqIdGen {
         workspace: max_counter(state.workspaces.keys().map(|k| k.as_str())),
         screen: max_counter(state.screens.keys().map(|k| k.as_str())),
         pane: max_counter(state.panes.keys().map(|k| k.as_str())),
+        split: state.max_split_id(),
         tab: max_counter(state.tabs.keys().map(|k| k.as_str())),
         terminal: max_counter(state.terminals.keys().map(|k| k.as_str())),
         agent: max_counter(state.agents.keys().map(|k| k.as_str())),
@@ -213,13 +223,11 @@ fn load_or_create_registry_id(state_dir: Option<&Path>, session_name: &str) -> S
 }
 
 fn deterministic_uuid(seed: &str) -> String {
-    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
-    for b in seed.bytes() {
-        h1 ^= u64::from(b);
-        h1 = h1.wrapping_mul(0x0100_0000_01b3);
-        h2 = h2.wrapping_mul(0x0100_0000_01b3) ^ u64::from(b);
-    }
+    let h1 = cmuxd_proto::fnv1a_64(seed.as_bytes());
+    let mut second = Vec::with_capacity(seed.len() + 9);
+    second.extend_from_slice(b"cmuxd-v2:");
+    second.extend_from_slice(seed.as_bytes());
+    let h2 = cmuxd_proto::fnv1a_64(&second);
     format!(
         "{:08x}-{:04x}-4{:03x}-8{:03x}-{:012x}",
         (h1 >> 32) as u32,
@@ -230,80 +238,4 @@ fn deterministic_uuid(seed: &str) -> String {
     )
 }
 
-/// Read current resident set size (RSS / Working Set) in bytes on Linux, macOS, and Windows.
-pub fn process_rss_bytes() -> u64 {
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
-            for line in status.lines() {
-                if let Some(rest) = line.strip_prefix("VmRSS:")
-                    && let Some(kb) = rest
-                        .split_whitespace()
-                        .next()
-                        .and_then(|n| n.parse::<u64>().ok())
-                {
-                    return kb * 1024;
-                }
-            }
-        }
-    }
-
-    #[cfg(unix)]
-    {
-        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-        let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
-        if rc == 0 && usage.ru_maxrss > 0 {
-            #[cfg(target_os = "macos")]
-            {
-                return usage.ru_maxrss as u64;
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                return (usage.ru_maxrss as u64) * 1024;
-            }
-        }
-        0
-    }
-
-    #[cfg(windows)]
-    {
-        windows_working_set_bytes()
-    }
-}
-
-#[cfg(windows)]
-fn windows_working_set_bytes() -> u64 {
-    #[repr(C)]
-    #[allow(non_snake_case)]
-    struct ProcessMemoryCounters {
-        cb: u32,
-        PageFaultCount: u32,
-        PeakWorkingSetSize: usize,
-        WorkingSetSize: usize,
-        QuotaPeakPagedPoolUsage: usize,
-        QuotaPagedPoolUsage: usize,
-        QuotaPeakNonPagedPoolUsage: usize,
-        QuotaNonPagedPoolUsage: usize,
-        PagefileUsage: usize,
-        PeakPagefileUsage: usize,
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetCurrentProcess() -> *mut core::ffi::c_void;
-        fn K32GetProcessMemoryInfo(
-            process: *mut core::ffi::c_void,
-            counters: *mut ProcessMemoryCounters,
-            cb: u32,
-        ) -> i32;
-    }
-
-    let mut counters: ProcessMemoryCounters = unsafe { std::mem::zeroed() };
-    counters.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
-    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
-    if ok != 0 {
-        counters.WorkingSetSize as u64
-    } else {
-        0
-    }
-}
+pub use cmuxd_net::process_rss_bytes;

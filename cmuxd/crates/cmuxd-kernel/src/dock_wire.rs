@@ -3,9 +3,76 @@
 
 use crate::model::SplitNode;
 use crate::v12_store::PersistedColumnDock;
-use cmuxd_proto::SplitDirection;
+use cmuxd_proto::{SplitDirection, WorkspaceId, fnv1a_64};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+enum OrderedColumn<'a> {
+    Docked {
+        pane_h: u64,
+        dock: &'a PersistedColumnDock,
+    },
+    Scrolling {
+        col_id: u64,
+        pane_h: u64,
+    },
+}
+
+/// Canonical deterministic viewport column order:
+/// 1. `left` docks (sorted by `column_id`)
+/// 2. Scrolling panes (in exact `layout.leaves()` DFS order)
+/// 3. `right` docks (sorted by `column_id`)
+/// 4. `top`/`bottom` docks (sorted by `column_id`)
+fn resolve_ordered_columns<'a>(
+    leaf_panes: &[(String, u64)],
+    docks: &'a [PersistedColumnDock],
+) -> (Vec<OrderedColumn<'a>>, bool) {
+    let handle_by_pane: HashMap<&str, u64> =
+        leaf_panes.iter().map(|(id, h)| (id.as_str(), *h)).collect();
+    let mut docked_panes = HashSet::new();
+    let mut left_docks: Vec<(u64, &'a PersistedColumnDock)> = Vec::new();
+    let mut right_docks: Vec<(u64, &'a PersistedColumnDock)> = Vec::new();
+    let mut other_docks: Vec<(u64, &'a PersistedColumnDock)> = Vec::new();
+    let mut max_col_id = 0u64;
+
+    for dock in docks {
+        let Some(&pane_h) = handle_by_pane.get(dock.pane_id.as_str()) else {
+            continue;
+        };
+        if !docked_panes.insert(dock.pane_id.as_str()) {
+            continue;
+        }
+        max_col_id = max_col_id.max(dock.column_id);
+        match dock.edge.as_str() {
+            "left" => left_docks.push((pane_h, dock)),
+            "right" => right_docks.push((pane_h, dock)),
+            _ => other_docks.push((pane_h, dock)),
+        }
+    }
+
+    let has_docks = !docked_panes.is_empty();
+    left_docks.sort_by_key(|(_, d)| d.column_id);
+    right_docks.sort_by_key(|(_, d)| d.column_id);
+    other_docks.sort_by_key(|(_, d)| d.column_id);
+
+    let mut ordered = Vec::with_capacity(leaf_panes.len());
+    for (pane_h, dock) in left_docks {
+        ordered.push(OrderedColumn::Docked { pane_h, dock });
+    }
+    for (pane_id, pane_h) in leaf_panes {
+        if !docked_panes.contains(pane_id.as_str()) {
+            max_col_id += 1;
+            ordered.push(OrderedColumn::Scrolling {
+                col_id: max_col_id,
+                pane_h: *pane_h,
+            });
+        }
+    }
+    for (pane_h, dock) in right_docks.into_iter().chain(other_docks) {
+        ordered.push(OrderedColumn::Docked { pane_h, dock });
+    }
+    (ordered, has_docks)
+}
 
 /// Build the `Screen.columns` JSON array for `list-workspaces`/`get-tree`.
 /// Returns an empty `Vec` when no docked columns exist on the screen.
@@ -16,42 +83,26 @@ pub fn build_screen_columns_json(
     if docks.is_empty() {
         return Vec::new();
     }
-    let handle_by_pane: std::collections::HashMap<&str, u64> =
-        leaf_panes.iter().map(|(id, h)| (id.as_str(), *h)).collect();
-    let mut docked_panes = HashSet::new();
-    let mut columns = Vec::new();
-    let mut max_col_id = 0u64;
-
-    for dock in docks {
-        let Some(&pane_h) = handle_by_pane.get(dock.pane_id.as_str()) else {
-            continue;
-        };
-        docked_panes.insert(dock.pane_id.as_str());
-        max_col_id = max_col_id.max(dock.column_id);
-        columns.push(json!({
-            "id": dock.column_id,
-            "width": dock.width,
-            "layout": { "type": "leaf", "pane": pane_h },
-            "dock": dock.dock_json(),
-        }));
-    }
-
-    if columns.is_empty() {
+    let (ordered, has_docks) = resolve_ordered_columns(leaf_panes, docks);
+    if !has_docks {
         return Vec::new();
     }
-
-    for (pane_id, pane_h) in leaf_panes {
-        if docked_panes.contains(pane_id.as_str()) {
-            continue;
-        }
-        max_col_id += 1;
-        columns.push(json!({
-            "id": max_col_id,
-            "width": 1.0,
-            "layout": { "type": "leaf", "pane": *pane_h },
-        }));
-    }
-    columns
+    ordered
+        .into_iter()
+        .map(|col| match col {
+            OrderedColumn::Docked { pane_h, dock } => json!({
+                "id": dock.column_id,
+                "width": dock.width,
+                "layout": { "type": "leaf", "pane": pane_h },
+                "dock": dock.dock_json(),
+            }),
+            OrderedColumn::Scrolling { col_id, pane_h } => json!({
+                "id": col_id,
+                "width": 1.0,
+                "layout": { "type": "leaf", "pane": pane_h },
+            }),
+        })
+        .collect()
 }
 
 /// Build the `screen.get` layout document matching `DaemonConnection+ColumnUpdate.swift`.
@@ -60,43 +111,29 @@ pub fn build_screen_get_doc(
     leaf_panes: &[(String, u64)],
     docks: &[PersistedColumnDock],
 ) -> Value {
-    let handle_by_pane: std::collections::HashMap<&str, u64> =
-        leaf_panes.iter().map(|(id, h)| (id.as_str(), *h)).collect();
-    let mut docked_panes = HashSet::new();
-    let mut columns = Vec::new();
-    let mut max_col_id = 0u64;
-
-    for dock in docks {
-        let Some(&pane_h) = handle_by_pane.get(dock.pane_id.as_str()) else {
-            continue;
-        };
-        docked_panes.insert(dock.pane_id.as_str());
-        max_col_id = max_col_id.max(dock.column_id);
-        columns.push(json!({
-            "column_id": format!("col_{}", dock.column_id),
-            "width": dock.width,
-            "dock": dock.dock_json(),
-            "root": {
-                "kind": "leaf",
-                "pane_id": format!("pane_{pane_h}"),
-            },
-        }));
-    }
-
-    for (pane_id, pane_h) in leaf_panes {
-        if docked_panes.contains(pane_id.as_str()) {
-            continue;
-        }
-        max_col_id += 1;
-        columns.push(json!({
-            "column_id": format!("col_{max_col_id}"),
-            "width": 1.0,
-            "root": {
-                "kind": "leaf",
-                "pane_id": format!("pane_{pane_h}"),
-            },
-        }));
-    }
+    let (ordered, _) = resolve_ordered_columns(leaf_panes, docks);
+    let columns: Vec<Value> = ordered
+        .into_iter()
+        .map(|col| match col {
+            OrderedColumn::Docked { pane_h, dock } => json!({
+                "column_id": format!("col_{}", dock.column_id),
+                "width": dock.width,
+                "dock": dock.dock_json(),
+                "root": {
+                    "kind": "leaf",
+                    "pane_id": format!("pane_{pane_h}"),
+                },
+            }),
+            OrderedColumn::Scrolling { col_id, pane_h } => json!({
+                "column_id": format!("col_{col_id}"),
+                "width": 1.0,
+                "root": {
+                    "kind": "leaf",
+                    "pane_id": format!("pane_{pane_h}"),
+                },
+            }),
+        })
+        .collect();
 
     json!({
         "screen": screen_resource_id,
@@ -107,6 +144,63 @@ pub fn build_screen_get_doc(
             }
         }
     })
+}
+
+/// Remove all dock entries for a closed screen. Returns true if anything changed.
+pub fn remove_screen_docks(
+    screen_docks: &mut HashMap<String, Vec<PersistedColumnDock>>,
+    scr_id: &str,
+) -> bool {
+    screen_docks.remove(scr_id).is_some()
+}
+
+/// Remove any dock entry attached to a closed pane across all screens. Returns true if changed.
+pub fn remove_pane_docks(
+    screen_docks: &mut HashMap<String, Vec<PersistedColumnDock>>,
+    pane_id: &str,
+) -> bool {
+    let mut changed = false;
+    screen_docks.retain(|_, docks| {
+        let before = docks.len();
+        docks.retain(|d| d.pane_id != pane_id);
+        if docks.len() != before {
+            changed = true;
+        }
+        !docks.is_empty()
+    });
+    changed
+}
+
+/// Compute the deterministic clamped destination index for `move-workspace`, keeping any
+/// pinned `home_id` workspace anchored at index 0.
+pub fn compute_workspace_move_index(
+    order: &[WorkspaceId],
+    moving_id: &WorkspaceId,
+    home_id: Option<&str>,
+    target_index: Option<usize>,
+    before: Option<&WorkspaceId>,
+    after: Option<&WorkspaceId>,
+) -> Option<usize> {
+    if !order.iter().any(|id| id == moving_id) {
+        return None;
+    }
+    if home_id == Some(moving_id.as_str()) {
+        return Some(0);
+    }
+    let remaining: Vec<&WorkspaceId> = order.iter().filter(|id| *id != moving_id).collect();
+    let raw_idx = if let Some(anchor) = before {
+        remaining.iter().position(|id| *id == anchor)?
+    } else if let Some(anchor) = after {
+        remaining.iter().position(|id| *id == anchor)? + 1
+    } else if let Some(idx) = target_index {
+        idx.min(remaining.len())
+    } else {
+        return None;
+    };
+    let home_pinned_at_zero =
+        home_id.is_some_and(|h| remaining.first().is_some_and(|first| first.as_str() == h));
+    let min_idx = usize::from(home_pinned_at_zero);
+    Some(raw_idx.clamp(min_idx, remaining.len()))
 }
 
 /// Validate a dock `edge` value (`left` | `right` | `top` | `bottom`).
@@ -295,27 +389,24 @@ pub fn numeric_handle(id: &str) -> u64 {
     {
         return n;
     }
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in id.bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h.max(1)
+    fnv1a_64(id.as_bytes()).max(1)
 }
 
-/// Serialize a `SplitNode` layout tree into `CmuxNextDaemon` v12 wire JSON.
-pub fn serialize_layout(node: &SplitNode, next_split_id: u64) -> Value {
+/// Serialize a `SplitNode` layout tree into `CmuxNextDaemon` v12 wire JSON using persistent split IDs.
+pub fn serialize_layout(node: &SplitNode) -> Value {
     match node {
         SplitNode::Leaf(pane_id) => json!({
             "type": "leaf",
             "pane": numeric_handle(pane_id.as_str()),
         }),
         SplitNode::Split {
+            id,
             direction,
             ratio_bps,
             first,
             second,
         } => {
+            let sid = (*id).max(1);
             let dir = match direction {
                 SplitDirection::Vertical => "right",
                 SplitDirection::Horizontal => "down",
@@ -323,12 +414,12 @@ pub fn serialize_layout(node: &SplitNode, next_split_id: u64) -> Value {
             let ratio = (f64::from(*ratio_bps) / 10_000.0).clamp(0.1, 0.9);
             json!({
                 "type": "split",
-                "split": next_split_id,
-                "split_id": format!("split_{next_split_id}"),
+                "split": sid,
+                "split_id": format!("split_{sid}"),
                 "dir": dir,
                 "ratio": ratio,
-                "a": serialize_layout(first, next_split_id * 2),
-                "b": serialize_layout(second, next_split_id * 2 + 1),
+                "a": serialize_layout(first),
+                "b": serialize_layout(second),
             })
         }
     }

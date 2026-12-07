@@ -73,6 +73,20 @@ impl KernelState {
             KernelEvent::WorkspaceClosed { workspace_id } => {
                 self.remove_workspace(workspace_id);
             }
+            KernelEvent::WorkspaceMoved {
+                workspace_id,
+                to_index,
+            } => {
+                if let Some(pos) = self
+                    .workspace_order
+                    .iter()
+                    .position(|id| id == workspace_id)
+                {
+                    let ws = self.workspace_order.remove(pos);
+                    let clamped = (*to_index).min(self.workspace_order.len());
+                    self.workspace_order.insert(clamped, ws);
+                }
+            }
             KernelEvent::ScreenCreated {
                 workspace_id,
                 screen_id,
@@ -120,14 +134,23 @@ impl KernelState {
                 screen_id,
                 source_pane_id,
                 new_pane_id,
+                split_id,
                 direction,
+                placement,
                 ratio_bps,
             } => {
+                let effective_split_id = if *split_id > 0 {
+                    *split_id
+                } else {
+                    self.max_split_id().saturating_add(1)
+                };
                 if let Some(scr) = self.screens.get_mut(screen_id)
                     && scr.layout.split_leaf(
                         source_pane_id,
                         new_pane_id.clone(),
+                        effective_split_id,
                         *direction,
+                        *placement,
                         *ratio_bps,
                     )
                 {
@@ -151,7 +174,7 @@ impl KernelState {
                 ..
             } => {
                 if let Some(scr) = self.screens.get_mut(screen_id) {
-                    scr.layout.set_ratio_at(*split_id, 1, *ratio_bps);
+                    scr.layout.set_ratio_by_id(*split_id, *ratio_bps);
                 }
             }
             KernelEvent::PaneFocused {
@@ -238,34 +261,47 @@ impl KernelState {
                 from_pane_id,
                 to_workspace_id,
                 to_pane_id,
+                index,
             } => {
-                let mut emptied_src_screen = None;
-                if let Some(src) = self.panes.get_mut(from_pane_id) {
-                    src.tab_order.retain(|id| id != tab_id);
-                    if src.active_tab.as_ref() == Some(tab_id) {
-                        src.active_tab = src.tab_order.last().cloned();
+                if from_pane_id == to_pane_id {
+                    if let Some(pane) = self.panes.get_mut(to_pane_id)
+                        && let Some(pos) = pane.tab_order.iter().position(|id| id == tab_id)
+                    {
+                        let moved = pane.tab_order.remove(pos);
+                        let at =
+                            index.map_or(pane.tab_order.len(), |i| i.min(pane.tab_order.len()));
+                        pane.tab_order.insert(at, moved);
+                        pane.active_tab = Some(tab_id.clone());
                     }
-                    if src.tab_order.is_empty() && from_pane_id != to_pane_id {
-                        emptied_src_screen = Some(src.screen_id.clone());
+                } else {
+                    let mut emptied_src_screen = None;
+                    if let Some(src) = self.panes.get_mut(from_pane_id) {
+                        src.tab_order.retain(|id| id != tab_id);
+                        if src.active_tab.as_ref() == Some(tab_id) {
+                            src.active_tab = src.tab_order.last().cloned();
+                        }
+                        if src.tab_order.is_empty() {
+                            emptied_src_screen = Some(src.screen_id.clone());
+                        }
                     }
-                }
-                if let Some(tab) = self.tabs.get_mut(tab_id) {
-                    tab.workspace_id = to_workspace_id.clone();
-                    tab.pane_id = to_pane_id.clone();
-                }
-                if let Some(dst) = self.panes.get_mut(to_pane_id) {
-                    if !dst.tab_order.contains(tab_id) {
-                        dst.tab_order.push(tab_id.clone());
+                    if let Some(tab) = self.tabs.get_mut(tab_id) {
+                        tab.workspace_id = to_workspace_id.clone();
+                        tab.pane_id = to_pane_id.clone();
                     }
-                    dst.active_tab = Some(tab_id.clone());
-                }
-                if let Some(screen_id) = emptied_src_screen
-                    && self
-                        .screens
-                        .get(&screen_id)
-                        .is_some_and(|scr| scr.layout.leaves().len() > 1)
-                {
-                    self.remove_pane(&screen_id, from_pane_id, record.ts_ms);
+                    if let Some(dst) = self.panes.get_mut(to_pane_id) {
+                        dst.tab_order.retain(|id| id != tab_id);
+                        let at = index.map_or(dst.tab_order.len(), |i| i.min(dst.tab_order.len()));
+                        dst.tab_order.insert(at, tab_id.clone());
+                        dst.active_tab = Some(tab_id.clone());
+                    }
+                    if let Some(screen_id) = emptied_src_screen
+                        && self
+                            .screens
+                            .get(&screen_id)
+                            .is_some_and(|scr| scr.layout.leaves().len() > 1)
+                    {
+                        self.remove_pane(&screen_id, from_pane_id, record.ts_ms);
+                    }
                 }
             }
             KernelEvent::TerminalBound {

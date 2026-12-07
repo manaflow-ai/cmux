@@ -336,6 +336,46 @@ pub enum SplitDirection {
     Vertical,
 }
 
+/// Which side of the source pane receives the newly created pane on a split.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum SplitPlacement {
+    Before,
+    #[default]
+    After,
+}
+
+impl Serialize for SplitPlacement {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Before => "before",
+            Self::After => "after",
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for SplitPlacement {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "before" => Ok(Self::Before),
+            "after" => Ok(Self::After),
+            other => Err(D::Error::custom(format!(
+                "invalid SplitPlacement `{other}`"
+            ))),
+        }
+    }
+}
+
+/// Canonical parser turning v12 direction strings (`left`/`right`/`up`/`down`/`horizontal`/`vertical`)
+/// into `(SplitDirection, SplitPlacement)` so `"left"` and `"up"` place the new pane BEFORE the source.
+pub fn parse_split_spec(raw: Option<&str>) -> (SplitDirection, SplitPlacement) {
+    match raw {
+        Some("left") => (SplitDirection::Vertical, SplitPlacement::Before),
+        Some("up") => (SplitDirection::Horizontal, SplitPlacement::Before),
+        Some("down") | Some("horizontal") => (SplitDirection::Horizontal, SplitPlacement::After),
+        _ => (SplitDirection::Vertical, SplitPlacement::After),
+    }
+}
+
 impl Serialize for SplitDirection {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(match self {

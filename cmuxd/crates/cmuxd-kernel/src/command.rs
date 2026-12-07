@@ -1,6 +1,6 @@
 use cmuxd_proto::{
-    AgentKind, AgentSessionId, PaneId, ScreenId, SplitDirection, TabId, TabKind, TerminalId,
-    WorkspaceId,
+    AgentKind, AgentSessionId, PaneId, ScreenId, SplitDirection, SplitPlacement, TabId, TabKind,
+    TerminalId, WorkspaceId,
 };
 use std::fmt;
 
@@ -21,6 +21,10 @@ pub enum KernelCommand {
     CloseWorkspace {
         workspace_id: WorkspaceId,
     },
+    MoveWorkspace {
+        workspace_id: WorkspaceId,
+        target_index: usize,
+    },
     CreateScreen {
         workspace_id: WorkspaceId,
         title: String,
@@ -32,6 +36,7 @@ pub enum KernelCommand {
     SplitPane {
         pane_id: PaneId,
         direction: SplitDirection,
+        placement: SplitPlacement,
         ratio_bps: u16,
     },
     ResizeSplit {
@@ -68,6 +73,7 @@ pub enum KernelCommand {
     MoveTab {
         tab_id: TabId,
         target_pane_id: PaneId,
+        index: Option<usize>,
     },
     BindTerminal {
         terminal_id: Option<TerminalId>,

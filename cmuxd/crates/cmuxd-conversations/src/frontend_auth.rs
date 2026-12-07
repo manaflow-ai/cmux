@@ -65,14 +65,53 @@ impl FrontendKey {
     }
 }
 
-/// Per-connection pending challenge state for step 1 -> step 2 of `client-hello`.
+/// Sealed typestate machine for `client-hello`:
+/// `AwaitingHello -> Challenged -> (Verified | Rejected)` or `AwaitingHello -> (Verified | Rejected)`.
+/// Illegal transitions (nonce replay, proof without challenge, re-challenge after completion)
+/// are structurally unrepresentable.
+#[derive(Debug, Default)]
+enum ClientHelloPhase {
+    #[default]
+    AwaitingHello,
+    Challenged {
+        connection_id: String,
+        install_id: String,
+        nonce: [u8; NONCE_LEN],
+    },
+    Verified {
+        connection_id: String,
+    },
+    Rejected {
+        connection_id: String,
+    },
+}
+
+/// Per-connection typestate wrapper for step 1 -> step 2 of `client-hello`.
 #[derive(Debug, Default)]
 pub struct ClientHelloState {
-    pub connection_id: Option<String>,
-    pub pending_install_id: Option<String>,
-    pub pending_nonce: Option<[u8; NONCE_LEN]>,
-    pub verified_app: bool,
-    pub finished: bool,
+    phase: ClientHelloPhase,
+}
+
+impl ClientHelloState {
+    pub fn is_verified(&self) -> bool {
+        matches!(self.phase, ClientHelloPhase::Verified { .. })
+    }
+
+    pub fn is_finished(&self) -> bool {
+        matches!(
+            self.phase,
+            ClientHelloPhase::Verified { .. } | ClientHelloPhase::Rejected { .. }
+        )
+    }
+
+    pub fn connection_id(&self) -> Option<&str> {
+        match &self.phase {
+            ClientHelloPhase::AwaitingHello => None,
+            ClientHelloPhase::Challenged { connection_id, .. }
+            | ClientHelloPhase::Verified { connection_id }
+            | ClientHelloPhase::Rejected { connection_id } => Some(connection_id.as_str()),
+        }
+    }
 }
 
 /// Daemon-wide install-key verifier for `client-hello`.
@@ -108,46 +147,105 @@ impl ClientHelloAuth {
     pub fn handle_hello(&self, state: &mut ClientHelloState, msg: &Value) -> Value {
         if let Some(proof) = msg.get("proof").and_then(Value::as_str) {
             let claimed_id = msg.get("install_id").and_then(Value::as_str).unwrap_or("");
-            let nonce = state.pending_nonce.take();
-            let expected_id = state.pending_install_id.take();
-            let verified = match (nonce, expected_id) {
-                (Some(n), Some(eid)) if !state.finished => {
-                    let guard = self.install_key.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.as_ref().is_some_and(|fk| {
-                        ct_eq(claimed_id.as_bytes(), eid.as_bytes())
-                            && ct_eq(eid.as_bytes(), fk.install_id.as_bytes())
-                            && verify_hello_proof(&fk.key, &eid, &n, proof)
+            let phase = std::mem::take(&mut state.phase);
+            return match phase {
+                ClientHelloPhase::Challenged {
+                    connection_id,
+                    install_id,
+                    nonce,
+                } => {
+                    let verified = {
+                        let guard = self.install_key.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.as_ref().is_some_and(|fk| {
+                            ct_eq(claimed_id.as_bytes(), install_id.as_bytes())
+                                && ct_eq(install_id.as_bytes(), fk.install_id.as_bytes())
+                                && verify_hello_proof(&fk.key, &install_id, &nonce, proof)
+                        })
+                    };
+                    if verified {
+                        state.phase = ClientHelloPhase::Verified {
+                            connection_id: connection_id.clone(),
+                        };
+                        json!({
+                            "verified": true,
+                            "connection_id": connection_id,
+                            "user_origin_allowed": true,
+                            "install_id": install_id,
+                        })
+                    } else {
+                        state.phase = ClientHelloPhase::Rejected {
+                            connection_id: connection_id.clone(),
+                        };
+                        json!({
+                            "verified": false,
+                            "connection_id": connection_id,
+                            "user_origin_allowed": false,
+                        })
+                    }
+                }
+                ClientHelloPhase::Verified { connection_id } => {
+                    state.phase = ClientHelloPhase::Verified {
+                        connection_id: connection_id.clone(),
+                    };
+                    json!({
+                        "verified": false,
+                        "connection_id": connection_id,
+                        "user_origin_allowed": false,
                     })
                 }
-                _ => false,
+                ClientHelloPhase::Rejected { connection_id } => {
+                    state.phase = ClientHelloPhase::Rejected {
+                        connection_id: connection_id.clone(),
+                    };
+                    json!({
+                        "verified": false,
+                        "connection_id": connection_id,
+                        "user_origin_allowed": false,
+                    })
+                }
+                ClientHelloPhase::AwaitingHello => {
+                    let conn_id = "conn-0".to_string();
+                    state.phase = ClientHelloPhase::Rejected {
+                        connection_id: conn_id.clone(),
+                    };
+                    json!({
+                        "verified": false,
+                        "connection_id": conn_id,
+                        "user_origin_allowed": false,
+                    })
+                }
             };
-            state.finished = true;
-            state.verified_app = verified;
-            let conn_id = state
-                .connection_id
-                .clone()
-                .unwrap_or_else(|| "conn-0".to_string());
-            let mut reply = json!({
-                "verified": verified,
-                "connection_id": conn_id,
-                "user_origin_allowed": verified,
-            });
-            if verified && let Some(map) = reply.as_object_mut() {
-                map.insert("install_id".into(), json!(claimed_id));
+        }
+
+        // Terminal states cannot be re-challenged or downgraded via a second step-1 hello.
+        match &state.phase {
+            ClientHelloPhase::Verified { connection_id } => {
+                return json!({
+                    "connection_id": connection_id,
+                    "user_origin_allowed": true,
+                });
             }
-            return reply;
+            ClientHelloPhase::Rejected { connection_id } => {
+                return json!({
+                    "connection_id": connection_id,
+                    "user_origin_allowed": false,
+                });
+            }
+            ClientHelloPhase::AwaitingHello | ClientHelloPhase::Challenged { .. } => {}
         }
 
         let conn_n = self.conn_seq.fetch_add(1, Ordering::Relaxed);
         let conn_id = format!("conn-{conn_n}");
-        state.connection_id = Some(conn_id.clone());
 
         if let Some(install_id) = msg.get("install_id").and_then(Value::as_str)
             && valid_install_id(install_id)
         {
-            let nonce = random_nonce();
-            state.pending_install_id = Some(install_id.to_string());
-            state.pending_nonce = Some(nonce);
+            let nonce = random_bytes::<NONCE_LEN>();
+            state.phase = ClientHelloPhase::Challenged {
+                connection_id: conn_id.clone(),
+                install_id: install_id.to_string(),
+                nonce,
+            };
             return json!({
                 "connection_id": conn_id,
                 "nonce": hex_encode(&nonce),
@@ -155,11 +253,18 @@ impl ClientHelloAuth {
             });
         }
 
-        state.finished = true;
         // On unsigned builds without an install key challenge, local Unix role=main without
         // install_id gets user_origin_allowed only if no install key was configured.
         let allowed = !self.has_install_key();
-        state.verified_app = allowed;
+        state.phase = if allowed {
+            ClientHelloPhase::Verified {
+                connection_id: conn_id.clone(),
+            }
+        } else {
+            ClientHelloPhase::Rejected {
+                connection_id: conn_id.clone(),
+            }
+        };
         json!({
             "connection_id": conn_id,
             "user_origin_allowed": allowed,
@@ -373,7 +478,7 @@ fn nibble(b: u8) -> Option<u8> {
     }
 }
 
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -384,8 +489,10 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn random_nonce() -> [u8; NONCE_LEN] {
-    let mut out = [0u8; NONCE_LEN];
+/// Cryptographically strong random bytes via `/dev/urandom` on Unix, with a SHA-256 counter
+/// fallback on platforms where `/dev/urandom` is unavailable.
+pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut out = [0u8; N];
     #[cfg(unix)]
     {
         use std::io::Read;
@@ -395,14 +502,20 @@ fn random_nonce() -> [u8; NONCE_LEN] {
             return out;
         }
     }
-    let ctr = NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let mut h = Sha256::new();
-    h.update(nanos.to_le_bytes());
-    h.update(std::process::id().to_le_bytes());
-    h.update(ctr.to_le_bytes());
-    out.copy_from_slice(&h.finalize());
+    let mut offset = 0usize;
+    while offset < N {
+        let ctr = NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let mut h = Sha256::new();
+        h.update(nanos.to_le_bytes());
+        h.update(std::process::id().to_le_bytes());
+        h.update(ctr.to_le_bytes());
+        let digest = h.finalize();
+        let take = (N - offset).min(digest.len());
+        out[offset..offset + take].copy_from_slice(&digest[..take]);
+        offset += take;
+    }
     out
 }

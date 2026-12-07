@@ -1,5 +1,5 @@
 use crate::ids::{AgentSessionId, EventSeq, PaneId, ScreenId, TabId, TerminalId, WorkspaceId};
-use crate::wire::{AgentKind, SplitDirection, TabKind};
+use crate::wire::{AgentKind, SplitDirection, SplitPlacement, TabKind};
 use serde::de::Error as DeError;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -27,6 +27,10 @@ pub enum KernelEvent {
     WorkspaceClosed {
         workspace_id: WorkspaceId,
     },
+    WorkspaceMoved {
+        workspace_id: WorkspaceId,
+        to_index: usize,
+    },
     ScreenCreated {
         workspace_id: WorkspaceId,
         screen_id: ScreenId,
@@ -42,7 +46,9 @@ pub enum KernelEvent {
         screen_id: ScreenId,
         source_pane_id: PaneId,
         new_pane_id: PaneId,
+        split_id: u64,
         direction: SplitDirection,
+        placement: SplitPlacement,
         ratio_bps: u16,
     },
     SplitResized {
@@ -93,6 +99,7 @@ pub enum KernelEvent {
         from_pane_id: PaneId,
         to_workspace_id: WorkspaceId,
         to_pane_id: PaneId,
+        index: Option<usize>,
     },
     TerminalBound {
         terminal_id: TerminalId,
@@ -161,6 +168,14 @@ impl Serialize for KernelEvent {
                 map.serialize_entry("type", "workspace_closed")?;
                 map.serialize_entry("workspace_id", workspace_id)?;
             }
+            Self::WorkspaceMoved {
+                workspace_id,
+                to_index,
+            } => {
+                map.serialize_entry("type", "workspace_moved")?;
+                map.serialize_entry("workspace_id", workspace_id)?;
+                map.serialize_entry("to_index", to_index)?;
+            }
             Self::ScreenCreated {
                 workspace_id,
                 screen_id,
@@ -186,7 +201,9 @@ impl Serialize for KernelEvent {
                 screen_id,
                 source_pane_id,
                 new_pane_id,
+                split_id,
                 direction,
+                placement,
                 ratio_bps,
             } => {
                 map.serialize_entry("type", "pane_split")?;
@@ -194,7 +211,9 @@ impl Serialize for KernelEvent {
                 map.serialize_entry("screen_id", screen_id)?;
                 map.serialize_entry("source_pane_id", source_pane_id)?;
                 map.serialize_entry("new_pane_id", new_pane_id)?;
+                map.serialize_entry("split_id", split_id)?;
                 map.serialize_entry("direction", direction)?;
+                map.serialize_entry("placement", placement)?;
                 map.serialize_entry("ratio_bps", ratio_bps)?;
             }
             Self::PaneFocused {
@@ -270,12 +289,16 @@ impl Serialize for KernelEvent {
                 from_pane_id,
                 to_workspace_id,
                 to_pane_id,
+                index,
             } => {
                 map.serialize_entry("type", "tab_moved")?;
                 map.serialize_entry("tab_id", tab_id)?;
                 map.serialize_entry("from_pane_id", from_pane_id)?;
                 map.serialize_entry("to_workspace_id", to_workspace_id)?;
                 map.serialize_entry("to_pane_id", to_pane_id)?;
+                if let Some(idx) = index {
+                    map.serialize_entry("index", idx)?;
+                }
             }
             Self::TerminalBound {
                 terminal_id,
@@ -372,6 +395,10 @@ impl<'de> Deserialize<'de> for KernelEvent {
             "workspace_closed" => Ok(Self::WorkspaceClosed {
                 workspace_id: WorkspaceId::new(s(&mut o, "workspace_id")?),
             }),
+            "workspace_moved" => Ok(Self::WorkspaceMoved {
+                workspace_id: WorkspaceId::new(s(&mut o, "workspace_id")?),
+                to_index: de(&mut o, "to_index")?,
+            }),
             "screen_created" => Ok(Self::ScreenCreated {
                 workspace_id: WorkspaceId::new(s(&mut o, "workspace_id")?),
                 screen_id: ScreenId::new(s(&mut o, "screen_id")?),
@@ -387,7 +414,12 @@ impl<'de> Deserialize<'de> for KernelEvent {
                 screen_id: ScreenId::new(s(&mut o, "screen_id")?),
                 source_pane_id: PaneId::new(s(&mut o, "source_pane_id")?),
                 new_pane_id: PaneId::new(s(&mut o, "new_pane_id")?),
+                split_id: o.remove("split_id").and_then(|v| v.as_u64()).unwrap_or(0),
                 direction: de(&mut o, "direction")?,
+                placement: match o.remove("placement") {
+                    Some(v) => serde_json::from_value(v).map_err(D::Error::custom)?,
+                    None => SplitPlacement::After,
+                },
                 ratio_bps: u16_f(&mut o, "ratio_bps")?,
             }),
             "pane_focused" => Ok(Self::PaneFocused {
@@ -472,6 +504,10 @@ impl<'de> Deserialize<'de> for KernelEvent {
                 from_pane_id: PaneId::new(s(&mut o, "from_pane_id")?),
                 to_workspace_id: WorkspaceId::new(s(&mut o, "to_workspace_id")?),
                 to_pane_id: PaneId::new(s(&mut o, "to_pane_id")?),
+                index: o
+                    .remove("index")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as usize),
             }),
             other => Err(D::Error::custom(format!("unknown KernelEvent `{other}`"))),
         }
