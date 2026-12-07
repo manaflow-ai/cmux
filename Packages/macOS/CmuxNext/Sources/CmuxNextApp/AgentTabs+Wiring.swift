@@ -132,22 +132,6 @@ extension AgentTabStore {
             guard let services else { return AgentPaneReply.failure(code: "unavailable", message: "unavailable") }
             return await services.imessage.respond(action, view: view)
         }
-        // Where the chat runs and its move's progress, for the header's `place` (``CloudPlaceFlows``).
-        // The session as every other reader takes it (the record's, else the one its page bound), and only for a chat
-        // the place actions move: the same rule as ``AppServices/placeChats()``, so an SSH chat or a chat started in Cloud
-        // gets no control that would answer success and move nothing.
-        tabs.placeState = { [weak services, weak tabs] tab in
-            guard let services, let tabs, let found = tabs.record(for: tab), let session = found.record.session ?? tabs.sessions[tab],
-                  let daemon = services.machines.daemons.first(where: { $0.store === found.store }),
-                  services.placeEligible(found.record, session: session, on: daemon) else { return nil }
-            // Rust's blocked, slots-full and Keep Running state (``CloudPlaceFlows/controlFacts(signedIn:restoring:planId:chats:)``), off
-            // unless the person turns it on (`defaults write … cmux.hybrid.blockedStates -bool YES`). Unset, `place` is what it was.
-            let planId = services.cloud.isSignedIn ? tabs.cloudMachines.planReads.kept(account: services.cloud.account)?.id : nil
-            let control = UserDefaults.standard.bool(forKey: "cmux.hybrid.blockedStates") ? services.cloud.place.controlFacts(signedIn: services.cloud.isSignedIn, restoring: services.cloud.auth.isRestoring, planId: planId) { services.placeChats() } : nil
-            return services.cloud.place.placeJSON(session: session, onCloud: found.record.host.hasPrefix(MachineRegistry.registryHostPrefix), cloudName: found.record.hostName,
-                                                  control: control, starts: services.cloud.tuiState, machine: daemon.isLocal ? nil : daemon.machineID, modes: services.settings?.snapshot.placeModes)
-        }
-        tabs.evacuateState = { [weak services] in services?.cloud.placeDriver?.evacuateJSON() }
         // Move to…: every Cloud machine of the account but the one the chat runs on, and this Mac for a
         // chat a move took from here (``CloudMoveTargets``). Each goes through the Cloud move actions:
         // this Mac's chat Move to Cloud on the machine named, a machine's chat Move to Another Machine
@@ -182,12 +166,6 @@ extension AgentTabStore {
         tabs.pageChats.environments = state.map { SavedEnvironments(url: $0.appending(path: "environments.json")) }
         // The environment picker's Cloud machines: the account's, with Open and Resume (`cloudMachine.*`).
         tabs.cloudMachines.wire(services)
-        services.cloud.portChanged = { [weak tabs] change in
-            guard let tabs, change.isBrowserPreview else { return }
-            for (key, view) in tabs.views where tabs.remoteMachineID(of: key.key, machine: key.machine) == change.machineID {
-                view.cloudPreviewPortOpened(port: change.port, process: change.process, machineID: change.machineID, state: change.state.rawValue, known: change.known)
-            }
-        }
         tabs.remoteControl = services.iphone.remoteControl
         // The composer strip's machine dot: the sidebar header's same link state; using a machine
         // that is down runs its header's Reconnect, as `.page`: never a takeover (HQ #4877 G5).
@@ -480,12 +458,6 @@ extension AgentTabStore {
             }
             host.servesLogin = daemon.supports(DaemonCapability.agentSessionLogin.rawValue)
             (host.cloudAccount, host.personName) = host.cloudMachineID == nil ? (nil, nil) : (services.cloud.account, services.cloud.auth.user?.displayName)
-            // A chat on one of the account's Cloud machines names each turn's hand-off (not behind Labs)
-            // once the machine list loaded for the account signed in now (never a previous team's).
-            host.cloudHandoffs = host.cloudMachineID != nil && CloudHandoffTurnOpener.refusal(services) == nil
-            if host.cloudMachineID != nil, services.cloudTurnRewindHost.offered {
-                host.cloudTurnRewind = { [weak services] session in await services?.cloudTurnRewindHost.rows(chat: key.key, session: session) ?? [] }
-            }
             // Sources > Add Folder (`cloud.addFolderLive`, on by default; the click checks it again).
             host.cloudFolderAdd = host.cloudMachineID != nil && CloudUploads.addFolderIsOn(services)
             // A Cloud chat shown again (a restored tab) gets its access cards too.
@@ -719,7 +691,6 @@ extension AgentTabStore {
         } else {
             tryAnotherApproach = nil
         }
-        cloudTurnRewind = services.cloudTurnRewindHost
         cloudFolderAdd = { [weak services] chat, session in
             guard let services else { throw CancellationError() }
             return try await CloudUploads.addFolder(tab: chat, session: session, services: services)

@@ -368,18 +368,6 @@ let packageProducts: [Product] = [
 
 let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
-            name: "CmuxNextCloudPlace",
-            // The chat place flow store and Auto's signals: Swift carries facts, Rust decides (cloud_move_place_*).
-            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextActions",
-                "CmuxNextCloud",
-                "CmuxNextCompat",
-                "CmuxNextDaemon",
-                "CmuxNextWakeups",
-            ],
-            swiftSettings: daemonSwiftSettings
-        ),
-        .target(
             name: "CmuxNextCloudCredentials",
             // CCmuxAppFFI: the Cloud start's harness login decision (cmux-cloud-start-core).
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
@@ -443,7 +431,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextChromiumWarmup",
                 "CmuxNextCloud",
                 "CmuxNextCloudCredentials",
-                "CmuxNextCloudPlace",
                 "CmuxNextCloudStart",
                 "CmuxNextCloudUI",
                 "CmuxNextCodeRouter",
@@ -3191,7 +3178,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextChromiumRuntime",
                 "CmuxNextCloud",
                 "CmuxNextCloudCredentials",
-                "CmuxNextCloudPlace",
                 "CmuxNextCloudUI",
                 "CmuxNextCompat",
                 "CmuxNextComputerUse",

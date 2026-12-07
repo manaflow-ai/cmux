@@ -89,7 +89,6 @@ src/agent-session/acpmux/newtab/NewTabScreen.tsx	1
 src/agent-session/acpmux/newtab/savedEnvironments.ts	1
 src/agent-session/acpmux/newtab/useNewTabCommand.tsx	1
 src/agent-session/acpmux/NewTabPage.tsx	1
-src/agent-session/acpmux/OpenAppCard.tsx	1
 src/agent-session/acpmux/PaletteMenu.tsx	1
 src/agent-session/acpmux/paneSurface.ts	1
 src/agent-session/acpmux/PermissionCard.tsx	1

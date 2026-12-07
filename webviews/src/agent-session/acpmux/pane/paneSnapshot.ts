@@ -61,7 +61,6 @@ import { harnessAccess } from "../harnessAccess";
 import type { NewChatModeBucket } from "../newChatMode";
 import { modeBucket } from "./modeBucket";
 import type { NewChatPrewarm } from "../newChatPrewarm";
-import type { CloudTypingPrewarm } from "../cloudTypingPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
 import { setStartModeSource } from "../startMode";
 import { setAttachmentView } from "../composerSettings";
@@ -121,7 +120,6 @@ import { sendPromptAgain, type SendPromptAgainState } from "../conversation/send
 import { interruptedResumeRunner, type InterruptedResumeState } from "../conversation/resumeInterrupted";
 import { sendUntilTaken } from "../conversation/turnRetry";
 import { CONTINUE_PROMPT } from "../conversation/turnActions";
-import { type ChatMarks, type CloudTurnCheckpoints, handshakeMarks } from "../conversation/cloudTurnCheckpoints";
 import type { ChatFind } from "../conversation/chatFind";
 import {
   forkRefusal,
@@ -150,10 +148,8 @@ import {
   wakeSubagentDrafts,
 } from "../subagents/subagentDrafts";
 import { type CloudStartProgress, cloudStartPushed } from "../cloudStartProgress";
-import { cloudStartEndPushed, readCloudStartResume, resumedCloudStart } from "../cloudStartResume";
 import { configureQuickActions } from "../header/quickActions";
 import { configureNativeSidebarPreviewVariant, configureSidebarPreviewVariant } from "../sidebarPreview";
-import { handoffTurns } from "../cloudHandoffTurn";
 import { agentAvatarChanged } from "../agentAvatar";
 import { recordedConversationMarkdown } from "../conversation/exportMarkdown";
 import { type PaneFolds, readWakeFolds, wakeFolds } from "../conversation/wakeFolds";
@@ -297,12 +293,6 @@ export type PaneSnapshotArgs = {
   setCloudRepositoryAvailable: React.Dispatch<React.SetStateAction<boolean>>;
   setCloudChatIdentity: React.Dispatch<React.SetStateAction<CloudChatIdentity | undefined>>;
   cloudIdentityBound: React.RefObject<boolean>;
-  setCloudTurnRewind: (
-    update: ChatMarks | undefined | ((marks: ChatMarks | undefined) => ChatMarks | undefined),
-  ) => void;
-  cloudTurnRewindUnbound: React.RefObject<boolean>;
-  cloudCheckpoints: React.RefObject<CloudTurnCheckpoints | undefined>;
-  observeCloudTurn: (next: AcpmuxSnapshot) => void;
   setCloudTeamMachine: React.Dispatch<React.SetStateAction<boolean>>;
   setScrollAnchor: React.Dispatch<React.SetStateAction<(ScrollAnchor & { sessionId: string }) | undefined>>;
   setGithubRepository: React.Dispatch<React.SetStateAction<string | undefined>>;
@@ -310,7 +300,6 @@ export type PaneSnapshotArgs = {
   harnessSwitch: HarnessSwitch;
   switchViewRef: React.RefObject<SwitchView>;
   newChatPrewarm: NewChatPrewarm;
-  cloudTypingPrewarm: CloudTypingPrewarm;
   queryClient: QueryClient;
   catalogClientId: React.RefObject<number>;
   directClient: React.RefObject<AcpmuxDirectClient | undefined>;
@@ -506,10 +495,6 @@ export function paneSnapshotEffect({
   setCloudRepositoryAvailable,
   setCloudChatIdentity,
   cloudIdentityBound,
-  setCloudTurnRewind,
-  cloudTurnRewindUnbound,
-  cloudCheckpoints,
-  observeCloudTurn,
   setCloudTeamMachine,
   setScrollAnchor,
   setGithubRepository,
@@ -517,7 +502,6 @@ export function paneSnapshotEffect({
   harnessSwitch,
   switchViewRef,
   newChatPrewarm,
-  cloudTypingPrewarm,
   queryClient,
   catalogClientId,
   directClient,
@@ -795,7 +779,6 @@ export function paneSnapshotEffect({
       rowsRef.current = next.rows;
       snapshotRef.current = next;
       trustRouteSnapshot.current = next;
-      observeCloudTurn(next);
       const owner = directClient.current;
       trustRenderedOwner.current = {
         client: owner,
@@ -812,12 +795,7 @@ export function paneSnapshotEffect({
       setShortcuts(readShortcuts(labels));
     },
     cloudStartProgress(push) {
-      // A host-pushed start end ends only a start this page did not send (cloudStartResume.ts); the
-      // sender ends its own with its answer.
-      setCloudStart((current) => {
-        const ended = cloudStartEndPushed(current, push);
-        return ended.ended ? ended.next : cloudStartPushed(current, push);
-      });
+      setCloudStart((current) => cloudStartPushed(current, push));
     },
     applyPreview(on) {
       // The environment picker, Cloud (Move to Cloud, Cloud machines) and Sandboxed runs are not behind
@@ -1260,7 +1238,6 @@ export function paneSnapshotEffect({
     connecting = true;
     // Keep the Cloud route and destination picker mounted while reconnecting (wake-and-send recovery). This gate blocks typing hints until the new handshake installs its identity, without unmounting ComposerContext and losing a pending machine selection.
     reconnectingRef.current = true;
-    cloudTypingPrewarm.reset();
     let requestedSession: string | undefined;
     // A `reconnect` only looks for a daemon; after a definite refusal this ask starts one (`startOnAsk`).
     const asksReconnect = reconnect && !startOnAsk;
@@ -1306,10 +1283,6 @@ export function paneSnapshotEffect({
         cloudMachineID?: unknown;
         cloudAccount?: unknown;
         cloudTeamMachine?: unknown;
-        /// Prompt row ids whose turn has a Cloud machine checkpoint to rewind to (TurnActions `rewind`, `chat.rewindTurn`); absent when the host serves no rewind.
-        cloudTurnRewind?: unknown;
-        /// The app opens a Cloud chat's hand-off turns (`cloud.handoffTurn`, cloudHandoffTurn.ts).
-        cloudHandoffs?: unknown;
         cloudRepositoryAvailable?: unknown;
         githubRepository?: unknown;
         harnesses?: unknown;
@@ -1318,8 +1291,6 @@ export function paneSnapshotEffect({
         /// Another chat's `/side --on cloud` or `/cd --on cloud` opened this tab (commandPlace.ts).
         cloudStartHandoff?: unknown;
         autoCloudStartKey?: string;
-        /// A Cloud start an earlier page of this pane sent, running or ended unseen (cloudStartResume.ts).
-        cloudStartResume?: unknown;
         model?: unknown;
         sandboxState?: unknown;
         /// The tab this page is (AgentPaneHandshake `tab`); an older app sends none.
@@ -1354,19 +1325,7 @@ export function paneSnapshotEffect({
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");
       if (typeof host.autoCloudStartKey === "string") setAutoCloudStartKey(host.autoCloudStartKey);
-      // A page rebuilt during its pane's Cloud start shows that start, not an empty New Tab (health reload, hibernated page shown again).
-      const resume = !reconnect ? readCloudStartResume(host.cloudStartResume) : undefined;
-      if (resume) setCloudStart((current) => resumedCloudStart(current, resume));
       setCloudTeamMachine(host.cloudTeamMachine === true);
-      const turnRewind =
-        Array.isArray(host.cloudTurnRewind) && host.cloudTurnRewind.every((id) => typeof id === "string")
-          ? new Set(host.cloudTurnRewind as string[])
-          : undefined;
-      const turnRewindChat =
-        (typeof host.sessionId === "string" && host.sessionId) || snapshotRef.current?.sessionId || undefined;
-      cloudTurnRewindUnbound.current = turnRewind !== undefined && !turnRewindChat;
-      setCloudTurnRewind((marks) => handshakeMarks(marks, turnRewind, turnRewindChat));
-      cloudCheckpoints.current?.setOn(turnRewind !== undefined);
       setCloudRepositoryAvailable(host.cloudRepositoryAvailable === true);
       setCloudMachineID(
         typeof host.cloudMachineID === "string" && host.cloudMachineID ? host.cloudMachineID : undefined,
@@ -1552,7 +1511,6 @@ export function paneSnapshotEffect({
           rowsRef.current = next.rows;
           snapshotRef.current = next;
           trustRouteSnapshot.current = next;
-          observeCloudTurn(next);
           if (connectingClient)
             trustRenderedOwner.current = {
               client: connectingClient,
@@ -1688,8 +1646,6 @@ export function paneSnapshotEffect({
           generation: client.trustGeneration,
           sessionId: snapshotRef.current.sessionId,
         };
-      // A Cloud-machine chat names the hand-off turn the app opens per starting prompt, so machine reports reach the hand-off (cloudHandoffTurn.ts). Mock pages have none.
-      if (!mock) client.handoffTurn = handoffTurns(callNative, host);
       // Attachments too large for inline upload at Send, under its ticket (sendUploads.ts).
       if (!mock) client.uploadForSend = (chips, prompt) => uploadForSend(chips, prompt, callNative);
       // Prompts no agent took outlive the page: the app keeps them and a relaunch redraws them as Not sent rows (unsentPrompts.ts).

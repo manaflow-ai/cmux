@@ -25,7 +25,6 @@
     "agent-session/acpmux/GitHubIcons.tsx": 3,
     "agent-session/acpmux/HomeLists.tsx": 1,
     "agent-session/acpmux/hybrid/CloudToggle.tsx": 2,
-    "agent-session/acpmux/hybrid/CloudTriToggle.tsx": 1,
     "agent-session/acpmux/MachineCard.tsx": 1,
     "agent-session/acpmux/ModelPicker.tsx": 1,
     "agent-session/acpmux/NoFolderChip.gallery.tsx": 1,

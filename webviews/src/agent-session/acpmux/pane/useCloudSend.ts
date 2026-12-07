@@ -1,7 +1,6 @@
 import { type Dispatch, type RefObject, type SetStateAction } from "react";
 import { type ComposerAttachment } from "../attachments";
 import { callNative } from "../callNative";
-import { type useChatCloudEnvironment } from "../chatCloudEnvironment";
 import { type useChatCloudOptions } from "../cloudOptions/chatCloudOptions";
 import { currentCloudPlan, readCloudPlanFresh } from "../cloudMachines";
 import { cloudPlanHoldsSend } from "../cloudPlans";
@@ -111,7 +110,6 @@ export interface CloudSendDeps {
   setCloudLeftPage: Dispatch<SetStateAction<number | undefined>>;
   setCloudStartsEnded: Dispatch<SetStateAction<number>>;
   cloudAfterCheck: ReturnType<typeof cloudSendAfterCheck>;
-  cloudEnvironment: ReturnType<typeof useChatCloudEnvironment>;
   /// The Cloud options chip's picks (team, size, snapshot, variables, MCP servers); the plan card's team wins.
   cloudOptions: ReturnType<typeof useChatCloudOptions>;
   cloudDraftMachineID: RefObject<string | null | undefined>;
@@ -165,7 +163,6 @@ export function sendToCloudWith(
     cloudStart,
     setCloudStart,
     sendHeldForPlan,
-    cloudEnvironment,
     cloudOptions,
     cloudDraftMachineID,
     cloudSwitchTeam,
@@ -236,7 +233,7 @@ export function sendToCloudWith(
     cloudStart?.state === "failed" && cloudStart.task === text ? cloudStart.environment : undefined;
   // The Cloud options' environment section, when it picked one, names the start's environment over the chip.
   const { team: optionsTeam, environment: optionsEnvironment, ...options } = cloudOptions.forSend();
-  const environment = cloudEnvironment.forSend(start.environment ?? optionsEnvironment, retryEnvironment);
+  const environment = start.environment ?? optionsEnvironment ?? retryEnvironment;
   const machine = cloudDraftMachineID.current;
   const team = cloudSwitchTeam.forSend() ?? optionsTeam;
   const request: CloudStart = {

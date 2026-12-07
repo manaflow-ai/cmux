@@ -50,9 +50,7 @@ public nonisolated struct AgentPageOps {
             "externalAccess.openSettings",
             "dictation.toggle", "dictation.handoff", "dictation.sources", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.openSettings", "dictation.audio", "dictation.recording.upload", "dictation.recording.cancel",
             "transport.open", "transport.send", "transport.close", "transport.ack", "transport.gesture", "transport.gesture.release",
-            "chat.missing", "uiPointer.report", "designSelection.released", "acpmux.restart", "sandbox.run", "sandbox.state", "cloud.signIn", "cloud.signInCancel", "cloud.setUp", "cloud.setupState", "cloud.setup.state", "cloud.connect", "cloud.startChat", "cloud.repickChat", "cloud.answerStart", "cloud.inference.consent", "cloud.handoffTurn",
-            // Fork before a risky step (paneSnapshot.ts forkFirst): its own line so the list above merges cleanly.
-            "cloud.forkFirst",
+            "chat.missing", "uiPointer.report", "designSelection.released", "acpmux.restart", "sandbox.run", "sandbox.state", "cloud.signIn", "cloud.signInCancel", "cloud.setUp", "cloud.setupState", "cloud.setup.state", "cloud.connect", "cloud.startChat", "cloud.repickChat", "cloud.inference.consent",
             // The chat's viewer annotations after each change (annotations/viewerAnnotationBridge.ts).
             "annotations.changed",
             // The pricing card's Subscribe (cloud.plan.subscribe {plan}: pro or max), which opens that plan's checkout.
@@ -69,8 +67,8 @@ public nonisolated struct AgentPageOps {
         ].map { ($0, $0) })
         for action in AgentPaneIMessageAction.allCases { methods["imessage.\(action.rawValue)"] = "imessage.\(action.rawValue)" }
         for method in AgentPaneReplyRequest.methods.union(AgentPaneEnvironmentRequest.methods).union(AgentPaneCloudMachineRequest.methods).union(AgentPaneCloudRepositoryRequest.methods)
-            .union(AgentPaneCloudEnvironmentRequest.methods).union(AgentPaneCloudFolderEnvRequest.methods).union(AgentPaneGitHubRequest.methods).union(AgentPaneCloudReservationRequest.methods).union(AgentPaneCloudTurnRewind.methods).union(AgentProjectPaletteRequest.methods)
-            .union(AgentPaneCloudSnapshotRequest.methods).union(AgentPaneCloudSpareWarmRequest.methods) { methods[method] = method }
+            .union(AgentPaneCloudEnvironmentRequest.methods).union(AgentPaneCloudFolderEnvRequest.methods).union(AgentPaneGitHubRequest.methods).union(AgentProjectPaletteRequest.methods)
+            .union(AgentPaneCloudSnapshotRequest.methods) { methods[method] = method }
         methods["handshake"] = "ready"
         methods["session.persist"] = "chat.persistSession"
         return methods

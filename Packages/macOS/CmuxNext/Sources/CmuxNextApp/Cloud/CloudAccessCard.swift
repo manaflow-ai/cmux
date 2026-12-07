@@ -1,5 +1,5 @@
 import CmuxNextAgentPane
-import CmuxNextCloudPlace
+import CmuxNextCloud
 import CmuxNextCloudUI
 import Foundation
 

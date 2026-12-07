@@ -187,7 +187,6 @@ import { elementBox, reportToastAvoidance } from "../toastAvoidance";
 import { reportInputReadyWhenFocused } from "./inputReady";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
-import type { EvacuateState } from "../place/placeModel";
 import type { ComputerUsePlace } from "../computerUse/computerUseState";
 
 /// A prompt stays in the page (the tab becomes the chat).
@@ -242,13 +241,6 @@ export type NewTabScreenActions = NewTabCommandActions & {
   /// Compress or Decompress Chat: acpmux's cold archive (`_acpmux/cold_archive`). Rejects with acpmux's
   /// refusal (chat under way), which the page shows.
   onColdArchive?(sessionId: string, archived: boolean): Promise<unknown>;
-  /// The chat cards' place and Evacuate menu rows (newtab/ChatCards.tsx); omitted where the page can't ask the app.
-  onPlace?(sessionId: string, mode: "local" | "cloud" | "auto"): void;
-  onEvacuate?(sessions?: readonly string[]): void;
-  /// The running Evacuate and its Cancel (place/EvacuateControl.tsx).
-  evacuate?: EvacuateState;
-  onCancelEvacuate?(): void;
-  onBringBack?(sessions?: readonly string[]): void;
   onViewChat?(key: string): void;
   /// One page of All chats (`chats.page`); without it no All chats list.
   loadChatsPage?: LoadChatsPage;
@@ -2883,11 +2875,6 @@ export function NewTabScreen(props: Props) {
           onOpen={openCard}
           {...(props.onOpenChatInTerminal ? { onOpenInTerminal: openCardInTerminal } : {})}
           {...(props.onColdArchive ? { onColdArchive: coldArchiveCard } : {})}
-          {...(props.onPlace ? { onPlace: props.onPlace } : {})}
-          {...(props.onEvacuate ? { onEvacuate: props.onEvacuate } : {})}
-          {...(props.evacuate ? { evacuate: props.evacuate } : {})}
-          {...(props.onBringBack ? { onBringBack: props.onBringBack } : {})}
-          {...(props.onCancelEvacuate ? { onCancelEvacuate: props.onCancelEvacuate } : {})}
           onShowAll={props.onShowAll}
         />
       )}

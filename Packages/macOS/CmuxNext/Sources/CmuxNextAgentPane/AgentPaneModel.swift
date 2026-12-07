@@ -73,8 +73,6 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onNewChatLeftover: ((String) -> Void)? // what a new chat leaves when its tab opens another chat
     @ObservationIgnored public var onNewChatLeftoverTaken: ((String) -> Void)? // a New Tab page showed that text as its draft
     @ObservationIgnored public var machineLink: AgentPaneMachineLink? // the chat's machine dot (``AgentPanePageHost/currentEvents(_:)``)
-    /// The questions this pane's Cloud starts wait on in their cards (`cloud.answerStart`).
-    @ObservationIgnored public let cloudAsks = AgentPaneCloudAsks()
     /// Reports each settled scroll and returns the native display settings to the page.
     @ObservationIgnored public var onFramePacing: (([Double]) -> [String: Any])?
     /// Applies the page's adaptive rendering decision.
@@ -131,93 +129,14 @@ public final class AgentPaneModel {
     /// Sandboxed send is issued, before its send line drains: the tab may close during that wait
     /// (#31109). Nil: taken as incognito.
     @ObservationIgnored public var sendIsIncognito: (@MainActor () -> Bool)?
-    /// A Cloud chat's hand-off turn (`cloud.handoffTurn`, ``AgentPaneHandoffPrompt``): the App opens
-    /// it and answers `{turn}` or a refusal. Nil: no hand-offs in this app.
     /// Another machine picked for this pane's Cloud chat whose first send has not run
     /// (``AgentPaneCloudRepick``): the App moves the chat there and sends its first prompt again.
     @ObservationIgnored public var onCloudRepickChat: (@MainActor (AgentPaneCloudRepick) async -> [String: Any])?
-    @ObservationIgnored public var onCloudHandoffTurn: (@MainActor (_ sessionId: String) async -> [String: Any])?
-    /// "Fork first" on a risky step (``AgentPaneForkFirst``): the App forks the chat's Cloud machine with the
-    /// person's token and answers `{fork, forkMs}` or a refusal. Nil: no Fork first in this app.
-    @ObservationIgnored public var onCloudForkFirst: (@MainActor (AgentPaneForkFirst) async -> [String: Any])?
-    /// The session a pane with no chat yet asked hand-off turns for (`cloud.handoffTurn`).
-    @ObservationIgnored private var handoffSession: String?
-    /// Shared web owns each compose's warm request; native only forwards it to Rust.
-    @ObservationIgnored public var onCloudReservation: (@MainActor (AgentPaneCloudReservationRequest) async -> [String: Any])?
-    /// Called when the person picks or chooses a local folder on a composer with an active Cloud
-    /// reservation so the host can pre-warm that folder's projection cache and spare VM size.
-    @ObservationIgnored public var onCloudFolderChanged: (@MainActor (_ folder: String) -> Void)?
     /// The local folder the person picked (`workspace.useFolder`) or chose (`workspace.chooseFolder`)
     /// on this pane, if any.
     public var composerFolder: String? { pickedFolder ?? chosenFolder }
-    /// Whether this pane currently holds an unsent Cloud compose reservation.
-    var hasActiveCloudReservation: Bool { cloudReservationComposeKey != nil && !cloudReservationSent }
-    /// The one speculative Cloud lease this pane may own before its first chat. The page may
-    /// retry the same compose key, but a second key must release the first one first.
-    @ObservationIgnored private var cloudReservationComposeKey: String?
-    /// The empty local chat that reservation was made for (``AgentPaneCloudReservationRequest/replacesChat``); nil: none.
-    @ObservationIgnored private var cloudReservationReplaces: String?
-    /// Reservations this pane stopped owning when its chat changed (``adoptSession(_:)``): no Send binds them,
-    /// but the page's release of each still reaches Rust, so none waits out the platform's hold.
-    @ObservationIgnored private var cloudReservationsLeft: Set<String> = []
-    /// ``AgentPaneCloudLeaseOnOpenFlag``: a composer that opens on Cloud leases its machine with no gesture.
-    @ObservationIgnored public var cloudLeaseOnOpen = AgentPaneCloudLeaseOnOpenFlag.current.enabled
-    /// Whether the pane is in a window and not hidden (the view sets it): a pooled spare page, which nobody
-    /// sees, never leases a machine at open.
-    @ObservationIgnored public var paneShown: @MainActor () -> Bool = { false }
-    /// This New Tab page took its one no-gesture lease (``takeCloudOpenLease(_:)``); a new page gets another.
-    @ObservationIgnored private var cloudOpenLeaseSpent = false
-
-    /// The one reserve a shown composer that opened on Cloud makes without a gesture: under the flag, once per
-    /// New Tab page, never for a hidden page. The page releases it after RESERVATION_IDLE_RELEASE_MS with no
-    /// intent, and the platform's hold bounds it if the page is gone. Every other reserve needs the pick's gesture.
-    func takeCloudOpenLease(_ request: AgentPaneCloudReservationRequest) -> Bool {
-        guard request.atOpen, cloudLeaseOnOpen, !cloudOpenLeaseSpent, paneShown() else { return false }
-        cloudOpenLeaseSpent = true
-        return true
-    }
-
-    /// A Send named the pane's reservation: it is that start's from here on, whether or not its answer arrives.
-    @ObservationIgnored private var cloudReservationSent = false
-
-    /// Whether a Cloud start may bind the pane's currently live reservation.
-    func ownsCloudReservation(_ key: String) -> Bool { cloudReservationComposeKey == key }
-
-    /// A Send names the pane's reservation `key`: a chat change after this never leaves it to a cold Send
-    /// (``releaseLeftCloudReservation(_:)``), since a retry of a Send whose answer was lost must not make a second machine.
-    func markCloudReservationSent(_ key: String) { if cloudReservationComposeKey == key { cloudReservationSent = true } }
-
-    /// The start that named `key` began its chat on that machine: the reservation is spent, and no longer this pane's.
-    func cloudReservationBound(_ key: String) {
-        guard cloudReservationComposeKey == key else { return }
-        cloudReservationComposeKey = nil
-        cloudReservationReplaces = nil
-    }
-
-    /// A Send that names a reservation this pane left when its chat changed (the page sent before it reset its
-    /// compose): that machine is released here, as the page no longer will (it handed the key off), and true:
-    /// the Send goes without it. False: not such a reservation.
-    func releaseLeftCloudReservation(_ key: String) async -> Bool {
-        guard cloudReservationsLeft.remove(key) != nil else { return false }
-        if let onCloudReservation,
-           let release = AgentPaneCloudReservationRequest(method: "cloud.releaseReservation", params: ["composeKey": key]) {
-            _ = await onCloudReservation(release)
-        }
-        return true
-    }
-    /// The reserve still out, and whether a Send went without it meanwhile (``dropCloudReservation()``).
-    @ObservationIgnored private var cloudReserveOut: (key: String, dropped: Bool)?
-
-    /// A Cloud Send went without the pane's reservation while its reserve is still out (the page stopped
-    /// waiting for it, cloudComposeReservation.ts): this pane releases it as it answers, so no machine stays
-    /// reserved when the tab has closed by then.
-    func dropCloudReservation() {
-        guard let out = cloudReserveOut, !out.dropped else { return }
-        cloudReserveOut?.dropped = true
-        AgentPaneCloudReservationRequest.log.notice("cloud reserve: the Send went without it (the page stopped waiting); it is released as it answers")
-    }
-    /// The person pressed Send with Cloud picked: the page reserved that Send's gesture, before its speculative lease settles and
-    /// ``onCloudStartChat`` runs (up to `RESERVATION_SEND_WAIT_MS`). Its tab reads as a Cloud chat from now (cmux#51000).
+    /// The person pressed Send with Cloud picked: the page reserved that Send's gesture, before
+    /// ``onCloudStartChat`` runs. Its tab reads as a Cloud chat from now (cmux#51000).
     @ObservationIgnored public var onCloudSendGesture: (@MainActor () -> Void)?
     /// A new chat's first send with Cloud picked (``AgentPaneCloudStart``); nil: no Cloud chats here.
     @ObservationIgnored public var onCloudStartChat: (@MainActor (AgentPaneCloudStart) async -> [String: Any])?
@@ -257,9 +176,6 @@ public final class AgentPaneModel {
     /// The empty chat of this pane a `cloud.startChat` named as the one it replaces (``AgentPaneCloudStart/replacesChat``):
     /// its start's `cloud.signIn` and `cloud.setUp` are taken while this pane still shows that chat.
     @ObservationIgnored var cloudStartReplaces: String?
-    /// The Cloud start this pane's page sent, from its run to its end, for a page built again meanwhile
-    /// (``AgentPaneCloudStartResume``): nil when none runs or ended unseen.
-    @ObservationIgnored public internal(set) var cloudStartResume: AgentPaneCloudStartResume?
     /// This pane's browser sign-in while a `cloud.signIn` waits on it; an expired `cloud.signInCancel` cancels it.
     @ObservationIgnored var cloudSignInBrowser: Task<Bool, Never>?
     /// This pane's Set up Cloud wait while a `cloud.setUp` waits on it; `cloud.signInCancel` cancels it.
@@ -528,9 +444,6 @@ public final class AgentPaneModel {
     /// The session is the one this pane showed when the click arrived, so a pane that switched
     /// sessions meanwhile never forks the newly selected chat.
     @ObservationIgnored public var onTryAnotherApproach: (@MainActor (_ throughSeq: Int, _ session: String) async throws -> [String: Any])?
-    /// Runs a Cloud chat's turn checkpoint or rewind for the session this pane showed when the call
-    /// arrived; nil unless the app offers it (signed in, a Cloud chat, `cloud.turnCheckpoints` on).
-    @ObservationIgnored public var onCloudTurnRewind: (@MainActor (_ request: AgentPaneCloudTurnRewind, _ session: String) async throws -> [String: Any])?
     /// Sources > Add Folder: the person picks a Mac folder, its read-only copy goes to the chat's Cloud
     /// machine and joins the chat's folders; answers `{applied, path, from}` (`applied` "cancelled"
     /// when no folder was picked). Nil unless the app offers it (a Cloud chat, `cloud.addFolderLive` on).
@@ -631,7 +544,6 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onCloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?
     /// `cloud.snapshot.list` for the composer's Cloud options (``AgentPaneCloudSnapshotRequest``); nil refuses it.
     @ObservationIgnored public var onCloudSnapshotList: (@MainActor (AgentPaneCloudSnapshotRequest) async -> [String: Any])?
-    @ObservationIgnored public var onCloudSpareWarm: (@MainActor (AgentPaneCloudSpareWarmRequest) -> Void)?
     @ObservationIgnored public var onIMessage: (@MainActor (AgentPaneIMessageAction) async -> [String: Any])?
     /// Asks the user to confirm a config option that is not free (the view's native sheet).
     @ObservationIgnored public var onConfirmMode: (@MainActor (_ asked: AgentPaneModeConfirmation, _ answer: @escaping @MainActor (Bool) -> Void) -> Void)?
@@ -714,9 +626,8 @@ public final class AgentPaneModel {
         // tip's control in this page (picked Cloud there), and the page holds that pick.
         case .featureTips(.claim), .featureTips(.keep(id: _, state: "closed")): break
         case .reply(let reply) where reply.isPassive: break
-        case .cloudReservation: break
         case .cloudEnvironment(let request) where request.action != "update": break
-        case .cloudSnapshotList, .cloudSpareWarm: break
+        case .cloudSnapshotList: break
         case .cloudFolderEnv: break
         case .imessage(let action) where action.isPassive: break
         default:
@@ -940,11 +851,6 @@ public final class AgentPaneModel {
             guard let onCloudRepickChat, remoteChat, newTab == nil else { return Self.unsupported("cloud.repickChat") }
             guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             return await onCloudRepickChat(repick)
-        // A start's question in its card: only this pane's, and a yes only on the person's own click
-        // (never a gesture left by typing); declining needs none.
-        case .cloudAnswerStart(let answer):
-            guard cloudAsks.declines(answer) || transport.gestures.consumeAnswerClick() else { return Self.transportFailure(.gestureRequired) }
-            return cloudAsks.answer(answer) ? AgentPaneReply.success() : AgentPaneReply.failure(code: "cloud_ask_gone", message: "cloud_ask_gone")
         // The shared-data consent in the app's own dialog: the view asks and answers (a ticket only on the
         // person's own click of Agree). No view (a pane not on screen): the page draws its own sheet.
         case .cloudInferenceConsent(let ask):
@@ -952,17 +858,6 @@ public final class AgentPaneModel {
             return await onInferenceConsent(ask)
         case .sandboxState(let wait):
             return await sandboxRuns.state(wait: wait)
-        case .cloudHandoffTurn(let session):
-            // Only this pane's own chat on another machine: its chat, or the one it is starting now
-            // (a remote chat's session is made by its first send, just before this ask). A pane
-            // with no chat yet is held to the first session it asks for.
-            let own = sessionId ?? handoffSession ?? session
-            guard let onCloudHandoffTurn, remoteChat, own == session else {
-                return Self.unsupported("cloud.handoffTurn")
-            }
-            if sessionId == nil { handoffSession = session }
-            return await onCloudHandoffTurn(session)
-        case .cloudForkFirst(let fork): return await forkFirst(fork)
         case .cloudMachine(let request): return await request.reply(cloudMachines, gestures: transport.gestures)
         case .cloudRepository(let request):
             return await request.reply(remoteChat: remoteChat, sessionID: sessionId,
@@ -970,51 +865,6 @@ public final class AgentPaneModel {
                                            try await host.cloudRepository(method: method, params: params, timeout: timeout)
                                        },
                                        localRequest: onCloudRepositoryLocal)
-        case .cloudReservation(let request):
-            // A pane with no chat, or one whose empty local chat the reserve names (``reserveReplaces(_:)``).
-            guard !remoteChat, request.release || sessionId == nil || reserveReplaces(request.replacesChat) else {
-                return Self.unsupported(request.release ? "cloud.releaseReservation" : "cloud.reserve")
-            }
-            guard let composeKey = request.composeKey, !composeKey.isEmpty,
-                  let onCloudReservation else {
-                return Self.unsupported(request.release ? "cloud.releaseReservation" : "cloud.reserve")
-            }
-            if request.release, cloudReservationsLeft.contains(composeKey) {
-                let reply = await onCloudReservation(request)
-                if reply["ok"] as? Bool == true { cloudReservationsLeft.remove(composeKey) }
-                return reply
-            }
-            if request.release {
-                // Release is idempotent: a late page cleanup for an already-cleared key is harmless.
-                guard cloudReservationComposeKey == composeKey else { return AgentPaneReply.success() }
-                let reply = await onCloudReservation(request)
-                if reply["ok"] as? Bool == true { cloudReservationComposeKey = nil }
-                return reply
-            }
-            if let current = cloudReservationComposeKey, current != composeKey {
-                return AgentPaneReply.failure(code: "unavailable_now", message: "unavailable_now")
-            }
-            // Picking Cloud is a page gesture recorded by the native pane. Consume it before
-            // the await so concurrent page calls cannot both authorize a paid reservation.
-            if cloudReservationComposeKey != composeKey {
-                guard takeCloudOpenLease(request) || transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
-                cloudReservationComposeKey = composeKey
-                cloudReservationReplaces = request.replacesChat
-                cloudReservationSent = false
-            }
-            cloudReserveOut = (composeKey, false)
-            let reply = await onCloudReservation(request)
-            let dropped = cloudReserveOut?.key == composeKey && cloudReserveOut?.dropped == true
-            if cloudReserveOut?.key == composeKey { cloudReserveOut = nil }
-            if dropped, reply["ok"] as? Bool == true,
-               let late = AgentPaneCloudReservationRequest(method: "cloud.releaseReservation", params: ["composeKey": composeKey]) {
-                _ = await onCloudReservation(late)
-                if cloudReservationComposeKey == composeKey { cloudReservationComposeKey = nil }
-                cloudReservationsLeft.remove(composeKey)
-                return AgentPaneReply.failure(code: "unavailable_now", message: "unavailable_now")
-            }
-            if reply["ok"] as? Bool != true, cloudReservationComposeKey == composeKey { cloudReservationComposeKey = nil }
-            return reply
         case .cloudEnvironment(let request):
             guard let onCloudEnvironment else { return Self.unsupported("cloud.environment.\(request.action)") }
             // The person's own click; or, on a Mac whose administrator's profile forces "Computer use can act
@@ -1025,7 +875,6 @@ public final class AgentPaneModel {
             }
             return await onCloudEnvironment(request)
         case .cloudSnapshotList(let request): return await onCloudSnapshotList?(request) ?? Self.unsupported("cloud.snapshot.list")
-        case .cloudSpareWarm(let request): onCloudSpareWarm?(request); return AgentPaneReply.success()
         case .cloudFolderEnv(let request):
             // Names only, never a value (AgentPaneCloudFolderEnv); two small files at most.
             return await request.reply()
@@ -1046,21 +895,6 @@ public final class AgentPaneModel {
                 return AgentPaneReply.success(try await onTryAnotherApproach(request.throughSeq, session))
             } catch {
                 return AgentPaneReply.failure(code: "try_another_approach_failed", message: error.localizedDescription,
-                                              details: nil, retryable: true, origin: "native")
-            }
-        case .cloudTurnRewind(let request):
-            guard remoteChat, newTab == nil, let session = sessionId, let onCloudTurnRewind else {
-                return Self.unsupported(request.method)
-            }
-            // A checkpoint follows each completed turn with no click (the setting is the person's
-            // consent); a rewind replaces the machine, so only the person's click starts one.
-            if case .rewind = request, !(userGesture || transport.gestures.consume()) {
-                return Self.transportFailure(.gestureRequired)
-            }
-            do {
-                return AgentPaneReply.success(try await onCloudTurnRewind(request, session))
-            } catch {
-                return AgentPaneReply.failure(code: "cloud_turn_rewind_failed", message: error.localizedDescription,
                                               details: nil, retryable: true, origin: "native")
             }
         case .cloudFolderAdd:
@@ -1220,12 +1054,6 @@ public final class AgentPaneModel {
         guard id != sessionId else { return }
         if sessionId != nil { droppedPaths.clearForSessionChange() }
         sessionId = id
-        // The reservation stays this pane's only for the empty chat it was made for (a reserve that went before
-        // the host adopted that chat); another chat leaves it to the page's release.
-        if let key = cloudReservationComposeKey, cloudReservationReplaces != id {
-            if !cloudReservationSent { cloudReservationsLeft.insert(key) } // one a Send named is that start's, never released or sent cold here
-            cloudReservationComposeKey = nil
-        }
         newTab = nil
         onQuestionKeySessionChange?()
         onSessionChange?(id)

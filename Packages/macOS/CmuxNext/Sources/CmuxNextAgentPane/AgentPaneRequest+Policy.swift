@@ -70,7 +70,6 @@ extension AgentPaneRequest {
         case "jump": self = AgentPaneJumpTarget(rawValue: text("target")).map { .jump($0, id: text("id")) } ?? .unsupported(method)
         case "browseProject": self = .browseProject
         case "sandboxState": self = .sandboxState(wait: flag("wait"))
-        case "cloudHandoffTurn": self = .cloudHandoffTurn(sessionId: text("sessionId"))
         case "cloudSignInCancel": self = .cloudSignInCancel(expired: flag("expired"))
         case "cloudSignIn": self = .cloudSignIn(key: text("key"))
         case "sandboxRun": self = .sandboxRun(task: text("task"), agent: a["agent"] as? String, key: text("key"))

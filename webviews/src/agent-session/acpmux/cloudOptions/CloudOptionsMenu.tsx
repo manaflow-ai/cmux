@@ -19,7 +19,7 @@ import { McpSection } from "./McpSection";
 import { setMcpSettingsOpener } from "./mcpSettingsOpener";
 import { SnapshotSection } from "./SnapshotSection";
 import { TeamSection } from "./TeamSection";
-import type { CloudOptionsPick, CloudOptionsState } from "./types";
+import type { CloudOptionsPick } from "./types";
 import "./cloudOptionsLock.css";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -71,11 +71,7 @@ export function CloudOptionsMenu({
   // so someone with a paid team can switch to it directly.
   const locked = cloudPlanHoldsSend(plan);
   const entryPlan = CLOUD_PLAN_IDS[0];
-  const handleChange = (patch: Partial<CloudOptionsState>) => {
-    onChange(patch);
-    if (isCloudSize(patch.size)) void call("cloud.spare.warm", { size: patch.size }).catch(() => undefined);
-  };
-  const section = { value, onChange: handleChange, disabled: disabled || locked };
+  const section = { value, onChange, disabled: disabled || locked };
   const currentTeam =
     (value.team ? teams.find((team) => team.id === value.team)?.name : undefined) ??
     teams.find((team) => team.active)?.name;
@@ -177,7 +173,7 @@ export function CloudOptionsMenu({
           >
             <MachineSizeSection
               value={value}
-              onChange={handleChange}
+              onChange={onChange}
               disabled={disabled}
               plan={plan}
               onUpgrade={upgrade}

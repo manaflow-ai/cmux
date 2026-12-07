@@ -37,9 +37,6 @@ quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncogn
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncognitoSessions.swift	115	sessionByWorkspace[workspace] = nil
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserHost/BrowserHostProvider+Tabs.swift	160	if leases.removeValue(forKey: targetID) != nil { notifyLease(targetID, nil) }
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudVmHostStore.swift	108	entries[machineID] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift	229	settled.remove(session)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift	348	views[session] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudEnvironmentsSettings.swift	120	default: rebuilt.remove(id); return
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Team/CloudTeamSessionStore.swift	106	sessions = sessions.filter(filter.includes)
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Store/ScreenModel.swift	99	if visible { hiddenDividers.remove(split) } else { hiddenDividers.insert(split) }
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/DesignSettings.swift	537	overrides[key] = nil

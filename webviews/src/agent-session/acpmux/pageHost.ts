@@ -30,7 +30,6 @@ import { setMachineLink } from "./machineLink";
 import { setRemoteControl } from "./remoteControl";
 import { setPaneNotices } from "./paneNoticeStore";
 import { runNativeSessionInfoAction, setNativeSessionInfoHost } from "./session-info/native/host";
-import { addCloudPreviewPort, seedCloudPreviewPorts } from "./cloudPreviewPorts";
 import { noteChatTheme, SNAPSHOT_WRITE_EVENT } from "./chatSnapshot/live";
 
 import { scopedPageClient } from "./paneView";
@@ -53,8 +52,6 @@ export type HostEvent = { kind: string; value?: unknown };
 /// The chat's bridge commands go to its view's bridge (viewBridges.ts).
 export const VIEW_EVENT_KINDS: ReadonlySet<string> = new Set([
   "command",
-  "cloudPreviewPort",
-  "cloudPreviewPortsKnown",
   "stopTurn",
   "sideQuestion",
   "revealTurn",
@@ -209,18 +206,6 @@ export function applyHostEvent(event: HostEvent, view: string | null = null): vo
       return receiveTransportEvent(event.value as TransportEvent);
     case "models.catalog":
       return receiveModelCatalog(event.value);
-    case "cloudPreviewPort":
-      return void addCloudPreviewPort(event.value, view);
-    case "cloudPreviewPortsKnown": {
-      const value = event.value;
-      const ports =
-        value && typeof value === "object" && Array.isArray((value as { ports?: unknown }).ports)
-          ? (value as { ports: unknown[] }).ports
-          : Array.isArray(value)
-            ? value
-            : [];
-      return seedCloudPreviewPorts(ports, view);
-    }
   }
 }
 

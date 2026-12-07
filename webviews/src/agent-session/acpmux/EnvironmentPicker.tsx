@@ -55,7 +55,6 @@ import {
 } from "./environmentPickerModel";
 import { WithFacts } from "./chips/FactsHoverCard";
 import { AutoIcon } from "./AutoWhere";
-import { autoPlaceForDigit } from "./autoCloud";
 
 /// The Cloud row's value (cloudRun.ts): not a machine id or a list action.
 const CLOUD_RUN = "\u0000cloud-run";
@@ -949,7 +948,7 @@ export function EnvironmentPicker({
     const onKey = (event: KeyboardEvent) => {
       if (!autoListRef.current) return;
       const digit = environmentDigit(event);
-      const place = digit === undefined ? undefined : autoPlaceForDigit(digit);
+      const place = digit === 1 ? "auto" : digit === 2 ? "cloudOnly" : digit === 3 ? "machine" : undefined;
       if (!place) return;
       event.preventDefault();
       event.stopPropagation();

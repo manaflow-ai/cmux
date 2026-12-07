@@ -24,7 +24,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView+PrimaryInputHistor
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeNewMessageView.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/HostPressure/HostPressurePopover.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/IconPicker/IconPickerService.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/HandoffNotices.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/Panel/NotificationsPanelController.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/ExternalOpenController.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Chromium/CEFPageChromiumPage.swift	1
@@ -34,7 +33,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/Vault/VaultPageTab.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/WindowCloseMotion.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/WindowController+CloudCreation.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/WindowController+MultiView.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/WindowController+PausedMachine.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApps/NativeRender/AppSceneTextFieldNSView.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFHostView.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFPaneHost+AgentHosts.swift	1
@@ -50,7 +48,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressField.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserChromeTabState.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/ExtensionsMenu/ExtensionsMenuController.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/ChiefPetHomes.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudProgressHost.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogHost.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogView.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/FindPill/FindPillView.swift	1

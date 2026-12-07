@@ -9,10 +9,10 @@ import { UiProvider } from "../../../ui/UiProvider";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { translate } from "../i18n";
 import { resetHeaderStateForTests, setHeaderState, headerState } from "../header/headerState";
-import { EvacuateControl } from "./EvacuateControl";
+import { resetCloudV2Place, setCloudV2Chat, setCloudV2Move, setCloudV2Mover } from "../cloudV2Place";
 import { MoveProgress } from "./MoveProgress";
 import { PlaceControl } from "./PlaceControl";
-import { EVACUATES, MOVES, PLACES, at, evacuateAt } from "./fixtures";
+import { EVACUATES, MOVES, PLACES, at } from "./fixtures";
 import {
   elapsedNow,
   bringBackCount,
@@ -29,11 +29,10 @@ import {
   stepKey,
   triggerKey,
 } from "./placeModel";
-import { evacuateActions, placeActions } from "./usePlace";
+import { placeActions } from "./usePlace";
 import { ComputerStatusLine, MoveDock, PlaceChip, AutoSizeDock } from "./PlaceMounts";
 import { autoSizeRowsOf } from "../autosize/autosizeModel";
 import { GREW_FOR_MEMORY, HELD_AT_PLAN_LIMIT, SHRANK_IDLE } from "../autosize/autosizeModel.fixtures";
-import { HybridChip } from "../hybrid/HybridMounts";
 import { setExperimentSwitches } from "../../../experiments/switches";
 import { setChatDisplay } from "../chatDisplay";
 
@@ -75,6 +74,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   resetHeaderStateForTests();
+  resetCloudV2Place();
   if (root) await act(async () => root!.unmount());
   root = undefined;
   await settleReact();
@@ -182,7 +182,6 @@ test("the chat's cloud controls draw only while Settings > Experiments' Cloud To
   const mounts = (
     <>
       <PlaceChip session="s1" />
-      <HybridChip session="s1" />
       <MoveDock session="s1" />
     </>
   );
@@ -217,23 +216,26 @@ test("with AutoCloud on in Settings and Cloud Toggle off, the chip offers this c
   await act(async () => radios[1]!.click());
   await act(async () => radios[0]!.click());
   expect(picks).toEqual(["auto", "local"]);
-  const calls: unknown[] = [];
-  (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
-    "action.run": (params: unknown) => {
-      calls.push(params);
-      return Promise.resolve();
+  const moved: [string, string][] = [];
+  const policies: [string, string][] = [];
+  setCloudV2Mover({
+    on: () => true,
+    move: async (kind, session) => {
+      moved.push([kind, session]);
+      return true;
     },
-  };
+    policy: async (session, policy) => void policies.push([session, policy]),
+  });
+  setCloudV2Chat("s1", { onBridge: true, moved: { place: "cloud", policy: "cloud" } });
   const actions = placeActions("s1");
   actions.setMode("auto");
   actions.setMode("local");
-  expect(calls).toEqual([
-    { id: "chatPlace.set", session: "s1", mode: "auto" },
-    { id: "chatPlace.set", session: "s1", mode: "local" },
-  ]);
+  await Promise.resolve();
+  expect(policies).toEqual([["s1", "auto"]]);
+  expect(moved).toEqual([["bringBack", "s1"]]);
 });
 
-test("the status line beside the place button says place.status, and runs only the actions the app has", async () => {
+test("the status line beside the place button says place.status, and runs Cloud v2 retry", async () => {
   const status = {
     session_id: "s1",
     home: "this_mac",
@@ -245,13 +247,16 @@ test("the status line beside the place button says place.status, and runs only t
   setExperimentSwitches({});
   const line = await draw(<ComputerStatusLine session="s1" />);
   expect(text(line)).toBe("");
-  const calls: unknown[] = [];
-  (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
-    "action.run": (params: unknown) => {
-      calls.push(params);
-      return Promise.resolve();
+  const moved: [string, string][] = [];
+  setCloudV2Mover({
+    on: () => true,
+    move: async (kind, session) => {
+      moved.push([kind, session]);
+      return true;
     },
-  };
+    policy: async () => undefined,
+  });
+  setCloudV2Move("s1", { kind: "move", state: "failed", startedMs: 1, message: "no" });
   await act(async () => setExperimentSwitches({ cloudToggle: true }));
   // Pause one and Upgrade have no app action yet: the words, no buttons.
   expect(text(line)).toBe(translate("computer.status.slotsFull", undefined, "en"));
@@ -261,7 +266,7 @@ test("the status line beside the place button says place.status, and runs only t
   const retry = line.querySelector<HTMLButtonElement>('button[data-action="retry"]');
   expect(retry).not.toBeNull();
   await act(async () => retry!.click());
-  expect(calls).toEqual([{ id: "chatMove.retry", session: "s1" }]);
+  expect(moved).toEqual([["move", "s1"]]);
   // Another chat's status, or the chat simply running: nothing.
   await act(async () =>
     setHeaderState({ place: { mode: "auto", at: "local", status: { ...failed, session_id: "s2" } } }),
@@ -445,7 +450,7 @@ test("the chip's face says the choice, where Auto runs, and a move's destination
   }
 });
 
-test("the calls are the app's actions, bound to the session", async () => {
+test("placeActions routes through Cloud v2 without falling back to v1 app actions", async () => {
   const calls: unknown[] = [];
   installDom();
   (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
@@ -458,24 +463,26 @@ test("the calls are the app's actions, bound to the session", async () => {
   place.setMode("cloud");
   place.cancel();
   place.retry();
-  const list = evacuateActions();
-  list.evacuate();
-  list.evacuate(["a", "b"]);
-  list.cancelEvacuate();
-  list.bringBack();
-  list.bringBack(["a"]);
-  list.setMode("c", "auto");
-  expect(calls).toEqual([
-    { id: "chatPlace.set", mode: "cloud", session: "s-1" },
-    { id: "chatMove.cancel", session: "s-1" },
-    { id: "chatMove.retry", session: "s-1" },
-    { id: "cloudEvacuate" },
-    { id: "cloudEvacuate", sessions: ["a", "b"] },
-    { id: "cloudEvacuate.cancel" },
-    { id: "cloudBringBackAll" },
-    { id: "cloudBringBackAll", sessions: ["a"] },
-    { id: "chatPlace.set", mode: "auto", sessions: ["c"] },
+  expect(calls).toEqual([]);
+
+  const moved: [string, string][] = [];
+  setCloudV2Mover({
+    on: () => true,
+    move: async (kind, session) => {
+      moved.push([kind, session]);
+      return true;
+    },
+    policy: async () => undefined,
+  });
+  setCloudV2Move("s-1", { kind: "move", state: "failed", startedMs: 1, message: "no" });
+  place.setMode("cloud");
+  place.retry();
+  await Promise.resolve();
+  expect(moved).toEqual([
+    ["move", "s-1"],
+    ["move", "s-1"],
   ]);
+  expect(calls).toEqual([]);
 });
 
 test("a failed or cancelled move lists no carries; a running one does", async () => {
@@ -530,88 +537,6 @@ test("evacuate is read leniently: per-chat entries, the clock, and counts from t
   expect(evacuateElapsed(EVACUATES.finished, EVACUATES.finished.startedMs + 99_000)).toBe(31_400);
 });
 
-test("idle, Evacuate is a visible button that moves every chat", async () => {
-  const calls: unknown[] = [];
-  const container = await draw(
-    <EvacuateControl onEvacuate={(sessions) => calls.push(sessions)} onCancel={() => calls.push("cancel")} />,
-  );
-  const button = container.querySelector<HTMLElement>('[data-testid="evacuate-button"]')!;
-  expect(button.textContent).toBe("Evacuate to Cloud");
-  await act(async () => button.click());
-  expect(calls).toEqual([undefined]);
-  expect(container.querySelector(".acpmux-evac")).toBeNull();
-});
-
-test("a running Evacuate draws every chat with its step or state, the clock, and Cancel", async () => {
-  const calls: string[] = [];
-  const container = await draw(
-    <EvacuateControl
-      state={EVACUATES.running}
-      now={evacuateAt(EVACUATES.running)}
-      onEvacuate={() => calls.push("evacuate")}
-      onCancel={() => calls.push("cancel")}
-    />,
-  );
-  const words = text(container);
-  expect(words).toContain("Moving 3 of 5 to Cloud");
-  expect(words).toContain("13 s");
-  const rows = [...container.querySelectorAll<HTMLElement>(".acpmux-evac-rows li")];
-  expect(rows).toHaveLength(5);
-  expect(rows.map((row) => row.getAttribute("data-state"))).toEqual(["live", "moving", "moving", "queued", "failed"]);
-  expect(rows[1]!.textContent).toContain("5/8");
-  expect(rows[2]!.textContent).toContain("3/8");
-  expect(rows[3]!.textContent).toContain("Waiting");
-  expect(rows[4]!.textContent).toContain("VM limit is reached.");
-  expect(container.querySelector('[data-testid="evacuate-button"]')).toBeNull();
-  expect(container.querySelector('[data-testid="evacuate-retry"]')).toBeNull();
-  await act(async () => container.querySelector<HTMLElement>('[data-testid="evacuate-cancel"]')!.click());
-  expect(calls).toEqual(["cancel"]);
-});
-
-test("a finished Evacuate with a failure offers Retry for just the failed chats", async () => {
-  const calls: unknown[] = [];
-  const container = await draw(
-    <EvacuateControl
-      state={EVACUATES.finished}
-      onEvacuate={(sessions) => calls.push(sessions)}
-      onCancel={() => calls.push("cancel")}
-    />,
-  );
-  expect(text(container)).toContain("Moved 4 of 5 to Cloud, 1 failed");
-  expect(container.querySelector('[data-testid="evacuate-cancel"]')).toBeNull();
-  await act(async () => container.querySelector<HTMLElement>('[data-testid="evacuate-retry"]')!.click());
-  expect(calls).toEqual([["e-5"]]);
-});
-
-test("every Evacuate look draws; the bar has one segment per chat and the chip is one pill", async () => {
-  for (const look of ["bar", "panel", "chip"] as const) {
-    const container = await draw(
-      <EvacuateControl
-        state={EVACUATES.running}
-        look={look}
-        now={evacuateAt(EVACUATES.running)}
-        onEvacuate={noop}
-        onCancel={noop}
-      />,
-    );
-    expect(text(container)).toContain("Moving 3 of 5 to Cloud");
-    expect(container.querySelectorAll(".acpmux-move-bar > span").length).toBe(look === "bar" ? 5 : 0);
-    expect(container.querySelectorAll(".acpmux-evac-rows li").length).toBe(look === "panel" ? 5 : 0);
-    expect(container.querySelector(".acpmux-evac-chip") !== null).toBe(look === "chip");
-    await act(async () => root!.unmount());
-    root = undefined;
-  }
-});
-
-test("Evacuate with counts only still draws the summary and a bar", async () => {
-  const state = { running: 2, done: 1, failed: 0, total: 4 };
-  const container = await draw(<EvacuateControl state={state} look="bar" onEvacuate={noop} onCancel={noop} />);
-  expect(text(container)).toContain("Moving 2 of 4 to Cloud");
-  expect(
-    [...container.querySelectorAll(".acpmux-move-bar > span")].map((segment) => segment.getAttribute("data-state")),
-  ).toEqual(["live", "moving", "moving", "queued"]);
-});
-
 test("bring back is read from the app: its direction and the count it can bring home", () => {
   expect(evacuateOf({ running: 0, done: 0, failed: 0, total: 0, canBringBack: 3 })?.canBringBack).toBe(3);
   expect(evacuateOf({ running: 0, done: 0, failed: 0, total: 0, canBringBack: 0 })?.canBringBack).toBe(0);
@@ -624,93 +549,6 @@ test("bring back is read from the app: its direction and the count it can bring 
   expect(bringBackCount(EVACUATES.finished)).toBe(4);
   expect(bringBackCount(EVACUATES.bringBackFinished)).toBe(0);
   expect(bringBackCount(undefined)).toBe(0);
-});
-
-test("with chats in Cloud the header offers Bring Back to This Mac, one action for all", async () => {
-  const calls: unknown[] = [];
-  const container = await draw(
-    <EvacuateControl
-      part="head"
-      state={EVACUATES.bringBackIdle}
-      onEvacuate={() => calls.push("evacuate")}
-      onBringBack={(sessions) => calls.push(sessions ?? "all")}
-      onCancel={noop}
-    />,
-  );
-  expect(container.querySelector('[data-testid="evacuate-button"]')).not.toBeNull();
-  await act(async () => container.querySelector<HTMLElement>('[data-testid="evacuate-bring-back"]')!.click());
-  expect(calls).toEqual(["all"]);
-  await act(async () => root!.unmount());
-  root = undefined;
-  const none = await draw(<EvacuateControl part="head" onEvacuate={noop} onBringBack={noop} onCancel={noop} />);
-  expect(none.querySelector('[data-testid="evacuate-bring-back"]')).toBeNull();
-});
-
-test("the finished Evacuate panel carries Bring Back, and the header does not repeat it", async () => {
-  const calls: unknown[] = [];
-  const container = await draw(
-    <EvacuateControl
-      state={EVACUATES.finished}
-      onEvacuate={noop}
-      onBringBack={(sessions) => calls.push(sessions ?? "all")}
-      onCancel={noop}
-    />,
-  );
-  expect(container.querySelectorAll('[data-testid="evacuate-bring-back"]').length).toBe(1);
-  expect(container.querySelector('.acpmux-evac [data-testid="evacuate-bring-back"]')).not.toBeNull();
-  await act(async () => container.querySelector<HTMLElement>('[data-testid="evacuate-bring-back"]')!.click());
-  expect(calls).toEqual(["all"]);
-});
-
-test("a running Bring Back uses the same panel: the title, the rows, and no Bring Back button", async () => {
-  const container = await draw(
-    <EvacuateControl
-      state={EVACUATES.bringBackRunning}
-      now={evacuateAt(EVACUATES.bringBackRunning)}
-      onEvacuate={noop}
-      onBringBack={noop}
-      onCancel={noop}
-    />,
-  );
-  expect(text(container)).toContain("Bringing 3 of 5 back to This Mac");
-  const rows = [...container.querySelectorAll<HTMLElement>(".acpmux-evac-rows li")];
-  expect(rows[0]!.textContent).toContain("On This Mac");
-  expect(rows[1]!.textContent).toContain("Copying your folder");
-  expect(rows[2]!.textContent).toContain("7/8");
-  expect(container.querySelector('[data-testid="evacuate-bring-back"]')).toBeNull();
-  expect(container.querySelector('[data-testid="evacuate-button"]')).toBeNull();
-});
-
-test("a finished Bring Back says what came home, and Retry runs Bring Back for the failed chats", async () => {
-  const calls: unknown[] = [];
-  const container = await draw(
-    <EvacuateControl
-      state={EVACUATES.bringBackFinished}
-      onEvacuate={() => calls.push("evacuate")}
-      onBringBack={(sessions) => calls.push(sessions)}
-      onCancel={noop}
-    />,
-  );
-  expect(text(container)).toContain("Brought 4 of 5 back to This Mac, 1 failed");
-  await act(async () => container.querySelector<HTMLElement>('[data-testid="evacuate-retry"]')!.click());
-  expect(calls).toEqual([["e-5"]]);
-});
-
-test("Bring Back draws in every look", async () => {
-  for (const look of ["bar", "chip"] as const) {
-    const container = await draw(
-      <EvacuateControl
-        state={EVACUATES.bringBackRunning}
-        look={look}
-        now={evacuateAt(EVACUATES.bringBackRunning)}
-        onEvacuate={noop}
-        onCancel={noop}
-      />,
-    );
-    expect(text(container)).toContain("Bringing 3 of 5 back to This Mac");
-    await act(async () => root!.unmount());
-    root = undefined;
-  }
 });
 
 test("the app's startedMs is its monotonic clock and is ignored: the clock ticks from arrival", () => {
@@ -738,28 +576,6 @@ test("the app's startedMs is its monotonic clock and is ignored: the clock ticks
     expect(state && evacuateElapsed(state, arrived + 2000)).toBe(14_000);
   }
   jest.useRealTimers();
-});
-
-test("a pick and a Retry send the queue and draft the page holds then", async () => {
-  const calls: unknown[] = [];
-  installDom();
-  (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
-    "action.run": (params: unknown) => {
-      calls.push(params);
-      return Promise.resolve();
-    },
-  };
-  let held = { queued: 2, hasDraft: true };
-  const place = placeActions("s-1", undefined, () => held);
-  place.setMode("cloud");
-  held = { queued: 0, hasDraft: false };
-  place.retry();
-  place.cancel();
-  expect(calls).toEqual([
-    { id: "chatPlace.set", mode: "cloud", queued: 2, hasDraft: true, session: "s-1" },
-    { id: "chatMove.retry", queued: 0, hasDraft: false, session: "s-1" },
-    { id: "chatMove.cancel", session: "s-1" },
-  ]);
 });
 
 test("place.autosize is Rust's rows, oldest first, a malformed row dropped and none at all undefined", () => {

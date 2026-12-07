@@ -1,7 +1,6 @@
 import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextDaemon
-import CmuxNextSettings
 import Foundation
 
 extension CloudAppLinks {
@@ -34,23 +33,6 @@ private func cloudChatPlace(chat: String, session expected: String, services: Ap
               owner === daemon && workspace.screens.flatMap(\.panes).contains { $0 === pane }
           })?.0 else { return nil }
     return (workspace.id, workspace.displayName, cloud.machineID, record.harness)
-}
-
-extension AppServices {
-    /// A Cloud chat's turn checkpoints with this app's setting, chats and Cloud token (the token is
-    /// in the app's Keychain, so the app hands it in; the sequence is cmux-cloud-api's).
-    var cloudTurnRewindHost: AgentPaneCloudTurnRewindHost {
-        AgentPaneCloudTurnRewindHost(
-            isOn: { [weak self] in
-                self.map { $0.cloud.auth.isSignedIn && CloudNewWorkspaceSetting().turnCheckpoints(in: $0.settings?.snapshot.root ?? .object([:])) } ?? false
-            },
-            place: { [weak self] chat, session in self.flatMap { cloudChatPlace(chat: chat, session: session, services: $0) }.map { ($0.workspace, $0.machine) } },
-            connection: { [weak self] in self?.machines.local.connection },
-            credential: { [weak self] in
-                guard let cloud = self?.cloud, let access = await cloud.auth.machineRoutesToken(identity: cloud.installIdentity) else { throw CancellationError() } // a cmux access token: the platform refuses the session token (401)
-                return .init(api: cloud.auth.configuration.workspaceAPIBaseURL().absoluteString, accessToken: access, team: await cloud.installIdentity.installTeam())
-            })
-    }
 }
 
 /// App adapters for the latest-turn Cloud fork. The sequence itself lives in CmuxNextCloud.

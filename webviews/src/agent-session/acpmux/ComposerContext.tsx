@@ -205,7 +205,6 @@ export function ComposerContext({
   connectOnlyWhenEmpty = false,
   onOffload,
   placeControl,
-  newTabPlaceControl,
   offloads = NO_OFFLOADS,
   offloadReasons,
   moveTargets,
@@ -301,8 +300,6 @@ export function ComposerContext({
   onOffload?(kind: OffloadKind): void;
   /// A started chat's place control (place/PlaceControl.tsx: Local, Cloud, Auto), beside the Move rows, which stay. None while the app reports no place.
   placeControl?: React.ReactNode;
-  /// New Tab's Hybrid control (hybrid/newTabHybrid.ts): Hybrid, Only in Cloud, Only on This Mac, drawn before the chat exists. None with AutoCloud off.
-  newTabPlaceControl?: React.ReactNode;
   /// The moves the app offers this chat now (`pane.tabState` `moves`): the picker offers only these, whatever the machine's kind.
   offloads?: readonly OffloadKind[];
   /// Why each offered move would refuse now (`pane.tabState` `moveReasons`, e.g. no first message): the row is disabled and says so.
@@ -1478,7 +1475,6 @@ export function ComposerContext({
             />
           )}
           {started && placeControl}
-          {!started && newTabPlaceControl}
           {/* Whenever Cloud is picked: never waiting on the account read (cloudSignedIn is unknown until the app's list
               answers, and again after a team change or a refused read, which hid this button at random:
               https://github.com/manaflow-ai/cmux/issues/76080). A send signs in first when it must. */}

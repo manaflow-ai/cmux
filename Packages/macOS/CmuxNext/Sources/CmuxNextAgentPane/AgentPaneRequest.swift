@@ -223,25 +223,15 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `cloud.plan.subscribe {plan}`: the pricing card's Subscribe (`pro` or `max`), on its click
     /// (``AgentPaneModel/subscribeToCloudPlan(_:)``).
     case cloudPlanSubscribe(plan: String)
-    case cloudReservation(AgentPaneCloudReservationRequest)
     /// `cloud.repickChat {machine?, name?}`: another machine picked for a Cloud chat whose first send
     /// has not run (``AgentPaneCloudRepick``, ``AgentPaneModel/onCloudRepickChat``).
     case cloudRepickChat(AgentPaneCloudRepick)
-    /// `cloud.answerStart {key, id, answer}`: the button the person clicked on a question a Cloud
-    /// start asks in its card (``AgentPaneCloudAsks``).
-    case cloudAnswerStart(AgentPaneCloudAnswer)
     /// `cloud.inference.consent {title, lines, agree, decline, value}`: the shared-data consent, asked in the
     /// app's own dialog (``AgentPaneInferenceConsent``, ``AgentPaneModel/onInferenceConsent``).
     case cloudInferenceConsent(AgentPaneInferenceConsent)
     /// `sandbox.state {wait?}`: this pane's Sandboxed send, for a page that reloaded while it ran
     /// (``AgentPaneSandboxRuns/state(wait:)``).
     case sandboxState(wait: Bool)
-    /// `cloud.handoffTurn {sessionId}`: before a prompt that starts a turn of this pane's chat on a
-    /// Cloud machine, the hand-off turn it names (``AgentPaneModel/onCloudHandoffTurn``, ``AgentPaneHandoffPrompt``).
-    case cloudHandoffTurn(sessionId: String)
-    /// `cloud.forkFirst {sessionId, permissionId, optionId, machine, clientKey}`: "Fork first" on a risky
-    /// step's card in a Cloud chat (``AgentPaneForkFirst``, ``AgentPaneModel/onCloudForkFirst``).
-    case cloudForkFirst(AgentPaneForkFirst)
     /// `cloudMachine.list|open|resume`: the account's Cloud machines in the environment picker (``AgentPaneCloudMachineRequest``).
     case cloudMachine(AgentPaneCloudMachineRequest)
     /// Cloud repository discovery and attachment, forwarded to the authenticated daemon.
@@ -250,13 +240,11 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case gitHub(AgentPaneGitHubRequest)
     case cloudEnvironment(AgentPaneCloudEnvironmentRequest)
     /// The composer's Cloud options lists the snapshots a new Cloud chat may boot from (``AgentPaneCloudSnapshotRequest``).
-    case cloudSnapshotList(AgentPaneCloudSnapshotRequest), cloudSpareWarm(AgentPaneCloudSpareWarmRequest)
+    case cloudSnapshotList(AgentPaneCloudSnapshotRequest)
     /// `cloud.folderEnv.read`: the names the chat's folder `.env` files set, for the Cloud options' variables (``AgentPaneCloudFolderEnvRequest``).
     case cloudFolderEnv(AgentPaneCloudFolderEnvRequest)
     /// Fork a Cloud machine as it is now and its latest completed transcript turn into one sibling.
     case tryAnotherApproach(AgentPaneTryAnotherApproach)
-    /// A Cloud chat's whole-machine turn checkpoint, or a rewind to one (`cloud.turnCheckpoints`).
-    case cloudTurnRewind(AgentPaneCloudTurnRewind)
     /// Sources > Add Folder on a Cloud chat (`cloud.folder.add`, ``AgentPaneModel/onCloudFolderAdd``).
     case cloudFolderAdd
     /// The new-tab omnibar invoked a host-owned action id.

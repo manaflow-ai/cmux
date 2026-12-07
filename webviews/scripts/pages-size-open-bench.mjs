@@ -42,7 +42,6 @@ const pages = [
   "chief-usage",
   "chief-views",
   "cloud",
-  "cloud-progress",
   "debug-settings",
   "feed",
   "files",
@@ -82,17 +81,6 @@ const hostStates = {
     account: { signedIn: false },
     cli: "missing",
     classic: null,
-  },
-  "cloud-progress": {
-    stage: "paused",
-    step: 3,
-    steps: ["requesting", "creating", "booting", "connecting", "ready"],
-    failure: null,
-    idle: true,
-    machine: "benchmark",
-    elapsedMs: 1000,
-    finished: true,
-    ask: null,
   },
 };
 // chief-inspector is one of the Pages, not the standalone inspector bundle. Its HTTP-only
@@ -263,7 +251,7 @@ function bootstrap({ name, state, api }) {
                 queueMicrotask(() => window.__cmuxPageReceive({ t: "ev", sub: message.id, seq: 1, data: state }));
               return { t: "ok", id: message.id, value: { sub: message.id } };
             }
-            const value = ["cmux.setup.state", "cmux.cloudProgress.state"].includes(message.op) ? state : {};
+            const value = message.op === "cmux.setup.state" ? state : {};
             return { t: "ok", id: message.id, value };
           },
         },
@@ -391,7 +379,7 @@ try {
     endpoint: "visible meaningful content and enabled control, two rAF boundaries and post-frame task, then recheck",
     mounts: "per-variant per-page origin; /__shared maps to the physical Pages/__shared directory",
     fixtures:
-      "check-bundle browser-chrome fixtures and ?mock; setup-card host data; paused cloud-progress host data; chief-inspector HTTP data adapter",
+      "check-bundle browser-chrome fixtures and ?mock; setup-card host data; chief-inspector HTTP data adapter",
     cache: "fresh context every navigation; browser process and OS disk caches remain warm",
   });
   for (let round = 0; round < samples; round++)

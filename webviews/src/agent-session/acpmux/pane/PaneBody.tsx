@@ -106,8 +106,6 @@ import { SandboxRunView } from "../lazyScreens";
 import { PaneFeatureTips } from "../featureTips";
 import { callNative } from "../callNative";
 import { pullRequestActionPrompt } from "../header/pullRequestActionPrompt";
-import type { EvacuateState } from "../place/placeModel";
-import type { EvacuateActions } from "../place/usePlace";
 import { openOfferChat } from "../rows/rowActions";
 import { VirtualTranscript } from "../VirtualTranscript";
 import { SpareRehearsal } from "../spareRehearsal";
@@ -254,7 +252,6 @@ export type PaneBodyDeps = NewTabShown &
       React.SetStateAction<"checking" | { refusal: string; prompt: string; cwd?: string | undefined } | undefined>
     >;
     openCloudChatWith: (start: { prompt?: string | undefined; cwd?: string | undefined }) => Promise<unknown>;
-    answerCloudStart: (id: string, button: string) => Promise<boolean>;
     retryCloudStart: () => void;
     cloudSignInRetry: CloudSignInRetry;
     cloudPlanStore: ReturnType<typeof createCloudPlanSubscribe>;
@@ -440,10 +437,6 @@ export type PaneBodyDeps = NewTabShown &
     readInspectorHistory: ReadInspectorHistory;
     setDock: React.Dispatch<React.SetStateAction<HTMLElement | null>>;
     paneToasts: NoticeQueue;
-    /// The chat list's place and Evacuate calls (place/usePlace.ts).
-    chatListPlace: EvacuateActions;
-    /// The running Evacuate, for the chat list (`pane.tabState.evacuate`).
-    chatListEvacuate: EvacuateState | undefined;
     toastTop: HTMLDivElement | null;
     asks: React.JSX.Element | null;
     hostLine: React.JSX.Element;
@@ -590,7 +583,6 @@ export function drawPaneBody({
   cloudHeld,
   setCloudHeld,
   openCloudChatWith,
-  answerCloudStart,
   retryCloudStart,
   cloudSignInRetry,
   cloudPlanStore,
@@ -747,8 +739,6 @@ export function drawPaneBody({
   readInspectorHistory,
   setDock,
   paneToasts,
-  chatListPlace,
-  chatListEvacuate,
   toastTop,
   asks,
   hostLine,
@@ -1022,7 +1012,6 @@ export function drawPaneBody({
                                     <CloudStartView
                                       start={cloudStart}
                                       bubble={cloudStart.state === "starting"}
-                                      onAnswer={answerCloudStart}
                                       onRetry={retryCloudStart}
                                       onSignIn={cloudSignInRetry}
                                       planStore={cloudPlanStore}
@@ -1244,16 +1233,6 @@ export function drawPaneBody({
                             onColdArchive: (sessionId: string, archived: boolean) =>
                               directClient.current?.coldArchive(sessionId, archived) ??
                               Promise.reject(new Error(translate("error.notOpen"))),
-                          }
-                        : {})}
-                      // A chat card's place and Evacuate rows: the app moves the chats (chatPlace.set, cloudEvacuate).
-                      {...(snapshot.origin !== "remote" && snapshot.origin !== "peer"
-                        ? {
-                            onPlace: chatListPlace.setMode,
-                            onEvacuate: chatListPlace.evacuate,
-                            onCancelEvacuate: chatListPlace.cancelEvacuate,
-                            onBringBack: chatListPlace.bringBack,
-                            ...(chatListEvacuate ? { evacuate: chatListEvacuate } : {}),
                           }
                         : {})}
                     />
@@ -1708,7 +1687,6 @@ export function drawPaneBody({
                 ) : cloudStartShown ? (
                   <CloudStartView
                     start={cloudStart}
-                    onAnswer={answerCloudStart}
                     onRetry={retryCloudStart}
                     onSignIn={cloudSignInRetry}
                     planStore={cloudPlanStore}

@@ -115,10 +115,10 @@ extension CloudStartChat {
         let id = invocation.arguments["machine"]?.stringValue, text = CloudStartCore().accountText(account)
         do { return try await cloud.startGate.entering(id ?? "") { try await cli.releasing(made: plan.madeForStart ? id : nil, key: start.key, account: text, sameAccount: { account == cloud.account }, delete: { try await cloud.deleteMachine($0) }) { // held from before its connect, so its handshake's automatic update never restarts it under the start (cmux#55519); a failed pin, attach or route deletes a machine made for this start
             // Beside the link's connect (nothing on the machine, cmux#45953): the pin, this Mac's own record, and the machine's route report whenever no spare already holds one (whose exec, 1.9-2.5 s, otherwise runs serially after connect); one that does not say the chat starts is read again after (leo: "when you press enter, the stuff should just start playing").
-            let pinMachine = plan.machine == nil ? id : nil, routeMachine = id.flatMap { cloud.spareReadiness.holdsRouteReport($0) ? nil : $0 }, key = start.key
+            let pinMachine = plan.machine == nil ? id : nil, routeMachine = id, key = start.key
             async let pinned: Void = { @MainActor in if let pinMachine { _ = try Self.checked(await cli.startChatPin(key: key, account: text, machine: pinMachine, workspace: workspace)) } }()
             async let routeAhead: String? = { @MainActor in if let routeMachine { await CloudMachineRoute(api: cloud.machineAPI, machineID: routeMachine).report() } else { nil } }()
-            let shown = machines.session(id ?? ""); shown?.waking = asker?.waking; defer { shown?.waking = nil } // the card's "Waking machine" while it settles
+            let shown = machines.session(id ?? ""); shown?.waking = waking; defer { shown?.waking = nil } // the card's "Waking machine" while it settles
             let session: CloudMachineSession
             do { session = try await CloudMove(services: services).machine(invocation, pick: pick) } catch { _ = try? await pinned; _ = await routeAhead; throw error }
             try await pinned
@@ -154,7 +154,7 @@ extension CloudStartChat {
                 services.agentTabs.holdsTabs(session.daemon) && (connection == nil || session.daemon.supports(capability)) && (!teamRoute || session.daemon.supports(AgentSessionAttachClient.ClaudeAuth.team.capability))
             }, carriesConnection: CloudMachineRoute.carriesRoute(connection: connection != nil, teamRoute: teamRoute),
                 family: endpoint ? (start.harness ?? "claude") : CloudSetup.family(of: start.harness),
-                ahead: (cloud.spareReadiness.takeRouteReport(machineID, scope: cloud.account, instance: AcpmuxRemotePersonKeys.shared.instance(machine: machineID)) ?? readAhead).flatMap { session.machine.status == .running && session.machine.pendingChange == nil ? $0 : nil },
+                ahead: readAhead.flatMap { session.machine.status == .running && session.machine.pendingChange == nil ? $0 : nil },
                 requiresCredentialCapability: endpoint, ownSignIn: { await cloud.setup.readClaudeMachineLogin?(machineID) == true }) { @MainActor [services] in _ = await CloudMachineUpdates.updateNow(machineID, services: services) } // checked first: updated only when it lacks what a start uses
             timeline?.mark("machine.route")
             return (session, plan, teamRoute ? .team : nil)

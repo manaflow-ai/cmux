@@ -432,7 +432,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 services?.browserStores.pageCapture.appBecameActive() // a page's screen share waiting on the helper's grant reads it again
                 await services?.paidPlanReturned() // an upgrade's payment page sends the person back here
                 await services?.joinConsent.refresh() // a consent refusal acpmux recorded meanwhile; reads nothing with Labs off
-                if let services { CloudStartChat.warmSpare(services) } // intent, never awaited: the next activation runs at once
             }
         }
         services.configActions.start(settings: settings)

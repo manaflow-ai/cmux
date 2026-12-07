@@ -20,7 +20,6 @@ import { toolSlashCommands } from "../toolMentions";
 import { CMUX_PASS_THROUGH, CmuxCommandRefused } from "../cmuxCommands";
 import { seedLastPicks } from "../lastPick";
 import { EMPTY_OMNIBAR } from "../omnibar";
-import { CloudTypingPrewarm, CLOUD_TYPING_PREWARM_REFRESH_MS, cloudTypingMachineID } from "../cloudTypingPrewarm";
 import { setCloudMachinesForTest, type CloudMachine } from "../cloudMachines";
 import { cloudPickerMachineForDraft, useCloudServed } from "../cloudServed";
 import { setNativeHost } from "../native";
@@ -2256,26 +2255,15 @@ test("a recent project pick reports its folder", async () => {
 });
 
 test.each(["project", "saved"] as const)(
-  "a direct %s selection clears the prior Cloud typing target",
+  "a direct %s selection clears the prior Cloud target",
   async (selection) => {
     // The App retains the account-machine choice outside NewTabScreen. A direct project/card
-    // or saved-environment pick must clear that same target before the next prompt edit.
+    // or saved-environment pick must clear that same target.
     let target: CloudMachine | null | undefined = {
       id: "cloud-draft",
       name: "Draft machine",
       stage: "paused",
     };
-    let now = 0;
-    const wakes: string[] = [];
-    const prewarm = new CloudTypingPrewarm(
-      {
-        prewarm: (id) => {
-          wakes.push(id);
-          return true;
-        },
-      },
-      () => now,
-    );
     const environment: SavedEnvironment = {
       id: "local-worktree",
       name: "Local worktree",
@@ -2300,16 +2288,9 @@ test.each(["project", "saved"] as const)(
           onCloudMachinePicked={(machine) => {
             target = machine ?? null;
           }}
-          onPromptTyped={(text) => {
-            const machineID = cloudTypingMachineID(target === null ? null : target?.id, "previous-cloud");
-            prewarm.typed(text, machineID ? { machineID } : undefined);
-          }}
         />,
       );
     });
-    await typePrompt("first edit");
-    expect(wakes).toEqual(["cloud-draft"]);
-    now += CLOUD_TYPING_PREWARM_REFRESH_MS;
 
     if (selection === "project") {
       await act(async () => container.querySelector<HTMLButtonElement>(".nt-env .acpmux-project-button")!.click());
@@ -2329,8 +2310,6 @@ test.each(["project", "saved"] as const)(
     }
 
     expect(target).toBeNull();
-    await typePrompt("edit on the local destination");
-    expect(wakes).toEqual(["cloud-draft"]);
   },
 );
 

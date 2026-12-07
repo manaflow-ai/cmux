@@ -5,7 +5,7 @@ import CmuxNextCloud
 import CmuxNextCloudCredentials
 // Re-exported: every App file and `@testable import CmuxNextApp` test reads Cloud's start-session strings (CloudStartSessionStrings) and the start's Rust calls (CloudStartCore launch/creation).
 @_exported import CmuxNextCloudStart; @_exported import CmuxNextCloudUI
-import CmuxNextCloudPlace; import CmuxNextControl // LaunchIdentity, for the acpmux home warm-home reads
+import CmuxNextControl // LaunchIdentity, for the acpmux home warm-home reads
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextRemote
@@ -25,9 +25,7 @@ import Foundation
 @MainActor
 struct CloudStartChat {
     let services: AppServices
-    /// Where the start's questions show: the sending pane's card for a composer start; nil asks in a
-    /// dialog on the active window.
-    var asker: AgentPaneCloudAsker?
+    var waking: (@MainActor (Bool) -> Void)?
     var timeline: CloudSendTimeline? // to the chat's first token (cmux#45953); its tab marks the rest (CloudSendTimelines)
     weak var tabs: AgentTabStore? // whose first session begins a hybrid start's move (``CloudHybridGUIStart``); nil: none
 
@@ -38,9 +36,9 @@ struct CloudStartChat {
             guard let view, let tab = localTab(view, tabs, services) else { return AgentPaneReply.failure(code: "unavailable", message: CloudMoveStrings.notAChat) }
             let timeline = CloudSendTimeline() // from the Send's arrival here (cmux#45953)
             let titles = services.cloudStartTitles, workspace = services.workspaceID(ofTab: tab.id); titles.begin(tab, task: start.task, untitled: AgentPaneModel.tabTitle); defer { titles.end(tab); titles.endWorkspace(workspace) } // the page reads as its chat from the Send
-            return await start.resumable(on: view) { await CloudStartChat(services: services, asker: .card(view, start: start.key), timeline: timeline, tabs: tabs).reply(start, tab: tab) { [weak view] step in
+            return await CloudStartChat(services: services, waking: { [weak view] on in if let view { AgentPaneCloudStart.waking(on, start: start.key, to: view) } }, timeline: timeline, tabs: tabs).reply(start, tab: tab) { [weak view] step in
                 if let view { start.progress(step, to: view) }
-            } } // a page built again meanwhile shows the start and hears its end, never an empty New Tab
+            }
         }
     }
 
@@ -137,7 +135,6 @@ struct CloudStartChat {
         let start = try await start.sized(CloudStartPreflight.answer(origin.preflight, root: folder.root, cli: cli), local: folder.root, footprintAllowed: services.settings.flatMap { CloudNewWorkspaceSetting().defaultMachineShape(in: $0.snapshot.root) } == nil) // before any machine or lease: the size its copy needs, or its refusal; a `cloud.defaultMachineSize` other than Auto is never raised by a footprint
         timeline?.mark("preflight")
         report(.init(name: "machine", folder: folderName))
-        let gateway = services.cloud.gateway.onlineBeside(within: .seconds(10)) { [choice = origin.readiness.choice] in choice } // The preflight already chose the route; wait only if this Mac’s gateway must serve it.
         // The machine, the pin and the keys are cmux-tui's (`cmux link start-chat`, +Machine).
         let account = origin.account
         let (machine, plan, claudeAuth) = try await CloudSizeLocked.naming(start.size, bytes: start.folderBytes) { try await self.machine(for: start, from: origin, cli: cli, invocation: invocation) {
@@ -183,7 +180,7 @@ struct CloudStartChat {
                 CloudMovedChats.Entry(machineID: machine.machineID, host: $0, session: "", harness: start.harness,
                                       localRoot: folder.root, localChat: chat, remoteFolder: copy.1.folder, remoteChat: copy.1.chat)
             }
-            return try await open(start, from: origin, on: machine, cwd: copy.1.chat, trusted: copy.1.sourceTrusted, tabKey: plan.tabKey, copy: entry, claudeAuth: claudeAuth, gateway: claudeAuth != .own && PersonalGateway.turnNeedsIt(credential: origin.connection) ? gateway : nil)
+            return try await open(start, from: origin, on: machine, cwd: copy.1.chat, trusted: copy.1.sourceTrusted, tabKey: plan.tabKey, copy: entry, claudeAuth: claudeAuth)
         } }
     }
 
@@ -218,8 +215,8 @@ struct CloudStartChat {
     /// machine's now. A copy of a folder this Mac trusts (`trusted`) is trusted there first. The opened tab is kept with its start, so another
     /// machine picked before its first send runs moves it there (+Repick).
     func open(_ start: AgentPaneCloudStart, from origin: Origin, on machine: CloudMachineSession, cwd: String?,
-              trusted: Bool = false, tabKey: String, copy: CloudMovedChats.Entry? = nil, claudeAuth: AgentSessionAttachClient.ClaudeAuth? = nil, gateway: CloudStartBeside<Bool>? = nil, gitHubLogin: CloudStartGitHubLogin? = nil) async throws -> String {
-        guard !start.attachments.isEmpty else { return try await openUploaded(start, from: origin, on: machine, cwd: cwd, trusted: trusted, tabKey: tabKey, copy: copy, claudeAuth: claudeAuth, gateway: gateway, gitHubLogin: gitHubLogin) }
+              trusted: Bool = false, tabKey: String, copy: CloudMovedChats.Entry? = nil, claudeAuth: AgentSessionAttachClient.ClaudeAuth? = nil, gitHubLogin: CloudStartGitHubLogin? = nil) async throws -> String {
+        guard !start.attachments.isEmpty else { return try await openUploaded(start, from: origin, on: machine, cwd: cwd, trusted: trusted, tabKey: tabKey, copy: copy, claudeAuth: claudeAuth, gitHubLogin: gitHubLogin) }
         await CloudOutdatedMachine.updateBeforeUsingCapability(holds: { machine.daemon.supports(DaemonCapability.agentSessionContent.rawValue) }, update: { await CloudMachineUpdates.updateNow(machine.machineID, services: services) })
         guard machine.daemon.supports(DaemonCapability.agentSessionContent.rawValue), let carry = AgentPaneCloudAttachments(start.attachments, files: start.carriedFiles, staged: start.stagedFiles), let pastes = CloudUploads.pastes,
               let binary = services.cloud.move.cli, let socket = await machine.daemon.connection?.endpoint?.socketPath,
@@ -234,12 +231,12 @@ struct CloudStartChat {
             try Self.checkAccount(origin.account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
             var uploaded = start
             uploaded.attachments = attachments
-            return try await openUploaded(uploaded, from: origin, on: machine, cwd: cwd, trusted: trusted, tabKey: tabKey, copy: copy, claudeAuth: claudeAuth, gateway: gateway, gitHubLogin: gitHubLogin, original: start)
+            return try await openUploaded(uploaded, from: origin, on: machine, cwd: cwd, trusted: trusted, tabKey: tabKey, copy: copy, claudeAuth: claudeAuth, gitHubLogin: gitHubLogin, original: start)
         }
     }
 
     private func openUploaded(_ start: AgentPaneCloudStart, from origin: Origin, on machine: CloudMachineSession, cwd: String?,
-                              trusted: Bool, tabKey: String, copy: CloudMovedChats.Entry? = nil, claudeAuth: AgentSessionAttachClient.ClaudeAuth?, gateway: CloudStartBeside<Bool>?,
+                              trusted: Bool, tabKey: String, copy: CloudMovedChats.Entry? = nil, claudeAuth: AgentSessionAttachClient.ClaudeAuth?,
                               gitHubLogin: CloudStartGitHubLogin? = nil, original: AgentPaneCloudStart? = nil) async throws -> String {
         let choice = origin.readiness.choice, connection = await services.cloud.setup.launchConnection(choice.connectionID)
         let endpoint = connection?.endpointCredentials == true
@@ -275,9 +272,8 @@ struct CloudStartChat {
         // The copied folder's trust and the agent the page's first send will start, warmed beside the page's load (cmux#45953): one call where the daemon records the trust on the prewarm.
         await CloudStartTrustBeside.finish(early, prewarm: prewarm, cwd: cwd, trusted: trusted, surface: opened.surface.rawValue, endpoint: AgentTabRemoteHost.endpoint(on: daemon), ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink,
                                            permissionMode: services.agentTabs.startPermissionMode(), sameAccount: sameAccount, read: { try await read(opened.key) }) { [logger = services.cloud.logger] in logger.info("cloud start prewarm: \($0, privacy: .public)") }
-        if let gateway { _ = await gateway.value } // a first turn through this Mac's gateway waits for it here, after the tab, trust and prewarm
         try Self.checkAccount(origin.account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
-        timeline?.mark("gateway"); handOff(true) // gateway: 0 ms when it came up beside the open or the prompt goes straight to the provider. The draft is handed off before the draw, not after: the page's handshake waits for it, so it could not paint parked and the draw waited its whole 20 s bound (cmux#55519)
+        handOff(true) // The draft is handed off before the draw, not after: the page's handshake waits for it, so it could not paint parked and the draw waited its whole 20 s bound (cmux#55519)
         let cloudKey = AgentTabKey(machine: machine.machineID, key: opened.key) /* a start in place keeps the Mac tab's page, one page from Enter to the end (Rust: cmux-cloud-start-core one_pane; CMUX_CLOUD_ONE_PANE=0 swaps as before) */, keepsPage = inPlace.map { mac in CloudStartCore().keepsPage(inPlace: true, pageLive: services.agentTabs.views[mac].map { !$0.model.pageClosed } ?? false, cloudPageFree: services.agentTabs.views[cloudKey] == nil) } ?? false; if !keepsPage, let shown = services.agentTabs.existingView(origin.tab.id), let window = shown.window { let tabs = services.agentTabs, key = AgentTabKey(machine: machine.machineID, key: opened.key); let drawn = await AgentPaneDrawFirst.draw({ tabs.view(for: key.key, machine: key.machine) }, makeable: { [weak tabs] in tabs.map { $0.existingView(key.key, machine: key.machine) != nil || ($0.record(for: key) != nil && $0.host(for: key) != nil) } ?? true }, in: window, size: shown.frame.size); timeline?.mark(drawn.rawValue); if drawn != .painted { services.cloud.logger.notice("cloud start: chat shows before its page painted (\(drawn.rawValue, privacy: .public))") } }; if let inPlace { services.agentTabs.pageChats.cloudStarted[AgentTabKey(machine: machine.machineID, key: opened.key)] = AgentPaneCloudStarted(start: original ?? start, chat: origin.chat, workspace: origin.workspace, account: origin.account, machineID: machine.machineID); handOff(true); services.cloudStartTitles.opened(origin.tab); if keepsPage, !services.agentTabs.rehomePage(from: inPlace, to: cloudKey) { services.cloud.logger.notice("cloud start: the Mac page could not carry the chat; its own page shows") }; Self.front(inPlace, with: .init(machine: machine.machineID, key: opened.key, workspace: anchor.id), services: services); return machine.machine.title }; if let slot = origin.workspace, let window = Self.placementWindow(of: slot, services: services) { services.windows.place(newWorkspace: anchor.id, in: window, at: Self.placementSlot(besides: slot)) } // the machine's page draws out of sight first (no blink, AgentPaneView+PaintParked), then its workspace takes the row this Mac's tab started in (cmux#45947), else the top of its machine's rows, never the end (cmux#47677)
         CloudHandlers.show(anchor.id, context)
         for window in services.windows.controllers { window.state.selection.select(opened.key, in: anchor.pane.id) }
@@ -391,33 +387,12 @@ extension CloudStartChat {
         services.cloud.setup.openConnectionSettings = { [weak services] family, machine, fromSend, environment, recoverySession in
             try? services?.settingsWindow.show(section: nil, route: DeepLink.cloudModelConnectionsRoute(family: family, fromSend: fromSend, machine: machine, environment: environment, recoverySession: recoverySession))
         }
-        services.cloud.startSessionRuns.began = { [weak services] key in if key.machine.hasPrefix("name:"), key.machine != "name:", let services { warmSpare(services) } } // `cmux chat --on vm:new` and `cloud start-session --name`: a create, which claims the spare, comes next
         let connector = SettingsModels.cloudSetup(
             environment: { [weak services] in services.flatMap(QuitAgents.environment) },
             openSignInPage: { [weak services] url in services?.windows.active?.focusedPane == nil ? nil : services?.linkOpener.openSignInPage(url, beside: nil) })
         connector.onConnections = { [weak services] in services?.cloud.setup.connectionsChanged() }; connector.onSignInFailed = { [weak services] family, code in services?.cloud.setup.signInFailed(code, family: family) }
         services.cloud.setup.connectInPlace = { action in await connector.connectInPlace(action.rawValue) }
         services.cloud.defaultMachineShape = { [weak services] in services?.settings.flatMap { CloudNewWorkspaceSetting().defaultMachineShape(in: $0.snapshot.root) } }
-        services.cloud.signedIn = { [weak services] in if let services { warmSpare(services) } } // a sign-in in front, as an activation signed in: an activation before the sign-in (signed out) warmed nothing
-    }
-
-    @MainActor static func warmSpare(_ services: AppServices, size: CloudChatSize? = nil) {
-        let cloud = services.cloud
-        guard !services.registry.disabledFeatures.contains(.cloud), cloud.mayCallCloud, cloud.isSignedIn, let binary = cloud.move.cli, let platform = cloud.configuration.artifactsAPIBaseURL() else { return }
-        CloudSpareWarm(auth: cloud.auth, cli: CloudMoveCLI(binary: binary), platform: platform, installIdentity: cloud.installIdentity).start(gate: cloud.spareReadiness.warmGate, size: size.flatMap { CloudNewWorkspaceSetting.machineShape(rawSize: $0.rawValue) } ?? services.settings.flatMap { CloudNewWorkspaceSetting().defaultMachineShape(in: $0.snapshot.root) }) { [weak cloud, account = cloud.account] machine, team in if let cloud, cloud.account == account { cloud.spareReadiness.prime(machine, team: team, dials: true) } } // the spare's team as the platform names it; the reserve and the wire read the install token's (the same team), so one link is held and dialed, and the claim's record takes it
-    }
-
-    /// ``CloudSpareReadiness``'s App side: the start's own keyed restart, only on a daemon that says it is idle (no agent runs) and with `keepBusy` off, so a daemon not up yet marks nothing busy for the start's own check; the carrier the session would make.
-    @MainActor static func spareReadiness(_ cloud: CloudService) -> CloudSpareReadiness.Dependencies {
-        .init(scope: { [weak cloud] in cloud?.account ?? [] }, key: { [weak cloud] machine, scope in
-            guard let cloud, await RemoteApprovalPreparations.shared.run(machine: machine, keepBusy: false, { [cloud, api = cloud.machineAPI] in
-                guard await RemoteAgentDaemonStatus.read(cloudMachine: machine, api: api)?.idleForKeyedRestart == true, await cloud.account == scope else { return false }
-                return await cloud.restartWithApprovals(machine: machine) == nil }) else { return nil }
-            return AcpmuxRemotePersonKeys.shared.instance(machine: machine)
-        }, keyedInstance: { AcpmuxRemotePersonKeys.shared.instance(machine: $0) }, link: { [weak cloud] machine, team in
-            guard let cloud, let connector = CloudCarrierDial.Connector(machine: machine, service: .mux, cli: cloud.binary, auth: cloud.auth, platform: cloud.configuration.relayAPIBaseURL(), team: team, stateDirectory: cloud.tuiState, streams: cloud.desktopStreams) else { return nil }
-            return .init(spare: connector, paths: cloud.paths)
-        }, team: { [weak cloud] in await (try? cloud?.installIdentity.installToken()).flatMap(MacInstallIdentity.team(ofToken:)) }, route: { [weak cloud] machine in guard let cloud else { return nil }; return await CloudMachineRoute(api: cloud.machineAPI, machineID: machine).report() }, warm: { [weak cloud] machine in guard let cloud else { return false }; guard case .warm(let claudeAuth) = await cloud.setup.homeChatWarmPlan(machine: machine) else { cloud.logger.info("cloud spare \(machine, privacy: .public): no home warm: its chat carries this Mac's connection, which a warmed agent never matches"); return false }; return await CloudMachineRoute(api: cloud.machineAPI, machineID: machine).warmHome(acpmuxHome: await AcpmuxEnvironment.resolvedApp(build: AppEnvironment.build(launch: LaunchIdentity.current()), mock: false)?.home.path, claudeAuth: claudeAuth) }) // the route check's report, read with no start of the machine; before it: the team the create bills (appServerCreate) and the claimed record names; never carrierTeam, the App's active team
     }
 }
 

@@ -25,7 +25,6 @@ extension CloudService {
     func enrollWithApprovals(_ session: CloudMachineSession) async -> Bool? {
         await CloudApprovalsKeying.enroll(machine: session.machineID, route: workerApprovalsRoute(), stillCurrent: approvalScopeFence(session))
     }
-    func restartWithApprovals(machine: String) async -> AgentPaneRemoteApprovals.Failure? { await CloudApprovalsKeying.restart(machine: machine, route: workerApprovalsRoute(), stillCurrent: approvalScopeFence(nil)) } // a machine with no session yet (a warm spare)
     /// True while the signed-in account, its teardown epoch and `session` (when given) that started a keyed start are still current.
     private func approvalScopeFence(_ session: CloudMachineSession?) -> () -> Bool {
         let account = account, epoch = approvalScopeEpoch, hasSession = session != nil
@@ -38,7 +37,6 @@ extension CloudService {
     /// back to the unkeyed chat start so the user's Allow flow can show its normal restart notice; `proceed` and cancellation are checked right before the restart.
     /// First the running daemon's enroll, which restarts nothing and needs no status read (cmux#73990); `enrollOnly`: only that (a start keying beside its connect).
     func restartWithApprovalsIfIdle(_ session: CloudMachineSession, _ preparation: AgentPaneRemoteApprovals.Preparation, enrollOnly: Bool = false, proceed: @escaping @MainActor @Sendable () -> Bool = { true }) async -> Bool {
-        if spareReadiness.isKeyed(session.machineID, scope: account, instance: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID)) { return true } // keyed ahead in this app run (a warm spare, CloudSpareReadiness): no status read, no restart
         return await RemoteApprovalPreparations.shared.prepare(machine: session.machineID, daemonSaidSafe: preparation == .daemonSaidSafe,
                                                         held: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID) != nil, joinBudget: RemoteApprovalPreparations.startWait,
                                                         enroll: { [self] in guard !Task.isCancelled, await proceed() else { return false }; return await enrollWithApprovals(session) },

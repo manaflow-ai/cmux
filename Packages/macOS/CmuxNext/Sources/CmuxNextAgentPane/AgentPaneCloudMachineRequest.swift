@@ -24,14 +24,6 @@ public import Foundation
 ///   of a chat on that machine, cmuxterm-hq#4755).
 /// - `cloudMachine.delete {id}` -> `{}`: Delete Machine… in the chat menu: the App's Kill Machine,
 ///   which asks the person first (its confirmation sheet) and deletes only on their answer.
-/// - `cloudMachine.prewarm {id}` -> `{}`: a passive typing hint; wakes a loaded paused machine
-///   through the predictive/script route and never consumes a user gesture.
-/// - `cloudMachine.wakeHint {v, id, signal}` -> `{resume}`: wake on intent (v1): the page or shell saw
-///   the person focus that machine's chat, open a terminal on it or unlock with it in front, before any
-///   key. The App only forwards it; Rust decides (`cloud_handler_wake_hint`, cmux-cloud-handlers
-///   `wake_hint`): hidden setting `cloud.wakeOnIntent` (default on; the setting is the kill switch), paused machines only, debounced,
-///   capped, and re-paused when no input follows. Never a gesture. A host without it answers
-///   `unsupported`, which the page drops; a page without it never sends one.
 ///
 /// Open, Resume, Attach, Pause and Delete change a machine: each takes the person's own click (one gesture;
 /// Attach its scope-add credit, so the Enter of a prompt that wakes the machine still sends it).
@@ -45,16 +37,12 @@ public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
     case attach(id: String)
     case pause(id: String)
     case delete(id: String)
-    case prewarm(id: String)
-    /// Wake on intent: `version` is the sender's (`v`), `signal` the raw event name Rust reads.
-    case wakeHint(id: String, signal: String, version: Int)
     /// The MCP servers a Cloud chat may get, for the composer's Cloud options (``AgentPaneCloudMcpServers``).
     case mcpServers
 
     /// The methods, for ``AgentPageOps`` and ``AgentPaneRequest``.
     public static let methods: Set<String> = [
-        "cloudMachine.list", "cloudMachine.recoveryList", "cloudMachine.open", "cloudMachine.resume", "cloudMachine.attach", "cloudMachine.pause", "cloudMachine.delete", "cloudMachine.prewarm",
-        "cloudMachine.wakeHint", "cloudMachine.mcpServers",
+        "cloudMachine.list", "cloudMachine.recoveryList", "cloudMachine.open", "cloudMachine.resume", "cloudMachine.attach", "cloudMachine.pause", "cloudMachine.delete", "cloudMachine.mcpServers",
     ]
     /// Longest id the page may send back (the API's ids are far shorter).
     static let maximumIDLength = 128
@@ -74,29 +62,18 @@ public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
         case "cloudMachine.mcpServers":
             guard params.isEmpty else { return nil }
             self = .mcpServers
-        case "cloudMachine.open", "cloudMachine.resume", "cloudMachine.attach", "cloudMachine.pause", "cloudMachine.delete", "cloudMachine.prewarm":
+        case "cloudMachine.open", "cloudMachine.resume", "cloudMachine.attach", "cloudMachine.pause", "cloudMachine.delete":
             guard Set(params.keys) == ["id"], let id = Self.machineID(params["id"]) else { return nil }
             switch method {
             case "cloudMachine.open": self = .open(id: id)
             case "cloudMachine.resume": self = .resume(id: id)
             case "cloudMachine.attach": self = .attach(id: id)
-            case "cloudMachine.prewarm": self = .prewarm(id: id)
             case "cloudMachine.delete": self = .delete(id: id)
             default: self = .pause(id: id)
             }
-        case "cloudMachine.wakeHint":
-            // A newer page may add fields: the known three decide, the rest are ignored.
-            guard let id = Self.machineID(params["id"]), let version = params["v"] as? Int, version >= 1,
-                  let signal = params["signal"] as? String, Self.isSignalName(signal) else { return nil }
-            self = .wakeHint(id: id, signal: signal, version: version)
         default:
             return nil
         }
-    }
-
-    /// A raw signal name: 1-32 ASCII letters. Which ones count is Rust's.
-    static func isSignalName(_ raw: String) -> Bool {
-        !raw.isEmpty && raw.utf8.count <= 32 && raw.unicodeScalars.allSatisfy { $0.isASCII && CharacterSet.letters.contains($0) }
     }
 
     /// A machine id as the page sends it back: ASCII letters, digits, `-`, `_`, `.` and `:`.
@@ -116,8 +93,6 @@ public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
         case .attach: "cloudMachine.attach"
         case .pause: "cloudMachine.pause"
         case .delete: "cloudMachine.delete"
-        case .prewarm: "cloudMachine.prewarm"
-        case .wakeHint: "cloudMachine.wakeHint"
         case .mcpServers: "cloudMachine.mcpServers"
         }
     }
@@ -277,22 +252,9 @@ public final class AgentPaneCloudMachines {
     /// Runs Kill Machine (its confirmation first) on a machine of the loaded list; false otherwise.
     public var delete: (@MainActor (String) -> Bool)?
     /// Sends a passive predictive wake hint to a paused machine of the loaded list; false otherwise.
-    /// Unlike user actions, this never consumes a page gesture.
-    public var prewarm: (@MainActor (String) async -> Bool)?
-    /// Forwards a wake-on-intent hint (machine, raw signal, sender version) to the rules; true when it
-    /// resumed the machine. Never a gesture.
-    public var wakeHint: (@MainActor (String, String, Int) async -> Bool)?
     /// The account's connected MCP servers for the composer's Cloud options (``AgentPaneCloudMcpServers``).
     /// Read only, never a gesture.
     public var mcpServers: (@MainActor () async -> AgentPaneCloudMcpServers)?
-
-    /// A raw wake-on-intent signal the Mac shell saw (a paused machine's terminal tab shown), sent like
-    /// the page's `cloudMachine.wakeHint`; the rules (debounce, cap, re-pause) are Rust's.
-    public func intent(_ id: String, signal: String) {
-        guard let wakeHint else { return }
-        // task-owner: one hint; the rules answer at once and the resume is bounded by its own Cloud call
-        Task { _ = await wakeHint(id, signal, AgentPaneCloudWakeOnIntent.version) }
-    }
     /// What follows the account's active team for ``publishTeamChange()``; a new one replaces it.
     public var teamWatch: Task<Void, Never>? { didSet { oldValue?.cancel() } }
     /// The account's last Cloud plan read (``Plan``), reused for a minute: the list's `plan`.
@@ -372,14 +334,6 @@ extension AgentPaneCloudMachineRequest {
             return AgentPaneReply.success()
         case .pause(let id): return run(machines?.pause, on: id, gestures: gestures)
         case .delete(let id): return run(machines?.delete, on: id, gestures: gestures)
-        case .prewarm(let id):
-            guard let prewarm = machines?.prewarm else { return AgentPaneModel.unsupported(method) }
-            guard await prewarm(id) else { return Self.notRun(method) }
-            return AgentPaneReply.success()
-        case .wakeHint(let id, let signal, let version):
-            guard let wakeHint = machines?.wakeHint else { return AgentPaneModel.unsupported(method) }
-            // A skipped hint is an answer, not a failure: the page never retries a hint.
-            return AgentPaneReply.success(["resume": await wakeHint(id, signal, version)])
         case .mcpServers:
             guard let mcpServers = machines?.mcpServers else { return AgentPaneModel.unsupported(method) }
             return AgentPaneReply.success(await mcpServers().reply)

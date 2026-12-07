@@ -59,3 +59,24 @@ export function cloudChatRecoveryActive(
 ): boolean {
   return unavailable || (!freshView && !!session && rowCount === 0 && !connected);
 }
+
+/** What the pane shows: its chat, and which New Tab page (`newTabGeneration`) it shows. */
+export type CloudIdentityView = { session?: string; generation: number };
+
+/** Whether the Cloud identity the last handshake gave still names this pane's chat. */
+export function cloudIdentityKept(previous: CloudIdentityView, next: CloudIdentityView): boolean {
+  return (
+    previous.generation === next.generation && (previous.session === undefined || previous.session === next.session)
+  );
+}
+
+/** Whether the pane still shows the same new chat after its session changed. */
+export function sameNewChat(
+  shown: CloudIdentityView,
+  next: CloudIdentityView,
+  emptyLocalChat: boolean,
+  switching: boolean,
+): boolean {
+  if (!emptyLocalChat || next.session === undefined || shown.generation !== next.generation) return false;
+  return shown.session === undefined || switching;
+}

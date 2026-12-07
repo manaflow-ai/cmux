@@ -166,7 +166,7 @@ export type PaneComposerDeps = {
     onMode: (mode: RunMode) => void;
     sandbox?: false | undefined;
     mode: RunMode;
-    environment: CloudEnvironmentPick;
+    environment?: CloudEnvironmentPick;
     auto?: AutoRow;
   };
   /// Where Auto put this page's chat (AutoArrival), or `deciding` while the daemon answers.
@@ -234,8 +234,6 @@ export type PaneComposerDeps = {
   /// A started chat's Local, Cloud, Auto chips (undefined in the floating chat or before a session): one element per
   /// chat and toast sink, so unchanged pane renders pass the same one.
   placeControl: React.ReactNode | undefined;
-  /// New Tab page's Hybrid control (hybrid/newTabHybrid.ts), before a chat exists; undefined with AutoCloud off.
-  newTabPlaceControl?: React.ReactNode;
   worktreeCreatingHere: boolean;
   worktreeSetupHere: boolean;
   worktreeSetupFolder: string | undefined;
@@ -487,7 +485,6 @@ export function drawPaneComposer({
   switchStillTrying,
   composerHandle,
   placeControl,
-  newTabPlaceControl,
   healthStale,
   connectMachine,
   chooseWorkspaceFolder,
@@ -1811,7 +1808,6 @@ export function drawPaneComposer({
             // Built once per chat by the pane (App.tsx `placeControl`): an inline element was a new prop each
             // render, redrawing the composer on every streamed chunk while keys waited.
             {...(placeControl ? { placeControl } : {})}
-            {...(newTabPlaceControl ? { newTabPlaceControl } : {})}
             // The floating chat has no tab to move.
             {...(quick
               ? {}

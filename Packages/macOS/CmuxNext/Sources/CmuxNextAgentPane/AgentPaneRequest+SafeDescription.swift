@@ -56,13 +56,9 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .cloudPickerSetupState: "cloudSetupState"
         case .cloudSignInCancel: "cloudSignInCancel"
         case .cloudPlanSubscribe: "cloudPlanSubscribe"
-        case .cloudReservation: "cloudReservation"
         case .cloudRepickChat: "cloudRepickChat"
-        case .cloudAnswerStart: "cloudAnswerStart"
         case .cloudInferenceConsent: "cloudInferenceConsent"
         case .sandboxState: "sandboxState"
-        case .cloudHandoffTurn: "cloudHandoffTurn"
-        case .cloudForkFirst: "cloudForkFirst"
         case .chooseFolder: "chooseFolder"
         case .useFolder: "useFolder"
         case .chooseChatFolder: "chooseChatFolder"
@@ -98,10 +94,8 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .gitHub(let request): request.method
         case .cloudEnvironment: "cloudEnvironment"
         case .cloudSnapshotList: "cloudSnapshotList"
-        case .cloudSpareWarm: "cloudSpareWarm"
         case .cloudFolderEnv: "cloudFolderEnv"
         case .tryAnotherApproach: "tryAnotherApproach"
-        case .cloudTurnRewind(let request): request.method
         case .cloudFolderAdd: AgentPaneModel.cloudFolderAddMethod
         case .appAction: "appAction"
         case .paneAction, .moveToMachine, .diffTurn, .diffPatch: "paneAction"

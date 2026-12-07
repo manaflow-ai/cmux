@@ -222,29 +222,6 @@ struct PageFactory {
         }
         provider.models = models
         let cloud = services.cloud
-        let environments = CloudEnvironmentsSettings(
-            available: { [weak cloud] in cloud?.auth.isSignedIn ?? false },
-            list: { [weak cloud] in
-                guard let cloud else { throw PageError.closed }
-                return try JSONEncoder().encode(await cloud.appOps("cloud.environment.list", .object([:]), nil, .script))
-            },
-            save: { [weak cloud] args in
-                guard let cloud else { throw PageError.closed }
-                _ = try await cloud.appOps("cloud.environment.set", try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: args), UUID().uuidString, .user)
-            },
-            approvedCall: { [weak cloud] op, id, confirm in
-                guard let cloud else { throw PageError.closed }
-                do { _ = try await cloud.appServerApprovedCall(op, args: .object(["environment": .string(id)]), confirm: confirm) }
-                catch CloudMachineCreateFlow.Failure.declined { return false }
-                return true
-            },
-            confirm: { [weak services] title, body, button in
-                await withCheckedContinuation { continuation in
-                    CloudPresenter.confirm(title, body, button: button, identifier: CloudPresenter.environmentConfirmIdentifier,
-                                           in: services?.windows.active?.window) { continuation.resume(returning: $0) }
-                }
-            }, defaultImage: { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultImage(in: $0.snapshot.root) } }) // rebuilt when stale
-        provider.environments = environments
         provider.allotment = CloudAllotmentPage(available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true }, get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) })
         provider.cloudPlan = { [weak cloud] in CloudSettingsPlanPage.json(cloud?.machines.cloudLimits) }
         let devices = services.deviceHub.settingsModel

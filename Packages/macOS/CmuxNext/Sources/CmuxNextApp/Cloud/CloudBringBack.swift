@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextCloud
-import CmuxNextCloudPlace
 import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -112,29 +111,19 @@ struct CloudBringBack {
         let progress = CloudMoveProgress(toMachine ? .move : .bringBack) { _ in }
         // Back here, the row goes to this Mac at once; to another machine, once the run picks it.
         cloud.chatMoves.begin(tab, of: services.machines.daemon(forTab: tab).store, to: toMachine ? nil : services.machines.local.machineID, progress: progress)
-        let place = cloud.place
         let work: ActionWork = Task { @MainActor [services] in
-            defer { cloud.movingBack.remove(tabID); if let session { place.finished(session) } }
+            defer { cloud.movingBack.remove(tabID) }
             defer { progress.end() }
             do {
                 _ = try await body(progress)
                 retries[tabID] = nil
                 cloud.chatMoves.landed(tab: tabID) // its row stays on the machine until the chat's own row is there
-                place.live(session)
                 return nil
             } catch {
-                // Cancel stopped it (the reducer's Cancelled): the chat stays on the machine, with no failure and no Retry.
-                if place.wasCancelled(session) {
-                    retries[tabID] = nil
-                    CmuxToastCenter.shared.close(id: toastID)
-                    return nil
-                }
                 let failure = stopped(error, tab: tabID, toast: toastID, action: action)
-                place.failed(session, reason: failure.message)
                 return failure
             }
         }
-        place.onCancel(session) { work.cancel() }
         services.registry.track(work)
     }
 
@@ -179,10 +168,6 @@ struct CloudBringBack {
         var pinned: String?
         if toMachine, case .move(let id)? = services.cloud.bringBackRetries[tab.id], id != entry.machineID { pinned = id }
         var again = CloudMoveRetries.Retry.move(machineID: pinned ?? entry.machineID)
-        // The flow the chat's header draws (``CloudPlaceFlows``): each step below reports itself.
-        let place = services.cloud.place, flow = toMachine ? nil : entry.session
-        place.begin(session: flow, toCloud: false, trigger: invocation["trigger"]?.stringValue, from: services.machines.machineName(entry.machineID) ?? "",
-                    to: CloudPlaceFlows.thisMac, cargo: CloudPlaceFlows.Cargo.read(tab: tab, session: entry.session, services: services, invocation: invocation))
         guard let machine = try await services.cloud.confirm.session(entry.machineID, unread: { Failure(message: $0, retry: again) }) else {
             // Gone by its own record (an unread one is no deleted machine: it throws, Retry kept): deleted, so a Retry could never reach it.
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted, retry: pinned.map { _ in again }) }
@@ -197,7 +182,6 @@ struct CloudBringBack {
         let connected = { [again] (session: CloudMachineSession) async throws -> CloudMachineSession in
             do { return try await CloudMove.connected(session, invocation) } catch let failure as Failure { throw Failure(message: failure.message, retry: again) }
         }
-        try place.advance(flow, "machine")
         progress.reaching(machine.machine)
         _ = try await connected(machine)
         let pending: CloudMachineSession?
@@ -216,7 +200,6 @@ struct CloudBringBack {
             progress.hold()
             try await CloudMachineUpdate.run(services, name: name, socket: machineSocket, cli: cli, toast: nil, retry: again.updating)
         }
-        try place.advance(flow, "sync")
         let pulled: CloudMoveCLI.Answer
         if pending != nil || toMachine { pulled = CloudMoveCLI.Answer(ok: true) } else { do {
             progress.enter(.copy, name: name)
@@ -256,12 +239,8 @@ struct CloudBringBack {
             services.cloud.bringBackRetries[tab.id] = again
             services.cloud.chatMoves.reach(tab: tab.id, machine: target.machineID) // its sidebar row goes there now
         }
-        try place.advance(flow, "freeze", kept: ("sync", pulled.phases)) // the pull's phases stay with sync; freeze before the move
         // To another machine the move's relay fills its folder, then hands the agent over, in one call.
         if let target { progress.enter(.copy, name: target.machine.title) } else { progress.enter(.agent, name: name) }
-        // The agent move call (below) freezes the chat, carries it with its frozen sync, then commits; it streams no phases,
-        // so `carry` is the call and `commit` its answer: every one of the reducer's steps is reported, in order.
-        place.step(flow, "carry")
         var moved = CloudMoveCLI.Answer(ok: false), landing = onto?.remotes.first
         do {
             // A running turn goes on where the chat lands with its last changes (to another machine: relayed; a refused work root, the next).
@@ -284,7 +263,6 @@ struct CloudBringBack {
             if target != nil, failure.retry == nil { failure.retry = again }
             throw failure
         }
-        place.step(flow, "commit", kept: ("carry", moved.phases))
         if let target, let landing {
             progress.enter(.tab, name: target.machine.title)
             return try await landed(on: target, landing, session: session, entry: entry, key: moved.transferID, tab: tab)
@@ -329,16 +307,12 @@ struct CloudBringBack {
 
     /// A Retry of a bring back that committed: opens the chat's tab here, nothing else.
     private func reshow(_ shown: CloudMoveRetries.Shown, tab: TabModel, progress: CloudMoveProgress) async throws -> String {
-        services.cloud.place.begin(session: shown.movedSession ?? shown.session, toCloud: false, trigger: .person, from: services.machines.machineName(shown.machineID) ?? "",
-                                   to: CloudPlaceFlows.thisMac, cargo: .init())
         try await finish(shown, tab: tab, progress: progress)
         return services.machines.machineName(shown.machineID) ?? shown.machineID
     }
 
     /// Opens the chat's tab on this Mac, then closes the machine's tab, whose chat closed with the move.
     private func finish(_ shown: CloudMoveRetries.Shown, tab: TabModel, progress: CloudMoveProgress) async throws {
-        let flow = shown.movedSession ?? shown.session
-        services.cloud.place.step(flow, "attach")
         progress.enter(.tab)
         do {
             try await CloudMove.open(shown, host: services.agentTabs.localHost, hostName: services.agentTabs.localHostName, on: services.daemon,
@@ -347,11 +321,8 @@ struct CloudBringBack {
             throw Failure(message: CloudBringBackStrings.tabFailed(CloudStrings.errorText(error)), retry: .show(shown))
         }
         if let host = shown.host, let moved = shown.movedSession {
-            // The ledger entry goes; the machine it named stays the chat's own, so its next move to Cloud resumes it.
-            services.cloud.place.rememberMachine(shown.machineID, for: shown.session)
             services.cloud.movedChats.forget(host: host, session: moved)
         }
-        services.cloud.place.step(flow, "release")
         // Reopen Closed never offers it.
         do {
             let daemon = services.machines.daemon(forTab: tab)

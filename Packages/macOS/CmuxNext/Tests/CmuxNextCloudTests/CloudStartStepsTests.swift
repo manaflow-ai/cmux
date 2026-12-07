@@ -96,18 +96,10 @@ import Testing
         }
         now += .milliseconds(2000)
         steps.done("start")
-        let needed = PersonalGateway.turnNeedsIt(credential: "connection-1")
-        #expect(await gateway.awaited(marking: "gateway", on: steps, if: needed) == nil)
+        #expect(await gateway.awaited(marking: "gateway", on: steps, if: false) == nil)
         #expect(steps.recorded.map(\.step) == ["start", "gateway"])
         #expect(steps.recorded.map(\.ms) == [2000, 0])
         held.finish()
-    }
-
-    /// Only a turn with no credential of this Mac's goes through its gateway (the platform edge, a team gateway or
-    /// the machine's own path).
-    @Test func onlyATurnWithNoCredentialNeedsThisMacsGateway() {
-        #expect(PersonalGateway.turnNeedsIt(credential: nil))
-        #expect(!PersonalGateway.turnNeedsIt(credential: "connection-1"))
     }
 
     /// A start that fails or is cancelled before the step that needs the work lets go of it, and the work ends with it.

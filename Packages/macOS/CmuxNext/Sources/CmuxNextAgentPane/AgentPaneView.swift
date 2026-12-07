@@ -420,7 +420,6 @@ public final class AgentPaneView: NSView {
             return await AgentPaneFilePicker(openPanel: openPanel).pickAttachments(window: window)
         }
         model.onFramePacing = { [weak self] _ in self?.framePacingSettings() ?? [:] }
-        model.paneShown = { [weak self] in self.map { $0.window != nil && !$0.isHidden } ?? false }
         model.onTabKeyChange = { [weak self] in self?.announceTab() }
         model.onPaintReport = { [weak self] in self?.documentCoverPaintReported() }
         model.onRenderFailed = { [weak self] in self?.pageRenderFailed() }
@@ -663,8 +662,6 @@ public final class AgentPaneView: NSView {
         reduceMotionOverrideObserver = nil
         dictation.close()
         model.readAloud?.stop(owner: model)
-        // A Cloud start's question in this pane can no longer be answered: its start goes on without one.
-        model.cloudAsks.endAll()
         model.shell.terminateAll()
         if let gestureMonitor { NSEvent.removeMonitor(gestureMonitor) }
         gestureMonitor = nil
@@ -839,13 +836,5 @@ public final class AgentPaneView: NSView {
         } else {
             for script in scripts() { evaluateScript(script) }
         }
-    }
-
-    /// Publishes a Cloud preview port event: an event on the page host, the store's window hook on
-    /// the old host (`agent.pageHost` off, the default; cloudPreviewPorts.ts).
-    public func cloudPreviewPortOpened(port: Int, process: String?, machineID: String? = nil,
-                                       state: String = "up", known: Bool = false) {
-        let event = AgentPageEvent.cloudPreviewPort(port: port, process: process, machineID: machineID, state: state, known: known)
-        deliver([event], scripts: [event.cloudPreviewPortScript])
     }
 }

@@ -3,7 +3,6 @@ import CmuxNextAgentPane
 import CmuxNextApps
 import CmuxNextCloud
 import CmuxNextCloudCredentials
-import CmuxNextCloudPlace
 import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextControl
@@ -58,7 +57,6 @@ final class CloudService {
     @ObservationIgnored let hands: HandsService
     /// The owner's model credentials for Cloud chats and their refresh (``CloudAgentCredentials``); read wired in AgentTabs+Wiring.
     @ObservationIgnored let agentCredentials: CloudAgentCredentials
-    @ObservationIgnored let gateway: PersonalGateway // this Mac answers its person's Cloud machines' model calls (``PersonalGateway``)
     @ObservationIgnored let setup = CloudSetup() // Cloud first use: whether a connection serves the picker's model (CloudStartChat.wireSetup)
     @ObservationIgnored let machines: MachineRegistry
     /// The plan gate for a create, from the last machine list's limits.
@@ -72,16 +70,12 @@ final class CloudService {
     /// This Mac's `cmux link` across the session (cx-rtipa S3).
     @ObservationIgnored private let link: CloudLinkLifecycle
     @ObservationIgnored private var lastRefresh: ContinuousClock.Instant?
+    @ObservationIgnored private var lastPlanRefresh: ContinuousClock.Instant?
     @ObservationIgnored private let refreshGate = CloudRefreshGate()
     @ObservationIgnored private var observers: [Task<Void, Never>] = []
     /// The local side event subscription for `cloud.link.changed` (app link).
     @ObservationIgnored private var linkEvents: UInt64?
-    @ObservationIgnored var portChanged: @MainActor (CloudPortChange) -> Void = { _ in }
-    @ObservationIgnored var signedIn: @MainActor () -> Void = {} // an account just signed in: the App warms its spare (CloudStartChat.wireSetup), called only in front (CloudSpareReadiness.warmsAtSignIn)
-    @ObservationIgnored private lazy var machineWire = CloudMachineWire(apiBaseURL: configuration.ownerAPIBaseURL(), auth: auth, cli: .cli(resources: Bundle.main.resourceURL, work: work), teams: { [weak self] active in guard let self else { return nil }; return await CloudMoveCLI.wireTeams(binary: self.move.cli, identity: self.installIdentity, active: active) }, onSpareReady: { [weak self] in self?.spareReadiness.prime($0, ready: true) }).onPausing { [weak self] in if let session = self?.machines.session($0), session.machine.status.isLive { session.suspend() } }.onAutoSize { [weak self] in self?.place.autoSize(frame: $0, team: $1) } // AutoSize notices go to Rust's feed (CloudPlaceFlows.autoSize); hears readiness in every team Rust's wireTeams names (the active one and the install token's); primes in the install token's team (CloudSpareReadiness.Dependencies.team); a machine the platform is about to pause parks its link before any list shows it (the list's live-to-paused edge repeats it harmlessly; a pause that never lands reconnects on the next attach)
-    @ObservationIgnored private(set) lazy var spareReadiness = CloudSpareReadiness(CloudStartChat.spareReadiness(self)) // the warm spare keyed and linked ahead of its claim
-    /// Pre-warms a Cloud composer's local folder (preflight size + shared projection cache) while typing.
-    @ObservationIgnored private(set) lazy var folderPrewarm = CloudFolderPrewarm.live(cli: { [weak self] in self?.move.cli })
+    @ObservationIgnored private lazy var machineWire = CloudMachineWire(apiBaseURL: configuration.ownerAPIBaseURL(), auth: auth, cli: .cli(resources: Bundle.main.resourceURL, work: work), teams: { [weak self] active in guard let self else { return nil }; return await CloudMoveCLI.wireTeams(binary: self.move.cli, identity: self.installIdentity, active: active) }, onSpareReady: { _ in }).onPausing { [weak self] in if let session = self?.machines.session($0), session.machine.status.isLive { session.suspend() } } // hears events in every team Rust's wireTeams names; a machine the platform is about to pause parks its link before any list shows it (only started when Cloud v1 is on)
     /// The `credential` provider family on the local daemon (cx-wb5.63):
     /// app servers' Cloud API calls, sent with the install token.
     @ObservationIgnored private var credentialProvider: CloudCredentialProvider?
@@ -140,10 +134,6 @@ final class CloudService {
     @ObservationIgnored let moveRetries = CloudMoveRetries(key: "cmux.cloud.moveRetries")
     /// What Retry does for each machine chat whose Bring Back Local stopped, by its tab there.
     @ObservationIgnored let bringBackRetries = CloudMoveRetries(key: "cmux.cloud.bringBackRetries")
-    /// Where each chat runs, its place mode and its move's progress (``CloudPlaceFlows``).
-    @ObservationIgnored let place = CloudPlaceFlows()
-    /// Reads this computer's signals for Auto and runs its moves (started once, with the move actions).
-    @ObservationIgnored var placeDriver: CloudPlaceDriver?
     /// The chats moved from this Mac, for Bring Back Local.
     @ObservationIgnored let movedChats = CloudMovedChats()
     /// Agents' asks to move their chats, and the cards they raise in chats.
@@ -219,7 +209,7 @@ final class CloudService {
             invalidate: { [installIdentity] in await installIdentity.invalidate() })
         hands = HandsService(
             apiBaseURL: configuration.ownerAPIBaseURL(), accessToken: { [auth] in try await auth.tokens().access }, identity: installIdentity,
-            presence: HandPresenceKeyStore(directory: paths.root.appendingPathComponent("install", isDirectory: true)), cli: .cli(resources: Bundle.main.resourceURL, work: work)); gateway = PersonalGateway(cli: .cli(resources: Bundle.main.resourceURL, work: work), api: configuration.ownerAPIBaseURL(), folder: paths.root)
+            presence: HandPresenceKeyStore(directory: paths.root.appendingPathComponent("install", isDirectory: true)), cli: .cli(resources: Bundle.main.resourceURL, work: work))
         let build = LaunchIdentity.current().build
         let capability = CloudPreApproval(platform: configuration.relayAPIBaseURL(), headers: identity.requestHeaders, buildSpace: configuration.buildSpace, machineIO: machineIO)
         self.capability = capability
@@ -324,11 +314,11 @@ final class CloudService {
             await auth.awaitRestored()
             var scope: String?? // The account and team: a change fences the old link, machine wire and carriers before any await.
             for await accountScope in ObservationStream({ self.auth.isSignedIn ? "\(self.auth.user?.id ?? "")\u{0}\(self.auth.teamID ?? "")" : nil }) {
-                if let previous = scope ?? nil, previous != accountScope { self.desktopStreams.endAll(); self.spareReadiness.reset(); self.folderPrewarm.reset() }; let signedInNow = CloudSpareReadiness.warmsAtSignIn(previous: scope, now: accountScope); scope = accountScope // a spare's link made ahead too
+                if let previous = scope ?? nil, previous != accountScope { self.desktopStreams.endAll() }; scope = accountScope
                 if accountScope != nil {
                     self.machineWire.stop()
                     // mayCallCloud also fences a managed team that is missing: no socket without its team scope.
-                    if self.mayCallCloud { self.machineWire.start { [weak self] change in self?.portChanged(change) } }
+                    if Self.runsV1Runtime(), self.mayCallCloud { self.machineWire.start { _ in } }
                     AgentPaneTailCache.shared.resume()
                     // Another account's machines, connections and share installs end first (its next share binds this one).
                     let switched = await self.link.sessionBegan(user: self.auth.user?.id, team: self.auth.teamID)
@@ -337,11 +327,10 @@ final class CloudService {
                     // The install first: the app server path's first list sends its token through the credential relay.
                     self.capability.drop() // another account's or team's pre-approval never rides on this one's calls
                     await self.installSignedIn()
-                    if signedInNow, NSApplication.shared.isActive { self.signedIn() } // the spare keyed and linked from the sign-in on, not from the first start: an activation before it warmed nothing
                     if self.mayCallCloud { await self.capability.prefetch(self.installIdentity) }
-                    self.hands.start(); self.gateway.start()
+                    self.hands.start()
                     await self.ensureLink()
-                    await self.refresh()
+                    await self.refreshOnLifecycle()
                 } else {
                     // Signing out invalidates the wire's bearer: stop it first so no event races a new account.
                     self.machineWire.stop()
@@ -350,13 +339,15 @@ final class CloudService {
                     await self.link.endLink(final: true)
                     await self.installIdentity.unbind()
                     for share in await self.shareInstalls.ended(except: self.installIdentity) { await share.unbind() }
-                    self.hands.stop(); self.gateway.stop()
+                    self.hands.stop()
                 }
             }
         })
         observers.append(Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
-                guard let self, let last = self.lastRefresh, last.duration(to: .now) > .seconds(30) else { continue }
+                guard let self else { continue }
+                if !Self.runsV1Runtime() { await self.refreshOnLifecycle(ifOlderThan: .seconds(30)); continue }
+                guard let last = self.lastRefresh, last.duration(to: .now) > .seconds(30) else { continue }
                 await self.refresh()
             }
         })
@@ -364,14 +355,7 @@ final class CloudService {
         // machines while the lid was closed. acpmux is told of the wake too, for its Auto chats.
         observers.append(Task { [weak self] in
             for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {
-                self?.placeDriver?.slept(false)
-                await AcpmuxEnvironment.relaySystemWake(build: LaunchIdentity.current().build) { await self?.refresh(ifOlderThan: .seconds(30)) }
-            }
-        })
-        // Auto starts its moves as the system is about to sleep.
-        observers.append(Task { [weak self] in
-            for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.willSleepNotification) {
-                self?.placeDriver?.slept(true)
+                await AcpmuxEnvironment.relaySystemWake(build: LaunchIdentity.current().build) { await self?.refreshOnLifecycle(ifOlderThan: .seconds(30)) }
             }
         })
         // A sign-out or a team switch (the user signed in may stay) ends start-session asks and
@@ -404,7 +388,7 @@ final class CloudService {
             machineWire.stop()
             changes.stop()
             signedOutCreation.cancel()
-            desktopStreams.endAll(); spareReadiness.reset(); folderPrewarm.reset() // and a spare's link made ahead (`carrier serve`)
+            desktopStreams.endAll()
             for session in machines.cloud {
                 session.daemon.policyBlock.set(true)
                 session.disconnect()
@@ -412,14 +396,14 @@ final class CloudService {
             // This Mac's link stops too (the session stays).
             link.policyTurnedOff()
         } else {
-            if auth.isSignedIn, mayCallCloud { machineWire.start { [weak self] change in self?.portChanged(change) } }
+            if Self.runsV1Runtime(), auth.isSignedIn, mayCallCloud { machineWire.start { _ in } }
             changes.start()
             dropAllMachines()
             // task-owner: one list fetch after the policy lifted
             Task { [weak self] in
                 guard let self, auth.isSignedIn else { return }
                 await installSignedIn()
-                await refresh()
+                await refreshOnLifecycle()
             }
         }
     }
@@ -439,8 +423,8 @@ final class CloudService {
         for session in machines.cloud { session.disconnect() }
     }
 
-    /// The quit coordinator awaits this before AppKit may terminate the process: the personal gateway ends (a crash closes its stdin, which ends it too).
-    func prepareForTermination() async { gateway.stop() }
+    /// The quit coordinator awaits this before AppKit may terminate the process.
+    func prepareForTermination() async {}
 
     /// Serves the `credential` family on the local daemon: answers its
     /// calls on the connection that sent them, and registers again after
@@ -550,6 +534,14 @@ final class CloudService {
             guard planGeneration == generation, listAccount == account, auth.isSignedIn else { return }
             planReadError = nil; planRead(answer)
         }
+    }
+
+    /// On sign-in, activation, wake, or policy re-enable: runs v1 `refresh` only when v1 is on; otherwise reads `cloud.plan.get`.
+    private func refreshOnLifecycle(ifOlderThan age: Duration? = nil) async {
+        if Self.runsV1Runtime() { if let age { _ = await refresh(ifOlderThan: age) } else { await refresh() }; return }
+        guard auth.isSignedIn, unavailableReason == nil else { return }
+        if let age, let last = lastPlanRefresh, last.duration(to: .now) <= age { return }
+        lastPlanRefresh = .now; readPlan(account: listAccount)
     }
 
     /// Lands one `cloud.plan.get` answer: the limits the gates read, then ``planObserved``, so a plan
@@ -669,8 +661,8 @@ final class CloudService {
     func addSession(_ machine: CloudMachine) -> CloudMachineSession? {
         guard !policyDisabled else { return nil }
         // The carrier: one `cmux carrier serve` for the session; the record's creator is a platform user id (`user_…`).
-        let serve = spareReadiness.link(for: machine.id, team: machine.team) ?? CloudCarrierDial.Connector(machine: machine.id, service: .mux, cli: binary, auth: auth, platform: configuration.relayAPIBaseURL(),
-                                               team: machine.team, stateDirectory: tuiState, streams: desktopStreams).map { CloudCarrierServe(connector: $0, paths: paths) } // a claimed spare's link made ahead, if one waits
+        let serve = CloudCarrierDial.Connector(machine: machine.id, service: .mux, cli: binary, auth: auth, platform: configuration.relayAPIBaseURL(),
+                                               team: machine.team, stateDirectory: tuiState, streams: desktopStreams).map { CloudCarrierServe(connector: $0, paths: paths) }
         let resolver = CloudCarrierResolver(serve: serve) { @MainActor [weak self, id = machine.id] in
             CloudCallerOwnership(creator: self?.machines.session(id)?.machine.createdBy, caller: self?.auth.platformUserID)
         }
@@ -706,6 +698,7 @@ final class CloudService {
         machines.cloudLimits = nil; planReadError = nil
         hasLoadedMachines = false
         listLoadedAt = nil
+        lastPlanRefresh = nil
     }
 
     // MARK: Mutations
@@ -817,6 +810,10 @@ final class CloudService {
     /// goes through ``createMachine`` and ``resumeMachine``: Cloud v2 has no counterpart for those yet.
     /// Off in a test process, as the Rust guards are under `cfg(test)`, so the tests of the kept code still run it.
     nonisolated static let cloudV1Off = !TestProcess.isCurrent
+
+    /// Whether the Cloud v1 runtime (the `/v1/wire/cloud` machine socket and automatic `cloud.machine.list` polling at
+    /// sign-in, app activation, system wake, policy re-enable, and composer open) runs: never while v1 is off.
+    nonisolated static func runsV1Runtime(off: Bool = cloudV1Off) -> Bool { !off }
 
     /// Whether a person's New Workspace follows `cloud.newWorkspacesInCloud` (`on`): never while v1 is off. Its
     /// machine is the first Cloud's and the chats in it would run there, so the workspace opens on this Mac and

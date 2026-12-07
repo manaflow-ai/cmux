@@ -1,6 +1,5 @@
 import AppKit
 public import CmuxNextAgentPane
-import CmuxNextCloudUI
 import CmuxNextDesign
 import CmuxNextPages
 public import CmuxNextTerminal
@@ -20,9 +19,6 @@ extension InternalPageView: PaneFirstPaintGated {
         page.whenPainted(body)
     }
 }
-
-/// The Cloud progress page in a window's content area: transparent until it paints, like a page tab.
-extension CloudProgressHost: PaneFirstPaintGated {}
 
 /// Zero-copy reveal gate for a terminal whose target size/scale changed or whose volatile IOSurface
 /// was purged while parked: holds the outgoing tab up to 100 ms (0 ms when unchanged) while keyboard

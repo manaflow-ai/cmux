@@ -19,7 +19,6 @@ struct AgentPaneCloudMachineRequestTests {
         #expect(Self.request("cloudMachine.resume", ["id": "machine_0123"]) == .cloudMachine(.resume(id: "machine_0123")))
         #expect(Self.request("cloudMachine.attach", ["id": "vm-1"]) == .cloudMachine(.attach(id: "vm-1")))
         #expect(Self.request("cloudMachine.pause", ["id": "vm_0123"]) == .cloudMachine(.pause(id: "vm_0123")))
-        #expect(Self.request("cloudMachine.prewarm", ["id": "vm_0123"]) == .cloudMachine(.prewarm(id: "vm_0123")))
         #expect(Self.request("cloudMachine.delete", ["id": "vm_0123"]) == .cloudMachine(.delete(id: "vm_0123")))
         for method in AgentPaneCloudMachineRequest.methods { #expect(AgentPageOps.methods[method] == method) }
         #expect(String(describing: Self.request("cloudMachine.open", ["id": "vm-1"])) == "cloudMachine")
@@ -35,7 +34,6 @@ struct AgentPaneCloudMachineRequestTests {
             #expect(Self.request("cloudMachine.resume", params) == .unsupported("cloudMachine.resume"))
             #expect(Self.request("cloudMachine.attach", params) == .unsupported("cloudMachine.attach"))
             #expect(Self.request("cloudMachine.pause", params) == .unsupported("cloudMachine.pause"))
-            #expect(Self.request("cloudMachine.prewarm", params) == .unsupported("cloudMachine.prewarm"))
             #expect(Self.request("cloudMachine.delete", params) == .unsupported("cloudMachine.delete"))
         }
     }
@@ -172,52 +170,6 @@ struct AgentPaneCloudMachineRequestTests {
         let reply = await AgentPaneCloudMachineRequest.resume(id: "vm-running").reply(machines, gestures: gestures)
         #expect(reply["ok"] as? Bool != true)
         #expect((reply["error"] as? [String: Any])?["code"] as? String == "unavailable")
-    }
-
-    @Test func typingPrewarmIsPassiveAndDoesNotConsumeAGesture() async {
-        let machines = AgentPaneCloudMachines()
-        let gestures = AgentPaneUserGestures()
-        var hinted: [String] = []
-        machines.prewarm = { id in hinted.append(id); return true }
-        gestures.record(click: true)
-        let reply = await AgentPaneCloudMachineRequest.prewarm(id: "vm-paused").reply(machines, gestures: gestures)
-        #expect(reply["ok"] as? Bool == true)
-        #expect(hinted == ["vm-paused"])
-        #expect(gestures.isAvailable)
-    }
-
-    @Test func aWakeHintDecodesItsVersionAndIgnoresANewerPagesExtraFields() {
-        let hint = AgentPaneCloudMachineRequest.wakeHint(id: "vm-1", signal: "focus", version: 1)
-        #expect(Self.request("cloudMachine.wakeHint", ["v": 1, "id": "vm-1", "signal": "focus"]) == .cloudMachine(hint))
-        // A newer page: a higher version and fields this host does not know still decode.
-        #expect(Self.request("cloudMachine.wakeHint", ["v": 2, "id": "vm-1", "signal": "gaze", "confidence": 0.9])
-            == .cloudMachine(.wakeHint(id: "vm-1", signal: "gaze", version: 2)))
-        // No version, a bad id or a signal that is not a short name: refused.
-        let refused: [[String: Any]] = [
-            ["id": "vm-1", "signal": "focus"], ["v": 0, "id": "vm-1", "signal": "focus"],
-            ["v": 1, "id": "vm 1", "signal": "focus"], ["v": 1, "id": "vm-1", "signal": "fo cus"],
-            ["v": 1, "id": "vm-1", "signal": String(repeating: "a", count: 33)],
-        ]
-        for params in refused {
-            #expect(Self.request("cloudMachine.wakeHint", params) == .unsupported("cloudMachine.wakeHint"))
-        }
-    }
-
-    @Test func aWakeHintIsPassiveAndAHostWithoutItAnswersUnsupported() async {
-        let machines = AgentPaneCloudMachines()
-        let gestures = AgentPaneUserGestures()
-        let hint = AgentPaneCloudMachineRequest.wakeHint(id: "vm-paused", signal: "focus", version: 1)
-        // An App that never set it (an older host's shape): unsupported, which the page drops for good.
-        #expect(await hint.reply(machines, gestures: gestures)["ok"] as? Bool != true)
-        var forwarded: [String] = []
-        machines.wakeHint = { id, signal, version in forwarded.append("\(id):\(signal):\(version)"); return false }
-        gestures.record(click: true)
-        let reply = await hint.reply(machines, gestures: gestures)
-        // A skipped hint is an answer, not a failure.
-        #expect(reply["ok"] as? Bool == true)
-        #expect((reply["value"] as? [String: Any])?["resume"] as? Bool == false)
-        #expect(forwarded == ["vm-paused:focus:1"])
-        #expect(gestures.isAvailable)
     }
 
     @Test func withoutTheAppTheGestureIsKept() async {

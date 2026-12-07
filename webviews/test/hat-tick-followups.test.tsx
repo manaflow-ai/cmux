@@ -75,25 +75,6 @@ test("an ended time with no end time stops where it ended", async () => {
   await act(async () => root.unmount());
 });
 
-test("the environment pick is the same object until the chat or the pick changes", async () => {
-  const { useChatCloudEnvironment } = await import("../src/agent-session/acpmux/chatCloudEnvironment");
-  const picks: unknown[] = [];
-  let rerender: () => void = () => {};
-  function Probe({ chat }: { chat: string }) {
-    const [, set] = useState(0);
-    rerender = () => set((n) => n + 1);
-    picks.push(useChatCloudEnvironment(chat).pick);
-    return null;
-  }
-  const { root } = await mount(<Probe chat="a" />);
-  await act(async () => rerender());
-  await act(async () => rerender());
-  expect(new Set(picks).size, "a pane render made a new pick").toBe(1);
-  await act(async () => root.render(<Probe chat="b" />));
-  expect(new Set(picks).size).toBeGreaterThan(1);
-  await act(async () => root.unmount());
-});
-
 test("a time that mounts between two ticks shows the same now as the times already there", async () => {
   const { usePageNow } = await import("../src/ui/pageClock");
   const shown = new Map<string, number>();

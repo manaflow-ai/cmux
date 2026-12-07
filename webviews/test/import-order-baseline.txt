@@ -221,7 +221,6 @@ src/devkit/firstUserJourney/rules.test.ts
 src/diff-viewer/PlainEnglishView.test.tsx
 src/find/FindBar.test.tsx
 src/glass-host/glassHost.test.ts
-src/pages/cloud-progress/cloudProgress.test.tsx
 src/pages/cloud/CloudPage.archives.test.tsx
 src/pages/cloud/CloudPage.atLimit.test.tsx
 src/pages/cloud/CloudPage.loading.test.tsx
@@ -485,8 +484,6 @@ src/agent-session/acpmux/conversation/turnEndFoldPerson.test.ts
 src/agent-session/acpmux/conversation/useDisclosure.test.tsx
 src/agent-session/acpmux/header/headerBreadcrumb.test.tsx
 src/agent-session/acpmux/holdRefused.test.ts
-src/agent-session/acpmux/hybrid/CloudTriToggle.test.tsx
-src/agent-session/acpmux/hybrid/HybridChip.test.tsx
 src/agent-session/acpmux/hybrid/SessionInfoCloud.test.tsx
 src/agent-session/acpmux/newChatEntrance.test.tsx
 src/agent-session/acpmux/newtab/NewTabWidgets.test.tsx
@@ -497,7 +494,6 @@ src/agent-session/acpmux/noLayoutShift.test.tsx
 src/agent-session/acpmux/olderRelaySkew.test.ts
 src/agent-session/acpmux/openedRunEstimate.test.tsx
 src/agent-session/acpmux/paneViewStore.test.tsx
-src/agent-session/acpmux/place/AutoReserveControl.test.tsx
 src/agent-session/acpmux/place/place.test.tsx
 src/agent-session/acpmux/question/HatQuestionsSettled.test.tsx
 src/agent-session/acpmux/readerStateEstimates.test.tsx

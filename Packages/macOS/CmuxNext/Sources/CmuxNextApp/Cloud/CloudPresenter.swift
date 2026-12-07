@@ -54,8 +54,6 @@ enum CloudPresenter {
     /// The money confirmation of a machine create: only the person answers
     /// it (`DebugDialog.userOnly`), so automation can never approve a spend.
     static let createConfirmIdentifier = "cmux.dialog.cloud.createConfirm"
-    /// The confirmation of an environment build (a spend) or delete: only the person answers it.
-    static let environmentConfirmIdentifier = "cmux.dialog.cloud.environmentConfirm"
 
     /// Asks a yes/no question; `done(true)` only for a click on `button`.
     static func confirm(_ title: String, _ body: String, button: String, identifier: String = "cmux.dialog.cloud.confirm",
@@ -72,15 +70,8 @@ enum CloudPresenter {
     /// Offers cmux Pro after a refusal Pro lifts, with the server's `message` (its
     /// localized reason) as the body; `closed(true)` only for the person's click on
     /// Upgrade. False when nothing was shown (no window); `closed` then never runs.
-    /// A window whose progress page shows the refused creation offers it on the page instead.
     static func offerPro(_ message: String?, in window: NSWindow?, closed: @escaping (Bool) -> Void) -> Bool {
         guard let window else { return false }
-        if let page = (window.windowController as? WindowController)?.root.content as? CloudProgressHost,
-           (page.source as? CloudMachineCreation)?.planRefusal != nil {
-            page.provider.ask(CloudProgressAsk(kind: .upgrade, title: CloudStrings.proRequiredTitle, body: message ?? CloudStrings.proRequiredBody,
-                                               button: CloudStrings.proRequiredUpgrade, cancel: CloudStrings.cancel), done: { closed($0) })
-            return true
-        }
         present(planOfferSpec(message, plan: "pro"), in: window) { answer in closed(answer?.button == "confirm") }
         return true
     }

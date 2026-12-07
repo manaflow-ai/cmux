@@ -370,8 +370,6 @@ final class AgentTabStore {
     var openProcess: (@MainActor (_ chat: String, _ viewer: AgentPaneProcessViewer) -> Bool)?
     /// Cloud's latest-turn machine + transcript fork. Tests inject a mocked platform here.
     var tryAnotherApproach: (@MainActor (_ chat: String, _ session: String, _ throughSeq: Int) async throws -> [String: Any])?
-    /// A Cloud chat's turn checkpoints and rewinds (``AppServices/cloudTurnRewindHost``).
-    var cloudTurnRewind: AgentPaneCloudTurnRewindHost?
     /// Sources > Add Folder on a Cloud chat (``CloudUploads/addFolder(tab:session:services:)``); nil: never.
     var cloudFolderAdd: (@MainActor (_ chat: String, _ session: String) async throws -> [String: Any])?
     /// Session `session` (of acpmux `host`, nil: this Mac's) on tab `chat`'s right as a link opens (``LinkOpener``,
@@ -691,10 +689,6 @@ final class AgentTabStore {
         model.onTryAnotherApproach = { [weak self] throughSeq, session in
             guard let self, let operation = self.tryAnotherApproach else { throw AgentPaneHostError.timedOut }
             return try await operation(self.resolve(provisional, machine: scoped.machine), session, throughSeq)
-        }
-        model.onCloudTurnRewind = { [weak self] request, session in
-            guard let self, let host = self.cloudTurnRewind else { throw AgentPaneHostError.timedOut }
-            return try await host.run(chat: self.resolve(provisional, machine: scoped.machine), session: session, request: request)
         }
         model.onCloudFolderAdd = { [weak self] session in
             guard let self, let add = self.cloudFolderAdd else { throw AgentPaneHostError.timedOut }

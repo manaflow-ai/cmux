@@ -144,10 +144,7 @@ extension CloudService {
         let approvals = CloudApprovalAnswer(call: sessionCall()) { [approvalHolds] in await approvalHolds.isAnswered($0, team: $1) }
         return CloudMachineCreateFlow(
             run: run,
-            confirm: { [weak self, weak creation] prompt in
-                if let page = creation?.progressHost, page.window != nil {
-                    return await page.provider.ask(CloudPresenter.createAsk(prompt))
-                }
+            confirm: { [weak self] prompt in
                 return await self?.confirmCreate?(prompt) ?? false
             },
             approve: { request, op, params in
@@ -214,13 +211,5 @@ extension CloudPresenter {
         }
         let size = CloudStrings.createConfirmSize(cpu: machine.cpu, memoryGB: machine.memoryMB / 1024, diskGB: machine.diskMB / 1024)
         return (intro, (machine.name.map { [CloudStrings.createConfirmName($0)] } ?? []) + (machine.sizeShown ? [size] : []))
-    }
-
-    /// The same confirmation as a question on the creation's progress page: Create or Cancel, as the sheet asks.
-    static func createAsk(_ prompt: CloudMachineCreateFlow.Prompt) -> CloudProgressAsk {
-        let (intro, lines) = createLines(prompt)
-        let kind: CloudProgressAsk.Kind = if case .agentRequest = prompt { .createRequest } else { .approval }
-        return CloudProgressAsk(kind: kind, title: CloudStrings.createConfirmTitle, body: ([intro] + lines).joined(separator: "\n"),
-                                button: CloudStrings.createConfirmButton, cancel: CloudStrings.cancel)
     }
 }

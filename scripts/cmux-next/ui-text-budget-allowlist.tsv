@@ -201,8 +201,6 @@ webviews/src/agent-session/acpmux/Localizable.xcstrings	header.pullRequestLabelF
 webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepo	27	25
 webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepoFrom	35	25
 webviews/src/pages/chief-views/Localizable.xcstrings	chiefViews.empty	11	10
-webviews/src/pages/cloud-progress/Localizable.xcstrings	cloudProgress.next.paused	14	12
-webviews/src/pages/cloud-progress/Localizable.xcstrings	cloudProgress.next.pausedIdle	19	12
 webviews/src/pages/cloud/Localizable.xcstrings	cleanup.policyRetained	32	25
 webviews/src/pages/cloud/Localizable.xcstrings	create.limitReached	30	25
 webviews/src/pages/cloud/Localizable.xcstrings	environment.invalidValue	27	20
