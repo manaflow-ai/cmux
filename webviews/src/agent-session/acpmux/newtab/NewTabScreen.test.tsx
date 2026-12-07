@@ -3420,9 +3420,12 @@ test("with This Mac picked a GitHub repository's pick checks nothing out; Return
   await typePrompt("fix the login bug");
   await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
   await settle();
-  // Return checks it out here and holds the prompt until the checkout lands.
+  // Return checks it out here and holds the prompt until the checkout lands, showing it with the clone step.
   expect(worktrees).toEqual([["github:acme/api", { repo: "acme/api", candidates: [] }]]);
   expect(asks).toEqual([]);
+  const cloneStep = container.querySelector(".acpmux-local-clone-start");
+  expect(cloneStep?.querySelector(".cv-user")?.textContent).toContain("fix the login bug");
+  expect(cloneStep?.textContent).toContain("acme/api");
   // A second Return while it clones starts no second checkout.
   await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
   await settle();
@@ -3430,6 +3433,7 @@ test("with This Mac picked a GitHub repository's pick checks nothing out; Return
   await act(async () => land("/Users/you/.cmux/worktrees/api/lane"));
   await settle();
   await settle();
+  expect(container.querySelector(".acpmux-local-clone-start")).toBeNull();
   expect(asks.length).toBe(1);
   expect(asks[0]![1]).toBe("fix the login bug");
   expect(asks[0]![2]).toBe("/Users/you/.cmux/worktrees/api/lane");
@@ -3566,4 +3570,36 @@ test("a `/name` the agent has no command for still offers its file", async () =>
   });
   await typePrompt("/tmp ");
   expect(document.querySelector('.nt-row[data-type="open"]')).toBeTruthy();
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76080: the Cloud options are remembered per project, and the New Tab page
+// holds its own project pick, so it says which project it shows (App.tsx keys the options by it).
+test("the page reports the project it shows, and each project picked after", async () => {
+  const shown: (string | undefined)[] = [];
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        snapshot={noChat()}
+        cwd="/Users/you/src/cmux"
+        environments
+        projects={[
+          { cwd: "/Users/you/src/cmux", label: "cmux" },
+          { cwd: "/Users/you/src/web", label: "web" },
+        ]}
+        onProjectShown={(project) => shown.push(project)}
+        onAsk={() => {}}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+        runMode={{ mode: "cloud", onMode: () => {} }}
+      />,
+    );
+  });
+  expect(shown.at(-1)).toBe("/Users/you/src/cmux");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-location .acpmux-location-button")!.click());
+  await clickProjectOption("web");
+  expect(shown.at(-1)).toBe("/Users/you/src/web");
 });

@@ -306,6 +306,10 @@ extension SidebarListViewComponents {
             SidebarEmptyZones.keepPinned(self, drag)
             showDragLayout() // the tile's slot closes on the drag's spring
             SidebarEmptyZones.begin(self, drag)
+            // Seed the tile's starting slot so a fast drag past its neighbour ticks on the first move.
+            if let originIndex = blocks?.sections[section]?.items.firstIndex(where: { $0.id == id }) {
+                drag.haptics.update(SidebarDragSlot(target: nil, block: SidebarBlockGap(section: section, index: originIndex), groupSlot: nil, pin: nil, zone: nil))
+            }
         }
         updateDrag(windowPoint: event.locationInWindow)
         return true

@@ -28,6 +28,7 @@ import { controlHttpBase, controlIdentity } from "../identity.ts";
 import { ERRNO, P9Error, type P9Node, type P9Tree, serveP9 } from "./projection-9p.ts";
 import { serveNfs4 } from "./projection-nfs4.ts";
 import { startHydration } from "./projection-hydrate.ts";
+import { chatFolderPath } from "./home-path.ts";
 import type { MachineApi } from "./types.ts";
 
 // The machine's half of a projected folder (protocol/src/ext/folder.ts): a folder of the
@@ -1070,12 +1071,45 @@ const root = (cmd: string[]) => run(process.getuid?.() === 0 ? cmd : ["sudo", "-
 
 const safe = (s: string) => s.replace(/[^A-Za-z0-9._ -]/g, "-").replace(/^[.\s]+/, "") || "folder";
 
+/**
+ * While the agent is parked ahead of a provider pause, projection traffic stops completely: any in-flight HTTP
+ * fetch to the control plane is aborted (so its reply does not hit the paused VM seconds later and wake it),
+ * and background polling and hydration wait until the agent unparks on resume.
+ */
+let projectionParked = false;
+let parkAbort = new AbortController();
+const unparkWaiters = new Set<() => void>();
+
+export function projectionPark(): void {
+  if (projectionParked) return;
+  projectionParked = true;
+  parkAbort.abort(new Error("machine parked"));
+}
+
+export function projectionUnpark(): void {
+  if (!projectionParked) return;
+  projectionParked = false;
+  parkAbort = new AbortController();
+  for (const w of unparkWaiters) w();
+  unparkWaiters.clear();
+  for (const m of mounted.values()) void m.tree.askNow(true);
+}
+
+export function isProjectionParked(): boolean {
+  return projectionParked;
+}
+
+export function waitProjectionUnpark(): Promise<void> {
+  return projectionParked ? new Promise((r) => unparkWaiters.add(r)) : Promise.resolve();
+}
+
 /** Asks the control plane this machine is linked to, with its link token. */
 export function controlFetcher(id: string): Fetcher {
   return (ask) => {
+    if (projectionParked) return Promise.reject(new Error("machine parked"));
     const me = controlIdentity();
     const url = `${controlHttpBase(me.controlUrl)}/v1/folders/machine/${encodeURIComponent(id)}/fetch?machine=${encodeURIComponent(me.machineId)}&token=${encodeURIComponent(me.token)}`;
-    return fetch(url, { method: "POST", body: JSON.stringify(ask), signal: AbortSignal.timeout(PROJECTION_FETCH_MS + 5000) });
+    return fetch(url, { method: "POST", body: JSON.stringify(ask), signal: AbortSignal.any([AbortSignal.timeout(PROJECTION_FETCH_MS + 5000), parkAbort.signal]) });
   };
 }
 
@@ -1141,8 +1175,9 @@ async function kernelFilesystems(): Promise<string> {
   return read();
 }
 
+type ExecRoot = (cmd: string[]) => Promise<{ code: number; out: string }>;
 type Server = { count: { ops: number; faults: number; fids: number }; stop(): void };
-type Mounted = { server: Server; tree: ProjectedTree; dest: string; lower: string; transport: FolderTransport };
+type Mounted = { server: Server; tree: ProjectedTree; dest: string; lower: string; transport: FolderTransport; execRoot: ExecRoot };
 const mounted = new Map<string, Mounted>();
 const stops = new Map<string, () => void>();
 
@@ -1169,15 +1204,28 @@ export const PROJECTED_GIT_CONFIG: readonly (readonly [string, string])[] = [
   ["gc.auto", "0"],
   ["maintenance.auto", "false"],
 ];
-export async function projectFolder(b: MachineFolderProjectRequest, api: MachineApi, fetcher: Fetcher = controlFetcher(b.id), o: { again?: boolean } = {}): Promise<MachineFolderRestoreResponse> {
+export type ProjectFolderOpts = {
+  again?: boolean;
+  /** For tests: override the platform, privileged command runner, kernel fs list and directory maker. */
+  platform?: string;
+  execRoot?: ExecRoot;
+  filesystems?: () => Promise<string>;
+  mkdir?: (path: string) => void;
+};
+
+export async function projectFolder(b: MachineFolderProjectRequest, api: MachineApi, fetcher: Fetcher = controlFetcher(b.id), o: ProjectFolderOpts = {}): Promise<MachineFolderRestoreResponse> {
   const t0 = performance.now();
-  if (process.platform !== "linux") throw new Error("a folder this big is shown from the person's computer as it is read, which needs a Linux machine");
+  if ((o.platform ?? process.platform) !== "linux") throw new Error("a folder this big is shown from the person's computer as it is read, which needs a Linux machine");
+  const runRoot = o.execRoot ?? root;
+  const mk = o.mkdir ?? ((d: string) => mkdirSync(d, { recursive: true }));
   const id = safe(b.id);
   const base = join(api.home, ".cloud-ts", "projection", id);
   const [lower, upper, work, cache] = ["lower", "upper", "work", "cache"].map((d) => join(base, d)) as [string, string, string, string];
-  const dest = join(api.chatsDir, "folders", safe(b.sessionId), safe(b.projection.name));
-  for (const d of [lower, upper, work, cache, dest]) mkdirSync(d, { recursive: true });
-  const transport = projectionTransport(await kernelFilesystems());
+  // The chat's folder under ~/chats says the folder is this chat's (`showAgain`); the folder itself is shown at its path
+  // from home, as on the person's computer, when the machine has that path free (home-path.ts).
+  mk(join(api.chatsDir, "folders", safe(b.sessionId)));
+  const dest = chatFolderPath({ home: api.home, chatsDir: api.chatsDir, sessionId: b.sessionId, name: b.projection.name, from: b.projection.home });
+  const transport = projectionTransport(await (o.filesystems ?? kernelFilesystems)());
   // Said before anything is mounted or asked of the person's computer: the copy takes a folder up to its caps, and nothing here takes this one.
   if (!transport)
     throw new Error(
@@ -1185,40 +1233,47 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     );
   const me = userInfo();
   // Shown again by an agent that started anew: what the one before left mounted has no file server behind it
-  // (every call on it waits, then fails), so it is let go of first. What the agent wrote (`upper`) is kept.
+  // (every call on it waits for the dead server and then fails — even `mkdirSync(lower)` hangs ~106 s on a dead
+  // NFSv4 mount and throws EEXIST), so it is let go of FIRST, before creating or touching those directories.
+  // What the agent wrote (`upper`) is kept; orphaned cache files from the prior process are dropped since inode
+  // numbers start anew.
   if (o.again) {
-    await root(["umount", "-l", dest]);
-    await root(["umount", "-l", lower]);
+    await runRoot(["umount", "-l", dest]);
+    await runRoot(["umount", "-l", lower]);
+    rmSync(cache, { recursive: true, force: true });
   }
+  for (const d of [lower, upper, work, cache, dest]) mk(d);
   const tree = new ProjectedTree(b.projection, fetcher, cache);
   const sock = join(base, "9p.sock");
   const ids = { uid: me.uid, gid: me.gid };
   const nfs = transport === "nfs4" ? serveNfs4(tree, ids) : null;
   const server: Server = nfs ?? serveP9(tree, sock, ids);
   const fail = async (what: string, out: string): Promise<never> => {
-    await root(["umount", "-l", lower]);
+    await runRoot(["umount", "-l", lower]);
     server.stop();
     throw new Error(`${what} failed: ${out.trim().split("\n").slice(-2).join(" ") || "no output"}`);
   };
   // The folder itself is listed before anything is mounted: a computer that is not answering fails the start in words.
-  // Shown again: the computer may be away now; the folder is mounted all the same and reads once it answers.
-  await tree.children(tree.root).catch(() => (o.again ? undefined : fail("reading the folder from the person's computer", `the computer did not answer${tree.lastFailure ? ` (${tree.lastFailure})` : ""}`)));
-  const low = await root(lowerMount(transport, { sock, port: nfs?.port ?? 0 }, lower));
+  // Shown again: the agent may not have its control identity or link yet, and the computer may be away now; mount
+  // at once so `folder.ready()` never stalls on startup, and reads answer once the computer is reachable.
+  if (!o.again)
+    await tree.children(tree.root).catch(() => fail("reading the folder from the person's computer", `the computer did not answer${tree.lastFailure ? ` (${tree.lastFailure})` : ""}`));
+  const low = await runRoot(lowerMount(transport, { sock, port: nfs?.port ?? 0 }, lower));
   if (low.code !== 0) await fail(`mounting the projected folder (${transport})`, low.out);
-  const ov = await root(["mount", "-t", "overlay", "overlay", "-o", `lowerdir=${lower},upperdir=${upper},workdir=${work}`, dest]);
+  const ov = await runRoot(["mount", "-t", "overlay", "overlay", "-o", `lowerdir=${lower},upperdir=${upper},workdir=${work}`, dest]);
   if (ov.code !== 0) await fail("mounting the chat's folder", ov.out);
   // A repository in the folder has an index written on the person's computer: its inode, device, owner and
   // change-time fields can never match here, and git would read every file's bytes to compare. With these two
   // settings it compares what does carry over (size and modified time), so `git status` reads no file.
   // A commit must not set off a repack: that reads every pack, gigabytes of them, through the person's computer.
-  for (const [key, value] of PROJECTED_GIT_CONFIG) await root(["git", "config", "--system", key, value]);
-  mounted.set(b.id, { server, tree, dest, lower, transport });
+  for (const [key, value] of PROJECTED_GIT_CONFIG) await runRoot(["git", "config", "--system", key, value]);
+  mounted.set(b.id, { server, tree, dest, lower, transport, execRoot: runRoot });
   // What it takes to show the folder again, for an agent of this machine that starts anew (`showAgain`).
   try {
     writeFileSync(join(base, RECORD), JSON.stringify({ sessionId: b.sessionId, id: b.id, projection: b.projection } satisfies MachineFolderProjectRequest));
   } catch {}
   // The rest of the folder comes down behind the chat, so it ends up here whole (projection-hydrate.ts).
-  const hydration = startHydration(tree, { cacheDir: cache, ops: () => server.count.ops });
+  const hydration = startHydration(tree, { cacheDir: cache, ops: () => server.count.ops, parked: isProjectionParked, waitUnpark: waitProjectionUnpark });
   // What the kernel holds that the file server cannot reach is let go of once a change is known, a moment after
   // (`RELEASE_MS`): by then the kernel's NFS client asks about the changed directory again, so a name looked up in
   // between is not remembered as missing a second time.
@@ -1228,7 +1283,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     pending = null;
     // The overlay's own memory of names (one that was missing stays missing there for good): a remount with nothing
     // changed has the kernel drop the names of this mount that nothing is using. 9p: every name and page, of every mount.
-    void root(transport === "9p" ? ["sysctl", "-q", "-w", "vm.drop_caches=3"] : ["mount", "-o", "remount", dest]).then(() => {
+    void runRoot(transport === "9p" ? ["sysctl", "-q", "-w", "vm.drop_caches=3"] : ["mount", "-o", "remount", dest]).then(() => {
       if (!again || pending) return;
       again = false;
       pending = setTimeout(release, RELEASE_MS);
@@ -1247,6 +1302,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     () => void tree.askNow(true),
   );
   const ask = setInterval(() => {
+    if (projectionParked) return;
     const now = performance.now();
     const used = server.count.ops !== ops;
     if (transport !== "9p" && now - asked < (used ? BACKGROUND_MS : IDLE_MS)) return;
@@ -1255,12 +1311,6 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     void tree.fresh();
   }, transport === "9p" ? FRESH_MS : BACKGROUND_MS);
   (ask as { unref?: () => void }).unref?.();
-  stops.set(b.id, () => {
-    clearInterval(ask);
-    stopResume();
-    hydration.stop();
-    if (pending) clearTimeout(pending);
-  });
   // What the projection did, where a person looking into a slow folder can read it (`stats.json` beside the mounts).
   let last = "";
   let tick = performance.now();
@@ -1279,7 +1329,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     if ((server.count.fids > tree.cap || reclaimableNames() > totalmem() / 5) && performance.now() - shrunk > 60_000) {
       shrunk = performance.now();
       shrinks++;
-      void root(["sysctl", "-q", "-w", "vm.drop_caches=2"]);
+      void runRoot(["sysctl", "-q", "-w", "vm.drop_caches=2"]);
     }
     const line = JSON.stringify({ transport, ops: server.count.ops, faults: server.count.faults, fids: server.count.fids, shrinks, ...tree.stats, walk: tree.walk() ?? null, lastFailure: tree.lastFailure || null, hydrate: hydration.stats(), cap: tree.cap, stallMs: stall, rssMb: Math.round(process.memoryUsage.rss() / 1e6) });
     if (line === last) return;
@@ -1289,6 +1339,14 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     } catch {}
   }, 5000);
   for (const t of [watch, report]) (t as { unref?: () => void }).unref?.();
+  stops.set(b.id, () => {
+    clearInterval(ask);
+    clearInterval(watch);
+    clearInterval(report);
+    stopResume();
+    hydration.stop();
+    if (pending) clearTimeout(pending);
+  });
   return { cwd: dest, ms: Math.round(performance.now() - t0), transport };
 }
 
@@ -1340,11 +1398,11 @@ export async function showAgain(api: MachineApi, project: (b: MachineFolderProje
 
 export async function unprojectAll() {
   for (const [id, m] of mounted) {
-    await root(["umount", "-l", m.dest]);
-    await root(["umount", "-l", m.lower]);
-    m.server.stop();
     stops.get(id)?.();
     stops.delete(id);
+    await m.execRoot(["umount", "-l", m.dest]);
+    await m.execRoot(["umount", "-l", m.lower]);
+    m.server.stop();
     mounted.delete(id);
   }
 }

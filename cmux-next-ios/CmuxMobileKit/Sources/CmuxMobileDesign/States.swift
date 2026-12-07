@@ -375,7 +375,7 @@ private struct ToastHost: View {
     @ViewBuilder private func card(_ value: CmuxMobileToast) -> some View {
         if value.detail == nil, value.action == nil {
             HStack(spacing: 8) {
-                if let symbol = value.symbol { Image(systemName: symbol) }
+                if let symbol = value.symbol { ToastSymbolImage(symbol) }
                 Text(value.text)
             }
             .font(theme.type.meta.weight(.semibold))
@@ -386,7 +386,7 @@ private struct ToastHost: View {
             .glassEffect(.regular, in: .capsule)
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let symbol = value.symbol { Image(systemName: symbol) }
+                if let symbol = value.symbol { ToastSymbolImage(symbol) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(value.text)
                     if let detail = value.detail {
