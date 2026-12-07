@@ -78,6 +78,33 @@ jobs:
           SDKROOT="$(env -u SDKROOT xcrun --sdk macosx --show-sdk-path)" || SDKROOT=""
           [ -d "$SDKROOT" ] || { echo "::error title=No macOS SDK::xcrun named no macOS SDK for DEVELOPER_DIR=${DEVELOPER_DIR:-unset}"; exit 1; }
           echo "SDKROOT=$SDKROOT" | tee -a "$GITHUB_ENV"
+      # This job's gh calls (the statuses, refs/golden/compile, the alert, the tree request) go out as the cmux-bot
+      # App, with github.token as the fallback (scripts/ci/gh_app_token.sh, as nightly-next-tick.yml does).
+      # github.token is one actor for every workflow in the repo, and on 2026-12-06 it was rate limited for whole
+      # runs: run 47715765101 compiled bf0633202456 green in 10 min, then "Record the verdict" waited its full
+      # 20 min and failed ("nightly golden verdict lost"), and run 47721526294 (337137cf1980) did the same. Neither
+      # commit got nightly-golden/compile=success, so the tick saw no golden commit and NIGHTLY stayed 4 h behind.
+      # The job's own permissions below, and no more. A failed mint leaves every call on github.token, as before.
+      - name: Mint the cmux-bot token for this job's gh calls
+        id: cmux-bot-token
+        if: vars.CMUX_BOT_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-contents: write
+          permission-statuses: write
+          permission-issues: write
+          permission-actions: write
+      - name: Send this job's gh calls as the cmux-bot App, github.token as the fallback
+        if: steps.cmux-bot-token.outputs.token != ''
+        continue-on-error: true
+        env:
+          GH_APP_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/gh_app_token.sh --install
       - name: Pending status
         run: gh api "repos/$GITHUB_REPOSITORY/statuses/$BUILD_SHA" -f state=pending -f context=nightly-golden/compile -f description="Release compile running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null || true
       - name: Release compile (the nightly's Xcode, defines and settings)
