@@ -529,10 +529,10 @@ class NightlyGateTest(unittest.TestCase):
         # web-typecheck stayed red on feat-cmux-next until #62788.
         start, why, (jobs, only) = self.landing(["web/tests/vm-image-pin-cmux-tui.test.ts"])
         self.assertIn("pr-pipeline.yml", start)
-        self.assertIn("runs only python-tests-reading-changes, web-typecheck", why["pr-pipeline.yml"])
-        # python-tests-reading-changes: a Python test reads this web test file (ci/test-reads.txt).
+        self.assertIn("runs only web-typecheck", why["pr-pipeline.yml"])
+        # No Python test reads this web test file (ci/test-reads.txt), so python-tests-reading-changes stays out.
         # The web test shards read web/ too (#67105).
-        self.assertEqual((jobs, only), (["linux"], ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4"]))
+        self.assertEqual((jobs, only), (["linux"], ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4"]))
         start, why, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("web-typecheck", only)
 
@@ -767,10 +767,11 @@ class NightlyGateTest(unittest.TestCase):
                 # next-crash-safety (land_gate steps on every cmux-tui/crates/*/src .rs). The idle daemon tests read
                 # Cargo.lock but are tier B: post-merge. The .rs also reaches the privacy and egress registries
                 # (egress-scan-guards) and the spawn-owner ratchet (next-spawn-owner-ratchet, #64665), both land_gate.
-                # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file,
+                # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file
+                # (two read Cargo.lock; none reads the crate's lib.rs),
                 # shell-guards-reading-changes (inputs_from ci/shell-guard-reads.txt, #70777) when a shell guard does.
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
-                                ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
+                                ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
@@ -832,6 +833,15 @@ PIPELINE_LABEL_GUARD = '!(github.event_name == \'pull_request\' && github.event.
 # cmux#72470: a pull request never builds the iPhone app. The ios job, its Mac picker ios-runner and its macOS leg
 # ios-macos lead with this, so a push or a dispatch alone reaches the rest of their condition.
 PIPELINE_NO_PULL_REQUEST = "github.event_name != 'pull_request'"
+# #76204: the overflow switch (vars.CI_OVERFLOW_LINUX) reaches the pipeline's Linux jobs. linux's environment holds
+# secrets on a push, so it overflows on a pull request only; web-browser's holds none, so it overflows on every event
+# (tests/test_ci_overflow_holds_no_secret.py). A fork pull request and a fork's own run stay on GitHub's runners.
+PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
+                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
+                          "'ubuntu-24.04' || ")
+PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
+                          + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+PIPELINE_WEB_BROWSER_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios-runner", "ios", "ios-macos")
 # The linux job's heavy-at-land switch (CI_PR_LINUX_AT_LAND=1): a ready-to-land head runs it only on the event that
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
@@ -2410,9 +2420,10 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(job["steps"][0]["with"]["fetch-depth"], 2)
                 self.assertIs(job["steps"][0]["with"]["persist-credentials"], False)
                 # The mac and ios jobs run on a Mac (MacJobTest and IosJobTest hold their labels); every other
-                # job on linux's.
+                # job on linux's, except web-browser's overflow (test_the_pipeline_job_runs_on_the_persistent_pool).
                 if name not in ("mac", "ios"):
-                    self.assertEqual(job["runs-on"], wf["jobs"]["linux"]["runs-on"])
+                    self.assertEqual(job["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON if name == "web-browser"
+                                     else PIPELINE_LINUX_RUNS_ON)
                 steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere]
                 shared = [s for s in steps if not s.alone]
                 need = (ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT
@@ -2862,11 +2873,8 @@ class PipelineTest(unittest.TestCase):
 
     def test_the_pipeline_job_runs_on_the_persistent_pool(self) -> None:
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
-        self.assertEqual(
-            wf["jobs"]["linux"]["runs-on"],
-            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
-            "'cmux-linux' }}")
+        self.assertEqual(wf["jobs"]["linux"]["runs-on"], PIPELINE_LINUX_RUNS_ON)
+        self.assertEqual(wf["jobs"]["web-browser"]["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON)
 
     def test_the_shim_step_runs_every_cpp_script(self) -> None:
         run = ci_steps.load().steps["shim-cpp"].run
