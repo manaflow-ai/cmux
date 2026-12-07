@@ -643,12 +643,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // `virtualApi.measure()` clears `itemSizeCache` without re-measuring nodes already in
   // `elementsCache`. Re-measure mounted `.acpmux-row` nodes synchronously right after so rows whose
   // `ResizeObserver` box did not change never fall back to estimates and overlap adjacent rows.
+  // `remeasureElement`, not `measureElement`: that one skips the resize while the list scrolls, as
+  // it does right after a send, and an image prompt then kept its estimate (100 px for a 209 px row)
+  // under the rows after it until the chat was opened again.
   const remeasureMounted = useCallback(() => {
     virtualApi.measure();
     const host = thread.current;
     if (!host) return;
     for (const node of host.querySelectorAll<HTMLElement>(".acpmux-row")) {
-      virtualApi.measureElement(node);
+      virtualApi.remeasureElement(node);
     }
   }, [virtualApi]);
 
@@ -679,7 +682,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const host = thread.current;
     if (!host) return;
     const node = host.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(prevLastId)}"]`);
-    if (node) virtualApi.measureElement(node);
+    if (node) virtualApi.remeasureElement(node);
   }, [rows, virtualApi]);
 
   const currentAnchor = useCallback((): ScrollAnchor | null => {
