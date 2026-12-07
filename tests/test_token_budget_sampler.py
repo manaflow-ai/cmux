@@ -118,7 +118,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn(trigger, text)
         # A scheduled run is one sampler for less than an hour, so runs never overlap under the concurrency group.
         self.assertIn("github.event_name == 'schedule' && '[\"a\"]'", text)
-        self.assertIn("inputs.minutes || '58'", text)
+        self.assertIn("inputs.minutes || '20'", text)
         self.assertIn("timeout-minutes: 130", text)
         self.assertIn("cancel-in-progress: false", text)
         self.assertIn("permissions:\n      contents: read", text)
