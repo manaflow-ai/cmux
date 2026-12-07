@@ -1023,8 +1023,8 @@ nobody serves.
 | Pool | Members (first is preferred) |
 | --- | --- |
 | `linux` | Blacksmith 4 vCPU, Blacksmith 16 vCPU, then Namespace 4 and 16 vCPU |
-| `linux_8` | Blacksmith 8, then 4, then 16, then 32 vCPU, then Namespace 8, 4, 16, 32 vCPU |
-| `linux_16` | Blacksmith 16, then 8, then 32 vCPU, then Namespace 16, 8, 32 vCPU |
+| `linux_8` | Blacksmith 8, then 4, then 16, then 32 vCPU, then Namespace 8, 4, 16 vCPU |
+| `linux_16` | Blacksmith 16, then 8, then 32 vCPU, then Namespace 16, 8 vCPU |
 | `linux_arm64` | Blacksmith 4 vCPU ARM64 |
 | `windows` | Blacksmith 4 vCPU Windows |
 | `macos_15` | Blacksmith macOS 15, then 6 vCPU macOS 26 |

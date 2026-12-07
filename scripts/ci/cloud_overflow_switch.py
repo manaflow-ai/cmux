@@ -120,8 +120,7 @@ PROBE_LABELS = ("blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404")
 # Blacksmith members, so their health is what lets a pool whose Blacksmith sizes start nothing move there.
 HEALTH_LABELS = (*PROBE_LABELS, "blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404",
                  "blacksmith-32vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-2x8", "nscloud-ubuntu-24.04-amd64-4x16",
-                 "nscloud-ubuntu-24.04-amd64-8x32", "nscloud-ubuntu-24.04-amd64-16x64",
-                 "nscloud-ubuntu-24.04-amd64-32x128")
+                 "nscloud-ubuntu-24.04-amd64-8x32", "nscloud-ubuntu-24.04-amd64-16x64")
 # Where Linux overflow goes while the probed label stalls: another Blacksmith
 # Linux size, never GitHub-hosted Ubuntu. Every CI_TRUSTED_RUNNER reader
 # accepts ubuntu-24.04 and the 2 and 4 vCPU labels (docs/ci-runners.md), so it
