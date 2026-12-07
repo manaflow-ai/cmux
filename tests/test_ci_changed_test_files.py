@@ -338,6 +338,8 @@ class CmuxRoutes(unittest.TestCase):
         table = ci_steps.load()
         routed = ci_steps.route(table, [path], pr_scope=True, tier="pr")
         self.assertIn("remote-daemon-behavior", routed.get("linux", []))
+        self.assertIn("remote-daemon-behavior", ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        self.assertNotIn("remote-daemon-behavior", ci_steps.controller_land_gates(table, [path]))
         self.assertIn("go -C daemon/remote test -race", table.steps["remote-daemon-behavior"].run)
 
     def test_each_other_kind_routes_or_fails_loudly_never_drops(self):
