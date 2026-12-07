@@ -231,6 +231,7 @@ extension DaemonStore {
         sequenceWaits = [:]
         snapshotBarrier = 0
         if appliedSequence != 0 { appliedSequence = 0 }
+        appliedWaits.connectionReplaced()
         intentLog.connectionReplaced()
     }
 
