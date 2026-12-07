@@ -47,13 +47,13 @@ final class ChiefMacVideoCaptureUITests: XCTestCase {
     func testCaptureTheRecordingAfterAndPlayIt() throws {
         for dark in [false, true] {
             let app = launch(dark: dark, before: false)
-            // The video bubble reads "Video" and its length, as a video sent from the phone.
-            let bubble = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier BEGINSWITH 'conversation.bubble.' AND label CONTAINS 'Video, 0:03'")).firstMatch
-            XCTAssertTrue(bubble.waitForExistence(timeout: 30), "the video bubble\n\(app.debugDescription)")
+            // The message reads "Video" and its length, as a video sent from the phone.
+            let cell = app.cells.matching(NSPredicate(format: "identifier == 'conversation.message.msg_local_10' AND label CONTAINS 'Video, 0:03'")).firstMatch
+            XCTAssertTrue(cell.waitForExistence(timeout: 30), "the video bubble\n\(app.debugDescription)")
             keep(app, dark ? "chief-mac-video-after-dark" : "chief-mac-video-after-light")
             if !dark {
-                bubble.tap()
+                // The video tile is the cell's upper part on the leading side (the text bubble follows it).
+                cell.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).tap()
                 let player = app.descendants(matching: .any).matching(identifier: "conversation.video.player").firstMatch
                 XCTAssertTrue(player.waitForExistence(timeout: 20), "the video player\n\(app.debugDescription)")
                 keep(app, "chief-mac-video-playing-light")
