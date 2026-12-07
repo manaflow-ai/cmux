@@ -9,12 +9,7 @@ import type { CloudPlanView } from "../cloudPlans";
 import { translate } from "../i18n";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { CloudOptionsMenu } from "./CloudOptionsMenu";
-import {
-  publishHostDefaultSize,
-  resetCloudDefaultSizesForTest,
-  savedTeamDefaultSize,
-  saveTeamDefaultSize,
-} from "./defaultSize";
+import { publishHostDefaultSize, resetCloudDefaultSizeForTest } from "./defaultSize";
 import type { CloudOptionsState } from "./types";
 import { setLinkScheme } from "../links";
 
@@ -65,7 +60,7 @@ afterEach(async () => {
   root = undefined;
   setCloudTeamsForTest([]);
   setCloudPlanForTest();
-  resetCloudDefaultSizesForTest();
+  resetCloudDefaultSizeForTest();
   await new Promise((resolve) => setTimeout(resolve, 0));
   await settleReact();
   dom?.window.close();
@@ -319,8 +314,8 @@ test("a tagged build's Environment variables opens Settings in its own scheme, n
 });
 
 // https://github.com/manaflow-ai/cmux/issues/76080 (Austin): a separate Default row above the sizes never said which
-// size it was. The default is tagged on its own row, checked while nothing is picked, and the person can make another
-// size their team's default.
+// size it was. The default (Settings' Default Machine Size) is tagged on its own row, checked while nothing is picked,
+// and Change default size… opens that setting.
 const defaultTagged = () =>
   radioRows()
     .filter((row) => row.querySelector("[data-cloud-size-default]"))
@@ -342,8 +337,6 @@ test("the default is tagged on its own size row and checked while nothing is pic
   expect(defaultTagged()).toEqual(["sm"]);
   expect(sizeRow("sm").textContent).toContain(translate("cloudOptions.sizeDefault"));
   expect(sizeRow("sm").getAttribute("aria-checked")).toBe("true");
-  // Already the default: nothing to make the default.
-  expect(document.querySelector("[data-value='cloudOptions.sizeMakeDefault']")).toBeNull();
 });
 
 test("Settings' Default Machine Size moves the tag to its row", async () => {
@@ -355,38 +348,30 @@ test("Settings' Default Machine Size moves the tag to its row", async () => {
   expect(sizeRow("sm").getAttribute("aria-checked")).not.toBe("true");
 });
 
-test("a picked size can be made the team's default: saved for that team, and the pick follows the default again", async () => {
-  const { patches } = await openMenu({ size: "md" });
+test("Change default size… is one short row whatever is picked, and opens Settings' Default Machine Size", async () => {
+  await openMenu({ size: "md" });
   await openSubmenu(translate("cloudOptions.size"));
-  expect(sizeRow("md").getAttribute("aria-checked")).toBe("true");
-  const make = document.querySelector<HTMLElement>("[data-value='cloudOptions.sizeMakeDefault']")!;
-  // Two teams: the row names the team whose default it sets (the active one, nothing picked).
-  expect(make.textContent).toBe(
-    translate("cloudOptions.sizeMakeTeamDefault", { size: "4 CPU / 8 GB", team: "Personal" }),
-  );
-  await act(async () => make.click());
-  await settle();
-  expect(savedTeamDefaultSize("team_00000000000000000000")).toBe("md");
-  expect(savedTeamDefaultSize("acme")).toBeUndefined();
-  expect(patches).toEqual([{ size: undefined }]);
-  await openSubmenu(translate("cloudOptions.size"));
-  expect(defaultTagged()).toEqual(["md"]);
+  const change = () => document.querySelector<HTMLElement>("[data-value='cloudOptions.sizeChangeDefault']")!;
+  expect(change().textContent).toBe(translate("cloudOptions.sizeChangeDefault"));
+  // No row names the picked size or the team (it widened the submenu, Austin 2026-12-07).
+  expect(document.querySelector("[data-value='cloudOptions.sizeMakeDefault']")).toBeNull();
+  const clicked: string[] = [];
+  const origClick = dom!.window.HTMLAnchorElement.prototype.click;
+  dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+    clicked.push(this.href);
+  };
+  try {
+    await act(async () => change().click());
+  } finally {
+    dom!.window.HTMLAnchorElement.prototype.click = origClick;
+  }
+  expect(clicked).toEqual(["cmux://settings/machines/cloud.defaultMachineSize"]);
 });
 
-test("each team shows its own default: a picked team's saved size is tagged, the active team's is not", async () => {
-  saveTeamDefaultSize("acme", "md");
-  await openMenu({ team: "acme" });
-  await openSubmenu(translate("cloudOptions.size"));
-  expect(defaultTagged()).toEqual(["md"]);
-  const make = document.querySelector<HTMLElement>("[data-value='cloudOptions.sizeMakeDefault']");
-  expect(make).toBeNull();
-});
-
-test("a saved default the plan locks falls back to the app's default row", async () => {
-  saveTeamDefaultSize("team_00000000000000000000", "xl");
+test("with nothing picked Change default size… still shows", async () => {
   await openMenu();
   await openSubmenu(translate("cloudOptions.size"));
-  expect(defaultTagged()).toEqual(["sm"]);
+  expect(document.querySelector("[data-value='cloudOptions.sizeChangeDefault']")).not.toBeNull();
 });
 
 // https://github.com/manaflow-ai/cmux/issues/76080 (Austin): the Max lock badges showed only some of the time. A

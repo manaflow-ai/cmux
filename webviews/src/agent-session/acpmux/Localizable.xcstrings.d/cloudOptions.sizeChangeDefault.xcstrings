@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "cloudOptions.sizeMakeTeamDefault" : {
-      "comment" : "Agent pane: Cloud options machine size menu row that saves the picked size as a team's default for new Cloud chats. {size} is a size such as 8 CPU / 16 GB; {team} is the team's name",
+    "cloudOptions.sizeChangeDefault" : {
+      "comment" : "Agent pane: Cloud options machine size menu row that opens Settings > Machines > Default Machine Size",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "اجعل {size} الافتراضي لـ {team}"
+            "value" : "تغيير الحجم الافتراضي…"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Postavi {size} kao zadano za {team}"
+            "value" : "Promijeni zadanu veličinu…"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Gør {size} til standard for {team}"
+            "value" : "Skift standardstørrelse…"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{size} als Standard für {team} festlegen"
+            "value" : "Standardgröße ändern…"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Make {size} the default for {team}"
+            "value" : "Change default size…"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Usar {size} como predeterminado para {team}"
+            "value" : "Cambiar tamaño predeterminado…"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Définir {size} par défaut pour {team}"
+            "value" : "Modifier la taille par défaut…"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Imposta {size} come predefinita per {team}"
+            "value" : "Cambia dimensione predefinita…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{team} のデフォルトを {size} にする"
+            "value" : "デフォルトのサイズを変更…"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "កំណត់ {size} ជាលំនាំដើមសម្រាប់ {team}"
+            "value" : "ប្ដូរទំហំលំនាំដើម…"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{team}의 기본값을 {size}(으)로 설정"
+            "value" : "기본 크기 변경…"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Gjør {size} til standard for {team}"
+            "value" : "Endre standardstørrelse…"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ustaw {size} jako domyślny dla {team}"
+            "value" : "Zmień domyślny rozmiar…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Definir {size} como padrão para {team}"
+            "value" : "Alterar tamanho padrão…"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Сделать {size} размером по умолчанию для {team}"
+            "value" : "Изменить размер по умолчанию…"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ตั้ง {size} เป็นค่าเริ่มต้นสำหรับ {team}"
+            "value" : "เปลี่ยนขนาดเริ่มต้น…"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{team} için {size} varsayılan olsun"
+            "value" : "Varsayılan boyutu değiştir…"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Зробити {size} типовим для {team}"
+            "value" : "Змінити типовий розмір…"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Đặt {size} làm mặc định cho {team}"
+            "value" : "Đổi kích thước mặc định…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "将 {size} 设为 {team} 的默认"
+            "value" : "更改默认大小…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "將 {size} 設為 {team} 的預設"
+            "value" : "變更預設大小…"
           }
         }
       }
