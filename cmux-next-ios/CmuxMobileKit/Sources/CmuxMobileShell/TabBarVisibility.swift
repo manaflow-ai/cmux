@@ -118,10 +118,11 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
             guard let selected = tabs.selectedViewController, isDescendant(of: selected) else { return }
             guard tabs.isTabBarHidden != hidden || bar.accessibilityElementsHidden != hidden
                 || bar.isUserInteractionEnabled == hidden else { return }
-            // Never under a finger (``ShellModel/tabBarPressed``): the hide waits for the lift,
-            // which applies again (``TabBarTouchWatch``).
-            if hidden, watch.isPressed {
-                tabBarLog.info("tab bar hide waits for the finger on it to lift")
+            // Never under a finger, nor while the lift's release and selection still move
+            // (``ShellModel/tabBarPressed``): the hide waits, and applies again then
+            // (``TabBarTouchWatch``).
+            if hidden, watch.holdsBar {
+                tabBarLog.info("tab bar hide waits for the finger on it to lift and the bar to settle")
                 return
             }
             tabBarLog.info("tab bar \(self.hidden ? "hidden" : "shown", privacy: .public) by the shell")
@@ -147,15 +148,24 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
 /// iOS 26 draws a pressed tab item larger (its glass lens). Hiding the bar under that press
 /// (`setTabBarHidden`, as the shell does when a tab's stack is pushed on) left the selected
 /// item drawn 1.16x its size, clipped by its pill, once the bar showed again, until another tab
-/// was picked (Aziz, 2026-12-06). So the bar waits for the lift: the watch reports the press to
-/// the shell (``ShellModel/tabBarPressed``, which keeps the bar), and on the lift each
+/// was picked (Aziz, 2026-12-06). Changing it as the finger lifts on another item, while the
+/// release and the glass move to it, leaves that item the same way. So the bar is held
+/// (``holdsBar``) from the touch until ``settleTime`` after the lift: the watch reports it to the
+/// shell (``ShellModel/tabBarPressed``, which keeps the bar), and when the hold ends each
 /// ``TabBarVisibilityEnforcer`` on the bar applies its value again.
 final class TabBarTouchWatch: UIGestureRecognizer {
+    /// How long after the lift the bar stays held: the pressed item's release and the selection's
+    /// glass moving to the item lifted on take about 0.3 s.
+    static let settleTime: Duration = .milliseconds(500)
+
     /// A finger is down on the bar.
     private(set) var isPressed = false
+    /// The bar is held: a finger is down on it, or lifted under ``settleTime`` ago.
+    private(set) var holdsBar = false
     /// How the last press ended, `ended` or `cancelled` (the DEBUG tab bar probe shows it).
     private(set) var lastEnd = "none"
     private let enforcers = NSHashTable<TabBarVisibilityEnforcer.Controller>.weakObjects()
+    private var settling: Task<Void, Never>?
 
     /// The bar's watch, added the first time it is asked for.
     static func on(_ bar: UITabBar) -> TabBarTouchWatch {
@@ -172,7 +182,7 @@ final class TabBarTouchWatch: UIGestureRecognizer {
         delaysTouchesEnded = false
     }
 
-    /// An enforcer on this bar: told when a press starts and applies again when it ends.
+    /// An enforcer on this bar: told when the hold starts and applies again when it ends.
     func follow(_ enforcer: TabBarVisibilityEnforcer.Controller) {
         if !enforcers.contains(enforcer) { enforcers.add(enforcer) }
     }
@@ -186,6 +196,10 @@ final class TabBarTouchWatch: UIGestureRecognizer {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard !isPressed else { return }
         isPressed = true
+        settling?.cancel()
+        settling = nil
+        guard !holdsBar else { return }
+        holdsBar = true
         report(true)
     }
 
@@ -202,16 +216,24 @@ final class TabBarTouchWatch: UIGestureRecognizer {
         state = .failed
     }
 
+    /// The press is over: the hold ends ``settleTime`` later, unless another press starts first.
     override func reset() {
         super.reset()
         guard isPressed else { return }
         isPressed = false
-        report(false)
-        for enforcer in enforcers.allObjects { enforcer.applyAfterUpdate(animated: true) }
+        settling?.cancel()
+        settling = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.settleTime)
+            guard let self, !Task.isCancelled, !self.isPressed else { return }
+            self.settling = nil
+            self.holdsBar = false
+            self.report(false)
+            for enforcer in self.enforcers.allObjects { enforcer.applyAfterUpdate(animated: true) }
+        }
     }
 
-    private func report(_ pressed: Bool) {
-        for enforcer in enforcers.allObjects { enforcer.pressed?(pressed) }
+    private func report(_ held: Bool) {
+        for enforcer in enforcers.allObjects { enforcer.pressed?(held) }
     }
 }
 #endif
