@@ -251,7 +251,9 @@ class ScreenShareNetemSetupTests(unittest.TestCase):
         root = PATH.parents[4]
         workflow = (root / ".github/workflows/screen-share-drop-gate.yml").read_text(encoding="utf-8")
         runs_on = next(line for line in workflow.splitlines() if line.strip().startswith("runs-on:"))
-        self.assertIn("fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]')", runs_on)
+        route = runs_on.split(" #", 1)[0].strip()
+        self.assertTrue(route.endswith("|| 'cmux-has-netem' }}"), route)
+        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", route)
         self.assertIn('"$status" -eq 3', workflow, "the step names a setup failure, not a failed drop")
 
 
