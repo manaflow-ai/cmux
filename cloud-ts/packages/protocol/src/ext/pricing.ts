@@ -19,7 +19,7 @@ import type { MachineSize } from "../index.ts";
 // shipping it needs a decision on existing subscribers and new plan descriptions. Machines at once, kept machines and
 // sizes are the live plans' (8 / 32 / 64 at once).
 
-export const PRICING_VERSION = "2026-12-06.1";
+export const PRICING_VERSION = "2026-12-06.2";
 
 /** The plans people buy. Others (free, legacy) include no Cloud machines and no model usage. */
 export type PricedPlanId = "next_plus" | "next_pro" | "next_max";
@@ -41,10 +41,10 @@ export type PricingProfileNumbers = {
   zdr_service_tier: "standard" | "flex";
 };
 export const PRICING_PROFILES: Readonly<Record<PricingProfile, PricingProfileNumbers>> = {
-  matched: { machine_minutes: { next_plus: 20_000, next_pro: 75_000, next_max: 300_000 }, team_machine_minutes_per_dollar: 1_500, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
-  safe3x: { machine_minutes: { next_plus: 13_000, next_pro: 48_000, next_max: 200_000 }, team_machine_minutes_per_dollar: 900, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
-  factor7: { machine_minutes: { next_plus: 22_500, next_pro: 90_000, next_max: 500_000 }, team_machine_minutes_per_dollar: 1_800, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
-  generous: { machine_minutes: { next_plus: 33_750, next_pro: 112_500, next_max: 450_000 }, team_machine_minutes_per_dollar: 2_250, zdr_usage_per_dollar: 0.5, retained_multiplier: 3, zdr_service_tier: "standard" },
+  matched: { machine_minutes: { next_plus: 12_000, next_pro: 75_000, next_max: 300_000 }, team_machine_minutes_per_dollar: 1_500, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
+  safe3x: { machine_minutes: { next_plus: 7_500, next_pro: 48_000, next_max: 200_000 }, team_machine_minutes_per_dollar: 900, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
+  factor7: { machine_minutes: { next_plus: 15_000, next_pro: 90_000, next_max: 500_000 }, team_machine_minutes_per_dollar: 1_800, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
+  generous: { machine_minutes: { next_plus: 22_500, next_pro: 112_500, next_max: 450_000 }, team_machine_minutes_per_dollar: 2_250, zdr_usage_per_dollar: 0.5, retained_multiplier: 3, zdr_service_tier: "standard" },
 };
 export const DEFAULT_PRICING_PROFILE: PricingProfile = "matched";
 export const ZDR_USAGE_PER_DOLLAR = PRICING_PROFILES[DEFAULT_PRICING_PROFILE].zdr_usage_per_dollar;
@@ -102,13 +102,13 @@ export type PlanPricing = {
 
 /**
  * The proposal (the default profile). One Particle-1 call of a coding agent is about $0.009 at list with no cache
- * discount (30k input, 1.5k output), and an agent prompt about $0.10 (PROMPT_COST_USD), so Plus's $6 of zero data
- * retention is about 60 prompts and its $18 of shared data about 180. Plus is $15 a month (Austin, 2026-12-06); what
+ * discount (30k input, 1.5k output), and an agent prompt about $0.10 (PROMPT_COST_USD), so Plus's $4 of zero data
+ * retention is about 40 prompts and its $12 of shared data about 120. Plus is $10 a month (Austin, 2026-12-06); what
  * a subscriber is charged is the checkout's price, which this file does not set.
  *
  * | Plan        | Machine time (vCPU-min) | Zero data retention | Shared data |
  * | ----------- | ----------------------- | ------------------- | ----------- |
- * | Plus  $15   | 20,000                  | $6                  | $18         |
+ * | Plus  $10   | 12,000                  | $4                  | $12         |
  * | Pro   $50   | 75,000                  | $20                 | $60         |
  * | Max   $200  | 300,000                 | $80                 | $240        |
  */
@@ -122,7 +122,7 @@ const plan = (profile: PricingProfile, id: PricedPlanId, label: string, price_us
 });
 /** The table of one profile. */
 export const planPricingFor = (profile: PricingProfile): Readonly<Record<PricedPlanId, PlanPricing>> => ({
-  next_plus: plan(profile, "next_plus", "Plus", 15, "next_pro", { max_active: 8, max_saved: 20, sizes: ["sm", "md"] }, { default_cap_usd: 10, max_cap_usd: 100 }),
+  next_plus: plan(profile, "next_plus", "Plus", 10, "next_pro", { max_active: 8, max_saved: 20, sizes: ["sm", "md"] }, { default_cap_usd: 10, max_cap_usd: 100 }),
   next_pro: plan(profile, "next_pro", "Pro", 50, "next_max", { max_active: 32, max_saved: 20, sizes: ["sm", "md", "lg"] }, { default_cap_usd: 25, max_cap_usd: 250 }),
   next_max: plan(profile, "next_max", "Max", 200, null, { max_active: 64, max_saved: 50, sizes: ["sm", "md", "lg", "xl", "2xl"] }, { default_cap_usd: 100, max_cap_usd: 1_000 }),
 });
