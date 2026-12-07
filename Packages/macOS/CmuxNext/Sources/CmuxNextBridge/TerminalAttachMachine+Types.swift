@@ -131,7 +131,7 @@ extension TerminalAttachMachine.Event {
 }
 
 // The machine's limits.
-extension TerminalAttachMachine {
+nonisolated extension TerminalAttachMachine {
     /// Consecutive attaches that may fail to reach `live` before giving up.
     public static var maxAttempts: Int { 8 }
     /// Input held while attaching. Beyond it new input is dropped and counted.
