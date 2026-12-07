@@ -42,24 +42,22 @@ extension LayoutModel {
     /// than 1000‰ can hold at 100‰ each. With `stack`, sized for the column's height and gaps
     /// (`RowStackGeometry.pixelHeight`), minimums kept.
     static func evenRowHeights(_ rows: [LayoutRow], stack: RowStackGeometry?, style: LayoutStyle) -> [RowHeight]? {
-        let floor = LayoutRow.heightRange.lowerBound, total = 1000
-        guard !rows.isEmpty, rows.count * floor <= total else { return nil }
-        var shares = Array(repeating: Double(total) / Double(rows.count), count: rows.count)
-        if let stack, stack.frame.height > 0 {
-            let height = stack.frame.height, gap = stack.gap
-            let available = height - gap * CGFloat(rows.count - 1)
-            let minimums = rows.map { SplitGeometry.minimumSize(of: $0.root, style: style).height }
-            if minimums.reduce(0, +) <= available + 0.5 {
-                let sized = EvenSplitRatios.evenShares(of: available, minimums: minimums)
-                    .map { Double(($0 + gap) / (height + gap)) * Double(total) }
-                if sized.allSatisfy({ $0 >= Double(floor) }) { shares = sized }
+        struct Row: Encodable { var id: RowID, root: SplitNode }
+        struct Stack: Encodable { var height, gap: Double }
+        struct Request: Encodable { var rows: [Row], stack: Stack?, style: SplitWire.Style }
+        struct Height: Decodable {
+            var row: RowID, height: Int
+            init(from decoder: any Decoder) throws {
+                var pair = try decoder.unkeyedContainer()
+                row = try pair.decode(RowID.self)
+                height = try pair.decode(Int.self)
             }
         }
-        // Whole permille summing to exactly 1000: round down, then hand the rest out by the largest remainders.
-        var values = shares.map { Int($0.rounded(.down)) }
-        let order = shares.indices.sorted { shares[$0] - Double(values[$0]) > shares[$1] - Double(values[$1]) }
-        for index in order.prefix(max(0, total - values.reduce(0, +))) { values[index] += 1 }
-        return zip(rows, values).map { RowHeight(row: $0.id, height: $1) }
+        let request = Request(rows: rows.map { Row(id: $0.id, root: $0.root) },
+                              stack: stack.map { Stack(height: Double($0.frame.height), gap: Double($0.gap)) },
+                              style: SplitWire.Style(style))
+        guard let heights: [Height]? = LayoutRules.call("layout_geometry_even_row_heights", request), let heights else { return nil }
+        return heights.map { RowHeight(row: $0.row, height: $0.height) }
     }
 
     /// The height of a new row below `pane`'s row (G3, `matchCurrent`): the
