@@ -9,17 +9,16 @@ import { chromium, type Browser } from "playwright";
 import { papercutPane } from "./support/papercutChat";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
-const GONE = [
-  "Viewing Claude Code session",
-  "Viewing Codex session",
-  "What you send goes to this session where it runs",
-  "Reply to take over this session",
-  "Take Over",
-  "Continue in New Chat",
-  "New Chat Here",
-];
-
 await requireBrowserLane("watched-chat-no-banner.test.ts", async () => {
+  const GONE = [
+    "Viewing Claude Code session",
+    "Viewing Codex session",
+    "What you send goes to this session where it runs",
+    "Reply to take over this session",
+    "Take Over",
+    "Continue in New Chat",
+    "New Chat Here",
+  ];
   setDefaultTimeout(180_000);
   let browser: Browser;
   const panes: Awaited<ReturnType<typeof papercutPane>>[] = [];
