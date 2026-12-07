@@ -78,8 +78,8 @@ import Testing
         // Install an Earlier Nightly… (Leo 2026-11-02); Customize… beside Settings… (#43304, Leo 2026-11-15); one Quit
         // (CMUX-630, Leo 2026-11-15); Set Up cmux… (#46793, Leo 2026-11-18).
         #expect(counts[.app] == 11)
-        // Screen Sharing, beside Connect to Machine… and Add Device…; New Terminal Tab (`newSurface`, Leo #60727).
-        #expect(counts[.file] == 17)
+        // New Terminal Tab (`newSurface`, Leo #60727). Screen Sharing left File: it is palette-only (Lawrence 2026-12-07).
+        #expect(counts[.file] == 16)
         #expect(counts[.edit] == 7)
         // The right sidebar and Feed rows left with #41025; Split Right and Split Down (Leo #60854).
         #expect(counts[.view] == 12)

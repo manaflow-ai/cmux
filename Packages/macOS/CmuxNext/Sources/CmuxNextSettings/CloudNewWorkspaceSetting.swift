@@ -29,13 +29,13 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         root.value(at: Self.turnCheckpointsPath)?.boolValue ?? Self.turnCheckpointsDefault
     }
 
-    /// Whether a Cloud start carries this Mac's GitHub login (gh's, else git's saved GitHub token, cmux#73991) to the person's own machine: on unless the person's
-    /// file turns it off, or an administrator's policy does (cmux#66109: the person's own login is how a Cloud machine's
-    /// git pushes and gh opens pull requests; the cmux GitHub App stays the fallback). Only the person's file can turn
-    /// it on: a policy's `true` never reaches `effective` (cmux-config `limit_github_login_policy`).
+    /// Whether a Cloud start carries this Mac's GitHub CLI (`gh`) login to the person's own machine: off by default
+    /// (opt-in), so only an explicit `true` in the person's own settings file (not overridden to `false` by an
+    /// administrator's policy) enables it. The cmux GitHub App is always tried first, and a policy's `true` never
+    /// reaches `effective` (cmux-config `limit_github_login_policy`).
     public func useMyGitHubLogin(personal: JSONValue, effective: JSONValue) -> Bool {
-        personal.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
-            && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
+        personal.value(at: Self.useMyGitHubLoginPath)?.boolValue == true
+            && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue == true
     }
 
     @MainActor public static func useMyGitHubLogin(_ settings: SettingsController?) -> Bool {
@@ -43,9 +43,9 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         return Self().useMyGitHubLogin(personal: settings.fileRoot, effective: settings.snapshot.root)
     }
 
-    /// Whether an administrator's policy, not the person, turned Use my GitHub login off: the person's file leaves it
-    /// on and `effective` says off. RFD 0241 tells the two apart (`policy_off` versus `off`): both remove a carried
-    /// login, and Settings names which one did.
+    /// Whether an administrator's policy, not the person, turned Use my GitHub login off: the person's file did not
+    /// explicitly set it to `false` and `effective` says `false`. RFD 0241 tells the two apart (`policy_off` versus
+    /// `off`): both remove a carried login, and Settings names which one did.
     public func useMyGitHubLoginPolicyOff(personal: JSONValue, effective: JSONValue) -> Bool {
         personal.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
             && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue == false
@@ -54,6 +54,12 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
     @MainActor public static func useMyGitHubLoginPolicyOff(_ settings: SettingsController?) -> Bool {
         guard let settings else { return false }
         return Self().useMyGitHubLoginPolicyOff(personal: settings.fileRoot, effective: settings.snapshot.root)
+    }
+
+    /// How the person chose to authenticate GitHub on Cloud machines (`cloud.githubAuthMode`);
+    /// a missing or unknown value is `.unset`.
+    public func githubAuthMode(in root: JSONValue) -> CloudGitHubAuthMode {
+        root.value(at: Self.githubAuthModePath)?.stringValue.flatMap(CloudGitHubAuthMode.init(rawValue:)) ?? Self.githubAuthModeDefault
     }
 
     /// Whether a running Cloud chat takes Mac folders live (`cloud.addFolderLive`): Sources' Add

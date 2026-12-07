@@ -1034,9 +1034,43 @@ img.cv-user__image {
   .acpmux-artifact > .ui-split-edge {
     display: none;
   }
+  /* Covering the pane, it hides what it covers, as the Inspector does (Inspector.css). Its fill is
+     the page background, which is clear wherever the pane or the window paints the ground (a
+     picture, glass, a surface background: AgentPaneTheme.pageColor), so the chat under it read
+     through the document line over line (Lawrence 2026-12-07, a reply's table opened in a narrow
+     pane). Hidden, what it covers leaves the panel on the ground the chat sits on, and leaves the
+     tab order. What comes after it (the docked Background tasks panel, the image viewer, dialogs)
+     draws over it and stays. Parts that set their own visibility (the composer's fit labels and mic,
+     folds, step words) would draw through anyway, so every part under it is hidden, outranking them.
+     The pane's toasts still draw over the panel, as before; in the offered tab row the panel starts
+     under the row and the header's tools stay in it. The shell's data-artifact-covers (PaneBody.tsx)
+     gates it, so a streaming chat's new nodes match nothing here while no panel covers the pane. */
+  .acpmux-shell[data-artifact-covers] > :not(.acpmux-artifact, .acpmux-artifact ~ *) {
+    visibility: hidden;
+  }
+  .acpmux-shell[data-artifact-covers]:not([data-tab-row])
+    > :not(.acpmux-artifact, .acpmux-artifact ~ *)
+    :not(:is(.acpmux-toasts, .acpmux-toasts-top), :is(.acpmux-toasts, .acpmux-toasts-top) *),
+  .acpmux-shell[data-artifact-covers][data-tab-row]
+    > :not(.acpmux-artifact, .acpmux-artifact ~ *)
+    :not(
+      :is(.acpmux-toasts, .acpmux-toasts-top, .acpmux-header),
+      :is(.acpmux-toasts, .acpmux-toasts-top, .acpmux-header) *
+    ) {
+    visibility: hidden !important;
+  }
+  /* The kept parts' own state rules (the Inspector hides the header) still win: no specificity here. */
+  :where(.acpmux-shell[data-artifact-covers] :is(.acpmux-toasts, .acpmux-toasts-top)),
+  :where(.acpmux-shell[data-artifact-covers][data-tab-row] .acpmux-header) {
+    visibility: visible;
+  }
   .acpmux-shell[data-tab-row]:has(> .acpmux-artifact) {
     --acpmux-artifact-push: 0px;
   }
+}
+/* Focused only so its keys work when it covers the pane: no ring around the whole panel. */
+.acpmux-artifact:focus {
+  outline: none;
 }
 .acpmux-artifact-bar {
   flex: 0 0 44px;
@@ -1130,7 +1164,7 @@ img.cv-user__image {
   margin: 0 var(--ds-space-3) var(--ds-space-3);
 }
 .acpmux-artifact-doc {
-  padding: var(--ds-space-1) var(--ds-space-5) var(--ds-space-5);
+  padding: var(--ds-space-3) var(--ds-space-5) var(--ds-space-5);
 }
 .acpmux-artifact-run {
   flex: 1;
@@ -7048,6 +7082,17 @@ a.cv-sha:focus-visible {
    the prose's ink, never the failure red. */
 .cv-github-connect .cv-turn-error__icon {
   color: var(--agent-text);
+}
+.cv-github-connect__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  min-width: 0;
+}
+.cv-github-connect__hint {
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
 }
 .cv-turn-error--card .cv-turn-error__icon {
   width: var(--grid-icon-box);
