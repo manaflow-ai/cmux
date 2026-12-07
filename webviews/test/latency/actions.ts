@@ -795,6 +795,64 @@ function draftTyping(chars: number, turns: number): LatencyAction {
   };
 }
 
+const typeCharacter: LatencyAction = {
+  id: "chat.type.character",
+  name: "type a character",
+  metricType: "target_painted",
+  requiredInstrumentation: requiredProfiled,
+  async prepare(page) {
+    await flowChat(page);
+    return `document.querySelector(${js(composerEditor)})?.textContent === "x"`;
+  },
+  async input(page) {
+    await page.keyboard.press("x");
+  },
+  async settle(page) {
+    await clearComposer(page);
+    await quiet(page);
+  },
+};
+
+// CMUX-2092 (Lawrence 2026-12-04): "then i open the model picker, and type stuff in model picker
+// ... and then i focus back to the main typing text area content, and typing becomes very laggy".
+// A key in the chat's prompt after a search in its model menu: open the chip, type "opus", Escape
+// (clears the search, then closes the menu), back to the prompt. It should paint as `chat.type.character`
+// does; before the fix every key rebuilt the picker's catalog work (about 45 ms a key).
+const MODEL_MENU = ".acpmux-cols, .acpmux-quick-menu, .acpmux-mp";
+const MODEL_MENU_SEARCH = ".acpmux-cols-search input, .acpmux-quick-search input, .acpmux-mp-search input";
+const typeCharacterAfterModelSearch: LatencyAction = {
+  id: "chat.type.character.after-model-search",
+  name: "type a character after a model search",
+  metricType: "target_painted",
+  requiredInstrumentation: requiredProfiled,
+  async prepare(page) {
+    await flowChat(page);
+    await page.click(MODEL_PICKER);
+    await page.waitForSelector(MODEL_MENU_SEARCH);
+    await page.focus(MODEL_MENU_SEARCH);
+    await page.keyboard.type("opus");
+    await quiet(page);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(
+      ({ menu, search }) =>
+        !document.querySelector(menu) || document.querySelector<HTMLInputElement>(search)?.value === "",
+      { menu: MODEL_MENU, search: MODEL_MENU_SEARCH },
+    );
+    if (await page.$(MODEL_MENU)) await page.keyboard.press("Escape");
+    await page.waitForSelector(MODEL_MENU, { state: "detached" });
+    await page.focus(composerEditor);
+    await quiet(page);
+    return `document.querySelector(${js(composerEditor)})?.textContent === "x"`;
+  },
+  async input(page) {
+    await page.keyboard.press("x");
+  },
+  async settle(page) {
+    await clearComposer(page);
+    await quiet(page);
+  },
+};
+
 const flowActions: LatencyAction[] = [
   pickerOpen("chat.picker.model.pointer", "model picker open (pointer)", MODEL_PICKER, ".acpmux-model .acpmux-mp"),
   pickerOpen(
@@ -813,23 +871,7 @@ const flowActions: LatencyAction[] = [
   pickerOpen("chat.menu.add.open", "add menu open", PLUS_PICKER, ".acpmux-menu.acpmux-composer-plus[role='menu']"),
   composerMenu("chat.menu.slash.open", "slash menu open", "/", ".acpmux-slash-menu:not(.acpmux-mention-menu)"),
   composerMenu("chat.menu.mention.open", "mention menu open", "@", ".acpmux-mention-menu"),
-  {
-    id: "chat.type.character",
-    name: "type a character",
-    metricType: "target_painted",
-    requiredInstrumentation: requiredProfiled,
-    async prepare(page) {
-      await flowChat(page);
-      return `document.querySelector(${js(composerEditor)})?.textContent === "x"`;
-    },
-    async input(page) {
-      await page.keyboard.press("x");
-    },
-    async settle(page) {
-      await clearComposer(page);
-      await quiet(page);
-    },
-  },
+  typeCharacter,
   {
     id: "chat.send",
     name: "send prompt",
@@ -914,6 +956,16 @@ export const CHAT_FLOWS_PAGE: LatencyPageSpec = {
   path: "/test/latency/flows.html?mock&recents=demo",
   ready: `document.documentElement.dataset.latencyFlowsReady === "true"`,
   actions: flowActions,
+};
+
+// A chat whose Codex lists 400 routed models more (flows.harness.ts `models`): a key in the prompt, then
+// the same key after a model search (CMUX-2092). Run on demand with CMUX_LATENCY_MODELS=1; not in
+// budget.json's expected cases yet.
+export const CHAT_MODELS_PAGE: LatencyPageSpec = {
+  name: "chat flows 400 models",
+  path: "/test/latency/flows.html?mock&recents=demo&models=400",
+  ready: `document.documentElement.dataset.latencyFlowsReady === "true"`,
+  actions: [typeCharacter, typeCharacterAfterModelSearch],
 };
 
 function longScroll(resident: boolean): LatencyAction {
@@ -1474,6 +1526,8 @@ export const PAGES: LatencyPageSpec[] = [
   // demand with CMUX_LATENCY_EXPERIMENTS=1, never in the CI scoreboard.
   // Typing behind a long draft: run on demand with CMUX_LATENCY_DRAFTS=1, never in the CI scoreboard.
   ...(process.env.CMUX_LATENCY_DRAFTS === "1" ? DRAFT_TYPING_PAGES : []),
+  // Typing after a model search with a router's catalog: run on demand with CMUX_LATENCY_MODELS=1.
+  ...(process.env.CMUX_LATENCY_MODELS === "1" ? [CHAT_MODELS_PAGE] : []),
   ...(process.env.CMUX_LATENCY_EXPERIMENTS === "1" ? CHAT_SWITCH_PAGES : []),
   ...(process.env.CMUX_LATENCY_EXPERIMENTS === "1" ? GLASS_PAGES : []),
   ...(process.env.CMUX_LATENCY_EXPERIMENTS === "1" ? LIVE_BACKGROUND_PAGES : []),

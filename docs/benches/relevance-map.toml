@@ -6468,6 +6468,11 @@ paths = ["webviews/src/search/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/search"]
 
 [[unit]]
+name = "web:search"
+paths = ["webviews/src/search/**"]
+tests = ["bash scripts/ci/run-webviews-tests.sh src/search"]
+
+[[unit]]
 name = "web:shiki-packed"
 paths = ["webviews/src/shiki-packed/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/shiki-packed"]
