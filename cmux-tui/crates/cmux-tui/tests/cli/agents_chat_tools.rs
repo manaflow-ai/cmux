@@ -10,6 +10,7 @@
 use std::os::unix::net::UnixStream;
 
 use serde_json::{Value, json};
+use sha2::Digest as _;
 
 use super::*;
 
@@ -1116,6 +1117,15 @@ fn a_caller_sends_to_a_restored_chat_no_tab_has_shown() {
     );
 }
 
+/// A 1x1 PNG: acpmux reads an image's type from its bytes.
+const ONE_PIXEL_PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x64, 0x60, 0xf8, 0x5f,
+    0x0f, 0x00, 0x02, 0x87, 0x01, 0x80, 0xeb, 0x47, 0xba, 0x92, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
 /// The files acpmux saved for chat `session`'s inline attachments named `name`
 /// (`<ACPMUX_HOME>/uploads/<session>/<id>/<name>`), waiting up to twenty seconds for one.
 fn saved_upload(daemon: &Daemon, session: &str, name: &str) -> PathBuf {
@@ -1137,7 +1147,7 @@ fn saved_upload(daemon: &Daemon, session: &str, name: &str) -> PathBuf {
 }
 
 #[test]
-fn an_agent_starts_a_chat_with_files_and_a_bad_file_starts_nothing() {
+fn an_agent_sends_files_to_a_new_or_running_chat_and_a_bad_file_sends_nothing() {
     let daemon = machine("chat-attach");
     let workspace = workspace(&daemon);
     let caller = chat(&daemon, Some(&workspace));
@@ -1190,14 +1200,53 @@ fn an_agent_starts_a_chat_with_files_and_a_bad_file_starts_nothing() {
     let saved = saved_upload(&daemon, started, "note.txt");
     assert_eq!(fs::read_to_string(saved).unwrap(), "the build log says ok\n");
 
-    // A message to a running chat carries text only: refused, never sent without its files.
+    // A message to a running chat carries files too (#44852): each is uploaded to the chat, the
+    // message carries its reference, and the chat's agent gets an image as an image block.
+    let png = work.join("shot.png");
+    fs::write(&png, ONE_PIXEL_PNG).unwrap();
     let (code, send) = agents_chat(
         &daemon,
         Some(&caller),
-        &["send", started, "--attach", note.to_str().unwrap(), "--", "and this one"],
+        &["send", started, "--attach", png.to_str().unwrap(), "--", "look at this shot"],
+    );
+    assert_eq!(code, Some(0), "{send}");
+    assert_eq!(send["result"]["attachments"], 1, "{send}");
+    assert!(
+        matches!(send["result"]["state"].as_str(), Some("delivered" | "queued")),
+        "{send}"
+    );
+    let saved = saved_upload(&daemon, started, "shot.png");
+    assert_eq!(fs::read(saved).unwrap(), ONE_PIXEL_PNG);
+    let image = format!("image:{:x}", sha2::Sha256::digest(ONE_PIXEL_PNG));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let (code, page) = agents_chat(&daemon, Some(&caller), &["read", started]);
+        assert_eq!(code, Some(0), "{page}");
+        let items = page["items"].as_array().cloned().unwrap_or_default();
+        let echoed = items_of(&items, "assistant").iter().any(|item| {
+            let text = item["text"].as_str().unwrap_or_default();
+            text.contains("look at this shot") && text.contains(&image)
+        });
+        if echoed {
+            let prompt = items_of(&items, "user")
+                .into_iter()
+                .find(|item| item["text"].as_str().unwrap_or_default().contains("look at this"))
+                .cloned()
+                .unwrap_or_else(|| panic!("no prompt: {page}"));
+            assert_eq!(prompt["origin"], "agent_message", "{page}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the agent never got the image: {page}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // A missing file sends nothing, before any upload.
+    let (code, send) = agents_chat(
+        &daemon,
+        Some(&caller),
+        &["send", started, "--attach", missing.to_str().unwrap(), "--", "and this one"],
     );
     assert_eq!(code, Some(3), "{send}");
-    assert_eq!(error_of(&send)["code"], "chat.attach_send_unsupported", "{send}");
+    assert_eq!(error_of(&send)["code"], "attach.not_found", "{send}");
 
     // The MCP tools take absolute paths in `attachments`, and refuse as the CLI does.
     let (tools, results) = mcp(
@@ -1206,7 +1255,7 @@ fn an_agent_starts_a_chat_with_files_and_a_bad_file_starts_nothing() {
         &[
             (
                 "agents_chat_send",
-                json!({"target": started, "text": "and this", "attachments": [note]}),
+                json!({"target": started, "text": "and this note", "attachments": [note]}),
             ),
             (
                 "agents_chat_new",
@@ -1227,8 +1276,8 @@ fn an_agent_starts_a_chat_with_files_and_a_bad_file_starts_nothing() {
         let schema = &tool(name)["inputSchema"]["properties"]["attachments"];
         assert_eq!(schema["type"], "array", "{name}: {schema}");
     }
-    assert_eq!(results[0]["isError"], true, "{}", results[0]);
-    assert!(results[0].to_string().contains("chat.attach_send_unsupported"), "{}", results[0]);
+    assert_eq!(results[0]["isError"], false, "{}", results[0]);
+    assert_eq!(results[0]["structuredContent"]["result"]["attachments"], 1, "{}", results[0]);
     assert_eq!(results[1]["isError"], true, "{}", results[1]);
     assert!(results[1].to_string().contains("absolute"), "{}", results[1]);
     assert_eq!(results[2]["isError"], true, "{}", results[2]);

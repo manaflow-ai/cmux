@@ -47,6 +47,11 @@ pub(super) fn dispatch(mux: &Mux, request: &ParsedResourceRequest) -> Result<Val
                 body: string(fields, "body").unwrap_or_default(),
                 thread_id: string(fields, "thread_id"),
                 in_reply_to: string(fields, "in_reply_to"),
+                attachments: fields
+                    .get("attachments")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
             };
             let commit = mux
                 .agent_message_send(

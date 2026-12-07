@@ -1310,9 +1310,10 @@ impl Call {
                         .map(str::to_owned)
                         .ok_or_else(|| format!("tell: `{key}` must be a non-empty text"))
                 };
+                let files = crate::brain::tell_attachments(args)?;
                 Ok(Call::Tell {
                     id: text("id")?,
-                    message: text("message")?,
+                    message: format!("{}{files}", text("message")?),
                     key: text("key").ok(),
                     queue: args.get("queue").and_then(Value::as_bool).unwrap_or(false),
                 })

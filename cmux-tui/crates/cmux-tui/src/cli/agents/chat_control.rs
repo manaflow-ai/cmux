@@ -268,23 +268,6 @@ pub(in crate::cli) fn take_attach<'a, 'w>(
     Ok((attach, words))
 }
 
-/// Why `chat send --attach` does not run: an agent message (`agent_message.rs`) is text the
-/// cmux daemon stores and hands over under its policy, and carries no files yet.
-pub(in crate::cli) fn attach_send_unsupported() -> CallFailure {
-    CallFailure {
-        kind: FailureKind::NotRun,
-        error: json!({
-            "code": "chat.attach_send_unsupported",
-            "message": "a message to a running chat carries text only, so nothing was sent; \
-                start a chat with the files instead (`cmux agents chat new --attach FILE -- TEXT`, \
-                MCP agents_chat_new with attachments), or send the text and name the files' paths",
-            "details": {},
-            "retryable": false,
-        }),
-        idempotency_key: None,
-    }
-}
-
 /// The files `--attach` named, each checked before anything is created or sent: it exists, is a
 /// file and can be read. Relative paths are taken from the current folder. Any type and any size
 /// goes (`acpmux::attach`: Leo, 2026-10-26, files of any size and type), so neither is checked.
