@@ -1,6 +1,8 @@
 import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
+import CmuxNextDesign
+@testable import CmuxNextSettings
 @testable import CmuxNextSidebar
 import Foundation
 import Testing
@@ -140,6 +142,46 @@ struct SidebarConformanceTests {
         let grew = Double(Self.footprint) - Double(before)
         print("SIDEBAR-CONFORMANCE checks footprint: \(Int(grew / 1_048_576)) MiB over 600 checks of 100 rows (from \(before / 1_048_576) MiB)")
         #expect(grew < 64 * 1_048_576, "600 checks grew the process by \(Int(grew / 1_048_576)) MiB")
+    }
+
+    /// The mirror of `checksDoNotGrowTheProcess`: a setting every row shows, toggled through the settings file and its
+    /// controller (`sidebar.showTimestamps`), with no conformance check at all. The bench app ended in an allocation
+    /// trap inside `ObservationRegistrar.registerTracking` on that toggle (2026-12-07 03:57, cmux15): a tracking armed
+    /// again on each settings change whose old registration is neither fired nor cancelled grows a registrar's table
+    /// per toggle, or per row per toggle. The process must not grow with the toggles, at 30 workspaces or at 300.
+    @Test(arguments: [30, 300])
+    func settingsTogglesDoNotGrowTheProcess(_ total: Int) async throws {
+        let fixture = try await Fixture(total: total)
+        defer { fixture.close() }
+        let services = fixture.bench.services
+        let directory = FileManager.default.temporaryDirectory.appending(path: "sidebar-conformance-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "cmux.json")
+        try Data("{}".utf8).write(to: url)
+        let settings = SettingsController(writer: TestSettingsWriter(), registry: services.registry, design: DesignSettings.shared, fileURL: url,
+                                          managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+        await settings.reload()
+        services.settings = settings
+        defer { DesignSettings.shared.sidebarSections.showTimestamps = false }
+        func toggle(_ count: Int) async throws {
+            for index in 0..<count {
+                try await settings.set(.bool(index.isMultiple(of: 2)), at: ["sidebar", "showTimestamps"])
+                for _ in 0..<6 {
+                    fixture.bench.drain()
+                    await Task.yield()
+                }
+            }
+        }
+        try await toggle(100) // caches and pools reach their size
+        #expect(DesignSettings.shared.sidebarSections.showTimestamps == false, "the toggle did not reach the design settings the sidebar reads")
+        let before = Self.footprint, began = ContinuousClock.now
+        try await toggle(600)
+        let grew = Double(Self.footprint) - Double(before), took = ContinuousClock.now - began
+        let maps = SidebarView.perfCounters(reset: false)["row_maps"] ?? 0
+        print("SIDEBAR-CONFORMANCE settings toggles n=\(total): footprint \(Int(grew / 1_048_576)) MiB over 600 toggles (from \(before / 1_048_576) MiB), "
+              + "\(Int(grew / 600)) bytes per toggle, \(took / 600) per toggle, row_maps so far \(maps)")
+        #expect(grew < 64 * 1_048_576, "600 settings toggles at \(total) workspaces grew the process by \(Int(grew / 1_048_576)) MiB")
     }
 
     @Test(arguments: Change.allCases)
