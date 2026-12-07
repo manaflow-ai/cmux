@@ -63,7 +63,7 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     upgrade_plan: "next_pro",
     period_end_ms: END,
     meters: [
-      meter("machine_hours", "hours", 0, 375),
+      meter("machine_hours", "hours", 0, 37.5),
       meter("machines_running", "machines", 0, 8),
       meter("memory", "gib", 0, 128),
       meter("saved_machines", "machines", 0, 32),
@@ -140,7 +140,7 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     missing: [],
     account_usage: {
       version: "fixture",
-      plan: { id: "next_plus", label: "cmux NEXT Plus", price_usd: 20, upgrade_to: "next_pro" },
+      plan: { id: "next_plus", label: "cmux NEXT Plus", price_usd: 10, upgrade_to: "next_pro" },
       bars: [
         { kind: "inference_zdr", scope: "person", unit: "usd", used: 3.2, limit: 8, resets_at: END },
         {

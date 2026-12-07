@@ -247,7 +247,7 @@ test("the pricing card offers the plans a refusal names: cmux NEXT's own by defa
     "next_max",
   ]);
   expect(CLOUD_PLAN_IDS).toEqual(["next_plus", "next_pro", "next_max"]);
-  expect(CLOUD_PLANS.next_plus).toEqual({ name: "cmux NEXT Plus", price: "$20", cpu: 4, memory: 16 });
+  expect(CLOUD_PLANS.next_plus).toEqual({ name: "cmux NEXT Plus", price: "$10", cpu: 4, memory: 16 });
   expect(cloudPlanMachineWords("next_plus")).toBe("4 vCPU and 16 GB memory");
   expect(cloudPlanMachineWords("next_pro")).toBe("8 vCPU and 32 GB memory");
   expect(cloudPlanMachineWords("pro")).toBe("8 vCPU and 16 GB memory");
