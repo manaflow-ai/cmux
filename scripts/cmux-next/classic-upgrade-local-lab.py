@@ -119,6 +119,18 @@ def next_config_path(home: Path | None = None) -> Path:
     return h / ".config" / "cmux" / "cmux-next.json"
 
 
+def stable_tui_session_dirs(home: Path | None = None) -> list[Path]:
+    """Return persisted cmux-tui session dirs for the stable `cmux-app` session only (never Nightly/DEV)."""
+    h = home or Path.home()
+    root = h / "Library" / "Application Support" / "cmux-tui" / "sessions"
+    if not root.is_dir():
+        return []
+    return sorted(
+        p for p in root.iterdir()
+        if p.is_dir() and re.fullmatch(r"cmux-app-[0-9a-f]{16}", p.name)
+    )
+
+
 def default_daemon_sockets(tmpdir: str | None = None, uid: int | None = None) -> list[Path]:
     t = tmpdir or os.environ.get("TMPDIR")
     if not t:
@@ -1107,6 +1119,15 @@ def backup_real_state(lab_dir: Path, *, backup_session: bool, backup_migration: 
         if prefs.is_file():
             shutil.copy2(prefs, backup_dir / prefs.name)
             manifest["prefs_plist_backup"] = str(backup_dir / prefs.name)
+        tui_dirs = stable_tui_session_dirs()
+        manifest["stable_tui_session_backups"] = []
+        if tui_dirs:
+            tui_backup_root = backup_dir / "cmux-tui-sessions"
+            tui_backup_root.mkdir(parents=True, exist_ok=True)
+            for td in tui_dirs:
+                dst = tui_backup_root / td.name
+                shutil.copytree(td, dst)
+                manifest["stable_tui_session_backups"].append({"original": str(td), "backup": str(dst)})
 
     meta_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
@@ -1379,7 +1400,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def reset_fresh_upgrade_state(lab_dir: Path) -> dict[str, Any]:
-    """Stop stable cmux, back up real state, and clear v2.0 onboarding + migration ledger."""
+    """Stop stable cmux, back up real state, and clear v2.0 onboarding, migration ledger, and stable NEXT session."""
     lab_dir.mkdir(parents=True, exist_ok=True)
     stopped = stop_stable_cmux_instances()
     backup_real_state(lab_dir, backup_session=True, backup_migration=True)
@@ -1388,6 +1409,10 @@ def reset_fresh_upgrade_state(lab_dir: Path) -> dict[str, Any]:
     if mig.exists():
         shutil.rmtree(mig)
         removed_migration = True
+    removed_tui_sessions: list[str] = []
+    for td in stable_tui_session_dirs():
+        shutil.rmtree(td, ignore_errors=True)
+        removed_tui_sessions.append(td.name)
     cleared = clear_v2_onboarding_defaults()
     sess_path = classic_session_path()
     if sess_path.is_file():
@@ -1395,6 +1420,7 @@ def reset_fresh_upgrade_state(lab_dir: Path) -> dict[str, Any]:
     return {
         "stopped_pids": stopped,
         "removed_migration_dir": removed_migration,
+        "removed_tui_sessions": removed_tui_sessions,
         "cleared_defaults": cleared,
     }
 
@@ -1725,6 +1751,15 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 text=True,
             )
             print(f"Restored preferences domain: {STABLE_BUNDLE_ID}")
+        for entry in manifest.get("stable_tui_session_backups") or []:
+            orig = Path(entry["original"])
+            bak = Path(entry["backup"])
+            if orig.exists():
+                shutil.rmtree(orig, ignore_errors=True)
+            if bak.is_dir():
+                orig.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(bak, orig)
+                print(f"Restored stable NEXT session: {orig}")
     else:
         print("No backup manifest found to restore.")
 

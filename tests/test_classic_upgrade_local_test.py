@@ -332,6 +332,20 @@ class MigrationVerificationTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_stable_tui_session_dirs_matches_only_stable_cmux_app_session(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Library" / "Application Support" / "cmux-tui" / "sessions"
+            for name in (
+                "cmux-app-b8bbe2ca34de19a2",
+                "cmux-app-nightly-1234567890abcdef",
+                "cmux-1e154c912400a9d0",
+                "main-1f5962a2ce9803c8",
+            ):
+                (root / name).mkdir(parents=True)
+            found = [p.name for p in mod.stable_tui_session_dirs(Path(tmp))]
+            self.assertEqual(found, ["cmux-app-b8bbe2ca34de19a2"])
+
 
 if __name__ == "__main__":
     unittest.main()
