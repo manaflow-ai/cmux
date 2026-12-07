@@ -28,6 +28,7 @@ use prompt_sender::{app_pane_unproven, owner_terminal};
 mod presets;
 mod queued;
 mod session_new;
+pub(super) use session_new::new_peer;
 mod session_open;
 mod session_resources;
 mod signature;

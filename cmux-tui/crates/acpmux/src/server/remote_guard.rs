@@ -648,7 +648,17 @@ async fn check_inner(
     {
         return Err(folder_refused("cwd"));
     }
+    // A start from the local pane with an explicit peer reaches that peer's guard with
+    // the selector removed. Keep the path spelling for that daemon to resolve.
+    let app_peer_start = m == method::SESSION_NEW
+        && origin == super::Origin::LocalApp
+        && auth == super::ConnAuth::LocalApp
+        && super::requests::new_peer(params).is_some();
+    if app_peer_start {
+        check_peer_start_folders(params)?;
+    }
     let folders = !peers_folder
+        && !app_peer_start
         && matches!(
             m,
             method::SESSION_NEW
@@ -1371,6 +1381,23 @@ fn non_empty(v: Option<&Value>) -> bool {
         Some(Value::Object(o)) => !o.is_empty(),
         Some(_) => true,
     }
+}
+
+fn check_peer_start_folders(params: &Value) -> Result<(), RpcError> {
+    let absolute_path = |value: &Value| {
+        value.as_str().is_some_and(|s| Path::new(s).is_absolute() && !s.contains('\0'))
+    };
+    if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null())
+        && !absolute_path(cwd)
+    {
+        return Err(folder_refused("cwd"));
+    }
+    if let Some(dirs) = params.get("additionalDirectories").filter(|v| !v.is_null())
+        && !dirs.as_array().is_some_and(|dirs| dirs.iter().all(absolute_path))
+    {
+        return Err(folder_refused("additionalDirectories"));
+    }
+    Ok(())
 }
 
 fn folder_refused(field: &str) -> RpcError {

@@ -6,16 +6,18 @@
 
 use super::*;
 
+/// A nonempty peer selector routes this start to another daemon.
+pub(in crate::server) fn new_peer(params: &Value) -> Option<&str> {
+    mux_meta(params).and_then(|m| m.get("peer")).and_then(Value::as_str).filter(|p| !p.is_empty())
+}
+
 pub(super) async fn create(
     hub: &Arc<Hub>,
     conn: &Arc<Conn>,
     params: Value,
     fixed_id: Option<String>,
 ) -> Result<Value, RpcError> {
-    // A peer name in _meta.acpmux.peer creates the session on that daemon.
-    if let Some(peer_name) = mux_meta(&params).and_then(|m| m.get("peer")).and_then(Value::as_str)
-        && !peer_name.is_empty()
-    {
+    if let Some(peer_name) = new_peer(&params) {
         return new_on_peer(hub, conn, &params, peer_name).await;
     }
     // A self-update swap holds while this start runs (`daemon/exe_swap.rs`, bounded).
