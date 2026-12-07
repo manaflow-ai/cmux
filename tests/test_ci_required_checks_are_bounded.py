@@ -83,7 +83,7 @@ def workflow_job_routes(
         uses = job["uses"]
         if not isinstance(uses, str) or not uses.startswith(local_prefix):
             continue
-        target = path.with_name(uses.removeprefix(local_prefix))
+        target = path.parent / uses.removeprefix(local_prefix)
         if target not in workflows or "workflow_call" not in triggers(workflows[target]):
             continue
         if all(target != caller_path for caller_path, _, _ in route):
@@ -160,7 +160,7 @@ def required_check_owners(
         for route in workflow_job_routes(path, workflows):
             try:
                 context = " / ".join(
-                    context_of(job_id, job, job_path, workflows[job_path])
+                    str(context_of(job_id, job, job_path, workflows[job_path]))
                     for job_path, job_id, job in route
                 )
             except ValueError as error:
