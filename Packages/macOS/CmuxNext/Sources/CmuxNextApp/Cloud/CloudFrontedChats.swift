@@ -99,21 +99,20 @@ extension CloudFrontedChats {
         }
     }
 
+    /// The Cloud chat agent tab `tab` (a start in place begins on one) shows, by its id: a front wakes that tab's title alone.
+    private static func front(shownBy tab: TabModel, _ tabs: AgentTabStore) -> Front? {
+        tab.agentSession == nil ? nil : tabs.frontedChats.front(ofTab: tab.id) { tabs.daemonListing(tab)?.machineID }
+    }
+
     /// The Cloud tab Mac tab `tab` shows in place, as its machine's store lists it (nil once that machine is gone).
     static func shown(by tab: TabModel, services: AppServices) -> TabModel? {
-        let tabs = services.agentTabs
-        guard !tabs.frontedChats.isEmpty, let machine = tabs.daemonListing(tab)?.machineID,
-              let front = tabs.frontedChats.front(of: AgentTabKey(machine: machine, key: tab.id)) else { return nil }
-        return services.machines.session(front.machine)?.daemon.store.tab(id: front.key)
+        front(shownBy: tab, services.agentTabs).flatMap { services.machines.session($0.machine)?.daemon.store.tab(id: $0.key) }
     }
 
     /// Fallback title for a Mac tab fronting a Cloud chat whose machine isn't connected yet,
     /// so the tab strip shows the machine name (or "Cloud Chat") instead of "New Tab".
     static func fallbackTitle(for tab: TabModel, services: AppServices) -> String? {
-        let tabs = services.agentTabs
-        guard !tabs.frontedChats.isEmpty, let machine = tabs.daemonListing(tab)?.machineID,
-              let front = tabs.frontedChats.front(of: AgentTabKey(machine: machine, key: tab.id)) else { return nil }
-        return services.machines.machineName(front.machine) ?? "Cloud Chat"
+        front(shownBy: tab, services.agentTabs).map { services.machines.machineName($0.machine) ?? "Cloud Chat" }
     }
 }
 
@@ -212,16 +211,17 @@ extension CloudFrontedChats {
               let source = services.paneController(for: pane) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return }
         if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return }
         let localhost = services.remoteLocalhost, id = RemoteLocalhostService.proxyMachinePrefix + machine.id
-        guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password) else {
+        guard localhost.setProxyMachine(id, name: machine.name, port: machine.port, username: machine.username, password: machine.password, everyHost: machine.everyHost) else {
             services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return
         }
-        let cef = BrowserEngineTag.cef.rawValue, focus: FocusState.Target = url == nil ? .addressBar : .content, profile = source.signInProfile()
+        let held = services.agentTabs.cloudToolPlaces.take(chat: chat.key, browser: true) // the pane a machine tab's Cmd-Shift-L or split named, else beside the chat
+        services.agentTabs.cloudTerminals.noteBrowser(machine: id, chat: (chat.machine, chat.key)); let cef = BrowserEngineTag.cef.rawValue, focus: FocusState.Target = url == nil ? .addressBar : .content, profile = source.signInProfile()
         makeProxyBoundPage(machine: id, url: url, profile: profile.engine, services: services) { [weak source] page in
             guard let source else { return page.close() }
             var handed = false
-            let opened = placeBrowser(in: source, besideChat: true, split: nil, focusing: focus, services: services) { target, placed in
+            let opened = placeBrowser(in: held?.pane ?? source, besideChat: held == nil, split: held?.place.splitsDown.map { $0 ? SplitDirection.down : SplitDirection.right }, focusing: focus, services: services) { target, placed in
                 handed = true; localhost.expectPage(page, machine: id)
-                let made = target.newBrowserTab(url: url, engine: cef, adopting: page, background: placed != nil, profile: profile.wire, placementOwner: placed != nil) { placed?($0) }
+                let made = target.newBrowserTab(url: url, engine: cef, adopting: page, background: placed != nil, profile: profile.wire, placementOwner: placed != nil) { placed?($0); held?.landed?() }
                 if !made { page.close() }; return made
             }
             if !opened, !handed { page.close() }
@@ -238,7 +238,8 @@ extension CloudFrontedChats {
         }
     }
     static func openWebLinkIfCloud(_ url: URL, from source: PaneController?, background: Bool, revealing: Bool, adopting page: (any BrowserTab)?, prepare: (@MainActor () -> Bool)?, profile: String?, shownHere: (@MainActor (SurfaceID) -> Void)? = nil, services: AppServices?) -> Bool {
-        guard page == nil, prepare == nil, profile == nil, shownHere == nil, let source, let services, let cloud = cloudChat(shownBy: source.selectedTab, services: services), let session = services.machines.session(cloud.machine), CloudChatFocus.routesBrowserScheme(url.scheme) else { return false }
+        guard page == nil, prepare == nil, profile == nil, shownHere == nil, let source, let services, let cloud = cloudChat(shownBy: source.selectedTab, services: services), CloudChatFocus.routesBrowserScheme(url.scheme) else { return false }
+        if let v2 = services.agentTabs.views[services.agentTabs.tabKey(cloud.key, machine: cloud.machine)]?.openCloudTool(browser: true, url: url) { return v2 }; guard let session = services.machines.session(cloud.machine) else { return false } // a Cloud v2 chat's link: its machine's browser
         if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return true }
         let signIn = source.signInProfile(), localhost = services.remoteLocalhost, id = session.daemon.machineID
         makeBoundPage(for: session.daemon, url: url, profile: signIn.engine, services: services) { [weak source] made in
@@ -274,11 +275,12 @@ extension CloudFrontedChats {
             do { then(try await cache.makeCEFTab(config)) } catch { services.registry.refuse(CloudStrings.errorText(error)) }
         }
     }
-    private static func placeBrowser(in source: PaneController, besideChat: Bool, split: SplitDirection?, focusing: FocusState.Target, services: AppServices, make: @escaping LinkOpener.Make) -> Bool {
+    /// Makes a Cloud tab (a browser, or a Cloud v2 chat's machine terminal) beside the chat `source` shows, as a tab of
+    /// `source`, or in a new split of it. The split's tab is made in `source` and moved, as a link opened to the side
+    /// is: `source`'s strip never lists it on the way (``LinkOpener/openInSplit(of:edge:focusing:_:)``).
+    static func placeBrowser(in source: PaneController, besideChat: Bool, split: SplitDirection?, focusing: FocusState.Target, services: AppServices, make: @escaping LinkOpener.Make) -> Bool {
         if besideChat { return services.linkOpener.open(from: source, besideChat: true, kind: .browser, opening: .tool, focusing: focusing, make) }
         guard let split else { return make(source, nil) }
-        let handle = source.pane.handle, daemon = source.daemon, edge: PaneEdge = split == .right ? .right : .bottom
-        // task-owner: one split move for the newly opened browser tab; ends when the daemon answers.
-        return make(source) { [weak source] surface in Task { [weak source] in guard let conn = daemon.connection else { return }; _ = try? await conn.moveTabToSplit(surface, pane: handle, edge: edge, keepFocus: false); source?.workspace?.expectFocus(on: surface, target: focusing, generation: nil) } }
+        return services.linkOpener.openInSplit(of: source, edge: split == .right ? .right : .bottom, focusing: focusing, make)
     }
 }

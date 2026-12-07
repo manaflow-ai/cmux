@@ -117,10 +117,7 @@ import Testing
         }
 
         var ratioIntents: [String] {
-            intents.compactMap { intent in
-                guard case let .setSplitRatio(split, ratio, _, .ended) = intent else { return nil }
-                return "\(split.rawValue)=\(String(format: "%.4f", ratio))"
-            }
+            intents.flatMap(\.endedRatioChanges).map { "\($0.0.rawValue)=\(String(format: "%.4f", $0.1))" }
         }
 
         var layout: ScreenLayout? { content.layoutModel.screens.first?.layout }
@@ -130,10 +127,7 @@ import Testing
         }
 
         var widthIntents: [String] {
-            intents.compactMap { intent in
-                guard case let .setColumnWidth(column, _, width, _, .ended) = intent else { return nil }
-                return "\(column.rawValue)=\(width)"
-            }
+            intents.flatMap(\.endedWidthChanges).map { "\($0.0.rawValue)=\($0.1)" }
         }
     }
 

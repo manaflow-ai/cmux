@@ -330,9 +330,10 @@ extension AgentPaneTransport {
 
     /// The frame's paths against the pane's roots and the folders the user added.
     private func checkPathsInScope(_ box: FrameBox) async -> Result<[String], AcpmuxPathPolicy.Refusal> {
-        let scope = AcpmuxPathPolicy.Scope(roots: roots(), gestureRoots: gestureRoots(), fillCwd: primaryRoot(),
+        var scope = AcpmuxPathPolicy.Scope(roots: roots(), gestureRoots: gestureRoots(), fillCwd: primaryRoot(),
                                            agentHome: agentHome(), home: homeFolder, granted: addedRoots,
                                            workspaceID: workspaceID(), inheritedCwds: inheritedFolders())
+        scope.endsTerminal = endsTerminal
         return await Self.checkPaths(box, scope: scope)
     }
 
@@ -629,6 +630,9 @@ extension AgentPaneTransport {
         }
         if let method = facts.method {
             sessions.sent(method: method, id: facts.pageID, handoff: facts.handoffId, owned: facts.foreignSource)
+        }
+        if facts.method == "session/prompt" {
+            lastPromptSentMs = UInt64(max(0, (Date().timeIntervalSince1970 * 1000).rounded()))
         }
     }
 }

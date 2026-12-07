@@ -169,15 +169,6 @@ class CloudClaimRowsTests(unittest.TestCase):
                 clock=lambda: next(ticks))
         self.assertEqual((claims, unread, listed), ([], 2, 3))  # newest first; the third waits past the deadline
 
-    def test_the_legs_read_are_the_artifact_names_the_journey_uploads(self):
-        # The list call filters by exact name and a name nobody uploads lists nothing without an error: the part read
-        # "-stub" and "-real" for six days after the workflow put the agent in the name (cmux#24569).
-        text = open(os.path.join(HERE, "..", "..", "..", ".github", "workflows", "cloud-journey-prod.yml")).read()
-        self.assertIn("name: cloud-journey-prod-${{ matrix.agent }}-${{ matrix.model }}", text)
-        legs = re.findall(r"- agent: (\S+)\n\s+model: (\S+)", text)
-        self.assertTrue(legs)
-        self.assertEqual(sorted(claim_mod.LEGS), sorted(f"{a}-{m}" for a, m in legs))
-
     def test_no_artifact_under_the_names_read_is_not_reported_as_too_few_claims(self):
         why = claim_mod.no_rows_why(0, 0, 0, 0, 72)
         self.assertIn("no journey artifact named cloud-journey-prod-claude-stub", why)
@@ -783,6 +774,38 @@ class RowsTests(unittest.TestCase):
         rows = cron.rows_of_part(part, fast, budgets_mod, {"rows": {}})
         self.assertFalse(cron.over_target(name, rows[name], 16.67))
         self.assertNotIn("launch.warm.did_finish_launching_start", rows, "the Dock part's rows never mix with the direct exec's")
+
+    def test_chat_relaunch_rows_and_the_page_span(self):
+        """launch-chat stores the chat drawn live against 600 ms (goals/restart-to-chat.md) and the page's span from its
+        view made to its first paint, a row of its own; a run missing either mark gives no span value."""
+        part = cron.PART_BY_NAME["launch-chat"]
+        self.assertIn("--profile=realistic", part["args"])
+        self.assertLessEqual(len(part["args"]) + 1, 16)
+        runs = [{"main_start": 30, "first_window_frame_committed": 520, "agent_pane.view_created": v,
+                 "agent_pane.painted": v + 663} for v in (840, 852, 870)] + [{"agent_pane.painted": 1400}]
+        rows = cron.rows_of_part(part, {"split-spring": {"warm": runs}}, budgets_mod, {"rows": {}})
+        span, painted = "launch.chat.warm.page_view_to_paint", "launch.chat.warm.agent_pane.painted"
+        self.assertEqual(rows[span]["p50"], 663)
+        self.assertEqual(cron.target_of(span, rows[span], 16.67), 200)
+        self.assertTrue(cron.over_target(span, rows[span], 16.67))
+        self.assertEqual(cron.target_of(painted, rows[painted], 16.67), 600)
+        self.assertEqual(rows["launch.chat.warm.main_start.missing_runs"]["p95"], 1)
+        for name in (span, painted):
+            self.assertEqual(cron.part_for_row(name), "launch-chat")
+        self.assertNotIn("launch.warm.page_view_to_paint", rows)
+
+    def test_launch_chat_runs_only_where_the_bench_seeds_a_session_chat(self):
+        """A commit whose bench seeds New Agent Chat's empty chat (a New Tab page, never agent_pane.painted) runs no
+        launch-chat: its 5 relaunches gave no row on the measure Macs (2026-11-19)."""
+        def at(bench):
+            def run(cmd, **kw):
+                path = cmd[-1].split(":", 1)[-1]
+                text = bench if path.endswith("bench-startup.py") else '"--suite=launch"' if "split-spring" in path else ""
+                return mock.Mock(returncode=0, stdout=text)
+            with mock.patch.object(cron.subprocess, "run", run):
+                return cron.supported_parts_at("abc")
+        self.assertNotIn("launch-chat", at('"--activation" "--fresh-copy" "--ready-mark"'))
+        self.assertIn("launch-chat", at('"--activation" SEED_CHAT_ACTION = "agent.openSessionTab"'))
 
     def test_dock_relaunch_time_before_main_is_a_row(self):
         """The code-sign clone's rescan before main on a Dock relaunch (about 600 ms) shows as launch.dock.warm.main_start

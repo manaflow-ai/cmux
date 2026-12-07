@@ -248,7 +248,7 @@ final class HomeService {
             if self?.settleNotice != text { self?.settleNotice = text }
         }
         watchReplies()
-        DebugTimings.markLaunch("home.chief_owner_start"); chief.start()
+        DebugTimings.markLaunch("home.chief_owner_start"); chief.start(debugTunablesFile: services.debugSettings.fileURL)
         let local = services.machines.local
         let auth = services.cloud.auth
         let chief = chief
@@ -261,9 +261,12 @@ final class HomeService {
                 guard let self, let connection else { continue }
                 ensureHomeWorkspace(connection)
                 // The Chief's daemon link names this connection's socket, known only once it is up.
-                if homeWasOpened { publishAppLinks() }
+                // Before Home opens, links no running app holds are taken too (the Chief's agents
+                // outlive the app that published them).
+                if homeWasOpened { publishAppLinks() } else { claimUnclaimedAppLinks() }
             }
         }
+        observeActivation()
         observeChiefEngine()
         observeChiefTeleport()
         observeFeedRows()

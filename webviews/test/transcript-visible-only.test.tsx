@@ -3,8 +3,8 @@
 // other list surfaces prove this in their own `*-visible-only.test.tsx`; the transcript had only the
 // gallery's "Fixture did not exercise virtualization" check, which a small fixture can pass.
 // Leo, 2026-11-28: "we draw the visible area, right? Like, that's what we're supposed to do. ...
-// there are so many places where I'm pretty sure we're just, like, drawing the whole fucking list.
-// And we need to be able to, like, guard against that shit."
+// there are so many places where I'm pretty sure we're just, like, drawing the whole list.
+// And we need to be able to, like, guard against that stuff."
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "./support/domTeardown";

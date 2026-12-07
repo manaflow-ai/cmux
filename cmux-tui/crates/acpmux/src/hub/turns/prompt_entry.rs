@@ -30,6 +30,14 @@ impl Hub {
         steer: bool,
         mut opts: PromptOptions,
     ) -> Result<Value, RpcError> {
+        // A chat that moved to another daemon (its tombstone, `transfer_out.rs`) never runs a
+        // prompt here: it answers where it went at once, so a sender follows it (the outbox's
+        // `Next::Moved`). Before this, a prompt waited for admission behind the tombstone's own
+        // inbox notice first and was refused `retry.busy` (2026-12-07: a message to `chief`,
+        // whose chat had moved to another machine, bounced as busy).
+        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
+            return Err(crate::hub::transfer_out::moved_error(&to));
+        }
         let mut blocks = blocks;
         // A person's own prompt opens the task a fresh reviewer reads at its end (`fresh_review.rs`).
         if client != "acpmux" && opts.provenance.is_none() && opts.agent.is_none() {
@@ -121,9 +129,6 @@ impl Hub {
             // entry (the ledger is only for client-supplied idempotency keys).
             let generated_id = uuid::Uuid::now_v7().to_string();
             opts.prompt_id = Some(generated_id.clone());
-            if let Some(text) = opts.coach.take() {
-                self.coach_prompt(session, &generated_id, &text);
-            }
             ensure_message_provenance(&mut opts, &session.id);
             let message = message_context(self, session, &blocks, &opts, &generated_id);
             embed_message_context(&mut opts, message.as_ref(), &session.id);
@@ -228,10 +233,6 @@ impl Hub {
             }
             Ok(outcome) => outcome,
         };
-        // A client's resend of this id was answered above: the coach counts the prompt once.
-        if let Some(text) = opts.coach.take() {
-            self.coach_prompt(session, &prompt_id, &text);
-        }
         // A chat that moved here (a Mac-first turn handed to its Cloud machine) reads its log
         // for every client prompt id, as a resend does: the turn the other host ran is answered
         // from its record, never run again (`moved_prompt_fence.rs`).

@@ -111,12 +111,15 @@ public final class AgentPaneStartFolders {
     /// (`confirm`, reason `home`): an agent there can read all of it, and macOS asks for Photos,
     /// Documents and more. The answer (`confirm`) spends its click's gesture and makes the home
     /// folder a root, so the chat starts there at once. `/` and the folders above the home folder are refused (reason `root`).
-    func use(_ path: String, confirm: Bool, transport: AgentPaneTransport) async -> [String: Any] {
+    /// `gestureSpent`: the caller already spent the person's click on this pick (a GitHub checkout's clone, New
+    /// Worktree), so the folder is granted on that click: a clone can outlast the gesture's lifetime, and asking for a
+    /// second gesture left the checkout outside the pane's roots (cmux#76281). Never covers the home folder's answer.
+    func use(_ path: String, confirm: Bool, transport: AgentPaneTransport, gestureSpent: Bool = false) async -> [String: Any] {
         let homeFolder = transport.homeFolder
         // The store's rules when the daemon has them (cx-9aps): it names the folder or why not.
         if let resolve, let answer = await resolve(path) {
             if answer.kind == .seed, let cwd = answer.cwd {
-                await Self.grantPicked(cwd, transport: transport)
+                await Self.grantPicked(cwd, transport: transport, gestureSpent: gestureSpent)
                 return AgentPaneReply.success(["status": "ok", "cwd": cwd])
             }
             // An agent-home folder picked itself (cx-djoj7): the store names it as the chat's.
@@ -144,7 +147,7 @@ public final class AgentPaneStartFolders {
         }.value
         guard let folder = canonical else { return AgentPaneModel.transportFailure(.pathInvalid) }
         guard AgentHome.isHomeOrAbove(folder, home: home) else {
-            await Self.grantPicked(folder, transport: transport)
+            await Self.grantPicked(folder, transport: transport, gestureSpent: gestureSpent)
             return AgentPaneReply.success(["status": "ok", "cwd": folder])
         }
         guard let home, folder == home else { return AgentPaneReply.success(["status": "refused", "reason": "root", "cwd": folder]) }
@@ -187,10 +190,11 @@ public final class AgentPaneStartFolders {
     /// Mac) still makes the folder a root: a folder under home is the chat's own to start in, as
     /// the relay's `session/new` takes it (``AgentPaneTransport/startsFreely(_:)``, cmux#74853);
     /// only its trust answer and the gesture's carry to the first prompt wait for a gesture.
-    private static func grantPicked(_ path: String, transport: AgentPaneTransport) async {
+    /// `gestureSpent`: the caller's own check already spent this pick's click.
+    private static func grantPicked(_ path: String, transport: AgentPaneTransport, gestureSpent: Bool = false) async {
         // The store's spelling is not always the canonical one the relay compares (a symlink).
         guard let folder = await Task.detached(operation: { AcpmuxPathPolicy.canonical(path) }).value else { return }
-        let gesture = transport.gestures.consume()
+        let gesture = gestureSpent || transport.gestures.consume()
         await transport.grantPicked(folder, carryGesture: gesture, trust: gesture)
     }
 
