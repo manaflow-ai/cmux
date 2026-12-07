@@ -54,6 +54,6 @@ extension CEFHostView: ParkingObserver {
 }
 
 extension CEFTabContentView: ParkingObserver, RevealPreparable {
-    func parkingDidChange() { CEFHiddenDiscipline.flushContainer(self) }
+    func parkingDidChange() { parkingChanged() }
     func prepareForReveal(targetRect: CGRect, scale: CGFloat) { CEFHiddenDiscipline.prepareForReveal(self, targetRect: targetRect) }
 }
