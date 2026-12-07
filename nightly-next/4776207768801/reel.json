@@ -1,0 +1,933 @@
+{
+  "version": 1,
+  "build": "4776207768801",
+  "notes": "notes/4776207768801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76221,
+      "title": "Cloud v2: gone-VM chats end, git in every worktree, and the v1 CI is removed (one PR)",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76221/hv-a769af384e3f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76267,
+      "title": "cargo groups: no giant lock when the budget holds both fat-LTO bins (64 GiB or more)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76108,
+      "title": "Side-lane label tests follow #75070's folded routing variables",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76227,
+      "title": "ci: guard depth-limited fetches in pr-route-shadow.sh behind is-shallow-repository (base red from #76135)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76157,
+      "title": "Agent bridge contract: list annotations.changed, and fail a served op missing from it on its PR",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76331,
+      "title": "chore(settings): hide transparency row for now",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76268,
+      "title": "iOS: every warning toast leads with the warning triangle",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75594,
+      "title": "cmux-remote-browser-host: enable Chromium sandbox and helper sandbox context (CMUX-2525)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75696,
+      "title": "security(updater): hybrid ML-DSA-87 Sparkle archive verification, one-way ratchet & freshness ceiling (CMUX-2531)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75940,
+      "title": "Files Home: the search's matches are a ui/DrivenList of options (ui-review)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75798,
+      "title": "acpmux chat text: a change reads only the chats it names, not every chat",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75798/hv-1579caa6cb4c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76265,
+      "title": "base red: linux tooling tests green again (host.sh here-strings, nightly refresh runner, ghostty submodule for shell guards)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76182,
+      "title": "git-cache: bound the mirror, fall back to github.com past it",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76182/hv-d6dbaa3dc190-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76269,
+      "title": "iOS perf dashboard: the switch off cannot end the app, the page's status line works, bench runs can post to it",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75726,
+      "title": "ci: fold cmux-rd-windows-host-build into cmux-rd-windows (ci-v2 row 3)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75492,
+      "title": "tests: nightly delivery concurrency follows #75070's fold of the one-mini switch (base red)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76094,
+      "title": "ci: NIGHTLY jobs ask for the nightly-only label, not cmux-linux",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75898,
+      "title": "Machine chip: a failed move's detail sits on --grid-half-step, not a 2px literal",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76229,
+      "title": "iOS chat: no chevron on a row with nothing to open; a chat's first frame no longer hangs the app",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75896,
+      "title": "Settings search: the clear button and the sidebar results are ui/Button, drawn as before",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75896/hv-271db80f0522-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76276,
+      "title": "nightly: the webview checks run only the blocking ones; lint-class checks stay PR-time",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74968,
+      "title": "acpmux parity gate: CMUX_ACPMUX_TRACE_BENCH=1 keeps every stand-in model request, timed, per side",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74947,
+      "title": "scripts: datetime.utcnow() -> datetime.now(timezone.utc)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 45449,
+      "title": "cmux-tui-core: agent-transfer receive keeps the acpmux starter's error (#31209)",
+      "author": "cmux-agent[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/45449/hv-de0f1eda4c9a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 74891,
+      "title": "Move four unused CI tools out of scripts/ci",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76202,
+      "title": "Batch reds: base autofix regenerates the wire manifests; mobile host matrix and link browser tests",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76115,
+      "title": "CEFSidePanelController: a refresh the Task runs after the runtime is gone no longer aborts the process",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76149,
+      "title": "Check the golden ref write: re-read the ref, fail the step if it did not move",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76248,
+      "title": "fix(next): a daemon handoff holds Settings writes and other requests at most 5 s, not until every request ends",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76100,
+      "title": "persisted-formats: register four webviews storage keys and the cmux-tui project cache",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76100/hv-9c3bf5d771d4-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76232,
+      "title": "ci: secret-holding jobs run owned-only; refuse any secret on an overflow runs-on",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76219,
+      "title": "settings: Cloud models and Your connections load on first open (a pre-read push no longer stands in for the read)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76201,
+      "title": "Folder picker: no Cloud mirror folders, lease names or failed-start folders (cmux#76192)",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76201/hv-2081b8265b12-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76253,
+      "title": "Session Info: the machine row names the machine and where it runs, no move dropdown, no false Waking",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76253/hv-e4c00f329008-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76211,
+      "title": "test(ios-sim): the UI profile harness takes the script's boot helpers and real scripts",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75214,
+      "title": "docs/privacy.md: describe the iPhone app's diagnostic and usage telemetry",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74957,
+      "title": "ios: observability for the iPhone app (uplink, backend to Axiom, ledger, latency, resources, Sentry, Settings Help)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76116,
+      "title": "ci(cmux-next): the merged-unverified record labels the pull request through REST, not gh pr edit",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76285,
+      "title": "cmux next: cmd-shift-n opens a separate window",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76212,
+      "title": "iOS terminal: an armed modifier key lights only itself, not the keys beside it",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76212/keyglass-recording-ios27.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76272,
+      "title": "base red: daemon-takeover-v1 is an optional daemon capability (catalog entry from #75717)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76250,
+      "title": "Diff viewer: remove the Brief row and its acpmux review_brief",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76174,
+      "title": "cmux-next-head-compile: read the cmux-linux overflow switch on both jobs",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76246,
+      "title": "cmux-tui artifacts: let a feat-cmux-next tree build finish, then build the head (run to completion)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76263,
+      "title": "signer-key-handoff: also carry the NEXT Sparkle key and the nightly-next R2 keys (RFD 0265 native train)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76260,
+      "title": "swiftpm prefetch: download a cold store's artifacts at once (33 min to about 9 on the NIGHTLY)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76163,
+      "title": "cmux autocloud: a chat with no target that stays here says why and the fix",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76167,
+      "title": "cmux next: antigravity background commands show in the composer",
+      "author": "Lucas Ribeiro",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76167/hv-5b63cecb6637-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 74151,
+      "title": "acpmux: a move cut before its receipt leaves no copy on the target",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74151/hv-3e3895cddfd6-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76258,
+      "title": "nightly: macOS matrix legs wait for the DMG off the VM hosts, bound each phase to ~20 min, report hung at <phase>; due counts the legs so it runs once a day",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75893,
+      "title": "Next step card: Type your answer's send arrow on ui/Button, bare (surface-bypass)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75893/hv-003fefe57073-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 72796,
+      "title": "CI: reuse prepared dependencies in the web bundle matrix",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75910,
+      "title": "Settings Billing: a team admin's member rows mount only near the viewport (unbounded-list-maps base red from #75292)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75910/hv-082200670159-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76195,
+      "title": "ci: widen fast-tier cargo source cache key",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76193,
+      "title": "iOS: Caret Trace dev switch records the composer caret to a rolling file",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74312,
+      "title": "ci: next-autoland's full-ci pulse on a ready head runs the landing tier (eager land tier)",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75839,
+      "title": "Resolve the agents environment off the main thread (hang 40be171618)",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76156,
+      "title": "base red: PrReadsPool reviews backend.yml vitest-affected-shadow read",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75916,
+      "title": "Files and the split dock: 80 and 120 ms transitions name their motion steps (check:design-tokens)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76150,
+      "title": "base red: pr-red-checks-compile ends on the full label guard",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76140,
+      "title": "base red: ios-live host.sh has no here-string and a portable mktemp",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76158,
+      "title": "base red: the universal nightly cache check reads #75070's folded route",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75905,
+      "title": "Live line: why a Cloud chat's link ended is a ui/Tooltip, not a title (surface-bypass)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75905/hv-ea803c7c3b67-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75633,
+      "title": "acpmux: a superseded daemon, or a start that cannot become owner, exits within a bound",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75633/hv-422e5cb681db-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75904,
+      "title": "Queued row: Stop & send says what it stops in ui/Tooltip, not a title (surface-bypass)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75904/hv-84b8db72e872-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75899,
+      "title": "Session Info machine chooser: the check's height reads the control line height with no 18px fallback",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75899/hv-81a07dd18c76-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75894,
+      "title": "Prompt hover row: the dimmed Edit on ui/Button and ui/Tooltip (surface-bypass)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75894/hv-04b6ee3a747d-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75892,
+      "title": "Included models hint: See how and the X on ui/Button, bare (surface-bypass)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73711,
+      "title": "transfer_cli move_matrix: a zombie agent counts as hibernated",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75879,
+      "title": "Cloud limit card, consent and turn-refused notice: shared ui/Button, bare (surface-bypass)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75879/hv-e6a5a4277a3d-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75912,
+      "title": "New Tab: the composer lift's cap reads the resting padding it lifts from (design-tokens base red from #75371)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75912/hv-69e628c3687f-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 74836,
+      "title": "measure: move-trial builds one commit's app, cmux-tui and acpmux, times Move to Cloud and back, and reaps what it made",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71999,
+      "title": "tests: reap a test's leaked signal.pause() trees (process_gone.tagged)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75897,
+      "title": "Settings search: a row's switch and menu faces are ui/Button, as the controls they stand for",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75897/hv-bb371846a228-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75599,
+      "title": "iPhone sign-in: the email sheet slides down over setup, every route hands off with one motion",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75599/after-rm-email-dark-quarter-speed.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76217,
+      "title": "ci: let secret-free pr-control and gate jobs overflow; refuse a secret on an overflow runs-on",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76018,
+      "title": "iOS Workspaces: the list as #74845 left it; the app-drawn scroll indicator of #75459 is removed",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75900,
+      "title": "Markdown outline: a dash is one --cmux-hairline-ring thick, not a 1px literal",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75900/hv-c5ea69094209-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76126,
+      "title": "tests: the iPhone Rust reach test drops the culprit #73277 took out of the FFI",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76051,
+      "title": "Report screen sharing readiness from the Mac daemon",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76051/hv-24350f940d6c-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76247,
+      "title": "fix(webviews): chat rows keep their measured height mid-scroll",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76241,
+      "title": "fix(agent-pane): bind a waiting question when the chromium key channel gets ready",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75906,
+      "title": "Cloud environment sheet: a row's value and the default's name in ui/Tooltip (surface-bypass)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75906/hv-2994b2fe5bca-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76132,
+      "title": "base_red_excuse: read ws-check's own groupless steps, so main's JSON-parse red is excused",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76238,
+      "title": "fix(onboarding): no make cmux yours window at launch",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75546,
+      "title": "CI services: random host ports, so jobs sharing a runner host never collide on 5432",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76234,
+      "title": "ios-live: pair up remakes the phone after the Mac build, as the hold restarts",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75965,
+      "title": "fix(acpmux): observe Darwin relay writer closure",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75965/hv-1d9312e97b25-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76230,
+      "title": "nightly fallback: take any published tree that covers the app, not only identical daemon-capabilities.json",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76146,
+      "title": "wire manifests: regen acpmux.json and cmux-remote.json (post-merge batch red)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76146/hv-57f5275e3747-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75645,
+      "title": "acpmux session move: show sync progress in the move status",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75645/hv-0029b5935177-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75500,
+      "title": "cmux-next: harden CEFSwitches Variations guard against case/dash bypass and empty-signature switch (CMUX-2539)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75643,
+      "title": "Daemon never runs from a Sparkle staging copy; app try replaces such an owner",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76207,
+      "title": "cloud-move-matrix: run the script at script_at or build_at, not only feat-cmux-next",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76101,
+      "title": "iOS persisted formats: restore the conversation history fixture test #73277 dropped (base red)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76099,
+      "title": "Retry transient nightly-next R2 verification",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70856,
+      "title": "ci: the nightly's runtime-only capability check runs in every PR's static checks",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75717,
+      "title": "feat(cmux-tui): warm daemon takeover (RFD 0082 path 4): no output lost across an owner restart",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72365,
+      "title": "Fix NEXT: a new chat with no pick starts Local, not Auto",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72365/hv-a4d9cc9e39dc-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75380,
+      "title": "cloud chat proof: a CI model stub marker sets the start's team route and delivered login aside",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75380/hv-f1c1d57ae9f8-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75941,
+      "title": "notices: read the git crate source from the source cache and verify kept sources by hash",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76183,
+      "title": "cloud-move-matrix: read both acpmux sides when a move says no acpmux",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76181,
+      "title": "measure: cloud-move-matrix adds the cmux models Claude profile without --command",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76154,
+      "title": "base red: SigningOnCmux15Test reads republish and the uploads on the reserved nightly label",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75481,
+      "title": "setup-cmux-tui-rust: install job targets with the toolchain; a read-only toolchain without them uses a private home",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71650,
+      "title": "acpmux: build each line searcher once; subagent open 4-5x faster",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71650/hv-7b5d386024a3-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76134,
+      "title": "ci: test_nightly_owned_minis_only follows the nightly label move to cmux-gcp-nightly-x64",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75167,
+      "title": "acpmux: hand an initialized client its connection and state at a take-over (RFD 0082 path 3)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75167/hv-f792ea30b7e5-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75943,
+      "title": "acpmux hub carrier: a daemon that handed its listeners over refuses new acpmux streams; the dialer waits for its kept circuit to close (RFD 0082 path 5)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75943/hv-f87e0634ad4f-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76109,
+      "title": "ci: the ios-kit step names the five cmux-tui crates CmuxMobileLinkFFI now compiles (base red)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76187,
+      "title": "cmux-config: the T45 restore takes no config lock without a settings file (base red: cmux_next_ daemon tests idle_wakeups)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75733,
+      "title": "nightly-next tick: a commit whose own cmux-tui tree is missing 15 min after it lands is requested on the newest published tree (RFD 0021 step 1)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75673,
+      "title": "ci: tree workflow's nightly jobs keep the nightly label on every attempt; one runner variable for all",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69541,
+      "title": "cmux-tui: the app launcher replaces an owner of a deleted state dir",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69541/hv-80d985340b9a-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76124,
+      "title": "owner route: an area is held by an owns= tag only, never a name or a commit",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76129,
+      "title": "cloud: a started chat on an included model lists the others; the entry is named cmux",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76129/hv-f87e6d5a5536-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 75865,
+      "title": "CEF 159.0.8154.59 roll (arm64 + x86_64) and enforce security build flags (CMUX-2523, CMUX-2537)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75951,
+      "title": "app-ffi-repin: a head with checks still queued or running is kept to 120 min even with a failed check",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76133,
+      "title": "cloud: the pricing proposal's Plus is $10; the billing page's Upgrade leads when running low",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76152,
+      "title": "ios-live: pair phones are iPhone 17 Pros on the newest runtime, pair tap/tree work, runtimes stay under disk pressure",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76112,
+      "title": "TabStripFirstTabEvenGap and TabStripNarrowPane open a 2x window, as the other half-point strip suites do",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75926,
+      "title": "Benchmark sidebar scrolling and long-chat return under load (c-91a0f6c680)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75926/hv-89a3a3bad3a4-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76048,
+      "title": "signer pick: skip reserved hosts (NIGHTLY_NEXT_SIGNER_EXCLUDE)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 49730,
+      "title": "perf cron: launch-chat seeds a chat with a session and gets its part back",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76128,
+      "title": "iOS kit tests: the Mac conversation loader's tests compile only for iOS, like the loader",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74280,
+      "title": "acpmux: prune ended bg tasks past 500; store pressure stops futile rewalks",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74280/hv-158402fdc83f-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 68440,
+      "title": "Partial folder note shown to the agent in the repo-sync PreToolUse callback (RFD 0206)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71264,
+      "title": "ObservedMap: one registrar, a cached key path per key (hang 9d86377841)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71264/hv-7a3901843e14-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76135,
+      "title": "ci: pr-route-shadow.sh, the pr-router route as a controller step",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76110,
+      "title": "crash-notice probe: record what an unanswered NIGHTLY launch looked like",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76059,
+      "title": "iOS App Review gate: the three base reds are the walk, not the app",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71615,
+      "title": "inference gateway: a refused call's line names its Retry-After",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71615/hv-e04f2c4b0f4c-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76106,
+      "title": "ci: fix three base reds in test_cmux_next_route.py (overflow runs-on, glob reads, Settings spare suite)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76020,
+      "title": "ci: let the acpmux protocol IR job finish a cold build and save it",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75344,
+      "title": "ci: fix feat-cmux-next linux base red (acpmux shard gates, daemon member routes)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75344/hv-786e843afe6f-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 71714,
+      "title": "coord-sim fanin: workers_ab.sh, host runtime workers A/B with an h00 profile (sessions-2000)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71714/hv-7ca757641fbf-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76147,
+      "title": "ci: gate and routing jobs read CI_GATE_LINUX (rename of CI_OVERFLOW_LINUX_NS)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75724,
+      "title": "vault-edge-e2e: skip with a reason when the vault's Freestyle switch is on",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76122,
+      "title": "changed_test_files: a failing run's log names each failing test",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76170,
+      "title": "fix(settings): show each accent color once in the swatch row",
+      "author": "Lucas Ribeiro",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76170/hv-23c04bb64e25-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 76168,
+      "title": "feat(settings): show recent wallpapers on the background shelf",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    }
+  ]
+}
