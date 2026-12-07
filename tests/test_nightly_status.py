@@ -39,6 +39,34 @@ class ClassifyTest(unittest.TestCase):
         for job, step, text, want in cases:
             self.assertEqual(ns.classify(job, step, text), want, (job, step, text))
 
+    def test_the_signatures_of_the_seven_days_to_2026_12_04(self) -> None:
+        """One case per recurring signature in the 136 failed or cancelled nightly-next runs of 2026-11-27..12-04."""
+        cases = [
+            ("nightly-next-one", "Build nightly app (Release)",
+             "error: unexpected service error: The Xcode build system has crashed. Build again to continue.", "flake"),
+            ("close-nightly-failure-issue", "Close the nightly failure issue",
+             "##[error]rate-limited until 06:55Z; not waiting 2148 s: the job ends first", "infra"),
+            ("nightly-next-hedge", "Set up runner",
+             "##[error]glaeda-cmux-runner-hook: refused: untrusted: NEXT nightly needs its exact head", "infra"),
+            ("nightly-next-one", "Bundle the cmux-tui client",
+             "error: tree 4ee3c8e5e553d3de3dbf87b17119ac7568b9d81d is not published, no candidate", "infra"),
+            ("nightly-next-one", "Bundle the OptChat Chief and the iPhone host",
+             "error: the 'cargo' binary, normally provided by the 'cargo' component, is not applicable to the "
+             "'1.95.0-aarch64-apple-darwin' toolchain", "pin-drift"),
+            ("nightly-next-one", "Build Ghostty CLI helper",
+             "error: error: cannot execute tool 'metal' due to missing Metal Toolchain", "infra"),
+            ("nightly App Store shelf", "Every Discover listing installs and shows something, on the build commit",
+             "error: could not parse/generate dep info at: /cache/work/x", "infra"),
+            ("nightly App Store shelf", "Every Discover listing installs and shows something, on the build commit",
+             "error[E0365]: `ChatName` is private, and cannot be re-exported", "product"),
+            ("nightly-next-one", "Generate third-party notices (cmux-next)", "##[error]notices failed (status 1)",
+             "product"),
+            ("nightly-next-one", "Build nightly app (Release)",
+             "##[error]xcodebuild failed with status=65\n##[error]cannot find 'AccountsModel' in scope", "product"),
+        ]
+        for job, step, text, want in cases:
+            self.assertEqual(ns.classify(job, step, text), want, (job, step, text))
+
     def test_every_rule_names_a_known_class(self) -> None:
         rules = json.loads((ROOT / "scripts/ci/nightly-steps/nightly-cause-classes.json").read_text())["rules"]
         self.assertTrue({r["class"] for r in rules} <= {"product", "pin-drift", "gate-infra", "infra", "flake", "other"})
@@ -55,6 +83,26 @@ class FirstFailureTest(unittest.TestCase):
         ]
         job, step = ns.first_failure(jobs)
         self.assertEqual((job["name"], step), ("nightly-next-one", "Build nightly app (Release)"))
+
+    def test_stale_pin_lines_the_build_repinned_past_are_not_the_failure(self) -> None:
+        """Run 47262057604: the op check named the committed pin stale, the build then linked its own FFI release
+        and passed the check; the failure was a Swift compile error later in the log (the #72807 revert)."""
+        stamp = "2026-12-04T03:55:00.0000000Z "
+        log = "\n".join(stamp + line for line in [
+            "gh-refused\t2026-12-04T03:29:20Z\tNightly macOS build\tnightly-next-one\t403\tprimary\tgh api x",
+            "red: Packages/macOS/CmuxNext/Sources/A.swift: stale-in-pin op 'base_y' (line 97)",
+            "app FFI tip pin: this build links cmux-app-ffi-719056ab (HEAD's FFI sources), not the committed 5a4c3123",
+            "app-ffi-op-pin: ok: all 507 Swift-called FFI ops are present",
+            "    private func recordFailure(_ key: WorkspaceKey, _ error: Error) {",
+            "    if plan?.refused == true { failed(x) }",
+            '    echo \\"error: WindowRulesWireTypesPlugin needs Python 3.10+\\" >&2',
+            "/src/WorkspaceContentView.swift:63:17: error: nonisolated deinitializer 'deinit' has different actor isolation",
+            "##[error]xcodebuild failed with status=65; build errors and resource diagnostics follow",
+        ])
+        lines = ns.error_lines(log)
+        self.assertNotIn("stale-in-pin", " ".join(lines))
+        self.assertIn("nonisolated deinitializer", lines[0])
+        self.assertEqual(ns.classify("nightly-next-one", "Build nightly app (Release)", "\n".join(lines)), "product")
 
     def test_runner_hook_lines_are_not_errors(self) -> None:
         log = ("2026-12-04T01:37:01.2474510Z glaeda-cmux-runner-hook: it waits 3600 s at most ... then is refused\n"
