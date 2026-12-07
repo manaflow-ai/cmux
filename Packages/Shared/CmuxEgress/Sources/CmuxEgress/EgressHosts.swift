@@ -98,6 +98,7 @@ enum EgressHosts {
         "gateway.ai.cloudflare.com",
         "generativelanguage.googleapis.com",
         "geocoding-api.open-meteo.com",
+        "github-production-user-asset-6210df.s3.amazonaws.com",
         "github.com",
         "gitlab.com",
         "herdr.dev",

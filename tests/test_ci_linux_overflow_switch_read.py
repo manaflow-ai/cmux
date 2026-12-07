@@ -22,7 +22,7 @@ fails; a count that drops, or a workflow that is deleted, needs no edit here. Th
 
 - a label list with a capability (`fromJSON('["cmux-linux","cmux-has-netem"]')`): the job needs a host with
   netem or Docker set up, which the overflow label does not promise;
-- a nightly or retry pin ahead of `cmux-linux` (`... && 'cmux-gcp-nightly-jit-x64' || ... || 'cmux-linux'`) and a
+- a nightly or retry pin ahead of `cmux-linux` (`... && 'cmux-need-secret-nightly' || ... || 'cmux-linux'`) and a
   conditioned `&& 'cmux-linux'` arm: a placement, each with its own reason next to it;
 - a bare `runs-on: cmux-linux` and a matrix value: no owner guard to put the switch behind yet;
 - language-boundaries.yml, which changes only with its own approval (.github/language-boundaries.toml);

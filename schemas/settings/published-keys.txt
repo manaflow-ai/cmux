@@ -448,6 +448,7 @@ cloud.autoCloud
 cloud.backend
 cloud.defaultImage
 cloud.defaultMachineSize
+cloud.githubAuthMode
 cloud.newWorkspaceFolder
 cloud.newWorkspacesInCloud
 cloud.turnCheckpoints
