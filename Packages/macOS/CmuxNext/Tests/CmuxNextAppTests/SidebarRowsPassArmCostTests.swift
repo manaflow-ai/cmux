@@ -98,8 +98,8 @@ struct SidebarRowsPassArmCostTests {
         var cache: RemoteSectionCache { feed.remoteSections }
         let controller: WindowController
 
-        /// One rows pass over every machine's sections, tracked as `SidebarSameTurn` tracks it, then the feed's fill
-        /// (outside the tracking, as the app runs it).
+        /// One rows pass over every machine's sections, tracked as `SidebarSameTurn` tracks it (the stale machines
+        /// mapped first, outside the tracking: its `prepare`), then the feed's fill (outside the tracking, as the app runs it).
         func pass(cached: Bool = true, context: Int = 0, onChange: @escaping @Sendable () -> Void = {}) -> [SidebarRowSection] {
             timedPass(cached: cached, context: context, onChange: onChange).sections
         }
@@ -107,6 +107,7 @@ struct SidebarRowsPassArmCostTests {
         /// The pass with its two halves timed: the tracked sections walk, and the fill (a walk of every row, by design).
         func timedPass(cached: Bool = true, context: Int = 0, onChange: @escaping @Sendable () -> Void = {}) -> (sections: [SidebarRowSection], sectionsMs: Double, fillMs: Double) {
             let start = ContinuousClock.now
+            if cached { feed.refreshRemoteSections() }
             let mapped = withObservationTracking({
                 feed.beginPass(inputs: [0] as [AnyHashable])
                 return SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: window.profileID,
@@ -167,11 +168,11 @@ struct SidebarRowsPassArmCostTests {
         for run in 0..<runs {
             // One machine's workspaces change (a snapshot), then the pass runs.
             fixture.remotes[run % fixture.remotes.count].daemon.store.apply(snapshot: tree("vm-\(run % fixture.remotes.count)", workspaces: 2 + run % 2))
-            let before = fixture.cache.computations
+            let before = fixture.cache.computations + fixture.cache.refreshes
             let timed = fixture.timedPass()
             cached.append(timed.sectionsMs)
             fill.append(timed.fillMs)
-            remapped = max(remapped, fixture.cache.computations - before)
+            remapped = max(remapped, fixture.cache.computations + fixture.cache.refreshes - before)
             walk.append(fixture.timedPass(cached: false).sectionsMs)
             _ = fixture.pass() // the walk's pass named every row again; the cache's next pass starts from its own
         }
@@ -200,9 +201,9 @@ struct SidebarRowsPassArmCostTests {
         let ids = fixture.remotes.map(\.daemon.machineID)
         #expect(ids.allSatisfy { Self.rows(first, machine: $0).count == 2 }, "every machine lists its 2 workspaces")
         fixture.remotes[3].daemon.store.apply(snapshot: Self.tree("vm-3", workspaces: 3))
-        let before = fixture.cache.computations
+        let (computed, refreshed) = (fixture.cache.computations, fixture.cache.refreshes)
         let second = fixture.pass()
-        #expect(fixture.cache.computations - before == 1)
+        #expect(fixture.cache.computations == computed && fixture.cache.refreshes - refreshed == 1, "the changed machine maps again, before the pass")
         #expect(Self.rows(second, machine: ids[3]).count == 3, "the changed machine lists its new workspace")
         for (index, id) in ids.enumerated() where index != 3 {
             #expect(Self.rows(second, machine: id).map(\.id) == Self.rows(first, machine: id).map(\.id), "machine \(index) kept its rows")
@@ -230,9 +231,10 @@ struct SidebarRowsPassArmCostTests {
         #expect(fired.count == 0)
         fixture.remotes[2].daemon.store.apply(snapshot: Self.tree("vm-2", workspaces: 3))
         #expect(fired.count >= 1, "the rows pass did not wake for a change on a cached machine")
-        let before = fixture.cache.computations
+        let (computed, refreshed) = (fixture.cache.computations, fixture.cache.refreshes)
         let after = fixture.pass()
-        #expect(fixture.cache.computations - before == 1)
+        #expect(fixture.cache.computations == computed, "the changed machine mapped inside the pass's tracking")
+        #expect(fixture.cache.refreshes - refreshed == 1)
         #expect(Self.rows(after, machine: fixture.remotes[2].daemon.machineID).count == 3)
     }
 
@@ -259,8 +261,9 @@ struct SidebarRowsPassArmCostTests {
         #expect(fixture.cache.count == 0)
     }
 
-    /// Every machine mapped again at once (an input every machine reads changed): each slot arms its own observation
-    /// inside the pass's, so this pass arms twice what the walk arms. Its cost next to the walk's, at 650 machines.
+    /// Every machine changed at once, as when an input every machine reads changes (the sidebar document, the
+    /// personal order): every slot maps again before the pass, outside its tracking, so the pass arms the revision
+    /// only and no machine is armed twice. Its cost next to the walk's, at 650 machines.
     @Test(.timeLimit(.minutes(6)))
     func everyMachineMappedAgainCostsAboutTheWalk() async throws {
         let fixture = try await Self.fixture(machines: 650)
@@ -268,11 +271,18 @@ struct SidebarRowsPassArmCostTests {
         _ = fixture.pass()
         var all: [Double] = [], walk: [Double] = []
         for run in 1...5 {
-            all.append(fixture.timedPass(context: run).sectionsMs)
+            for (index, remote) in fixture.remotes.enumerated() {
+                remote.daemon.store.apply(snapshot: Self.tree("vm-\(index)", workspaces: 2 + run % 2))
+            }
+            let (computed, refreshed) = (fixture.cache.computations, fixture.cache.refreshes)
+            all.append(fixture.timedPass().sectionsMs)
+            #expect(fixture.cache.computations == computed, "machines mapped inside the pass's tracking (armed twice)")
+            #expect(fixture.cache.refreshes - refreshed == fixture.remotes.count)
             walk.append(fixture.timedPass(cached: false).sectionsMs)
+            _ = fixture.pass() // the walk's pass named every row again; the cache's next pass starts from its own
         }
         let (allMs, walkMs) = (Self.median(all), Self.median(walk))
         print(String(format: "ROWSARM allstale machines=650 cached_ms=%.2f walk_ms=%.2f", allMs, walkMs))
-        #expect(allMs <= walkMs * 2, "every machine mapped again costs over twice the walk: \(allMs) vs \(walkMs)")
+        #expect(allMs <= walkMs * 1.5, "every machine mapped again costs well over the walk: \(allMs) vs \(walkMs)")
     }
 }

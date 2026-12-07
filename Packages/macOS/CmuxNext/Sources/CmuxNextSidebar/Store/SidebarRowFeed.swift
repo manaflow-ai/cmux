@@ -235,6 +235,7 @@ public final class SidebarRowFeed {
     /// Forgets every row and stops reporting (the window closed).
     public func reset() {
         onChange = nil
+        remoteSections.reset()
         for entry in entries.values { disarm(entry) }
         entries.removeAll()
         dirty.removeAll()

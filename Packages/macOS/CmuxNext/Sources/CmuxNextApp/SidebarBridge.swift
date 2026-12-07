@@ -166,7 +166,7 @@ final class SidebarBridge {
         // as the rows (cx-5k3r): a space switch reaches the sidebar as one
         // change (new space and its rows together).
         // The band's layout comes with the rows it projects too (cx-odqn): a pinned workspace leaves the list in the turn it joins the band.
-        sameTurn.observe(listsRows: true, showsFirstRunAtOnce: seededProfiles == nil, {
+        sameTurn.observe(listsRows: true, showsFirstRunAtOnce: seededProfiles == nil, prepare: { feed.refreshRemoteSections() }, {
             // Each listed Chief's face read once per pass (its picture is a rules call): a row's avatar is a lookup.
             let (listed, launching, failed) = Self.passSections(services, window: windowState, feed: feed, faces: faces, rows: feed.laneRowSource(chiefAvatar: { [listedFaces = services.home.chiefFaces] in SidebarChiefAvatar(home: listedFaces[$0]) }), remote: .init(feed: feed, context: services.home.chiefFaces))
             // Not the creates' rows (PendingWorkspaceRows): they draw from the press (its redraws below), and a walk reads them as it shows.
@@ -428,10 +428,11 @@ final class SidebarBridge {
                                                harnessIcons: harnessIcons, faces: faces))
         let key: [AnyHashable] = [profile, ObjectIdentifier(doc), newTabPages, showsUnread, rowNewTabPages.map(ObjectIdentifier.init), faces.map(ObjectIdentifier.init)] // a remote machine's sections' inputs (RemoteSectionCache)
         RemoteSectionCache.start(remote, machines: Set(machines.cloud.map(\.daemon.machineID) + machines.ssh.map(\.daemon.machineID) + machines.servers.map(\.daemon.machineID))) // drops the slots of machines that left
-        let remotes: [(DaemonService, () -> SidebarMachine, Bool, String?)] = machines.cloud.map { cloud in (cloud.daemon, { CloudCreationRows.machine(cloud, compatibility: machines.compatibility(of: cloud.daemon), limits: machines.cloudLimits,
-                                                                                 updates: machines.updates) }, showsUnread, Strings.untitledTerminal) } + machines.ssh.map { ssh in (ssh.daemon, { sshMachine(ssh, machines: machines) }, true, String?.none) }
-        for (daemon, header, unread, terminalTitle) in remotes {
-            sections += RemoteSectionCache.sections(remote, machine: daemon.machineID, key: key) { machines.withMachineIcons(SidebarMapping.shared.sections(PersonalSidebar.sections(of: daemon, room: profile, machines: machines, doc: doc),
+        // Each machine's key holds its daemon and its header's owner: a slot maps again for a new one with the same id.
+        let remotes: [(DaemonService, AnyObject, () -> SidebarMachine, Bool, String?)] = machines.cloud.map { cloud in (cloud.daemon, cloud, { CloudCreationRows.machine(cloud, compatibility: machines.compatibility(of: cloud.daemon), limits: machines.cloudLimits,
+                                                                                 updates: machines.updates) }, showsUnread, Strings.untitledTerminal) } + machines.ssh.map { ssh in (ssh.daemon, ssh, { sshMachine(ssh, machines: machines) }, true, String?.none) }
+        for (daemon, owner, header, unread, terminalTitle) in remotes {
+            sections += RemoteSectionCache.sections(remote, machine: daemon.machineID, key: key + [ObjectIdentifier(daemon), ObjectIdentifier(owner)]) { machines.withMachineIcons(SidebarMapping.shared.sections(PersonalSidebar.sections(of: daemon, room: profile, machines: machines, doc: doc),
                                                 machine: header(), showsUnread: unread, muted: NotificationWorkspaceKey.workspaceIDs(muted, machine: daemon.machineID, localMachine: machines.local.machineID, localHolds: localHolds), selectedTab: selectedTab, focusedPane: { selection().focusedPane(in: $0.id) },
                                                 newTabPages: newTabPages, isNewTabPage: rowPages(false), newTabTitle: Strings.untitledBrowser, pageFace: pageFace,
                                                 tabTitle: tabTitle, notificationText: daemon.store.notificationText(for:),
@@ -439,7 +440,7 @@ final class SidebarBridge {
                                                 rowSource: rows, listing: listing, workspaceFilter: workspaceFilter, terminalTitle: terminalTitle, faces: faces)) }
         }
         for session in machines.servers {
-            sections += RemoteSectionCache.sections(remote, machine: session.daemon.machineID, key: key) { machines.withMachineIcons(SidebarMapping.shared.sections(PersonalSidebar.sections(of: session.daemon, room: profile, machines: machines, doc: doc),
+            sections += RemoteSectionCache.sections(remote, machine: session.daemon.machineID, key: key + [ObjectIdentifier(session.daemon), ObjectIdentifier(session)]) { machines.withMachineIcons(SidebarMapping.shared.sections(PersonalSidebar.sections(of: session.daemon, room: profile, machines: machines, doc: doc),
                                                 machine: session.sidebarMachine(machines: machines),
                                                 muted: NotificationWorkspaceKey.workspaceIDs(muted, machine: session.daemon.machineID, localMachine: machines.local.machineID, localHolds: localHolds), selectedTab: selectedTab, focusedPane: { selection().focusedPane(in: $0.id) }, pageFace: pageFace,
                                                 tabTitle: tabTitle, notificationText: session.daemon.store.notificationText(for:),

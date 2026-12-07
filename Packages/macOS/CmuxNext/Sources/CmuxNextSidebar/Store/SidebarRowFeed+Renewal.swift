@@ -17,6 +17,9 @@ extension SidebarRowFeed {
         public init() {}
     }
 
+    /// Maps the remote machines' stale sections before the rows pass, outside its tracking (``RemoteSectionCache/refresh(feed:)``).
+    public func refreshRemoteSections() { remoteSections.refresh(feed: self) }
+
     /// The structural pass's number: moves with every ``beginPass(inputs:)``.
     public var passNumber: UInt64 { pass }
 
