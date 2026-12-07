@@ -77,10 +77,13 @@ public nonisolated struct AgentPaneSpareReadiness: Sendable, Equatable {
 extension AgentPaneModel {
     /// Whether this page, parked as the spare, may serve a tab opening an existing chat now
     /// (``AgentPaneSpareReadiness``, with this Mac's power and thermal state read now).
-    public var servesExistingChat: Bool {
+    public var servesExistingChat: Bool { spareReadiness.servesChat }
+
+    /// This page's readiness as a parked spare, with this Mac's power and thermal state read now.
+    public var spareReadiness: AgentPaneSpareReadiness {
         AgentPaneSpareReadiness(handshake: hasHandshake, painted: hasPainted, clientReady: clientReady,
                                 lowPower: LowPowerMode.system.isEnabled,
-                                thermal: ProcessInfo.processInfo.thermalState).servesChat
+                                thermal: ProcessInfo.processInfo.thermalState)
     }
 
     /// Why this page refused to become an existing chat (``adoptSpareSession(_:seed:)``), for the open's trace.
@@ -100,8 +103,10 @@ public enum AgentPaneSpareOutcome: Sendable {
     /// The chat-open trace's account of this outcome (bench and debug builds only; a no-op in
     /// Release, which has no `ChatOpenTrace`).
     /// Also counts the outcome in `sources`, every build; `why` is a refusal's reason.
+    /// `gap`: why the pool had no page, or none ready (``AgentPaneSpareGap``), counted beside an empty or unready outcome.
     @MainActor
-    public func trace(note: @autoclosure () -> String? = nil, why: AgentPaneSpareRefusalReason = .unknown, into sources: AgentPageSources) {
+    public func trace(note: @autoclosure () -> String? = nil, why: AgentPaneSpareRefusalReason = .unknown, gap: AgentPaneSpareGap? = nil, into sources: AgentPageSources) {
+        if let gap, self == .empty || self == .unready { sources.note(gap: gap, empty: self == .empty) }
         switch self {
         case .adopted: sources.record(.spareAdopted)
         case .empty: sources.record(.spareEmpty)

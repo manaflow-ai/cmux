@@ -133,11 +133,11 @@ final class NewTabSparePool {
         services.agentTabs.takeConnectedSpare = { [weak self] in
             guard let self else { return nil }
             guard !slot.all.isEmpty, let window = self.services.keyWindowSource().flatMap(self.mainWindow) ?? self.target else {
-                AgentPaneSpareOutcome.empty.trace(into: services.agentTabs.retirer.sources); scheduleWarm()
+                AgentPaneSpareOutcome.empty.trace(gap: .empty(pressured: pressured, held: held, webKitReady: webKit.state == .ready), into: services.agentTabs.retirer.sources); scheduleWarm()
                 return nil
             }
             guard slot.all.contains(where: \.model.servesExistingChat) else {
-                AgentPaneSpareOutcome.unready.trace(into: services.agentTabs.retirer.sources)
+                AgentPaneSpareOutcome.unready.trace(gap: slot.peek?.model.spareReadiness.gap, into: services.agentTabs.retirer.sources)
                 return nil
             }
             return take(for: window, size: services.agentTabs.pendingSpareTargetSize, refill: .afterPaint, serving: \.model.servesExistingChat)?.view
