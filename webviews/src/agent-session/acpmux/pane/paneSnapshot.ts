@@ -2269,7 +2269,7 @@ export function paneSnapshotEffect({
           }
           // Posted before the pick's own, with no wait: a later pick still persists last.
           leaving?.leave();
-          await persistSession(selected);
+          void persistSession(selected);
           return selected;
         },
         "chat.select": async ({ sessionId }) => {
@@ -2286,7 +2286,7 @@ export function paneSnapshotEffect({
           }
           // Posted before the pick's own, with no wait: a later pick still persists last.
           leaving?.leave();
-          await persistSession(selected);
+          void persistSession(selected);
           return selected;
         },
         // A pick of another harness is a switch: drawn now, started behind it.
