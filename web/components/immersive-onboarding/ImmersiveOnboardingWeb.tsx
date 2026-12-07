@@ -931,45 +931,135 @@ export function ImmersiveOnboardingWeb({
     });
   }, [isExpandingFromSplash, playCue, schedule]);
 
+  const handleAdvanceAction = useCallback(
+    (force: boolean) => {
+      if (stageIndex === 0) {
+        beginTourFromSplash();
+        return;
+      }
+      if (stageIndex === 1) {
+        if (beat === 1) {
+          setBeat(2);
+          playCue("tourBeat2");
+          return;
+        }
+        if (beat === 2) {
+          if (!force && nextRequiredShortcutID !== null) {
+            setNudgeToken((n) => n + 1);
+            setNudgeMessage(shortcutNudgeText(nextRequiredShortcutID));
+            playCue("nudge");
+            return;
+          }
+          setBeat(3);
+          return;
+        }
+        if (beat === 3) {
+          setBeat(4);
+          playCue("tourBeat4");
+          return;
+        }
+        if (beat === 4) {
+          if (!force && !jumpedBack) {
+            setNudgeToken((n) => n + 1);
+            setNudgeMessage("Click checkout-api or press ⇧⌘U");
+            setSim((p) => ({ ...p, checkoutRingShakeId: p.checkoutRingShakeId + 1 }));
+            playCue("nudge");
+            return;
+          }
+          goToStage(2, { sound: "stepForward" });
+          return;
+        }
+      }
+      if (stageIndex < 6) {
+        goToStage(stageIndex + 1, { sound: "stepForward" });
+      }
+    },
+    [beat, beginTourFromSplash, goToStage, jumpedBack, nextRequiredShortcutID, playCue, stageIndex],
+  );
+
+  const runBrowserImport = useCallback(() => {
+    playCue("stepForward");
+    setImporter((prev) => ({
+      ...prev,
+      phase: "importing",
+      editable: false,
+      rows: prev.rows.map((r) =>
+        r.checked ? { ...r, state: { kind: "importing", dataKind: "bookmarks" } } : r,
+      ),
+    }));
+    schedule(950, () => {
+      playCue("granted");
+      setImporter((prev) => ({
+        ...prev,
+        phase: "finished",
+        editable: false,
+        rows: prev.rows.map((r) =>
+          r.checked
+            ? {
+                ...r,
+                state: {
+                  kind: "done",
+                  counts: {
+                    bookmarks: 84,
+                    history: 412,
+                    openTabs: 9,
+                    extensions: 5,
+                    cookies: 32,
+                    passwords: 0,
+                    searchEngines: 3,
+                  },
+                },
+              }
+            : r,
+        ),
+        summary: {
+          counts: {
+            bookmarks: 142,
+            history: 820,
+            openTabs: 16,
+            extensions: 8,
+            cookies: 48,
+            passwords: 0,
+            searchEngines: 4,
+          },
+          passwordsSkipped: 0,
+          passwordsConflicts: 0,
+          passwordsNotRead: false,
+          someFailed: false,
+        },
+      }));
+    });
+  }, [playCue, schedule]);
+
   const send = useCallback(
     (action: string, extra: Record<string, unknown> = {}) => {
-      switch (action) {
-        case "playCue": {
+      const handlers: Record<string, () => void> = {
+        playCue: () => {
           const cue = extra.cue as OnboardingSoundCue | undefined;
           if (cue) playCue(cue);
-          return;
-        }
-        case "splashRevealWindow": {
+        },
+        splashRevealWindow: () => {
           const alpha = Number(extra.alpha ?? 1);
           setSim((p) => ({ ...p, visible: alpha > 0.01, mode: "splash" }));
-          return;
-        }
-        case "scrubSplashTransition": {
-          const appVisible = Boolean(extra.appVisible);
-          const scaleProgress = Number(extra.scaleProgress ?? 0);
-          setSim((p) => ({ ...p, visible: appVisible }));
-          setAuroraMix(scaleProgress);
-          return;
-        }
-        case "beginTourFromSplash":
-          beginTourFromSplash();
-          return;
-        case "goTo": {
+        },
+        scrubSplashTransition: () => {
+          setSim((p) => ({ ...p, visible: Boolean(extra.appVisible) }));
+          setAuroraMix(Number(extra.scaleProgress ?? 0));
+        },
+        beginTourFromSplash,
+        goTo: () => {
           const idx = Number(extra.stageIndex ?? 0);
           goToStage(idx, { beat: idx === 1 ? 1 : undefined, sound: "stepForward" });
-          return;
-        }
-        case "setBeat": {
+        },
+        setBeat: () => {
           const b = Math.max(1, Math.min(4, Number(extra.beat ?? 1)));
-          if (stageIndex !== 1) {
-            goToStage(1, { beat: b, sound: "stepForward" });
-          } else {
+          if (stageIndex !== 1) goToStage(1, { beat: b, sound: "stepForward" });
+          else {
             setBeat(b);
             playCue("stepForward");
           }
-          return;
-        }
-        case "goBack": {
+        },
+        goBack: () => {
           if (stageIndex === 1 && beat > 1) {
             playCue("stepBack");
             setBeat((b) => Math.max(1, b - 1));
@@ -977,70 +1067,19 @@ export function ImmersiveOnboardingWeb({
             const prev = stageIndex - 1;
             goToStage(prev, { beat: prev === 1 ? 4 : undefined, sound: "stepBack" });
           }
-          return;
-        }
-        case "advance": {
-          const force = Boolean(extra.force);
-          if (stageIndex === 0) {
-            beginTourFromSplash();
-            return;
-          }
-          if (stageIndex === 1) {
-            if (beat === 1) {
-              setBeat(2);
-              playCue("tourBeat2");
-              return;
-            }
-            if (beat === 2) {
-              if (!force && nextRequiredShortcutID !== null) {
-                setNudgeToken((n) => n + 1);
-                setNudgeMessage(shortcutNudgeText(nextRequiredShortcutID));
-                playCue("nudge");
-                return;
-              }
-              setBeat(3);
-              return;
-            }
-            if (beat === 3) {
-              setBeat(4);
-              playCue("tourBeat4");
-              return;
-            }
-            if (beat === 4) {
-              if (!force && !jumpedBack) {
-                setNudgeToken((n) => n + 1);
-                setNudgeMessage("Click checkout-api or press ⇧⌘U");
-                setSim((p) => ({ ...p, checkoutRingShakeId: p.checkoutRingShakeId + 1 }));
-                playCue("nudge");
-                return;
-              }
-              goToStage(2, { sound: "stepForward" });
-              return;
-            }
-          }
-          if (stageIndex < 6) {
-            goToStage(stageIndex + 1, { sound: "stepForward" });
-          }
-          return;
-        }
-        case "triggerShortcut": {
-          completeShortcut(String(extra.id ?? ""));
-          return;
-        }
-        case "nudgeContinue":
-          playCue("hover");
-          return;
-        case "toggleMute":
+        },
+        advance: () => handleAdvanceAction(Boolean(extra.force)),
+        triggerShortcut: () => completeShortcut(String(extra.id ?? "")),
+        nudgeContinue: () => playCue("hover"),
+        toggleMute: () => {
           setIsMuted((prev) => {
             const next = !prev;
             soundEngine.setMuted(next);
             return next;
           });
-          return;
-        case "toggleDevBar":
-          setShowDevBar((v) => !v);
-          return;
-        case "agentInstall": {
+        },
+        toggleDevBar: () => setShowDevBar((v) => !v),
+        agentInstall: () => {
           const id = String(extra.id ?? "");
           playCue("interact");
           setAgents((prev) =>
@@ -1052,9 +1091,8 @@ export function ImmersiveOnboardingWeb({
               prev.map((a) => (a.id === id ? { ...a, installed: true, installState: null } : a)),
             );
           });
-          return;
-        }
-        case "agentSignIn": {
+        },
+        agentSignIn: () => {
           const id = String(extra.id ?? "");
           playCue("interact");
           schedule(600, () => {
@@ -1063,20 +1101,18 @@ export function ImmersiveOnboardingWeb({
               prev.map((a) => (a.id === id ? { ...a, installed: true, signedIn: true } : a)),
             );
           });
-          return;
-        }
-        case "toggleLaunchAtLogin":
+        },
+        toggleLaunchAtLogin: () => {
           playCue("interact");
           setLaunchAtLogin((v) => !v);
-          return;
-        case "allowPermission": {
+        },
+        allowPermission: () => {
           const pane = String(extra.pane ?? "");
           playCue("granted");
           if (pane === "accessibility") setAccessibilityGranted(true);
           if (pane === "screenRecording") setScreenRecordingGranted(true);
-          return;
-        }
-        case "allowNextPermission":
+        },
+        allowNextPermission: () => {
           if (!accessibilityGranted) {
             playCue("granted");
             setAccessibilityGranted(true);
@@ -1086,125 +1122,60 @@ export function ImmersiveOnboardingWeb({
           } else {
             goToStage(4, { sound: "stepForward" });
           }
-          return;
-        case "importToggleProfile": {
+        },
+        importToggleProfile: () => {
           const id = String(extra.id ?? "");
           playCue("interact");
           setImporter((prev) => ({
             ...prev,
             rows: prev.rows.map((r) => (r.id === id ? { ...r, checked: !r.checked } : r)),
           }));
-          return;
-        }
-        case "importToggleKind": {
+        },
+        importToggleKind: () => {
           const kind = String(extra.kind ?? "");
           playCue("interact");
-          setImporter((prev) => {
-            const has = prev.kinds.includes(kind);
-            return {
-              ...prev,
-              kinds: has ? prev.kinds.filter((k) => k !== kind) : [...prev.kinds, kind],
-            };
-          });
-          return;
-        }
-        case "importToggleKeepInSync":
-          playCue("interact");
-          setImporter((prev) => ({ ...prev, keepsHistoryInSync: !prev.keepsHistoryInSync }));
-          return;
-        case "importStart": {
-          playCue("stepForward");
           setImporter((prev) => ({
             ...prev,
-            phase: "importing",
-            editable: false,
-            rows: prev.rows.map((r) =>
-              r.checked ? { ...r, state: { kind: "importing", dataKind: "bookmarks" } } : r,
-            ),
+            kinds: prev.kinds.includes(kind)
+              ? prev.kinds.filter((k) => k !== kind)
+              : [...prev.kinds, kind],
           }));
-          schedule(950, () => {
-            playCue("granted");
-            setImporter((prev) => ({
-              ...prev,
-              phase: "finished",
-              editable: false,
-              rows: prev.rows.map((r) =>
-                r.checked
-                  ? {
-                      ...r,
-                      state: {
-                        kind: "done",
-                        counts: {
-                          bookmarks: 84,
-                          history: 412,
-                          openTabs: 9,
-                          extensions: 5,
-                          cookies: 32,
-                          passwords: 0,
-                          searchEngines: 3,
-                        },
-                      },
-                    }
-                  : r,
-              ),
-              summary: {
-                counts: {
-                  bookmarks: 142,
-                  history: 820,
-                  openTabs: 16,
-                  extensions: 8,
-                  cookies: 48,
-                  passwords: 0,
-                  searchEngines: 4,
-                },
-                passwordsSkipped: 0,
-                passwordsConflicts: 0,
-                passwordsNotRead: false,
-                someFailed: false,
-              },
-            }));
-          });
-          return;
-        }
-        case "setWorkStyle":
+        },
+        importToggleKeepInSync: () => {
+          playCue("interact");
+          setImporter((prev) => ({ ...prev, keepsHistoryInSync: !prev.keepsHistoryInSync }));
+        },
+        importStart: runBrowserImport,
+        setWorkStyle: () => {
           playCue("interact");
           setWorkStyle(extra.value === "terminal" ? "terminal" : "gui");
-          return;
-        case "setDensity":
+        },
+        setDensity: () => {
           playCue("interact");
           setDensity(String(extra.value ?? "cozy"));
-          return;
-        case "setTextSize": {
+        },
+        setTextSize: () => {
           playCue("interact");
-          const pts = extra.points;
-          setTextSize(typeof pts === "number" ? pts : null);
-          return;
-        }
-        case "setBackground": {
+          setTextSize(typeof extra.points === "number" ? extra.points : null);
+        },
+        setBackground: () => {
           playCue("cardShimmer");
-          const val = String(extra.value ?? "");
-          setBackground(val || null);
-          return;
-        }
-        case "resetMakeItYours":
+          setBackground(String(extra.value ?? "") || null);
+        },
+        resetMakeItYours: () => {
           playCue("interact");
           setWorkStyle("gui");
           setDensity("cozy");
           setTextSize(null);
           setBackground(null);
-          return;
-        case "finish": {
-          const completed = Boolean(extra.completed);
-          if (completed) {
-            setFinaleDone(true);
-          } else if (onExit) {
-            onExit();
-          } else {
-            goToStage(6, { sound: "stepForward" });
-          }
-          return;
-        }
-      }
+        },
+        finish: () => {
+          if (Boolean(extra.completed)) setFinaleDone(true);
+          else if (onExit) onExit();
+          else goToStage(6, { sound: "stepForward" });
+        },
+      };
+      handlers[action]?.();
     },
     [
       accessibilityGranted,
@@ -1212,10 +1183,10 @@ export function ImmersiveOnboardingWeb({
       beginTourFromSplash,
       completeShortcut,
       goToStage,
-      jumpedBack,
-      nextRequiredShortcutID,
+      handleAdvanceAction,
       onExit,
       playCue,
+      runBrowserImport,
       schedule,
       screenRecordingGranted,
       stageIndex,
@@ -1224,65 +1195,59 @@ export function ImmersiveOnboardingWeb({
 
   // Global keyboard shortcuts matching macOS cmux
   useEffect(() => {
+    const matchBeat2Shortcut = (e: KeyboardEvent): string | null => {
+      const mod = e.metaKey || e.ctrlKey;
+      const lower = e.key.toLowerCase();
+      if (mod && !e.shiftKey && lower === "d") return "splitRight";
+      if (mod && e.shiftKey && lower === "l") return "openBrowser";
+      if (mod && e.shiftKey && lower === "d") return "splitDown";
+      if (e.ctrlKey && (e.key === "`" || e.code === "Backquote")) return "newSurface";
+      return null;
+    };
+
+    const handleEnterAdvance = (e: KeyboardEvent) => {
+      if (stageIndex === 0 && !isExpandingFromSplash) {
+        e.preventDefault();
+        beginTourFromSplash();
+        return;
+      }
+      if (stageIndex === 4) {
+        e.preventDefault();
+        send(importer.phase === "finished" ? "advance" : "importStart");
+        return;
+      }
+      const canAdvanceStage =
+        (stageIndex === 1 && beat !== 1) ||
+        stageIndex === 2 ||
+        stageIndex === 5 ||
+        (stageIndex === 3 && accessibilityGranted && screenRecordingGranted);
+      if (canAdvanceStage) {
+        e.preventDefault();
+        send("advance");
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inInput = Boolean(
-        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA"),
-      );
-
       if (stageIndex === 1 && beat === 2) {
-        const mod = e.metaKey || e.ctrlKey;
-        if (mod && !e.shiftKey && e.key.toLowerCase() === "d") {
+        const matched = matchBeat2Shortcut(e);
+        if (matched) {
           e.preventDefault();
-          completeShortcut("splitRight");
-          return;
-        }
-        if (mod && e.shiftKey && e.key.toLowerCase() === "l") {
-          e.preventDefault();
-          completeShortcut("openBrowser");
-          return;
-        }
-        if (mod && e.shiftKey && e.key.toLowerCase() === "d") {
-          e.preventDefault();
-          completeShortcut("splitDown");
-          return;
-        }
-        if (e.ctrlKey && (e.key === "`" || e.code === "Backquote")) {
-          e.preventDefault();
-          completeShortcut("newSurface");
+          completeShortcut(matched);
           return;
         }
       }
 
-      if (stageIndex === 1 && beat === 4) {
-        const mod = e.metaKey || e.ctrlKey;
-        if (mod && e.shiftKey && e.key.toLowerCase() === "u") {
-          e.preventDefault();
-          handleSelectWorkspace("checkout-api");
-          return;
-        }
+      if (stageIndex === 1 && beat === 4 && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "u") {
+        e.preventDefault();
+        handleSelectWorkspace("checkout-api");
+        return;
       }
 
-      if (inInput) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
 
       if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (stageIndex === 0 && !isExpandingFromSplash) {
-          e.preventDefault();
-          beginTourFromSplash();
-        } else if (stageIndex === 1 && beat !== 1) {
-          e.preventDefault();
-          send("advance");
-        } else if (stageIndex === 2 || stageIndex === 5) {
-          e.preventDefault();
-          send("advance");
-        } else if (stageIndex === 3 && accessibilityGranted && screenRecordingGranted) {
-          e.preventDefault();
-          send("advance");
-        } else if (stageIndex === 4) {
-          e.preventDefault();
-          if (importer.phase === "finished") send("advance");
-          else send("importStart");
-        }
+        handleEnterAdvance(e);
       } else if (e.key === "Escape" && onExit) {
         e.preventDefault();
         onExit();

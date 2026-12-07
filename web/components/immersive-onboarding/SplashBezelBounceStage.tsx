@@ -434,6 +434,17 @@ export function SplashBezelBounceStage({
   );
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
+  const replayTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (replayTimerRef.current !== null) {
+        window.clearTimeout(replayTimerRef.current);
+        replayTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     const onResize = () => setWinViewport({ w: window.innerWidth, h: window.innerHeight });
@@ -758,18 +769,10 @@ export function SplashBezelBounceStage({
       });
     };
 
-    const updateDOMAt = (t: number) => {
-      // During native Get Started expansion, leave Splash overlay DOM elements untouched so native
-      // `overlayWindow.alphaValue` smoothly dissolves them behind the scaling window with ZERO
-      // single-frame DOM opacity snap!
-      if (expandingRef.current) return;
-
-      const inScrubTransition = t >= GET_STARTED_AT;
-      const chromeExitU = easeOutCubic(clamp01((t - (GET_STARTED_AT + 40)) / 140));
-
-      // 0. Terminal -> Sidebar (`⌘ B`) -> Expand to exact `splashRect` -> Crossfade onto real 3-pane window.
-      //    All sidebar & traffic-light chrome renders at exact `1.00x` AppKit metrics scaled by
-      //    `optScale = win.width / show.width` so every element aligns to < 1 px during crossfade.
+    const updateIntroChromeDOM = (
+      t: number,
+      inScrubTransition: boolean,
+    ): { curTermY: number; curTermH: number } => {
       const introTerm = introTermRef.current;
       const introTermBar = introTermBarRef.current;
       const introDots = introDotsRef.current;
@@ -780,9 +783,6 @@ export function SplashBezelBounceStage({
       const expandU = easeOutCubic(clamp01((t - EXPAND_HERO_AT) / EXPAND_HERO_DUR));
       const crossfadeU = easeOutCubic(clamp01((t - CROSSFADE_START_AT) / CROSSFADE_DUR));
       const curOptScale = win.width / Math.max(1, show.width);
-      // Render compact terminal at crisp 1.00x real cmux look while typing, then smoothly
-      // interpolate chrome scale (`1.00 -> curOptScale`) during `EXPAND_HERO` so the sidebar
-      // and traffic lights land within < 1 px of the real scaled window at `expandU === 1`.
       const chromeScale = 1 + (curOptScale - 1) * expandU;
       const scaledSidebarW = curLayout.sidebarWidth * chromeScale;
       const curSidebarW = scaledSidebarW * sideU;
@@ -798,23 +798,18 @@ export function SplashBezelBounceStage({
         introTerm.style.width = `${curTermW.toFixed(2)}px`;
         introTerm.style.height = `${curTermH.toFixed(2)}px`;
         introTerm.style.borderRadius = `${(15 + (16 * curOptScale - 15) * expandU).toFixed(2)}px`;
-        // Match `#0f1116` at compact terminal handoff, then settle on `#101216` as it expands to the real app.
         introTerm.style.background = expandU > 0.01 ? "#101216" : "#0f1116"; // colour-allow: approved immersive onboarding studio palette
         introTerm.style.opacity = termOp.toFixed(3);
         introTerm.style.transform = "none";
       }
       if (introTermBar) {
-        const barH = 42 + (40 * curOptScale - 42) * expandU;
-        introTermBar.style.height = `${barH.toFixed(2)}px`;
+        introTermBar.style.height = `${(42 + (40 * curOptScale - 42) * expandU).toFixed(2)}px`;
       }
       if (introDots) {
         const dotSize = 12 + (13.5 * curOptScale - 12) * expandU;
-        const dotLeft = 15 + (14.8 * curOptScale - 15) * expandU;
-        const dotTop = 15 + (14.8 * curOptScale - 15) * expandU;
-        const dotGap = 8 + (9.1 * curOptScale - 8) * expandU;
-        introDots.style.left = `${dotLeft.toFixed(2)}px`;
-        introDots.style.top = `${dotTop.toFixed(2)}px`;
-        introDots.style.gap = `${dotGap.toFixed(2)}px`;
+        introDots.style.left = `${(15 + (14.8 * curOptScale - 15) * expandU).toFixed(2)}px`;
+        introDots.style.top = `${(15 + (14.8 * curOptScale - 15) * expandU).toFixed(2)}px`;
+        introDots.style.gap = `${(8 + (9.1 * curOptScale - 8) * expandU).toFixed(2)}px`;
         for (let i = 0; i < introDots.children.length; i++) {
           const el = introDots.children[i] as HTMLElement;
           el.style.width = `${dotSize.toFixed(2)}px`;
@@ -822,8 +817,6 @@ export function SplashBezelBounceStage({
         }
       }
       if (windowRimRef.current) {
-        // Ease the bright compact-terminal top specular highlight down to macOS's native window rim
-        // during expansion so the top edge crossfades seamlessly onto the real cmux NSWindow.
         const topSpecAlpha = (0.22 * (1 - expandU) + 0.03 * expandU).toFixed(3);
         windowRimRef.current.style.boxShadow = `inset 0 1px 0 rgba(255, 255, 255, ${topSpecAlpha}), inset 0 0 0 0.5px rgba(255, 255, 255, 0.11)`; // colour-allow: approved immersive onboarding studio palette
       }
@@ -837,21 +830,20 @@ export function SplashBezelBounceStage({
         introSidebarInner.style.transform = `translateZ(0) scale(${chromeScale.toFixed(5)})`;
       }
       if (introTabGroup) {
-        const closedLeft = 79;
         const openLeft = scaledSidebarW + 12 * chromeScale;
-        const curTabLeft = closedLeft + (openLeft - closedLeft) * sideU;
-        introTabGroup.style.left = `${curTabLeft.toFixed(2)}px`;
+        introTabGroup.style.left = `${(79 + (openLeft - 79) * sideU).toFixed(2)}px`;
         introTabGroup.style.opacity = (1 - Math.min(1, expandU * 1.15)).toFixed(3);
       }
+      return { curTermY, curTermH };
+    };
 
-      // 1. 54x54 icon vessel + diagonal specular reveal (above the real window)
+    const updateVesselAndLogoDOM = (t: number, inScrubTransition: boolean, chromeExitU: number) => {
       const vessel = iconVesselRef.current;
       const img = iconImgRef.current;
       const sl = sliceStateAt(t);
       if (vessel) {
         if (inScrubTransition) {
-          const vExit = 1 - chromeExitU;
-          vessel.style.opacity = vExit.toFixed(3);
+          vessel.style.opacity = (1 - chromeExitU).toFixed(3);
           vessel.style.transform = `translate(-50%, ${(-50 - 6 * chromeExitU).toFixed(2)}%) scale(${(1 - 0.06 * chromeExitU).toFixed(4)})`;
           vessel.style.pointerEvents = "none";
           vessel.dataset.sliced = "true";
@@ -876,40 +868,36 @@ export function SplashBezelBounceStage({
         }
       }
 
-      // 2. Wordmark & tagline (above the real window)
       const logo = logoRef.current;
       const wm = wordmarkRef.current;
       const tag = taglineRef.current;
-      if (logo && wm && tag) {
-        if (inScrubTransition) {
-          const lExit = 1 - chromeExitU;
-          logo.style.opacity = lExit.toFixed(3);
-          logo.style.transform = `translate(-50%, ${(-6 * chromeExitU).toFixed(2)}px) scale(${(1 - 0.05 * chromeExitU).toFixed(4)})`;
-          logo.style.pointerEvents = "none";
-          wm.style.opacity = "1";
-          wm.style.transform = "translateY(0)";
-          tag.style.opacity = "1";
-          tag.style.transform = "translateY(0)";
-        } else {
-          const wOp = easeOutCubic(clamp01((t - (GUI_AT + 30)) / 240));
-          const tOp = easeOutCubic(clamp01((t - (GUI_AT + 70)) / 240));
-          logo.style.opacity = Math.max(wOp, tOp) > 0.01 ? "1" : "0";
-          logo.style.transform = "translate(-50%, 0)";
-          logo.style.pointerEvents = wOp > 0.5 ? "auto" : "none";
-          wm.style.opacity = wOp.toFixed(3);
-          wm.style.transform = `translateY(${((1 - wOp) * 6).toFixed(2)}px)`;
-          tag.style.opacity = tOp.toFixed(3);
-          tag.style.transform = `translateY(${((1 - tOp) * 6).toFixed(2)}px)`;
-        }
+      if (!logo || !wm || !tag) return;
+      if (inScrubTransition) {
+        logo.style.opacity = (1 - chromeExitU).toFixed(3);
+        logo.style.transform = `translate(-50%, ${(-6 * chromeExitU).toFixed(2)}px) scale(${(1 - 0.05 * chromeExitU).toFixed(4)})`;
+        logo.style.pointerEvents = "none";
+        wm.style.opacity = "1";
+        wm.style.transform = "translateY(0)";
+        tag.style.opacity = "1";
+        tag.style.transform = "translateY(0)";
+        return;
       }
+      const wOp = easeOutCubic(clamp01((t - (GUI_AT + 30)) / 240));
+      const tOp = easeOutCubic(clamp01((t - (GUI_AT + 70)) / 240));
+      logo.style.opacity = Math.max(wOp, tOp) > 0.01 ? "1" : "0";
+      logo.style.transform = "translate(-50%, 0)";
+      logo.style.pointerEvents = wOp > 0.5 ? "auto" : "none";
+      wm.style.opacity = wOp.toFixed(3);
+      wm.style.transform = `translateY(${((1 - wOp) * 6).toFixed(2)}px)`;
+      tag.style.opacity = tOp.toFixed(3);
+      tag.style.transform = `translateY(${((1 - tOp) * 6).toFixed(2)}px)`;
+    };
 
-      // 3. Get Started CTA dock (below the real window, after `⌘ B` HUD exits)
+    const updateCtaAndDotsDOM = (t: number, inScrubTransition: boolean, chromeExitU: number) => {
       const cta = ctaDockRef.current;
-      const ctaBtn = ctaBtnRef.current;
       if (cta) {
         if (inScrubTransition) {
-          const cExit = 1 - chromeExitU;
-          cta.style.opacity = cExit.toFixed(3);
+          cta.style.opacity = (1 - chromeExitU).toFixed(3);
           cta.style.transform = `translateX(-50%) translateY(${(6 * chromeExitU).toFixed(2)}px)`;
           cta.style.pointerEvents = "none";
         } else {
@@ -919,123 +907,112 @@ export function SplashBezelBounceStage({
           cta.style.pointerEvents = cOp > 0.5 ? "auto" : "none";
         }
       }
-      if (ctaBtn) {
-        const pressWindow = t >= GET_STARTED_AT && t < GET_STARTED_AT + 90;
-        ctaBtn.dataset.scrubPressed = pressWindow ? "true" : "false";
+      if (ctaBtnRef.current) {
+        ctaBtnRef.current.dataset.scrubPressed = t >= GET_STARTED_AT && t < GET_STARTED_AT + 90 ? "true" : "false";
       }
       if (dotsWrapRef.current) {
         const dotsOp = inScrubTransition ? 1 - chromeExitU : 1;
         dotsWrapRef.current.style.opacity = dotsOp.toFixed(3);
         dotsWrapRef.current.style.pointerEvents = dotsOp > 0.5 ? "auto" : "none";
       }
+    };
 
-      // 4. Screen Studio Keystroke HUD (`⌘ B | Toggle Sidebar`), placed strictly BELOW the window rect.
+    const updateKeyHudDOM = (t: number, curTermY: number, curTermH: number) => {
       const hud = keyHudRef.current;
       const hudKeys = keyHudKeysRef.current;
       const hudLabel = keyHudLabelRef.current;
-      if (hud && hudKeys && hudLabel) {
-        const computeHudPulse = (startMs: number, holdMs: number, outMs: number) => {
-          const dt = t - startMs;
-          if (dt < 0 || dt > holdMs + outMs) return null;
-          const inU = clamp01(dt / 90);
-          const settleU = clamp01((dt - 90) / 150);
-          const outU = dt > holdMs ? clamp01((dt - holdMs) / outMs) : 0;
-          const opacity = inU * (1 - outU);
-          let scale = 1;
-          if (dt < 90) {
-            scale = 0.93 + (1.055 - 0.93) * easeOutCubic(inU);
-          } else if (dt < 240) {
-            scale = 1.055 - 0.055 * easeOutCubic(settleU);
-          } else if (outU > 0) {
-            scale = 1.0 - 0.05 * easeOutCubic(outU);
-          }
-          const ty = (1 - easeOutCubic(inU)) * 7 + easeOutCubic(outU) * 4;
-          const popped = dt >= 40 && dt < 170;
-          return { opacity, scale, ty, popped };
+      if (!hud || !hudKeys || !hudLabel) return;
+
+      const computeHudPulse = (startMs: number, holdMs: number, outMs: number) => {
+        const dt = t - startMs;
+        if (dt < 0 || dt > holdMs + outMs) return null;
+        const inU = clamp01(dt / 90);
+        const settleU = clamp01((dt - 90) / 150);
+        const outU = dt > holdMs ? clamp01((dt - holdMs) / outMs) : 0;
+        const opacity = inU * (1 - outU);
+        let scale = 1;
+        if (dt < 90) scale = 0.93 + (1.055 - 0.93) * easeOutCubic(inU);
+        else if (dt < 240) scale = 1.055 - 0.055 * easeOutCubic(settleU);
+        else if (outU > 0) scale = 1.0 - 0.05 * easeOutCubic(outU);
+        return {
+          opacity,
+          scale,
+          ty: (1 - easeOutCubic(inU)) * 7 + easeOutCubic(outU) * 4,
+          popped: dt >= 40 && dt < 170,
         };
+      };
 
-        const cmdBPulse = computeHudPulse(SIDEBAR_OPEN_AT - 40, 560, 160);
-        const cmdNPulse = computeHudPulse(BLANK_AT - 40, 740, 180);
+      const cmdBPulse = computeHudPulse(SIDEBAR_OPEN_AT - 40, 560, 160);
+      const cmdNPulse = computeHudPulse(BLANK_AT - 40, 740, 180);
 
-        if (cmdBPulse) {
-          if (hudKeys.textContent !== "⌘ B") hudKeys.textContent = "⌘ B";
-          if (hudLabel.textContent !== "Toggle Sidebar") hudLabel.textContent = "Toggle Sidebar";
-          const belowTermTop = Math.min(curLayout.vh - 88, Math.max(curTermY + curTermH, win.y + win.height) + 26);
-          hud.style.left = `${(win.x + win.width * 0.5).toFixed(1)}px`;
-          hud.style.top = `${belowTermTop.toFixed(1)}px`;
-          hud.style.opacity = cmdBPulse.opacity.toFixed(3);
-          hud.style.transform = `translate3d(-50%, ${cmdBPulse.ty.toFixed(2)}px, 0) scale(${cmdBPulse.scale.toFixed(4)})`;
-          hud.dataset.popped = cmdBPulse.popped ? "true" : "false";
-        } else if (cmdNPulse) {
-          if (hudKeys.textContent !== "⌘ N") hudKeys.textContent = "⌘ N";
-          if (hudLabel.textContent !== "New Workspace") hudLabel.textContent = "New Workspace";
-          const hudMidX = show.x + curLayout.sidebarWidth + (show.width - curLayout.sidebarWidth) * 0.5;
-          const belowShowTop = Math.min(curLayout.vh - 76, show.y + show.height + 18);
-          hud.style.left = `${hudMidX.toFixed(1)}px`;
-          hud.style.top = `${belowShowTop.toFixed(1)}px`;
-          hud.style.opacity = cmdNPulse.opacity.toFixed(3);
-          hud.style.transform = `translate3d(-50%, ${cmdNPulse.ty.toFixed(2)}px, 0) scale(${cmdNPulse.scale.toFixed(4)})`;
-          hud.dataset.popped = cmdNPulse.popped ? "true" : "false";
-        } else {
-          hud.style.opacity = "0";
-          hud.style.transform = "translate3d(-50%, 7px, 0) scale(0.93)";
-          hud.dataset.popped = "false";
+      if (cmdBPulse) {
+        if (hudKeys.textContent !== "⌘ B") hudKeys.textContent = "⌘ B";
+        if (hudLabel.textContent !== "Toggle Sidebar") hudLabel.textContent = "Toggle Sidebar";
+        const belowTermTop = Math.min(curLayout.vh - 88, Math.max(curTermY + curTermH, win.y + win.height) + 26);
+        hud.style.left = `${(win.x + win.width * 0.5).toFixed(1)}px`;
+        hud.style.top = `${belowTermTop.toFixed(1)}px`;
+        hud.style.opacity = cmdBPulse.opacity.toFixed(3);
+        hud.style.transform = `translate3d(-50%, ${cmdBPulse.ty.toFixed(2)}px, 0) scale(${cmdBPulse.scale.toFixed(4)})`;
+        hud.dataset.popped = cmdBPulse.popped ? "true" : "false";
+      } else if (cmdNPulse) {
+        if (hudKeys.textContent !== "⌘ N") hudKeys.textContent = "⌘ N";
+        if (hudLabel.textContent !== "New Workspace") hudLabel.textContent = "New Workspace";
+        const hudMidX = show.x + curLayout.sidebarWidth + (show.width - curLayout.sidebarWidth) * 0.5;
+        const belowShowTop = Math.min(curLayout.vh - 76, show.y + show.height + 18);
+        hud.style.left = `${hudMidX.toFixed(1)}px`;
+        hud.style.top = `${belowShowTop.toFixed(1)}px`;
+        hud.style.opacity = cmdNPulse.opacity.toFixed(3);
+        hud.style.transform = `translate3d(-50%, ${cmdNPulse.ty.toFixed(2)}px, 0) scale(${cmdNPulse.scale.toFixed(4)})`;
+        hud.dataset.popped = cmdNPulse.popped ? "true" : "false";
+      } else {
+        hud.style.opacity = "0";
+        hud.style.transform = "translate3d(-50%, 7px, 0) scale(0.93)";
+        hud.dataset.popped = "false";
+      }
+    };
+
+    const updateDOMAt = (t: number) => {
+      if (expandingRef.current) return;
+      const inScrubTransition = t >= GET_STARTED_AT;
+      const chromeExitU = easeOutCubic(clamp01((t - (GET_STARTED_AT + 40)) / 140));
+      const { curTermY, curTermH } = updateIntroChromeDOM(t, inScrubTransition);
+      updateVesselAndLogoDOM(t, inScrubTransition, chromeExitU);
+      updateCtaAndDotsDOM(t, inScrubTransition, chromeExitU);
+      updateKeyHudDOM(t, curTermY, curTermH);
+    };
+
+    const drawTerminalCursor = (ctx: CanvasRenderingContext2D, t: number, typedCount: number) => {
+      if (t >= BREAK_STARTED_AT) return;
+      const blinkOn = Math.floor(t / 520) % 2 === 0;
+      const curH = Math.round(fontSize * 1.18);
+      const curW = Math.round(charW);
+      if (t < PRINT_START_AT) {
+        const curX = Math.round(padLeft + (cmdStartCol + typedCount) * charW);
+        ctx.fillStyle = "rgba(216, 222, 234, 0.880)"; // colour-allow: approved immersive onboarding studio palette
+        ctx.fillRect(curX, Math.round(promptY - curH * 0.5), curW, curH);
+      } else if (hasPostPromptRoom && t >= PRINT_START_AT + 240) {
+        const postAlpha = clamp01((t - (PRINT_START_AT + 240)) / 70);
+        ctx.font = `400 ${fontSize}px ${termFontFamily}`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = `rgba(176, 180, 188, ${postAlpha.toFixed(3)})`; // colour-allow: approved immersive onboarding studio palette
+        ctx.fillText(promptPrefixStr.trimEnd(), padLeft, postPromptY);
+        if (blinkOn) {
+          ctx.fillStyle = `rgba(216, 222, 234, ${(0.88 * postAlpha).toFixed(3)})`; // colour-allow: approved immersive onboarding studio palette
+          ctx.fillRect(Math.round(padLeft + cmdStartCol * charW), Math.round(postPromptY - curH * 0.5), curW, curH);
         }
       }
     };
 
-    const drawCanvas = (t: number) => {
-      if (expandingRef.current) return;
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const dpr = Math.min(2, window.devicePixelRatio || 2);
-      const targetW = Math.round(curLayout.vw * dpr);
-      const targetH = Math.round(curLayout.vh * dpr);
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, curLayout.vw, curLayout.vh);
-
-      // Nothing left to paint on the canvas after the diagonal specular slice completes.
-      if (t >= SLICE_END_AT + 120) return;
-
-      const inBreak = t >= BREAK_STARTED_AT;
-      // Full opacity from t = 0 so `~ % ▌` matches `SplashOpeningTerminalView` with zero blink.
-      const promptFade = 1;
-      const typedCount = typedCharCountAt(t);
-
-      if (!inBreak && promptFade > 0.01) {
-        const blinkOn = Math.floor(t / 520) % 2 === 0;
-        const curH = Math.round(fontSize * 1.18);
-        const curW = Math.round(charW);
-
-        if (t < PRINT_START_AT) {
-          const curX = Math.round(padLeft + (cmdStartCol + typedCount) * charW);
-          ctx.fillStyle = `rgba(216, 222, 234, ${(0.88 * promptFade).toFixed(3)})`; // colour-allow: approved immersive onboarding studio palette
-          ctx.fillRect(curX, Math.round(promptY - curH * 0.5), curW, curH);
-        } else if (hasPostPromptRoom && t >= PRINT_START_AT + 240) {
-          const postAlpha = clamp01((t - (PRINT_START_AT + 240)) / 70);
-          ctx.font = `400 ${fontSize}px ${termFontFamily}`;
-          ctx.textAlign = "left";
-          ctx.textBaseline = "middle";
-          ctx.fillStyle = `rgba(176, 180, 188, ${postAlpha.toFixed(3)})`; // colour-allow: approved immersive onboarding studio palette
-          ctx.fillText(promptPrefixStr.trimEnd(), padLeft, postPromptY);
-          if (blinkOn) {
-            ctx.fillStyle = `rgba(216, 222, 234, ${(0.88 * postAlpha).toFixed(3)})`; // colour-allow: approved immersive onboarding studio palette
-            ctx.fillRect(Math.round(padLeft + cmdStartCol * charW), Math.round(postPromptY - curH * 0.5), curW, curH);
-          }
-        }
-      }
-
-      const sl = sliceStateAt(t);
-      const iconSize = 54;
-      const iconLeft = tx - iconSize / 2;
-      const iconTop = ty - iconSize / 2;
-
+    const drawCanvasParticles = (
+      ctx: CanvasRenderingContext2D,
+      t: number,
+      typedCount: number,
+      sl: ReturnType<typeof sliceStateAt>,
+      iconLeft: number,
+      iconTop: number,
+      iconSize: number,
+    ) => {
       ctx.save();
       if (sl.active) {
         const cutTopX = iconLeft + (sl.xTopPct / 100) * iconSize;
@@ -1056,7 +1033,6 @@ export function SplashBezelBounceStage({
         let visAlpha = p.alpha;
         if (p.kind === "prompt") {
           if (p.typeCharIndex !== undefined && p.typeCharIndex >= typedCount) continue;
-          visAlpha *= promptFade;
         } else {
           if (t < PRINT_START_AT) continue;
           visAlpha *= clamp01((t - PRINT_START_AT - p.printRow * 13) / 34);
@@ -1084,40 +1060,76 @@ export function SplashBezelBounceStage({
         }
       }
       ctx.restore();
+    };
 
-      if (sl.active) {
-        const u = (t - SLICE_START_AT) / SLICE_DUR;
-        const edgeAlpha = Math.sin(u * Math.PI);
-        const cutTopX = iconLeft + (sl.xTopPct / 100) * iconSize;
-        const cutBotX = iconLeft + (sl.xBotPct / 100) * iconSize;
+    const drawSliceBeam = (
+      ctx: CanvasRenderingContext2D,
+      t: number,
+      sl: ReturnType<typeof sliceStateAt>,
+      iconLeft: number,
+      iconTop: number,
+      iconSize: number,
+    ) => {
+      if (!sl.active) return;
+      const u = (t - SLICE_START_AT) / SLICE_DUR;
+      const edgeAlpha = Math.sin(u * Math.PI);
+      const cutTopX = iconLeft + (sl.xTopPct / 100) * iconSize;
+      const cutBotX = iconLeft + (sl.xBotPct / 100) * iconSize;
 
-        ctx.save();
-        ctx.beginPath();
-        ctx.roundRect(iconLeft, iconTop, iconSize, iconSize, 12.5);
-        ctx.clip();
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(iconLeft, iconTop, iconSize, iconSize, 12.5);
+      ctx.clip();
 
-        const grad = ctx.createLinearGradient(cutTopX - 7, iconTop, cutTopX + 4, iconTop);
-        grad.addColorStop(0, "rgba(255, 255, 255, 0)"); // colour-allow: approved immersive onboarding studio palette
-        grad.addColorStop(0.68, `rgba(255, 255, 255, ${(0.22 * edgeAlpha).toFixed(3)})`); // colour-allow: approved immersive onboarding studio palette
-        grad.addColorStop(0.86, `rgba(255, 255, 255, ${(0.78 * edgeAlpha).toFixed(3)})`); // colour-allow: approved immersive onboarding studio palette
-        grad.addColorStop(1, "rgba(255, 255, 255, 0)"); // colour-allow: approved immersive onboarding studio palette
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(cutTopX - 7, iconTop);
-        ctx.lineTo(cutTopX + 4, iconTop);
-        ctx.lineTo(cutBotX + 4, iconTop + iconSize);
-        ctx.lineTo(cutBotX - 7, iconTop + iconSize);
-        ctx.closePath();
-        ctx.fill();
+      const grad = ctx.createLinearGradient(cutTopX - 7, iconTop, cutTopX + 4, iconTop);
+      grad.addColorStop(0, "rgba(255, 255, 255, 0)"); // colour-allow: approved immersive onboarding studio palette
+      grad.addColorStop(0.68, `rgba(255, 255, 255, ${(0.22 * edgeAlpha).toFixed(3)})`); // colour-allow: approved immersive onboarding studio palette
+      grad.addColorStop(0.86, `rgba(255, 255, 255, ${(0.78 * edgeAlpha).toFixed(3)})`); // colour-allow: approved immersive onboarding studio palette
+      grad.addColorStop(1, "rgba(255, 255, 255, 0)"); // colour-allow: approved immersive onboarding studio palette
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(cutTopX - 7, iconTop);
+      ctx.lineTo(cutTopX + 4, iconTop);
+      ctx.lineTo(cutBotX + 4, iconTop + iconSize);
+      ctx.lineTo(cutBotX - 7, iconTop + iconSize);
+      ctx.closePath();
+      ctx.fill();
 
-        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.82 * edgeAlpha).toFixed(3)})`; // colour-allow: approved immersive onboarding studio palette
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(cutTopX, iconTop);
-        ctx.lineTo(cutBotX, iconTop + iconSize);
-        ctx.stroke();
-        ctx.restore();
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.82 * edgeAlpha).toFixed(3)})`; // colour-allow: approved immersive onboarding studio palette
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cutTopX, iconTop);
+      ctx.lineTo(cutBotX, iconTop + iconSize);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const drawCanvas = (t: number) => {
+      if (expandingRef.current) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 2);
+      const targetW = Math.round(curLayout.vw * dpr);
+      const targetH = Math.round(curLayout.vh * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
       }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, curLayout.vw, curLayout.vh);
+
+      if (t >= SLICE_END_AT + 120) return;
+      const typedCount = typedCharCountAt(t);
+      drawTerminalCursor(ctx, t, typedCount);
+
+      const sl = sliceStateAt(t);
+      const iconSize = 54;
+      const iconLeft = tx - iconSize / 2;
+      const iconTop = ty - iconSize / 2;
+      drawCanvasParticles(ctx, t, typedCount, sl, iconLeft, iconTop, iconSize);
+      drawSliceBeam(ctx, t, sl, iconLeft, iconTop, iconSize);
     };
 
     const renderAt = (t: number, forceSync = false) => {
@@ -1190,76 +1202,70 @@ export function SplashBezelBounceStage({
     let lastUiSyncTs = 0;
     let rafId = 0;
 
+    const stepPlaybackFrame = (ts: number, rawDt: number, stopAt: number) => {
+      const prevT = simTRef.current;
+      const speed = speedRef.current;
+      let nextT: number;
+      if (speed >= 0.99) {
+        if (!wallOriginTs) wallOriginTs = ts - prevT;
+        nextT = Math.min(stopAt, Math.max(prevT, ts - wallOriginTs));
+      } else {
+        wallOriginTs = 0;
+        nextT = Math.min(stopAt, prevT + rawDt * speed);
+      }
+
+      if (!realReadyRef.current && nextT >= WINDOW_ARRIVE_AT) {
+        nextT = WINDOW_ARRIVE_AT - 1;
+        wallOriginTs = ts - nextT;
+      }
+
+      fireRealWindowMilestones(nextT);
+      if (speed >= 0.99) {
+        for (const item of cueThresholds) {
+          if (!item.fired && nextT >= item.at) {
+            item.fired = true;
+            sendRef.current("playCue", { cue: item.cue });
+          }
+        }
+      } else {
+        syncCueFlagsTo(nextT);
+      }
+
+      renderAt(nextT);
+      if (ts - lastUiSyncTs >= 32 || nextT >= stopAt) {
+        lastUiSyncTs = ts;
+        setScrubberTimeMs(Math.round(nextT));
+      }
+      if (nextT >= stopAt) {
+        wallOriginTs = 0;
+        setScrubberPlaying(false);
+      }
+    };
+
     const tick = (ts: number) => {
       if (!mountTs) mountTs = ts;
       if (!lastTs) lastTs = ts;
       const rawDt = Math.min(40, ts - lastTs);
       lastTs = ts;
 
-      // Stay 100% idle during native Get Started expansion so WebKit does zero main-thread
-      // layout/paint work while `RealWindowOpticalScaler` runs at 120Hz.
       if (expandingRef.current) {
         wallOriginTs = 0;
         rafId = requestAnimationFrame(tick);
         return;
       }
 
-      // Wait briefly at t = 0 if CoreAudio + WAV preload is still warming up (typically already
-      // ready before mount because Swift starts `sound.start()` before WebKit construction).
       if (!audioGatePassed) {
-        if (audioReadyRef.current || ts - mountTs >= AUDIO_WAIT_TIMEOUT_MS) {
-          audioGatePassed = true;
-          wallOriginTs = ts - simTRef.current;
-        } else {
+        if (!audioReadyRef.current && ts - mountTs < AUDIO_WAIT_TIMEOUT_MS) {
           rafId = requestAnimationFrame(tick);
           return;
         }
+        audioGatePassed = true;
+        wallOriginTs = ts - simTRef.current;
       }
 
       const stopAt = playTargetRef.current;
       if (playingRef.current && !scrubbingRef.current && simTRef.current < stopAt) {
-        const prevT = simTRef.current;
-        const speed = speedRef.current;
-        let nextT: number;
-        if (speed >= 0.99) {
-          // Anchor live 1x playback to monotonic wall time so real-window boot frames can never
-          // slip visual typing/dominoes behind hardware-clocked WAV playback (`typing-splash.wav`).
-          if (!wallOriginTs) wallOriginTs = ts - prevT;
-          nextT = Math.min(stopAt, Math.max(prevT, ts - wallOriginTs));
-        } else {
-          wallOriginTs = 0;
-          nextT = Math.min(stopAt, prevT + rawDt * speed);
-        }
-
-        // Hold seamlessly right after the logo lands if the hidden real window is still
-        // finishing its first-run prepare; resume the exact frame `realReadyRef` flips true.
-        if (!realReadyRef.current && nextT >= WINDOW_ARRIVE_AT) {
-          nextT = WINDOW_ARRIVE_AT - 1;
-          wallOriginTs = ts - nextT;
-        }
-
-        fireRealWindowMilestones(nextT);
-
-        if (speed >= 0.99) {
-          for (const item of cueThresholds) {
-            if (!item.fired && nextT >= item.at) {
-              item.fired = true;
-              sendRef.current("playCue", { cue: item.cue });
-            }
-          }
-        } else {
-          syncCueFlagsTo(nextT);
-        }
-
-        renderAt(nextT);
-        if (ts - lastUiSyncTs >= 32 || nextT >= stopAt) {
-          lastUiSyncTs = ts;
-          setScrubberTimeMs(Math.round(nextT));
-        }
-        if (nextT >= stopAt) {
-          wallOriginTs = 0;
-          setScrubberPlaying(false);
-        }
+        stepPlaybackFrame(ts, rawDt, stopAt);
       } else {
         wallOriginTs = 0;
       }
@@ -1299,7 +1305,11 @@ export function SplashBezelBounceStage({
 
   const handleReplay = useCallback(() => {
     sendRef.current("splashRevealWindow", { alpha: 0, durationMs: 0 });
-    setTimeout(() => {
+    if (replayTimerRef.current !== null) {
+      window.clearTimeout(replayTimerRef.current);
+    }
+    replayTimerRef.current = window.setTimeout(() => {
+      replayTimerRef.current = null;
       setLocalReplay((n) => n + 1);
     }, 32);
   }, []);

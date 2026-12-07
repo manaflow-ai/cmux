@@ -218,7 +218,9 @@ class OnboardingSoundEngine {
         BUNDLED_SAMPLES.map(async (name) => {
           if (this.buffers.has(name)) return;
           try {
-            const resp = await fetch(`/onboarding/sfx/${name}.wav`);
+            const resp = await fetch(`/onboarding/sfx/${name}.wav`, {
+              signal: AbortSignal.timeout(8000),
+            });
             if (!resp.ok) return;
             const arr = await resp.arrayBuffer();
             const decoded = await ctx.decodeAudioData(arr);
@@ -385,142 +387,134 @@ class OnboardingSoundEngine {
     src.stop(now + dur);
   }
 
-  play(cue: OnboardingSoundCue): void {
-    if (this._muted) return;
-    if (!this._unlocked || !this.ctx) return;
-    const ctx = this.ctx;
-    if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => {});
-    }
-
-    switch (cue) {
-      case "typingSplash":
-        this.playSample("typing-splash", 0.34, 1.0, "typing");
-        return;
-
-      case "textBreak":
-        this.playSample("text-break", 0.28, 1.0, "break");
-        return;
-
-      case "keyReturn":
-        this.playSample("key-return", 0.36, 1.0);
-        return;
-
-      case "mouseClick":
-        this.playSample("mouse-click", 0.32, 0.96 + Math.random() * 0.08);
-        return;
-
-      case "keystroke": {
-        let idx = Math.floor(Math.random() * 8);
-        if (idx === this.lastKeystrokeIndex) idx = (idx + 1) % 8;
-        this.lastKeystrokeIndex = idx;
-        const name = `keystroke-0${idx + 1}` as SampleName;
-        this.playSample(name, 0.28, 0.96 + Math.random() * 0.08);
-        return;
-      }
-
-      case "hover": {
-        const nowMs = performance.now();
-        if (nowMs - this.lastHoverAt < 90) return;
-        this.lastHoverAt = nowMs;
-        this.playBellNote({
-          freq: 1174.66, // D6
-          delay: 0,
-          attack: 0.004,
-          decay: 0.095,
-          gain: 0.032,
-          pan: 0,
-        });
-        return;
-      }
-
-      case "arrival":
-        this.playBellNote({ freq: 261.63, delay: 0.0, attack: 0.015, decay: 0.95, gain: 0.09, pan: -0.15 });
-        this.playBellNote({ freq: 392.0, delay: 0.045, attack: 0.012, decay: 0.85, gain: 0.08, pan: 0.1 });
-        this.playBellNote({ freq: 587.33, delay: 0.11, attack: 0.01, decay: 0.9, gain: 0.075, pan: 0.2 });
-        return;
-
-      case "terminalPrint":
-        this.playBellNote({ freq: 523.25, delay: 0.0, attack: 0.006, decay: 0.22, gain: 0.05, pan: -0.1 });
-        this.playBellNote({ freq: 783.99, delay: 0.055, attack: 0.006, decay: 0.26, gain: 0.045, pan: 0.12 });
-        return;
-
-      case "logoSwoosh":
-        this.playFilteredSwoosh();
-        this.playBellNote({ freq: 523.25, delay: 0.03, attack: 0.02, decay: 0.72, gain: 0.09, pan: -0.18 });
-        this.playBellNote({ freq: 659.25, delay: 0.08, attack: 0.02, decay: 0.75, gain: 0.085, pan: 0.06 });
-        this.playBellNote({ freq: 987.77, delay: 0.14, attack: 0.016, decay: 0.82, gain: 0.075, pan: 0.22 });
-        return;
-
-      case "stepForward":
-        this.playBellNote({ freq: 523.25, delay: 0.0, attack: 0.008, decay: 0.32, gain: 0.07, pan: -0.12 });
-        this.playBellNote({ freq: 659.25, delay: 0.065, attack: 0.008, decay: 0.42, gain: 0.075, pan: 0.14 });
-        return;
-
-      case "stepBack":
-        this.playBellNote({ freq: 659.25, delay: 0.0, attack: 0.008, decay: 0.26, gain: 0.06, pan: 0.12 });
-        this.playBellNote({ freq: 493.88, delay: 0.06, attack: 0.008, decay: 0.34, gain: 0.06, pan: -0.14 });
-        return;
-
-      case "tourBeat1":
-        this.playBellNote({ freq: 392.0, delay: 0.0, attack: 0.014, decay: 0.65, gain: 0.08, pan: -0.16 });
-        this.playBellNote({ freq: 523.25, delay: 0.07, attack: 0.012, decay: 0.7, gain: 0.085, pan: 0.04 });
-        this.playBellNote({ freq: 783.99, delay: 0.14, attack: 0.01, decay: 0.78, gain: 0.07, pan: 0.2 });
-        return;
-
-      case "tourBeat2":
-        this.playBellNote({ freq: 523.25, delay: 0.0, attack: 0.009, decay: 0.48, gain: 0.07, pan: -0.12 });
-        this.playBellNote({ freq: 659.25, delay: 0.06, attack: 0.009, decay: 0.52, gain: 0.072, pan: 0.08 });
-        this.playBellNote({ freq: 783.99, delay: 0.12, attack: 0.008, decay: 0.58, gain: 0.065, pan: 0.18 });
-        return;
-
-      case "tourBeat3":
-        this.playBellNote({ freq: 587.33, delay: 0.0, attack: 0.01, decay: 0.5, gain: 0.072, pan: -0.14 });
-        this.playBellNote({ freq: 739.99, delay: 0.065, attack: 0.009, decay: 0.56, gain: 0.07, pan: 0.06 });
-        this.playBellNote({ freq: 987.77, delay: 0.13, attack: 0.008, decay: 0.65, gain: 0.062, pan: 0.2 });
-        return;
-
-      case "tourBeat4":
-        this.playBellNote({ freq: 523.25, delay: 0.0, attack: 0.01, decay: 0.46, gain: 0.068, pan: -0.1 });
-        this.playBellNote({ freq: 783.99, delay: 0.06, attack: 0.008, decay: 0.54, gain: 0.074, pan: 0.14 });
-        return;
-
-      case "notification":
-        this.playBellNote({ freq: 880.0, delay: 0.0, attack: 0.006, decay: 0.34, gain: 0.085, pan: -0.12 });
-        this.playBellNote({ freq: 1174.66, delay: 0.085, attack: 0.006, decay: 0.52, gain: 0.09, pan: 0.14 });
-        return;
-
-      case "interact":
-        this.playBellNote({ freq: 783.99, delay: 0.0, attack: 0.005, decay: 0.19, gain: 0.055, pan: 0 });
-        return;
-
-      case "granted":
-        this.playBellNote({ freq: 523.25, delay: 0.0, attack: 0.007, decay: 0.36, gain: 0.072, pan: -0.14 });
-        this.playBellNote({ freq: 659.25, delay: 0.065, attack: 0.007, decay: 0.4, gain: 0.078, pan: 0.0 });
-        this.playBellNote({ freq: 1046.5, delay: 0.13, attack: 0.006, decay: 0.56, gain: 0.082, pan: 0.16 });
-        return;
-
-      case "nudge":
-        this.playBellNote({ freq: 311.13, delay: 0.0, attack: 0.006, decay: 0.15, gain: 0.065, pan: -0.08 });
-        this.playBellNote({ freq: 277.18, delay: 0.075, attack: 0.006, decay: 0.19, gain: 0.06, pan: 0.08 });
-        return;
-
-      case "cardShimmer":
-        this.playBellNote({ freq: 659.25, delay: 0.0, attack: 0.012, decay: 0.55, gain: 0.06, pan: -0.16 });
-        this.playBellNote({ freq: 987.77, delay: 0.07, attack: 0.01, decay: 0.62, gain: 0.055, pan: 0.16 });
-        return;
-
-      case "finale":
-        // Lush Cmaj9 resolution
-        this.playBellNote({ freq: 261.63, delay: 0.0, attack: 0.02, decay: 1.55, gain: 0.1, pan: -0.25 });
-        this.playBellNote({ freq: 392.0, delay: 0.05, attack: 0.018, decay: 1.45, gain: 0.088, pan: -0.1 });
-        this.playBellNote({ freq: 493.88, delay: 0.105, attack: 0.016, decay: 1.4, gain: 0.082, pan: 0.05 });
-        this.playBellNote({ freq: 587.33, delay: 0.165, attack: 0.014, decay: 1.45, gain: 0.078, pan: 0.16 });
-        this.playBellNote({ freq: 659.25, delay: 0.225, attack: 0.012, decay: 1.5, gain: 0.074, pan: 0.24 });
-        this.playBellNote({ freq: 1046.5, delay: 0.295, attack: 0.01, decay: 1.65, gain: 0.065, pan: 0.0 });
-        return;
+  private playBellChord(notes: readonly SynthNote[]): void {
+    for (const note of notes) {
+      this.playBellNote(note);
     }
   }
+
+  private playKeystrokeSample(): void {
+    let idx = Math.floor(Math.random() * 8);
+    if (idx === this.lastKeystrokeIndex) idx = (idx + 1) % 8;
+    this.lastKeystrokeIndex = idx;
+    const name = `keystroke-0${idx + 1}` as SampleName;
+    this.playSample(name, 0.28, 0.96 + Math.random() * 0.08);
+  }
+
+  private playHoverCue(): void {
+    const nowMs = performance.now();
+    if (nowMs - this.lastHoverAt < 90) return;
+    this.lastHoverAt = nowMs;
+    this.playBellNote({
+      freq: 1174.66, // D6
+      delay: 0,
+      attack: 0.004,
+      decay: 0.095,
+      gain: 0.032,
+      pan: 0,
+    });
+  }
+
+  play(cue: OnboardingSoundCue): void {
+    if (this._muted || !this._unlocked || !this.ctx) return;
+    if (this.ctx.state === "suspended") {
+      void this.ctx.resume().catch(() => {});
+    }
+
+    const specialHandler = this.specialCueHandlers[cue];
+    if (specialHandler) {
+      specialHandler();
+      return;
+    }
+
+    const notes = SYNTH_CUE_NOTES[cue];
+    if (notes) {
+      this.playBellChord(notes);
+    }
+  }
+
+  private readonly specialCueHandlers: Partial<Record<OnboardingSoundCue, () => void>> = {
+    typingSplash: () => this.playSample("typing-splash", 0.34, 1.0, "typing"),
+    textBreak: () => this.playSample("text-break", 0.28, 1.0, "break"),
+    keyReturn: () => this.playSample("key-return", 0.36, 1.0),
+    mouseClick: () => this.playSample("mouse-click", 0.32, 0.96 + Math.random() * 0.08),
+    keystroke: () => this.playKeystrokeSample(),
+    hover: () => this.playHoverCue(),
+    logoSwoosh: () => {
+      this.playFilteredSwoosh();
+      this.playBellChord(SYNTH_CUE_NOTES.logoSwoosh ?? []);
+    },
+  };
 }
+
+const SYNTH_CUE_NOTES: Partial<Record<OnboardingSoundCue, readonly SynthNote[]>> = {
+  arrival: [
+    { freq: 261.63, delay: 0.0, attack: 0.015, decay: 0.95, gain: 0.09, pan: -0.15 },
+    { freq: 392.0, delay: 0.045, attack: 0.012, decay: 0.85, gain: 0.08, pan: 0.1 },
+    { freq: 587.33, delay: 0.11, attack: 0.01, decay: 0.9, gain: 0.075, pan: 0.2 },
+  ],
+  terminalPrint: [
+    { freq: 523.25, delay: 0.0, attack: 0.006, decay: 0.22, gain: 0.05, pan: -0.1 },
+    { freq: 783.99, delay: 0.055, attack: 0.006, decay: 0.26, gain: 0.045, pan: 0.12 },
+  ],
+  logoSwoosh: [
+    { freq: 523.25, delay: 0.03, attack: 0.02, decay: 0.72, gain: 0.09, pan: -0.18 },
+    { freq: 659.25, delay: 0.08, attack: 0.02, decay: 0.75, gain: 0.085, pan: 0.06 },
+    { freq: 987.77, delay: 0.14, attack: 0.016, decay: 0.82, gain: 0.075, pan: 0.22 },
+  ],
+  stepForward: [
+    { freq: 523.25, delay: 0.0, attack: 0.008, decay: 0.32, gain: 0.07, pan: -0.12 },
+    { freq: 659.25, delay: 0.065, attack: 0.008, decay: 0.42, gain: 0.075, pan: 0.14 },
+  ],
+  stepBack: [
+    { freq: 659.25, delay: 0.0, attack: 0.008, decay: 0.26, gain: 0.06, pan: 0.12 },
+    { freq: 493.88, delay: 0.06, attack: 0.008, decay: 0.34, gain: 0.06, pan: -0.14 },
+  ],
+  tourBeat1: [
+    { freq: 392.0, delay: 0.0, attack: 0.014, decay: 0.65, gain: 0.08, pan: -0.16 },
+    { freq: 523.25, delay: 0.07, attack: 0.012, decay: 0.7, gain: 0.085, pan: 0.04 },
+    { freq: 783.99, delay: 0.14, attack: 0.01, decay: 0.78, gain: 0.07, pan: 0.2 },
+  ],
+  tourBeat2: [
+    { freq: 523.25, delay: 0.0, attack: 0.009, decay: 0.48, gain: 0.07, pan: -0.12 },
+    { freq: 659.25, delay: 0.06, attack: 0.009, decay: 0.52, gain: 0.072, pan: 0.08 },
+    { freq: 783.99, delay: 0.12, attack: 0.008, decay: 0.58, gain: 0.065, pan: 0.18 },
+  ],
+  tourBeat3: [
+    { freq: 587.33, delay: 0.0, attack: 0.01, decay: 0.5, gain: 0.072, pan: -0.14 },
+    { freq: 739.99, delay: 0.065, attack: 0.009, decay: 0.56, gain: 0.07, pan: 0.06 },
+    { freq: 987.77, delay: 0.13, attack: 0.008, decay: 0.65, gain: 0.062, pan: 0.2 },
+  ],
+  tourBeat4: [
+    { freq: 523.25, delay: 0.0, attack: 0.01, decay: 0.46, gain: 0.068, pan: -0.1 },
+    { freq: 783.99, delay: 0.06, attack: 0.008, decay: 0.54, gain: 0.074, pan: 0.14 },
+  ],
+  notification: [
+    { freq: 880.0, delay: 0.0, attack: 0.006, decay: 0.34, gain: 0.085, pan: -0.12 },
+    { freq: 1174.66, delay: 0.085, attack: 0.006, decay: 0.52, gain: 0.09, pan: 0.14 },
+  ],
+  interact: [{ freq: 783.99, delay: 0.0, attack: 0.005, decay: 0.19, gain: 0.055, pan: 0 }],
+  granted: [
+    { freq: 523.25, delay: 0.0, attack: 0.007, decay: 0.36, gain: 0.072, pan: -0.14 },
+    { freq: 659.25, delay: 0.065, attack: 0.007, decay: 0.4, gain: 0.078, pan: 0.0 },
+    { freq: 1046.5, delay: 0.13, attack: 0.006, decay: 0.56, gain: 0.082, pan: 0.16 },
+  ],
+  nudge: [
+    { freq: 311.13, delay: 0.0, attack: 0.006, decay: 0.15, gain: 0.065, pan: -0.08 },
+    { freq: 277.18, delay: 0.075, attack: 0.006, decay: 0.19, gain: 0.06, pan: 0.08 },
+  ],
+  cardShimmer: [
+    { freq: 659.25, delay: 0.0, attack: 0.012, decay: 0.55, gain: 0.06, pan: -0.16 },
+    { freq: 987.77, delay: 0.07, attack: 0.01, decay: 0.62, gain: 0.055, pan: 0.16 },
+  ],
+  finale: [
+    { freq: 261.63, delay: 0.0, attack: 0.02, decay: 1.55, gain: 0.1, pan: -0.25 },
+    { freq: 392.0, delay: 0.05, attack: 0.018, decay: 1.45, gain: 0.088, pan: -0.1 },
+    { freq: 493.88, delay: 0.105, attack: 0.016, decay: 1.4, gain: 0.082, pan: 0.05 },
+    { freq: 587.33, delay: 0.165, attack: 0.014, decay: 1.45, gain: 0.078, pan: 0.16 },
+    { freq: 659.25, delay: 0.225, attack: 0.012, decay: 1.5, gain: 0.074, pan: 0.24 },
+    { freq: 1046.5, delay: 0.295, attack: 0.01, decay: 1.65, gain: 0.065, pan: 0.0 },
+  ],
+};
 
 export const soundEngine = new OnboardingSoundEngine();

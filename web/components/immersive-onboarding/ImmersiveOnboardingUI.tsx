@@ -1230,455 +1230,627 @@ function isActualWebBrowserRow(row: ImmersiveImporterRow): boolean {
   return true;
 }
 
-function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  const imp = state.importer;
-  const phase = imp?.phase ?? "detecting";
-  const rows = (imp?.rows ?? []).filter(isActualWebBrowserRow);
-  const darkTemplateSrcs = useDarkTemplateIcons(rows);
-  const canStart = Boolean(state.importerCanStart);
-  const editable = imp?.editable ?? false;
-  const kinds = imp?.kinds ?? [];
-  const kindChoices = imp?.kindChoices ?? [];
-  const historySelected = kinds.includes("history");
-  const isFinished = phase === "finished";
-  const isImporting = phase === "importing";
-  const isDetecting = phase === "detecting" || phase === "idle";
-  const access = phase === "explainingAccess" ? (imp?.access ?? null) : null;
-  const consent = phase === "confirmingPasswords" ? (imp?.consent ?? null) : null;
+type ImportBrowserIcon = { src: string; template: boolean } | null | undefined;
+type ImportRowItem = NonNullable<ImmersivePayload["importer"]>["rows"][number];
+type ImportAccessInfo = NonNullable<NonNullable<ImmersivePayload["importer"]>["access"]>;
+type ImportConsentInfo = NonNullable<NonNullable<ImmersivePayload["importer"]>["consent"]>;
 
-  const summaryText = isFinished ? formatImportCounts(imp?.summary?.counts) : "";
+function renderImportBrowserIcon(icon: ImportBrowserIcon, darkTemplateSrcs: Set<string>) {
+  if (!icon?.src) {
+    return <span className="imm-import-browser-icon imm-import-icon-ph" />;
+  }
+  if (icon.template || darkTemplateSrcs.has(icon.src)) {
+    return (
+      <span className="imm-import-browser-icon imm-import-icon-template-wrap" aria-hidden="true">
+        <span
+          className="imm-import-icon-template"
+          style={{
+            WebkitMaskImage: `url("${icon.src}")`,
+            maskImage: `url("${icon.src}")`,
+          }}
+        />
+      </span>
+    );
+  }
+  return <img className="imm-import-browser-icon" src={icon.src} alt="" />;
+}
 
-  const isTemplateIcon = (icon?: { src: string; template: boolean } | null) =>
-    Boolean(icon && (icon.template || darkTemplateSrcs.has(icon.src)));
+function getImportFanSlot(index: number, count: number): { x: number; y: number; rot: number; scale: number; z: number } {
+  if (count <= 1) return { x: 0, y: 0, rot: 0, scale: 1.08, z: 2 };
+  if (count === 2) {
+    return index === 0 ? { x: -17, y: 2, rot: -10, scale: 0.96, z: 1 } : { x: 17, y: -1, rot: 8, scale: 1.02, z: 2 };
+  }
+  if (count === 3) {
+    return [
+      { x: -29, y: 5, rot: -14, scale: 0.9, z: 1 },
+      { x: 0, y: -3, rot: 0, scale: 1.04, z: 3 },
+      { x: 29, y: 5, rot: 14, scale: 0.9, z: 2 },
+    ][index];
+  }
+  return [
+    { x: -43, y: 7, rot: -16, scale: 0.88, z: 1 },
+    { x: -15, y: -2, rot: -5.5, scale: 1.0, z: 3 },
+    { x: 15, y: -2, rot: 5.5, scale: 1.0, z: 4 },
+    { x: 43, y: 7, rot: 16, scale: 0.88, z: 2 },
+  ][index];
+}
 
-  const uniqueBrowserIcons: Array<{ name: string; src: string }> = [];
-  const seenBrowsers = new Set<string>();
-  for (const row of rows) {
-    if (row.icon?.src && !isTemplateIcon(row.icon) && !seenBrowsers.has(row.browserName)) {
-      seenBrowsers.add(row.browserName);
-      uniqueBrowserIcons.push({ name: row.browserName, src: row.icon.src });
-    }
+function formatImportRowDetail(row: ImportRowItem, rowState: string, needsFDA: boolean): string {
+  if (rowState === "done") return formatImportCounts(row.state?.counts) || "Imported";
+  if (rowState === "importing") return `Importing ${IMPORT_KIND_LABELS[row.state?.dataKind ?? ""] ?? "data"}…`;
+  if (rowState === "waiting") return "Waiting…";
+  if (rowState === "failed") return row.state?.reason || "Could not import";
+  if (needsFDA) return "Needs Full Disk Access";
+  return row.profileName || "Default profile";
+}
+
+function ImportRowControl({
+  row,
+  rowState,
+  needsFDA,
+  checked,
+  editable,
+  send,
+}: {
+  row: ImportRowItem;
+  rowState: string;
+  needsFDA: boolean;
+  checked: boolean;
+  editable: boolean;
+  send: SendFn;
+}) {
+  if (needsFDA) {
+    return (
+      <button
+        type="button"
+        className="imm-subtle-capsule"
+        onClick={(e) => {
+          e.stopPropagation();
+          send("importOpenFullDiskAccess");
+        }}
+      >
+        Open Settings
+      </button>
+    );
+  }
+  if (rowState === "done") return <span className="imm-status-ok">✓ Done</span>;
+  if (rowState === "importing" || rowState === "waiting") return <span className="imm-row-detail">Importing…</span>;
+  if (rowState === "failed") return <span className="imm-import-err">Failed</span>;
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={`Import from ${row.browserName}`}
+      disabled={!editable}
+      className="imm-import-check"
+      data-checked={checked}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (row.id) send("importToggleProfile", { id: row.id });
+      }}
+    >
+      {checked && (
+        <svg
+          width="11"
+          height="11"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M3.5 8.4L6.6 11.5L12.6 4.8" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
+function ImportBrowserRow({
+  row,
+  editable,
+  darkTemplateSrcs,
+  send,
+}: {
+  row: ImportRowItem;
+  editable: boolean;
+  darkTemplateSrcs: Set<string>;
+  send: SendFn;
+}) {
+  if (row.kind === "awaiting") {
+    return (
+      <div className="imm-row">
+        <div className="imm-row-left">
+          {renderImportBrowserIcon(row.icon, darkTemplateSrcs)}
+          <div>
+            <div className="imm-row-title">{row.browserName}</div>
+            <div className="imm-row-detail">Folder access needed</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="imm-subtle-capsule"
+          onClick={() => send("importAskAccess", { browser: row.browser })}
+        >
+          Allow Access…
+        </button>
+      </div>
+    );
   }
 
-  const renderBrowserIcon = (icon?: { src: string; template: boolean } | null) => {
-    if (!icon?.src) {
-      return <span className="imm-import-browser-icon imm-import-icon-ph" />;
-    }
-    if (isTemplateIcon(icon)) {
-      return (
-        <span className="imm-import-browser-icon imm-import-icon-template-wrap" aria-hidden="true">
-          <span
-            className="imm-import-icon-template"
-            style={{
-              WebkitMaskImage: `url("${icon.src}")`,
-              maskImage: `url("${icon.src}")`,
-            }}
-          />
-        </span>
-      );
-    }
-    return <img className="imm-import-browser-icon" src={icon.src} alt="" />;
-  };
+  const rowState = row.state?.kind ?? "idle";
+  const needsFDA = Boolean(row.needsFullDiskAccess) && rowState === "idle";
+  const checked = Boolean(row.checked);
+  const rowDetail = formatImportRowDetail(row, rowState, needsFDA);
+  const rowInteractive = editable && !needsFDA && rowState === "idle";
 
-  const heroBrowserIcons = uniqueBrowserIcons.slice(0, 4);
-  const fanSlot = (index: number, count: number): { x: number; y: number; rot: number; scale: number; z: number } => {
-    if (count <= 1) return { x: 0, y: 0, rot: 0, scale: 1.08, z: 2 };
-    if (count === 2) {
-      return index === 0 ? { x: -17, y: 2, rot: -10, scale: 0.96, z: 1 } : { x: 17, y: -1, rot: 8, scale: 1.02, z: 2 };
+  return (
+    <div
+      className="imm-row imm-import-profile-row"
+      data-checked={checked}
+      data-interactive={rowInteractive}
+      onClick={() => {
+        if (rowInteractive && row.id) {
+          send("importToggleProfile", { id: row.id });
+        }
+      }}
+    >
+      <div className="imm-row-left">
+        <span className="imm-import-icon-wrap">
+          {renderImportBrowserIcon(row.icon, darkTemplateSrcs)}
+          {row.avatar?.src && <img className="imm-import-avatar" src={row.avatar.src} alt="" />}
+        </span>
+        <div className="imm-import-row-copy">
+          <div className="imm-row-title">{row.browserName}</div>
+          <div className="imm-row-detail" data-ok={rowState === "done"}>
+            {rowDetail}
+          </div>
+        </div>
+      </div>
+
+      <ImportRowControl
+        row={row}
+        rowState={rowState}
+        needsFDA={needsFDA}
+        checked={checked}
+        editable={editable}
+        send={send}
+      />
+    </div>
+  );
+}
+
+function ImportExplainerBody({
+  access,
+  consent,
+  offersPasswordCSV,
+  send,
+}: {
+  access: ImportAccessInfo | null;
+  consent: ImportConsentInfo | null;
+  offersPasswordCSV: boolean;
+  send: SendFn;
+}) {
+  if (access) {
+    return (
+      <div className="imm-import-explainer">
+        <div className="imm-import-explainer-title">Allow access to {access.browserName}</div>
+        <p className="imm-import-explainer-copy">
+          macOS asks you to grant folder access before cmux can read your {access.browserName} profile. Click
+          Continue, then choose this folder in the open panel:
+        </p>
+        <div className="imm-import-folder">{access.folder}</div>
+        {access.notGranted && (
+          <div className="imm-import-note">Folder access was not granted. Choose the folder above to continue.</div>
+        )}
+      </div>
+    );
+  }
+  if (!consent) return null;
+  return (
+    <div className="imm-import-explainer">
+      <div className="imm-import-explainer-title">Unlock Saved Passwords</div>
+      <p className="imm-import-explainer-copy">
+        macOS Keychain will ask permission to read{" "}
+        {consent.keychainItems.length > 0 ? consent.keychainItems.join(", ") : "your browser passwords"}
+        {consent.includesFirefox ? " (and Firefox logins)" : ""}.
+      </p>
+      {consent.denied && (
+        <div className="imm-import-note">
+          Keychain authorization was canceled. You can retry or skip passwords.
+        </div>
+      )}
+      <div className="imm-import-explainer-links">
+        <button
+          type="button"
+          className="imm-quiet-link"
+          disabled={consent.authorizing}
+          onClick={() => send("importSkipPasswords")}
+        >
+          Import without passwords
+        </button>
+        {offersPasswordCSV && (
+          <button type="button" className="imm-quiet-link" onClick={() => send("importPasswordsCSV")}>
+            Import Passwords CSV…
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ImportFooterActions({
+  access,
+  consent,
+  canStart,
+  isDetecting,
+  isImporting,
+  isFinished,
+  send,
+}: {
+  access: ImportAccessInfo | null;
+  consent: ImportConsentInfo | null;
+  canStart: boolean;
+  isDetecting: boolean;
+  isImporting: boolean;
+  isFinished: boolean;
+  send: SendFn;
+}) {
+  if (access) {
+    return (
+      <>
+        <button
+          type="button"
+          className="imm-primary-full"
+          disabled={access.requesting}
+          onMouseEnter={() => send("playCue", { cue: "hover" })}
+          onClick={() => send("importStart")}
+        >
+          <span>{access.requesting ? "Waiting for folder…" : "Continue"}</span>
+          {!access.requesting && <span className="imm-enter-cap" aria-hidden="true">↵</span>}
+        </button>
+        <button
+          type="button"
+          className="imm-quiet-link"
+          disabled={access.requesting}
+          onClick={() => send("importBackFromExplainer")}
+        >
+          Back to browsers
+        </button>
+      </>
+    );
+  }
+  if (consent) {
+    return (
+      <>
+        <button
+          type="button"
+          className="imm-primary-full"
+          disabled={consent.authorizing || !canStart}
+          onMouseEnter={() => send("playCue", { cue: "hover" })}
+          onClick={() => send("importStart")}
+        >
+          <span>{consent.authorizing ? "Authorizing…" : "Begin Importing"}</span>
+          {!consent.authorizing && <span className="imm-enter-cap" aria-hidden="true">↵</span>}
+        </button>
+        <button
+          type="button"
+          className="imm-quiet-link"
+          disabled={consent.authorizing}
+          onClick={() => send("importBackFromExplainer")}
+        >
+          Back to browsers
+        </button>
+      </>
+    );
+  }
+  if (canStart && !isFinished) {
+    return (
+      <>
+        <button
+          type="button"
+          className="imm-primary-full"
+          disabled={isDetecting || isImporting}
+          onMouseEnter={() => send("playCue", { cue: "hover" })}
+          onClick={() => send("importStart")}
+        >
+          <span>{isImporting ? "Importing…" : "Import Selected"}</span>
+          {!isImporting && <span className="imm-enter-cap" aria-hidden="true">↵</span>}
+        </button>
+        <div className="imm-import-footer-links">
+          <button type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
+            Import from Files…
+          </button>
+          <span className="imm-import-link-sep" aria-hidden="true">·</span>
+          <button type="button" className="imm-quiet-link" onClick={() => send("goTo", { stageIndex: 5 })}>
+            Skip for now
+          </button>
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="imm-primary-full"
+        disabled={isDetecting}
+        onMouseEnter={() => send("playCue", { cue: "hover" })}
+        onClick={() => send("goTo", { stageIndex: 5 })}
+      >
+        <span>{isDetecting ? "Checking Browsers…" : "Continue"}</span>
+        {!isDetecting && <span className="imm-enter-cap" aria-hidden="true">↵</span>}
+      </button>
+      {!isFinished && (
+        <button type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
+          Import from Files…
+        </button>
+      )}
+    </>
+  );
+}
+
+function collectHeroBrowserIcons(rows: ImportRowItem[], darkTemplateSrcs: Set<string>) {
+  const icons: Array<{ name: string; src: string }> = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const icon = row.icon;
+    const isTemplate = Boolean(icon && (icon.template || darkTemplateSrcs.has(icon.src)));
+    if (icon?.src && !isTemplate && !seen.has(row.browserName)) {
+      seen.add(row.browserName);
+      icons.push({ name: row.browserName, src: icon.src });
+      if (icons.length === 4) break;
     }
-    if (count === 3) {
-      return [
-        { x: -29, y: 5, rot: -14, scale: 0.9, z: 1 },
-        { x: 0, y: -3, rot: 0, scale: 1.04, z: 3 },
-        { x: 29, y: 5, rot: 14, scale: 0.9, z: 2 },
-      ][index];
-    }
-    return [
-      { x: -43, y: 7, rot: -16, scale: 0.88, z: 1 },
-      { x: -15, y: -2, rot: -5.5, scale: 1.0, z: 3 },
-      { x: 15, y: -2, rot: 5.5, scale: 1.0, z: 4 },
-      { x: 43, y: 7, rot: 16, scale: 0.88, z: 2 },
-    ][index];
+  }
+  return icons;
+}
+
+function ImportHeroHeader({ heroBrowserIcons }: { heroBrowserIcons: Array<{ name: string; src: string }> }) {
+  return (
+    <div className="imm-card-header">
+      {heroBrowserIcons.length > 0 ? (
+        <div className="imm-import-icon-stack" aria-hidden="true">
+          {heroBrowserIcons.map((b, i) => {
+            const slot = getImportFanSlot(i, heroBrowserIcons.length);
+            return (
+              <img
+                key={b.name}
+                className="imm-import-stack-icon"
+                src={b.src}
+                alt=""
+                style={
+                  {
+                    "--fan-x": `${slot.x}px`,
+                    "--fan-y": `${slot.y}px`,
+                    "--fan-rot": `${slot.rot}deg`,
+                    "--fan-scale": slot.scale,
+                    "--fan-x-hover": `${(slot.x * 1.18).toFixed(1)}px`,
+                    "--fan-rot-hover": `${(slot.rot * 1.15).toFixed(1)}deg`,
+                    zIndex: slot.z,
+                  } as CSSProperties
+                }
+              />
+            );
+          })}
+        </div>
+      ) : (
+        <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
+      )}
+      <h1 className="imm-card-title">Import Browser Data</h1>
+      <p className="imm-card-sub">
+        Bring your history, bookmarks, extensions, and sign-ins into cmux&apos;s built-in browser.
+      </p>
+    </div>
+  );
+}
+
+function ImportBrowserSelectionBody({
+  rows,
+  isDetecting,
+  isFinished,
+  phase,
+  editable,
+  kinds,
+  kindChoices,
+  keepsHistoryInSync,
+  summaryText,
+  failure,
+  darkTemplateSrcs,
+  send,
+}: {
+  rows: ImportRowItem[];
+  isDetecting: boolean;
+  isFinished: boolean;
+  phase: string;
+  editable: boolean;
+  kinds: string[];
+  kindChoices: string[];
+  keepsHistoryInSync: boolean;
+  summaryText: string;
+  failure: string | null | undefined;
+  darkTemplateSrcs: Set<string>;
+  send: SendFn;
+}) {
+  const historySelected = kinds.includes("history");
+  return (
+    <>
+      <div className="imm-row-list imm-import-list">
+        {isDetecting && rows.length === 0 ? (
+          <div className="imm-row" style={{ justifyContent: "center", padding: "24px 14px" }}>
+            <span className="imm-row-detail">Checking installed browsers…</span>
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="imm-row" style={{ flexDirection: "column", padding: "20px 14px", textAlign: "center" }}>
+            <span className="imm-row-title">No browser profiles detected</span>
+            <span className="imm-row-detail">You can import exported bookmarks or history files anytime.</span>
+          </div>
+        ) : (
+          rows.slice(0, 64).map((row) => (
+            <ImportBrowserRow
+              key={row.kind === "awaiting" ? `awaiting:${row.browser}` : (row.id ?? row.browserName)}
+              row={row}
+              editable={editable}
+              darkTemplateSrcs={darkTemplateSrcs}
+              send={send}
+            />
+          ))
+        )}
+      </div>
+
+      {kindChoices.length > 0 && rows.length > 0 && (
+        <div className="imm-import-kinds" role="group" aria-label="Data to import">
+          {kindChoices.map((kind) => {
+            const active = kinds.includes(kind);
+            return (
+              <button
+                key={kind}
+                type="button"
+                role="checkbox"
+                aria-checked={active}
+                className="imm-import-kind-pill"
+                data-active={active}
+                disabled={!editable}
+                onClick={() => send("importToggleKind", { kind })}
+              >
+                <span className="imm-import-kind-box" data-checked={active} aria-hidden="true">
+                  {active && (
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M3.5 8.4L6.6 11.5L12.6 4.8" />
+                    </svg>
+                  )}
+                </span>
+                <span>{IMPORT_KIND_LABELS[kind] ?? kind}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <div className="imm-row imm-import-sync-row" data-disabled={!historySelected}>
+          <div>
+            <div className="imm-row-title">Keep history in sync</div>
+            <div className="imm-row-detail">Automatically mirror new browser history into cmux.</div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={keepsHistoryInSync}
+            disabled={!editable || !historySelected}
+            className="imm-switch"
+            data-on={keepsHistoryInSync && historySelected}
+            onClick={() => send("importToggleKeepInSync")}
+          >
+            <span className="imm-switch-thumb" />
+          </button>
+        </div>
+      )}
+
+      {isFinished && (
+        <div className="imm-import-summary">
+          {summaryText ? `Imported ${summaryText}.` : "Browser import complete."}
+        </div>
+      )}
+      {phase === "failed" && failure && <div className="imm-import-note">{failure}</div>}
+    </>
+  );
+}
+
+function resolveImporterViewState(state: ImmersivePayload) {
+  const imp = state.importer;
+  if (!imp) {
+    return {
+      phase: "detecting",
+      rows: [] as ImportRowItem[],
+      isFinished: false,
+      isDetecting: true,
+      isImporting: false,
+      access: null as ImportAccessInfo | null,
+      consent: null as ImportConsentInfo | null,
+      editable: false,
+      kinds: [] as string[],
+      kindChoices: [] as string[],
+      keepsHistoryInSync: false,
+      offersPasswordCSV: false,
+      summaryText: "",
+      failure: null as string | null | undefined,
+    };
+  }
+  const phase = imp.phase;
+  const isFinished = phase === "finished";
+  return {
+    phase,
+    rows: imp.rows.filter(isActualWebBrowserRow),
+    isFinished,
+    isDetecting: phase === "detecting" || phase === "idle",
+    isImporting: phase === "importing",
+    access: phase === "explainingAccess" ? (imp.access ?? null) : null,
+    consent: phase === "confirmingPasswords" ? (imp.consent ?? null) : null,
+    editable: imp.editable,
+    kinds: imp.kinds,
+    kindChoices: imp.kindChoices,
+    keepsHistoryInSync: Boolean(imp.keepsHistoryInSync),
+    offersPasswordCSV: Boolean(imp.offersPasswordCSV),
+    summaryText: isFinished ? formatImportCounts(imp.summary?.counts) : "",
+    failure: imp.failure,
   };
+}
+
+function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const view = resolveImporterViewState(state);
+  const darkTemplateSrcs = useDarkTemplateIcons(view.rows);
+  const heroBrowserIcons = collectHeroBrowserIcons(view.rows, darkTemplateSrcs);
 
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card imm-import-card">
-        <div className="imm-card-header">
-          {heroBrowserIcons.length > 0 ? (
-            <div className="imm-import-icon-stack" aria-hidden="true">
-              {heroBrowserIcons.map((b, i) => {
-                const slot = fanSlot(i, heroBrowserIcons.length);
-                return (
-                  <img
-                    key={b.name}
-                    className="imm-import-stack-icon"
-                    src={b.src}
-                    alt=""
-                    style={
-                      {
-                        "--fan-x": `${slot.x}px`,
-                        "--fan-y": `${slot.y}px`,
-                        "--fan-rot": `${slot.rot}deg`,
-                        "--fan-scale": slot.scale,
-                        "--fan-x-hover": `${(slot.x * 1.18).toFixed(1)}px`,
-                        "--fan-rot-hover": `${(slot.rot * 1.15).toFixed(1)}deg`,
-                        zIndex: slot.z,
-                      } as CSSProperties
-                    }
-                  />
-                );
-              })}
-            </div>
-          ) : (
-            <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          )}
-          <h1 className="imm-card-title">Import Browser Data</h1>
-          <p className="imm-card-sub">
-            Bring your history, bookmarks, extensions, and sign-ins into cmux&apos;s built-in browser.
-          </p>
-        </div>
+        <ImportHeroHeader heroBrowserIcons={heroBrowserIcons} />
 
-        {access ? (
-          <div className="imm-import-explainer">
-            <div className="imm-import-explainer-title">Allow access to {access.browserName}</div>
-            <p className="imm-import-explainer-copy">
-              macOS asks you to grant folder access before cmux can read your {access.browserName} profile. Click
-              Continue, then choose this folder in the open panel:
-            </p>
-            <div className="imm-import-folder">{access.folder}</div>
-            {access.notGranted && (
-              <div className="imm-import-note">Folder access was not granted. Choose the folder above to continue.</div>
-            )}
-          </div>
-        ) : consent ? (
-          <div className="imm-import-explainer">
-            <div className="imm-import-explainer-title">Unlock Saved Passwords</div>
-            <p className="imm-import-explainer-copy">
-              macOS Keychain will ask permission to read{" "}
-              {consent.keychainItems.length > 0 ? consent.keychainItems.join(", ") : "your browser passwords"}
-              {consent.includesFirefox ? " (and Firefox logins)" : ""}.
-            </p>
-            {consent.denied && (
-              <div className="imm-import-note">
-                Keychain authorization was canceled. You can retry or skip passwords.
-              </div>
-            )}
-            <div className="imm-import-explainer-links">
-              <button
-                type="button"
-                className="imm-quiet-link"
-                disabled={consent.authorizing}
-                onClick={() => send("importSkipPasswords")}
-              >
-                Import without passwords
-              </button>
-              {imp?.offersPasswordCSV && (
-                <button type="button" className="imm-quiet-link" onClick={() => send("importPasswordsCSV")}>
-                  Import Passwords CSV…
-                </button>
-              )}
-            </div>
-          </div>
+        {view.access || view.consent ? (
+          <ImportExplainerBody
+            access={view.access}
+            consent={view.consent}
+            offersPasswordCSV={view.offersPasswordCSV}
+            send={send}
+          />
         ) : (
-          <>
-            <div className="imm-row-list imm-import-list">
-              {isDetecting && rows.length === 0 ? (
-                <div className="imm-row" style={{ justifyContent: "center", padding: "24px 14px" }}>
-                  <span className="imm-row-detail">Checking installed browsers…</span>
-                </div>
-              ) : rows.length === 0 ? (
-                <div className="imm-row" style={{ flexDirection: "column", padding: "20px 14px", textAlign: "center" }}>
-                  <span className="imm-row-title">No browser profiles detected</span>
-                  <span className="imm-row-detail">You can import exported bookmarks or history files anytime.</span>
-                </div>
-              ) : (
-                rows.slice(0, 64).map((row) => {
-                  if (row.kind === "awaiting") {
-                    return (
-                      <div key={`awaiting:${row.browser}`} className="imm-row">
-                        <div className="imm-row-left">
-                          {renderBrowserIcon(row.icon)}
-                          <div>
-                            <div className="imm-row-title">{row.browserName}</div>
-                            <div className="imm-row-detail">Folder access needed</div>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="imm-subtle-capsule"
-                          onClick={() => send("importAskAccess", { browser: row.browser })}
-                        >
-                          Allow Access…
-                        </button>
-                      </div>
-                    );
-                  }
-
-                  const rowState = row.state?.kind ?? "idle";
-                  const needsFDA = Boolean(row.needsFullDiskAccess) && rowState === "idle";
-                  const checked = Boolean(row.checked);
-                  const rowDetail =
-                    rowState === "done"
-                      ? formatImportCounts(row.state?.counts) || "Imported"
-                      : rowState === "importing"
-                        ? `Importing ${IMPORT_KIND_LABELS[row.state?.dataKind ?? ""] ?? "data"}…`
-                        : rowState === "waiting"
-                          ? "Waiting…"
-                          : rowState === "failed"
-                            ? row.state?.reason || "Could not import"
-                            : needsFDA
-                              ? "Needs Full Disk Access"
-                              : row.profileName || "Default profile";
-
-                  const rowInteractive = editable && !needsFDA && rowState === "idle";
-                  return (
-                    <div
-                      key={row.id ?? row.browserName}
-                      className="imm-row imm-import-profile-row"
-                      data-checked={checked}
-                      data-interactive={rowInteractive}
-                      onClick={() => {
-                        if (rowInteractive && row.id) {
-                          send("importToggleProfile", { id: row.id });
-                        }
-                      }}
-                    >
-                      <div className="imm-row-left">
-                        <span className="imm-import-icon-wrap">
-                          {renderBrowserIcon(row.icon)}
-                          {row.avatar?.src && <img className="imm-import-avatar" src={row.avatar.src} alt="" />}
-                        </span>
-                        <div className="imm-import-row-copy">
-                          <div className="imm-row-title">{row.browserName}</div>
-                          <div className="imm-row-detail" data-ok={rowState === "done"}>
-                            {rowDetail}
-                          </div>
-                        </div>
-                      </div>
-
-                      {needsFDA ? (
-                        <button
-                          type="button"
-                          className="imm-subtle-capsule"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            send("importOpenFullDiskAccess");
-                          }}
-                        >
-                          Open Settings
-                        </button>
-                      ) : rowState === "done" ? (
-                        <span className="imm-status-ok">✓ Done</span>
-                      ) : rowState === "importing" || rowState === "waiting" ? (
-                        <span className="imm-row-detail">Importing…</span>
-                      ) : rowState === "failed" ? (
-                        <span className="imm-import-err">Failed</span>
-                      ) : (
-                        <button
-                          type="button"
-                          role="checkbox"
-                          aria-checked={checked}
-                          aria-label={`Import from ${row.browserName}`}
-                          disabled={!editable}
-                          className="imm-import-check"
-                          data-checked={checked}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (row.id) send("importToggleProfile", { id: row.id });
-                          }}
-                        >
-                          {checked && (
-                            <svg
-                              width="11"
-                              height="11"
-                              viewBox="0 0 16 16"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2.4"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            >
-                              <path d="M3.5 8.4L6.6 11.5L12.6 4.8" />
-                            </svg>
-                          )}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {kindChoices.length > 0 && rows.length > 0 && (
-              <div className="imm-import-kinds" role="group" aria-label="Data to import">
-                {kindChoices.map((kind) => {
-                  const active = kinds.includes(kind);
-                  return (
-                    <button
-                      key={kind}
-                      type="button"
-                      role="checkbox"
-                      aria-checked={active}
-                      className="imm-import-kind-pill"
-                      data-active={active}
-                      disabled={!editable}
-                      onClick={() => send("importToggleKind", { kind })}
-                    >
-                      <span className="imm-import-kind-box" data-checked={active} aria-hidden="true">
-                        {active && (
-                          <svg
-                            width="10"
-                            height="10"
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.5"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          >
-                            <path d="M3.5 8.4L6.6 11.5L12.6 4.8" />
-                          </svg>
-                        )}
-                      </span>
-                      <span>{IMPORT_KIND_LABELS[kind] ?? kind}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {rows.length > 0 && (
-              <div className="imm-row imm-import-sync-row" data-disabled={!historySelected}>
-                <div>
-                  <div className="imm-row-title">Keep history in sync</div>
-                  <div className="imm-row-detail">Automatically mirror new browser history into cmux.</div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={Boolean(imp?.keepsHistoryInSync)}
-                  disabled={!editable || !historySelected}
-                  className="imm-switch"
-                  data-on={Boolean(imp?.keepsHistoryInSync) && historySelected}
-                  onClick={() => send("importToggleKeepInSync")}
-                >
-                  <span className="imm-switch-thumb" />
-                </button>
-              </div>
-            )}
-
-            {isFinished && (
-              <div className="imm-import-summary">
-                {summaryText ? `Imported ${summaryText}.` : "Browser import complete."}
-              </div>
-            )}
-            {phase === "failed" && imp?.failure && <div className="imm-import-note">{imp.failure}</div>}
-          </>
+          <ImportBrowserSelectionBody
+            rows={view.rows}
+            isDetecting={view.isDetecting}
+            isFinished={view.isFinished}
+            phase={view.phase}
+            editable={view.editable}
+            kinds={view.kinds}
+            kindChoices={view.kindChoices}
+            keepsHistoryInSync={view.keepsHistoryInSync}
+            summaryText={view.summaryText}
+            failure={view.failure}
+            darkTemplateSrcs={darkTemplateSrcs}
+            send={send}
+          />
         )}
 
         <div className="imm-perms-actions">
-          {access ? (
-            <>
-              <button
-                type="button"
-                className="imm-primary-full"
-                disabled={access.requesting}
-                onMouseEnter={() => send("playCue", { cue: "hover" })}
-                onClick={() => send("importStart")}
-              >
-                <span>{access.requesting ? "Waiting for folder…" : "Continue"}</span>
-                {!access.requesting && (
-                  <span className="imm-enter-cap" aria-hidden="true">
-                    ↵
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                className="imm-quiet-link"
-                disabled={access.requesting}
-                onClick={() => send("importBackFromExplainer")}
-              >
-                Back to browsers
-              </button>
-            </>
-          ) : consent ? (
-            <>
-              <button
-                type="button"
-                className="imm-primary-full"
-                disabled={consent.authorizing || !canStart}
-                onMouseEnter={() => send("playCue", { cue: "hover" })}
-                onClick={() => send("importStart")}
-              >
-                <span>{consent.authorizing ? "Authorizing…" : "Begin Importing"}</span>
-                {!consent.authorizing && (
-                  <span className="imm-enter-cap" aria-hidden="true">
-                    ↵
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                className="imm-quiet-link"
-                disabled={consent.authorizing}
-                onClick={() => send("importBackFromExplainer")}
-              >
-                Back to browsers
-              </button>
-            </>
-          ) : canStart && !isFinished ? (
-            <>
-              <button
-                type="button"
-                className="imm-primary-full"
-                disabled={isDetecting || isImporting}
-                onMouseEnter={() => send("playCue", { cue: "hover" })}
-                onClick={() => send("importStart")}
-              >
-                <span>{isImporting ? "Importing…" : "Import Selected"}</span>
-                {!isImporting && (
-                  <span className="imm-enter-cap" aria-hidden="true">
-                    ↵
-                  </span>
-                )}
-              </button>
-              <div className="imm-import-footer-links">
-                <button type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
-                  Import from Files…
-                </button>
-                <span className="imm-import-link-sep" aria-hidden="true">
-                  ·
-                </span>
-                <button type="button" className="imm-quiet-link" onClick={() => send("goTo", { stageIndex: 5 })}>
-                  Skip for now
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="imm-primary-full"
-                disabled={isDetecting}
-                onMouseEnter={() => send("playCue", { cue: "hover" })}
-                onClick={() => send("goTo", { stageIndex: 5 })}
-              >
-                <span>{isDetecting ? "Checking Browsers…" : "Continue"}</span>
-                {!isDetecting && (
-                  <span className="imm-enter-cap" aria-hidden="true">
-                    ↵
-                  </span>
-                )}
-              </button>
-              {!isFinished && (
-                <button type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
-                  Import from Files…
-                </button>
-              )}
-            </>
-          )}
+          <ImportFooterActions
+            access={view.access}
+            consent={view.consent}
+            canStart={Boolean(state.importerCanStart)}
+            isDetecting={view.isDetecting}
+            isImporting={view.isImporting}
+            isFinished={view.isFinished}
+            send={send}
+          />
         </div>
       </div>
 
