@@ -3971,7 +3971,7 @@ async fn dispatch_method(
         }
         m if queued::handles(m) => queued::handle(hub, conn, m, &params).await,
         method::MUX_SEND_HOP => heap(|| super::send_hop::serve(hub, conn, &params)).await,
-        method::MUX_SEND_QUEUE | method::MUX_SEND_STATUS => {
+        m if super::outbox::handles(m) => {
             heap(|| super::outbox::handle(hub, conn, m, &params)).await
         }
         method::MUX_SESSION_AUTH => heap(|| super::session_auth::handle(hub, conn, params)).await,
