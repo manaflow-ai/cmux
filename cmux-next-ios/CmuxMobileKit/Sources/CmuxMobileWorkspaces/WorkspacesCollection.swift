@@ -29,6 +29,13 @@ enum WorkspacesListItem: Equatable {
         if case .row = self { return true }
         return false
     }
+
+    /// Whether a cell filled from `other` shows what one filled from this would: equal values,
+    /// or two rows that differ only in what no row draws (`WorkspaceRowModel.looksLike`).
+    func looksLike(_ other: WorkspacesListItem) -> Bool {
+        if case let .row(mine) = self, case let .row(theirs) = other { return mine.looksLike(theirs) }
+        return self == other
+    }
 }
 
 struct WorkspaceGroupHeaderModel: Equatable {
@@ -766,12 +773,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             plan = ListApplyPlan(orderChanged: held ? sections != shownSections : !movedItems.isEmpty, membershipChanged: false,
                                  reconfigure: changedItems.filter { id in
                                      guard let before = items[id], let after = next.items[id] else { return false }
-                                     return before != after
+                                     return !Self.keepsCell(before, after)
                                  })
             patchedApplyCount += 1
         } else {
             sections = ListSectionIDs.unique(next.sections)
-            plan = Self.timed("ws.plan") { ListApplyPlan.make(old: shownSections, oldItems: items, new: sections, newItems: next.items) }
+            plan = Self.timed("ws.plan") {
+                ListApplyPlan.make(old: shownSections, oldItems: items, new: sections, newItems: next.items, same: Self.keepsCell)
+            }
         }
         items = next.items
         lastReconfigured = plan.reconfigure
@@ -1861,8 +1870,21 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         guard let cell = cell as? WorkspacesListCell, let id = dataSource?.itemIdentifier(for: indexPath) else { return }
-        if let last = shown[ObjectIdentifier(cell)], last.id == id, last.item == items[id] { return }
+        if let last = shown[ObjectIdentifier(cell)], last.id == id, let item = items[id], Self.keepsCell(last.item, item) { return }
         configure(cell, id)
+    }
+
+    /// Whether a cell filled with `before` stays as it is for `after`: it shows the same.
+    ///
+    /// A workspace's value carries its place in its Mac's order, and one workspace opened or
+    /// closed near the top of a 10,000-row sidebar moves the place of every row after it. Compared
+    /// whole, every row of the list had changed: each cell on screen was filled again and its
+    /// SwiftUI row ran again, 12 to 30 cells for each whole list a busy Mac sent, to draw what
+    /// was there already. The list's own values (`items`) are always the new ones, so its swipe
+    /// actions and menus act on the workspace as it is; a row's own actions read it when they run
+    /// (`WorkspaceListRow`).
+    nonisolated private static func keepsCell(_ before: WorkspacesListItem, _ after: WorkspacesListItem) -> Bool {
+        before.looksLike(after)
     }
 
     struct Move: Equatable {
