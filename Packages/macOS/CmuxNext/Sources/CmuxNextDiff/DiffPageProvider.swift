@@ -36,9 +36,7 @@ public final class DiffPageProvider: PageProvider {
 
     /// The tab's repository grant, nil while it shows the empty state.
     public internal(set) var ready: Task<DiffTabReady, any Error>?
-    /// Why the empty state shows instead of what the tab showed before (#76283): the page says
-    /// so above its recents. Nil for a tab that never showed anything.
-    public internal(set) var lost: DiffTabLost?
+    public internal(set) var lost: DiffTabLost? // why it shows the empty state (DiffPageProvider+Empty.swift)
     /// A chat patch tab's newer patch on its way in (``show(_:from:reload:)``).
     var reshowing: Task<Void, Never>?
     private let sidecar: (any DiffSidecarRunning)?
@@ -105,9 +103,6 @@ public final class DiffPageProvider: PageProvider {
         self.host = host
         remote = git?.isRemote == true
     }
-
-    /// The tab shows the empty state (no repository yet).
-    public var isPicking: Bool { ready == nil && !isClosed }
 
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard !isClosed else { throw PageError.closed }
@@ -179,28 +174,8 @@ public final class DiffPageProvider: PageProvider {
         } catch let failure as DiffTabFailure {
             return DiffPageConfig.failure(title: failure.title, message: failure.message)
         } catch let gone as DiffTabLost {
-            // A restored tab whose repository or patch is gone: the empty state, saying why.
-            if self.ready == ready {
-                self.ready = nil
-                lost = gone
-            }
-            return await pickConfig()
+            return await pickConfig(lost: gone, from: ready)
         }
-    }
-
-    /// The empty state's config: `lost` says what the tab showed before (#76283).
-    private func pickConfig() async -> JSONValue {
-        var pick: [String: JSONValue] = ["pick": true]
-        if let lost { pick["lost"] = lost.json }
-        return await withStores(.object(pick))
-    }
-
-    private static func withoutRemoteWhitespace(_ config: JSONValue) -> JSONValue {
-        guard case .object(var members) = config, case .object(var payload)? = members["payload"],
-              let capabilities = payload["sessionCapabilities"]?.arrayValue else { return config }
-        payload["sessionCapabilities"] = .array(capabilities.filter { $0.stringValue != "session.ignoreWhitespace" })
-        members["payload"] = .object(payload)
-        return .object(members)
     }
 
     /// Shows the repository `folder` is in, from `source` (`cmux.diff.open`, a

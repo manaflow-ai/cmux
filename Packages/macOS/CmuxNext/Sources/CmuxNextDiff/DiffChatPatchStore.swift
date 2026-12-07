@@ -55,7 +55,7 @@ public nonisolated final class DiffChatPatchStore: Sendable {
     @concurrent public func save(_ patch: DiffChatPatch, as id: String) async -> Bool {
         guard Self.isID(id) else { return false }
         guard patch.text.utf8.count <= Self.limit else {
-            try? FileManager.default.removeItem(at: url(id))
+            try? FileManager.checked.removeItem(at: url(id))
             return false
         }
         let first = swept.withLock { swept -> Bool in
@@ -65,8 +65,8 @@ public nonisolated final class DiffChatPatchStore: Sendable {
         if first { sweep() }
         let saved = Saved(text: patch.text, file: patch.file, title: patch.title)
         do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try JSONEncoder().encode(saved).write(to: url(id), options: [.atomic])
+            try FileManager.checked.createDirectory(at: folder, withIntermediateDirectories: true)
+            try JSONEncoder().encode(saved).blockingWrite(to: url(id), options: [.atomic])
             return true
         } catch {
             return false
@@ -75,7 +75,7 @@ public nonisolated final class DiffChatPatchStore: Sendable {
 
     /// The patch saved as `id`; nil when it is gone or unreadable.
     @concurrent public func load(_ id: String) async -> DiffChatPatch? {
-        guard Self.isID(id), let data = try? Data(contentsOf: url(id)),
+        guard Self.isID(id), let data = try? Data(blockingContentsOf: url(id)),
               let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
         return DiffChatPatch(text: saved.text, file: saved.file, title: saved.title)
     }
@@ -85,11 +85,11 @@ public nonisolated final class DiffChatPatchStore: Sendable {
     }
 
     private func sweep() {
-        let manager = FileManager.default
+        let manager = FileManager.checked
         guard let names = try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
         let cutoff = Date().addingTimeInterval(-Self.keep)
         for file in names where file.pathExtension == "json" {
-            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            let modified = (try? file.blockingResourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             if let modified, modified < cutoff { try? manager.removeItem(at: file) }
         }
     }

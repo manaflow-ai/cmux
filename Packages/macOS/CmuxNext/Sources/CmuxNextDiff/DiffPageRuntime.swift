@@ -106,14 +106,14 @@ public final class DiffPageRuntime {
             // task-owner: the tab's grant; its provider holds it as `ready` and cancels it on close
             return Task {
                 guard let patch = await patches.load(saved) else { throw DiffTabLost(.chatPatch, path: title) }
-                return try await prepare(chatPatch: patch).value
+                return try await self.prepare(chatPatch: patch).value
             }
         case .repository(let root):
             guard let repository else { return nil }
             // task-owner: the tab's grant; its provider holds it as `ready` and cancels it on close
             return Task {
                 guard await Self.isFolder(root) else { throw DiffTabLost(.missing, path: root) }
-                return try await prepare(repository: repository, source: .default).value
+                return try await self.prepare(repository: repository, source: .default).value
             }
         case .machine, .chatPatch:
             return repository.map { prepare(repository: $0, source: .default) }
@@ -122,7 +122,7 @@ public final class DiffPageRuntime {
 
     @concurrent nonisolated static func isFolder(_ path: String) async -> Bool {
         var directory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path, isDirectory: &directory) && directory.boolValue
+        return FileManager.checked.fileExists(atPath: path, isDirectory: &directory) && directory.boolValue
     }
 
     /// The grant and config of a tab that shows only `patch` (``DiffChatPatch``). No
