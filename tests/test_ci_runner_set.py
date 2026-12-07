@@ -23,8 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 # The one Linux label (scripts/ci/one_linux_label.py) replaced the RUNNER_POOLS linux sizes.
 POOL = "'cmux-linux'"
-# Docker is an independent capability on the owned Linux pool.
-POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
+# Jobs that require Docker use its dedicated routing label.
+POOL_DOCKER = "'cmux-has-docker'"
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
 TARGETS = {

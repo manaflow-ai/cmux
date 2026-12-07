@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
-LINUX = re.compile(r"linux|ubuntu|cmux-gcp|cmux-need|blacksmith-\d+vcpu-ubuntu", re.I)
+LINUX = re.compile(r"linux|ubuntu|cmux-gcp|cmux-need|cmux-has-docker|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
 POOL_LABEL = r"cmux-(?:linux|fleet-linux-x64)"
@@ -46,7 +46,7 @@ OVERFLOW_SWITCH = re.compile(
     r"(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?"
     # The overflow switch remains valid on secret-free jobs with a capability on the owned route
     # (tests/test_ci_overflow_holds_no_secret.py).
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-need-gate(?:-control)?)'|"
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?)'|"
     rf"fromJSON\('\[(?:\"{POOL_LABEL}\",\"{CAPABILITY_LABEL}\"|\"{CAPABILITY_LABEL}\",\"{POOL_LABEL}\")\]'\))"
     r"\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
@@ -200,7 +200,7 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
-            "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-docker"]') }}""")))
+            "", fork + """vars.CI_OVERFLOW_LINUX || 'cmux-has-docker' }}""")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}""")))
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub(
