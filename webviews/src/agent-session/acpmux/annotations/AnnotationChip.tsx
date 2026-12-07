@@ -5,7 +5,7 @@
 // the menu"): each row's pin number, crop and tag, edit and delete, and the comment under them. A
 // pointer down in the list keeps it open, so its text can be selected; a click outside or Escape
 // closes it.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -15,63 +15,11 @@ import { RemoveGlyph } from "../composer/RemoveGlyph";
 import { removeAnnotation, clearAnnotations, annotationTag, type ResponseAnnotation } from "./annotationModel";
 import { editAnnotation, flashAnnotation, revealAnnotation } from "./annotationActions";
 import "../../../annotations/annotations.css";
+import { useKeptHover } from "./useKeptHover";
 
 const POPOVER_WIDTH = 384;
-const CLOSE_DELAY_MS = 100;
 const SIDE_OFFSET = 6;
 const EDGE = 8;
-
-/** A hover card that a pointer down inside keeps open: `hideSoon` then waits for a pointer down
- *  outside `anchor` and the card, or Escape (Lucas, 2026-12-06: "currently clicking on annotations
- *  there closes the popover"). */
-export function useKeptHover(anchor: HTMLElement | null) {
-  const [open, setOpen] = useState(false);
-  const kept = useRef(false);
-  const card = useRef<HTMLElement | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const close = useCallback(() => {
-    clearTimeout(timer.current);
-    kept.current = false;
-    setOpen(false);
-  }, []);
-  const show = useCallback(() => {
-    clearTimeout(timer.current);
-    setOpen(true);
-  }, []);
-  const hideSoon = useCallback(() => {
-    clearTimeout(timer.current);
-    if (kept.current) return;
-    timer.current = setTimeout(() => {
-      if (!kept.current) setOpen(false);
-    }, CLOSE_DELAY_MS);
-  }, []);
-  const keep = useCallback(() => {
-    clearTimeout(timer.current);
-    kept.current = true;
-  }, []);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  useEffect(() => {
-    if (!open || !anchor) return;
-    const doc = anchor.ownerDocument;
-    const outside = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!kept.current || !target || anchor.contains(target) || card.current?.contains(target)) return;
-      close();
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      close();
-    };
-    doc.addEventListener("pointerdown", outside, true);
-    doc.addEventListener("keydown", escape, true);
-    return () => {
-      doc.removeEventListener("pointerdown", outside, true);
-      doc.removeEventListener("keydown", escape, true);
-    };
-  }, [open, anchor, close]);
-  return { open, setOpen, show, hideSoon, keep, close, card };
-}
 
 export function AnnotationChip({
   annotations,
@@ -257,7 +205,7 @@ export function AnnotationList({
                   />
                 ) : null}
                 {tag ? (
-                  <span className="cv-annotation-list__tag" title={tag} onClick={() => goUnlessSelecting(annotation)}>
+                  <span className="cv-annotation-list__tag" onClick={() => goUnlessSelecting(annotation)}>
                     {tag}
                   </span>
                 ) : null}

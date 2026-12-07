@@ -318,7 +318,9 @@ const pressedMode = () =>
   Array.from(dock().querySelectorAll("button[aria-pressed]")).findIndex(
     (button) => button.getAttribute("aria-pressed") === "true",
   );
-const count = () => dock().querySelector(".count")!.textContent;
+// The count in words ("1 annotation", as the markdown viewer's dock); its number.
+const countText = () => dock().querySelector(".count")!.textContent;
+const count = () => countText()?.match(/\d+/)?.[0];
 const menu = () => root().querySelector(".menu") as HTMLElement;
 const menuOpen = () => menu().style.display !== "none" && menu().hasAttribute("data-open");
 
@@ -398,6 +400,7 @@ test("the dock: V, R, D and E pick the mode, its buttons too, it counts the chat
   type("Bigger");
   key("Enter");
   expect(count()).toBe("1");
+  expect(countText()).toBe("1 annotation");
   layout(dock(), rect(0, 0, 400, 400));
   const done = Array.from(dock().querySelectorAll("button")).at(-1)!;
   done.dispatchEvent(
@@ -703,9 +706,12 @@ test("a page's own Command-Return never sends: only a real key or the button doe
 });
 
 test("the caret's menu lists the targets by name, checks the current one at the right, and the pick sticks", () => {
+  // The pointer coming to the dock asks for the list; the menu opens on what is there, never refetching
+  // under the pointer.
+  dock().dispatchEvent(new (dock().ownerDocument.defaultView!.Event)("pointerenter"));
+  expect(posted.some((message) => message.type === "send_targets_requested")).toBe(true);
   sendApi().setSendTargets(targets);
   press(caretButton());
-  expect(posted.some((message) => message.type === "send_targets_requested")).toBe(true);
   const rows = Array.from(targetMenu().querySelectorAll("button"));
   expect(rows.map((row) => row.querySelector(".name")!.textContent)).toEqual(["fix region scroll", "zsh", "Chief"]);
   // Lucas, 2026-12-06: icon, name, then the check; no subtitle or number on the right.
@@ -713,8 +719,8 @@ test("the caret's menu lists the targets by name, checks the current one at the 
   expect(rows[0]!.querySelector(".check svg")).not.toBeNull();
   expect(rows[1]!.querySelector(".check svg")).toBeNull();
   expect(rows[0]!.getAttribute("aria-checked")).toBe("true");
-  // Chief is set apart by a line.
-  expect(targetMenu().querySelectorAll("hr").length).toBe(1);
+  // One list, as the markdown viewer's menu: no line before Chief.
+  expect(targetMenu().querySelectorAll("hr").length).toBe(0);
   // A page's own keys pick nothing; a click on a row does.
   pageKey("2");
   expect(targetMenu().style.display).toBe("block");

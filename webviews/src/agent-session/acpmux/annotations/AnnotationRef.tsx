@@ -5,7 +5,8 @@ import { useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
 import { sentAnnotation, useSentAnnotationsVersion } from "./annotationModel";
-import { AnnotationList, useKeptHover } from "./AnnotationChip";
+import { AnnotationList } from "./AnnotationChip";
+import { useKeptHover } from "./useKeptHover";
 import { revealAnnotation } from "./annotationActions";
 import "../../../annotations/annotations.css";
 
