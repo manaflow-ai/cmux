@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import Foundation
 
 /// A new tab's first navigation starts in the turn that shows the tab, before that turn's frame.
@@ -25,12 +26,12 @@ extension CEFSpareWindow {
     }
 
     /// Loads `tab`'s address in the waiting spare page now, when `host`'s creation of the tab's browser after this
-    /// turn's frame will take that page: the host's window is live (the tab joins it, `addToWindow`), the tab may
+    /// turn's frame will take that page: the host's window is live (the tab joins it, `addToWindow`, and takes no placeholder's browser), the tab may
     /// take the page and has an address, and the page waits blank in its own window. True when the load was sent.
     @discardableResult
     func loadAhead(for tab: CEFTab, in host: CEFPaneHost) -> Bool {
         let runtime = host.runtime
-        guard Self.makesPages, host.isLive, host.tabs.contains(where: { $0.browserID != nil }), runtime.acceptsNewBrowsers,
+        guard Self.makesPages, host.isLive, !host.adoptablePlaceholder, host.tabs.contains(where: { $0.browserID != nil }), runtime.acceptsNewBrowsers,
               tab.browserID == nil, !tab.isCreationPending, !tab.isClosed, gives(tab, in: host),
               let address = tab.pendingURL, var page, page.ahead == nil, !page.loaded, let shim = runtime.shim,
               Self.isInItsWindow(page.browser, host: page.host, shim: shim) else { return false }
@@ -40,15 +41,18 @@ extension CEFSpareWindow {
         self.page = page
         runtime.orphans.keepEarlyEvents(of: page.browser)
         shim.loadURL(page.browser, url)
+        // After the host made its browsers (`createDeferred`, registered before this): a page no tab took closes.
+        AfterFrameCommit().run { [weak self, weak host] in if let host { self?.closeAheadLeft(by: host) } }
         #if DEBUG || CMUX_BENCH_HOOKS
         runtime.benchMarks.point("cef.load_ahead")
         #endif
         return true
     }
 
-    /// `host` made the browsers of the tabs it showed before this turn's frame (`CEFPaneHost.createDeferred`). A page
-    /// still loading ahead for one of them was not taken: its tab closed first, or its browser could not be made
-    /// now. No tab will take it, so it closes, never to load on unseen; the next idle moment makes the next page.
+    /// `host` made the browsers of the tabs it showed before this turn's frame (`CEFPaneHost.createDeferred`), or
+    /// that frame is committed. A page still loading ahead for one of them was not taken: its tab closed first, or
+    /// its browser could not be made now. No tab will take it, so it closes, never to load on unseen; the next idle
+    /// moment makes the next page.
     func closeAheadLeft(by host: CEFPaneHost) {
         guard let page, page.ahead?.host == ObjectIdentifier(host) else { return }
         self.page = nil
