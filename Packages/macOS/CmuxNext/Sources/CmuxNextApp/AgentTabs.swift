@@ -716,6 +716,9 @@ final class AgentTabStore {
         model.onTypeAhead = { [weak self] text in self.map { $0.pageHandler($0.resolve(provisional, machine: scoped.machine), machine: scoped.machine)?.typeAhead($0.resolve(provisional, machine: scoped.machine), text) } }
         model.onNewTabInputReady = { [weak self] token in self.map { let key = $0.resolvedKey(scoped); $0.newTabPages[key]?.handler.inputReady(key.key, token) } }
         model.onRememberNewTab = { [weak self, weak model] pick in
+            // A page on another machine (a Cloud chat's) remembers no folder here: its folders are that machine's paths
+            // (``AgentPaneRememberedPick/fromAnotherMachine``).
+            let pick = self?.daemon(for: scoped)?.isLocal == false ? pick.fromAnotherMachine : pick
             if let model { AgentPaneNewTabFrame.shared.modelChanged(pick, by: model) }
             self?.pageHandler(self?.resolve(provisional, machine: scoped.machine) ?? provisional, machine: scoped.machine)?.remember(pick)
         }

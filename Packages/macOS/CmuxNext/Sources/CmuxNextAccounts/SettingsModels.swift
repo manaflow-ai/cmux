@@ -482,6 +482,9 @@ public final class SettingsModels {
             let target: ClaudeLoginTarget = params["cloud"]?.boolValue == true ? .cloud : .mac
             switch action {
             case "connectClaude":
+                // Cloud connects Claude with `claude setup-token` only (`connectClaudeToken`): one token serves
+                // every Cloud machine. A browser sign-in on a machine was a second, confusing way in.
+                guard target == .mac else { throw Self.cloudClaudeTokenOnly }
                 try beginClaudeLogin(target, replacing: claudeReplacement(params, target: target),
                                      machine: params["machine"]?.stringValue, environment: params["environment"]?.stringValue, name: params["machineName"]?.stringValue,
                                      recoverySession: params["recoverySession"]?.stringValue)
@@ -585,6 +588,11 @@ public final class SettingsModels {
         }
         return .object([:])
     }
+
+    /// The refusal of a Cloud `connectClaude`: Cloud's Claude is a `claude setup-token` connection.
+    nonisolated static let cloudClaudeTokenOnly = PageError.invalidParams(
+        "Cloud connects Claude with claude setup-token (connectClaudeToken), not a browser sign-in on a machine"
+    )
 
     private func claudeReplacement(_ params: JSONValue, target: ClaudeLoginTarget) throws -> String? {
         guard let id = params["replace"]?.stringValue else { return nil }

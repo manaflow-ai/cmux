@@ -228,7 +228,8 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const device = models?.chatgptDevice?.phase;
   const deviceProvider = models?.deviceProvider ?? "chatgpt";
   const devicePreset = deviceProvider === "kimi" ? "kimi-code" : deviceProvider;
-  const capture = (cloud ? cloudClaude : claudeLogin)?.phase;
+  // Cloud runs no browser sign-in for Claude (setup token only): a Cloud login state never holds the dialog.
+  const capture = cloud ? undefined : claudeLogin?.phase;
   const tokenPending = !!(models?.claudeToken?.attempt || models?.claudeToken?.phase);
   const browserPending = !!models?.chatgpt.attempt;
   const devicePending = device === "starting" || device === "waiting" || device === "cancelling";
@@ -312,7 +313,10 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const existingClaude =
     setup?.id === requestedId && family === "claude" && claudeConnected && !recoverySession && !setup?.target;
   const active = setup && !existingClaude ? providerById(setup.id) : undefined;
-  const allowClaudeToken = active?.id === "claude" && !setup?.target && !visitMachine && !environment && !machineName;
+  // Cloud connects Claude with `claude setup-token` only: the token serves every Cloud machine, so a visit
+  // for one machine, environment or name (a chat's Connect Claude, a recovery) takes the same form.
+  const allowClaudeToken =
+    active?.id === "claude" && (cloud || (!setup?.target && !visitMachine && !environment && !machineName));
   const allowChatGPTBrowser = active?.id === "chatgpt" && !setup?.target;
   const awaitingSignIn =
     active?.id === devicePreset
