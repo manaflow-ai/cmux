@@ -328,18 +328,17 @@ class CmuxRoutes(unittest.TestCase):
         self.assertIn(p, self.route(p)["routed"])
 
     def test_a_remote_daemon_go_test_is_routed_to_the_pr_pipeline(self):
-        import tomllib
+        with unittest.mock.patch.object(sys, "path", [str(HERE), *sys.path]):
+            import ci_steps
 
         path = "daemon/remote/cmd/cmuxd-remote/tmux_corpus_behavior_test.go"
         result = self.route(path)
         self.assertIn("remote-daemon-behavior", result["routed"][path])
 
-        table = tomllib.loads((ctf.ROOT / "ci/steps.toml").read_text())
-        step = table["step"]["remote-daemon-behavior"]
-        self.assertEqual(step["job"], "linux")
-        self.assertNotEqual(step.get("tier"), "push")
-        self.assertTrue(ctf.admits(step["inputs"], path))
-        self.assertIn("go -C daemon/remote test", step["run"])
+        table = ci_steps.load()
+        routed = ci_steps.route(table, [path], pr_scope=True, tier="pr")
+        self.assertIn("remote-daemon-behavior", routed.get("linux", []))
+        self.assertIn("go -C daemon/remote test -race", table.steps["remote-daemon-behavior"].run)
 
     def test_each_other_kind_routes_or_fails_loudly_never_drops(self):
         files = ctf.tracked(ctf.ROOT)

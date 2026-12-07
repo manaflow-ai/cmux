@@ -2382,15 +2382,6 @@ inputs = [
 ]
 run = "python3 tests/test_repair_nightly_appcast_content_types.py"
 
-[step.remote-daemon-behavior]
-job = "linux"
-timeout = 300
-title = "cmux-next remote daemon behavior"
-about = "Go tests for cmuxd-remote run with the race detector on pull requests that change the daemon"
-needs = ["go"]
-inputs = ["daemon/remote/**"]
-run = "go -C daemon/remote test -race ./..."
-
 # cmux-next-remote-daemon.yml's release-packaging job, which keeps its feat-cmux-next push and dispatch runs.
 # `inputs` is its former pull_request path filter, less the workflow file. Cold on 2 CPUs: 143 s (four
 # platforms built three times with an empty Go build cache); the runner keeps that cache.
