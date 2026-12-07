@@ -59,6 +59,13 @@ public final class BrowserChromeTabState: Sendable {
     /// The tab's browser profile as the toolbar's profile button draws it (nil: its plain glyph, an incognito tab).
     public var profileBadge: BrowserProfileBadge? { didSet { chrome?.toolbarButtons.profileBadge = profileBadge } }
     public var machineBadgeMenu: (() -> NSMenu?)? { didSet { chrome?.addressBar.machineBadgeMenu = machineBadgeMenu } }
+    /// A Cloud browser tab's egress switch for the page at a URL (https://github.com/manaflow-ai/cmux/issues/76303);
+    /// nil, or nil returned, hides it.
+    public var egressSwitch: ((URL?) -> BrowserEgressSwitch?)? { didSet { chrome?.updateMachineBadge() } }
+    /// A choice made with the egress switch.
+    public var onEgressChoice: ((BrowserEgressSwitch.Choice) -> Void)? { didSet { chrome?.addressBar.onEgressChoice = onEgressChoice } }
+    /// Reads the egress switch again (its machine's choice changed).
+    public func refreshEgressSwitch() { chrome?.updateMachineBadge() }
     public var bookmarkStar: BookmarkStarState = .hidden { didSet { chrome?.addressBar.setBookmarkStar(bookmarkStar) } }
     public var onBookmarkStar: ((NSView) -> Void)? { didSet { chrome?.addressBar.onBookmarkStar = onBookmarkStar } }
     public var onPageURLChange: ((URL?) -> Void)? { didSet { chrome?.addressBar.onPageURLChange = onPageURLChange } }

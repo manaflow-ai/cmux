@@ -145,7 +145,6 @@ import { useComposerChrome } from "../composerChromeModel";
 import { useComposerSettings } from "../composerSettings";
 import { MarkdownField, type MarkdownFieldHandle } from "../MarkdownField";
 import { useInlineAttachments } from "../composer/inlineAttachments";
-import { SplitSurfaceDock, type SplitSurfaceId } from "./SplitSurfaceDock";
 import { ComposerFoot } from "../ComposerFoot";
 import { useRowFit } from "../composerRowFit";
 import { useMenuPressGuard } from "../menuPressGuard";
@@ -279,10 +278,6 @@ export type NewTabScreenActions = NewTabCommandActions & {
   savedEnvironments?: SavedEnvironmentHost;
   /// New terminal / New browser tab (cx-ag5.7): the host replaces this tab with a blank one.
   onCreate?(kind: "terminal" | "browser"): void;
-  /// Open a split surface (File Viewer, Diff Viewer, History, Bookmarks, Tasks) in place.
-  onOpenSurface?(surface: SplitSurfaceId): void;
-  /// True when opened in a split pane (`NewTabPage.split`), which shows surface pills under the composer.
-  isSplit?: boolean;
   /// Now Playing player controls (`nowPlaying.command`); without it no player.
   onNowPlaying?(command: NowPlayingCommand): void;
   /// With `environments`, Run as (Persistent or Sandboxed, hq#3367); in Sandboxed, Enter hands the
@@ -352,6 +347,8 @@ type Props = NewTabScreenActions & {
   /// to the host on that click so Cloud can copy it (cloud.startChat copies only the pane's own folders,
   /// AgentPaneHandOff); the sending Return keeps its own gesture.
   onProjectPicked?(cwd: string): void;
+  /// The project the page shows now (none: no folder): the Cloud options are remembered per project.
+  onProjectShown?(project: string | undefined): void;
   onCloudMachinePicked?(machine: CloudMachine | undefined, peer?: string | null): void;
   /// The machine acpmux lists that the person last picked for a new chat (lastNewChatPlace.ts, cmux#46019):
   /// the page starts there until a place is picked.
@@ -609,6 +606,10 @@ export function NewTabScreen(props: Props) {
   }, [pending]);
   const projectPending = pending && !reserveOver;
   const project = none ? undefined : (recent ?? seeded);
+  const reportProject = useEffectEvent((shown: string | undefined) => props.onProjectShown?.(shown));
+  useEffect(() => {
+    reportProject(project);
+  }, [project]);
   const field = useRef<MarkdownFieldHandle | null>(null);
   const shellEntryDraft = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
@@ -3275,9 +3276,6 @@ export function NewTabScreen(props: Props) {
           </div>
           {props.above !== undefined && <div className="nt-above-room">{props.above}</div>}
           {composerCard}
-          {props.isSplit && !props.history ? (
-            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
-          ) : null}
           {props.notice}
           {environmentPanel}
         </>
@@ -3292,9 +3290,6 @@ export function NewTabScreen(props: Props) {
             minimal && <div className="nt-composer-room" />
           )}
           {composerCard}
-          {props.isSplit && !props.history ? (
-            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
-          ) : null}
           {props.notice}
           {environmentPanel}
           {widgetGrid}
