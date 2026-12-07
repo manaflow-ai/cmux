@@ -1,0 +1,30 @@
+# Agent instruction files stay impersonal, undated and small (scripts/ci/agent_instructions.py). Every Claude, Codex,
+# Cursor and Gemini session loads AGENTS.md/CLAUDE.md/GEMINI.md and every skill description, and reads the pages they
+# link before it works. A per-person preamble ("<name>'s side, updated <date> ... add a line") or a dated header reads
+# as current long after it is not, and every byte costs every session. A file over budget today is in
+# scripts/ci/agent-instructions-budget.json and may only shrink. The check reads the whole tree, but only an
+# instruction file routes it: a docs-only change starts no runner (tests/test_ci_step_table.py). About a second.
+[step.agent-instructions]
+job = "linux"
+pr_scope = false
+timeout = 120
+title = "Agent instructions: no per-person preambles or dated headers, within budget"
+about = "scripts/ci/agent_instructions.py: per-person preambles, 'add a line' directives, dated headers in instruction pages, auto-loaded files over budget, dead links, long skill descriptions; and its tests"
+inputs = [
+  "AGENTS.md",
+  "CLAUDE.md",
+  "GEMINI.md",
+  "**/AGENTS.md",
+  "**/CLAUDE.md",
+  "**/GEMINI.md",
+  ".cursor/**",
+  "skills/**/SKILL.md",
+  "ci/steps.d/agent-instructions.toml",
+  "scripts/ci/agent_instructions.py",
+  "scripts/ci/agent-instructions-budget.json",
+  "tests/test_agent_instructions.py",
+]
+run = '''
+python3 -I scripts/ci/agent_instructions.py
+python3 tests/test_agent_instructions.py
+'''
