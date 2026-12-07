@@ -255,8 +255,9 @@ extension DebugNewTab {
         var dispatch = JSONValue.null
         let changed: @MainActor () -> Bool = { stageChanged(expect, before, StageShot(controller)) }
         let sawPrompt: @MainActor () -> Bool? = { traced ? prompted.withLock { $0 } : nil }
-        let content: (@MainActor () -> Bool)? = mode == "none" ? nil : { stageContentReady(controller, services, prompted: sawPrompt()) }
-        let focused: (@MainActor () -> Bool)? = params["focus"]?.boolValue == false ? nil : { stageFocused(controller) }
+        var content: (@MainActor () -> Bool)?, focused: (@MainActor () -> Bool)?
+        if mode != "none" { content = { stageContentReady(controller, services, prompted: sawPrompt()) } }
+        if params["focus"]?.boolValue != false { focused = { stageFocused(controller) } }
         let dispatchedAt: @MainActor () -> UInt64? = { services.actionBudget.recent(16).last(where: { $0.sequence >= runs })?.startUptimeNanos }
         let probes = ActionStageRun.Probes(changed: changed, acked: { stageAcked(controller) }, content: content, focused: focused,
                                            dispatchedAt: dispatchedAt, standIn: { stageStandIn(controller) })
