@@ -15,7 +15,7 @@ pub(crate) fn local_root(remote_origin: bool) -> Option<String> {
     let crate::user_settings::Settings::Parsed(doc) = crate::user_settings::read() else {
         return None;
     };
-    if crate::user_settings::value(&doc, SETTING).and_then(Value::as_bool) != Some(true) {
+    if crate::user_settings::value(&doc, SETTING).and_then(|value| value.as_bool()) != Some(true) {
         return None;
     }
     let home = dirs::home_dir()?;
