@@ -232,11 +232,40 @@ fn mesh_failure_reason(meta: &crate::store::SessionMeta) -> Option<String> {
         // A previous BLOCKED reply is ordinary preview text while a new turn is running (or
         // waiting for input); do not project that stale reply as a fresh heartbeat failure.
         None
+    } else if let Some(error) = cannot_run_here(meta.last_turn.as_ref()) {
+        Some(error)
     } else {
         meta.preview.as_deref().and_then(crate::session_liveness::blocked_reply)
     }?;
     let masked = crate::secret_scan::mask(raw);
     Some(masked.chars().take(512).collect())
+}
+
+/// The error of a last turn that failed because the agent cannot run on this machine: its
+/// sign-in or model route refused it (`recovery::kind`). The hub's row of such a chat said only
+/// `idle`, so every other machine's `ls` showed it `waiting` and its senders and report_to never
+/// learned their messages went nowhere (2026-12-06: 7 lanes on a host whose model route refused
+/// every turn with a 403 read `waiting` for an hour while other chats handed them work).
+/// A failed turn of another kind (a tool error, a cancelled call) still says nothing here.
+fn cannot_run_here(last: Option<&serde_json::Value>) -> Option<&str> {
+    use crate::recovery::kind;
+    let last = last?;
+    if last.get("status").and_then(serde_json::Value::as_str) != Some("failed") {
+        return None;
+    }
+    let refused = [
+        kind::AUTH_SIGNED_OUT,
+        kind::AUTH_EXPIRED,
+        kind::ROUTE_REFUSED,
+        kind::GATEWAY_OFFLINE,
+        kind::GATEWAY_LOGIN,
+        kind::NEEDS_MAC,
+        kind::ACCOUNT_DISABLED,
+    ];
+    let error_kind = last.get("errorKind").and_then(serde_json::Value::as_str)?;
+    refused
+        .contains(&error_kind)
+        .then(|| last.get("errorText").and_then(serde_json::Value::as_str).unwrap_or(error_kind))
 }
 
 /// Whether `host` is this machine's name on the mesh or its host name (never the "host"

@@ -36,7 +36,7 @@ extension DaemonStore {
         noteSnapshotTouch(event)
         let followup = applyState(event, envelope: envelope)
         if let transaction = event.clientTransactionID {
-            confirm(transaction)
+            confirm(transaction, unapplied: followup == .resync, at: sequence)
             ProvisionalTab.echoed(event, transaction: transaction, in: self)
             settleIntentOnEcho(transaction, needsResync: followup == .resync, sequence: sequence)
         } else {

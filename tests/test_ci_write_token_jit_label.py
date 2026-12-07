@@ -13,11 +13,11 @@ one-job GCP JIT label (cmuxterm-hq runner_pool.py JIT_ONLY_LABELS: no persistent
 label's own switch variable; `=1` puts the job back on the Blacksmith selector after it, which is the overflow.
 
 Where the switch is written out (goal linux-pickers-gone: no Linux `runs-on` reads a variable), the job names one
-one-job JIT label as a literal right after the fork branches, as on main (cmux#58325): cmux-gcp-secret-jit-x64 for a
-token or key, cmux-gcp-pr-control-jit-x64 for untrusted input, cmux-gcp-queue-jit-x64 for the queue-management jobs
+one-job JIT label as a literal right after the fork branches, as on main (cmux#58325): cmux-need-secret for a
+token or key, cmux-need-gate-control for untrusted input, cmux-need-gate-queue for the queue-management jobs
 only. A literal is never a persistent-pool label.
 
-A pr-control or gate literal may follow the overflow switch (`vars.CI_OVERFLOW_LINUX || 'cmux-gcp-pr-control-jit-x64'`)
+A pr-control or gate literal may follow the overflow switch (`vars.CI_OVERFLOW_LINUX || 'cmux-need-gate-control'`)
 when the job holds no secret. The CI owner's call (2026-12-07): "ephemeral-required: untrusted
 input" is met by the overflow label, a fresh VM per job. tests/test_ci_overflow_holds_no_secret.py refuses a secret
 on such a runs-on.
@@ -35,18 +35,18 @@ FORK_PR = re.compile(r"(?:github\.event_name == 'pull_request' && )?github\.even
                      r"!= github\.repository && 'blacksmith-[0-9]+vcpu-ubuntu-2404' \|\| ")
 # switch variable -> the one JIT label it may turn off
 SWITCHES = {
-    "CI_REPAIR_SKIP_FLEET": "cmux-gcp-repair-jit-x64",
-    "CI_PR_CONTROL_SKIP_FLEET": "cmux-gcp-pr-control-jit-x64",
+    "CI_REPAIR_SKIP_FLEET": "cmux-need-secret-repair",
+    "CI_PR_CONTROL_SKIP_FLEET": "cmux-need-gate-control",
 }
 # A literal JIT label with no switch: the label's warm floor and the runner_pool reconciler are its fallback. The gate
 # label lost its CI_GATE_SKIP_FLEET switch with goal linux-pickers-gone (no variable picks a Linux runner).
-LITERAL_LEAD = re.compile(r"(?:vars\.CI_OVERFLOW_LINUX \|\| (?='cmux-gcp-(?:pr-control|gate)-))?"
-                          r"'(cmux-gcp-(?:secret|pr-control|queue|gate)-jit-x64)' }}")
-QUEUE_LABEL = "cmux-gcp-queue-jit-x64"
+LITERAL_LEAD = re.compile(r"(?:vars\.CI_OVERFLOW_LINUX \|\| (?='cmux-need-gate))?"
+                          r"'(cmux-need-(?:secret|gate-control|gate-queue|gate))' }}")
+QUEUE_LABEL = "cmux-need-gate-queue"
 QUEUE_WORKFLOWS = frozenset({"ci-owned-pool-rescue.yml"})
 FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
                "github.repository && 'ubuntu-24.04' || ")
-LEAD = re.compile(r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-gcp-[a-z-]+-jit-x64)' \|\| ")
+LEAD = re.compile(r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*)' \|\| ")
 # workflow -> (marked lines that do not lead with a JIT label yet, why). A count, so a new unmoved job still fails.
 EXCEPTIONS = {
     "cmux-next.yml": (2, "the push/PR control arms (tests/test_cmux_next_pr_control_on_jit.py)"),
@@ -125,10 +125,10 @@ class WriteTokenJitLabelTests(unittest.TestCase):
 
     def test_a_literal_lead_is_never_a_persistent_pool_label(self) -> None:
         self.assertIsNone(LITERAL_LEAD.fullmatch("'cmux-linux' }}"))
-        self.assertIsNotNone(LITERAL_LEAD.fullmatch(after_fork_branches(FORK_BRANCH + FORK_HOSTED + "'cmux-gcp-secret-jit-x64' }}") or ""))
-        self.assertIsNotNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-gcp-pr-control-jit-x64' }}"))
+        self.assertIsNotNone(LITERAL_LEAD.fullmatch(after_fork_branches(FORK_BRANCH + FORK_HOSTED + "'cmux-need-secret' }}") or ""))
+        self.assertIsNotNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-need-gate-control' }}"))
         # The secret label never takes the overflow switch.
-        self.assertIsNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-gcp-secret-jit-x64' }}"))
+        self.assertIsNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-need-secret' }}"))
 
 
 if __name__ == "__main__":
