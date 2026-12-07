@@ -4,9 +4,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // The Vercel CLI filters its upload with ignore@4.0.6 (bundled in the vercel
-// package); the devDependency pins the same version, so this test sees the
+// package); the vercel-cli-ignore devDependency pins the same version, so this test sees the
 // upload exactly as `vercel deploy` from the repository root builds it.
-import ignore from "ignore";
+import ignore from "vercel-cli-ignore";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
