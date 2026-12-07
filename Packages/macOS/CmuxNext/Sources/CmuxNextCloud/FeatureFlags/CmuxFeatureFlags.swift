@@ -134,10 +134,86 @@ public nonisolated struct CmuxFeatureFlagsTransport: Sendable {
     }
 
     public static let urlSession = CmuxFeatureFlagsTransport { request in
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.cloudNoStore.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
         }
         return (data, http)
+    }
+}
+
+/// Off-main-actor JSON wire helpers for feature flag evaluation, snapshot caching, and exposures.
+nonisolated enum CmuxFeatureFlagsWire {
+    struct EvalPayload: Encodable, Sendable {
+        let distinctId: String
+        let installId: String
+        let channel: String
+        let platform: String
+        let appVersion: String
+        let osVersion: String
+    }
+
+    struct ExposureEntry: Encodable, Sendable {
+        let key: String
+        let value: CmuxEvaluatedFlag.Value
+        let variant: String?
+        let revision: Int
+        let reason: String
+        let uuid: String
+    }
+
+    struct ExposureBatch: Encodable, Sendable {
+        let distinctId: String
+        let installId: String
+        let channel: String
+        let platform: String
+        let appVersion: String
+        let exposures: [ExposureEntry]
+    }
+
+    static func decodeSnapshot(_ data: Data) -> CmuxFeatureFlagsSnapshot? {
+        try? JSONDecoder().decode(CmuxFeatureFlagsSnapshot.self, from: data)
+    }
+
+    static func fetchSnapshot(
+        base: URL,
+        token: String?,
+        payload: EvalPayload,
+        transport: CmuxFeatureFlagsTransport
+    ) async -> (snapshot: CmuxFeatureFlagsSnapshot, encoded: Data?)? {
+        guard let body = try? JSONEncoder().encode(payload) else { return nil }
+        var request = URLRequest(url: base.appending(path: "v1/flags/evaluate"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 5
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(payload.appVersion, forHTTPHeaderField: "X-Cmux-Client-Version")
+        if let token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = body
+        do {
+            let (data, http) = try await transport.send(request)
+            guard !Task.isCancelled else { return nil }
+            guard (200..<300).contains(http.statusCode) else { return nil }
+            let decoded = try JSONDecoder().decode(CmuxFeatureFlagsSnapshot.self, from: data)
+            let encoded = try? JSONEncoder().encode(decoded)
+            return (decoded, encoded)
+        } catch {
+            return nil
+        }
+    }
+
+    static func sendExposure(
+        base: URL,
+        batch: ExposureBatch,
+        transport: CmuxFeatureFlagsTransport
+    ) async {
+        guard let body = try? JSONEncoder().encode(batch) else { return }
+        var request = URLRequest(url: base.appending(path: "v1/flags/exposures"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 5
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        _ = try? await transport.send(request)
     }
 }

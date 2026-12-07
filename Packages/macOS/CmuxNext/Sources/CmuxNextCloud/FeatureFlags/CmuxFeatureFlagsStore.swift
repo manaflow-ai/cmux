@@ -22,7 +22,7 @@ public final class CmuxFeatureFlagsStore {
     public private(set) var hasLoadedRemote = false
 
     @ObservationIgnored private let apiBaseURL: @MainActor () -> URL?
-    @ObservationIgnored private let accessToken: @MainActor () async -> String?
+    @ObservationIgnored private let accessToken: (@MainActor () async -> String?)?
     @ObservationIgnored private let telemetryAllowed: @MainActor () -> Bool
     @ObservationIgnored private let channel: String
     @ObservationIgnored private let appVersion: String
@@ -38,7 +38,7 @@ public final class CmuxFeatureFlagsStore {
 
     public init(
         apiBaseURL: @escaping @MainActor () -> URL?,
-        accessToken: @escaping @MainActor () async -> String? = { nil },
+        accessToken: (@MainActor () async -> String?)? = nil,
         telemetryAllowed: @escaping @MainActor () -> Bool = { false },
         channel: String = CmuxFeatureFlagsStore.detectChannel(),
         appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0",
@@ -67,7 +67,7 @@ public final class CmuxFeatureFlagsStore {
         }
 
         if let data = defaults.data(forKey: cacheKey),
-           let cached = try? JSONDecoder().decode(CmuxFeatureFlagsSnapshot.self, from: data) {
+           let cached = CmuxFeatureFlagsWire.decodeSnapshot(data) {
             self.snapshot = cached
         } else {
             self.snapshot = CmuxFeatureFlagsSnapshot()
@@ -135,26 +135,9 @@ public final class CmuxFeatureFlagsStore {
         guard let base = apiBaseURL(), Self.isAllowedOrigin(base) else {
             return false
         }
-        let url = base.appending(path: "v1/flags/evaluate")
-        let token = await accessToken()
+        let token = await accessToken?()
         guard !Task.isCancelled else { return false }
-        struct EvalBody: Encodable {
-            let distinctId: String
-            let installId: String
-            let channel: String
-            let platform: String
-            let appVersion: String
-            let osVersion: String
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 5
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(appVersion, forHTTPHeaderField: "X-Cmux-Client-Version")
-        if let token, !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        let payload = EvalBody(
+        let payload = CmuxFeatureFlagsWire.EvalPayload(
             distinctId: installID,
             installId: installID,
             channel: channel,
@@ -162,25 +145,18 @@ public final class CmuxFeatureFlagsStore {
             appVersion: appVersion,
             osVersion: osVersion
         )
-        guard let body = try? JSONEncoder().encode(payload) else { return false }
-        request.httpBody = body
-
-        do {
-            let (data, http) = try await transport.send(request)
-            guard !Task.isCancelled else { return false }
-            guard (200..<300).contains(http.statusCode) else { return false }
-            let decoded = try JSONDecoder().decode(CmuxFeatureFlagsSnapshot.self, from: data)
-            guard !Task.isCancelled else { return false }
-            snapshot = decoded
-            hasLoadedRemote = true
-            if let encoded = try? JSONEncoder().encode(decoded) {
-                defaults.set(encoded, forKey: cacheKey)
-            }
-            for hook in onUpdateHooks.values { hook() }
-            return true
-        } catch {
-            return false
+        let transport = self.transport
+        let fetched = await Task.detached(priority: .utility) {
+            await CmuxFeatureFlagsWire.fetchSnapshot(base: base, token: token, payload: payload, transport: transport)
+        }.value
+        guard !Task.isCancelled, let fetched else { return false }
+        snapshot = fetched.snapshot
+        hasLoadedRemote = true
+        if let encoded = fetched.encoded {
+            defaults.set(encoded, forKey: cacheKey)
         }
+        for hook in onUpdateHooks.values { hook() }
+        return true
     }
 
     private func recordExposureIfNeeded(key: String, value: CmuxEvaluatedFlag.Value, evaluated: CmuxEvaluatedFlag?) {
@@ -189,34 +165,14 @@ public final class CmuxFeatureFlagsStore {
         let dedupeKey = "\(key)|\(evaluated?.revision ?? 0)|\(value)"
         guard reportedExposures.insert(dedupeKey).inserted else { return }
 
-        struct ExposureEntry: Encodable {
-            let key: String
-            let value: CmuxEvaluatedFlag.Value
-            let variant: String?
-            let revision: Int
-            let reason: String
-            let uuid: String
-        }
-        struct BatchBody: Encodable {
-            let distinctId: String
-            let installId: String
-            let channel: String
-            let platform: String
-            let appVersion: String
-            let exposures: [ExposureEntry]
-        }
-        var request = URLRequest(url: base.appending(path: "v1/flags/exposures"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 5
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let batch = BatchBody(
+        let batch = CmuxFeatureFlagsWire.ExposureBatch(
             distinctId: installID,
             installId: installID,
             channel: channel,
             platform: "macos",
             appVersion: appVersion,
             exposures: [
-                ExposureEntry(
+                CmuxFeatureFlagsWire.ExposureEntry(
                     key: key,
                     value: value,
                     variant: evaluated?.variant,
@@ -226,12 +182,9 @@ public final class CmuxFeatureFlagsStore {
                 )
             ]
         )
-        guard let body = try? JSONEncoder().encode(batch) else { return }
-        request.httpBody = body
-        let frozenRequest = request
         let transport = self.transport
         Task.detached(priority: .utility) {
-            _ = try? await transport.send(frozenRequest)
+            await CmuxFeatureFlagsWire.sendExposure(base: base, batch: batch, transport: transport)
         }
     }
 
