@@ -55,6 +55,12 @@ if "--suite=launch-check" in sys.argv:
 if "--suite=scale-fixture" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scale-fixture-bench.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=scale-fixture"])
+# `--suite=large-session`: one build on a small session and on a large one (1,500 workspaces, 100 mock Codex chats):
+# the counted work of each scripted action, stalls, idle cost and launch, large against small
+# (scripts/cmux-next/large-session-bench.py). Never blocks: exit 0 unless --gate. Fails open itself with no GUI session.
+if "--suite=large-session" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "large-session-bench.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=large-session"])
 # `--suite=machine-churn`: 650 fixture machines whose links flip; the rows passes, their main-thread ms and the app's
 # CPU idle and under churn (scripts/cmux-next/machine-churn-bench.py, Leo's 649-machine lag of 2026-11-29). Fails open itself.
 if "--suite=machine-churn" in sys.argv:
