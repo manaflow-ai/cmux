@@ -1,4 +1,5 @@
 public import CmuxNextCloud
+import CmuxNextCompat
 import CmuxNextWakeups
 public import Foundation
 
@@ -94,6 +95,8 @@ public final class CloudPlaceDriver {
     private var running: Set<String> = []
     /// A pass is waiting on the daemon's verdict; a wake meanwhile asks for one more pass after it.
     private var evaluating = false
+    /// The one tracking of `evacuate` for every header (``evacuateJSON()``).
+    private let evacuateTracking = SingleArmedTracking()
     private var again = false
 
     /// How often Auto reads again with no change to wake it.
@@ -183,9 +186,25 @@ public final class CloudPlaceDriver {
         for session in place.stopEvacuation() { place.cancel(session) }
     }
 
-    /// `evacuate` for pane.tabState (``CloudPlaceFlows/evacuateJSON(canBringBack:)``).
+    /// `evacuate` for pane.tabState (``CloudPlaceFlows/evacuateJSON(canBringBack:)``): the same for every chat, so it is made
+    /// once per change of what it reads (the run, its rows' views, ``CloudPlaceFlows/bringBackRevision``) and kept in
+    /// ``CloudPlaceFlows/evacuateShown``, which every header reads; never made once per header.
     public func evacuateJSON() -> Data? {
-        place.evacuateJSON(canBringBack: place.canBringBack(among: host?.placeCloudSessions() ?? []).count)
+        if evacuateTracking.armings == 0 { refreshEvacuate() }
+        return place.evacuateShown
+    }
+
+    /// Makes `evacuate` again, tracked: a change of what it read makes it again (one hop), and a different answer is written once.
+    private func refreshEvacuate() {
+        let place = place, host = host
+        let data = evacuateTracking.track(shape: [], {
+            _ = place.bringBackRevision // observed: a landed move changes what Bring Back All may take
+            return place.evacuateJSON(canBringBack: place.canBringBack(among: host?.placeCloudSessions() ?? []).count)
+        }, onChange: { [weak self] in
+            // task-owner: one hop per change of what `evacuate` read; makes it again and re-arms, ends with the driver.
+            Task { @MainActor [weak self] in self?.refreshEvacuate() }
+        })
+        if place.evacuateShown != data { place.evacuateShown = data }
     }
 
     struct BulkItem: Encodable { var session: String, at: String, started: Bool, turnRunning: Bool, moving: Bool }
@@ -322,7 +341,7 @@ public final class CloudPlaceDriver {
         // AutoCloud is gated behind labs.autoCloud until launch: with it off, no Auto pass runs and no Auto move starts.
         guard place.autoAllowed() else { tick.cancel(); return }
         // A chat kept on Auto whose tab is not listed yet (a relaunch, before its daemon answers) is read at the next tick.
-        guard host.placeChats().contains(where: { place.mode(of: $0.session) == "auto" }) || place.modes.values.contains("auto") else { tick.cancel(); return }
+        guard host.placeChats().contains(where: { place.mode(of: $0.session) == "auto" }) || place.modeCells.entries.contains(where: { $0.value == "auto" }) else { tick.cancel(); return }
         tick.schedule(after: .seconds(Self.interval)) { @MainActor [weak self] in self?.evaluate() }
         guard !evaluating else { again = true; return }
         evaluating = true

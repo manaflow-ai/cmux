@@ -85,6 +85,23 @@ class Reductions(unittest.TestCase):
     def test_died_names_the_pids_that_are_gone(self):
         self.assertEqual(bench.died({1: {}, 2: {}, 3: {}}, {2: {}, 9: {}}), [1, 3])
 
+    def test_agent_processes_tell_a_chats_own_mock_from_the_pools_server_and_relays(self):
+        mock, app = "/cache/cmux-mock-codex", "/Apps/cmux DEV t.app"
+        rows = [(1, 900, f"{mock} app-server"),
+                (2, 5000, f"{mock} app-server -c thread_unload_delay_secs=5 --listen unix:///h/run/codex-pool/k-0.sock"),
+                (3, 700, f"{app}/Contents/Resources/bin/cmux __acpmux codex-link -- {mock} app-server"),
+                (4, 800, f"{app}/Contents/Resources/bin/cmux __agent-host x"),
+                (5, 100, "/usr/bin/codex app-server"),
+                (6, 100, f"{app}/Contents/Resources/bin/cmux __acpmux codex-link -- /usr/bin/codex app-server")]
+        real = bench.process_rows
+        bench.process_rows = lambda: rows
+        try:
+            found = bench.agent_processes(mock, app)
+        finally:
+            bench.process_rows = real
+        self.assertEqual({pid: p["kind"] for pid, p in found.items()},
+                         {1: "mock_codex", 2: "mock_pool_server", 3: "codex_link", 4: "agent_host"})
+
     def test_ratios_are_large_over_small(self):
         small = {"relaunch": {"first_window_frame_ms": 2400}, "actions": {"new_tab": {"call_ms_p95": 20}}}
         large = {"relaunch": {"first_window_frame_ms": 4400}, "actions": {"new_tab": {"call_ms_p95": 50}}}

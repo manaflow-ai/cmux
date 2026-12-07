@@ -268,10 +268,12 @@ import Testing
         let new = try #require(ids.firstIndex(of: "browserProfile.new"))
         #expect(Array(ids[new...].prefix(3)) == ["browserProfile.new", "newIncognitoWindow", "openSettings"],
                 "New Browser Profile, New Incognito Window and Manage Browser Profiles sit together: \(ids)")
-        #expect(ids.suffix(2) == ["importFromBrowser", "browser.extensions.webStore"])
+        #expect(!ids.contains("importFromBrowser") && !ids.contains("browser.extensions.webStore"),
+                "compact card style omits Import from Browser and Chrome Web Store")
         #expect(!ids.contains("browserProfile.rename"), "the profile's own rows are in Customize Profile, not at the top level")
 
         let customize = try #require(menu.items.first { $0.identifier == ActionRegistry.browserProfileCustomizeID })
+        #expect(menu.items.last === customize)
         let inside = Self.rows(try #require(customize.submenu), "").compactMap { ActionRegistry.menuRun(of: $0.1)?.id }
         #expect(inside.contains("browserProfile.rename") && inside.contains("browserProfile.delete") && !inside.contains("browserProfile.new"))
 

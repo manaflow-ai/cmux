@@ -1374,6 +1374,8 @@ inputs = [
   "scripts/ci/git_fetch_retry.py",
   "tests/test_submodule_forward_only.py",
   "tests/git_fixture_env.py",
+  "scripts/ci/init-submodule.sh",
+  "scripts/ci/r2-cache.sh",
   ".github/workflows/ci-guards.yml",
 ]
 run = '''
@@ -1384,7 +1386,8 @@ status=0
 python3 scripts/ci/submodule_forward_only.py || status=1
 python3 tests/test_submodule_forward_only.py || status=1
 # A change to the lock, a Ghostty gitlink or the detector also downloads every mirrored copy and checks it.
-git submodule update --init --depth 1 ghostty ghostty-next
+bash scripts/ci/init-submodule.sh ghostty
+bash scripts/ci/init-submodule.sh ghostty-next
 args=()
 if git diff --name-only HEAD^1 HEAD -- scripts/ci/zig-packages.lock scripts/ci/zig_package_mirror.py ghostty ghostty-next | grep -q .; then
   args+=(--online)
@@ -1661,7 +1664,9 @@ exit "$status"
 # already has warns. The whole-tree runs stay in their jobs.
 [step.next-crash-safety]
 job = "linux"
-timeout = 300
+# 600, not 300: test_check_appkit_nil_arguments.py alone took 247 s of the 300 on a loaded worker (owned-scw-1,
+# cmux#75457 land gates job 9385594bc58d), and the check after it ran past the limit with both green.
+timeout = 600
 title = "No new crash-class hit in the modules a change touches (cmux NEXT)"
 about = "check-crash-safety.sh --changed-range: no new try!, external-data force unwrap, unguarded socket, tuple do/catch, AppKit unimplemented-init trap or nonnull override of an AppKit method macOS calls with nil in the changed Swift files, and no changed Swift module or Rust crate gains a crash_ratchet.py hit (the cmux-next.yml checks step of the same name, scoped), red only when this change adds it"
 land_gate = true
