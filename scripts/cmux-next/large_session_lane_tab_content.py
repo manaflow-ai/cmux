@@ -18,8 +18,8 @@ mock chats take turns. Round by round, interleaved, so each round is a pair on t
             Ghostty (the shell's own marks: tab_content_targets.py); a switch to a terminal tab (`debug.tab_switch`)
   chat      a new agent chat tab to its page painted and its loading state gone (`debug.chat_open_trace`); its target
             is a display frame for the first paint and Chrome's light page for the rest
-  pages     the New Tab page through the same trace; the other page kinds are listed as not measured until the build
-            has a paint mark for them
+  pages     the New Tab page through the same trace; a markdown file, a diff, a source file and Settings to the first
+            frame of their page (`debug.page`: `painted_uptime`); their target is Chrome's light page
 
 The result: `pairs` (every round of every row: each side's marks in ms), `rows` (p50, p95 and the ratio to the target),
 `content_ready` ([{kind, cmux_ms, competitor_ms}] of the p50s, the report's pass line: within 10% of the target),
@@ -434,6 +434,73 @@ class Lane:
         self.say(f"{row}: first content p50 {(spread([e.get('first_content_ms') for e in ran]) or {}).get('p50')} ms, "
                  f"loading left p50 {(spread([e.get('loading_left') for e in ran]) or {}).get('p50')} ms")
 
+    # ----- the other page kinds: markdown, diff, file, settings
+
+    def page_fixture(self) -> dict:
+        """A folder with a markdown file, a source file and a git repository with one uncommitted change."""
+        folder = os.path.join(self.out, "pages-fixture")
+        os.makedirs(folder, exist_ok=True)
+        markdown = os.path.join(folder, "notes.md")
+        with open(markdown, "w") as handle:
+            handle.write("# Bench notes\n\n" + "\n".join(f"- item {i} with `code` and **bold**\n\n```swift\nlet value{i} = {i}\n```" for i in range(200)))
+        source = os.path.join(folder, "main.swift")
+        with open(source, "w") as handle:
+            handle.write("\n".join(f"func value{i}() -> Int {{ {i} }}" for i in range(2000)) + "\n")
+        git = ["/usr/bin/git", "-C", folder, "-c", "user.name=bench", "-c", "user.email=bench@localhost", "-c", "commit.gpgsign=false"]
+        if not os.path.isdir(os.path.join(folder, ".git")):
+            subprocess.run(git + ["init", "-q"], check=False, capture_output=True)
+            subprocess.run(git + ["add", "-A"], check=False, capture_output=True)
+            subprocess.run(git + ["commit", "-q", "-m", "bench"], check=False, capture_output=True)
+        with open(source, "a") as handle:
+            handle.write("\n".join(f"func added{i}() -> Int {{ {i} }}" for i in range(300)) + "\n")
+        return {"folder": folder, "markdown": markdown, "source": source}
+
+    def page_instances(self, page: str) -> dict:
+        listed = self.arm.call("debug.page", {"page": page, "action": "list"}, timeout=20)
+        return {int(entry["instance"]): entry for entry in listed.get("pages") or [] if isinstance(entry, dict) and number(entry.get("instance")) is not None}
+
+    def page_kind(self, row: str, page: str, action: str, rounds: int, **args):
+        """`action` opens a page of id `page`: the time from the action to the first frame of the page it shows
+        (`debug.page`'s `painted_uptime`, the host's clock), and whether that page had painted before it was asked for."""
+        arm = self.arm
+        for index in range(rounds):
+            before = self.page_instances(page)
+            began = time.clock_gettime(time.CLOCK_UPTIME_RAW)
+            reply = arm.act(action, **args)
+            entry: dict = {"call_ms": round((time.clock_gettime(time.CLOCK_UPTIME_RAW) - began) * 1000, 1)}
+            if reply.get("error"):
+                entry["error"] = str(reply["error"])[:160]
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and "error" not in entry:
+                now = self.page_instances(page)
+                fresh = [i for i, e in now.items() if i not in before and not e.get("parked")]
+                shown = fresh or [i for i, e in now.items() if not e.get("parked") and e.get("window_number") is not None]
+                state = arm.call("debug.page", {"page": page, "action": "state", "instance": max(shown)}, timeout=20) if shown else {}
+                if number(state.get("painted_uptime")) is not None and state.get("in_window"):
+                    ms = (state["painted_uptime"] - began) * 1000
+                    entry.update({"painted": round(max(ms, 0.0), 1), "prepainted": ms < 0, "reused": not fresh,
+                                  "claim": (state.get("claim") or {}).get("path") if isinstance(state.get("claim"), dict) else None})
+                    break
+                time.sleep(0.02)
+            self.pair(row, {"round": index, "cmux": entry})
+            made = self.created_tab(reply)
+            if made:
+                self.close(made)
+            elif "painted" in entry and action != "openSettings":
+                arm.act("closeTab")
+            time.sleep(1.0)
+        ran = [p["cmux"] for p in self.pairs.get(row, [])]
+        self.say(f"{row}: painted p50 {(spread([e.get('painted') for e in ran]) or {}).get('p50')} ms, "
+                 f"prepainted {sum(1 for e in ran if e.get('prepainted'))} of {len(ran)}")
+
+    def page_kinds(self):
+        fixture = self.page_fixture()
+        self.page_kind("markdown_new", "cmux.markdown", "openMarkdownFile", self.rounds, path=fixture["markdown"])
+        self.page_kind("diff_new", "cmux.diff", "openDiffViewer", self.rounds, path=fixture["folder"])
+        self.page_kind("file_new", "cmux.editor", "file.open", self.rounds, path=fixture["source"])
+        self.page_kind("settings_new", "cmux.settings", "openSettings", max(2, self.rounds // 2))
+        self.arm.act("goToWorkspace", workspace=self.arm.bench_ws)
+
     # ----- the whole lane
 
     def measure(self):
@@ -453,6 +520,7 @@ class Lane:
             else:
                 self.not_measured["chat_new"] = "no mock agent in this arm"
             self.traced_open("new_tab_page_new", "new.newTabPage.tab", self.rounds)
+            self.page_kinds()
             self.kept_alive()
             self.prepare_restore()
         finally:
@@ -460,8 +528,10 @@ class Lane:
                 if driver.poll() is None:
                     driver.terminate()
                 self.result["turns"] = arm.end_turns(driver, log, wait=30)
-        for name in ("markdown", "diff", "file viewer", "settings"):
-            self.not_measured[f"{name}_new"] = "this build has no paint mark for the page (PageWebView.whenPainted is not on a debug verb yet)"
+        for name in ("markdown_new", "diff_new", "file_new", "settings_new"):
+            ran = [p["cmux"] for p in self.pairs.get(name, [])]
+            if not any("painted" in e for e in ran):
+                self.not_measured[name] = next((e["error"] for e in ran if e.get("error")), "the page did not paint in 10 s")
         self.not_measured["restore_after_launch"] = "the bench did not call the lane after its relaunch (`after_relaunch`)"
 
     # ----- restore after launch
@@ -525,6 +595,10 @@ class Lane:
                 rows[name]["cmux_marks"] = {mark: (spread([(p.get("cmux") or {}).get(mark) for p in pairs]) or {}).get("p50")
                                             for mark in ("request_sent", "reply", "tab_added", "surface_created", "attach_end",
                                                          "first_output_main", "first_contents", "prompt_parsed", "prompt_contents")}
+            elif name in ("markdown_new", "diff_new", "file_new", "settings_new"):
+                rows[name] = {"rounds": len(pairs), "cmux": {k: spread([(p.get("cmux") or {}).get(k) for p in pairs]) for k in ("painted", "call_ms")},
+                              "prepainted": sum(1 for p in pairs if (p.get("cmux") or {}).get("prepainted")),
+                              "reused": sum(1 for p in pairs if (p.get("cmux") or {}).get("reused"))}
             elif name == "terminal_switch_warm":
                 keys = sorted({k for p in pairs for k in (p.get("cmux") or {})})
                 rows[name] = {"rounds": len(pairs), "cmux": {k: spread([(p.get("cmux") or {}).get(k) for p in pairs]) for k in keys}}
@@ -545,8 +619,8 @@ class Lane:
         # A chat page's content against Chrome's light page (the rest of its target, a first paint within a frame of
         # the chrome, is the chrome lane's to pair).
         light = ((rows.get("browser_new:light") or {}).get("chrome") or {}).get("p50")
-        for name in ("chat_new", "new_tab_page_new"):
-            mine = (((rows.get(name) or {}).get("cmux") or {}).get("loading_left") or {}).get("p50")
+        for name in ("chat_new", "new_tab_page_new", "markdown_new", "diff_new", "file_new", "settings_new"):
+            mine = (((rows.get(name) or {}).get("cmux") or {}).get("loading_left" if name in ("chat_new", "new_tab_page_new") else "painted") or {}).get("p50")
             if number(mine) is not None and number(light) is not None:
                 ready.append({"kind": name, "cmux_ms": mine, "competitor_ms": light, "competitor": "chrome light page",
                               "ratio": round(mine / light, 2) if light else None, "within_10pct": mine <= light * 1.1})
