@@ -154,6 +154,25 @@ class DataPathsSelectTheirReadersTests(unittest.TestCase):
                          {"tests/test_lock_const.py", "tests/test_lock_chain.py", "tests/test_lock_loop.py",
                           "tests/test_lock_open.py"})
 
+    def test_every_read_shape_counts_and_no_data_shape_does(self) -> None:
+        reads = {
+            'FILES = ("ci/steps.toml", "x/y.yml")\nfor name in FILES:\n    run(ROOT / name)\n': {"ci/steps.toml", "x/y.yml"},
+            'callers = ["ci/steps.toml"]\nfor rel in callers:\n    (ROOT / rel).read_text()\n': {"ci/steps.toml"},
+            'FILES = ["ci/steps.toml"]\nTEXTS = [(ROOT / f).read_text() for f in FILES]\n': {"ci/steps.toml"},
+            'shutil.copyfile(ROOT / "backend/catalog" / name, dst)\n': {"backend/catalog"},
+            'ROOT.joinpath("cmux-tui/spec/x.json").read_text()\n': {"cmux-tui/spec/x.json"},
+            'open(file="docs/x.md")\n': {"docs/x.md"},
+            'load_toml("ci/steps.toml")\n': {"ci/steps.toml"},
+            # Data: fixture writes through a loop or a name, path lists and paths handed to non-openers.
+            'for rel in ("cmux-tui/Cargo.lock", "a/b.rs"):\n    (repo / rel).write_text("")\n': set(),
+            'LOCK = "cmux-tui/Cargo.lock"\n(tmp / LOCK).write_text("")\n': set(),
+            'INPUTS = ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock")\nassert gates(list(INPUTS))\n': set(),
+            'open_pull_request("a/View.swift")\nupload("a/b.txt")\nstatus("a/c.txt")\n': set(),
+        }
+        for source, want in reads.items():
+            with self.subTest(source=source):
+                self.assertEqual(focused_tests.declared_reads(source), want)
+
     def test_a_script_a_test_names_still_selects_it(self) -> None:
         self.assertIn("tests/test_runs_script.py", self.chosen("scripts/ci/gate.sh"))
 
