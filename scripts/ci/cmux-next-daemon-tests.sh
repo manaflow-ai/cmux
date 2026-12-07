@@ -94,7 +94,7 @@ log="$log_dir/cmux-next-tests.txt"
 # Only the members whose sources name cmux_next_ (the filter matches the
 # test path, so no other member can hold one): skips the test binaries of
 # every other member. Falls back to --workspace.
-read -r -a members <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh)"
+read -r -a members < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
 echo "cmux_next_ test members: ${members[*]}"
 # Only the acpmux lib test shards that hold a cmux_next_ test (crates/acpmux/build.rs `test_shards`):
 # the lib test rustc compiled all ~305k lines of the crate's test modules with the lib and peaked

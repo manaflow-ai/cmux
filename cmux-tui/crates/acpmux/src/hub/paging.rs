@@ -59,6 +59,7 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     // (`silent_turn.rs`).
     "turn_silent",
     "turn_heard",
+    "turn_alive",
     // A bounded tool-call loop started or made progress (`loop_detector.rs`).
     "loop_detected",
     "loop_cleared",
@@ -77,13 +78,11 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     "message_superseded",
     "failover",
     // Cards the chat draws under a turn: the away recap (`away_recap.rs`), the memory inbox's
-    // offer and its answer (`memory_inbox.rs`) and the prompt coach's offer and rewrite
-    // (`prompt_coach.rs`). A record left off this list never reaches a chat client.
+    // offer and its answer (`memory_inbox.rs`). A record left off this list never reaches a
+    // chat client.
     "recap",
     "memory_offer",
     "memory_resolved",
-    "coach_offer",
-    "coach",
     // A policy narrower than approve-all that the chat's harness cannot keep
     // (`policy_mode.rs`): the chat says so where it happened.
     "policy_unenforced",
@@ -154,6 +153,11 @@ pub struct EventFilter {
 impl EventFilter {
     pub fn all() -> Self {
         Self::default()
+    }
+
+    /// The `kinds` parameter that parses back to this filter's kinds (null: every record).
+    pub fn kinds_value(&self) -> Value {
+        self.kinds.as_ref().map_or(Value::Null, |k| serde_json::json!(k))
     }
 
     /// Parse the `kinds` parameter: absent or null means every record.
@@ -249,6 +253,13 @@ impl EventFilter {
                 !kinds.is_empty()
                     && kinds.iter().all(|k| crate::store::INDEXED_KINDS.contains(&k.as_str()))
             })
+    }
+
+    /// The exact kinds of a page [`Self::reads_indexed_kinds`] holds, as `Store::scan_kinds_after`
+    /// takes them; None for every other page.
+    fn indexed_kinds(&self) -> Option<Vec<&str>> {
+        self.reads_indexed_kinds()
+            .then(|| self.kinds.iter().flatten().map(String::as_str).collect())
     }
 
     pub fn is_all(&self) -> bool {
@@ -358,12 +369,26 @@ fn is_wire(rec: &EventRecord) -> bool {
     (rec.dir == "in" || rec.dir == "out") && !live_update
 }
 
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// About what a record adds to a page's JSON: the record as written, escapes and all, plus the
-/// `sessionId` the page adds. An agent names its own kinds, and a kind of 169 NULs is 1 KiB
-/// of JSON: 14,000 such records counted by the kind's length passed as a 4 MiB page and were
-/// more than one message.
+/// `sessionId` the page adds. Uses a zero-allocation counting writer instead of allocating a
+/// serialized String per candidate record.
 pub(super) fn record_bytes(rec: &EventRecord) -> usize {
-    serde_json::to_string(rec).map_or(0, |json| json.len()) + 120
+    let mut counter = ByteCounter(0);
+    let len = if serde_json::to_writer(&mut counter, rec).is_ok() { counter.0 } else { 0 };
+    len + 120
 }
 
 /// The most JSON one page holds when the caller names no `maxBytes`, and the most it may
@@ -568,7 +593,10 @@ fn empty_like(value: &Value) -> Value {
 /// identity fields go the same way. Only `sessionId`, acpmux's own id, always stays, so what
 /// is left is at most that id and the records' envelopes, a few hundred bytes each.
 pub fn fit_reply(reply: &mut Value) {
-    let size = |value: &Value| serde_json::to_string(value).map_or(usize::MAX, |text| text.len());
+    let size = |value: &Value| {
+        let mut counter = ByteCounter(0);
+        if serde_json::to_writer(&mut counter, value).is_ok() { counter.0 } else { usize::MAX }
+    };
     let mut bytes = size(reply);
     if bytes <= MAX_REPLY_BYTES {
         return;
@@ -713,7 +741,9 @@ impl Hub {
         };
         if limit == 0 || !newest {
             let mut found = 0usize;
-            let needle = filter.line_needle();
+            // The subagent id's searcher, built once for the page, not once per line
+            // (`store::Needle`).
+            let needle = filter.line_needle().map(|n| crate::store::Needle::new(&n));
             // A line of a kind the filter never wants passes unparsed, as a page read back does
             // (`skip` below): a kinds page read forward from the start parsed the chat's every
             // line, and the app asks for one on each open (about 30% of the daemon's busy CPU
@@ -722,12 +752,9 @@ impl Hub {
                 let wanted = crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
                     seq >= before || !filter.surely_skips(dir, kind)
                 });
-                wanted
-                    && needle
-                        .as_deref()
-                        .is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
+                wanted && needle.as_ref().is_none_or(|needle| needle.in_line(line))
             };
-            self.store.scan_matching(id, after, &may_match, &mut |rec| {
+            let mut visit = |rec: EventRecord| {
                 if rec.seq >= before {
                     return false;
                 }
@@ -745,7 +772,17 @@ impl Hub {
                 found += 1;
                 page.events.push(rec);
                 true
-            })?;
+            };
+            // A page of kinds the log keeps copies of reads the copies (`store/kind_index.rs`),
+            // as the newest-first page below does: read forward, it still looked at every line's
+            // head. A peer's outbox checks whether a chat holds its message by paging that chat's
+            // `_acpmux/message` records from seq 0, once a minute per held message, and with 8
+            // held against 1-3 GB chats the reads took 38% of a core of the NIGHTLY daemon on a
+            // person's Mac (227 s busy in 10 min, 2,514 pages, 2026-12-03).
+            match filter.indexed_kinds() {
+                Some(kinds) => self.store.scan_kinds_after(id, after, &kinds, &mut visit)?,
+                None => self.store.scan_matching(id, after, &may_match, &mut visit)?,
+            }
             if proves && let (Some(start), Some(first)) = (start, first_match) {
                 self.page_replies.starts.put(id, &start.subagent, &start.kinds, start.stamp, first);
             }
@@ -770,9 +807,9 @@ impl Hub {
         let indexed = filter.reads_indexed_kinds();
         // A subagent's page passes the chat's other lines on a byte search, unparsed, as its
         // forward page does; a line that starts a prompt is still read for the superseded fold.
-        let needle = filter.line_needle();
+        let needle = filter.line_needle().map(|n| crate::store::Needle::new(&n));
         let may_match = |line: &[u8], dir: &[u8], kind: &[u8]| {
-            needle.as_deref().is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
+            needle.as_ref().is_none_or(|needle| needle.in_line(line))
                 || (omit && crate::store::starts_prompt(dir, kind))
         };
         let back = |skip: &dyn Fn(&[u8], &[u8]) -> bool,
@@ -950,6 +987,19 @@ impl Hub {
         limit: usize,
         max_bytes: Option<usize>,
     ) -> Result<EventPage> {
+        self.prompt_index_with_options(id, before, limit, max_bytes, true)
+    }
+
+    /// Like [`Self::prompt_index`], with `include_replies: false` skipping the raw-log reply scan
+    /// so a long chat's full prompt rail skeleton loads from `kind_index` alone in one fast read.
+    pub fn prompt_index_with_options(
+        &self,
+        id: &str,
+        before: Option<u64>,
+        limit: usize,
+        max_bytes: Option<usize>,
+        include_replies: bool,
+    ) -> Result<EventPage> {
         let before = before.unwrap_or(u64::MAX);
         let limit = limit.max(1);
         let mut page = EventPage::default();
@@ -972,21 +1022,23 @@ impl Hub {
             true
         })?;
         page.events.reverse();
-        self.attach_prompt_replies(id, before, &mut page.events)?;
-        // A reply makes its prompt's entry longer: the page keeps its newest prompts within
-        // `max_bytes` (always one), and the older ones go on the next page, read from the first
-        // prompt this one holds.
-        if let Some(max) = max_bytes {
-            let mut total: usize = page.events.iter().map(record_bytes).sum();
-            let mut cut = 0;
-            while total > max && page.events.len().saturating_sub(cut) > 1 {
-                let Some(event) = page.events.get(cut) else { break };
-                total = total.saturating_sub(record_bytes(event));
-                cut += 1;
-            }
-            if cut > 0 {
-                page.events.drain(..cut);
-                page.has_more = true;
+        if include_replies {
+            self.attach_prompt_replies(id, before, &mut page.events)?;
+            // A reply makes its prompt's entry longer: the page keeps its newest prompts within
+            // `max_bytes` (always one), and the older ones go on the next page, read from the first
+            // prompt this one holds.
+            if let Some(max) = max_bytes {
+                let mut total: usize = page.events.iter().map(record_bytes).sum();
+                let mut cut = 0;
+                while total > max && page.events.len().saturating_sub(cut) > 1 {
+                    let Some(event) = page.events.get(cut) else { break };
+                    total = total.saturating_sub(record_bytes(event));
+                    cut += 1;
+                }
+                if cut > 0 {
+                    page.events.drain(..cut);
+                    page.has_more = true;
+                }
             }
         }
         Ok(page)

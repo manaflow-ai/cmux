@@ -139,6 +139,34 @@ test("Cloud picked for a chat from this Mac offers a typed path of this Mac (mac
   expect(machine.popup().querySelector("[data-use-path]")).toBeNull();
 });
 
+// Cloud picked on this Mac, with only one folder listed (a fresh app's list): Add project still reaches the rest of
+// this Mac's disk. Before, its sources were GitHub, a Cloud machine's folders and a Git URL, and no local folder.
+async function addProjectSources(window: JSDOM["window"], popup: () => HTMLElement) {
+  const item = [...popup().querySelectorAll<HTMLElement>(".acpmux-menu-item")].find((row) =>
+    row.textContent?.includes("Add project"),
+  )!;
+  await act(async () => item.click());
+  return [...window.document.querySelectorAll<HTMLElement>("[data-source]")].map((row) => row.dataset.source);
+}
+
+test("Add project with Cloud picked on this Mac offers Folder on this Mac, which opens the panel", async () => {
+  let browsed = 0;
+  const { window, popup } = await openPicker(300, undefined, {
+    sources: { cloudFolders: [] },
+    macPaths: true,
+    onBrowse: () => void (browsed += 1),
+  });
+  expect(await addProjectSources(window, popup)).toEqual(["folders", "browse", "url"]);
+  await act(async () => window.document.querySelector<HTMLElement>('[data-source="browse"]')!.click());
+  await act(async () => Promise.resolve());
+  expect(browsed).toBe(1);
+});
+
+test("Add project on a Cloud machine's own menu offers no folder of this Mac", async () => {
+  const { window, popup } = await openPicker(300, undefined, { sources: { cloudFolders: [] }, onBrowse: undefined });
+  expect(await addProjectSources(window, popup)).toEqual(["folders", "url"]);
+});
+
 // #55182 drew every folder row of this Mac with a plain folder, while the chip above it drew the
 // project's own icon (ProjectBadge). A repository's row draws the same badge as the chip.
 test("a folder row of this Mac draws the project's badge, as the chip does", async () => {

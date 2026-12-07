@@ -550,6 +550,7 @@ fn brought_back_and_release_are_projection_frames() {
         WARM,
         UNSYNCED,
         SYNC_STATUS,
+        HEAD_ONLY,
     ] {
         let line = json!({"id": 1, "cmd": op, "name": "a"}).to_string();
         assert_eq!(frame_command(&line), Some(op));
@@ -581,6 +582,7 @@ fn control_line(name: &str, mark: Option<&str>, why: Option<&str>) -> WayBackLin
         path: None,
         paths: Vec::new(),
         chat: None,
+        reason: None,
         prune: false,
     }
 }
@@ -1187,7 +1189,7 @@ fn sync_status_answers_the_contract_for_the_mounted_overlay() {
         barrier: Mutex::new(None),
         away: cmux_projection::away::Away::new(|_| {}),
     });
-    projections().lock().unwrap().insert(name.into(), projected.clone());
+    projections().lock().unwrap().insert(name.into(), projected);
 
     let status = sync_status::answer(&pin_line(name, None)).unwrap();
     assert_eq!(status["schema"], "cmux.sync-status.v1");
@@ -1426,6 +1428,9 @@ fn the_bulk_copy_runs_unless_turned_off_and_its_log_line_says_why_it_ended() {
     report.complete = false;
     report.full = true;
     assert!(bulk_copy_line(&report, took).starts_with("stopped: the rest does not fit"));
+    report.capped = true;
+    assert!(bulk_copy_line(&report, took).starts_with("stopped: the copy's share of the disk"));
+    report.capped = false;
     report.full = false;
     report.away = true;
     assert!(bulk_copy_line(&report, took).starts_with("stopped: the Mac went away"));
@@ -1443,4 +1448,142 @@ fn a_serve_line_asks_for_read_only_and_defaults_to_writable() {
     let plain: ServeLine =
         serde_json::from_value(json!({"cmd": SERVE, "name": "n", "at": "/w"})).unwrap();
     assert!(!plain.read_only);
+}
+
+#[test]
+fn a_head_only_of_a_projection_not_mounted_here_is_refused_as_unknown() {
+    let line: WayBackLine =
+        serde_json::from_value(json!({"name": "no-such-head", "reason": "r"})).unwrap();
+    assert_eq!(head_only(&line).unwrap_err().0, "projection.unknown");
+    // A line from a Mac that names no reason still parses (`#[serde(default)]`).
+    let line: WayBackLine = serde_json::from_value(json!({"name": "a"})).unwrap();
+    assert_eq!(line.reason, None);
+}
+
+#[test]
+fn the_head_only_notice_names_the_folder_the_reason_and_how_to_get_a_file() {
+    let (title, body) = head_only_notice(Path::new("/w/chat/hq"), "the listing is too large");
+    assert!(title.contains("top of a projected folder"), "{title}");
+    assert!(body.contains("/w/chat/hq (the listing is too large)"), "{body}");
+    assert!(body.contains("not missing"), "{body}");
+    assert!(body.contains("cmux link access request PATH"), "{body}");
+}
+
+/// A head mount whose whole folder never comes ends at its head instead of holding the folder's
+/// sync barrier for good: by the Mac's [`HEAD_ONLY`], or on its own once no Mac dial comes back
+/// for its grace. The folder then reads ready with the reason as its note, and an extend that
+/// comes after still mounts the whole folder and takes the note away.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_head_whose_whole_folder_never_comes_ends_at_its_head() {
+    use cmux_git::sync_barrier::{Probe, partial, probe};
+    use cmux_projection::manifest::{Item, Kind, Manifest};
+
+    if !Path::new("/dev/fuse").exists()
+        || std::process::Command::new("fusermount3").arg("-V").output().is_err()
+    {
+        eprintln!("skipping: no FUSE here");
+        return;
+    }
+    let item = |path: &str| Item {
+        path: path.into(),
+        kind: Kind::File,
+        mode: 0o644,
+        size: 3,
+        mtime_ns: 1,
+        link: None,
+    };
+    let home = cmux_unix_socket::short_test_dir("projh");
+    let roots = vec![std::fs::canonicalize(home.path()).unwrap()];
+    let head = Manifest::build(1, vec![item("README.md")]).unwrap().encode().unwrap();
+    let full =
+        Manifest::build(1, vec![item("README.md"), item("tail/x.txt")]).unwrap().encode().unwrap();
+    let dial = |name: &str, at: &Path, extra: Value, body: Vec<u8>| {
+        let (machine, mac) = UnixStream::pair().unwrap();
+        let mut line = json!({"id": 1, "name": name, "at": at});
+        if extra.get("cmd").is_none() {
+            line["cmd"] = json!(SERVE);
+            line["manifest_bytes"] = json!(body.len());
+        }
+        for (key, value) in extra.as_object().unwrap() {
+            line[key] = value.clone();
+        }
+        let first = line.to_string();
+        let roots = roots.clone();
+        let served = std::thread::spawn(move || serve(&machine, &first, body, &roots));
+        let mut answer = String::new();
+        let mut reader = std::io::BufReader::new(mac.try_clone().unwrap());
+        std::io::BufRead::read_line(&mut reader, &mut answer).unwrap();
+        (serde_json::from_str::<Value>(&answer).unwrap(), mac, served)
+    };
+    let close = |mac: UnixStream, served: std::thread::JoinHandle<()>| {
+        mac.shutdown(std::net::Shutdown::Both).unwrap();
+        served.join().unwrap();
+    };
+    let clean = |name: &str| {
+        if let Some(projected) = projections().lock().unwrap().remove(name)
+            && let Some(mounted) = projected.mounted.lock().unwrap().take()
+        {
+            mounted.unmount();
+        }
+        let state = crate::platform::workspace_state_dir().unwrap().join("projections").join(name);
+        let _ = std::fs::remove_dir_all(&state);
+    };
+
+    // The Mac's listing failed: it says so, and the folder goes on with its head.
+    let name = "test-head-only";
+    let at = roots[0].join("work").join("said");
+    let (answer, head_mac, head_served) = dial(name, &at, json!({"head": true}), head.clone());
+    if answer["error_code"] == "projection.mount_failed" {
+        eprintln!("skipping: FUSE refused the mount here: {}", answer["error"]);
+        return;
+    }
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(matches!(probe(&at).unwrap(), Probe::HeadReady));
+    let reason = "the folder's listing is more than a Cloud machine takes";
+    let (answer, mac, served) =
+        dial(name, &at, json!({"cmd": HEAD_ONLY, "reason": reason}), Vec::new());
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["data"]["ended"], true, "{answer}");
+    close(mac, served);
+    assert!(matches!(probe(&at).unwrap(), Probe::Ready(_)));
+    assert_eq!(partial(&at).as_deref(), Some(reason));
+    assert!(at.join("README.md").exists());
+    // A second one finds no head held.
+    let (answer, mac, served) =
+        dial(name, &at, json!({"cmd": HEAD_ONLY, "reason": reason}), Vec::new());
+    assert_eq!(answer["data"]["ended"], false, "{answer}");
+    close(mac, served);
+    // The whole folder after all: mounted, and the note goes.
+    let (answer, full_mac, full_served) = dial(name, &at, json!({"extend": true}), full);
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(matches!(probe(&at).unwrap(), Probe::Ready(_)));
+    assert_eq!(partial(&at), None);
+    assert!(at.join("tail/x.txt").exists());
+    close(head_mac, head_served);
+    close(full_mac, full_served);
+    clean(name);
+
+    // The Mac went away before its extend: once no dial is back for the grace, the head ends.
+    let name = "test-head-alone";
+    let at = roots[0].join("work").join("alone");
+    *HEAD_ALONE_GRACE_FOR.lock().unwrap() =
+        Some((name.to_owned(), std::time::Duration::from_millis(200)));
+    let (answer, head_mac, head_served) = dial(name, &at, json!({"head": true}), head);
+    assert_eq!(answer["ok"], true, "{answer}");
+    // Attached: no grace runs out while the dial is up.
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(matches!(probe(&at).unwrap(), Probe::HeadReady));
+    close(head_mac, head_served);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !matches!(probe(&at).unwrap(), Probe::Ready(_)) {
+        assert!(std::time::Instant::now() < until, "the head never ended");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        partial(&at).as_deref(),
+        Some("the Mac went away before it sent the whole folder's listing")
+    );
+    *HEAD_ALONE_GRACE_FOR.lock().unwrap() = None;
+    clean(name);
 }

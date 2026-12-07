@@ -1,6 +1,6 @@
 // l10n-allow-file: hover glass gallery fixtures, not shipped UI.
-// Every hover tooltip and hover preview on the one glass (Leo, 2026-11-20: "WHERE IS THE GLASS
-// EVERYWHERE ALL THESE STUPID F***ING HOVER TOOLTIPS AND HOVER PREVIEW SHIT"): the tooltip, a title
+// Every hover tooltip and hover preview on the one glass (Leo, 2026-11-20: "Where is the glass
+// everywhere all these stupid hover tooltips and hover preview stuff"): the tooltip, a title
 // tooltip, a link's hover card, the header icons' preview and the thread minimap's card, over a
 // wallpaper and transcript text, with the real classes the shipped surfaces carry (glass.css,
 // desktop.css). `text-floor` lays each over crisp text with no blur under it, as a see-through page

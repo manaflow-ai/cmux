@@ -118,6 +118,12 @@ on:
           hold_minutes only bounds a run that died without its end marker (the header)
         type: boolean
         default: false
+      queue_dispatch:
+        description: >-
+          this workflow_dispatch run joins the queue like a feat-cmux-next push (cmux-tui-artifacts' next-feat-build
+          dispatch of the head that landed during a build); every other dispatch leaves it false and always runs
+        type: boolean
+        default: false
       mark_ended:
         description: "the caller's last job, with until_done: save the end marker of the run FLIGHT names, whatever its result"
         type: boolean
@@ -157,8 +163,8 @@ jobs:
     name: coalesce
     # Only pushes to feat-cmux-next decide anything: a pull request (and a workflow_call from one), a dispatch and any
     # other ref skip this job, so its outputs are empty and the caller's jobs run as before.
-    if: ${{ !inputs.mark_failed && !inputs.mark_ended && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.runner || 'cmux-linux' }}
+    if: ${{ !inputs.mark_failed && !inputs.mark_ended && (github.event_name == 'push' || (inputs.queue_dispatch && github.event_name == 'workflow_dispatch')) && github.ref == 'refs/heads/feat-cmux-next' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     # actions: read lists this workflow's runs in the window (the failed-run retry); the caller's coalesce job grants it.
     permissions:
@@ -449,8 +455,8 @@ jobs:
   # the next push of the window run again without the REST API (the header).
   mark:
     name: mark this window's run failed
-    if: ${{ (inputs.mark_failed || inputs.mark_ended) && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.runner || 'cmux-linux' }}
+    if: ${{ (inputs.mark_failed || inputs.mark_ended) && (github.event_name == 'push' || (inputs.queue_dispatch && github.event_name == 'workflow_dispatch')) && github.ref == 'refs/heads/feat-cmux-next' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     env:
       WINDOW: ${{ inputs.window }}

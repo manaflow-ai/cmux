@@ -26,7 +26,7 @@ check() { # check NAME: the runner asked for an exclusive slot lease
   local acquire
   acquire=$(grep '^acquire' "$CAPTURE_HOST_ARGS_LOG" || true)
   [ -n "$acquire" ] || { echo "FAIL: $1 never asked capture-host for a lease" >&2; exit 1; }
-  if grep -v -- '--exclusive' <<<"$acquire" | grep -q .; then
+  if grep -v -- '--exclusive' < <(printf '%s\n' "$acquire") | grep -q .; then
     echo "FAIL: $1 took a capture lease without --exclusive: $acquire" >&2
     exit 1
   fi
