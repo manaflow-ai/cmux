@@ -166,9 +166,9 @@ final class SidebarBridge {
         // as the rows (cx-5k3r): a space switch reaches the sidebar as one
         // change (new space and its rows together).
         // The band's layout comes with the rows it projects too (cx-odqn): a pinned workspace leaves the list in the turn it joins the band.
-        sameTurn.observe(listsRows: true, showsFirstRunAtOnce: seededProfiles == nil, {
+        sameTurn.observe(listsRows: true, showsFirstRunAtOnce: seededProfiles == nil, prepare: { tracked in feed.refreshRemoteSections(passTracked: tracked) }, {
             // Each listed Chief's face read once per pass (its picture is a rules call): a row's avatar is a lookup.
-            let (listed, launching, failed) = Self.passSections(services, window: windowState, feed: feed, faces: faces, rows: feed.laneRowSource(chiefAvatar: { [listedFaces = services.home.chiefFaces] in SidebarChiefAvatar(home: listedFaces[$0]) }))
+            let (listed, launching, failed) = Self.passSections(services, window: windowState, feed: feed, faces: faces, rows: feed.laneRowSource(chiefAvatar: { [listedFaces = services.home.chiefFaces] in SidebarChiefAvatar(home: listedFaces[$0]) }), remote: .init(feed: feed, context: services.home.chiefFaces))
             // Not the creates' rows (PendingWorkspaceRows): they draw from the press (its redraws below), and a walk reads them as it shows.
             return ((PendingWorkspaceRows.shared.listing(listed, in: windowState.id, machines: machines, doc: services.sidebarDoc), services.sidebarCustomization.versionedRowDecorations,
                      services.sidebarDoc.store?.shownChanges, services.settings?.snapshot.sidebarSections.projection ?? .defaults), launching, failed, SidebarSpaceBar.profiles(machines.local, window: windowState.id, windows: services.windows), SidebarProfileKey(windowState.profileID.rawValue),
@@ -319,7 +319,7 @@ final class SidebarBridge {
     /// A window's rows (`observe`'s structural pass, `feed`'s, and the snapshot-first seed). No New Tab page set is an
     /// input: each row names its own (`rowNewTabPages`), so a page made in one workspace maps its row only (ask-bdd706af47).
     static func passSections(_ services: AppServices, window: WindowState, feed: SidebarRowFeed? = nil, faces: SidebarFaceBatch? = nil, rows: SidebarMapping.RowSource? = nil,
-                             pageFace: PageFace? = nil) -> ([SidebarRowSection], Bool, Set<MachineID>) {
+                             pageFace: PageFace? = nil, remote: RemoteSectionCache.Use? = nil) -> ([SidebarRowSection], Bool, Set<MachineID>) {
         let machines = services.machines, layout = services.sidebarLayout, muted = services.notifications.preferences.mutedWorkspaces
         let hidesHome = layout.document.hidesHome // an input of each workspace's listing rule (`SidebarRowFeed.lists`) too
         let onboardingVisible = window.onboardingVisibleWorkspaceIDs
@@ -333,7 +333,7 @@ final class SidebarBridge {
                 if let onboardingVisible, !onboardingVisible.contains(workspace.id) { return false }
                 return AgentLaneStore.shared.keepsWorkspace(workspace, turns: AgentTurnStateStore.shared)
             },
-            harnessIcons: { [weak services] in services?.harnessIconLookup ?? .none }, faces: faces)
+            harnessIcons: { [weak services] in services?.harnessIconLookup ?? .none }, faces: faces, remote: remote)
         let sections = onboardingVisible.map { SidebarRowSection.filter(rawSections, members: $0) } ?? rawSections
         return (SidebarScreenActions(macs: services.macScreenPages.hub?.macScreenAvailability ?? [:], aliases: DaemonService.screenDeviceAliases(in: services.machines.daemons), sharing: services.macScreenPages.hub?.sharesMacScreen ?? false).applying(to: sections), launching && services.windows.restoresSession(window.id), failed) // a new window shows its own rows (#38128)
     }
@@ -350,10 +350,10 @@ final class SidebarBridge {
                              groupConfig: WorkspaceGroupConfig = WorkspaceGroupConfig(),
                              workspaceFilter: @escaping (WorkspaceModel) -> Bool = {
                                  AgentLaneStore.shared.keepsWorkspace($0, turns: AgentTurnStateStore.shared)
-                             }, harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil) -> ([SidebarRowSection], Bool, Set<MachineID>) {
+                             }, harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil, remote: RemoteSectionCache.Use? = nil) -> ([SidebarRowSection], Bool, Set<MachineID>) {
         var sections = Self.sections(machines, doc: doc, members: registry.members(of: window.id), profile: window.profileID, hidesHome: hidesHome,
                                      selection: window.selection, newTabPages: newTabPages, rowNewTabPages: rowNewTabPages, muted: muted, top: top,
-                                     pageFace: pageFace, tabTitle: tabTitle, rows: rows, listing: listing, workspaceFilter: workspaceFilter, harnessIcons: harnessIcons, faces: faces)
+                                     pageFace: pageFace, tabTitle: tabTitle, rows: rows, listing: listing, workspaceFilter: workspaceFilter, harnessIcons: harnessIcons, faces: faces, remote: remote)
         // cmux.json `workspaceGroups.byCwd`: a configured group's color and icon.
         sections = WorkspaceGroupConfigLook(config: groupConfig, machines: machines).applying(to: sections)
         if let creations { sections = CloudCreationRows.adding(creations.shown(in: window.id), to: sections) }
@@ -376,11 +376,11 @@ final class SidebarBridge {
                          pageFace: @escaping PageFace = { _, _, _ in nil }, tabTitle: TabTitle? = nil, rows: SidebarMapping.RowSource? = nil,
                          listing: SidebarMapping.ListingSource? = nil, workspaceFilter: @escaping (WorkspaceModel) -> Bool = {
                              AgentLaneStore.shared.keepsWorkspace($0, turns: AgentTurnStateStore.shared)
-                         }, harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil) -> [SidebarRowSection] {
+                         }, harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil, remote: RemoteSectionCache.Use? = nil) -> [SidebarRowSection] {
         let visible = WindowProfiles.visible(members, profile: profile, machines: machines)
         let filtered = SidebarRowSection.filter(sections(machines, doc: doc, profile: profile, hidesHome: hidesHome, selection: selection(), newTabPages: newTabPages,
                                                          rowNewTabPages: rowNewTabPages, muted: muted, pageFace: pageFace, tabTitle: tabTitle, rows: rows,
-                                                         listing: listing, workspaceFilter: workspaceFilter, harnessIcons: harnessIcons, faces: faces),
+                                                         listing: listing, workspaceFilter: workspaceFilter, harnessIcons: harnessIcons, faces: faces, remote: remote),
                                                 members: Set(ClosingWorkspaces.shared.survivors(visible)))
         return top.apply(to: filtered, machines: machines)
     }
@@ -414,39 +414,40 @@ final class SidebarBridge {
                          pageFace: @escaping PageFace = { _, _, _ in nil }, tabTitle: TabTitle? = nil, rows: SidebarMapping.RowSource? = nil,
                          listing: SidebarMapping.ListingSource? = nil, workspaceFilter: @escaping (WorkspaceModel) -> Bool = {
                              AgentLaneStore.shared.keepsWorkspace($0, turns: AgentTurnStateStore.shared)
-                         }, harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil) -> [SidebarRowSection] {
+                         }, harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil, remote: RemoteSectionCache.Use? = nil) -> [SidebarRowSection] {
         let showsUnread = DesignSettings.shared.attention.showsOnSidebar
         let selectedTab = { (pane: PaneModel) in selection().selection(in: pane.id) }
-        let groupIcon = IconAssetImages.shared.sidebarIcon(owner: machines.local)
         let localHolds = { (id: String) in machines.local.store.workspace(id: id) != nil }
         let rowPages = { (restored: Bool) in rowNewTabPages.map { tabs in { RestoredNewTabPages.shows($1, of: $0, in: tabs, restored: restored) } as (WorkspaceModel, TabModel) -> Bool } }
-        var sections = SidebarMapping.shared.sections(PersonalSidebar.sections(of: machines.local, room: profile, machines: machines, doc: doc),
+        var sections = machines.withMachineIcons(SidebarMapping.shared.sections(PersonalSidebar.sections(of: machines.local, room: profile, machines: machines, doc: doc),
                                                machine: machine(for: machines.local, name: Strings.localMachine, kind: .local),
                                                hidesHomeWorkspace: hidesHome, showsUnread: showsUnread, muted: muted, selectedTab: selectedTab, focusedPane: { selection().focusedPane(in: $0.id) },
                                                newTabPages: newTabPages, isNewTabPage: rowPages(true), newTabTitle: Strings.untitledBrowser, pageFace: pageFace,
                                                tabTitle: tabTitle, notificationText: machines.local.store.notificationText(for:),
-                                               iconAsset: groupIcon, rowSource: rows, listing: listing, workspaceFilter: workspaceFilter,
-                                               harnessIcons: harnessIcons, faces: faces)
-        let remotes: [(DaemonService, SidebarMachine, Bool, String?)] = machines.cloud.map { ($0.daemon, CloudCreationRows.machine($0, compatibility: machines.compatibility(of: $0.daemon), limits: machines.cloudLimits,
-                                                                                 updates: machines.updates), showsUnread, Strings.untitledTerminal) }
-            + machines.ssh.map { ($0.daemon, sshMachine($0, machines: machines), true, String?.none) }
-        for (daemon, header, unread, terminalTitle) in remotes {
-            sections += SidebarMapping.shared.sections(PersonalSidebar.sections(of: daemon, room: profile, machines: machines, doc: doc),
-                                                machine: header, showsUnread: unread, muted: NotificationWorkspaceKey.workspaceIDs(muted, machine: daemon.machineID, localMachine: machines.local.machineID, localHolds: localHolds), selectedTab: selectedTab, focusedPane: { selection().focusedPane(in: $0.id) },
+                                               iconAsset: IconAssetImages.shared.sidebarIcon(owner: machines.local), rowSource: rows, listing: listing, workspaceFilter: workspaceFilter,
+                                               harnessIcons: harnessIcons, faces: faces))
+        let key: [AnyHashable] = [profile, ObjectIdentifier(doc), newTabPages, showsUnread, rowNewTabPages.map(ObjectIdentifier.init), faces.map(ObjectIdentifier.init)] // a remote machine's sections' inputs (RemoteSectionCache)
+        RemoteSectionCache.start(remote, machines: Set(machines.cloud.map(\.daemon.machineID) + machines.ssh.map(\.daemon.machineID) + machines.servers.map(\.daemon.machineID))) // drops the slots of machines that left
+        // Each machine's key holds its daemon and its header's owner: a slot maps again for a new one with the same id.
+        let remotes: [(DaemonService, AnyObject, () -> SidebarMachine, Bool, String?)] = machines.cloud.map { cloud in (cloud.daemon, cloud, { CloudCreationRows.machine(cloud, compatibility: machines.compatibility(of: cloud.daemon), limits: machines.cloudLimits,
+                                                                                 updates: machines.updates) }, showsUnread, Strings.untitledTerminal) } + machines.ssh.map { ssh in (ssh.daemon, ssh, { sshMachine(ssh, machines: machines) }, true, String?.none) }
+        for (daemon, owner, header, unread, terminalTitle) in remotes {
+            sections += RemoteSectionCache.sections(remote, machine: daemon.machineID, key: key + [ObjectIdentifier(daemon), ObjectIdentifier(owner)]) { machines.withMachineIcons(SidebarMapping.shared.sections(PersonalSidebar.sections(of: daemon, room: profile, machines: machines, doc: doc),
+                                                machine: header(), showsUnread: unread, muted: NotificationWorkspaceKey.workspaceIDs(muted, machine: daemon.machineID, localMachine: machines.local.machineID, localHolds: localHolds), selectedTab: selectedTab, focusedPane: { selection().focusedPane(in: $0.id) },
                                                 newTabPages: newTabPages, isNewTabPage: rowPages(false), newTabTitle: Strings.untitledBrowser, pageFace: pageFace,
                                                 tabTitle: tabTitle, notificationText: daemon.store.notificationText(for:),
-                                                iconAsset: IconAssetImages.shared.sidebarIcon(owner: daemon), groupIconAsset: groupIcon,
-                                                rowSource: rows, listing: listing, workspaceFilter: workspaceFilter, terminalTitle: terminalTitle, faces: faces)
+                                                iconAsset: IconAssetImages.shared.sidebarIcon(owner: daemon), groupIconAsset: IconAssetImages.shared.sidebarIcon(owner: machines.local),
+                                                rowSource: rows, listing: listing, workspaceFilter: workspaceFilter, terminalTitle: terminalTitle, faces: faces)) }
         }
         for session in machines.servers {
-            sections += SidebarMapping.shared.sections(PersonalSidebar.sections(of: session.daemon, room: profile, machines: machines, doc: doc),
+            sections += RemoteSectionCache.sections(remote, machine: session.daemon.machineID, key: key + [ObjectIdentifier(session.daemon), ObjectIdentifier(session)]) { machines.withMachineIcons(SidebarMapping.shared.sections(PersonalSidebar.sections(of: session.daemon, room: profile, machines: machines, doc: doc),
                                                 machine: session.sidebarMachine(machines: machines),
                                                 muted: NotificationWorkspaceKey.workspaceIDs(muted, machine: session.daemon.machineID, localMachine: machines.local.machineID, localHolds: localHolds), selectedTab: selectedTab, focusedPane: { selection().focusedPane(in: $0.id) }, pageFace: pageFace,
                                                 tabTitle: tabTitle, notificationText: session.daemon.store.notificationText(for:),
-                                                iconAsset: IconAssetImages.shared.sidebarIcon(owner: session.daemon), groupIconAsset: groupIcon,
-                                                rowSource: rows, listing: listing, workspaceFilter: workspaceFilter, faces: faces)
+                                                iconAsset: IconAssetImages.shared.sidebarIcon(owner: session.daemon), groupIconAsset: IconAssetImages.shared.sidebarIcon(owner: machines.local),
+                                                rowSource: rows, listing: listing, workspaceFilter: workspaceFilter, faces: faces)) }
         }
-        return machines.withMachineIcons(sections)
+        return sections
     }
 
     static func machine(for daemon: DaemonService, name: String, kind: SidebarMachine.Kind, live: Bool = true,

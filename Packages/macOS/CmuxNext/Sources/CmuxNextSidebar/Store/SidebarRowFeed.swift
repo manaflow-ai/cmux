@@ -6,13 +6,13 @@ import Observation
 /// Read by every row mapping of `SidebarRowFeed` under its observation;
 /// writing it fires (and so removes) that observation.
 @Observable
-fileprivate final class SidebarRowWatchCancel {
+final class SidebarRowWatchCancel {
     var epoch: UInt64 = 0
 }
 
 /// Read by the structural pass once (``SidebarRowFeed/lists(_:rule:)``); moves when a workspace's listing flips.
 @Observable
-fileprivate final class SidebarListingFlips {
+final class SidebarListingFlips {
     var epoch: UInt64 = 0
 }
 
@@ -112,7 +112,7 @@ public final class SidebarRowFeed {
         }
     }
 
-    private final class Entry {
+    final class Entry {
         var make: Make
         /// The last mapped row; each write moves `revision`.
         var row: SidebarWorkspace { didSet { revision &+= 1 } }
@@ -144,7 +144,7 @@ public final class SidebarRowFeed {
     }
 
     /// Whether one workspace lists (``lists(_:rule:)``), observed apart from the structural pass.
-    @MainActor private final class Listing {
+    @MainActor final class Listing {
         var value: Bool
         var rule: () -> Bool
         /// What the rule read changed since it last ran: the next pass or check runs it again.
@@ -167,21 +167,21 @@ public final class SidebarRowFeed {
         }
     }
 
-    private var entries: [WorkspaceID: Entry] = [:]
-    private var listings: [WorkspaceID: Listing] = [:]
+    var entries: [WorkspaceID: Entry] = [:]
+    var listings: [WorkspaceID: Listing] = [:]
     /// Listings the pass ran (new or stale) that `fill` observes; listings whose observation fired, for the check.
     private var unarmedListings: [WorkspaceID] = []
     private var staleListings: Set<WorkspaceID> = []
     private var listingCheckScheduled = false
-    private let listingFlips = SidebarListingFlips()
+    let listingFlips = SidebarListingFlips()
     private var dirty: Set<WorkspaceID> = []
     private var flushScheduled = false
-    private var pass: UInt64 = 0
+    var pass: UInt64 = 0
     /// The by-value inputs of the last pass, and whether a pass since the last `fill` changed them.
     private var inputs: AnyHashable?
-    private var inputsChanged = false
+    var inputsChanged = false
     /// Rows mapped again since the last structural pass (the next `fill` maps only new rows).
-    private var named: [WorkspaceID] = []
+    var named: [WorkspaceID] = []
     /// Changed rows, at most once per flush.
     public var onChange: (([SidebarWorkspace]) -> Void)?
     /// Runs one flush later. The app hands the display frame (`FrameBatcher`): the row patches of
@@ -195,9 +195,13 @@ public final class SidebarRowFeed {
     private let keeps: @MainActor (WorkspaceID) -> Bool
     /// The parked rows and listings, apart from the ones the last pass named: a pass and its fill walk only the rows
     /// they list. And whether a check of the parked ones against `keeps` is scheduled.
-    private var parkedEntries: [WorkspaceID: Entry] = [:]
-    private var parkedListings: [WorkspaceID: Listing] = [:]
+    var parkedEntries: [WorkspaceID: Entry] = [:]
+    var parkedListings: [WorkspaceID: Listing] = [:]
     private var parkedCheckScheduled = false
+    /// The rows and listings named while ``recording(_:)`` runs (SidebarRowFeed+Renewal).
+    var recorded: RecordedNames?
+    /// Each remote machine's sections, mapped once and observed per machine (``RemoteSectionCache``, hang-watch 0f505ea121).
+    public let remoteSections = RemoteSectionCache()
 
     /// `schedule` defaults to the next main-actor turn. `keeps` defaults to no workspace: a row no pass names is
     /// forgotten at once.
@@ -231,6 +235,7 @@ public final class SidebarRowFeed {
     /// Forgets every row and stops reporting (the window closed).
     public func reset() {
         onChange = nil
+        remoteSections.reset()
         for entry in entries.values { disarm(entry) }
         entries.removeAll()
         dirty.removeAll()
@@ -256,7 +261,7 @@ public final class SidebarRowFeed {
     /// `fill` observes it apart, and a change it hears runs that one rule on the next flush, waking the pass only
     /// when the answer flips.
     public func lists(_ id: WorkspaceID, rule: @escaping () -> Bool) -> Bool {
-        _ = listingFlips.epoch
+        if recorded == nil { _ = listingFlips.epoch } else { recorded?.listings.append(id) } // a recording's pass reads it apart
         if let listing = listings[id] ?? unparkedListing(id) {
             listing.pass = pass
             listing.rule = rule
@@ -282,6 +287,7 @@ public final class SidebarRowFeed {
     /// ``row(_:machine:make:)`` for a row that may map in a batch.
     public func row(_ id: WorkspaceID, machine: MachineID, make: Make) -> SidebarWorkspace {
         named.append(id)
+        recorded?.rows.append(id)
         if let entry = entries[id] ?? unparkedEntry(id) {
             entry.make = make
             entry.pass = pass
@@ -430,7 +436,7 @@ public final class SidebarRowFeed {
     }
 
     /// The parked row of `id`, listed again by the pass that names it; nil when none is parked.
-    private func unparkedEntry(_ id: WorkspaceID) -> Entry? {
+    func unparkedEntry(_ id: WorkspaceID) -> Entry? {
         guard let entry = parkedEntries.removeValue(forKey: id) else { return nil }
         entry.parked = false
         if entry.unmapped { disarm(entry) } // the pass that names it maps it again, as it did before rows parked
@@ -438,10 +444,12 @@ public final class SidebarRowFeed {
         return entry
     }
 
-    private func unparkedListing(_ id: WorkspaceID) -> Listing? {
+    func unparkedListing(_ id: WorkspaceID) -> Listing? {
         guard let listing = parkedListings.removeValue(forKey: id) else { return nil }
         listing.parked = false
         listings[id] = listing
+        // A listing made outside a pass (`RemoteSectionCache.refresh`) can park before any fill armed it: arm it now.
+        if !listing.armed { unarmedListings.append(id) }
         return listing
     }
 
