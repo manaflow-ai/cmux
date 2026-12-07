@@ -6,7 +6,8 @@ import XCTest
 /// tab was picked. iOS 26 draws a pressed tab item larger (1.16x); the shell hid the bar
 /// (`setTabBarHidden`, TabBarVisibilityEnforcer) when a page opened while a finger was still on
 /// the selected item, and the item kept that size once the bar came back: 1.155x its resting
-/// ink, his photo's 209 px against 181. The bar now waits for the lift (TabBarTouchWatch).
+/// ink, his photo's 209 px against 181. The bar now waits for the lift and its release to settle
+/// (TabBarTouchWatch, TabBarHold); with no finger on it, it hides at once, as before.
 ///
 /// `CMUX_MOBILE_DEBUG_TABBAR_PRESS=open` (TabBarPressRig): 0.15 s into a press held on the bar,
 /// the app opens a workspace page as a row tap does, as a link, a notification or the launch
@@ -63,9 +64,40 @@ final class TabBarPressHideUITests: XCTestCase {
         app.terminate()
     }
 
+    /// No finger on the bar: a row tap opens the page and the bar hides at once, as before the
+    /// fix (the hold adds no delay): nothing is held, and the probe's `lag` (ms from the shell
+    /// asking for the hide to the hide applied) is one main-queue turn, far under the 500 ms a
+    /// held bar waits. Light and dark; back on the list the item rests.
+    @MainActor
+    func testPageOpenedWithNoFingerOnTheBarHidesItAtOnce() {
+        for dark in [true, false] {
+            let look = dark ? "dark" : "light"
+            let app = launch(dark: dark, rig: nil)
+            guard let rest = measure(app, "nofinger-\(look)-workspaces-rest", item: "Workspaces", reference: nil) else {
+                XCTFail("\(look): no resting Workspaces item"); continue
+            }
+            let row = app.buttons["workspace.row.ws-cmux"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 30), "\(look): the ws-cmux row")
+            row.tap()
+            let state = probe(app)
+            print("CMUX_TABBAR_PRESS nofinger \(look) \(state)")
+            attachScreen("nofinger-\(look)-row-tap page=\(page(app).exists ? 1 : 0) \(state)")
+            XCTAssertTrue(state.hasPrefix("gone"), "\(look): a row tap hides the bar at once: \(state)")
+            XCTAssertFalse(state.contains("held=1"), "\(look): no finger on the bar, nothing held: \(state)")
+            if let lag = Self.lag(state) {
+                XCTAssertLessThan(lag, 250, "\(look): the hide applied \(lag) ms after the shell asked (a held bar waits 500)")
+            }
+            leaveToList(app)
+            check(app, "nofinger-\(look)-workspaces-after", item: "Workspaces", rest: rest)
+            app.terminate()
+        }
+    }
+
     /// The app leaves the screen during the press (it sends the person to the Settings app, as a
-    /// call, Control Center or the app switcher would take the screen), which cancels the touch:
-    /// the bar's hide still goes through, and back in the app the item rests once the bar is back.
+    /// call, Control Center or the app switcher would take the screen): the bar's hide still goes
+    /// through, and back in the app the item rests once the bar is back. The simulator cancels
+    /// the touch there on iOS 26.5 (`lift=cancelled`) and ends it on 27.2 (`lift=ended`); the kit's
+    /// TabBarPressTests drive a cancelled touch directly.
     @MainActor
     func testCancelledPressStillHidesTheBar() {
         let app = launch(dark: true, rig: "openaway")
@@ -80,9 +112,7 @@ final class TabBarPressHideUITests: XCTestCase {
         settle(1.5)
         let state = probe(app)
         print("CMUX_TABBAR_PRESS cancel \(state)")
-        if state.contains("lift=") {
-            XCTAssertTrue(state.contains("lift=cancelled"), "leaving the app cancelled the touch: \(state)")
-        }
+        XCTAssertFalse(state.contains("held=1"), "the press that left the app holds nothing: \(state)")
         checkNoBarOnAPage(app, "cancel-back-in-the-app")
         leaveToList(app)
         check(app, "cancel-workspaces-after", item: "Workspaces", rest: rest)
@@ -201,6 +231,12 @@ final class TabBarPressHideUITests: XCTestCase {
     @MainActor
     func probe(_ app: XCUIApplication) -> String {
         (app.staticTexts["shell.tabbar.probe"].firstMatch.value as? String) ?? "no probe"
+    }
+
+    /// The probe's `lag`: ms from the shell asking to hide the bar to the hide applied, the last time.
+    static func lag(_ state: String) -> Int? {
+        guard let range = state.range(of: #"lag=(\d+)"#, options: .regularExpression) else { return nil }
+        return Int(state[range].dropFirst(4))
     }
 
     /// A workspace page (`workspace.ws-…`, never a row) is up.
