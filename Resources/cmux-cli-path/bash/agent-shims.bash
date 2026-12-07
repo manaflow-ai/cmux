@@ -19,7 +19,7 @@ _cmux_tui_agent_shims_first() {
   fi
   builtin return "$ret"
 }
-# The app's cmux-cli-path layer carries the same block over Ghostty's script;
+# The app can source this after the daemon's script has already run;
 # whichever runs first registers the hook.
 if [[ -n "${CMUX_TUI_AGENT_SHIMS-}" && -z "${_cmux_tui_agent_shims_registered-}" ]]; then
   _cmux_tui_agent_shims_registered=1
