@@ -1467,6 +1467,8 @@ mod adopted_prompt;
 mod exited_ptys;
 #[path = "holder_terminals/holder_late_start.rs"]
 mod holder_late_start;
+#[path = "holder_terminals/idle_shell_park.rs"]
+mod idle_shell_park;
 #[path = "holder_terminals/quick_terminal.rs"]
 mod quick_terminal;
 #[path = "holder_terminals/reboot_scrollback.rs"]
