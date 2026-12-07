@@ -172,7 +172,6 @@
   "cmux-tui-artifacts.yml:request-team-signed-tree",
   "cmux-tui-artifacts.yml:rerun-deferred-commits",
   "cmux-tui-artifacts.yml:sentry-dsyms",
-  "cmux-tui-artifacts.yml:supersede-feat-runs",
   "cmux-tui-artifacts.yml:sweep-pending-tree-notify",
   "cmux-tui-artifacts.yml:tree-owner-wait",
   "cmux-tui-artifacts.yml:tree-preflight",
