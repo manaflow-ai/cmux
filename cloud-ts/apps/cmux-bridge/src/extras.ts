@@ -7,7 +7,7 @@ import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
 import { setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
 import { type CatalogAnswer, catalogAsk, readCatalog, references, resolveRefs } from "./catalog.ts";
-import { type GithubPicker, GithubLogin, githubPicker } from "./github.ts";
+import { type GithubPicker, GithubLogin, githubPicker, useMyGitHubLogin } from "./github.ts";
 import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
 import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
@@ -86,6 +86,8 @@ export type BridgeHost = {
   announce?(s: ExtSession): void;
   /** The person's model login for a chat (`key`: the chat whose connection is asked for), as a start sends it. */
   login?(key: string, agent: AgentKind, model?: string): Promise<ModelCredentials | undefined>;
+  /** Notify the live socket when Mac GitHub proxy registrations change. */
+  registerGithubProxy?(): void;
 };
 
 type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; /** When the move was asked for: names this move among the chat's. */ at?: number; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
@@ -117,7 +119,7 @@ export class Extras {
   ) {
     const paths = movePaths(host.statePath);
     this.registry = new MoveRegistry(paths.registry);
-    this.github = new GithubLogin(host.client, env, host.log);
+    this.github = new GithubLogin(host.client, env, host.log, () => host.registerGithubProxy?.());
     this.prewarmer = new Prewarmer(host.client, host.log);
     this.local = local ?? null;
     const self = this;
@@ -317,10 +319,11 @@ export class Extras {
       },
       (e) => this.host.log(`catalog: ${(e as Error).message}`),
     );
+    if (!useMyGitHubLogin(this.env)) return;
     void (async () => {
-      const kept = await githubPicker(this.env, null, path, true);
+      const kept = await githubPicker(this.env, null, path, true, false);
       if (kept.repos.length || !kept.pending) say(kept);
-      if (kept.pending) say(await githubPicker(this.env, null, path));
+      if (kept.pending) say(await githubPicker(this.env, null, path, false, false));
     })().catch((e) => this.host.log(`github picker: ${(e as Error).message}`));
   }
 
@@ -340,15 +343,16 @@ export class Extras {
   }
 
   private async githubAsk(s: ExtSession, value: string) {
-    // The repository picker asks before any chat starts: what this computer's gh has, in the answer only.
+    // The repository picker asks before any chat starts: explicit user action may inspect the active github.com account.
     if (value === "picker" || value.startsWith("picker:")) {
-      const picker = await githubPicker(this.env, value.slice("picker:".length).trim() || null, join(dirname(this.host.statePath), "github-picker.json"));
+      const picker = await githubPicker(this.env, value.slice("picker:".length).trim() || null, join(dirname(this.host.statePath), "github-picker.json"), false, true);
       this.pickers.set(s.id, { at: Date.now(), picker });
       return;
     }
     if (!s.threadId) throw new Error("the chat has not started");
+    const repo = s.repo ? `${s.repo.owner}/${s.repo.name}` : null;
     if (value === "connect") await this.github.connect(s.threadId);
-    else if (value === "carry") await this.github.carry(s.threadId);
+    else if (value === "carry") await this.github.carry(s.threadId, { repo });
     else if (value === "forget") await this.github.forget(s.threadId);
     else if (value === "device") await this.github.device(s.threadId);
     else await this.github.status(s.threadId);
@@ -402,18 +406,21 @@ export class Extras {
     return out;
   }
 
-  started(thread: ThreadInfo, fields: GithubThreadOptions) {
-    this.github.started(thread.id, fields);
+  started(thread: ThreadInfo, fields: GithubThreadOptions, fallbackRepo?: RepoRef) {
+    const r = thread.repo ?? fallbackRepo;
+    const repo = r?.owner && r?.name ? `${r.owner}/${r.name}` : null;
+    this.github.started(thread.id, fields, { sessionId: thread.sessionId, repo });
     this.serve();
   }
 
   /** Before a prompt goes to the thread. Throws when the chat does not run in Cloud now. */
-  async beforePrompt(s: ExtSession) {
+  async beforePrompt(s: ExtSession, sessionId?: string) {
     const entry = s.movedChat ? this.registry.find(s.movedChat) : undefined;
     if (entry?.place === "local") throw new Error("This chat runs on this computer now. Continue it in its local chat, or move it to Cloud again.");
     const job = this.jobs.get(s.id);
     if (job?.state === "moving" || job?.state === "returning") throw new Error("This chat is moving. Send again when the move is done.");
-    if (s.threadId) await this.github.refresh(s.threadId);
+    const repo = s.repo?.owner && s.repo?.name ? `${s.repo.owner}/${s.repo.name}` : null;
+    if (s.threadId) await this.github.refresh(s.threadId, { sessionId, repo });
   }
 
   /** This computer answers host calls of the person's chats once one of them runs in Cloud. */
