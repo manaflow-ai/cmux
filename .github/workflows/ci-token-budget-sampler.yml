@@ -46,13 +46,12 @@ jobs:
       fail-fast: false
       matrix:
         slot: ${{ fromJSON(github.event_name == 'schedule' && '["a"]' || '["a", "b", "c", "d"]') }}
-    # The small Blacksmith size as a literal (goal linux-pickers-gone: no Linux runs-on reads a variable; it is what
-    # RUNNER_POOLS.linux_owned_small resolves to today). The sampler holds a runner for 58 min while using almost
+    # The persistent owned Linux pool as a literal (Blacksmith is retired; RFD 0105: owned servers first). The sampler holds a runner for 58 min while using almost
     # no memory, and on the owned Linux build slots (cmux-gcp-secret-jit-x64) it was killed with every other job of
     # the slots' slice when systemd-oomd acted on that slice's memory pressure: 4 of 12 scheduled runs on 2026-12-04
     # failed with "The self-hosted runner lost communication with the server" (jobs 145072379555, 145224885424,
-    # 145299195214), never in its own code. The small pool shares no slice with builds.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }} # ephemeral-required: reads only the free rate_limit endpoint with the job's token
+    # 145299195214), never in its own code. The persistent pool is not the JIT slots' slice.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # ephemeral-required: reads only the free rate_limit endpoint with the job's token
     timeout-minutes: 130
     permissions:
       contents: read
