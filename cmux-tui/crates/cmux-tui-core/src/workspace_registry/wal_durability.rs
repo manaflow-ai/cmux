@@ -28,7 +28,10 @@
 //! of [`CheckpointPolicy`]: once commits wrote [`CHECKPOINT_BYTES`] of frames
 //! that no checkpoint copied yet (frames, not the size of the file: the file
 //! keeps its size when the WAL restarts), or once the database was quiet for
-//! [`IDLE_CHECKPOINT_AFTER`] with [`IDLE_CHECKPOINT_BYTES`] of them. A
+//! [`IDLE_CHECKPOINT_AFTER`] with [`IDLE_CHECKPOINT_BYTES`] of them. The size
+//! rule does not depend on a caller's announcement: a commit that takes the
+//! WAL past the size wakes the syncer itself, so a background writer that
+//! answers no request cannot grow the WAL without bound. A
 //! PASSIVE checkpoint never blocks a writer.
 //!
 //! Why a large WAL under load: a checkpoint writes each page the WAL holds
@@ -170,6 +173,9 @@ struct SyncState {
     /// Frames of this WAL that a checkpoint copied into the database: the
     /// frames after them are what the next checkpoint has to copy.
     copied_frames: u64,
+    /// The WAL's frame count when a commit last announced itself because of
+    /// the size rule (see [`note_commit`]).
+    size_announced_frames: u64,
     /// The commit count at the quiet rule's last try, so a try that a
     /// reader held back is not made again until a commit lands.
     idle_tried: Option<u64>,
@@ -482,13 +488,24 @@ fn note_commit(shared: &Shared, frames: std::ffi::c_int) {
         Some(appended) => appended,
         None => {
             state.copied_frames = 0;
+            state.size_announced_frames = 0;
             frames
         }
     };
     state.wal_frames = frames;
     state.wal_frame_bytes =
         state.wal_frame_bytes.saturating_add(appended.saturating_mul(shared.frame_bytes));
-    if shared.flush_each_commit {
+    // The size rule holds for commits that nobody announces too (a background writer while no request is
+    // answered): the commit that takes the frames no checkpoint copied past the size announces itself, and
+    // again each eighth of the size further while a checkpoint cannot end. Without this such commits grew the
+    // WAL until the next answered request.
+    let size_step = (shared.policy.size_bytes / 8 / shared.frame_bytes).max(1);
+    let size_due = shared.pending_bytes(&state) >= shared.policy.size_bytes
+        && frames >= state.size_announced_frames.saturating_add(size_step);
+    if size_due {
+        state.size_announced_frames = frames;
+    }
+    if shared.flush_each_commit || size_due {
         state.requested = state.committed;
         drop(state);
         shared.changed.notify_all();
