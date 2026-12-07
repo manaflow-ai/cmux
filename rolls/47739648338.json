@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47739648338",
+  "recorded_at": "2026-12-07T03:17:36Z",
+  "reason": "cmux-tui 5a3051eca17c changes the image's cmux-tui (pinned 3a5ae39139f0)",
+  "dry_run": false,
+  "cmux_tui": "5a3051eca17c9ead3a63bba8da397fad238f7873",
+  "fixes": [
+    {
+      "sha": "900dfe2796146af86f3c5b2d10ed9bfa2ad7a0f2",
+      "mergedAt": "2026-12-06T17:57:31-08:00",
+      "subject": "acpmux: prune ended bg tasks past 500; store pressure stops futile rewalks (#74280)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T03:17:36Z",
+    "snapshot_id": "sh-1e43df4b88264e1a83a2d76530c2b03f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47739648338): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3a8805d2568af9dc8343568b09b40383d9aa6b5a",
+    "image": "cloud-native-auto-5a3051ec-47739648338-1",
+    "revision": "ci-47739648338-1",
+    "at": "2026-12-07T03:17:36Z"
+  },
+  "rolled_back": false
+}
