@@ -9,14 +9,15 @@ import UIKit
 ///   app opens a workspace page as a row tap does (`workspacesPath`), so the shell hides the bar
 ///   (its stack is pushed on), as a link, a notification or the launch restore can while a finger
 ///   is down on the bar.
-/// - `openprompt`: `open`, then 0.35 s in the system's camera prompt takes the screen, which
-///   cancels the touch.
+/// - `openprompt`: `open`, then 0.35 s in the system's camera prompt comes up over the press.
+/// - `openaway`: `open`, then 0.35 s in the app sends the person to the Settings app (as a call,
+///   Control Center or the app switcher would take the screen), which cancels the touch.
 ///
 /// A tap shorter than 0.15 s sets off nothing. `CMUX_MOBILE_MOCK_NO_ATTENTION=1` (mock data): no
 /// row needs you, so the Workspaces tab has no badge.
 @MainActor
 enum TabBarPressRig {
-    enum Mode: String { case open, openprompt }
+    enum Mode: String { case open, openprompt, openaway }
 
     static func attach(_ shell: ShellModel) {
         let environment = ProcessInfo.processInfo.environment
@@ -84,11 +85,16 @@ enum TabBarPressRig {
                 print("CMUX_TABBAR_PRESS open \(row.id) under the press")
                 shell.workspacesPath.append(row)
             }
-            guard mode == .openprompt else { return }
+            guard mode != .open else { return }
             after(0.35) { [weak self] in
                 guard let self, self.down else { return }
-                print("CMUX_TABBAR_PRESS camera prompt under the press")
-                AVCaptureDevice.requestAccess(for: .video) { _ in }
+                if self.mode == .openprompt {
+                    print("CMUX_TABBAR_PRESS camera prompt under the press")
+                    AVCaptureDevice.requestAccess(for: .video) { _ in }
+                } else if let settings = URL(string: UIApplication.openSettingsURLString) {
+                    print("CMUX_TABBAR_PRESS the Settings app under the press")
+                    UIApplication.shared.open(settings)
+                }
             }
         }
 

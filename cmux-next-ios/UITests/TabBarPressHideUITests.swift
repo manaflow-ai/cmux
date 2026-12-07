@@ -10,8 +10,8 @@ import XCTest
 ///
 /// `CMUX_MOBILE_DEBUG_TABBAR_PRESS=open` (TabBarPressRig): 0.15 s into a press held on the bar,
 /// the app opens a workspace page as a row tap does, as a link, a notification or the launch
-/// restore can. `openprompt`: then the system's camera prompt takes the screen, cancelling the
-/// touch. The check: each item's ink (the pixels unlike its pill) in a screenshot against the
+/// restore can. `openprompt`: then the system's camera prompt comes up; `openaway`: then the app
+/// leaves the screen (the Settings app), cancelling the touch. The check: each item's ink (the pixels unlike its pill) in a screenshot against the
 /// same item at rest; the tab bar probe (`shell.tabbar.probe`) says whether the bar is drawn.
 final class TabBarPressHideUITests: XCTestCase {
     override func setUp() {
@@ -63,30 +63,51 @@ final class TabBarPressHideUITests: XCTestCase {
         app.terminate()
     }
 
-    /// The system takes the screen during the press (its camera prompt), which cancels the touch:
-    /// the bar's hide still goes through, and the item rests once the bar is back.
+    /// The app leaves the screen during the press (it sends the person to the Settings app, as a
+    /// call, Control Center or the app switcher would take the screen), which cancels the touch:
+    /// the bar's hide still goes through, and back in the app the item rests once the bar is back.
     @MainActor
     func testCancelledPressStillHidesTheBar() {
+        let app = launch(dark: true, rig: "openaway")
+        guard let rest = measure(app, "cancel-workspaces-rest", item: "Workspaces", reference: nil) else {
+            XCTFail("no resting Workspaces item"); return
+        }
+        app.tabBars.buttons["Workspaces"].press(forDuration: 1.5)
+        settle(1)
+        attachScreen("cancel-away")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "back in the app")
+        settle(1.5)
+        let state = probe(app)
+        print("CMUX_TABBAR_PRESS cancel \(state)")
+        if state.contains("lift=") {
+            XCTAssertTrue(state.contains("lift=cancelled"), "leaving the app cancelled the touch: \(state)")
+        }
+        checkNoBarOnAPage(app, "cancel-back-in-the-app")
+        leaveToList(app)
+        check(app, "cancel-workspaces-after", item: "Workspaces", rest: rest)
+        app.terminate()
+    }
+
+    /// The system's camera prompt comes up over the press (in the simulator the touch still ends
+    /// as a lift): once the finger is up the bar hides, and the item rests once it is back.
+    @MainActor
+    func testSystemPromptOverAPressStillHidesTheBar() {
         XCUIApplication().resetAuthorizationStatus(for: .camera)
         let app = launch(dark: true, rig: "openprompt")
-        guard let rest = measure(app, "cancel-workspaces-rest", item: "Workspaces", reference: nil) else {
+        guard let rest = measure(app, "prompt-workspaces-rest", item: "Workspaces", reference: nil) else {
             XCTFail("no resting Workspaces item"); return
         }
         app.tabBars.buttons["Workspaces"].press(forDuration: 1.5)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let deny = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Don'")).firstMatch
         let prompted = deny.waitForExistence(timeout: 5)
-        attachScreen("cancel-prompt prompted=\(prompted ? 1 : 0) \(probe(app))")
+        attachScreen("prompt-up prompted=\(prompted ? 1 : 0) \(probe(app))")
         if prompted { deny.tap() }
         settle(1.5)
-        let state = probe(app)
-        print("CMUX_TABBAR_PRESS cancel prompted=\(prompted) \(state)")
-        if prompted, state.contains("lift=") {
-            XCTAssertTrue(state.contains("lift=cancelled"), "the prompt cancelled the touch: \(state)")
-        }
-        checkNoBarOnAPage(app, "cancel-after-prompt")
+        checkNoBarOnAPage(app, "prompt-after")
         leaveToList(app)
-        check(app, "cancel-workspaces-after", item: "Workspaces", rest: rest)
+        check(app, "prompt-workspaces-after", item: "Workspaces", rest: rest)
         app.terminate()
     }
 
