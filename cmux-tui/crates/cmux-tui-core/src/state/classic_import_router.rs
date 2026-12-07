@@ -613,12 +613,11 @@ impl Mux {
                 Ok(save) => {
                     if let Some(ref found) = save {
                         for (path, err) in &found.skipped {
-                            tracing::warn!(
-                                path = %path.display(),
-                                error = %err,
-                                chosen = %found.source.path,
-                                "classic_import.plan skipped unreadable classic session candidate"
-                            );
+                            self.report_internal_diagnostic(format!(
+                                "classic_import.plan: skipped unreadable candidate {} ({err}); fell back to {}",
+                                path.display(),
+                                found.source.path
+                            ));
                         }
                     }
                     (save, None)
