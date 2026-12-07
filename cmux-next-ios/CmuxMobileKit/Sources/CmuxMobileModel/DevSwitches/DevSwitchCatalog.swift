@@ -56,5 +56,6 @@ extension DevSwitches {
         .paletteStyle,
         .workspacesKnob,
         .tabsPageMenu,
+        .debugCaretTrace,
     ]
 }
