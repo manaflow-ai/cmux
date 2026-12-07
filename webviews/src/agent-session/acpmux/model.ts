@@ -1240,6 +1240,8 @@ export type AcpmuxCatalogModel = {
   release?: string;
   /** The Cloud plan's included model (cloudV2Inference.ts): this note beside its name, and its row leads the list. */
   included?: string;
+  /** That note in full, its tooltip ("Included with your plan · zero data retention"). */
+  includedTitle?: string;
 };
 
 /// A change to a waiting prompt (`_acpmux/queue_edit`): text, place (0 runs next), send now (steered into
