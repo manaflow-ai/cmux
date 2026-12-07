@@ -67,9 +67,6 @@ EXEMPT = {
         "Rust only (the cmux-rd bench, VideoToolbox through the image's SDK); no Swift or xcodebuild",
     ("machine-vault-e2e.yml", "e2e"): "runs the published cmux CLI and a disposable user's join; builds nothing, no Xcode",
     ("cmux-tui.yml", "test"): "Rust only; no Xcode",
-    ("cmux-next-daemon-macos-shadow.yml", "cmux-next-daemon-macos-shadow"):
-        "Rust only; no Xcode (the macOS-only daemon tests, a non-blocking shadow "
-        "of the Linux promotion gate)",
     ("cmux-tui.yml", "cdp-browser-smoke"): "Rust only; no Xcode",
     ("cmux-tui.yml", "macos"):
         "Rust and Zig only (cargo clippy/test with libghostty-vt from Zig); no "
@@ -124,7 +121,7 @@ EXEMPT = {
     ("cmux-next.yml", "app-compile-fleet"):
         "reads the build fleet's posted compile result (fleet_compile_result.py); "
         "the compile runs on a fleet worker, not on this runner",
-    ("cmux-next.yml", "fast-tier-fleet-mac"):
+    ("cmux-next.yml", "fast-tier-mac-fleet"):
         "mac fallback build-fleet gateway: checks nothing out and only runs "
         "cmux-ci run (package-test-lane.sh suites); the suites build on a "
         "fleet worker, never with this runner's Xcode",
