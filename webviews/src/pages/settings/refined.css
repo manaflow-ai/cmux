@@ -217,8 +217,6 @@
 }
 
 :root[data-settings-look="refined"] .settings .group { margin-bottom: var(--ds-control-row); }
-/* A search group without a match takes no space (layout.css), also against the margin above. */
-:root[data-settings-look="refined"] .settings .group.collapse:not([data-open]) { margin-bottom: 0; }
 :root[data-settings-look="refined"] .settings .group-title {
   margin: 0 0 var(--ds-space-3) var(--settings-header-inset);
   color: var(--polish-ink);
@@ -360,6 +358,8 @@
   /* Leave a readable label column before wrapping a wide editor below it. A zero flex basis
      squeezed labels narrower than their words when Interface Size enlarged the controls. */
   :root[data-settings-look="refined"] .settings .rows .row-label { flex-basis: 10rem; max-width: none; }
+  /* A key and value row stacks its title over its fields (styles.css), so that basis would be a 160 px height. */
+  :root[data-settings-look="refined"] .settings .rows .row[data-kind="string_map"] > .row-main > .row-label { flex-basis: auto; }
 }
 
 /* Icon-only and text buttons (play a sound, reset, reveal): the base hover fills with the field
