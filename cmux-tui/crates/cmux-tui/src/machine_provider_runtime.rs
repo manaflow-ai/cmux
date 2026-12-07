@@ -684,8 +684,8 @@ impl ProviderMachineRuntime {
             });
             scope_matches && machine_matches
         });
-        let machine_lifecycle_snapshot = load_machine_lifecycle_snapshot(&self.client, &snapshot)?;
-        let workspace_snapshot = load_workspace_snapshot(&self.client, &snapshot)?;
+        let (machine_lifecycle_snapshot, workspace_snapshot) =
+            load_auxiliary_snapshots(&self.client, &snapshot)?;
         self.snapshot = snapshot;
         self.machine_lifecycle_snapshot = machine_lifecycle_snapshot;
         self.workspace_snapshot = workspace_snapshot;
@@ -1271,10 +1271,7 @@ impl ProviderMachineRuntime {
         let (machine_lifecycle_snapshot, workspace_snapshot) = if snapshot == initial_snapshot {
             (initial_machine_lifecycle, initial_workspace)
         } else {
-            (
-                load_machine_lifecycle_snapshot(&client, &snapshot)?,
-                load_workspace_snapshot(&client, &snapshot)?,
-            )
+            load_auxiliary_snapshots(&client, &snapshot)?
         };
         let selection_applied = if let Some(intent) = self.accepted_selection.as_ref() {
             let scope_matches = intent
@@ -1820,8 +1817,8 @@ fn connect_client(
         client.subscribe_notices(consumer_id)?;
     }
     let snapshot = client.snapshot(None)?;
-    let machine_lifecycle_snapshot = load_machine_lifecycle_snapshot(&client, &snapshot)?;
-    let workspace_snapshot = load_workspace_snapshot(&client, &snapshot)?;
+    let (machine_lifecycle_snapshot, workspace_snapshot) =
+        load_auxiliary_snapshots(&client, &snapshot)?;
     Ok((client, snapshot, machine_lifecycle_snapshot, workspace_snapshot))
 }
 
@@ -1897,6 +1894,49 @@ fn load_workspace_snapshot(
         return Ok(None);
     }
     client.workspace_snapshot(machine_id.clone(), None).map(Some).map_err(Into::into)
+}
+
+fn load_auxiliary_snapshots(
+    client: &ProviderClient,
+    snapshot: &protocol::SnapshotResult,
+) -> anyhow::Result<(
+    protocol::MachineLifecycleSnapshotResult,
+    Option<protocol::WorkspaceSnapshotResult>,
+)> {
+    let lifecycle_supported = client.supports_capability(protocol::MACHINE_LIFECYCLE_CAPABILITY)?;
+    let workspace_machine_id = if client.supports_capability(protocol::WORKSPACE_LIFECYCLE_CAPABILITY)?
+    {
+        snapshot.selected_machine_id.as_ref().and_then(|machine_id| {
+            snapshot
+                .machines
+                .iter()
+                .find(|machine| &machine.id == machine_id)
+                .filter(|machine| {
+                    matches!(machine.workspace_create, protocol::WorkspaceCreatePolicy::Provider { .. })
+                })
+                .map(|_| machine_id.clone())
+        })
+    } else {
+        None
+    };
+
+    match (lifecycle_supported, workspace_machine_id) {
+        (true, Some(machine_id)) => {
+            let (lifecycle, workspace) = client.machine_lifecycle_and_workspace_snapshots(
+                snapshot.selected_scope_id.clone(),
+                None,
+                machine_id,
+                None,
+            )?;
+            Ok((lifecycle, Some(workspace)))
+        }
+        (true, None) => Ok((load_machine_lifecycle_snapshot(client, snapshot)?, None)),
+        (false, Some(machine_id)) => Ok((
+            load_machine_lifecycle_snapshot(client, snapshot)?,
+            client.workspace_snapshot(machine_id, None).map(Some)?,
+        )),
+        (false, None) => Ok((load_machine_lifecycle_snapshot(client, snapshot)?, None)),
+    }
 }
 
 impl Drop for ProviderMachineRuntime {
