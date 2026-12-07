@@ -270,6 +270,10 @@ extension PaneCommitMotionTests {
     /// third to the second half. The first pane's new rect takes room where the middle pane showed. Each point shows
     /// one picture in every frame. Before, the first pane showed at its new rect at once while the middle pane slid
     /// under it: two pictures at one place for most of the close.
+    ///
+    /// It guards the overlap check in ``PaneCommitMotion/stayed(among:at:)``: with that check the close has no pane at
+    /// its place and shows in one frame, as it did before `stayed` came, so this test passes without the change that
+    /// added `stayed` too. It is not a red and green pair for that change.
     @Test func aCloseWhosePageGrowsWhereAPaneMovesKeepsOnePictureAtEachPoint() throws {
         let (harness, screen) = try Self.resting(Commit.screen(Self.row(["a", "b", "c"])), focused: "a")
         defer { harness.window.closeAfterTest() }

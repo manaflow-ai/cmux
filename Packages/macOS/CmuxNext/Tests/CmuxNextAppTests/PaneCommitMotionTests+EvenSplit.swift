@@ -32,10 +32,11 @@ extension PaneCommitMotionTests {
         Self.expectOnePicture(on: screen, "an even split")
     }
 
-    /// The oracle's proof in the other direction, and the acceptance check of an even split's start: when the new pane
-    /// starts with no width at the old boundary of its two neighbours and each of its edges goes with the neighbour's
-    /// edge on that neighbour's spring, the oracle reads no two pictures at one place and opens no ground at any moment.
-    @Test func theOracleReadsOnePictureAndNoGroundForANewPaneThatStartsAtTheOldBoundary() throws {
+    /// A check of the oracle, not of the product: it takes the product's moves off the new pane and puts its own on it.
+    /// When the new pane starts with no width at the old boundary of its two neighbours and each of its edges goes with
+    /// the neighbour's edge on that neighbour's spring, the oracle reads no two pictures at one place and opens no ground
+    /// at any moment. The product's start is checked by ``aSplitOfTwoEvenPanesKeepsOnePictureAtEachPoint()``.
+    @Test func theOracleReadsOnePictureAndNoGroundForAHandMadeStartAtTheOldBoundary() throws {
         let (harness, screen) = try Self.resting(Commit.screen(Self.row(["a", "c"])), focused: "a")
         defer { harness.window.closeAfterTest() }
         Self.show(Commit.screen(Self.row(["a", "b", "c"])), in: harness)

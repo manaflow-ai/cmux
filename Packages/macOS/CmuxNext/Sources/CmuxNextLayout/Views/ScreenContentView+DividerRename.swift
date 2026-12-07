@@ -3,8 +3,9 @@ import AppKit
 extension ScreenContentView {
     /// A divider whose column, row or split changed id in place (the daemon's echo of a New Column's or New Row's
     /// stand-in) is the same view: the departed kind of the same case whose frame goes to the same rect takes the new
-    /// kind. Its frame's spring goes on, and so do the moves of a motion on its layer (`PaneCommitMotion.lines`): a new
-    /// view would show at its rest place while the panes beside it still move.
+    /// kind. Its frame's spring goes on, and so do the moves of a motion on its layer (the divider loop of
+    /// ``PaneCommitMotion/panesPlaced(on:)``): a new view would show at its rest place while the panes beside it still
+    /// move.
     func renameDividers(to targets: [DividerHandleView.Kind: (rect: CGRect, axis: SplitAxis)]) {
         var departed = dividerViews.keys.filter { targets[$0] == nil }
         guard !departed.isEmpty else { return }
