@@ -369,6 +369,7 @@ jobs:
       # the end; the next tick walks again), and rate-limit waits GH_BUDGET_WAIT_MAX_SECONDS in
       # all, so one tick holds the group about 20 minutes at most.
       - name: Request nightly-next promotion on main
+        id: request
         if: vars.NIGHTLY_NEXT_TRAIN != 'on' && steps.rolling.outputs.go != 'false'
         timeout-minutes: 25
         env:
@@ -667,7 +668,10 @@ jobs:
             (( rc == 0 )) || exit 1
             # Stop once a promotion is requested or nightly-next already has
             # it; pass over commits with no published or daemon-tested tree.
-            ! grep -q '^requested nightly-next promotion' <<<"$out" || exit 0
+            if grep -q '^requested nightly-next promotion' <<<"$out"; then
+              echo "requested=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             grep -E '^not promoting' <<<"$out" >> "$refusals" || true
             if grep -q 'already on nightly-next' <<<"$out"; then
               [[ -n "$promoted" ]] || break
@@ -694,6 +698,27 @@ jobs:
               echo "::error title=nightly-next stalled::every one of the $(wc -l < "$refusals" | tr -d ' ') commits asked is refused for one reason: $reasons. $stalled"
             fi
           fi
+
+      # Fill idle signer slots (Leo, 2026-12-07, paraphrased: we can't keep relying on a single nightly run
+      # to pass and hoping it does). When this tick promoted nothing, because no newer commit has its tree and
+      # golden compile yet, and fewer than NIGHTLY_NEXT_SLOTS loop runs are open, start one more candidate of
+      # nightly-next's head on the next idle signer (nightly.yml's last loop retry, which builds at once).
+      # The first candidate to pass publishes. A head that is already published, a head that already has
+      # NIGHTLY_NEXT_FILL_MAX_PER_SHA runs (default 4), or a start younger than NIGHTLY_NEXT_FILL_SPACING_MINUTES
+      # (default 5) starts nothing. NIGHTLY_NEXT_FILL_IDLE=off turns it off. scripts/ci/nightly_next_fill_idle.py.
+      - name: Fill an idle signer slot with a parallel candidate
+        if: >-
+          always() && vars.NIGHTLY_NEXT_TRAIN != 'on' && inputs.sha == '' && vars.NIGHTLY_NEXT_FILL_IDLE != 'off'
+          && steps.rolling.outputs.go != 'false' && steps.request.outcome == 'success'
+          && steps.request.outputs.requested != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_NEXT_SLOTS: ${{ vars.NIGHTLY_NEXT_SLOTS || '1' }}
+          FILL_MAX_PER_SHA: ${{ vars.NIGHTLY_NEXT_FILL_MAX_PER_SHA || '4' }}
+          FILL_SPACING_MINUTES: ${{ vars.NIGHTLY_NEXT_FILL_SPACING_MINUTES || '5' }}
+        run: python3 .tick-tooling/scripts/ci/nightly_next_fill_idle.py --repo "$GITHUB_REPOSITORY" --slots "$NIGHTLY_NEXT_SLOTS" --max-per-sha "$FILL_MAX_PER_SHA" --spacing-minutes "$FILL_SPACING_MINUTES"
 
       - name: Read the cmux-bot budget after the tick
         if: always()
