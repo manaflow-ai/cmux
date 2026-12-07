@@ -150,8 +150,8 @@ jobs:
             fi
           fi
           started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          gh workflow run nightly.yml --repo "$repo" --ref main -f promote_nightly_next_sha="$sha"
-          echo "asked main's nightly.yml to move nightly-next to $sha"
+          gh workflow run nightly.yml --repo "$repo" --ref main -f promote_nightly_next_sha="tick:$sha"
+          echo "asked main's nightly.yml to move nightly-next to $sha (tick request)"
           # The promote run's verdict is this tick's verdict: a refusal fails here.
           id=""
           for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
