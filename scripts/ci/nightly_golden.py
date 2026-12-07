@@ -29,6 +29,7 @@ rate limit, the step exited 0, and the promote refused every commit for want of 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -268,6 +269,53 @@ def _golden_at_or_past(repo: str, sha: str) -> bool:
 
 # Seconds between the ref writes: five writes over 130 s.
 MOVE_WAITS = (10, 20, 40, 60)
+PUSH_TIMEOUT_S = 90
+
+
+def _git(args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess | None:
+    """`git ARGS` in this checkout within PUSH_TIMEOUT_S; None when git could not run or outran it."""
+    try:
+        return subprocess.run(["git", *args], capture_output=True, text=True, timeout=PUSH_TIMEOUT_S, env=env,
+                              cwd=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"nightly_golden: git {args[0]} failed: {exc}", file=sys.stderr)
+        return None
+
+
+def push_ref(repo: str, sha: str, expect: str) -> bool:
+    """Move GOLDEN_REF from EXPECT (its value just read) to sha with `git push` over HTTPS, leased on EXPECT.
+
+    The REST ref write 504s for hours at a time on this repo: 12-07 20:13Z-20:23Z every forced PATCH of run
+    47902137273 (8ff3f1efb69b, compiled green) came back HTTP 504 or 502, twenty calls over five writes, and the ref
+    stayed at 9f54cd1c. A push goes through git's receive-pack, not the REST API, and the lease means a writer that
+    raced us is never overwritten. The job's checkout is shallow, so EXPECT is fetched first at depth 1 (the server
+    sends only what differs from the checkout): the push then sends the commits between them, never the whole tree.
+    The token rides in an http.extraheader from the environment, never on the command line or in the log.
+    """
+    if not expect:
+        return False
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if not token:
+        print("nightly_golden: git push skipped: no GH_TOKEN", file=sys.stderr)
+        return False
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
+           "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+           "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"}
+    url = f"https://github.com/{repo}.git"
+    got = _git(["fetch", "--no-tags", "--depth=1", url, expect], env)
+    if got is None or got.returncode != 0:
+        if got is not None:
+            print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)
+        return False
+    out = _git(["push", "--no-verify", f"--force-with-lease={GOLDEN_REF}:{expect}", url, f"{sha}:{GOLDEN_REF}"], env)
+    if out is None:
+        return False
+    if out.returncode != 0:
+        print(f"nightly_golden: git push {GOLDEN_REF} failed: {out.stderr.strip()[-300:]}", file=sys.stderr)
+        return False
+    print(f"nightly_golden: git push moved {GOLDEN_REF} to {sha[:12]}", file=sys.stderr)
+    return True
 
 
 def move_golden(repo: str, sha: str) -> bool:
@@ -304,8 +352,10 @@ def move_golden(repo: str, sha: str) -> bool:
             # group serializes the writers. With force=false GitHub re-walks the ancestry itself, and on this repo
             # that walk outran its 10 s limit: every PATCH from 12-07 05:00Z to 13:00Z came back HTTP 504 (runs
             # 47772783021, 47776475994, 47815836578, 47819207046) and the ref sat at 517fad3d for eight hours.
-            wrote = status == "ahead" and gh_call(
-                f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=true")
+            # The PATCH stayed 504 with force=true too (12-07 20:13Z, run 47902137273), so the ref moves by git push
+            # (push_ref), leased on the value just read; the PATCH only when the push failed.
+            wrote = status == "ahead" and (push_ref(repo, sha, current) or gh_call(
+                f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=true"))
         # The write's own answer is not trusted either way: the ref is read back.
         if _golden_at_or_past(repo, sha):
             return True
