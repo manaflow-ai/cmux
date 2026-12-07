@@ -40,6 +40,8 @@ struct NativeBrowserTabsDisk: Sendable {
     var load: @Sendable () -> (saved: Saved, unsaved: Bool)
     /// Writes it whole. False when it could not be written.
     var save: @Sendable (Saved) -> Bool
+    /// Called on the main thread after a write that succeeded.
+    var wrote: @Sendable () -> Void = {}
     /// The least time between two writes, which then run off the main thread. Nil: each change is
     /// written at once, where it was made.
     var pace: Duration?
@@ -96,10 +98,13 @@ struct NativeBrowserTabsDisk: Sendable {
                     log.error("browser tabs file not written: \(error.localizedDescription, privacy: .public)")
                     return false
                 }
+                return true
+            },
+            // On the main thread: a change of the preferences is told to its observers where it is made.
+            wrote: {
                 for key in [entriesKey, placedKey, seededKey] where older.object(forKey: key) != nil {
                     older.removeObject(forKey: key)
                 }
-                return true
             },
             pace: pace)
     }

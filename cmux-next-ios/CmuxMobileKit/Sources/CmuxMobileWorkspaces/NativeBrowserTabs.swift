@@ -613,9 +613,6 @@ public final class NativeBrowserTabs {
     @ObservationIgnored private var saving: Task<Void, Never>?
     /// Something changed since the last write began.
     @ObservationIgnored private var unsaved = false
-    /// The wait between two writes: ``saveSoon()`` ends it.
-    @ObservationIgnored private var paceWait: Task<Void, Never>?
-    @ObservationIgnored private var hurry = false
     /// Writes begun (tests: a list that changes nothing writes nothing).
     @ObservationIgnored private(set) var writes = 0
 
@@ -626,28 +623,24 @@ public final class NativeBrowserTabs {
     private func setNeedsSave() {
         guard let pace = disk.pace else {
             writes += 1
-            _ = disk.save(snapshot.saved)
+            if disk.save(snapshot.saved) { disk.wrote() }
             return
         }
         unsaved = true
         guard saving == nil else { return }
         // task-owner: the one writer, so an earlier write never lands over a later one. It ends
-        // when a pace passes with nothing new.
+        // when a pace passes with nothing new. Cancelled (`saveSoon`), it waits for no pace: it
+        // writes what is unsaved and ends.
         saving = Task { @MainActor [weak self] in
             while let self, self.unsaved {
                 self.unsaved = false
                 self.writes += 1
                 let now = self.snapshot
                 let save = self.disk.save
-                await Task.detached(priority: .utility) { _ = save(now.saved) }.value
-                guard !self.hurry else { continue }
-                let wait = Task { _ = try? await Task.sleep(for: pace) }
-                self.paceWait = wait
-                await wait.value
-                self.paceWait = nil
+                if await Task.detached(priority: .utility, operation: { save(now.saved) }).value { self.disk.wrote() }
+                try? await Task.sleep(for: pace)
             }
             self?.saving = nil
-            self?.hurry = false
         }
     }
 
@@ -657,9 +650,7 @@ public final class NativeBrowserTabs {
 
     /// The app goes to the background: what is not written yet is written now, not after the pace.
     public func saveSoon() {
-        guard saving != nil else { return }
-        hurry = true
-        paceWait?.cancel()
+        saving?.cancel()
     }
 
     /// Returns when the file holds every change made so far (tests).
