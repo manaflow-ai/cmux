@@ -222,8 +222,7 @@ extension AgentTabStore {
         if let value = remoteStarts.removeValue(forKey: scoped) { remoteStarts[realKey] = value }
         if let value = pendingTurns.removeValue(forKey: scoped) { pendingTurns[realKey] = value }
         if let value = wakeStates.removeValue(forKey: scoped) { wakeStates[realKey] = value }
-        if linkedSessions.remove(scoped) != nil { linkedSessions.insert(realKey) }
-        if let origin = cloudPageOrigins.removeValue(forKey: scoped.key) { cloudPageOrigins[realKey.key] = origin }
+        if linkedSessions.remove(scoped) != nil { linkedSessions.insert(realKey) }; if let origin = cloudPageOrigins.removeValue(forKey: scoped.key) { cloudPageOrigins[realKey.key] = origin }
         adoptions = adoptions.mapValues { $0 == scoped.relaunchKeyCandidates[0] ? realKey.relaunchKeyCandidates[0] : $0 }
         if let store = tabStores.removeValue(forKey: scoped) { tabStores[realKey] = store }; if let value = openedInPane.removeValue(forKey: scoped) { openedInPane[realKey] = value }
         if checkpointFocusTab == key { checkpointFocusTab = real }
@@ -400,8 +399,7 @@ extension AgentTabStore {
         launchImages.drop(launchImages.slot(key, machine: scoped.machine))
         seenLive.remove(scoped)
         forgetUnusedStores()
-        stopCustomizationWhenUnused()
-        cloudPageOrigins.removeValue(forKey: scoped.key)
+        stopCustomizationWhenUnused(); cloudPageOrigins.removeValue(forKey: scoped.key)
         // A page this release left with no owner (the pool's wait ended, a view a rekey replaced) closes now.
         scheduleOrphanSweep()
     }

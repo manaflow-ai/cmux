@@ -204,8 +204,7 @@ extension SettingsModels {
     func beginClaudeLogin(_ target: ClaudeLoginTarget, replacing: String?, machine requestedMachine: String?, environment: String? = nil, name: String? = nil,
                           recoverySession: String? = nil) throws {
         if let recoverySession {
-            guard target == .cloud, requestedMachine != nil, !recoverySession.isEmpty, recoverySession.utf8.count <= 128,
-                  recoverySession.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else {
+            guard target == .cloud, requestedMachine != nil, !recoverySession.isEmpty, recoverySession.utf8.count <= 128, recoverySession.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else {
                 throw PageError.invalidParams("Claude recovery requires a chat and its Cloud machine")
             }
         }
