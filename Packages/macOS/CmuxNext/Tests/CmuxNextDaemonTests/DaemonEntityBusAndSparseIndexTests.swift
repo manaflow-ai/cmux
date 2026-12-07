@@ -12,8 +12,8 @@ import Testing
         for i in 0..<count {
             let tab = TabSnapshot(
                 surface: SurfaceID(rawValue: UInt64(1000 + i)),
-                terminalResourceID: i % 3 == 0 ? ResourceID(rawValue: "term_\(i)") : nil,
                 tabResourceID: ResourceID(rawValue: "tab_\(i)"),
+                terminalResourceID: i % 3 == 0 ? ResourceID(rawValue: "term_\(i)") : nil,
                 kind: i % 3 == 1 ? .browser : .pty,
                 title: "Tab \(i)",
                 url: i % 3 == 1 ? "https://site\(i).example/page" : nil,
@@ -166,7 +166,7 @@ import Testing
             pane: PaneID(rawValue: 100),
             surface: newSurface,
             index: nil,
-            entity: nil,
+            entity: TabSnapshot(surface: newSurface),
             clientTransactionID: nil
         )
         _ = store.apply(batch: [DaemonEventEnvelope(sequence: 2, event: .tabClosed(closedDelta))])
