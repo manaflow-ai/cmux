@@ -18,9 +18,9 @@ public final class WindowRecordMirror {
     /// The record of each window that the daemon refused for its content (``DaemonError/refusesWindowRecord``):
     /// past 1 MiB, about 23,000 workspaces in one window. The same record gets the same answer, so
     /// it is not sent again; the daemon keeps the window's last accepted record until one that
-    /// differs is accepted. Forgotten when the connection changes: another daemon may have another limit.
+    /// differs is accepted. Kept for the mirror's life (one app run), also across a daemon that
+    /// restarts behind the same connection: the next change of the record is put to it.
     private var refused: [String: JSONValue] = [:]
-    private var refusedBy: ObjectIdentifier?
     /// Whether this run read the daemon's records of this install once, so
     /// records of windows that are gone (an earlier run) get deleted.
     private var reconciled = false
@@ -34,10 +34,6 @@ public final class WindowRecordMirror {
             reconciled = true
             // Known as written, so the loop below deletes the ones no window wants.
             for id in stored where written[id] == nil { written[id] = .null }
-        }
-        if refusedBy != ObjectIdentifier(client.connection) {
-            refusedBy = ObjectIdentifier(client.connection)
-            refused = [:]
         }
         var wanted: [String: JSONValue] = [:]
         for record in records {

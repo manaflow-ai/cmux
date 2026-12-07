@@ -45,8 +45,11 @@ pub(crate) const PLACEHOLDER_INSTALL_ID: &str = "install_unadopted";
 /// twice (its row and the journal record of the put), and every reader of
 /// `window_record.list`, of a session snapshot and of `session.events` gets
 /// it whole. A put and its answer must also fit one resource message with
-/// room to spare ([`crate::resource::MAX_MESSAGE_BYTES`], 4 MiB). A record
-/// past the bound is refused with [`record_too_large`], never cut.
+/// room to spare ([`crate::resource::MAX_MESSAGE_BYTES`], 4 MiB).
+/// `window_record.list` and a session snapshot answer every record in one
+/// message with no paging, so their size is the sum of the records: 16
+/// windows at the bound are past the 16 MiB a Python or Java client reads.
+/// A record past the bound is refused with [`record_too_large`], never cut.
 pub(crate) const MAX_RECORD_BYTES: usize = 1024 * 1024;
 /// `details.extra.reason_code` of the refusal of a record past
 /// [`MAX_RECORD_BYTES`].
