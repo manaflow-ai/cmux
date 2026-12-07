@@ -34,6 +34,8 @@ mod persisted_format_tests;
 #[cfg(unix)]
 pub(crate) mod proc_table;
 pub mod program_wait;
+#[cfg(test)]
+pub(crate) mod record_loads;
 #[cfg(unix)]
 pub(crate) mod record_watch;
 #[cfg(all(test, acpmux_tests_rest, unix))]
@@ -593,22 +595,6 @@ pub fn random_hex(bytes: usize) -> Result<String> {
     let mut buf = vec![0u8; bytes];
     getrandom::fill(&mut buf).map_err(|e| anyhow!("the OS random generator: {e}"))?;
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// Tests only: how often this thread read the host records ([`load_records`]). Per thread, so a
-/// test that builds rows on its own thread counts its own reads and no other test's.
-#[cfg(test)]
-pub(crate) mod record_loads {
-    thread_local! {
-        static LOADS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    }
-    pub(super) fn count() {
-        LOADS.with(|l| l.set(l.get() + 1));
-    }
-    /// The reads this thread has made so far.
-    pub(crate) fn here() -> u64 {
-        LOADS.with(std::cell::Cell::get)
-    }
 }
 
 /// Every record in `dir`: those this build reads, and those it cannot.

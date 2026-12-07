@@ -260,11 +260,72 @@ impl Hub {
         });
     }
 
+    /// [`Hub::read_host_records`] as the rows' view keeps it.
+    pub(super) fn read_host_evidence(dir: &std::path::Path) -> Option<HostEvidence> {
+        let (records, held) = Self::read_host_records_in(dir)?;
+        Some(HostEvidence { live: records.live, held, dir: dir.to_owned() })
+    }
+
+    /// The host records of `dir` (`hosts.rs` `read_host_records`), and of the live ones each host
+    /// whose lock was found held, with the nonce that names its lock.
+    pub(super) fn read_host_records_in(
+        dir: &std::path::Path,
+    ) -> Option<(super::hosts::HostRecords, HashMap<String, String>)> {
+        use crate::agent_host::{self, Liveness};
+        let (good, bad) = agent_host::load_records(dir).ok()?;
+        let mut unreadable = HashSet::new();
+        let mut live = HashSet::new();
+        let mut held = HashMap::new();
+        for (_, r) in good {
+            match agent_host::liveness(dir, &r.session_id, &r.start_nonce) {
+                Liveness::Dead => continue,
+                Liveness::Live => {
+                    held.insert(r.session_id.clone(), r.start_nonce);
+                }
+                Liveness::Unknown => {}
+            }
+            live.insert(r.session_id);
+        }
+        for b in bad {
+            // A dead host's unreadable record must not block the session.
+            if let Some(nonce) = &b.start_nonce {
+                match agent_host::liveness(dir, &b.session_id, nonce) {
+                    Liveness::Dead => {
+                        let _ = crate::home_fs::remove_file(&b.path);
+                        continue;
+                    }
+                    Liveness::Live => {
+                        held.insert(b.session_id.clone(), nonce.clone());
+                    }
+                    Liveness::Unknown => {}
+                }
+            }
+            unreadable.insert(b.session_id.clone());
+            live.insert(b.session_id);
+        }
+        Some((super::hosts::HostRecords { live, unreadable }, held))
+    }
+
+    /// A chat's status changed. When a harness came up or went (every start and stop of a host
+    /// crosses there), the rows' view reads the hosts again, whichever path the change took.
+    pub(super) fn hosts_follow_status(
+        &self,
+        session: &Session,
+        was: SessionStatus,
+        now: SessionStatus,
+    ) {
+        let up =
+            |s| matches!(s, SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting);
+        if up(was) != up(now) {
+            self.hosts_changed(Some(&session.id));
+        }
+    }
+
     /// The start's adoption pass ended: the records are read here, once, as the pass read them
     /// itself, and each host it left with no agent in this daemon (one it could not adopt, or
     /// whose hello it missed) is followed to its death, because such a host ends with no word to
     /// this daemon. An adopted host is not followed: its link says when it ends.
-    pub(super) fn hosts_adopted(&self) {
+    pub(crate) fn hosts_adopted(&self) {
         let Some(read) = self.store_load.hosts.read() else {
             self.hosts_changed(None);
             return;
@@ -293,77 +354,11 @@ impl Hub {
     }
 }
 
-/// Tests: agent hosts that are records and held locks in a folder of the test's own, with no
-/// process behind them. The lock is the test's own open file, as a host holds its own.
 #[cfg(all(test, unix))]
-pub(crate) struct FakeHosts {
-    dir: tempfile::TempDir,
-    locks: HashMap<String, std::fs::File>,
-}
-
+#[path = "host_view_fake_tests.rs"]
+mod fake;
 #[cfg(all(test, unix))]
-impl FakeHosts {
-    const NONCE: &'static str = "00ff";
-
-    pub(crate) fn new() -> Self {
-        let dir = tempfile::tempdir().expect("a temporary hosts folder");
-        crate::agent_host::ensure_private_dir(dir.path()).expect("a private hosts folder");
-        Self { dir, locks: HashMap::new() }
-    }
-
-    pub(crate) fn dir(&self) -> &std::path::Path {
-        self.dir.path()
-    }
-
-    fn lock_path(&self, id: &str) -> std::path::PathBuf {
-        self.dir.path().join(format!("{id}.{}.live", Self::NONCE))
-    }
-
-    /// A host starts for chat `id`: its lock is taken, then its record is written.
-    pub(crate) fn start(&mut self, id: &str) {
-        let lock = std::fs::File::create(self.lock_path(id)).expect("the host's lock file");
-        lock.lock().expect("the host's lock");
-        self.locks.insert(id.to_owned(), lock);
-        let record = crate::agent_host::HostRecord {
-            record_version: crate::agent_host::RECORD_VERSION,
-            session_id: id.to_owned(),
-            incarnation: format!("inc-{id}"),
-            host_pid: std::process::id(),
-            start_nonce: Self::NONCE.to_owned(),
-            harness_pid: None,
-            owner_token: "token".to_owned(),
-            caller_token: None,
-            protocol_min: crate::agent_host::PROTOCOL_MIN,
-            protocol_max: crate::agent_host::PROTOCOL_MAX,
-            host_build: "test".to_owned(),
-            socket: crate::agent_host::socket_path(self.dir.path(), id),
-            claude_translator: false,
-            host_level: crate::agent_host::HOST_LEVEL,
-            holder: None,
-            local_chatgpt_expiry: None,
-            local_kimi_expiry: None,
-        };
-        let path = crate::agent_host::record_path(self.dir.path(), id);
-        crate::agent_host::write_record_atomic(&path, &record).expect("the host's record");
-    }
-
-    /// The host of `id` lets go of its lock and nothing else: killed, its record left behind.
-    pub(crate) fn kill(&mut self, id: &str) {
-        if let Some(lock) = self.locks.remove(id) {
-            // An explicit unlock, not only a close: a process another test starts meanwhile
-            // copies every open descriptor until its exec, and would keep the lock held.
-            lock.unlock().expect("the host's lock is let go");
-        }
-    }
-
-    /// The host of `id` ends as a host does (`agent_host::remove_own_artifacts`): its record
-    /// goes first, its lock last.
-    pub(crate) fn exit(&mut self, id: &str) {
-        let _ = std::fs::remove_file(crate::agent_host::record_path(self.dir.path(), id));
-        self.kill(id);
-        let _ = std::fs::remove_file(self.lock_path(id));
-    }
-}
+pub(crate) use fake::FakeHosts;
 
 #[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "host_view_tests.rs"]

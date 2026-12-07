@@ -3729,14 +3729,7 @@ impl Hub {
                 self.subsession_status(&session.id, link, was, status);
             }
             session.mark_waiting(status == SessionStatus::Waiting);
-            // A harness came up or went: every start and stop of a host crosses here, so the
-            // rows' view of the hosts reads them again whichever path it took (`host_view.rs`).
-            let up = |s| {
-                matches!(s, SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting)
-            };
-            if up(was) != up(status) {
-                self.hosts_changed(Some(&session.id));
-            }
+            self.hosts_follow_status(session, was, status);
             self.append(session, "mux", "status", json!({"status": status.to_string()}));
             self.save_meta(session);
             self.care_status(status);
