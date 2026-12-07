@@ -257,7 +257,9 @@ function dial(verify: Promise<boolean> = Promise.resolve(true)) {
   ws = null;
   old?.close();
   backoff = 50;
+  const wasParked = parked;
   parked = false;
+  if (wasParked) for (const e of MACHINE_EXTS) e.unpark?.();
   connecting = true;
   connect(g, verify, HEDGE_MS);
 }
@@ -372,6 +374,7 @@ function park() {
   const old = ws;
   ws = null;
   old?.close();
+  for (const e of MACHINE_EXTS) e.park?.();
 }
 
 /** The host check, started after the caller has opened its sockets (the probe forks). */
@@ -632,12 +635,18 @@ function must(k: string): string {
   return v;
 }
 
+let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const)
   process.on(sig, () => {
+    if (stopping) return;
+    stopping = true;
     for (const h of Object.values(hosts)) h.shutdown();
-    for (const e of MACHINE_EXTS) e.shutdown?.();
     for (const s of sessions.values()) s.close();
-    process.exit(0);
+    // Wait briefly so extensions can finish async cleanup (e.g. unmounting both overlay and lower NFSv4 mounts)
+    // before exiting, while bounding shutdown time so a wedged command cannot keep the service alive.
+    const cap = setTimeout(() => process.exit(0), 3000);
+    (cap as { unref?: () => void }).unref?.();
+    void Promise.allSettled(MACHINE_EXTS.map((e) => e.shutdown?.())).finally(() => process.exit(0));
   });
 
 writePidFile();
