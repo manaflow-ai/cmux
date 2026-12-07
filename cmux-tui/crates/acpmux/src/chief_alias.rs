@@ -98,7 +98,7 @@ mod tests {
             json!({"sessionId": "d", "name": "chief-mango", "harness": "chief",
                    "status": "ready", "cwd": "/h/mango/optchat/session"}),
             json!({"sessionId": "e", "name": "optchat-6b68ac4a-1876",
-                   "harness": "claude-sr2-pipe", "status": "running"}),
+                   "harness": "claude", "status": "running"}),
         ]
     }
 
