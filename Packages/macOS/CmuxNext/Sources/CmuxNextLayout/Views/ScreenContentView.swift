@@ -23,10 +23,6 @@ final class ScreenContentView: NSView {
     var geometry: ScreenGeometry
     internal(set) var paneFrames: [PaneID: AnimatedFrame] = [:]
     private(set) var dividerViews: [DividerHandleView.Kind: DividerHandleView] = [:]
-    /// The view of `old` takes the kind `kind` (a divider renamed in place, ``renameDividers(to:)``).
-    func rekeyDivider(_ old: DividerHandleView.Kind, to kind: DividerHandleView.Kind) -> DividerHandleView? {
-        dividerViews.removeValue(forKey: old).map { view in dividerViews[kind] = view; return view }
-    }
     /// The screen's splits whose divider draws no line (``LayoutScreen/hiddenDividers``); set by the root before each update.
     var hiddenDividers: Set<SplitID> = [] {
         didSet { if hiddenDividers != oldValue { hiddenDividersDidChange(from: oldValue) } }
@@ -376,7 +372,11 @@ final class ScreenContentView: NSView {
         if context.model.acceptsRowOps {
             for edge in baseGeometry.rowEdges { targets[.rowEdge(edge.column, edge.upper)] = (edge.hitFrame, .vertical) }
         }
-        renameDividers(to: targets)
+        // A column edge whose column changed id in place (a New Column stand-in's handoff) keeps its spring.
+        var renamedEdges: [AnimatedFrame] = dividerFrames.compactMap { kind, frame in
+            if case .columnEdge = kind, targets[kind] == nil { return frame }
+            return nil
+        }
         for (kind, target) in targets {
             let view: DividerHandleView
             if let existing = dividerViews[kind] {
@@ -384,7 +384,11 @@ final class ScreenContentView: NSView {
                 view.setAxis(target.axis)
             } else {
                 view = DividerHandleView(kind: kind, axis: target.axis)
-                wire(view)
+                view.onDrag = { [weak self] event in self?.handleDrag(kind: kind, event: event) }
+                if case let .split(split) = kind {
+                    view.contextMenu = { [weak self] in self?.context.dividerMenu?(split) }
+                    view.isLineHidden = hiddenDividers.contains(split)
+                }
                 addSubview(view)
                 dividerViews[kind] = view
             }
@@ -398,6 +402,11 @@ final class ScreenContentView: NSView {
                 }
                 if rebasing, !structural, frame.rect != frame.targetRect { frame.rebase(onto: target.rect) }
                 place(&frame, at: target.rect, animated: animateFrames || floatsOnly && frame.targetRect == target.rect)
+                dividerFrames[kind] = frame
+            } else if case .columnEdge = kind,
+                      let index = renamedEdges.firstIndex(where: { abs($0.targetRect.minX - target.rect.minX) < 0.5 && abs($0.targetRect.width - target.rect.width) < 0.5 }) {
+                var frame = renamedEdges.remove(at: index)
+                place(&frame, at: target.rect, animated: animateFrames)
                 dividerFrames[kind] = frame
             } else {
                 // A new divider is in its place in the first frame that shows it.
