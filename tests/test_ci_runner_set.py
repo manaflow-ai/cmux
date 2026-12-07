@@ -38,15 +38,23 @@ LIVE = re.compile(r"^(?:vars|needs|matrix)\.|^fromJSON\(.*\b(?:vars|needs|matrix
 INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # The persistent Linux pool's label (cmux-linux): a runner group, not one size, so naming it
 # literally is reading the pool. Only this exact label; any other literal still fails.
-POOL_LABELS = frozenset({"'cmux-linux'"})
+# cmux-lane-host-linux is the owned lane-host pool, also a runner group (#70563 moved ci-guards' light jobs to it).
+# cmux-lane-host-rollup is its one-idle-slot reserve for needs-only rollup jobs (ci-status, macos-status; cmux-infra
+# lane_host_runners.py ROLLUP_LABEL). Leo, 2026-12-05: "never accept these waits at face value": ci-status waited an hour
+# behind the heavy jobs on the pool they share.
+POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'", "'cmux-lane-host-rollup'"})
 POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
+    'rfd0135-gates.yml': ('one acpmux lib rustc outgrows a shared Linux slot, so each gate takes the one-job high-memory VM label (owned-pool-unfit, #73949; linux-pickers-gone)',
+     {'gates'}),
     'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
      {'app-compile-fleet'}),
     'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
      {'compile-check'}),
+    'rfd0135-gates.yml': ('one acpmux rustc outgrows a shared Linux slot even at CARGO_BUILD_JOBS=1 (owned-pool-unfit, #73949): each gate takes a one-job high-memory VM',
+     {'gates'}),
     'cla.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
      {'CLAAssistant'}),
     'cla-policy-guard.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
@@ -57,8 +65,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'grant'}),
     'cmux-next-pair-e2e-reconnect-nightly.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'reconnect'}),
-    'customize-prompts-cold-model.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
-     {'prompts'}),
+    'cmux-next-ios-verify-auto.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'resume'}),
     'machine-join-e2e.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'share'}),
     'pr-media-privacy.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -263,6 +271,7 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'nightly.yml': {'await-release-surface-ack', 'decide', 'pick-classic-prepare-runner', 'pick-classic-sign-runner',
                     'pick-nightly-app-runner', 'report-nightly-failure', 'resolve-nightly-cmux-tui-client'},
     'pr-media.yml': {'plan', 'publish', 'tour'},
+    'pr-media-ready.yml': {'dispatch'},
     'pr-status.yml': {'line'},
     'presence.yml': {'deploy'},
     'published-in.yml': {'published-in'},
@@ -415,6 +424,18 @@ class WorkflowTests(unittest.TestCase):
     def test_every_pinned_entry_says_why(self) -> None:
         for path, (why, names) in PINNED.items():
             self.assertTrue(why.strip() and names, path)
+
+
+class RollupJobsRideTheRollupLabel(unittest.TestCase):
+    """A needs-only rollup never queues behind heavy jobs: ci-status and macos-status end on cmux-lane-host-rollup."""
+
+    def test_ci_status_and_macos_status(self):
+        root = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        for fname, job in (("ci.yml", "ci-status"), ("ci-macos.yml", "macos-status")):
+            text = (root / fname).read_text()
+            body = text[text.index(f"\n  {job}:\n"):]
+            line = next(l for l in body.splitlines() if l.strip().startswith("runs-on:"))
+            self.assertTrue(line.rstrip().endswith("|| \x27cmux-lane-host-rollup\x27 }}"), (fname, job, line))
 
 
 if __name__ == "__main__":
