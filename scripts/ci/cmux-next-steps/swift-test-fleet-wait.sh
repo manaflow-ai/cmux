@@ -28,7 +28,8 @@ sdk=26
 # so a longer filter keeps the suites that fit, as the tip suite's does (classify-pull-request-paths.sh), and names the
 # rest; they run in the tip suite after the merge.
 if [[ "${SWIFT_SUITES_ONLY:-}" == 1 && ${#SWIFT_PRIORITY_FILTER} -gt 1014 && "$SWIFT_PRIORITY_FILTER" =~ ^\.\*\((.*)\)\\\.$ ]]; then
-  IFS='|' read -r -a suites <<<"${BASH_REMATCH[1]}"
+  listed="${BASH_REMATCH[1]}"
+  IFS='|' read -r -a suites < <(printf '%s\n' "$listed")
   kept="" cut=()
   for suite in "${suites[@]}"; do
     candidate="${kept:+$kept|}$suite"
