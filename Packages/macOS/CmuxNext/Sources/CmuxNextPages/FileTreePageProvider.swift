@@ -40,7 +40,7 @@ public final class FileTreePageProvider: PageProvider {
     private let chooseFolder: (@MainActor () async -> URL?)?
     private let recentFolders: (@MainActor () async -> [FileTreeRecentFolder])?
     private let onFolderChanged: (@MainActor (URL) -> Void)?
-    private let startDrag: (@MainActor (URL) -> Bool)?
+    private let startDrag: (@MainActor (URL) async -> Bool)?
     private let open: @MainActor (URL) async -> String?
 
     public init(
@@ -55,7 +55,7 @@ public final class FileTreePageProvider: PageProvider {
         chooseFolder: (@MainActor () async -> URL?)? = nil,
         recentFolders: (@MainActor () async -> [FileTreeRecentFolder])? = nil,
         onFolderChanged: (@MainActor (URL) -> Void)? = nil,
-        startDrag: (@MainActor (URL) -> Bool)? = nil,
+        startDrag: (@MainActor (URL) async -> Bool)? = nil,
         open: @escaping @MainActor (URL) async -> String?
     ) {
         self.folder = folder?.standardizedFileURL
@@ -169,8 +169,8 @@ public final class FileTreePageProvider: PageProvider {
             } else {
                 return .null
             }
-            _ = startDrag(target)
-            return .null
+            _ = await startDrag(target)
+            return ["awaited": .bool(true)]
         default:
             break
         }

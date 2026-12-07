@@ -1144,3 +1144,34 @@ html[data-cmux-page="files"] body {
   font-weight: 500;
   color: var(--page-text);
 }
+
+/* While dragging a folder or file out to a pane/split, suppress hover and click targets on the page */
+.fv-root[data-dragging="true"] .fv-toolbar,
+.fv-root[data-dragging="true"] .fv-stage,
+.fv-root[data-dragging="true"] .fv-sidebar,
+.fv-root[data-dragging="true"] .fv-empty-state {
+  pointer-events: none;
+}
+.fv-root[data-dragging="true"] .fv-home-row:hover,
+.fv-root[data-dragging="true"] .fv-tree-row:hover,
+.fv-root[data-dragging="true"] .fv-icon-btn:hover,
+.fv-root[data-dragging="true"] .fv-sb-btn:hover,
+.fv-root[data-dragging="true"] .fv-sb-root-btn:hover {
+  background: transparent;
+}
+.fv-root[data-dragging="true"] .fv-sidebar .fv-sb-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+.fv-root[data-dragging="true"] .fv-tree-row.is-dir .fv-row-actions {
+  display: none;
+}
+.fv-root[data-dragging="true"] .fv-tree-row.is-dir .fv-ico-default {
+  display: inline-flex;
+}
+.fv-root[data-dragging="true"] .fv-tree-row.is-dir .fv-ico-hover {
+  display: none;
+}
+.fv-root[data-dragging="true"] [data-drag-source="true"] {
+  opacity: 0.45;
+}

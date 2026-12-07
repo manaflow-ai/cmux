@@ -94,7 +94,7 @@ export class MockFilesProvider implements PageClient {
       case FilesOps.startDrag: {
         const target = typeof body.folderPath === "string" ? body.folderPath : path;
         this.dragged.push(target);
-        return null as R;
+        return { awaited: true } as R;
       }
       case FilesOps.open:
         if (this.openFailure) throw pageError("cmux.files.open_failed", this.openFailure);

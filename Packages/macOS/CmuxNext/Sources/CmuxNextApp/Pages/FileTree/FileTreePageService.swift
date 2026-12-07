@@ -86,38 +86,23 @@ final class FileTreePageService: InternalPageProvider {
         return nil
     }
 
-    /// Shared Files `PageWebView` builder for both `FileTreePageService` and `FilesPaneService`.
-    func makePage(
-        folder: URL?,
-        onMachine: Bool,
-        machine: DaemonService?,
-        link: AgentPaneGitLink?,
-        initialFile: String? = nil,
-        key: String,
-        onFolderChanged: @escaping @MainActor (URL) -> Void,
-        onOpen: @escaping @MainActor (URL) async -> String?
-    ) -> PageWebView? {
+    func makePage(folder: URL?, onMachine: Bool, machine: DaemonService?, link: AgentPaneGitLink?,
+                  initialFile: String? = nil, key: String, onFolderChanged: @escaping @MainActor (URL) -> Void,
+                  onOpen: @escaping @MainActor (URL) async -> String?) -> PageWebView? {
         guard let services else { return nil }
         let fileAccess = services.viewers.editorPages.machineFiles(on: machine, noFollow: onMachine)
         var listRemote: (@MainActor (URL) async throws -> Data?)?
         var reachesThroughLink: (@MainActor (String) async -> Bool)?
         if let git = link {
             listRemote = { (dir: URL) async throws -> Data? in
-                do {
-                    let data: Data = try await git.read("git.files.list", params: ["path": .string(dir.path)])
-                    return data
-                } catch {
-                    if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }
-                    return nil
-                }
+                do { return try await git.read("git.files.list", params: ["path": .string(dir.path)]) }
+                catch { if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }; return nil }
             }
             reachesThroughLink = { (path: String) async -> Bool in await git.reachesThroughLink(path) }
         }
         weak var weakPage: PageWebView?
-        var chooseFolder: (@MainActor () async -> URL?)?
-        var recentFolders: (@MainActor () async -> [FileTreeRecentFolder])?
-        var folderChanged: (@MainActor (URL) -> Void)?
-        var startDrag: (@MainActor (URL) -> Bool)?
+        var chooseFolder: (@MainActor () async -> URL?)?, recentFolders: (@MainActor () async -> [FileTreeRecentFolder])?
+        var folderChanged: (@MainActor (URL) -> Void)?, startDrag: (@MainActor (URL) async -> Bool)?
         if !onMachine {
             chooseFolder = { @MainActor [weak services] () async -> URL? in
                 guard let services else { return nil }
@@ -129,27 +114,23 @@ final class FileTreePageService: InternalPageProvider {
                 return await Self.mergedRecentFolders(services: services)
             }
             folderChanged = { @MainActor [weak services] (next: URL) in
-                services?.viewers.recents.record(next, as: .folder)
-                onFolderChanged(next)
+                services?.viewers.recents.record(next, as: .folder); onFolderChanged(next)
                 if let pane = services?.paneController(showingTab: key) { pane.apply(pane.snapshot()) }
             }
-            startDrag = { @MainActor [weak services] (url: URL) -> Bool in
-                services?.linkDrags.begin(url, screenPoint: NSEvent.mouseLocation) ?? false
+            startDrag = { @MainActor [weak services] (url: URL) async -> Bool in
+                guard let drags = services?.linkDrags else { return false }
+                return await withCheckedContinuation { done in
+                    if !drags.begin(url, screenPoint: NSEvent.mouseLocation, onEnd: { done.resume(returning: true) }) { done.resume(returning: false) }
+                }
             }
         }
-        let provider = FileTreePageProvider(
-            folder: folder, onMachine: onMachine, files: fileAccess, initialFile: initialFile,
-            noFolderMessage: FileTreeStrings.noFolder, unavailableMessage: FileTreeStrings.unavailable,
-            listRemote: listRemote, reachesThroughLink: reachesThroughLink,
-            chooseFolder: chooseFolder, recentFolders: recentFolders,
-            onFolderChanged: folderChanged, startDrag: startDrag, open: onOpen
-        )
+        let provider = FileTreePageProvider(folder: folder, onMachine: onMachine, files: fileAccess, initialFile: initialFile,
+                                            noFolderMessage: FileTreeStrings.noFolder, unavailableMessage: FileTreeStrings.unavailable,
+                                            listRemote: listRemote, reachesThroughLink: reachesThroughLink, chooseFolder: chooseFolder,
+                                            recentFolders: recentFolders, onFolderChanged: folderChanged, startDrag: startDrag, open: onOpen)
         let native = AppPageNativeProvider(services: services, page: .files)
-        let routes = [PageRoute(prefix: "cmux.files.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
-        guard let page = PageWebView(descriptor: .files, routes: routes) else { return nil }
-        weakPage = page
-        native.anchor = { [weak page] in page }
-        page.fileDrop = provider.folderDrop(page: page)
+        guard let page = PageWebView(descriptor: .files, routes: [PageRoute(prefix: "cmux.files.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]) else { return nil }
+        weakPage = page; native.anchor = { [weak page] in page }; page.fileDrop = provider.folderDrop(page: page)
         return page
     }
 

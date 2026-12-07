@@ -114,8 +114,21 @@ function FileStageViewer({
 
 export function FilesPage({ store, strings }: { store: FilesStore; strings: Strings }) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const { loaded, root, homeDir, recentFolders, rows, folders, activeFile, mdMode, recents, canGoBack, canGoForward } =
-    snapshot;
+  const {
+    loaded,
+    root,
+    homeDir,
+    recentFolders,
+    draggingPath,
+    rows,
+    folders,
+    activeFile,
+    mdMode,
+    recents,
+    canGoBack,
+    canGoForward,
+  } = snapshot;
+  const isDragging = draggingPath !== undefined;
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(248);
@@ -270,10 +283,11 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
   if (!loaded) return <p className="files-message files-muted">{strings.t("files.page.loading")}</p>;
   if (!root) {
     return (
-      <div className="fv-root">
+      <div className="fv-root" data-dragging={isDragging ? "true" : undefined}>
         <FilesEmptyState
           homeDir={homeDir}
           recentFolders={recentFolders}
+          draggingPath={draggingPath}
           notice={snapshot.notice}
           onChooseFolder={handleChooseFolder}
           onOpenFolder={handleOpenFolder}
@@ -284,7 +298,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
   }
 
   return (
-    <div className="fv-root">
+    <div className="fv-root" data-dragging={isDragging ? "true" : undefined}>
       <FilesToolbar
         activeFile={activeFile}
         canGoBack={canGoBack}
@@ -360,6 +374,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
             root={root}
             homeDir={homeDir}
             recentFolders={recentFolders}
+            draggingPath={draggingPath}
             rows={rows}
             rootState={folders.get("")}
             selectedPath={snapshot.selected}

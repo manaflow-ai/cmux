@@ -74,6 +74,7 @@ export interface FilesSnapshot {
   root?: RootInfo;
   homeDir?: string;
   recentFolders: readonly RecentFolderItem[];
+  draggingPath?: string;
   failed?: string;
   unavailable?: boolean;
   notice?: string;
@@ -123,6 +124,9 @@ export class FilesStore {
   private root?: RootInfo;
   private homeDir?: string;
   private recentFolders: RecentFolderItem[] = [];
+  private draggingPath?: string;
+  private dragSeq = 0;
+  private stopDragWatch?: () => void;
   private failed?: string;
   private unavailable = false;
   private notice?: string;
@@ -236,12 +240,61 @@ export class FilesStore {
 
   startDrag(path: string): void {
     if (!this.client) return;
-    void this.client.call(FilesOps.startDrag, { path }).catch(() => {});
+    void this.runNativeDrag(path, { path });
   }
 
   startDragFolder(folderPath: string): void {
     if (!this.client || !folderPath) return;
-    void this.client.call(FilesOps.startDrag, { folderPath }).catch(() => {});
+    void this.runNativeDrag(folderPath, { folderPath });
+  }
+
+  private async runNativeDrag(label: string, params: { path?: string; folderPath?: string }): Promise<void> {
+    if (!this.client) return;
+    const seq = ++this.dragSeq;
+    this.stopDragWatch?.();
+    this.stopDragWatch = undefined;
+    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    this.draggingPath = label;
+    this.emit();
+    const endDrag = () => {
+      if (this.dragSeq !== seq) return;
+      this.stopDragWatch?.();
+      this.stopDragWatch = undefined;
+      if (this.draggingPath === undefined) return;
+      this.draggingPath = undefined;
+      this.emit();
+    };
+    if (typeof window !== "undefined") {
+      const onMove = (event: PointerEvent) => {
+        if ((event.buttons & 1) === 0) endDrag();
+      };
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key === "Escape") endDrag();
+      };
+      const cleanup = () => {
+        window.removeEventListener("pointerup", endDrag, true);
+        window.removeEventListener("pointercancel", endDrag, true);
+        window.removeEventListener("pointerdown", endDrag, true);
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("keydown", onKey, true);
+        window.removeEventListener("blur", endDrag);
+      };
+      this.stopDragWatch = cleanup;
+      window.addEventListener("pointerup", endDrag, true);
+      window.addEventListener("pointercancel", endDrag, true);
+      window.addEventListener("pointerdown", endDrag, true);
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("keydown", onKey, true);
+      window.addEventListener("blur", endDrag);
+    }
+    try {
+      const res = await this.client.call<{ awaited?: boolean } | null>(FilesOps.startDrag, params);
+      if (res && typeof res === "object" && res.awaited) endDrag();
+    } catch {
+      endDrag();
+    }
   }
 
   private async switchToRoot(folder: string, name: string): Promise<void> {
@@ -745,6 +798,7 @@ export class FilesStore {
       root: this.root,
       homeDir: this.homeDir,
       recentFolders: this.recentFolders,
+      draggingPath: this.draggingPath,
       failed: this.failed,
       unavailable: this.unavailable,
       notice: this.notice,

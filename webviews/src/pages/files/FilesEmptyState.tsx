@@ -19,6 +19,7 @@ function formatParentDir(fullPath: string, homeDir?: string): string {
 export const FilesEmptyState = memo(function FilesEmptyState({
   homeDir,
   recentFolders,
+  draggingPath,
   notice,
   onChooseFolder,
   onOpenFolder,
@@ -26,6 +27,7 @@ export const FilesEmptyState = memo(function FilesEmptyState({
 }: {
   homeDir: string | undefined;
   recentFolders: readonly RecentFolderItem[];
+  draggingPath: string | undefined;
   notice: string | undefined;
   onChooseFolder(): void;
   onOpenFolder(path: string): void;
@@ -131,6 +133,7 @@ export const FilesEmptyState = memo(function FilesEmptyState({
                 <button
                   key={item.path}
                   type="button"
+                  data-drag-source={draggingPath === item.path ? "true" : undefined}
                   className="fv-home-row"
                   title={item.path}
                   onPointerDown={(event) => beginRowDrag(event, item.path)}

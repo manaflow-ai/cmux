@@ -35,6 +35,7 @@ const FileTreeRow = memo(function FileTreeRow({
   row,
   isSelected,
   isActive,
+  isDragSource,
   onToggle,
   onOpenFile,
   onStartCreate,
@@ -43,6 +44,7 @@ const FileTreeRow = memo(function FileTreeRow({
   row: Row;
   isSelected: boolean;
   isActive: boolean;
+  isDragSource: boolean;
   onToggle(path: string): void;
   onOpenFile(path: string): void;
   onStartCreate(folder: string, kind: "file" | "folder"): void;
@@ -98,6 +100,7 @@ const FileTreeRow = memo(function FileTreeRow({
       tabIndex={-1}
       aria-selected={isSelected || isActive}
       aria-expanded={isDir ? row.expanded : undefined}
+      data-drag-source={isDragSource ? "true" : undefined}
       className={`fv-tree-row${isDir ? " is-dir" : ""}${isActive ? " is-active" : isSelected ? " is-selected" : ""}`}
       style={{ paddingLeft: `${8 + row.depth * 16}px` }}
       onPointerDown={handlePointerDown}
@@ -458,6 +461,7 @@ export const FileSidebar = memo(function FileSidebar({
   root,
   homeDir,
   recentFolders,
+  draggingPath,
   rows,
   rootState,
   selectedPath,
@@ -481,6 +485,7 @@ export const FileSidebar = memo(function FileSidebar({
   root: RootInfo;
   homeDir: string | undefined;
   recentFolders: readonly RecentFolderItem[];
+  draggingPath: string | undefined;
   rows: readonly Row[];
   rootState: FolderState | undefined;
   selectedPath: string | undefined;
@@ -635,6 +640,7 @@ export const FileSidebar = memo(function FileSidebar({
                       row={item.row}
                       isSelected={selectedPath === item.row.path}
                       isActive={activePath === item.row.path}
+                      isDragSource={draggingPath === item.row.path}
                       onToggle={onToggleDir}
                       onOpenFile={onOpenFile}
                       onStartCreate={onStartCreate}

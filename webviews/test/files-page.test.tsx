@@ -431,8 +431,37 @@ test("renders empty state when tab has no folder, opens chosen/recent folders, a
   expect(store.getSnapshot().root?.folder).toBe("/Users/you/code/app");
   expect(host.querySelector(".fv-sb-root")?.textContent).toBe("app");
 
-  store.startDrag("src");
-  store.startDragFolder("/Users/you/code/web");
+  const { FilesOps } = await import("../src/pages/files/types");
+  const baseCall = provider.call.bind(provider);
+  let resolveDrag: (() => void) | undefined;
+  provider.call = (async (op: string, params: unknown) => {
+    if (op === FilesOps.startDrag) {
+      await baseCall(op, params);
+      await new Promise<void>((resolve) => {
+        resolveDrag = resolve;
+      });
+      return { awaited: true };
+    }
+    return baseCall(op, params);
+  }) as typeof provider.call;
+
+  act(() => store.startDrag("src"));
+  expect(store.getSnapshot().draggingPath).toBe("src");
+  expect(host.querySelector(".fv-root")?.getAttribute("data-dragging")).toBe("true");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    resolveDrag?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(store.getSnapshot().draggingPath).toBeUndefined();
+  expect(host.querySelector(".fv-root")?.getAttribute("data-dragging")).toBeNull();
+
+  act(() => store.startDragFolder("/Users/you/code/web"));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    resolveDrag?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   expect(provider.dragged).toEqual(["src", "/Users/you/code/web"]);
 
   await act(() => store.chooseFolder());
