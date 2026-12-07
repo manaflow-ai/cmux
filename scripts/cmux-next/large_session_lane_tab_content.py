@@ -619,6 +619,8 @@ class Lane:
             else:
                 self.not_measured["chat_new"] = "no mock agent in this arm"
             self.step("new_tab_page_new", lambda: self.traced_open("new_tab_page_new", "new.newTabPage.tab", self.rounds))
+            # How the chat pages made so far got their page: the warm spare, or built cold and why (`agent.chat.perf`).
+            self.step("chat_page_source", lambda: self.result.update(chat_page_source=self.arm.call("agent.chat.perf", {"page_source": True}, timeout=30)))
             self.step("page_kinds", self.page_kinds)
             self.step("kept_alive", self.kept_alive)
             self.step("prepare_restore", self.prepare_restore)
