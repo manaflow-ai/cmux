@@ -12,8 +12,11 @@ import type { P9Node } from "./projection-9p.ts";
 //
 // It never competes with the chat:
 // - it begins only after the folder was first used (the session is up) or a minute passed, and works
-//   only while the file server has been quiet for `quietMs`: a call from the kernel stops it before
-//   its next question;
+//   only while the file server has been quiet for `quietMs`: use by the chat stops it before its next
+//   question. Quiet is not silent: an agent that is doing nothing still looks at its folder a few times
+//   a second (Claude Code asks for the attributes of its settings and of git's HEAD about four times a
+//   second, for as long as it lives), and counting that as use left the rest of the folder on the
+//   person's computer for good. So use is more than `idleRate` calls a second;
 // - it asks one question at a time (the tree keeps twelve slots; the other eleven stay the reader's),
 //   and no faster than `rate` bytes a second;
 // - it stops listing new directories at 70% of the tree's entry cap (`nodeCap`): past the cap the tree
@@ -79,6 +82,8 @@ export type HydrateOptions = {
   startMaxMs?: number;
   quietMs?: number;
   pollMs?: number;
+  /** Calls a second the file server sees from an agent that is only waiting: at or under it the folder is quiet. */
+  idleRate?: number;
   awayRetryMs?: number;
   retryMs?: number;
   maintainMs?: number;
@@ -95,6 +100,8 @@ const BATCH_BYTES = 2 * MIB;
 const PIECE = 4 * MIB;
 /** A file is tried this often before it is left to whoever reads it (it cannot be read there, or keeps changing). */
 const TRIES = 2;
+/** Calls a second (every operation of a compound counts): an idle Claude Code is about 7, `git status` thousands. */
+const IDLE_RATE = 30;
 /** Dependency and build output: fetched last (the same names projection.ts never fetches ahead). */
 const LAST = new Set(["node_modules", "target", "dist", "build", "out", ".next", ".turbo", ".cache", "DerivedData", "Pods", ".build", ".venv", "venv", "__pycache__", ".gradle"]);
 
@@ -158,9 +165,11 @@ export function startHydration(tree: HydratedTree, o: HydrateOptions): Hydration
     });
   const tries = new WeakMap<P9Node, number>();
 
+  const idleRate = o.idleRate ?? IDLE_RATE;
   let lastOps = o.ops();
+  let lastAt = performance.now();
   // The folder counts as just used when the hydrator begins: its first question waits for a quiet `quietMs` too.
-  let usedAt = performance.now();
+  let usedAt = lastAt;
   /** True once the chat is not using the folder and the computer answers; false when stopped. */
   const gate = async (): Promise<boolean> => {
     for (;;) {
@@ -179,9 +188,11 @@ export function startHydration(tree: HydratedTree, o: HydrateOptions): Hydration
       }
       const ops = o.ops();
       const now = performance.now();
-      if (ops !== lastOps) {
+      // Measured over at least one poll: the gate is also asked between two questions, any time apart.
+      if (now - lastAt >= pollMs) {
+        if (ops - lastOps > (idleRate * (now - lastAt)) / 1000) usedAt = now;
         lastOps = ops;
-        usedAt = now;
+        lastAt = now;
       }
       if (now - usedAt < quietMs) {
         stats.state = "paused";

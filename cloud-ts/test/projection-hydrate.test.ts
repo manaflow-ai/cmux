@@ -184,6 +184,21 @@ test("nothing is fetched while the chat is using the folder", async () => {
   await Promise.all([h.done, h2.done]);
 });
 
+test("an agent that only waits does not hold the rest of the folder back", async () => {
+  // An idle Claude Code asks for attributes in its folder a few times a second for as long as it lives. Counted
+  // as use, that left the hydrator paused for the whole chat (seen on a hosted machine: 122 files, then nothing).
+  const { src } = checkout("idle");
+  const { tree, cacheDir } = treeOver(src, "idle");
+  let ops = 0;
+  const idle = setInterval(() => ops++, 100); // 10 calls a second
+  const h = startHydration(tree, quick(cacheDir, { ops: () => ops, quietMs: 200, pollMs: 100, idleRate: 30 }));
+  expect(await until(() => h.stats().state === "done")).toBe(true);
+  expect(h.stats().files).toBeGreaterThan(0);
+  clearInterval(idle);
+  h.stop();
+  await h.done;
+});
+
 test("it stops at the byte cap, and never fills the disk past headroom", async () => {
   const { src } = checkout("cap");
   const capped = treeOver(src, "cap");
