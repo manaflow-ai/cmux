@@ -208,21 +208,25 @@ fn holder_prologue(pty: &PtySurface, max_bytes: usize, at_point: &mut dyn FnMut(
         let metadata =
             pty.terminal_metadata.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let progress = metadata.osc_progress().to_owned();
-        let shell_state = metadata.activity.snapshot().osc();
+        let progress = if progress.is_empty() {
+            Vec::new()
+        } else {
+            format!("\x1b]9;{progress}\x1b\\").into_bytes()
+        };
+        // First, where only this prologue can put it: the prompt or command the shell is at.
+        // The replay carries no OSC 133 marks, and a daemon that adopts the shell after an
+        // update must see it at its prompt to park it when PTYs run low
+        // ([`crate::terminal_activity::ShellActivitySnapshot::osc`]).
+        let shell_state = metadata.activity.snapshot().osc().unwrap_or_default();
         drop(metadata);
-        (term.vt_replay_bounded(max_bytes), progress, shell_state)
+        // The replay leaves room for them, so they never push the prologue past `max_bytes`.
+        let budget = max_bytes.saturating_sub(shell_state.len() + progress.len());
+        (term.vt_replay_bounded(budget), progress, shell_state)
     };
     let Ok(replay) = replay else { return Vec::new() };
-    let mut bytes = replay.bytes;
-    if !progress.is_empty() {
-        bytes.extend_from_slice(format!("\x1b]9;{progress}\x1b\\").as_bytes());
-    }
-    // The prompt or command the shell is at: the replay carries no OSC 133 marks, and a daemon
-    // that adopts the shell after an update must see it at its prompt to park it when PTYs run
-    // low ([`crate::terminal_activity::ShellActivitySnapshot::osc`]).
-    if let Some(shell_state) = shell_state {
-        bytes.extend_from_slice(&shell_state);
-    }
+    let mut bytes = shell_state;
+    bytes.extend_from_slice(&replay.bytes);
+    bytes.extend_from_slice(&progress);
     // Last, right before the live stream that completes it: an escape
     // sequence or UTF-8 character the holder's crash cut in two.
     bytes.extend_from_slice(&replay.pending_sequence);

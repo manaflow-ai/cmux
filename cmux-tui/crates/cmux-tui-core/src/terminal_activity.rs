@@ -114,48 +114,59 @@ pub struct ShellActivitySnapshot {
     pub(crate) prompt_since_ms: Option<u64>,
 }
 
-/// The OSC number of a holder prologue's shell state ([`ShellActivitySnapshot::osc`]).
-pub(crate) const SHELL_STATE_OSC: &[u8] = b"7578";
+/// How a holder prologue starts when it hands on the shell's state ([`ShellActivitySnapshot::osc`]).
+pub(crate) const SHELL_STATE_PREFIX: &[u8] = b"\x1b]7578;";
 
 impl ShellActivitySnapshot {
-    /// The shell state as a cmux-private OSC (`ESC ] 7578 ; p=MS ; b=MS ; i ; l ST`), for the
-    /// end of a holder prologue: the screen replay carries no OSC 133 marks, so without it a
-    /// daemon that adopts the holder's shells after an update or restart saw no prompt in any
-    /// shell that printed 64 KiB since its last prompt (the holder's snapshot is past the mark),
-    /// and the PTY reclaim could park none of them (`NoPrompt`): on 2026-12-06 a holder kept
-    /// 434 shells of untouched tabs and the machine's 511 PTYs ran out. `None` when there is
-    /// no state to hand on. Terminals ignore an OSC they do not know.
+    /// The shell state as a cmux-private OSC (`ESC ] 7578 ; p=MS ST`, or `b=MS[;i][;l]` while a
+    /// command runs) that starts a holder prologue. The screen replay carries no OSC 133 marks,
+    /// so without it a daemon that adopted the holder's shells after an update or restart saw
+    /// none at a prompt, and the PTY reclaim could park none of them (`NoPrompt`): on 2026-12-06
+    /// one holder kept 434 shells of untouched tabs and the machine's 511 PTYs ran out. Only the
+    /// holder's prologue frame is read for it ([`Self::take_from_prologue`]), never the shell's
+    /// output, so no program can fake a prompt with it. A running command wins over a prompt,
+    /// as in [`Self::at_prompt`]. `None` when there is no state to hand on.
     pub(crate) fn osc(&self) -> Option<Vec<u8>> {
-        if self.busy_since_ms.is_none() && self.prompt_since_ms.is_none() {
-            return None;
-        }
-        let mut body = String::from("\x1b]7578");
-        if let Some(prompt) = self.prompt_since_ms {
-            body.push_str(&format!(";p={prompt}"));
-        }
-        if let Some(busy) = self.busy_since_ms {
-            body.push_str(&format!(";b={busy}"));
-            if self.interactive {
-                body.push_str(";i");
+        let mut body = String::from_utf8_lossy(SHELL_STATE_PREFIX).into_owned();
+        match (self.busy_since_ms, self.prompt_since_ms) {
+            (Some(busy), _) => {
+                body.push_str(&format!("b={busy}"));
+                if self.interactive {
+                    body.push_str(";i");
+                }
+                if self.line_modes_armed {
+                    body.push_str(";l");
+                }
             }
-            if self.line_modes_armed {
-                body.push_str(";l");
-            }
+            (None, Some(prompt)) => body.push_str(&format!("p={prompt}")),
+            (None, None) => return None,
         }
         body.push_str("\x1b\\");
         Some(body.into_bytes())
     }
 
-    /// Reads [`Self::osc`]'s data (after `7578;`); times later than `now_ms` become `now_ms`.
-    /// `None` for anything else, a prompt and a command together included.
-    pub(crate) fn parse_osc(data: &[u8], now_ms: u64) -> Option<Self> {
+    /// The state [`Self::osc`] put at the start of `prologue`, and the prologue without it.
+    /// Times past `now_ms` (when the clock reads) become `now_ms`.
+    pub(crate) fn take_from_prologue(
+        prologue: &[u8],
+        now_ms: Option<u64>,
+    ) -> (Option<Self>, &[u8]) {
+        let Some(rest) = prologue.strip_prefix(SHELL_STATE_PREFIX) else { return (None, prologue) };
+        let Some(end) = rest.windows(2).position(|pair| pair == b"\x1b\\") else {
+            return (None, prologue);
+        };
+        let state = Self::parse_osc(&rest[..end], now_ms);
+        (state, &rest[end + 2..])
+    }
+
+    /// Reads [`Self::osc`]'s data (after `7578;`). `None` for anything else.
+    pub(crate) fn parse_osc(data: &[u8], now_ms: Option<u64>) -> Option<Self> {
+        let at_most = |ms: u64| now_ms.map_or(ms, |now| ms.min(now));
         let mut state = Self::default();
         for field in std::str::from_utf8(data).ok()?.split(';') {
             match field.split_once('=') {
-                Some(("p", ms)) => {
-                    state.prompt_since_ms = Some(ms.parse::<u64>().ok()?.min(now_ms))
-                }
-                Some(("b", ms)) => state.busy_since_ms = Some(ms.parse::<u64>().ok()?.min(now_ms)),
+                Some(("p", ms)) => state.prompt_since_ms = Some(at_most(ms.parse::<u64>().ok()?)),
+                Some(("b", ms)) => state.busy_since_ms = Some(at_most(ms.parse::<u64>().ok()?)),
                 None if field == "i" => state.interactive = true,
                 None if field == "l" => state.line_modes_armed = true,
                 _ => return None,

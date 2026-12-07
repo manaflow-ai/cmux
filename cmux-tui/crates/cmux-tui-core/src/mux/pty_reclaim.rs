@@ -286,6 +286,12 @@ pub(crate) struct ReclaimClock {
     warned: bool,
 }
 
+/// The machine's PTY limit, as its operator finds it.
+#[cfg(target_os = "macos")]
+const PTY_LIMIT_NAME: &str = "kern.tty.ptmx_max";
+#[cfg(not(target_os = "macos"))]
+const PTY_LIMIT_NAME: &str = "/proc/sys/kernel/pty/max";
+
 /// The early warning, once each time free PTYs fall under [`PTY_RESERVE`] (before any is
 /// refused); `warned` re-arms once [`PTY_REFILL`] are free again. Costs nothing past the
 /// headroom the pass already reads.
@@ -298,9 +304,8 @@ pub(crate) fn pty_warning(warned: &mut bool, used: usize, max: usize) -> Option<
         return None;
     }
     Some(format!(
-        "PTYs running low: {used} of {max} in use on this machine ({free} free; \
-         kern.tty.ptmx_max). Ending closed tabs' terminals and parking idle shells. \
-         {LIVE_SHELLS_NOTE}"
+        "PTYs running low: {used} of {max} in use on this machine ({free} free; {PTY_LIMIT_NAME}). \
+         Ending closed tabs' terminals and parking idle shells. {LIVE_SHELLS_NOTE}"
     ))
 }
 
