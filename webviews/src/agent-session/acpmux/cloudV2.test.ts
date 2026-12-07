@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   cloudV2Machine,
+  cloudV2Stage,
   cloudV2PendingChip,
   CLOUD_V2_HARNESS,
   cloudV2BrowserOpen,
@@ -336,6 +337,49 @@ test("a v2 chat's machine reads as a machine record: its size by name and number
   expect(
     cloudV2Machine({ harness: "cloud-v2", cloudV2: { size: { id: "4xl", vcpu: 64 } } }, t as never, "Cloud"),
   ).toEqual({ id: "", name: "4xl", stage: "", size: { cpu: 64 } });
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76198: Session Info read Waking for a chat whose machine ran. The control
+// plane's thread statuses are starting, ready, working, idle and error (protocol ThreadInfo); ready and working were
+// unknown here, and a start's stage outlived the start.
+test("a v2 machine's state follows the thread's real statuses: ready, working and idle are awake, never Waking", () => {
+  expect(cloudV2Stage({ status: "ready" })).toBe("ready");
+  expect(cloudV2Stage({ status: "working" })).toBe("ready");
+  expect(cloudV2Stage({ status: "idle" })).toBe("ready");
+  // A stage left over from the start never makes a running thread's machine read as waking.
+  expect(cloudV2Stage({ status: "working", stage: "harness" })).toBe("ready");
+  expect(cloudV2Stage({ status: "ready", stage: "machine" })).toBe("ready");
+  expect(cloudV2Stage({ status: "error" })).toBe("failed");
+  // Starting: on its way up only while the start gets the machine; past that the machine is awake.
+  expect(cloudV2Stage({ status: "starting", stage: "machine" })).toBe("creating");
+  expect(cloudV2Stage({ status: "starting", stage: "clone" })).toBe("ready");
+  expect(cloudV2Stage({ status: "starting", stage: "harness" })).toBe("ready");
+  expect(cloudV2Stage({ status: "starting" })).toBe("creating");
+  expect(cloudV2Stage({ status: "starting" }, "ready")).toBe("ready");
+  // The listed machine says when it paused under an idle thread; a working thread's machine is up whatever it says.
+  expect(cloudV2Stage({ status: "idle" }, "paused")).toBe("paused");
+  expect(cloudV2Stage({ status: "working" }, "paused")).toBe("ready");
+  expect(cloudV2Stage(undefined, "paused")).toBe("paused");
+});
+
+test("a v2 chat's machine is named by the account's list: its real name and state, its size from the bridge", () => {
+  const t = (key: string) => ({ "cloudV2.machine.size.sm": "Small" })[key] ?? key;
+  const summary = {
+    harness: "cloud-v2",
+    cloudV2: { machineId: "m_7", status: "idle", size: { id: "sm", vcpu: 2, memGiB: 4, diskGiB: 20 } },
+  };
+  const listed = [
+    { id: "m_1", name: "machine-1", stage: "ready" },
+    { id: "m_7", name: "machine-3", stage: "paused", size: { cpu: 2, memoryMb: 4096, diskMb: 20480 } },
+  ];
+  expect(cloudV2Machine(summary, t as never, "Cloud", listed)).toEqual({
+    id: "m_7",
+    name: "machine-3",
+    stage: "paused",
+    size: { cpu: 2, memoryMb: 4096, diskMb: 20480 },
+  });
+  // Not listed (yet): the size's word names it, and the thread's status says its state.
+  expect(cloudV2Machine(summary, t as never, "Cloud", [listed[0]!])).toMatchObject({ name: "Small", stage: "ready" });
 });
 
 test("a command typed for a v2 chat's terminal rides to the bridge as --run, in the argv and in the typed line", () => {

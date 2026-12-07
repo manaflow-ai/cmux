@@ -122,7 +122,7 @@ import UserNotifications
     /// A tap that named a screen and got the Feed says why; a Chief tap or a bare one says nothing.
     @Test func aFallbackToTheFeedSaysWhy() {
         let toast = NotificationTarget.fallbackToast(NotificationRoute(kind: "question", mac: "m", sessionID: "s"), macName: "Studio")
-        #expect(toast?.symbol == "exclamationmark.circle")
+        #expect(toast?.symbol == "exclamationmark.triangle", "a tap that could not open its screen is a warning (T64)")
         #expect(toast?.text.contains("Studio") == true)
         #expect(NotificationTarget.fallbackToast(NotificationRoute(kind: "terminal", workspaceID: "w"), macName: nil) != nil)
         #expect(NotificationTarget.fallbackToast(NotificationRoute(kind: "chief", mac: "m", conversationID: "c"), macName: "Studio") == nil)
