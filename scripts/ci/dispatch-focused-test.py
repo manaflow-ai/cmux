@@ -72,7 +72,17 @@ def workflow_runner_choices(path: Path) -> tuple[str, ...]:
     glaeda-std-xcode-27.2` was refused by argparse and the copy offered a label no Mac carries. A plain reader,
     not PyYAML: agents run this script on hosts without it. tests/test_run_e2e.py checks it against yaml.safe_load.
     """
-    lines = path.read_text().splitlines()
+    try:
+        lines = path.read_text().splitlines()
+    except OSError as error:
+        raise SystemExit(f"dispatch-focused-test: cannot read the runner choices from {path}: {error}")
+
+    def key(text: str) -> str:
+        return text.split(" #", 1)[0].strip()
+
+    def item(text: str) -> str:
+        return text.split(" #", 1)[0].strip().strip("'\"")
+
     choices: list[str] = []
     in_dispatch = in_runner = in_options = False
     dispatch_indent = runner_indent = options_indent = -1
@@ -82,23 +92,29 @@ def workflow_runner_choices(path: Path) -> tuple[str, ...]:
         indent = len(line) - len(line.lstrip(" "))
         text = line.strip()
         if in_options:
-            if indent > options_indent and text.startswith("- "):
-                choices.append(text[2:].split(" #", 1)[0].strip().strip("'\""))
+            # A block list may sit at the key's own indent or deeper.
+            if indent >= options_indent and text.startswith("- "):
+                choices.append(item(text[2:]))
                 continue
             break
         if in_runner:
             if indent <= runner_indent:
                 break
-            if text == "options:":
+            name, _, rest = key(text).partition(":")
+            if name.strip() == "options":
+                rest = rest.strip()
+                if rest.startswith("[") and rest.endswith("]"):
+                    choices = [item(part) for part in rest[1:-1].split(",") if part.strip()]
+                    break
                 in_options, options_indent = True, indent
             continue
         if in_dispatch:
             if indent <= dispatch_indent:
                 break
-            if text == "runner:":
+            if key(text) == "runner:":
                 in_runner, runner_indent = True, indent
             continue
-        if text == "workflow_dispatch:":
+        if key(text) == "workflow_dispatch:":
             in_dispatch, dispatch_indent = True, indent
     if not choices:
         raise SystemExit(f"dispatch-focused-test: {path} offers no workflow_dispatch runner options")

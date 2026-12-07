@@ -35,7 +35,9 @@ def _workflow_runner_choices():
     return workflow["on" if "on" in workflow else True]["workflow_dispatch"]["inputs"]["runner"]["options"]
 
 
-MINI = next(label for label in _workflow_runner_choices() if label.startswith("glaeda-std-xcode-"))
+MINI = next((label for label in _workflow_runner_choices() if label.startswith("glaeda-std-xcode-")), None)
+if MINI is None:
+    raise RuntimeError("test-e2e.yml offers no glaeda-std-xcode-* runner choice; these tests read the owned Mac from it")
 XCODE = MINI.removeprefix("glaeda-std-xcode-")
 XCODE_APP = f"/Applications/Xcode_{XCODE}.app"
 GUI_MINI = f"glaeda-gui-std-xcode-{XCODE}"
@@ -1280,9 +1282,27 @@ jobs:
                              ("auto", "blacksmith-6vcpu-macos-26", "glaeda-std-xcode-99.1"))
             self.assertEqual(list(self.dispatch.workflow_runner_choices(path)),
                              yaml.safe_load(text)[True]["workflow_dispatch"]["inputs"]["runner"]["options"])
+            # The list at the key's own indent, a trailing comment on a key, and a flow list.
+            same_indent = text.replace("        options:\n          - auto\n          - \"blacksmith",
+                                       "        options:\n        - auto\n        - \"blacksmith").replace(
+                "          - glaeda-std-xcode-99.1", "        - glaeda-std-xcode-99.1").replace(
+                "      runner:\n", "      runner:  # the pool\n")
+            for variant in (same_indent, text.replace(
+                    "        options:\n          - auto\n          - \"blacksmith-6vcpu-macos-26\"  # quoted, with a comment\n"
+                    "          - glaeda-std-xcode-99.1\n",
+                    "        options: [auto, \"blacksmith-6vcpu-macos-26\", glaeda-std-xcode-99.1]\n")):
+                with self.subTest(variant=variant[150:260]):
+                    self.assertNotEqual(variant, text)
+                    path.write_text(variant)
+                    self.assertEqual(self.dispatch.workflow_runner_choices(path),
+                                     ("auto", "blacksmith-6vcpu-macos-26", "glaeda-std-xcode-99.1"))
+                    self.assertEqual(list(self.dispatch.workflow_runner_choices(path)),
+                                     yaml.safe_load(variant)[True]["workflow_dispatch"]["inputs"]["runner"]["options"])
             path.write_text("on:\n  workflow_dispatch:\n    inputs: {}\n")
             with self.assertRaises(SystemExit):
                 self.dispatch.workflow_runner_choices(path)
+            with self.assertRaisesRegex(SystemExit, "cannot read"):
+                self.dispatch.workflow_runner_choices(Path(tmp) / "missing.yml")
 
     def test_waits_for_matching_dispatch_without_choosing_another_run(self):
         other = {"databaseId": 999, "displayTitle": "Other on mac @ " + HEAD + " [other]"}
