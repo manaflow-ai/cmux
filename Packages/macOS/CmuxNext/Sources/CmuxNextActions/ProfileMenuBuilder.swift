@@ -33,7 +33,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         let sections: [[NSMenuItem]] = [
             spec.creation.compactMap(row),
             spec.submenus.compactMap(submenuRow) + [spec.cloud, spec.settings, spec.updates].compactMap(row),
-            helpRow(spec.help).map { [$0] } ?? [],
+            [row(spec.feedback), helpRow(spec.help)].compactMap { $0 },
         ]
         for section in sections where !section.isEmpty {
             menu.addItem(.separator())
@@ -66,7 +66,10 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         defer { Self.keepOneTextColumn(menu) }
         if let item = authRow(signedIn: who != nil) {
             // In Help's section, as the Codex menu's Log out; else a section of its own.
-            if let last = menu.items.last, last.identifier?.rawValue != "profileMenu.help" { menu.addItem(.separator()) }
+            let lastID = menu.items.last?.identifier?.rawValue
+            if menu.items.last != nil, lastID != "profileMenu.help", lastID != "cmux.action.\(spec.feedback.action.rawValue)" {
+                menu.addItem(.separator())
+            }
             menu.addItem(item)
             if who == nil, let signInBackend { Self.addBackendLine(signInBackend, to: item, in: menu) }
         }
@@ -104,7 +107,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
             person.map { [$0] } ?? [],
             who == nil ? [] : teamRows(),
             [spec.settings, spec.usage].compactMap(availableRow),
-            helpRow(spec.help).map { [$0] } ?? [],
+            [row(spec.feedback), helpRow(spec.help)].compactMap { $0 },
             auth.map { [$0] } ?? [],
         ]
         for section in sections where !section.isEmpty {
