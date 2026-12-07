@@ -127,19 +127,19 @@ const TERM_KILL_MS = 3000;
  * Terminals whose folder is being looked up (`termCwd`, off this thread): the open asked for last, and whether the
  * terminal was closed meanwhile. A second open of the same terminal is that one; a close ends it before its shell.
  */
-const opening = new Map<string, { m: TermOpen; closed?: boolean; input: string[] }>();
+const termOpening = new Map<string, { m: TermOpen; closed?: boolean; input: string[] }>();
 async function openTerm(asked: TermOpen) {
-  const was = opening.get(asked.termId);
+  const was = termOpening.get(asked.termId);
   // Asked again while its folder is looked up: this open is the one, even after a close (a client's socket that
   // died and came back closes, then opens).
   if (was) return void Object.assign(was, { m: asked, closed: false });
   const o: { m: TermOpen; closed?: boolean; input: string[] } = { m: asked, input: [] };
-  opening.set(asked.termId, o);
+  termOpening.set(asked.termId, o);
   let cwd: string;
   try {
     cwd = await termCwd(home, [asked.sessionId ? sessions.get(asked.sessionId)?.cwd : undefined, asked.sessionId ? index[asked.sessionId]?.cwd : undefined, asked.cwd]);
   } finally {
-    opening.delete(asked.termId);
+    termOpening.delete(asked.termId);
   }
   if (o.closed || terms.has(asked.termId)) return;
   const m = o.m;
@@ -584,16 +584,16 @@ async function handle(m: ToMachine) {
       return;
     }
     case "term.input":
-      if (!terms.has(m.termId)) return void opening.get(m.termId)?.input.push(m.data);
+      if (!terms.has(m.termId)) return void termOpening.get(m.termId)?.input.push(m.data);
       return terms.get(m.termId)?.proc.terminal?.write(Buffer.from(m.data, "base64"));
     case "term.resize": {
-      const o = opening.get(m.termId);
+      const o = termOpening.get(m.termId);
       if (o) o.m = { ...o.m, cols: m.cols, rows: m.rows };
       return terms.get(m.termId)?.proc.terminal?.resize(m.cols, m.rows);
     }
     case "term.close":
     {
-      const o = opening.get(m.termId);
+      const o = termOpening.get(m.termId);
       if (o) o.closed = true;
       // The hangup a closed terminal sends: an interactive shell ignores SIGTERM, and stayed on the machine for good.
       const t = terms.get(m.termId);
