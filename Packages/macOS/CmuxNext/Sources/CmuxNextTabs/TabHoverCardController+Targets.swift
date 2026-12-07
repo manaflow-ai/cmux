@@ -18,9 +18,10 @@ extension TabHoverCardController {
             return (.groupChip(group), strip.metrics.minInactiveTabWidth, anchor)
         }
         // A New Tab page's card would only repeat its title (Leo 2026-10-11).
-        guard let id = strip.tabID(at: point), let cell = strip.cells[id], strip.model.tab(id)?.isNewTabPage != true else { return nil }
+        // The tab drawn under the pointer (the strip's hover highlight's own), not the one whose resting place is there.
+        guard let id = strip.tabID(at: point, shown: true), let cell = strip.cells[id], strip.model.tab(id)?.isNewTabPage != true else { return nil }
         // The speaker shows its own tooltip (Mute tab), not the card over it.
-        guard !strip.isInAudioButton(id, point) else { return nil }
+        guard !strip.isInAudioButton(id, point, shown: true) else { return nil }
         return (id, cell.frame.width, window.convertToScreen(strip.tabsClip.convert(Self.drawn(cell.frame, pill: cell.pillFrameInCell), to: nil)))
     }
 
