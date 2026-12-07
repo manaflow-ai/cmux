@@ -32,8 +32,10 @@
 //! A save writes what changed, not every chat: the texts of the chats that changed are appended to
 //! the texts file, then the metadata (where each held text is) is written whole. Rewriting every
 //! chat's text at each save cost the NIGHTLY's daemon 79 MB per save at 9,539 chats (0.35 MB/s on
-//! 2026-12-07, with a few chats changing). The texts file is written anew only when a chat is gone
-//! (its text leaves the disk at once), or when the texts no doc holds outgrow the held ones.
+//! 2026-12-07, with a few chats changing). The texts file is written anew only when a chat whose
+//! text is in it is gone (its text leaves the disk at once, also an older text of it or the text
+//! of a chat let go of for room), or when the texts no doc holds outgrow the held ones. A chat gone
+//! with no text in the file (one read empty, say) only rewrites the metadata.
 //!
 //! Served from the saved copy (`text_map.rs`): a chat's text read back, or just saved, is a range
 //! of a read-only mapping of that file, not a heap copy, so the daemon's own memory does not hold
@@ -632,9 +634,9 @@ pub struct ChatText {
     /// An older build's single-file copy (`text-v2.bin`): read when there is no copy at `path`,
     /// and removed after the first save.
     legacy_v2: Option<PathBuf>,
-    /// The texts file the metadata at `path` names: its id and its texts' length. None until a
-    /// save or a load finds one, and after a save failed: the next save writes a new one.
-    data: Mutex<Option<(u64, u64)>>,
+    /// The texts file the metadata at `path` names. None until a save or a load finds one, and
+    /// after a save failed: the next save writes a new one.
+    data: Mutex<Option<DataFile>>,
     /// The most text held: [`TOTAL_BYTES`] (tests hold less).
     total: usize,
     /// The title ranker of the query windows, kept across keystrokes (`window.rs`).
@@ -671,6 +673,18 @@ struct Inner {
     read: usize,
 }
 
+/// The texts file the saved metadata names (`text-v3.data`).
+struct DataFile {
+    /// Its id, in its header and in the metadata.
+    id: u64,
+    /// Its texts' length.
+    end: u64,
+    /// Every chat with a byte of text in it: a held doc's text, an older text of a held chat, or
+    /// the text of a chat let go of for room. When one of them is gone from the chat index the
+    /// file is written anew without it.
+    on_disk: HashSet<String>,
+}
+
 /// The saved copy's metadata as it is written (`text_map.rs`): every held doc but its text,
 /// borrowed, and where its text is among the texts of the texts file `data`.
 #[derive(Serialize)]
@@ -679,6 +693,9 @@ struct Saved<'a> {
     data: u64,
     end: u64,
     docs: Vec<SavedDoc<'a>>,
+    /// The chats with text in the texts file that no doc names with text: an older text of a
+    /// chat, or a chat let go of for room ([`DataFile::on_disk`]).
+    dead: Vec<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -701,6 +718,8 @@ struct Meta {
     #[serde(default)]
     end: u64,
     docs: Vec<MetaDoc>,
+    #[serde(default)]
+    dead: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -811,7 +830,7 @@ impl ChatText {
     /// file's id and texts' length. None when either file is missing, damaged, or of another
     /// copy. A file past what a run can hold is not read at all: the memory bound holds from the
     /// first byte.
-    fn read_mapped(&self) -> Option<(Vec<(String, Doc)>, (u64, u64))> {
+    fn read_mapped(&self) -> Option<(Vec<(String, Doc)>, DataFile)> {
         let meta = open_meta(&self.path)?;
         let map = open_data(&self.data_path())?;
         let texts = map.bytes().len().checked_sub(map::DATA_HEADER)?;
@@ -819,6 +838,14 @@ impl ChatText {
             return None;
         }
         let end = meta.end;
+        let on_disk = meta
+            .docs
+            .iter()
+            .filter(|doc| doc.len > 0)
+            .map(|doc| doc.key.clone())
+            .chain(meta.dead)
+            .collect();
+        let data = DataFile { id: meta.data, end, on_disk };
         let docs = meta.docs.into_iter().filter_map(|doc| {
             if doc.at.checked_add(u64::from(doc.len))? > end {
                 return None;
@@ -826,7 +853,7 @@ impl ChatText {
             let text = map.text(map::DATA_HEADER, doc.at, doc.len)?;
             Some(doc_of(doc, text))
         });
-        Some((docs.collect(), (meta.data, end)))
+        Some((docs.collect(), data))
     }
 
     /// The docs of an older build's single-file copy, served from it until they are saved anew.
@@ -933,9 +960,12 @@ impl ChatText {
                 return false;
             }
         }
-        let mut gone = false;
+        let (mut gone, mut gone_text) = (false, false);
         for key in removed {
-            gone |= lock(&self.inner).docs.remove(key).is_some();
+            let held = lock(&self.inner).docs.remove(key).is_some();
+            let on_disk = self.text_on_disk(key);
+            gone |= held || on_disk;
+            gone_text |= on_disk;
             lock(&self.follows).remove(key);
             lock(&self.unreadable).remove(key);
         }
@@ -954,8 +984,13 @@ impl ChatText {
         if held > self.total {
             return false;
         }
-        self.save_if_due(inner, gone);
+        self.save_if_due(inner, gone, gone_text);
         true
+    }
+
+    /// Whether the texts file holds text of the chat `key` (an older text of it included).
+    fn text_on_disk(&self, key: &str) -> bool {
+        lock(&self.data).as_ref().is_some_and(|data| data.on_disk.contains(key))
     }
 
     /// One chat of a pass with `room` bytes left: read when its text is missing or older than its
@@ -1089,12 +1124,18 @@ impl ChatText {
         let mut inner = lock(&self.inner);
         // A chat let go of is either gone from the chat index (deleted, its root removed, chats
         // off) or still listed but past the bound, older than every chat held.
-        let listed: HashSet<String> = if inner.docs.keys().any(|key| !kept.contains(key)) {
-            chats.iter().map(|chat| key_text(&chat.entry.key())).collect()
-        } else {
-            HashSet::new()
-        };
-        let (mut gone, mut evicted) = (false, (0_usize, 0_usize));
+        // Chats with text in the texts file but not held now: let go of for room earlier, or gone.
+        let off_disk: Vec<String> = lock(&self.data).as_ref().map_or_else(Vec::new, |data| {
+            data.on_disk.iter().filter(|key| !kept.contains(*key)).cloned().collect()
+        });
+        let listed: HashSet<String> =
+            if !off_disk.is_empty() || inner.docs.keys().any(|key| !kept.contains(key)) {
+                chats.iter().map(|chat| key_text(&chat.entry.key())).collect()
+            } else {
+                HashSet::new()
+            };
+        let gone_text = off_disk.iter().any(|key| !listed.contains(key));
+        let (mut gone, mut evicted) = (gone_text, (0_usize, 0_usize));
         inner.docs.retain(|key, doc| {
             if kept.contains(key) {
                 return true;
@@ -1117,12 +1158,13 @@ impl ChatText {
                 inner.dirty = was_dirty;
             }
         }
-        self.save_if_due(inner, gone);
+        self.save_if_due(inner, gone, gone_text);
     }
 
     /// Writes the saved copy when the text changed since and it is due: at once after a chat
-    /// went, else at most every [`SAVE_EVERY`].
-    fn save_if_due(&self, mut inner: MutexGuard<'_, Inner>, gone: bool) {
+    /// went (`gone`), else at most every [`SAVE_EVERY`]. `gone_text`: a chat gone has text in the
+    /// texts file, so it is written anew without it.
+    fn save_if_due(&self, mut inner: MutexGuard<'_, Inner>, gone: bool, gone_text: bool) {
         // A chat gone leaves the saved copy at once, not at the next timed save: its text is not
         // kept on disk past it. A chat let go of for room is still listed and its transcript still
         // on disk: it waits for the timed save, so at the bound the copy is rewritten at most every
@@ -1140,7 +1182,7 @@ impl ChatText {
         drop(inner);
         let held_bytes: usize = held.iter().map(|(_, doc)| doc.text.len()).sum();
         // A chat gone takes its text off the disk now: the texts file is written anew without it.
-        match self.save(&held, gone) {
+        match self.save(&held, gone_text) {
             Ok((written, texts)) => {
                 self.serve_saved(&texts);
                 for legacy in [&self.legacy, &self.legacy_v2].into_iter().flatten() {
@@ -1176,7 +1218,7 @@ impl ChatText {
 
     /// Writes `held`: the texts not in the current texts file appended to it, then the metadata
     /// naming where every held text is. A new texts file holding only the held texts is written
-    /// instead when `anew` (a chat is gone), when there is none yet or it is not as the metadata
+    /// instead when `anew` (a chat with text in it is gone), when there is none yet or it is not as the metadata
     /// left it, or when the texts no doc holds would outgrow the held ones. The bytes written, and
     /// the docs whose text was written with where it is.
     ///
@@ -1201,11 +1243,14 @@ impl ChatText {
         let len_of = |doc: &Doc| u32::try_from(doc.text.len()).unwrap_or(u32::MAX);
         let live: u64 = held.iter().map(|(_, doc)| u64::from(len_of(doc))).sum();
         // The current texts file, when it is still as the last save left it.
-        let current = lock(&self.data).filter(|&(_, end)| {
+        let (current, mut on_disk) = match lock(&self.data).as_ref().filter(|data| {
             !anew
                 && crate::home_fs::symlink_metadata(&data_path)
-                    .is_ok_and(|m| m.len() == map::DATA_HEADER as u64 + end)
-        });
+                    .is_ok_and(|m| m.len() == map::DATA_HEADER as u64 + data.end)
+        }) {
+            Some(data) => (Some((data.id, data.end)), data.on_disk.clone()),
+            None => (None, HashSet::new()),
+        };
         let mut placed: Vec<(u64, u32)> = Vec::with_capacity(held.len());
         let mut appended: Vec<usize> = Vec::new();
         let mut end = current.map_or(0, |(_, end)| end);
@@ -1242,6 +1287,7 @@ impl ChatText {
                 let id = (hi ^ lo.rotate_left(17)) | 1;
                 placed.clear();
                 appended = (0..held.len()).collect();
+                on_disk.clear();
                 end = 0;
                 let mut bytes =
                     Vec::with_capacity(map::DATA_HEADER + usize::try_from(live).unwrap_or(0));
@@ -1256,6 +1302,14 @@ impl ChatText {
                 (id, bytes.len())
             }
         };
+        on_disk.extend(
+            appended.iter().filter(|&&i| placed[i].1 > 0).map(|&i| held[i].0.clone()),
+        );
+        let with_text: HashSet<&str> =
+            held.iter().zip(&placed).filter(|(_, p)| p.1 > 0).map(|((k, _), _)| k.as_str()).collect();
+        let mut dead: Vec<&str> =
+            on_disk.iter().map(String::as_str).filter(|key| !with_text.contains(key)).collect();
+        dead.sort_unstable();
         let docs = held
             .iter()
             .zip(&placed)
@@ -1269,10 +1323,10 @@ impl ChatText {
                 len,
             })
             .collect();
-        let meta = Saved { schema: META_SCHEMA, data: id, end, docs };
+        let meta = Saved { schema: META_SCHEMA, data: id, end, docs, dead };
         let meta = map::encode(map::META_MAGIC, &meta, std::iter::empty(), 0)?;
         crate::home_fs::write_index_file(&self.path, &meta)?;
-        *lock(&self.data) = Some((id, end));
+        *lock(&self.data) = Some(DataFile { id, end, on_disk });
         let written = appended
             .into_iter()
             .map(|i| {
