@@ -6,6 +6,7 @@ import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Stills of a real window's top row (the traffic lights, the toolbar band, the first tab and the omnibar) at every
@@ -14,7 +15,7 @@ import Testing
 /// corner with its titlebar, and `numbers.txt` has the measured line and gaps of each. Written under
 /// `top-row-gallery/` and bundled to `top-row-gallery.tar` for `cmux-ci run --artifact`, so a run before a change and
 /// one after compare. Display workers only.
-@MainActor @Suite(.serialized, .closesItsWindows) struct AATopRowGalleryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct AATopRowGalleryTests {
     static let out = AANestedGroupsGalleryTests.packageRoot.appending(path: "top-row-gallery")
 
     /// The window with its titlebar, drawn as the window server would (the theme frame holds the lights), cut to its

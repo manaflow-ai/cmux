@@ -4,13 +4,14 @@ import CmuxNextBrowserCore
 @testable import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lucas 2026-11-18: "the containers/hover is not centered within the icon for majority if not all. we need consistency
 /// in that, use flex or something else that is realiable." Each toolbar button's, the star's and the pane ⋮'s glyph ink
 /// sits in the middle of its hover box at 2x: as many clear pixels above it as below, left as right. Where the counts
 /// cannot match (an odd and an even pixel count) the ink sits half a pixel up and left, at every box alike.
-@MainActor @Suite(.serialized, .closesItsWindows) struct OmnibarGlyphCenteringTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct OmnibarGlyphCenteringTests {
     /// The clear pixels around `view`'s ink at 2x: top, bottom, left, right.
     static func margins(_ view: NSView) throws -> (top: Int, bottom: Int, left: Int, right: Int) {
         let pixels = try OmnibarTrailingGlyphsTests.alpha(view)

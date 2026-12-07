@@ -4,6 +4,7 @@ import AppKit
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-11-23 (ask-3fda3b3a7e), softened: "opening a new tab in a pane with many tabs the end bit the text has a
@@ -14,7 +15,7 @@ import Testing
 ///
 /// Read from the layers' animations along the open (`MotionPath` and the parts' keyframes), as
 /// `TabInsertFrameStabilityTests` does; no window.
-@MainActor @Suite(.serialized) struct TabOpenRestFormTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct TabOpenRestFormTests {
     /// A layer's opacity at media time `time`: its model value, or what its opacity animations show then.
     static func opacity(_ layer: CALayer?, at time: CFTimeInterval) -> Float {
         guard let layer else { return 0 }

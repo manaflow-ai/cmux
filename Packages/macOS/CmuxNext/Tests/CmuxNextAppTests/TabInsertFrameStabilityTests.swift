@@ -4,13 +4,14 @@ import AppKit
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A selected tab opened at the end of a crowded strip moves with the strip's
 /// one insert tween. Sample Core Animation's deterministic paths rather than
 /// waiting for wall-clock frames, so a tab and the scroll cannot cross and
 /// rewrite the trailing edge while the new tab grows into view.
-@MainActor @Suite(.serialized) struct TabInsertFrameStabilityTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct TabInsertFrameStabilityTests {
     private struct Sample {
         let frameX: CGFloat
         let contentX: CGFloat

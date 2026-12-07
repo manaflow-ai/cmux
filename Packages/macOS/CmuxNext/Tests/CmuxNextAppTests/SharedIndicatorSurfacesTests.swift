@@ -8,6 +8,7 @@ import CmuxNextDesign
 @testable import CmuxNextSidebar
 @testable import CmuxNextTabs
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Every surface that shows a tab's or workspace's state draws the one shared indicator
@@ -15,7 +16,7 @@ import Testing
 /// a sidebar section item, the workspace and tab hover cards, and Home's agent rows. A workspace
 /// whose program reports work in progress shows it on each; a quiet one shows none.
 @MainActor
-struct SharedIndicatorSurfacesTests {
+@Suite(.designSettingsHeld) struct SharedIndicatorSurfacesTests {
     /// A store with one terminal tab; `busy` has its program report work in progress (an OSC 7501
     /// `working` record, `extra.program_status`). A plain shell command no longer shows busy by
     /// default (cx-ag5.6.5, `status.inferCommandBusy`).

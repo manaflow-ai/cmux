@@ -3,12 +3,13 @@ import AppKit
 @testable import CmuxNextHome
 @testable import MessagesLabHome
 @testable import MessagesLabSidebar
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-10-13 (cx-sya4n): blinking and pulsing lights give a teammate headaches. Under macOS
 /// Reduce Motion nothing in cmux may loop. The vendored Home transcript and conversation list
 /// cannot see `Motion`, and their typing dots breathed and pulsed forever whatever the setting said.
-@MainActor @Suite(.serialized) struct ReduceMotionLoopTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct ReduceMotionLoopTests {
     /// Every animation on `layer` and the layers under it (masks included) that repeats.
     static func loops(under layer: CALayer?, path: String = "") -> [String] {
         guard let layer else { return [] }

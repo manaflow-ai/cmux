@@ -2,11 +2,12 @@ import AppKit
 import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextSettings
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `ui.calm` (``CalmMode``): cmux.json reaches the live motion gates, the hover card gate and the
 /// hover fill, and turning it off gives back the user's own motion and hover card settings.
-@MainActor @Suite(.serialized) struct CalmModeSettingTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct CalmModeSettingTests {
     private func snapshot(_ ui: [String: JSONValue]) -> CmuxConfigSnapshot {
         CmuxConfigSnapshot.parse(.object(["ui": .object(ui)]), validDensities: [], validMetrics: [])
     }

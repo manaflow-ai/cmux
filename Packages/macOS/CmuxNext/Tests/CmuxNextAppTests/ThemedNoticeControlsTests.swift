@@ -7,6 +7,7 @@ import CmuxNextDaemon
 @testable import CmuxNextHistory
 @testable import CmuxNextTerminal
 import SwiftUI
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Theme sweep 3, batch F: notices and pages that still drew macOS's look in a themed room. The
@@ -14,7 +15,7 @@ import Testing
 /// restart notice's Report and Show Log were stock accessory buttons, and History and Bookmarks
 /// started in SwiftUI's label grays and system red until their host resolved the page's scope.
 /// Under a purple room each now draws the scope's tokens.
-@MainActor @Suite(.serialized) struct ThemedNoticeControlsTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct ThemedNoticeControlsTests {
     /// The app theme's tokens now: what a page's colors show before its host resolves.
     private static var app: ThemeTokens { ThemeSnapshot.tokens }
 

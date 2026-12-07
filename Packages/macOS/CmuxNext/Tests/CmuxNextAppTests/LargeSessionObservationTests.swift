@@ -11,6 +11,7 @@ import CmuxNextDesign
 @testable import CmuxNextMobileHost
 import CmuxNextSidebar
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A session of a ``SessionFixtureSize`` as a store fixture. `large` (the default) is the session of
@@ -133,7 +134,7 @@ struct LargeSessionFixture {
 /// each workspace in turn (``ObservationWakes``), and checks that (b) one tab's change wakes only that row's item and
 /// (c) no observer of the row is woken from more than one workspace. Deterministic: no GUI, no timing. Each case takes
 /// a ``SessionFixtureSize``: `large` by default, 826 workspaces with `CMUX_TEST_SESSION_SIZES=real`.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.designSettingsHeld, .serialized)
 struct LargeSessionObservationTests {
     /// O2 `SidebarSessionTreeFeed.swift:59`: the session tree's pass walked every workspace, screen, pane and tab in one
     /// observation, so an agent chat's session change in any workspace ran the whole pass under tracking again. Each

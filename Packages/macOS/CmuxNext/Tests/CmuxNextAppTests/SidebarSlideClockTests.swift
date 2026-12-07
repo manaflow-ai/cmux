@@ -5,12 +5,13 @@ import AppKit
 import CmuxNextTestSupport
 import CmuxNextWakeups
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-11-05: "If we had a proper animation system, everything moves as one, as one." The sidebar's slide steps on
 /// the window's motion clock, the one the panes' springs step on, so each of its frames and theirs land in the same
 /// frame; on an AppKit animation timer of its own the two drifted apart.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct SidebarSlideClockTests {
     /// Waits until `done` holds (the slide ran and landed), or 10 s pass; the test's own checks then say what is wrong.
     private static func settle(_ done: () -> Bool) async {

@@ -1,12 +1,13 @@
 import AppKit
 @testable import CmuxNextTabs
 import CmuxNextDesign
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Debug Settings prototypes for a busy tab's indicator. Instant remains the
 /// default so a release build and an untouched Debug Settings store preserve
 /// the existing one-frame behavior.
-@MainActor @Suite(.serialized) struct TabLoadingAnimationTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct TabLoadingAnimationTests {
     @Test func debugToggleListsTheDefaultAndPrototypeVariants() throws {
         #expect(TabTunables.loadingAnimation.defaultValue == .instant)
         let descriptor = TabTunables.loadingAnimation.descriptor

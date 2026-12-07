@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-11 (8:04 PM screenshot: Home, six pinned rows, then the "Workspaces" heading): "spacing here is not
@@ -11,7 +12,7 @@ import Testing
 /// and a text-only title), one glyph center line (the pins center under Home's glyph,
 /// https://github.com/manaflow-ai/cmux/issues/42431) and one title column. No label sits between the pins and the list: the first workspace
 /// row is the next row under the last pin (https://github.com/manaflow-ai/cmux/issues/42373).
-@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarTopRowsRhythmTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct SidebarTopRowsRhythmTests {
     nonisolated struct Case: CustomTestStringConvertible, Sendable {
         var preset: DensityPreset
         var density: SidebarDensity

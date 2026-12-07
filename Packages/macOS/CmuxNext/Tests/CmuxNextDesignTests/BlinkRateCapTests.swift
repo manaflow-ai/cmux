@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextDesign
+import CmuxNextDesignTestSupport
 import Testing
 import CmuxNextDesignTokens
 
@@ -7,7 +8,7 @@ import CmuxNextDesignTokens
 /// every on-off-on cycle of an opacity flash lasts at least 0.5 s, also at the fastest Debug
 /// Settings loop periods and the fast animation speed. The pane attention ring blinked about
 /// three times a second (0.3 s per blink) and the flash verb faster.
-@MainActor @Suite(.serialized) struct BlinkRateCapTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct BlinkRateCapTests {
     static let shortestCycle: TimeInterval = 0.5
 
     /// The shortest on-off-on cycle of an opacity animation, in seconds; nil when it never

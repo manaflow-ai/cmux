@@ -4,6 +4,7 @@ import CmuxNextBrowserCore
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lucas 2026-11-16: match Helium's toolbar pixel for pixel at Compact (Helium's size): the reload glyph draws 14 px tall,
@@ -11,7 +12,7 @@ import Testing
 /// The omnibar's search glyph and text were Helium's too (12 px, and 10 px capitals). The field reads as a tab now, in
 /// both address bar layouts (Lucas 2026-12-04): the glyph draws in a tab icon's box, and the text is the tab title's.
 /// The density's own omnibar font (`OmnibarMetrics(tokens:)`) keeps Helium's capitals as a value chrome no longer draws.
-@MainActor @Suite(.serialized, .closesItsWindows) struct HeliumToolbarSizeTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct HeliumToolbarSizeTests {
     @Test(arguments: DensityPreset.allCases)
     func reloadMatchesHeliumScaledAndTheFieldTakesTheTabsIconAndText(preset: DensityPreset) throws {
         let design = DesignSettings.shared

@@ -7,13 +7,14 @@ import CmuxNextBridge
 @testable import CmuxNextLayout
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-11-07: "you have a thing that you already dragged, and yet you're playing the closed tab
 /// animation. You should play no animation there." A tab that moves to another pane is not closed:
 /// its source strip drops it with no close, and a pane the move empties leaves in the move's turn,
 /// together with the tab showing in its new pane, not one daemon echo later after an empty pane.
-@Suite(.serialized, .closesItsWindows)
+@Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 @MainActor struct TabMoveDepartureTests {
     static func hasDisplay() -> Bool { !NSScreen.screens.isEmpty }
 

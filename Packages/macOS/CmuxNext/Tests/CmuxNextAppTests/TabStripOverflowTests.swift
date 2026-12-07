@@ -2,12 +2,13 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Tab Overflow (cx-kp9b4) on a real strip in a window: crowded Shrink tabs stop at a minimum that keeps
 /// part of the title and then scroll; Scroll keeps tabs at 7/10 of the max width and scrolls; a crowded strip
 /// scrolls with no banner, and wheel, trackpad and selection move it.
-@MainActor @Suite(.serialized, .closesItsWindows) struct TabStripOverflowTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TabStripOverflowTests {
     private struct Harness {
         let window: NSWindow
         let strip: TabStripView

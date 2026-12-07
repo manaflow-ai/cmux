@@ -5,6 +5,7 @@ import CmuxNextDesign
 @testable import CmuxNextLayout
 import CmuxNextSettings
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Unread rings from classic (Lawrence, 2026-10-20): what classic's ring and dismiss flash had
@@ -13,7 +14,7 @@ import Testing
 /// `paneFlashOnTyping`) keeps typing from flashing; the ring and the flash glow as classic's did
 /// (0.35 opacity, 3 pt at rest; 0.6, 6 pt in the flash); the color defaults to the theme accent
 /// (Leo, 2026-10-21: themed, never a fixed blue).
-@MainActor @Suite(.serialized) struct UnreadRingClassicFlashTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct UnreadRingClassicFlashTests {
     static func unreadTab() throws -> (NotificationCenterService, TabModel) {
         _ = NSApplication.shared
         let store = DaemonStore()

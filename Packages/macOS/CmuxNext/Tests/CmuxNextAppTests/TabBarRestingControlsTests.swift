@@ -5,6 +5,7 @@ import CmuxNextDesign
 import CmuxNextDesignTokens
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The tab bar's trailing end. Leo (2026-10-19) had its controls show muted at rest; Lawrence
@@ -17,7 +18,7 @@ import Testing
 /// show muted at rest in the room they keep. Since the user's 2026-11-15 ask ("by default, all buttons should be
 /// visible, not fade into view on hover"), every rule above is Minimal Mode's (`sidebar.minimal`); by default the
 /// plus and the pins always show.
-@MainActor @Suite(.serialized, .closesItsWindows) struct TabBarRestingControlsTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TabBarRestingControlsTests {
     /// Turns Minimal Mode on or off for one test; the returned closure puts the shared setting back.
     private static func minimalMode(_ on: Bool) -> () -> Void {
         let saved = DesignSettings.shared.sidebarSections

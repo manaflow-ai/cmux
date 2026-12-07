@@ -3,13 +3,14 @@ import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// https://github.com/manaflow-ai/cmux/issues/39956: at Default density the sidebar draws the Codex desktop sidebar's
 /// rows (30 pt, no gap, 8 pt content padding, 10 pt corner; measured in https://github.com/manaflow-ai/cmux/issues/28793),
 /// every other density keeps its own; one list is headed "Workspaces"; titles take a softer ink that still reads on
 /// every fill; and the neutral fills are Codex's.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.designSettingsHeld, .serialized)
 struct SidebarCodexMatchTests {
     static func ws(_ id: String) -> SidebarWorkspace { SidebarWorkspace(id: WorkspaceID(id), title: id) }
 

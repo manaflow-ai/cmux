@@ -1,12 +1,13 @@
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextDesignTestSupport
 import Testing
 import AppKit
 
 /// The footer's Live button (RFD 0141 phase 1): right after the profile avatar, never over Search or the Spaces dots'
 /// start, hidden by `sidebar.showLiveToggle` (off by default: Leo 2026-11-25 didn't want it on by default), a click runs
 /// `onLiveToggle`, and the right-click menu lists people.
-@MainActor @Suite(.serialized) struct SidebarLiveToggleTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct SidebarLiveToggleTests {
     private static func make(spaces: SpacesPosition, showToggle: Bool = true) -> (SidebarView, NSWindow) {
         _ = NSApplication.shared
         let design = DesignSettings.shared

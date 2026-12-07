@@ -1,13 +1,14 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The sidebar's top control lines up with what sits below it (Leo 2026-11-07: "the top of the sidebar
 /// with the subsequent elements below (workspaces and their notification symbols, then the search
 /// icon)"): the titlebar row's + centers on the trailing column that the rows' status marks, their
 /// unread dots and footer Search share, at every density and sidebar width.
-@MainActor @Suite(.serialized) struct TopRowSidebarColumnTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct TopRowSidebarColumnTests {
     @Test(arguments: DensityPreset.allCases) func thePlusCentersOnTheTrailingColumn(_ preset: DensityPreset) {
         _ = NSApplication.shared
         let saved = DesignSettings.shared.densityTokens

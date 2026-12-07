@@ -4,13 +4,14 @@ import CmuxNextBridge
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// While the display sleeps nothing draws, so an AppKit animation never advances: a sidebar row
 /// inserted then (a session seeded over the socket) stayed at alpha 0 until Reduce Motion was
 /// turned on. An animation completes or is skipped when nothing draws, and one already running
 /// when the display goes to sleep ends at once.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct SidebarInsertWhileDisplayAsleepTests {
     /// The local machine's section with the workspaces `ids`.
     private static func sections(_ ids: [Int]) -> [CmuxNextSidebar.SidebarSection] {

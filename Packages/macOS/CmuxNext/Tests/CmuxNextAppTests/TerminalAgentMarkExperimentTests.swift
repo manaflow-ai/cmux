@@ -1,11 +1,12 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextTabs
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `experiments.terminalAgentMark` (off by default): the tab strip reads it with its metrics, so flipping the switch
 /// redraws live, and the rounded-square image is cached apart from the bare mark.
-@MainActor @Suite(.serialized) struct TerminalAgentMarkExperimentTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct TerminalAgentMarkExperimentTests {
     @Test func metricsFollowTheSwitch() {
         let before = DesignSettings.shared.terminalAgentMarks
         defer { DesignSettings.shared.terminalAgentMarks = before }

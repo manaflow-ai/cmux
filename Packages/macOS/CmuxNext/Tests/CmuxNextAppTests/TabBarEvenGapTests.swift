@@ -4,6 +4,7 @@ import CmuxNextDesign
 import CmuxNextDesignTokens
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-30: "the space above/below the tabs in tabbar (needs to be even with space under the omnibar)". One
@@ -15,7 +16,7 @@ import Testing
 /// The views are the app's own (`TabStripView` over `BrowserChromeView`, stacked as a pane stacks them) in a 2x window, so
 /// a half-point gap measures as itself on a 1x fleet display. Every built-in density, a custom one, a lower pane's strip and
 /// the window's top row (under the lit rim, as the app lays it), in dark and in light.
-@MainActor @Suite(.serialized, .closesItsWindows) struct TabBarEvenGapTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TabBarEvenGapTests {
     /// Every built-in density and a custom one with a wider strip padding than any built-in. Nonisolated: the test's
     /// arguments are read before it runs on the main actor.
     nonisolated static var densities: [DensityTokens] {

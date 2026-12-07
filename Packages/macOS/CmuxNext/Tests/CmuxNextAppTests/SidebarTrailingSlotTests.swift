@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-10-29, on the sidebar's right edge (a hovered row's ⋮ ⌄ ✕ over rows with a red ⓘ and blue unread dots): "I SAID
@@ -9,7 +10,7 @@ import Testing
 /// steps one `trailingSlotPitch`. A hovered row stepped 22 pt to its chevron and 20 pt to its menu; a row badge floored
 /// its x to whole points, so at a fractional sidebar width its dot sat up to a point left of the ✕ above it. The widths
 /// here are fractional on purpose: a sidebar is dragged to any width. Each case prints a `TRAILSLOT|` line.
-@MainActor @Suite(.serialized) struct SidebarTrailingSlotTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct SidebarTrailingSlotTests {
     typealias T = SidebarTrailingColumnTests
 
     nonisolated struct Look: CustomTestStringConvertible, Sendable {

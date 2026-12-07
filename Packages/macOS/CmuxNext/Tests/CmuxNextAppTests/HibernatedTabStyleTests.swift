@@ -2,12 +2,13 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A hibernated tab looks as Chrome draws a discarded (Memory Saver) tab
 /// (`chrome/browser/ui/views/tabs/tab/tab_icon.cc`): the favicon shrinks to 14 of
 /// 16 points inside a circle, a dotted ring surrounds it, and nothing is dimmed.
-@MainActor @Suite(.serialized) struct HibernatedTabStyleTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct HibernatedTabStyleTests {
     private func item(dormant: Bool) -> TabItem {
         var item = TabItem(id: TabID("page"), title: "Example")
         item.isDormant = dormant

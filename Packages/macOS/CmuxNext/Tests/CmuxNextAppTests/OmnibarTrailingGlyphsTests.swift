@@ -4,6 +4,7 @@ import CmuxNextBrowserCore
 @testable import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lucas 2026-11-18, measured on screen: "the extensions icon on compact should be 2px taller. its currently at 14px",
@@ -17,7 +18,7 @@ import Testing
 /// acutally be 0.5px smaller": 13.5 pt at Compact. Measured from the drawn pixels at 2x as he measures: the rows from the first lit one to the last.
 /// Helium and Chrome were measured the same way from their windows (2026-11-18): Helium's star 24 rows with 207 px² of
 /// ink, Chrome's star 30 rows, both apps' puzzle 32 rows and ⋮ 24 rows by 6 columns.
-@MainActor @Suite(.serialized, .closesItsWindows) struct OmnibarTrailingGlyphsTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct OmnibarTrailingGlyphsTests {
     /// Each pixel's alpha at 2x, rows top to bottom.
     static func alpha(_ view: NSView) throws -> [[Double]] {
         view.layoutSubtreeIfNeeded()

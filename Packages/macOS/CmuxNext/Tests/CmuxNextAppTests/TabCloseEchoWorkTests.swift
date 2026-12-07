@@ -3,6 +3,7 @@ import AppKit
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Close case A (Lawrence cmux-ad m49, "A: animate the tab strip"): while a closed tab slides out, the observation's echo
@@ -13,7 +14,7 @@ import Testing
 ///
 /// The echo check needs the strip in a window, and the close slides only in a window on a screen
 /// (`Motion.canAnimate`), so this needs a display worker (`--display`); without a screen it is skipped.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .timeLimit(.minutes(3)), .closesItsWindows)
 struct TabCloseEchoWorkTests {
     static func hasDisplay() -> Bool { !NSScreen.screens.isEmpty }
 

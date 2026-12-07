@@ -6,6 +6,7 @@ import CmuxNextDesignTokens
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A paint hold keeps the outgoing page where it showed in the pane. A chat whose tools share the tab row fills the
@@ -13,7 +14,7 @@ import Testing
 /// the outgoing page it keeps followed it: the chat moved down by the strip's height with its transcript and composer
 /// laid out at the old height (the composer cut off at the bottom), and back on the chat it drew one frame laid out at
 /// the shorter height before it snapped down (Leo 2026-11-15: "there is layout shift here... why...").
-@MainActor @Suite(.serialized) struct PaneHoldKeepsPlaceTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct PaneHoldKeepsPlaceTests {
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
     }

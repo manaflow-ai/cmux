@@ -4,6 +4,7 @@ import AppKit
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence, cmux-ad m49 (2026-11-07): "A: animate the tab strip". A tab that is not its pane's last (close case A,
@@ -17,7 +18,7 @@ import Testing
 /// (`MotionPath.value(at:)`, the render server's own evaluation), not at real time. The strip lives in the app's pane
 /// content (`PaneContentView`) in no window: `Motion.canAnimate` lets a view in no window animate as one on screen
 /// does, so these run on any worker.
-@MainActor @Suite(.serialized) struct TabCloseMotionTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct TabCloseMotionTests {
     struct Rig {
         let model: TabStripModel
         let pane: PaneContentView

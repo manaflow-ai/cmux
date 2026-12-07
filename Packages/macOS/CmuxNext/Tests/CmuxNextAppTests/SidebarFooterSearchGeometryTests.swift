@@ -1,11 +1,12 @@
 import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 import AppKit
 
 /// Footer Search geometry stays reachable in every pinned-row shape: empty, fitting, and overfull.
-@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarFooterSearchGeometryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct SidebarFooterSearchGeometryTests {
     nonisolated enum WidthKind: String, CaseIterable, Sendable { case minimum, `default`, wide }
 
     nonisolated struct Case: Sendable, CustomTestStringConvertible {

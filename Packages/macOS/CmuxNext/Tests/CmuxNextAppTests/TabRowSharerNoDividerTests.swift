@@ -4,6 +4,7 @@ import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-13 (msg 31502), on a full-width hairline under the docked Home's search, filter and compose
@@ -11,7 +12,7 @@ import Testing
 /// pane's tab row (``PaneTabRowSharing``) and its content fills the pane from the top, so a line under the strip cuts
 /// through its header. The divider leaves such a pane out (``TabStripView/meetsToolbar``), as it leaves out a browser
 /// whose omnibar meets its tabs (`TabRowDividerOverToolbarTests`), at every density.
-@MainActor @Suite(.serialized, .closesItsWindows) struct TabRowSharerNoDividerTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TabRowSharerNoDividerTests {
     /// Content that draws `need` points of tools in the tab row, as the docked Home does.
     final class RowSharer: NSView, PaneTabRowSharing {
         let need: CGFloat

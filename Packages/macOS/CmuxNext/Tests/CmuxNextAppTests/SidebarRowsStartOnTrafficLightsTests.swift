@@ -2,6 +2,7 @@ import CoreGraphics
 @testable import CmuxNextDesign
 import CmuxNextSettings
 @testable import CmuxNextSidebar
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lucas 2026-11-24 (screenshot, a line down the left edge): the red traffic light started at 14 pt, Home's house at
@@ -9,7 +10,7 @@ import Testing
 /// whole row moves, not only the glyph, so the house centers under the light. Every row's first glyph and text-only title
 /// start where the house does: the fill moves (`SidebarRowTuning.outerInset`), and the content inset inside it stays
 /// the tab's icon inset.
-@MainActor @Suite(.serialized) struct SidebarRowsStartOnTrafficLightsTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct SidebarRowsStartOnTrafficLightsTests {
     @Test(arguments: DensityPreset.allCases)
     func homesHouseCentersUnderTheRedLight(preset: DensityPreset) {
         let design = DesignSettings.shared

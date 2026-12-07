@@ -7,13 +7,14 @@ import CmuxNextBridge
 import CmuxNextDesign
 import CmuxNextRemote
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo (2026-11-06): "why would it be doing anything inside a chat if the chat itself is
 /// thinking?" A chat of another machine has no turn state of this Mac's, so it rang while it
 /// worked. This Mac's acpmux has that chat's row from its acpmux peer (`peer`): when that peer is
 /// the chat's machine and the row is live, its working state stops the ring as a local chat's does.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.designSettingsHeld, .serialized)
 struct RemoteThinkingChatRingTests {
     static let session = "remote-thinking-s1"
 

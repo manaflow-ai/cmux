@@ -2,13 +2,14 @@ import AppKit
 @testable import CmuxNextApp
 import CmuxNextDesign
 import CmuxNextPages
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The Updated card's frame is its page's CSS height times the page zoom. A live `app.uiScale` change
 /// zooms the page without a new size report (the CSS height stays), so the island takes the last report
 /// again at the new zoom: a 48 px card at 1.25 is 60 points, not the 48 it was at 1.0 (DEV readback).
 @MainActor
-@Suite(.serialized)
+@Suite(.designSettingsHeld, .serialized)
 struct UpdatedCardLiveScaleTests {
     @Test func aLiveScaleChangeResizesTheCardWithoutANewReport() async throws {
         _ = NSApplication.shared

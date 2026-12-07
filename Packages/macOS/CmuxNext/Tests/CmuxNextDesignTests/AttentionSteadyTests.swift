@@ -1,12 +1,13 @@
 import QuartzCore
 @testable import CmuxNextDesign
+import CmuxNextDesignTestSupport
 import Testing
 import CmuxNextDesignTokens
 
 /// The opt-in steady ring (blink is the default style) is clearly visible and arrives with
 /// one short soft pulse (Leo, 2026-10-14: the steady ring settled at the old faint resting
 /// level, so a new notification barely showed; steady, no blink, one small fast pulse at most).
-@MainActor @Suite(.serialized) struct AttentionSteadyTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct AttentionSteadyTests {
     private var steady: AttentionSettings {
         var settings = AttentionSettings()
         settings.style = .steady

@@ -4,13 +4,14 @@ import CmuxNextDesign
 @testable import CmuxNextSettings
 import CmuxNextSidebar
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 @testable import CmuxNextApp
 
 /// Leo (2026-10-21): the sidebar prototypes are "not even, like, plugins. They're just toggles in the
 /// app store area". Each card's Get writes its key, the sidebar's readers follow the key with the
 /// Debug tunable off (as in Release), and Remove puts the key back to off.
-@MainActor @Suite(.serialized) struct SidebarPrototypeStoreCardsTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct SidebarPrototypeStoreCardsTests {
     static let cards: [(id: String, reads: @MainActor () -> Bool)] = [
         ("sidebar.workspacesAsTabs", { SidebarTunables.workspacesAsTabsOn }),
         ("sidebar.chromeGroups", { SidebarTunables.groupChromeShapeOn }),

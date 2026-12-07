@@ -5,6 +5,7 @@ import CmuxNextDesignTokens
 @testable import CmuxNextLayout
 import CmuxNextSettings
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo, 2026-11-19: "just have them be highlights." The active pane highlight color is
@@ -12,7 +13,7 @@ import Testing
 /// the color the focused pane's ring draws, whatever `focusRing.contrast` says; panes without
 /// focus draw no ring; "theme" (or null) goes back to the theme's focus color.
 @MainActor
-@Suite(.closesItsWindows, .serialized)
+@Suite(.designSettingsHeld, .closesItsWindows, .serialized)
 struct FocusRingColorSettingTests {
     final class Panes: LayoutPaneContentProvider {
         func makeContentView(for pane: PaneID) -> NSView { NSView() }

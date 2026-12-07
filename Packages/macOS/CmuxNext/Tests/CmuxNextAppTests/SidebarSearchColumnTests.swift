@@ -1,11 +1,12 @@
 import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-11-01: "make this more aligned with teh search". Measure the drawn dot and the
 /// actual end action against Search, including the legacy unread style and idle rows with counts.
-@MainActor @Suite(.serialized) struct SidebarSearchColumnTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct SidebarSearchColumnTests {
     typealias T = SidebarTrailingColumnTests
 
     @Test(arguments: DensityPreset.allCases, SidebarDensity.allCases)

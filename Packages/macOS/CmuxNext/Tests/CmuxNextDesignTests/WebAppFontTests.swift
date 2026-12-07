@@ -3,13 +3,14 @@ import AppKit
 import CmuxNextDesignTokens
 import CmuxTheme
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 import WebKit
 
 /// `appearance.appFont` reaches every cmux web page through the one web theme (``WebTheme``): its
 /// stack becomes the page's `--font-ui` live, under the page's inline styles (a chat Interface Font
 /// the person picked keeps winning in the chat), and unset gives the page its own system stack back.
-@MainActor @Suite(.serialized) struct WebAppFontTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct WebAppFontTests {
     @MainActor final class Loader: NSObject, WKNavigationDelegate {
         var done: CheckedContinuation<Void, Never>?
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

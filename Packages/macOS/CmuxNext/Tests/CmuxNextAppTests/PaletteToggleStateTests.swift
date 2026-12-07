@@ -8,6 +8,7 @@ import CmuxNextLayout
 @testable import CmuxNextSettings
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 // CmuxNextLayout has its own PaneID; the daemon tree takes the daemon's.
@@ -17,7 +18,7 @@ private typealias DaemonPaneID = CmuxNextDaemon.PaneID
 /// are very confusing, since we don't know the current state"). Each toggle bound by
 /// `AppActions.bind` reports the state of the key window or focused pane it would flip, and the
 /// report follows the real state, on and off.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.designSettingsHeld, .serialized)
 struct PaletteToggleStateTests {
     private static func state(_ id: ActionID, _ services: AppServices) -> Bool? {
         services.registry.action(for: id)?.paletteState?()

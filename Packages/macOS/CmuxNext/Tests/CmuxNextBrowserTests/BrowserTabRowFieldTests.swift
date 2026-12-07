@@ -2,13 +2,14 @@ import AppKit
 @testable import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A browser chrome's address field in the pane's tab row (``BrowserTabRowField``, `OmnibarPlacement`): the field
 /// starts after Back, Forward and Reload on a browser tab and is 300 pt wide there, also with the keyboard. A row
 /// with no page behind it (a New Tab page's, a terminal's) shows no buttons and starts its field where the first tab
 /// did. The field stays in its own row where the tab row has no room for the buttons, the field and two whole tabs.
-@MainActor @Suite(.serialized, .closesItsWindows) struct BrowserTabRowFieldTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct BrowserTabRowFieldTests {
     /// The layout; nil puts it back.
     static func placement(_ value: OmnibarPlacement?) { DesignSettings.shared.browserAddressBarLayout = value ?? .separate }
 

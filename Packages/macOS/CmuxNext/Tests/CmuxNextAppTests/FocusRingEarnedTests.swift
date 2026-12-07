@@ -6,6 +6,7 @@ import CmuxNextDesignTokens
 @testable import CmuxNextLayout
 import CmuxNextSettings
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-11-06, on a ring that stayed lit around a pane he was not touching, flickering:
@@ -14,7 +15,7 @@ import Testing
 /// TURNING IT OFF THIS IS NOT WORKING". Only the person's keys earn the focus ring; a click on
 /// the focused pane or Escape takes it away at once; Toggle Focus Ring turns every pane ring off.
 @MainActor
-@Suite(.closesItsWindows, .serialized, .inTreePagesOff)
+@Suite(.designSettingsHeld, .closesItsWindows, .serialized, .inTreePagesOff)
 struct FocusRingEarnedTests {
     final class Panes: LayoutPaneContentProvider {
         func makeContentView(for pane: PaneID) -> NSView { NSView() }

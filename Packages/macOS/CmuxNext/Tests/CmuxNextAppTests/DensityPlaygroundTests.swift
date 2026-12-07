@@ -8,6 +8,7 @@ import CmuxNextSettings
 import CmuxNextSettingsWindow
 @testable import CmuxNextSidebar
 @testable import CmuxNextTabs
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The Density Playground (Lawrence 2026-11-17: "make a density playground cmd shift p thing so i can fine tune every
@@ -16,7 +17,7 @@ import Testing
 /// Every value it lists must reach what chrome draws (vertical tabs: the sidebar's rows and a pane's vertical tab
 /// list; horizontal tabs: the strip; the rest), a custom density must survive a restart and apply, and the built-ins
 /// must never change.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.designSettingsHeld, .serialized)
 struct DensityPlaygroundTests {
     // MARK: Every value reaches its view
 

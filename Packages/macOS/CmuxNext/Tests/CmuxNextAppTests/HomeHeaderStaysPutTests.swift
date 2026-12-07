@@ -4,6 +4,7 @@ import CmuxNextDesignTokens
 @testable import CmuxNextHome
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The user, 2026-11-19 (msg 42221): "more than traffic lights btw, stuff in the home imessage chief ui shifts around too".
@@ -12,7 +13,7 @@ import Testing
 /// appearance change, its titlebar's layout) the search field, the filter button and the list under them moved with
 /// them: 3 px in his recording. With one owner of the lights (`TrafficLightsOwner`) the lights stay on the top row's line,
 /// and so does everything Home lays out from them.
-@MainActor @Suite(.serialized, .closesItsWindows) struct HomeHeaderStaysPutTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct HomeHeaderStaysPutTests {
     @Test(arguments: [DensityPreset.compact, .spacious])
     func homesHeaderNeverMovesFromFrameToFrame(density: DensityPreset) throws {
         _ = NSApplication.shared

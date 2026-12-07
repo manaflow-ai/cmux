@@ -4,13 +4,14 @@ import CmuxNextDesign
 import CmuxNextDesignTokens
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The gooey tabs' strip (plans/cmux-next/gooey-tabs.md). Leo: "my argument is spunk ... built it out ultra fully and
 /// rigorously so we can have some fun with it." Off stays pixel- and motion-identical to today; on, one selection blob
 /// per strip runs one keyframed path animation per layer, retargets from what shows, holds still under reduced
 /// motion, and plans in the same FFI calls at any tab count.
-@MainActor @Suite(.serialized, .closesItsWindows) struct GooStripTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct GooStripTests {
     /// A strip whose selected tab runs into the card (the flush corner pinned on, Default's density), with `level`.
     final class Harness {
         let window: NSWindow

@@ -3,13 +3,14 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A new window has no title strip (user, 2026-11-04: "we have a header now; we should not have a
 /// header"). With the default `window.titlebar` the workspace-name strip is hidden and has no
 /// height, and the content column reaches the window's top edge under the transparent titlebar,
 /// where the traffic lights sit on the sidebar's header row. Rects are in window coordinates (y up).
-@MainActor @Suite(.closesItsWindows, .serialized) struct DefaultWindowNoTitleStripTests {
+@MainActor @Suite(.designSettingsHeld, .closesItsWindows, .serialized) struct DefaultWindowNoTitleStripTests {
     @Test func theDefaultWindowHasNoTitleStrip() throws {
         let design = DesignSettings.shared
         let before = (design.titlebar, design.tabBarPosition)

@@ -2,13 +2,14 @@ import AppKit
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
 import Observation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `PaneChromeMetrics.current` is kept by `Metrics.memo.paneChrome` (`TokenMemo`): about 21% of a live resize's
 /// `ShellWindow.setFrame` re-derived it on every read (other Mac samples, 2026-11-24). The cache must never serve a value
 /// a fresh derivation would not give, and a read answered from it must still register the Observation dependency a view
 /// laid out with it relies on to lay out again when a setting changes.
-@MainActor @Suite(.serialized) struct PaneChromeMetricsCacheTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct PaneChromeMetricsCacheTests {
     // Nonisolated: onChange runs outside the main actor (this target is main-actor by default).
     private nonisolated final class Flag: @unchecked Sendable { var raised = false }
 

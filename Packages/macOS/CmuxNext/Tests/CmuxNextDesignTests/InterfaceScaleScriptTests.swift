@@ -2,10 +2,11 @@
 import CmuxNextDesignTokens
 import CoreGraphics
 import JavaScriptCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The page sizing token must receive the host's complete page zoom, including Agent Chat Zoom.
-@MainActor @Suite struct InterfaceScaleScriptTests {
+@MainActor @Suite(.designSettingsHeld) struct InterfaceScaleScriptTests {
     @Test func aQueuedScalePushKeepsTheZoomTheRendererActuallyShows() throws {
         let context = try #require(JSContext())
         context.evaluateScript("""

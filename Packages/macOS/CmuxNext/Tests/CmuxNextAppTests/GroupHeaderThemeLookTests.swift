@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxTheme
+import CmuxNextDesignTestSupport
 import Testing
 
 /// cg-design-judge's sidebar Thunderdome (2026-10-14, cx-7yywz): the solid pastel group bands are the
@@ -10,7 +11,7 @@ import Testing
 /// from the theme. Debug Settings offers quieter headers (`sidebar.groupHeader`: the name and the
 /// group's color line, the name tinted, or a faint wash), and the group palette (`sidebar.groupPalette`) offers the
 /// theme's colors; the band and pure glass stay the default (`GroupPaletteDefaultTests`).
-@MainActor @Suite(.serialized) struct GroupHeaderThemeLookTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct GroupHeaderThemeLookTests {
     typealias Fixture = GroupPaletteDefaultTests
 
     /// Catppuccin Latte's terminal palette.

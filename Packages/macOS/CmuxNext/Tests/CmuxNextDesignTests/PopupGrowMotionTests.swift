@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextDesign
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-10-20 (screen recording of Home's "Chief" pill popover: "animation needs to be
@@ -9,7 +10,7 @@ import Testing
 /// did not show, and grew it from 0.97 on a 0.135 s spring, too small and short to read as
 /// coming out of the pill. Native popup owners now open at once, with no opacity or transform
 /// entrance; every close may still fade and shrink toward its anchor.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PopupGrowMotionTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct PopupGrowMotionTests {
     private static let pivot = CGPoint(x: 150, y: 200)
 
     /// A borderless window on screen, at alpha 0 as a popup owner leaves it before an open.

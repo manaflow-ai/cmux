@@ -5,6 +5,7 @@ import CmuxNextDesign
 @testable import CmuxNextLayout
 @testable import CmuxNextTerminal
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// FRAME OWNER REFACTOR S1B, #34380's key turn under Reduce Motion (and with pane animations off). The key's turn holds
@@ -26,7 +27,7 @@ import Testing
 /// The rig's driver is manual: the test ends the key's turn and steps the one frame tick. For its last press it ends no
 /// turn and steps the ticks of the wait's bound.
 @MainActor
-@Suite(.serialized, .closesItsWindows)
+@Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct KeyResizeReduceMotionKeyTurnTests {
     typealias Ground = PaneGroundCoversPaneTests
 

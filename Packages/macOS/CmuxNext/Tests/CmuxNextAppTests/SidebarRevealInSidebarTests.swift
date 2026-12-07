@@ -6,6 +6,7 @@ import CmuxNextActions
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Reveal Workspace in Sidebar (Lawrence msg 20167: "we need a cmd shift p command like focus in sidebar/scroll to in
@@ -14,7 +15,7 @@ import Testing
 /// that hide the row open, the row scrolls into the middle of the list and flashes, and keyboard focus stays put.
 /// Reveal and Focus (`sidebar.revealAndFocusWorkspace`) then moves focus to the list through Focus Sidebar; the last
 /// test runs both actions through the App's own bindings.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct SidebarRevealInSidebarTests {
     static let local = SidebarMachine(id: .local, name: "This Mac", kind: .local)
 
