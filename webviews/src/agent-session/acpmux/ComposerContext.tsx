@@ -1479,7 +1479,10 @@ export function ComposerContext({
           )}
           {started && placeControl}
           {!started && newTabPlaceControl}
-          {cloudOptionsShown && runMode?.cloudOptions && cloudSignedIn === true && (
+          {/* Whenever Cloud is picked: never waiting on the account read (cloudSignedIn is unknown until the app's list
+              answers, and again after a team change or a refused read, which hid this button at random:
+              https://github.com/manaflow-ai/cmux/issues/76080). A send signs in first when it must. */}
+          {cloudOptionsShown && runMode?.cloudOptions && (
             // This Mac's folder going to Cloud: the variables section reads its .env names.
             <CloudOptionsMenu {...runMode.cloudOptions} cwd={localOnCloud ? pickedFolder : undefined} />
           )}

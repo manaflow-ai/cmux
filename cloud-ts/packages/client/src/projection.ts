@@ -14,6 +14,7 @@ import {
   watch,
 } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
 import type {
@@ -36,6 +37,7 @@ import {
   PROJECTION_LIST_ENTRIES,
   PROJECTION_READ_BYTES,
   PROJECTION_CHANGED_DIRS,
+  folderHome,
 } from "@cloud-ts/protocol/ext/folder";
 import type { CloudClient, LiveSocket } from "./index.ts";
 
@@ -62,7 +64,10 @@ import type { CloudClient, LiveSocket } from "./index.ts";
 // repository of a linked worktree (`git worktree add`). There `.git` is a file that names a
 // directory of this computer, which no machine has. The machine is shown a `.git` directory
 // instead, made of the worktree's own git directory over the repository's (`gitLayers`): git
-// on the machine finds a whole repository, and what it writes stays on the machine.
+// on the machine finds a whole repository, and what it writes stays on the machine. That holds
+// for the folder itself and for every worktree inside it: a folder that holds many worktrees of
+// one repository (where a person starts their agents, each making its own) is a folder of
+// working repositories on the machine too, not of `.git` files naming paths it does not have.
 
 export class ProjectionError extends Error {
   constructor(
@@ -130,7 +135,45 @@ const GIT_OWN_HIDDEN = new Set(["commondir", "gitdir"]);
 /** The repository's record of its worktrees: the machine has the one, as its `.git`. */
 const GIT_COMMON_HIDDEN = new Set(["worktrees"]);
 
+/** A repository's `config` bigger than this is served as it is. */
+const GIT_CONFIG_MAX = 4 * 1024 * 1024;
+/**
+ * A repository's `config` as a machine is shown it: without what names a program only this computer has. A remote's
+ * `vcs` names a remote helper (`git-remote-<vcs>`, a gate installed here): on the machine, which has no such program,
+ * every fetch and push of that remote failed ("'remote-ghgate' is not a git command"), where git without it talks to
+ * the remote's URL itself. Null when nothing is left out.
+ */
+export function machineGitConfig(text: string): string | null {
+  let remote = false;
+  let changed = false;
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    const head = /^\s*\[\s*([^\]\s"]+)/.exec(line);
+    if (head) remote = head[1]!.toLowerCase() === "remote";
+    else if (remote && /^\s*vcs\s*=/i.test(line)) {
+      changed = true;
+      continue;
+    }
+    out.push(line);
+  }
+  return changed ? out.join("\n") : null;
+}
+/** Whether `rel` is a repository's own `config` (`.git/config`, in the folder or below it). */
+const isGitConfig = (rel: string) => {
+  const at = gitSplit(rel);
+  return at !== null && at.inner.length === 1 && at.inner[0] === "config";
+};
+
 const badPart = (p: string) => !p || p === "." || p === ".." || p.includes("\0") || p.includes("/");
+/** Where `.git` is in `rel`: the directory that holds it, and the names below it; null when no part of `rel` is `.git`. */
+function gitSplit(rel: string): { base: string; inner: string[] } | null {
+  if (!rel) return null;
+  const parts = rel.split("/");
+  const i = parts.indexOf(".git");
+  return i < 0 ? null : { base: parts.slice(0, i).join("/"), inner: parts.slice(i + 1) };
+}
+/** Directories whose `.git` was looked at, remembered; past this the memory starts over. */
+const LAYERS_MAX = 10_000;
 
 /** One folder of this computer, as a machine may read it. */
 /** How many levels above an asked directory a listing answer looks for more to bring along. */
@@ -164,25 +207,42 @@ export class ProjectionSource {
   trace?: (line: string) => void;
 
   /**
-   * For a linked worktree, the real directories its `.git` is shown from, the worktree's own first
-   * (HEAD, index) and the repository's second (objects, refs, config); null for any other folder.
+   * By the path of a directory from the folder ("" for the folder itself): for a linked worktree, the real
+   * directories its `.git` is shown from, the worktree's own first (HEAD, index) and the repository's second
+   * (objects, refs, config); null for any other directory. Looked at again each time the directory is listed.
    */
-  private gitLayers: string[] | null;
+  private readonly gitLayers = new Map<string, string[] | null>();
 
   constructor(cwd: string) {
     this.root = realpathSync(resolve(cwd));
     if (!lstatSync(this.root).isDirectory()) throw new ProjectionError("ENOTDIR", `${cwd} is not a folder`);
     this.name = basename(resolve(cwd));
-    this.gitLayers = gitLayersOf(this.root);
+    this.gitLayers.set("", gitLayersOf(this.root));
   }
 
-  /** The real directories `rel` (".git" or below it) is shown from, when `.git` is put together here. */
+  /** The layers of the directory `base` (a path from the folder with no `.git` in it), looked at again when `fresh`. */
+  private layersAt(base: string, fresh = false): string[] | null {
+    if (!fresh && this.gitLayers.has(base)) return this.gitLayers.get(base)!;
+    let layers: string[] | null = null;
+    try {
+      const dir = base ? this.locate(base).full : this.root;
+      // Only a directory that is where its name says: never one reached through a link.
+      if (realpathSync(dir) === dir) layers = gitLayersOf(dir);
+    } catch {}
+    if (this.gitLayers.size > LAYERS_MAX) this.gitLayers.clear();
+    this.gitLayers.set(base, layers);
+    return layers;
+  }
+
+  /** The real directories `rel` (a `.git` or below one) is shown from, when that `.git` is put together here. */
   private gitDirs(rel: string): string[] | null {
-    if (!this.gitLayers || (rel !== ".git" && !rel.startsWith(".git/"))) return null;
-    const parts = rel.split("/").slice(1);
+    const at = gitSplit(rel);
+    const layers = at && this.layersAt(at.base);
+    if (!at || !layers) return null;
+    const parts = at.inner;
     if (parts.some(badPart)) return [];
     const out: string[] = [];
-    this.gitLayers.forEach((layer, i) => {
+    layers.forEach((layer, i) => {
       if (parts.length && (i === 0 ? GIT_OWN_HIDDEN : GIT_COMMON_HIDDEN).has(parts[0]!)) return;
       const d = join(layer, ...parts);
       try {
@@ -195,22 +255,58 @@ export class ProjectionSource {
 
   /** One directory's entries by its path from the folder. */
   private async listAt(rel: string): Promise<ProjectedEntry[]> {
+    const entries = await this.listAtRaw(rel);
+    if (gitSplit(rel)?.inner.length !== 0) return entries;
+    // A repository's own directory: its `config` has the size it is served with.
+    return entries.map((e) => {
+      if (e.n !== "config" || e.t !== "f") return e;
+      const shown = this.shownConfig(`${rel}/config`);
+      return shown ? { ...e, s: shown.length } : e;
+    });
+  }
+
+  /** The bytes of a repository's `config` as the machine is shown them; null when that is the file as it is. */
+  private shownConfig(rel: string): Buffer | null {
+    try {
+      const at = this.locate(rel);
+      const st = lstatSync(at.full);
+      if (!st.isFile() || st.size > GIT_CONFIG_MAX) return null;
+      const key = `${at.full}:${st.size}:${st.mtimeMs}`;
+      if (this.configs.key !== key) {
+        const text = machineGitConfig(readFileSync(at.full, "utf8"));
+        this.configs = { key, bytes: text === null ? null : Buffer.from(text) };
+      }
+      return this.configs.bytes;
+    } catch {
+      return null;
+    }
+  }
+  /** The last `config` looked at: git reads one repository's again and again. */
+  private configs: { key: string; bytes: Buffer | null } = { key: "", bytes: null };
+
+  private async listAtRaw(rel: string): Promise<ProjectedEntry[]> {
     const layers = this.gitDirs(rel);
     if (!layers) {
       const entries = await this.listOne(rel ? join(this.root, ...rel.split("/")) : this.root);
-      if (rel !== "") return entries;
-      // The folder itself is asked for first, and again by a machine that restarted: look again at what `.git` is.
-      this.gitLayers = gitLayersOf(this.root);
-      if (!this.gitLayers) return entries;
-      const st = lstatSync(this.gitLayers[0]!);
+      // A directory with a `.git` file in it (the folder itself, or a worktree inside it): look again at what that `.git` is.
+      if (gitSplit(rel)) return entries;
+      if (!entries.some((e) => e.n === ".git" && e.t === "f")) {
+        if (this.gitLayers.get(rel)) this.gitLayers.set(rel, null);
+        return entries;
+      }
+      const own = this.layersAt(rel, true);
+      if (!own) return entries;
+      const st = lstatSync(own[0]!);
       return entries.map((e) => (e.n === ".git" ? { n: ".git", t: "d", m: st.mode & 0o7777, s: 0, mt: Math.floor(st.mtimeMs) } : e));
     }
     if (!layers.length) throw new ProjectionError("ENOENT");
-    const top = rel === ".git";
+    const at = gitSplit(rel)!;
+    const top = at.inner.length === 0;
+    const own = this.layersAt(at.base)![0];
     const seen = new Set<string>();
     const out: ProjectedEntry[] = [];
     for (const d of layers) {
-      const hidden = !top ? null : d === this.gitLayers![0] ? GIT_OWN_HIDDEN : GIT_COMMON_HIDDEN;
+      const hidden = !top ? null : d === own ? GIT_OWN_HIDDEN : GIT_COMMON_HIDDEN;
       for (const e of await this.listOne(d, true)) {
         if (seen.has(e.n) || hidden?.has(e.n)) continue;
         seen.add(e.n);
@@ -220,7 +316,8 @@ export class ProjectionSource {
     return out;
   }
 
-  projection(): FolderProjection {
+  /** `home`: the person's home directory, which `home` in the answer is the folder's path from. */
+  projection(home = homedir()): FolderProjection {
     const st = lstatSync(this.root);
     // A folder on a disk that takes `README` for `readme` (macOS's default): the machine looks names up the same way.
     let fold = false;
@@ -228,7 +325,11 @@ export class ProjectionSource {
       const other = this.root === this.root.toUpperCase() ? this.root.toLowerCase() : this.root.toUpperCase();
       fold = other !== this.root && lstatSync(other).ino === st.ino;
     } catch {}
-    return { v: 1, name: this.name, root: { n: "", t: "d", m: st.mode & 0o7777, s: 0, mt: Math.floor(st.mtimeMs) }, ...(fold ? { fold: true } : {}) };
+    let from: string | undefined;
+    try {
+      from = folderHome(this.root, realpathSync(home));
+    } catch {}
+    return { v: 1, name: this.name, ...(from ? { home: from } : {}), root: { n: "", t: "d", m: st.mode & 0o7777, s: 0, mt: Math.floor(st.mtimeMs) }, ...(fold ? { fold: true } : {}) };
   }
 
   /** The real path of `path` (from the folder), refusing anything that is not inside the folder. */
@@ -241,13 +342,15 @@ export class ProjectionSource {
       this.stats.refused++;
       throw new ProjectionError("ENOENT");
     }
+    const g = gitSplit(path);
+    const layers = g && this.layersAt(g.base);
     const name = parts.pop()!;
-    if (this.gitLayers && (parts[0] ?? name) === ".git") {
-      // The worktree's `.git`, put together here: the first of its directories that has the name.
-      if (!parts.length) return { dir: this.root, name, full: this.gitLayers[0]! };
+    if (g && layers) {
+      // A worktree's `.git`, put together here: the first of its directories that has the name.
+      if (!g.inner.length) return { dir: g.base ? this.locate(g.base).full : this.root, name, full: layers[0]! };
       const dirs = this.gitDirs(parts.join("/")) ?? [];
-      const top = parts.length === 1;
-      const found = dirs.filter((d) => !(top && (d === this.gitLayers![0] ? GIT_OWN_HIDDEN : GIT_COMMON_HIDDEN).has(name)));
+      const top = g.inner.length === 1;
+      const found = dirs.filter((d) => !(top && (d === layers[0] ? GIT_OWN_HIDDEN : GIT_COMMON_HIDDEN).has(name)));
       const dir = found.find((d) => lstatSync(join(d, name), { throwIfNoEntry: false }));
       if (!dir || projectionHides(name)) {
         if (projectionHides(name)) this.stats.refused++;
@@ -433,7 +536,7 @@ export class ProjectionSource {
     if (!st.isDirectory()) throw new ProjectionError("ENOTDIR");
     this.stats.lists++;
     this.stats.dirs++;
-    const entries = await this.listOne(at.full);
+    const entries = await this.listAt(path);
     this.sent.set(path, entries.filter((e) => e.t === "d").map((e) => e.n));
     return { dirs: { [path]: entries } };
   }
@@ -581,7 +684,7 @@ export class ProjectionSource {
     const kidsOf = async (up: string): Promise<string[]> => {
       let kids = this.sent.get(up);
       if (!kids) {
-        kids = this.gitDirs(up) || (up === "" && this.gitLayers)
+        kids = this.gitDirs(up) || this.layersAt(up)
           ? (await this.listAt(up).catch(() => [])).filter((e) => e.t === "d").map((e) => e.n)
           : (await readdir(full(up), { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory() && !projectionHides(e.name)).map((e) => e.name);
         this.sent.set(up, kids);
@@ -679,6 +782,13 @@ export class ProjectionSource {
     if (!Number.isSafeInteger(off) || off < 0 || !Number.isSafeInteger(len) || len < 0) throw new ProjectionError("EIO");
     const at = this.locate(path);
     if (!at.name) throw new ProjectionError("EISDIR");
+    const shown = isGitConfig(path) ? this.shownConfig(path) : null;
+    if (shown) {
+      const part = shown.subarray(Math.min(off, shown.length), Math.min(shown.length, off + Math.min(len, PROJECTION_READ_BYTES)));
+      this.stats.reads++;
+      this.stats.bytes += part.length;
+      return new Uint8Array(part);
+    }
     let fd: number;
     try {
       fd = openSync(at.full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

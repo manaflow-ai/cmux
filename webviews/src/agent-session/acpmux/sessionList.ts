@@ -102,7 +102,7 @@ export type AcpmuxSessionEntry = {
   forkSeq?: number;
   /** acpmux forks and edits through any completed turn (`forksAnyTurn`), not only the latest; unset from an older acpmux. */
   forksAnyTurn?: boolean;
-  /** Completed turns, the copied ones of a fork included. */
+  /** Turns dispatched (acpmux counts a turn as its prompt goes out), the copied ones of a fork included. */
   turnCount?: number;
   /** Nothing sent yet (no last prompt, turn, queue, or wait, none running): a New Tab chip pick starts such a session before its first prompt. */
   unsent?: boolean;

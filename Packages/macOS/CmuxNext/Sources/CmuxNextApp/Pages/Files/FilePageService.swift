@@ -416,12 +416,14 @@ final class FilePageService: InternalPageProvider {
         provider.reveal = tab.reveal
         tab.reveal = nil
         let native = AppPageNativeProvider(services: services, page: kind.descriptor)
-        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)] + annotationRoutes(provider, key: key)
+        let annotations = annotationRoutes(provider, key: key)
+        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)] + annotations.routes
         guard let page = PageWebView(descriptor: kind.descriptor, routes: routes, options: Self.engineOptions, surface: kind.surface,
                                      dynamicResources: kind == .markdown ? provider : nil) else {
             return NSView()
         }
         native.anchor = { [weak page] in page }
+        annotations.send?.window = { [weak page] in page?.window }
         provider.onCommentsChanged = { [weak page] value in
             _ = page?.send(command: MarkdownPageCommand.comments, arguments: ["text": .string(value.compactText)])
         }
