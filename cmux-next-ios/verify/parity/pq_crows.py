@@ -1,6 +1,6 @@
 """Chat row parity flows (feat-cmux-next-ios-chat-rows-parity, cmux#25834 slices A and C):
 cmux slash commands (/status, /fork, /continue), Edit and Resend of an earlier prompt,
-Resume of a paused queue, video and PDF attachments, Send Message… to the Chief about a
+Resume of a paused queue, video and PDF attachments, Mention in Chief… to the Chief about a
 workspace or a tab, and the New Agent Chat shortcut.
 
 Same rig as pq.py, pq_tabs.py and pq_rows.py: the phone app in ONE headless simulator, the
@@ -496,7 +496,7 @@ def chief_messages(limit=6):
 
 
 def message(j, label):
-    """A workspace row's menu and a tab's page menu. After: Send Message…: a message to the Chief
+    """A workspace row's menu and a tab's page menu. After: Mention in Chief…: a message to the Chief
     starting with the workspace's (then the tab's) cmux link, read back from the Mac's Chief
     conversation."""
     ws = t.seed("crows-msg", terminals=1)
@@ -506,25 +506,26 @@ def message(j, label):
     out["row_menu"] = labels(j)
     pq.shot(f"message-{label}-row-menu")
     if label == "before":
-        out["row_has"] = "Send Message…" in out["row_menu"]
+        out["row_has"] = "Mention in Chief…" in out["row_menu"]
         dismiss(j)
         t.open_ws(j, ws["name"])
         pq.open_grid(j)
         j.sim.tap_el(t.card(j, "p2tabs-t1"))
         time.sleep(2)
         out["page_menu"] = page_menu(j)
-        out["page_has"] = "Send Message…" in out["page_menu"]
+        out["page_has"] = "Mention in Chief…" in out["page_menu"]
         pq.shot("message-before-page-menu")
         dismiss(j)
         return out
-    r.tap(j, "Send Message…")
-    field = j.sim.wait(ident="chief.messageAbout.field", timeout=8)
-    check(field, "no Message Chief sheet")
-    j.sim.tap_el(field)
+    r.tap(j, "Mention in Chief…")
+    # No sheet (I37): the Chief opens with the workspace's link in its message box.
+    field = j.sim.wait(ident="conversation.composer.text", timeout=8)
+    check(field, "no Chief message box")
+    check("cmux://workspace/" in (field.value or ""), f"no workspace link in the message box: {field.value!r}")
     pq.type_text("Which tabs are open in this workspace?")
     time.sleep(0.6)
-    pq.shot("message-after-sheet")
-    j.sim.tap_el(j.sim.wait(ident="chief.messageAbout.send", timeout=5))
+    pq.shot("message-after-composer")
+    j.sim.tap_el(j.sim.wait(ident="conversation.composer.send", timeout=5))
     time.sleep(6)
     pq.shot("message-after-chief")
     out["chief_after_workspace"] = chief_messages()
@@ -534,12 +535,12 @@ def message(j, label):
     time.sleep(2)
     out["page_menu"] = page_menu(j)
     pq.shot("message-after-page-menu")
-    page_row(j, "Send Message…")
-    field = j.sim.wait(ident="chief.messageAbout.field", timeout=8)
-    check(field, "no Message Chief sheet from the tab")
-    j.sim.tap_el(field)
+    page_row(j, "Mention in Chief…")
+    field = j.sim.wait(ident="conversation.composer.text", timeout=8)
+    check(field, "no Chief message box from the tab")
+    check("cmux://tab/" in (field.value or ""), f"no tab link in the message box: {field.value!r}")
     pq.type_text("What is running in this terminal?")
-    j.sim.tap_el(j.sim.wait(ident="chief.messageAbout.send", timeout=5))
+    j.sim.tap_el(j.sim.wait(ident="conversation.composer.send", timeout=5))
     time.sleep(6)
     pq.shot("message-after-chief-tab")
     out["chief_after_tab"] = chief_messages()

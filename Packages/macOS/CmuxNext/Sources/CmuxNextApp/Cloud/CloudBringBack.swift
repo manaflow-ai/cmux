@@ -106,11 +106,10 @@ struct CloudBringBack {
         let tabID = tab.id, toMachine = action == Self.toMachine
         let retries = services.cloud.bringBackRetries, cloud = services.cloud
         cloud.movingBack.insert(tabID)
-        let headline = toMachine ? CloudMoveStrings.moving : CloudBringBackStrings.bringing
-        CloudMove.toast(services, toastID, headline, duration: CloudMove.working, working: true)
-        let progress = CloudMoveProgress(toMachine ? .move : .bringBack) { [services] in
-            CloudMove.toast(services, toastID, headline + "\n" + $0, duration: CloudMove.working, working: true)
-        }
+        // No working toast and no success toast: the state shows in Session Info only (``CloudMove``'s perform, Leo
+        // 2026-12-04); a failure toast an earlier run left up goes, and only a stop toasts again.
+        CmuxToastCenter.shared.close(id: toastID)
+        let progress = CloudMoveProgress(toMachine ? .move : .bringBack) { _ in }
         // Back here, the row goes to this Mac at once; to another machine, once the run picks it.
         cloud.chatMoves.begin(tab, of: services.machines.daemon(forTab: tab).store, to: toMachine ? nil : services.machines.local.machineID, progress: progress)
         let place = cloud.place
@@ -118,11 +117,10 @@ struct CloudBringBack {
             defer { cloud.movingBack.remove(tabID); if let session { place.finished(session) } }
             defer { progress.end() }
             do {
-                let machine = try await body(progress)
+                _ = try await body(progress)
                 retries[tabID] = nil
                 cloud.chatMoves.landed(tab: tabID) // its row stays on the machine until the chat's own row is there
                 place.live(session)
-                CloudMove.toast(services, toastID, toMachine ? CloudMoveStrings.moved(machine) : CloudBringBackStrings.broughtBack, duration: .seconds(6))
                 return nil
             } catch {
                 // Cancel stopped it (the reducer's Cancelled): the chat stays on the machine, with no failure and no Retry.
@@ -215,10 +213,8 @@ struct CloudBringBack {
             throw Failure(message: CloudMoveStrings.notConnected(name), retry: again)
         }
         if update, pending == nil {
-            let toastID = "cloud-bring-back-" + tab.id
             progress.hold()
-            try await CloudMachineUpdate.run(services, name: name, socket: machineSocket, cli: cli, toast: toastID, retry: again.updating)
-            CloudMove.toast(services, toastID, CloudBringBackStrings.bringing, duration: CloudMove.working, working: true)
+            try await CloudMachineUpdate.run(services, name: name, socket: machineSocket, cli: cli, toast: nil, retry: again.updating)
         }
         try place.advance(flow, "sync")
         let pulled: CloudMoveCLI.Answer

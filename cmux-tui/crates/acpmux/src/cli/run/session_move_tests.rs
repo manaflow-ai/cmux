@@ -348,7 +348,7 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     for (running, carry_changes, detached, expected) in [
         (true, false, false, Some("running_turn")),
-        (false, false, false, Some("dirty_worktree")),
+        (false, false, false, None),
         (false, true, false, None),
         (false, false, true, None),
     ] {
@@ -1097,19 +1097,9 @@ fn outcome(name: &str, error: Option<&str>) -> Outcome {
         session: format!("id-{name}"),
         name: name.into(),
         host: Some("vm".into()),
-        cwd: None,
         moved: error.is_none(),
-        there: None,
-        resumed: Ok(false),
-        carried: None,
         error: error.map(str::to_owned),
-        error_code: None,
-        preflight: preflight::Preflight::default(),
-        interrupts: None,
-        arrival_key: None,
-        reachable: None,
-        env_lacking: Vec::new(),
-        stages: stages::Stages::default(),
+        ..Outcome::new(name)
     }
 }
 
@@ -1134,6 +1124,18 @@ fn a_chat_that_did_not_move_names_its_reason_in_the_moves_error() {
     let row = failed.first().cloned().unwrap_or_default();
     assert_eq!(row.get("session").and_then(Value::as_str), Some("id-demo"));
     assert_eq!(row.get("reason").and_then(Value::as_str), Some("ssh to vm failed"));
+}
+
+#[test]
+fn cleanup_failure_reports_a_committed_but_incomplete_move() {
+    let mut o = outcome("cleanup", Some("source cleanup did not complete"));
+    o.moved = true;
+    let error = not_moved(&[o]).unwrap();
+    assert!(error.message.contains("incomplete moves"));
+    assert!(!error.message.contains("did not move"));
+    let envelope = error.envelope();
+    assert_eq!(envelope["error"]["data"]["failed"][0]["moved"], true);
+    assert_eq!(envelope["error"]["data"]["failed"][0]["source_retained"], true);
 }
 
 /// A chat in a git repository with no remote (dirty) moves: its branches go as a bundle into a

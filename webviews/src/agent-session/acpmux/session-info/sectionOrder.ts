@@ -1,7 +1,7 @@
 // The order of Session Info's sections (SessionInfo.tsx): the person drags a section by its
 // six-dot handle (SessionInfoGroup.tsx) anywhere in the panel, and the order stays (Leo, 2026-10-29:
-// "LITERALLY BE THE EXACT SAME FUCKING SITUTAION AS BEFORE BUT NOW YOU CAN FUCKING FCLICK AND DRAG TO
-// REARRANGE"; 2026-10-31: "THE CLICK DRAG" ... "WHERE IS MY FUCKING PARITY"). Until a drag, the panel
+// "Literally be the exact same situtaion as before but now you can fclick and drag to
+// REARRANGE"; 2026-10-31: "The click drag" ... "Where is my parity"). Until a drag, the panel
 // keeps its default order, so it is the one it was. The order is the person's, not a chat's: one
 // localStorage key every pane reads, and a pane follows another's drag through the `storage` event.
 // With no storage (a private window, a test) the page's own copy holds it.

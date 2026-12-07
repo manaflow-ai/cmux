@@ -68,6 +68,14 @@ class SlotRoute(unittest.TestCase):
         self.assertEqual(run["result"], "fail")
         self.assertEqual(run["exit"], 1)
 
+    def test_slot_step_with_no_verdict_falls_back(self):
+        # 2026-12-04: a full disk makes cmux-next-ios-sim.sh exit 75 (scripts/ci/ios_sim_enospc.py), the host's fault;
+        # the shard goes to the fleet rather than failing the change.
+        for rc in (75, 69, 143):
+            run, calls = self.run_slot(stream_out=done_line(rc, "artifacts/none"))
+            self.assertIsNone(run, rc)
+            self.assertEqual(calls[-1][1:3], ["lease", "drop"])
+
     def test_slot_test_past_its_bound_falls_back(self):
         run, calls = self.run_slot(stream_out="ios-live: test 20261129T020000Z-1 on cmux31/2 at x: test\n",
                                    stream_rc=124)
