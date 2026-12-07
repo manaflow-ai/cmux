@@ -84,9 +84,7 @@ extension AppServices {
         }, onChange: { [weak self] items, eligibleRequests in
             self?.notifications.attention.marksChanged(items, eligibleRequests: eligibleRequests)
         })
-        attentionTabs.places.followLazy(stores: { [weak self] in
-            self?.machines.daemons.map { (store: $0.store, host: self?.otherMachineName($0)) }
-        }, titles: .init(workspace: { [weak self] in self?.shownWorkspaceName($0) ?? $0.displayName }, tabs: { [weak self] in self.map(SidebarBridge.tabTitle) ?? { $1.displayTitle } }))
+        attentionTabs.places.followLazy(stores: { [weak self] in self?.machines.daemons.map { (store: $0.store, host: self?.otherMachineName($0)) } }, titles: .init(workspace: { [weak self] in self?.shownWorkspaceName($0) ?? $0.displayName }, tabs: { [weak self] in self.map(SidebarBridge.tabTitle) ?? { $1.displayTitle } }))
         DebugTimings.markLaunch("launch.non_paint_services")
     }
 

@@ -90,10 +90,7 @@ extension SettingsController {
         previewingKey = nil
         await reload()
         // A preview that started while the write reloaded keeps showing.
-        if previewingKey == nil {
-            previewSnapshot = nil
-            prefs.syncPreview(nil)
-        }
+        if previewingKey == nil { previewSnapshot = nil; prefs.syncPreview(nil) }
     }
 
     /// `root` with `path` set to `value` (nil removes it), creating objects

@@ -115,9 +115,7 @@ extension DaemonStore {
         }
     }
 
-    /// Runs `body` (event or snapshot apply, a settlement) on the confirmed
-    /// records, then shows the pending intents again. `snapshot` settles the
-    /// intents waiting for one. Nested calls run `body` directly.
+    /// Runs `body` on confirmed records, then restores pending intents. Nested calls run `body` directly.
     func withOverlayLifted<T>(writer: String = "daemon apply", snapshot: Bool = false, _ body: () -> T) -> T {
         guard !overlayLifted else { return body() }
         verifyMirrorUnchanged(before: writer)

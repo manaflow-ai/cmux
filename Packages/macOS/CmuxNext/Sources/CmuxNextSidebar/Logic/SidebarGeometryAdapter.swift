@@ -151,26 +151,29 @@ final class SidebarGeometryAdapter {
         out.reserveCapacity(rows.count)
         for i in rows.indices {
             let row = rows[i]
-            let (kind, statusLines, statusBlocks, hasProgress): (SidebarGeometryLeaf<SidebarRowKey>.Kind, UInt16, UInt16, Bool) = switch row.key {
+            let kind: SidebarGeometryLeaf<SidebarRowKey>.Kind
+            var statusLines: UInt16 = 0
+            var statusBlocks: UInt16 = 0
+            var hasProgress = false
+            switch row.key {
             case .section:
-                (.sectionHeader, 0, 0, false)
+                kind = .sectionHeader
             case .emptySection, .emptyGroup:
-                (.emptyRow, 0, 0, false)
+                kind = .emptyRow
             case .block:
-                (.fixed(row.height), 0, 0, false)
+                kind = .fixed(row.height)
             case .workspace:
                 if let content = row.content {
                     let extraLines = (content.detail == nil ? 0 : 1) + (content.meta == nil ? 0 : 1)
-                    let k: SidebarGeometryLeaf<SidebarRowKey>.Kind = extraLines == 0 ? .oneLine : extraLines == 1 ? .twoLine : .threeLine
-                    let sLines = UInt16(content.status?.lines.count ?? 0)
-                    let sBlocks: UInt16 = content.status != nil ? 1 : 0
-                    let prog = content.status != nil && content.progress != nil
-                    (k, sLines, sBlocks, prog)
+                    kind = extraLines == 0 ? .oneLine : extraLines == 1 ? .twoLine : .threeLine
+                    statusLines = UInt16(content.status?.lines.count ?? 0)
+                    statusBlocks = content.status != nil ? 1 : 0
+                    hasProgress = content.status != nil && content.progress != nil
                 } else {
-                    (.oneLine, 0, 0, false)
+                    kind = .oneLine
                 }
             default:
-                (.oneLine, 0, 0, false)
+                kind = .oneLine
             }
             var leaf = SidebarGeometryLeaf(
                 id: row.key, kind: kind, statusLines: statusLines, statusBlocks: statusBlocks,

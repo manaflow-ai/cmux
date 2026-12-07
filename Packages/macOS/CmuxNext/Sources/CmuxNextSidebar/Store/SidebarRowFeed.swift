@@ -6,7 +6,7 @@ import Observation
 /// Read by every row mapping of `SidebarRowFeed` under its observation;
 /// writing it fires (and so removes) that observation.
 @Observable
-fileprivate final class SidebarRowWatchCancel {
+final class SidebarRowWatchCancel {
     var epoch: UInt64 = 0
 }
 
