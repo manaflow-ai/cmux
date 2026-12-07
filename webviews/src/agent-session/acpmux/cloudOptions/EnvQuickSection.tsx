@@ -104,8 +104,6 @@ export function EnvQuickSection({
   const syncedKey = useRef<string | undefined>(undefined);
   const latestEnvRef = useRef<CloudEnvironment | undefined>(undefined);
   const latestRowsRef = useRef<QuickEnvRow[]>(rows);
-  const listRef = useRef<HTMLUListElement | null>(null);
-  const [scrollFade, setScrollFade] = useState<{ top: boolean; bottom: boolean }>({ top: false, bottom: false });
   const inFlightRef = useRef(false);
   const pendingRowsRef = useRef<QuickEnvRow[] | undefined>(undefined);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -236,23 +234,6 @@ export function EnvQuickSection({
     ? rows.filter((row) => row.name !== "" || row.value !== "" || row.storedSecret)
     : ensureTrailingBlank(rows);
 
-  const updateScrollFade = useCallback(() => {
-    const el = listRef.current;
-    if (!el) return;
-    const top = el.scrollTop > 2;
-    const bottom = el.scrollHeight - el.clientHeight - el.scrollTop > 2;
-    setScrollFade((now) => (now.top === top && now.bottom === bottom ? now : { top, bottom }));
-  }, []);
-
-  useEffect(() => {
-    updateScrollFade();
-    const el = listRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(updateScrollFade);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [renderedRows.length, listing.state, updateScrollFade]);
-
   const updateRow = (id: string, patch: Partial<Pick<QuickEnvRow, "name" | "value">>) => {
     setStatus((now) => (now.kind === "saved" || now.kind === "failed" ? { kind: "idle" } : now));
     const list = ensureTrailingBlank(latestRowsRef.current);
@@ -366,14 +347,7 @@ export function EnvQuickSection({
               </div>
             </div>
           ) : (
-            <ul
-              ref={listRef}
-              className="cloud-options-envq-rows"
-              aria-label={t("cloudOptions.env.title")}
-              data-scroll-top={scrollFade.top ? "" : undefined}
-              data-scroll-bottom={scrollFade.bottom ? "" : undefined}
-              onScroll={updateScrollFade}
-            >
+            <ul className="cloud-options-envq-rows" aria-label={t("cloudOptions.env.title")}>
               {renderedRows.map((row, index) => {
                 const isBlank =
                   !readOnly &&

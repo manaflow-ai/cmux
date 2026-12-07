@@ -210,7 +210,7 @@ export function CloudOptionsMenu({
           </Submenu>
           <Submenu
             className="acpmux-cloud-options-sub"
-            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
+            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel acpmux-cloud-options-env-submenu"
             align="center"
             label={<SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />}
           >
