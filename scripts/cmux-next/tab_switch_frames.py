@@ -35,6 +35,12 @@ meaningful"):
   rapid-open-5       five new tabs as fast as the socket takes them (animations retarget mid-flight)
   rapid-close-3      three of them closed as fast
   open-while-close   a close, then a new tab while the close still animates
+Opt in by name (not in all):
+  resize-away-return the terminal shown in the measured workspace; go to a new workspace, resize the window there
+                     (zoomWindow), then back: every frame before the measured workspace's settled picture that is
+                     neither the workspace left nor blank is a stale layout (wrong_frames; Leo, 2026-11-29: "i leave a
+                     tab then resize another tab and then i go back and then it re-renders instead of simply already
+                     being at hte new position"). Twice a round: the window grown, then shrunk back.
   browser-split      splitBrowserRight from the terminal (ask-08552f8ea0, #56574): blank frames in the new pane's half of the
                      content (the right 40%) fail, and so does a tab drawn in the measured pane's own strip on its
                      way to the new pane (main_strip_changed_frames, oddity ghost-tab; Leo, 2026-11-30: "it shouldn't
@@ -1074,6 +1080,42 @@ class Harness:
         wait_until(lambda: not [p for p in made if p in self.all_panes()], "the new pane closed", timeout=15, raise_on_timeout=False)
         return [("browser-split", {"label": label, "kind": "settled", "region": "right", "error": error})]
 
+    def resize_away_round(self, load, r):
+        """resize-away-return: the window resized while another workspace is shown, then the measured one again (the
+        module doc). Judged as settled: the measured workspace's new-size picture is the end frame, so a frame of its
+        old layout before it is a wrong frame."""
+        out = []
+        self.select("terminal")
+        self.wait_selected("terminal")
+        ws0 = self.workspace_id
+        before = set(self.workspace_ids())
+        reply = self.c.action("workspace new")
+        away = wait_until(lambda: next((w for w in self.workspace_ids() if w not in before), None),
+                          "the away workspace made", timeout=15, raise_on_timeout=False)
+        if not away:
+            self.c.action("goToWorkspace", workspace=ws0)
+            error = f"workspace new: {reply.get('error') or 'no new workspace'}"
+            return [("resize-away-return", {"label": f"resize-away-return/{load} round {r}", "kind": "settled",
+                                            "error": error})]
+        for way in ("grow", "shrink"):
+            self.c.action("goToWorkspace", workspace=away)
+            self.wait_workspace(away, "the away workspace shown")
+            zoom = self.c.action("zoomWindow")
+            time.sleep(self.args.settle + self.args.record)  # sleep-ok: the resize settles while the measured workspace is hidden
+            label = f"resize-away-return/{load} round {r} {way}"
+            self.flip3(label)
+            reply = self.c.action("goToWorkspace", workspace=ws0)
+            time.sleep(self.args.record)  # sleep-ok: --record, the recording window after the action
+            self.rec.flip(f"{label}:end")
+            error = (f"zoomWindow: {zoom['error']}" if zoom.get("error") else
+                     f"goToWorkspace: {reply['error']}" if reply.get("error") else None)
+            out.append(("resize-away-return", {"label": label, "kind": "settled", "strip": "sidebar", "error": error}))
+            self.wait_workspace(ws0, "the measured workspace shown again")
+            time.sleep(self.args.settle)  # sleep-ok: --settle, the recorded span before the next leave flip
+        self.c.action("closeWorkspace", confirm=True, target=f"workspace:{away}")
+        self.wait_workspace(ws0, "the measured workspace shown after the away one closed")
+        return out
+
     def workspace_round(self, load, r):
         """new-workspace, switch-workspace (back, then to it again) and close-workspace; the items to judge, by name."""
         out = []
@@ -1333,6 +1375,8 @@ class Harness:
                         pending += self.browser_split_round(load, r)
                     if any(s in scenarios for s in ("new-workspace", "switch-workspace", "close-workspace")):
                         pending += self.workspace_round(load, r)
+                    if "resize-away-return" in scenarios:
+                        pending += self.resize_away_round(load, r)
                     if any(s in scenarios for s in ("rapid-open-5", "rapid-close-3", "open-while-close")):
                         pending += self.rapid_round(load, r)
                     if any(s in scenarios for s in matrix.AVAILABLE_SCENARIOS if s not in ("new-workspace", "launch-restore")):
@@ -1450,7 +1494,8 @@ def main(argv=None):
     # Decoded h264 frames of one picture differ in the low bits: 16 gray levels, not 32, so noise is not a change.
     judge.QUANT = bytes(v >> 4 for v in range(256))
     loads = [x for x in args.loads.split(",") if x]
-    known = judge.ALL_SCENARIOS + tuple(s for s in matrix.AVAILABLE_SCENARIOS if s not in judge.ALL_SCENARIOS)
+    known = (judge.ALL_SCENARIOS + tuple(s for s in matrix.AVAILABLE_SCENARIOS if s not in judge.ALL_SCENARIOS)
+             + judge.OPT_IN_SCENARIOS)
     scenarios = (list(judge.ALL_SCENARIOS) if args.scenarios == "all" else list(matrix.MATRIX_SCENARIOS)
                  if args.scenarios == "matrix" else [x for x in args.scenarios.split(",") if x])
     bad = [x for x in scenarios if x not in known]

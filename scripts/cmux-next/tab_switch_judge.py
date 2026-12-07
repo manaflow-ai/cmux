@@ -50,6 +50,8 @@ SCENARIOS = ("chat-long-return", "terminal-return", "chromium-return", "new-tab"
 MORE_SCENARIOS = ("webkit-return", "chat-chat-return", "new-workspace", "switch-workspace", "close-workspace",
                   "rapid-open-5", "rapid-close-3", "open-while-close", "browser-split")
 ALL_SCENARIOS = SCENARIOS + MORE_SCENARIOS
+# By name only (tab_switch_frames.py's docstring): kept out of all so the scheduled runs cost the same.
+OPT_IN_SCENARIOS = ("resize-away-return",)
 LOADS = ("idle", "cpu", "agents")
 
 
