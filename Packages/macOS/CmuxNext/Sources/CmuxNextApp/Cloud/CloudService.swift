@@ -186,25 +186,24 @@ final class CloudService {
     }
 
     private(set) var policyDisabled = false
+    private var policyTask: Task<Void, Never>?; private var planTask: Task<Void, Never>?
 
     func applyPolicy(disabled: Bool) {
         guard disabled != policyDisabled else { return }
-        policyDisabled = disabled
-        credentialProvider?.setTurnedOff(disabled)
+        policyDisabled = disabled; credentialProvider?.setTurnedOff(disabled)
+        policyTask?.cancel(); policyTask = nil
         if !disabled, auth.isSignedIn {
-            Task { [weak self] in
+            policyTask = Task { [weak self] in
                 guard let self, auth.isSignedIn else { return }
-                await installSignedIn()
-                readPlan(account: account)
+                await installSignedIn(); readPlan(account: account)
             }
         }
     }
 
     func stop() {
-        for observer in observers { observer.cancel() }
-        observers.removeAll()
-        if let credentialEvents { machines.local.store.sideEvents.unsubscribe(credentialEvents) }
-        credentialEvents = nil
+        policyTask?.cancel(); planTask?.cancel(); policyTask = nil; planTask = nil
+        for observer in observers { observer.cancel() }; observers.removeAll()
+        if let credentialEvents { machines.local.store.sideEvents.unsubscribe(credentialEvents) }; credentialEvents = nil
         credentialProvider?.stop()
     }
 
@@ -219,9 +218,8 @@ final class CloudService {
     }
 
     func readPlan(account: [String?]) {
-        planGeneration += 1
-        let generation = planGeneration
-        Task { [weak self] in
+        planGeneration += 1; let generation = planGeneration
+        planTask?.cancel(); planTask = Task { [weak self] in
             guard let self else { return }
             let answer: JSONValue
             do { answer = try await appOps("cloud.plan.get", .object([:]), nil, .script) } catch {
@@ -252,12 +250,11 @@ final class CloudService {
             guard let request = failure.approvalRequest else { throw failure }
             guard await confirm() else { throw CancellationError() }
             let approvals = CloudApprovalAnswer(call: sessionCall()) { [approvalHolds] in await approvalHolds.isAnswered($0, team: $1) }
-            if let reply = try await approvals.approve(request: request, op: op, params: try JSONEncoder().encode(args), team: team) {
-                return reply
-            }
+            if let reply = try await approvals.approve(request: request, op: op, params: try Self.encodeArgs(args), team: team) { return reply }
             return try await appOps(op, args, idempotencyKey, .user)
         }
     }
+    private nonisolated static func encodeArgs(_ args: JSONValue) throws -> Data { try JSONEncoder().encode(args) }
 
     func sessionCall(team: String? = nil) -> CloudApprovalAnswer.Call {
         let base = FeedService.apiBaseURL(auth: auth), auth = auth, io = auth.machineIO, space = configuration.buildSpace
