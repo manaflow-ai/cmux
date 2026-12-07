@@ -1190,7 +1190,7 @@ function pasteTextInto(event: ClipboardEvent, text: string) {
 
 /// Backspace with the caret at the prompt's start (`atStart`) takes back the last staged chip, as a
 /// chat composer does. A held key's repeat does not, so holding Backspace to clear the prompt stops
-/// at its start. Inline view only: in the strip view (default) an attachment goes only by its ×
+/// at its start. Inline view only: in the strip view an attachment goes only by its ×
 /// (Lucas, 2026-11-25), so callers take none back there.
 export function backspacedAttachment(
   event: {
