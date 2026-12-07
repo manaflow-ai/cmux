@@ -221,6 +221,7 @@ fn quick_output(program: &Path, args: &[&str]) -> Option<String> {
         .ok()?;
     if !ended_within(&mut child, Duration::from_secs(3))? {
         let _ = child.kill();
+        // bounded: SIGKILL just went to the child; this only reaps it.
         let _ = child.wait();
         return None;
     }
@@ -1270,6 +1271,7 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
                     // What is left of it (the native server under a killed launcher) goes too,
                     // so the next one holds every thread. Unreaped yet: the group is still its.
                     signal_group(group, libc::SIGKILL);
+                    // bounded: `exit.ended` saw the child end; this only reaps it.
                     let status = child.wait();
                     let now = tokio::time::Instant::now();
                     ends.push_back(now);

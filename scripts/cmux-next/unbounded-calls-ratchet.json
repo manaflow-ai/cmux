@@ -1,9 +1,9 @@
 {
  "schema": "unbounded-calls-ratchet/v1",
- "total": 165,
+ "total": 163,
  "by_rule": {
   "rs-network-no-timeout": 36,
-  "rs-process-no-timeout": 129
+  "rs-process-no-timeout": 127
  },
  "files": {
   "cmux-tui/crates/acpmux/src/acpmux_mcp_bg.rs": {
@@ -134,8 +134,7 @@
    "rs-network-no-timeout": 1
   },
   "cmux-tui/crates/acpmux/src/codex_pool.rs": {
-   "rs-network-no-timeout": 1,
-   "rs-process-no-timeout": 1
+   "rs-network-no-timeout": 1
   },
   "cmux-tui/crates/acpmux/src/collate/shared.rs": {
    "rs-process-no-timeout": 2
@@ -317,9 +316,6 @@
   },
   "cmux-tui/crates/acpmux/src/server/unix_bind.rs": {
    "rs-network-no-timeout": 1
-  },
-  "cmux-tui/crates/acpmux/src/share_host/helper.rs": {
-   "rs-process-no-timeout": 1
   },
   "cmux-tui/crates/acpmux/src/share_host/link.rs": {
    "rs-process-no-timeout": 1
