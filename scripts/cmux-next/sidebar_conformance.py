@@ -346,7 +346,7 @@ class Sidebar:
         members = [w for w in (arm.created[:3] if getattr(arm, "created", None) else []) if w not in (bench, far)]
         for index, ref in enumerate(members):
             S("group_create", f"move_into_group_{index}", lambda ref=ref: self.act("moveWorkspaceToGroup", target=ref, group=group))
-        S("group_edit", "rename", lambda: self.act("workspaceGroup.rename", target=group, name="conf renamed"),
+        S("group_edit", "rename", lambda: self.act("workspaceGroup.rename", target=f"workspace-group:{group}", name="conf renamed"),
           self.want(group, "name", "conf renamed", part="group_fields"))
         S("group_edit", "color_red", lambda: self.act("workspaceGroup.color.red", target=f"workspace-group:{group}"))
         S("group_edit", "clear_color", lambda: self.act("workspaceGroup.clearColor", target=f"workspace-group:{group}"))
