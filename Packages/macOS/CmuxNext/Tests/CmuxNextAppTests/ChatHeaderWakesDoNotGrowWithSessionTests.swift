@@ -132,7 +132,9 @@ struct ChatHeaderWakesDoNotGrowWithSessionTests {
         #expect(rig.host.cloudSessionReads == 1, "evacuate is made once for every header, not once per header")
     }
 
-    /// One session's hybrid-start Show (its folder event) wakes that chat's header, and its start read landing wakes it once more.
+    /// One session's hybrid-start Show (its folder event) wakes that chat's header, and its start read landing wakes it once
+    /// more: two wakes and two reads of that one header, at any session size. The landing runs in a task the change started,
+    /// so ``ObservationWakes`` counts it with the change (whether it lands before or after the first drain).
     @Test(arguments: [200, 2_000])
     func oneShowWakesOneHeader(chats: Int) async throws {
         let rig = try await Self.rig(chats: chats)
@@ -140,16 +142,12 @@ struct ChatHeaderWakesDoNotGrowWithSessionTests {
         let landed = rig.place.startsLanded
         let wakes = ObservationWakes()
         ObservationWakes.$current.withValue(wakes) { rig.place.startsChanged([Self.target]) }
-        await Self.drainMain()
-        let eventReads = rig.counts.total, eventWakes = wakes.count
         try await Self.until { rig.place.startsLanded > landed }
-        Self.report("show-event", chats: chats, reads: eventReads, wakes: eventWakes, rig: rig)
-        Self.report("start-landed", chats: chats, reads: rig.counts.total - eventReads, wakes: 0, rig: rig)
-        #expect(eventWakes == 1)
-        #expect(eventReads == 1)
+        Self.report("show-event+landing", chats: chats, reads: rig.counts.total, wakes: wakes.count, rig: rig)
         #expect(rig.place.startsLanded == landed + 1, "only the woken header asked for its start again")
         #expect(rig.counts.reads.keys.sorted() == [Self.target])
-        #expect(rig.counts.total == 2, "the read that landed wakes its own header once, no other")
+        #expect(rig.counts.total == 2, "the Show wakes its own header, the read that landed wakes it once more, no other")
+        #expect(wakes.count == 2)
     }
 
     /// A real Show rename into the drivers' folder names its session: the folder event wakes that chat's header only.
