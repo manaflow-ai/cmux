@@ -39,6 +39,12 @@
 # from the same paths. Until 2026-11-20 only the pull request job ran it, and a base clippy red was
 # fixed by hand in every pull request it blocked (#48173, #48184, #48186).
 #
+# OBJC_PROBE_ANSWERS: the objc-probe job's answers (check-objc-selectors.py --probe --answers-out on a Mac) for the
+# super calls the ObjC selector table had no row for; recorded on REPO for the keys its Sources still need and its
+# table still lacks (--merge-answers). An answer is a fact about a macOS, not about a commit, so a round on a moved
+# tip records it too. A teammate's pull request runs no agent gate (scripts/ci/pr_author.py), so this is where the
+# rows a teammate's super call needs come from; without it feat-cmux-next stayed red 41 h (#58297, #72918).
+#
 # Usage: scripts/cmux-next/base-autofix-repair.sh REPO
 # CMUX_BASE_AUTOFIX_SCRIPT: the repair (default: base-autofix.sh beside this one).
 # CMUX_BASE_AUTOFIX_DUMP: a command that prints REPO's package dump (default: the Swift container).
@@ -159,6 +165,10 @@ if [[ "$cargo_done" == 1 ]]; then
   done
   args=("${kept[@]}")
   [[ "$ran" == *" --api-compat "* ]] && args+=(--no-api-compat)
+fi
+if [[ -n "${OBJC_PROBE_ANSWERS:-}" && -s "$OBJC_PROBE_ANSWERS" ]]; then
+  python3 -I "${CMUX_BASE_AUTOFIX_OBJC_CHECK:-$here/check-objc-selectors.py}" --root "$repo" --merge-answers "$OBJC_PROBE_ANSWERS" \
+    || echo "left: ${OBJC_PROBE_ANSWERS} could not be recorded in scripts/cmux-next/objc-selector-table.json (see the job log)"
 fi
 # Each later cargo step gets 15 minutes too (base-autofix.sh cargo_step): run 46301641807's cold acpmux bless took 32.
 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-900}" \

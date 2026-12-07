@@ -165,7 +165,7 @@ if [[ "$latency" == 1 ]]; then
       order=(); for (( i = ${#timed[@]} - 1; i >= 0; i-- )); do order+=("${timed[$i]}"); done
     fi
     for entry in ${order[@]+"${order[@]}"}; do
-      IFS='|' read -r sha12 tree target <<< "$entry"
+      IFS='|' read -r sha12 tree target < <(printf '%s\n' "$entry")
       echo "TUI-LATENCY-ROUND $sha12 $round load=\"$(cut -d' ' -f1-3 /proc/loadavg)\""
       python3 "$root/cmux-tui/scripts/bench-daemon-latency.py" --bin "$target/$profile/cmux-tui" --n "$latency_n" \
         --cli-n "$latency_cli_n" --scenarios "$latency_scenarios" --out "$scratch/latency-$sha12-$round.json" 2>>"${FAST_CHECKS_OUT:-$scratch}/latency-stderr.log" \

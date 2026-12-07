@@ -367,6 +367,7 @@ impl Hub {
             admitted: d.admitted,
             after_turn: false,
             steer_on_start: false,
+            agent_steer: false,
             answer_due: None,
         };
         if let Some(refused) = self.takes_no_prompt(session, &slot) {

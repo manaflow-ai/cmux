@@ -14,6 +14,7 @@ pub mod banner;
 pub mod browser;
 pub mod chat;
 pub mod close;
+pub mod close_key;
 pub mod closed;
 pub mod cloud_pairing;
 pub mod crash_report;

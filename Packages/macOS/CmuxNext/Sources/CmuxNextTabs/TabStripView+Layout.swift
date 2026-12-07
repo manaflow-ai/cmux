@@ -94,7 +94,7 @@ extension TabStripView {
         scrollOffset = TabScrollMath.clamp(scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth)
         if keepsSelectedInView, drag == nil, let slot = model.selectedID.flatMap({ result.slot($0) }) {
             scrollOffset = TabScrollMath.offset(revealing: slot, current: scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth,
-                                                margin: metrics.scrollFadeWidth, fixedLeading: scrollMapping.band)
+                                                margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin, fixedLeading: scrollMapping.band)
         }
         // No motion (not animated, a tab there at once, a window with no screen): a closing tab's room is
         // already given away, so it goes now too, one consistent frame.
@@ -197,7 +197,7 @@ extension TabStripView {
             current: scrollOffset,
             contentWidth: result.contentWidth,
             viewportWidth: viewportWidth,
-            margin: metrics.scrollFadeWidth,
+            margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin,
             fixedLeading: scrollMapping.band
         )
         // Already in view (a switch between shown tabs): the strip does not move.

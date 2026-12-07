@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct AgentCursorIdleHideTests {
     @Test func aCursorFadesTenSecondsAfterItsLastAction() throws {
-        let host = AgentCursorLayerHost(hostLayer: CALayer(), color: { _ in CGColor(gray: 1, alpha: 1) })
+        let host = AgentCursorLayerHost(hostLayer: CALayer())
         host.apply(.place(session: "s", point: CGPoint(x: 10, y: 10)))
         let root = try #require(host.cursorLayer(for: "s")).root
         let fade = try #require(root.animation(forKey: "agentCursor.idleHide") as? CABasicAnimation)
@@ -26,7 +26,7 @@ struct AgentCursorIdleHideTests {
     /// Its fade takes the motion settings (cx-yt7ya): a literal 0.3 s ran at every animation speed
     /// and past the Reduce Motion ceiling.
     @Test func theIdleFadeKeepsToReduceMotionsCeiling() throws {
-        let host = AgentCursorLayerHost(hostLayer: CALayer(), color: { _ in CGColor(gray: 1, alpha: 1) })
+        let host = AgentCursorLayerHost(hostLayer: CALayer())
         // Synchronous: the override is process-wide.
         let (duration, ceiling) = try { () throws -> (CFTimeInterval, TimeInterval) in
             Motion.reduceMotionOverride = true

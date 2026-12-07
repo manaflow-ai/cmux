@@ -51,8 +51,22 @@ pub(super) fn still_going(error: &Value) -> bool {
 /// `params` as the join of its own run: the same key, `join_only`.
 pub(super) fn join_params(params: &Value) -> Value {
     let mut again = params.clone();
-    again["join_only"] = json!(true);
+    if let Some(fields) = again.as_object_mut() {
+        fields.insert("join_only".to_owned(), json!(true));
+    }
     again
+}
+
+/// The line said the moment a person's `cmux cloud move` or `cmux cloud bring-back` is sent, before the
+/// app answers: a move is seconds to minutes, and a silent terminal reads as a hang (Leo: "it is
+/// taking 40+ seconds with nothing happening"). Every route that starts a move says it started.
+pub(super) fn start_note(params: &Value) -> String {
+    let back = params
+        .get("action")
+        .and_then(Value::as_str)
+        .is_some_and(|action| action.contains("bring") || action.contains("Bring"));
+    let what = if back { "Bringing the chat back to this Mac" } else { "Moving the chat to Cloud" };
+    format!("{what}: started; the app shows each step (Ctrl-C stops waiting, not the move).")
 }
 
 /// The note said once when the CLI starts waiting.

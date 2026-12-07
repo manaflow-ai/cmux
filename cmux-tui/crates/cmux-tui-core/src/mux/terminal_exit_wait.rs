@@ -7,6 +7,22 @@ use crate::output_store::RecoveryRace;
 /// change before it reports it (a request path: short).
 const RECOVERY_RACE_WAIT: Duration = Duration::from_secs(2);
 
+/// The smallest window an output read halves to when a larger one is too
+/// large to project (`ProjectionTooLarge`).
+const MIN_PROJECTED_WINDOW_BYTES: u64 = 4096;
+
+/// The next window size after `bytes` was too large to project: half, cut
+/// back to just after its last line feed when the half holds one, so the
+/// next window does not start inside an escape sequence or a character.
+pub(super) fn halved_window(bytes: &[u8]) -> u64 {
+    let half = bytes.len() / 2;
+    let cut = bytes
+        .get(..half)
+        .and_then(|head| head.iter().rposition(|byte| *byte == b'\n'))
+        .map_or(half, |line_feed| line_feed + 1);
+    (cut as u64).max(MIN_PROJECTED_WINDOW_BYTES)
+}
+
 impl Mux {
     /// Capture once per recovery epoch. A failed or racing capture is an
     /// explicit error, never a fallthrough to an apparently complete raw read.
@@ -89,7 +105,7 @@ impl Mux {
         recovery: Option<&str>,
     ) -> anyhow::Result<Value> {
         use crate::retry::{Attempt, Patience};
-        Patience::new("terminal output recovery", RECOVERY_RACE_WAIT)
+        let mut result = Patience::new("terminal output recovery", RECOVERY_RACE_WAIT)
             .quiet()
             .spaced(Duration::from_millis(5), Duration::from_millis(100))
             .run(|| {
@@ -106,7 +122,43 @@ impl Mux {
                         Attempt::Fail(error)
                     }
                 })
-            })
+            })?;
+        // The stream's end as the read finished (output may have arrived
+        // after the window was cut, so it can pass next_offset).
+        let next = result
+            .get("next_offset")
+            .and_then(Value::as_str)
+            .and_then(|next| next.parse::<u64>().ok())
+            .unwrap_or(0);
+        let end = self.terminal_output_end(terminal_id)?.max(next);
+        if let Some(fields) = result.as_object_mut() {
+            fields.insert("end_offset".into(), serde_json::json!(end.to_string()));
+            // Output that arrived after the window was cut: there is more to
+            // read now, so the window is not complete.
+            if end > next && fields.get("snapshot").and_then(Value::as_bool) != Some(true) {
+                fields.insert("complete".into(), serde_json::json!(false));
+            }
+        }
+        Ok(result)
+    }
+
+    /// `after: "end"`: an empty window at the stream's end, so a reader that
+    /// wants only new output starts there (FEEDBACK 9b).
+    pub(crate) fn terminal_output_read_from_end(
+        &self,
+        terminal_id: &TerminalPublicId,
+    ) -> anyhow::Result<Value> {
+        let end = self.terminal_output_end(terminal_id)?;
+        // A pending reconnect gap reads as it does from a numeric cursor.
+        let gap = self.output_store.recovery_state(terminal_id).is_some_and(|state| state.1);
+        let mut result = terminal_output_read_result(String::new(), end, end, !gap, false);
+        if let Some(fields) = result.as_object_mut() {
+            fields.insert("end_offset".into(), serde_json::json!(end.to_string()));
+            if gap {
+                fields.insert("gap".into(), serde_json::json!(true));
+            }
+        }
+        Ok(result)
     }
 
     fn terminal_output_read_with_recovery_once(
@@ -165,7 +217,12 @@ impl Mux {
             if recovery.is_some() {
                 fields.insert("recovery".into(), serde_json::json!(epoch.as_ref()));
             } else if gap && fields.get("snapshot").and_then(Value::as_bool) != Some(true) {
+                // A reconnect gap: bytes before this window are missing. It
+                // stays until the reader opts in to recovery, so `gap` says
+                // why complete is false; a loop "until complete" stops on
+                // next_offset reaching end_offset instead.
                 fields.insert("complete".into(), serde_json::json!(false));
+                fields.insert("gap".into(), serde_json::json!(true));
             }
         }
         Ok(result)
@@ -298,40 +355,85 @@ impl Mux {
                 true,
             ));
         }
-        let Some(window) = self.output_store.read_after(terminal_id, requested, max_bytes) else {
-            // Nothing was ever printed in this daemon: an empty, complete stream.
-            return Ok(terminal_output_read_result(
-                String::new(),
-                requested,
-                requested,
-                true,
-                false,
-            ));
-        };
-        if window.bytes.is_empty() {
-            return Ok(terminal_output_read_result(
-                String::new(),
-                window.start_offset,
-                window.next_offset,
-                !window.truncated,
-                false,
-            ));
-        }
         let (cols, rows) = surface
             .as_ref()
             .map(|surface| surface.size())
             .or_else(|| snapshot.as_ref().map(|snapshot| (snapshot.cols, snapshot.rows)))
             .or(spec_geometry)
             .unwrap_or((80, 24));
-        let text =
-            render_terminal_output_plain(std::iter::once(window.bytes.as_slice()), cols, rows)?;
-        Ok(terminal_output_read_result(
-            text,
-            window.start_offset,
-            window.next_offset,
-            !window.truncated,
-            false,
-        ))
+        // A window too large to project whole is read again at half its
+        // bytes: the reader gets a shorter page (complete false) and goes on
+        // from its next_offset, never an error for asking for many bytes.
+        let mut budget = max_bytes;
+        loop {
+            let Some(window) = self.output_store.read_after(terminal_id, requested, budget) else {
+                // Nothing was ever printed in this daemon: an empty, complete stream.
+                return Ok(terminal_output_read_result(
+                    String::new(),
+                    requested,
+                    requested,
+                    true,
+                    false,
+                ));
+            };
+            if window.bytes.is_empty() {
+                return Ok(terminal_output_read_result(
+                    String::new(),
+                    window.start_offset,
+                    window.next_offset,
+                    !window.truncated,
+                    false,
+                ));
+            }
+            match render_terminal_output_plain(std::iter::once(window.bytes.as_slice()), cols, rows)
+            {
+                Ok(text) => {
+                    return Ok(terminal_output_read_result(
+                        text,
+                        window.start_offset,
+                        window.next_offset,
+                        !window.truncated,
+                        false,
+                    ));
+                }
+                Err(error) if error.downcast_ref::<ProjectionTooLarge>().is_some() => {
+                    if window.bytes.len() as u64 <= MIN_PROJECTED_WINDOW_BYTES {
+                        // A few KiB whose scroll sequences alone pass the cap
+                        // cannot get smaller: keep what survives.
+                        let text = render_terminal_output_plain_lossy(&window.bytes, cols, rows)?;
+                        return Ok(terminal_output_read_result(
+                            text,
+                            window.start_offset,
+                            window.next_offset,
+                            !window.truncated,
+                            false,
+                        ));
+                    }
+                    budget = halved_window(&window.bytes);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// The offset after the last byte of a terminal's output stream: the
+    /// output store's end, else (after a daemon restart, an exited
+    /// terminal) its exit snapshot's coverage, else 0. `after: "end"` reads
+    /// from here; `terminal.get`'s `output_end_offset` is the output store's
+    /// end only (no registry read on a get).
+    pub(crate) fn terminal_output_end(
+        &self,
+        terminal_id: &TerminalPublicId,
+    ) -> anyhow::Result<u64> {
+        if let Some((_, end)) = self.output_store.stream_cursor(terminal_id) {
+            return Ok(end);
+        }
+        let snapshot = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .terminal_exit_snapshot(terminal_id.as_str())?;
+        Ok(snapshot.map_or(0, |snapshot| snapshot.covered_through))
     }
 
     /// Best-effort capture of a terminal's final screen as one bounded,

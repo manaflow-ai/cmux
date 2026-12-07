@@ -78,6 +78,8 @@ const signedOutCatalog = CATALOG.map((entry) =>
   LOGINS[entry.id] ? { ...entry, auth: { login: LOGINS[entry.id]! } } : entry,
 );
 const notLoggedIn = "Not logged in · Please run /login";
+const LOGIN_ENDED =
+  "acpmux runs in a macOS login that ended (a log out or a WindowServer crash), so this agent cannot read your keychain or your preferences. Quit and reopen cmux, or run `acpmux daemon shutdown` in a terminal and send your message again: acpmux then starts in the login you are in now. Your chats are kept.";
 const signedOut = (fields: Parameters<typeof chat>[1] = {}) =>
   failed(notLoggedIn, undefined, { catalog: signedOutCatalog, ...fields });
 
@@ -163,6 +165,10 @@ export default agentPaneEntry({
       snapshot: failed(
         "agent process closed\nstderr: Error: ENOSPC: no space left on device, write '/Users/me/.claude/projects/x.jsonl'",
       ),
+    },
+    "login-ended": {
+      note: "acpmux runs in a macOS login that ended (a log out or a display crash): the line says to reopen cmux, with no Sign in and no Retry, which would fail the same way.",
+      snapshot: failed(LOGIN_ENDED, "daemon.login_session_ended"),
     },
     "codex-config": {
       note: 'Lucas\'s fresh Codex chat: "failed to load workspace requirements" names the settings to check, with the raw words under Details.',
