@@ -43,4 +43,7 @@ public enum ResourceTarget: Sendable, Hashable {
     /// Every tab of every workspace on every machine, and the shared
     /// processes (the Task Manager).
     case everything
+    /// These tabs' own processes only: no agent, no terminal daemon, no shared process (memory-pressure
+    /// hibernation ranks browser pages by them; an agent's memory is not freed by discarding its page).
+    case pages([String])
 }
