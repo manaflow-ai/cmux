@@ -47,21 +47,6 @@ extension CloudFrontedChats {
         return pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : nil
     }
 
-    static func openOnCloud(_ kind: RightColumnPlacement.Kind, pane: PaneModel, invocation: ActionInvocation, namesPlace: Bool = false, cwd: String? = nil, typing: String? = nil, url: URL? = nil, split: SplitDirection? = nil, services: AppServices) -> Bool {
-        let named = invocation.target?.kind == .tab ? pane.tabs.first { $0.id == invocation.target?.id } : nil
-        let byPerson = invocation.origin == .user, placed = namesPlace || (invocation.besideCaller && !(kind == .browser && invocation.besideTakesFocus))
-        let controller = services.paneController(for: pane), page = named == nil ? controller?.stripModel.selectedID?.rawValue : nil
-        let shown = named ?? shownTab(of: pane, services: services)
-        guard let target = cloudChat(shownBy: shown, byPerson: byPerson, namesPlace: placed, services: services) ?? cloudChat(showingPage: page, byPerson: byPerson, namesPlace: placed, services: services) else { return false }
-        // From a machine terminal or machine browser a Cloud v2 chat opened: the new one lands in that tab's pane or
-        // a split of it, as from a terminal of this Mac (CloudToolPlace). A chat that is closed opens nothing and says
-        // so: its machine tab never drops back to this Mac's shell.
-        let child = shown.map { v2Chat(owning: $0, services: services) != nil } ?? false
-        if child, services.agentTabs.frontedChats.openToolOverride == nil, !offersCloudTools(target, services: services) { services.registry.refuse(WorkspaceVerbStrings.cloudChatClosed); return true }
-        let place = CloudToolPlace.resolve(fromChat: !child, splitDown: split.map { $0 == .down })
-        return openOnCloud(kind, chat: target, in: controller, cwd: cwd, typing: typing, url: url, split: split, byPerson: invocation.isPersonsOwnRun, place: place, services: services)
-    }
-
     /// The Cloud v2 chat whose Terminal or Browser opened `tab` (``CloudTerminalMarks``); nil for the chat itself and
     /// for any other tab.
     static func v2Chat(owning tab: TabModel, services: AppServices) -> CloudTerminalMarks.Chat? {

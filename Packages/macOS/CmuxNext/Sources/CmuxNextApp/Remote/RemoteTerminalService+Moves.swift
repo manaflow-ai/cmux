@@ -97,15 +97,22 @@ extension RemoteTerminalService {
     /// on `machine`: `create-terminal {detached}` (`detached-terminals-v1`),
     /// else created in one of the machine's workspaces (a scratch one when
     /// it has none) and that tab closed. With `direction` the tab lands in a
-    /// new split of `pane` (right or bottom) instead of a tab of it.
+    /// new split of `pane` (right or bottom, or left or top with `before`) instead of a tab of it: one
+    /// `new-remote-terminal-tab {split}` (`remote-terminal-tab-split-v1`), so the tab never shows in `pane`'s strip
+    /// first, as a local Cmd-D's split. Unless `keepFocus`, the new tab takes the focus once the daemon made it, as a
+    /// local terminal's split or tab does; with `placementOwner` its `placed` moves it into place and focuses it there
+    /// (``LinkOpener``, ``HomeDockOpens``), so it is not selected in `pane` first (a local tab's `selectHere`).
     ///
     /// `name` is the tab's own name (what `open-remote` finds it by the next time), `command` is typed
     /// into the new shell, `ratio` is the split's share for the new pane and `keepFocus` leaves the
     /// user's focus where it was (daemons without `tab-split-keep-focus-v1` take focus anyway). `typing` is typed
-    /// as is, with no newline added (a New Tab page's `!command`).
+    /// as is, with no newline added (a New Tab page's `!command`). `committing` runs just before the home daemon is asked
+    /// for the tab (the machine's terminal made), its result once the tab is in its place or not (a split's sizing,
+    /// PaneHandlers.split). `finished` gets the tab once it is in its place, nil when any step failed.
     func openTerminal(on machine: DaemonService, in pane: PaneModel, home: DaemonService, cwd: String?,
-                      splitting direction: SplitDirection? = nil, name tabName: String? = nil, command: String? = nil,
+                      splitting direction: SplitDirection? = nil, before: Bool = false, name tabName: String? = nil, command: String? = nil,
                       ratio: Double? = nil, keepFocus: Bool = false, typing: String? = nil, placed: (@MainActor (SurfaceID) -> Void)? = nil,
+                      placementOwner: Bool = false, committing: (@MainActor () -> (@MainActor (_ landed: Bool) -> Void))? = nil,
                       finished: (@MainActor (SurfaceID?) -> Void)? = nil) -> ActionWorkFailure? {
         // Only the tab's session stores the reference; the terminal's session
         // needs no new capability.
@@ -125,8 +132,14 @@ extension RemoteTerminalService {
         } else {
             controller?.newTerminalSize ?? servicesSinglePaneTerminalSize(services)
         }
+        let split = Self.atomicSplit(direction, before: before, ratio: ratio, keepFocus: keepFocus, on: home)
+        // The person's focus goes to the new terminal as a local terminal's does (PaneHandlers.split): an intent taken now,
+        // so a click or key of theirs before the daemon answers wins.
+        let content = Self.focusesHere(keepFocus: keepFocus, placementOwner: placementOwner) ? services.paneController(for: pane)?.workspace : nil
+        let intent = content?.beginFocusIntent()
         services.registry.track(Task { [weak self] in
-            var createdSurface: SurfaceID?; defer { finished?(createdSurface) }
+            var createdSurface: SurfaceID?, settle: (@MainActor (Bool) -> Void)?
+            defer { settle?(createdSurface != nil); finished?(createdSurface) }
             do {
                 let terminal: TerminalID
                 let resource: ResourceID?
@@ -146,14 +159,19 @@ extension RemoteTerminalService {
                 }
                 let ref = RemoteTerminalRef(sessionID: session, terminalID: terminal, sessionName: name)
                 if let resource { self?.remember(ref, resource: resource) }
-                let created = try await homeConnection.newRemoteTerminalTab(ref, in: paneHandle, title: RemoteStrings.terminalOn(name))
+                settle = committing?() // the split's sizing shows with the split, not while the machine makes the terminal
+                let created = try await homeConnection.newRemoteTerminalTab(ref, in: paneHandle, title: RemoteStrings.terminalOn(name), split: split)
                 if let tabName { try await homeConnection.renameTab(created.surface, to: tabName) }
-                // Placed by moving the new tab to a split of its pane (move-tab-to-split): no local seed shell.
-                if let direction {
-                    _ = try await homeConnection.moveTabToSplit(created.surface, pane: paneHandle, edge: direction == .right ? .right : .bottom,
-                                                                ratio: ratio, keepFocus: keepFocus)
+                // A daemon without `remote-terminal-tab-split-v1`, or a split that keeps the focus or names its ratio
+                // (`open-remote --no-focus --ratio`): placed by moving the new tab to a split of its pane (move-tab-to-split).
+                if let direction, split == nil {
+                    let edge: PaneEdge = direction == .right ? (before ? .left : .right) : (before ? .top : .bottom)
+                    _ = try await homeConnection.moveTabToSplit(created.surface, pane: paneHandle, edge: edge, ratio: ratio, keepFocus: keepFocus)
                 }
-                createdSurface = created.surface; placed?(created.surface)
+                // In its place only now: a failed rename or move reports nil, and the split's sizing settles as not landed.
+                createdSurface = created.surface
+                content?.expectFocus(on: created.surface, generation: intent)
+                placed?(created.surface)
                 // The terminal exists and is placed; a command that cannot be typed is reported, not rolled back.
                 if let text = command.map({ $0 + "\n" }) ?? typing, !text.isEmpty {
                     guard let resource else { return ActionWorkFailure(RemoteStrings.machineHasNoTerminal) }
@@ -165,6 +183,29 @@ extension RemoteTerminalService {
             }
         })
         return nil
+    }
+
+    /// Whether the new remote-terminal tab takes the focus in the pane it is made in: not when the caller keeps the focus,
+    /// nor when the caller's `placed` owns its placement (it moves the tab and focuses it there, as a local tab's
+    /// `placementOwner` does; selecting it first in the source pane drew it there, then moved it).
+    nonisolated static func focusesHere(keepFocus: Bool, placementOwner: Bool) -> Bool {
+        !keepFocus && !placementOwner
+    }
+
+    /// The `split` of a remote-terminal tab made straight into a new pane (`remote-terminal-tab-split-v1`), or nil
+    /// when the tab goes in the pane (no `direction`) or `home` cannot (an older daemon), or the split names what the
+    /// one-commit split does not take: a ratio, or a focus kept where it is (the new pane is the screen's active one).
+    nonisolated static func atomicSplit(_ direction: SplitDirection?, before: Bool, ratio: Double?, keepFocus: Bool,
+                                        served: Bool) -> ConversationTabSplit? {
+        guard let direction, served, ratio == nil, !keepFocus else { return nil }
+        let hex = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        return ConversationTabSplit(direction: direction, paneID: "pane_" + hex, splitID: nil, before: before)
+    }
+
+    @MainActor static func atomicSplit(_ direction: SplitDirection?, before: Bool, ratio: Double?, keepFocus: Bool,
+                                       on home: DaemonService) -> ConversationTabSplit? {
+        atomicSplit(direction, before: before, ratio: ratio, keepFocus: keepFocus,
+                    served: home.supports(DaemonCapability.remoteTerminalTabSplit.rawValue))
     }
 
     /// The name stored on a reference (the placeholder label while the

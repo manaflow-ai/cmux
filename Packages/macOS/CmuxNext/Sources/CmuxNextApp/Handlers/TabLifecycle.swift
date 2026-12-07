@@ -24,7 +24,9 @@ enum TabLifecycle {
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.markAction() } // `debug.new_terminal_trace`
         #endif
-        let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation), !CloudFrontedChats.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
+        let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation) else { return }
+        // From a Cloud tab the terminal runs on its machine, placed below exactly as any terminal (CloudTool, cmux#57249).
+        let cloud = CloudTool.of(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services)
         // `--keep`: the terminal outlives its tab (a background terminal made on purpose).
         let keep = invocation["keep"]?.boolValue == true ? true : nil
         let opensWorkspace = NewTerminalWorkspaceSetting.resolves(
@@ -33,6 +35,15 @@ enum TabLifecycle {
         )
         if invocation.origin == .user, opensWorkspace, case let windows = ctx.services.windows,
            let windowID = ctx.activeWindow?.state.id {
+            if let cloud {
+                // The new workspace is the Cloud machine's, its terminal in the chat's folder there.
+                guard let machine = ctx.services.machines.session(cloud.chat.machine)?.daemon else { return ctx.refuse(WorkspaceVerbStrings.machineNotConnected) }
+                ctx.registry.track(Task {
+                    _ = try? await windows.createWorkspace(WorkspaceSpawn(cwd: cloud.folder, keep: keep == true), on: machine, into: windowID)
+                    return nil
+                })
+                return
+            }
             let daemon = ctx.services.daemon(for: focused)
             let selected = ctx.services.paneController(for: focused)?.selectedTab
             let start = cwd ?? NewTerminalStart.uninherited(.window, services: ctx.services, daemon: daemon, besides: selected)
@@ -43,13 +54,14 @@ enum TabLifecycle {
             })
             return
         }
-        if openTerminalFromDock(ctx, invocation, pane: focused, cwd: cwd, keep: keep) { return }
+        if openTerminalFromDock(ctx, invocation, pane: focused, cwd: cwd, keep: keep, cloud: cloud) { return }
         // `layout.newPanePlacement: split`: a new pane like New Pane (Auto Layout) (PanePlacementRouting).
         let pane: PaneModel
         switch PanePlacementRouting.route(ctx, invocation, from: focused, tiles: true) {
         case .tab(let target): pane = target
         case .split(let target, let direction):
-            return PaneHandlers.split(ctx, PanePlacementRouting.aimed(invocation, at: target, on: ctx.services.daemon(for: target).machineID, from: ctx.services.paneController(for: focused)), direction: direction)
+            return PaneHandlers.split(ctx, PanePlacementRouting.aimed(invocation, at: target, on: ctx.services.daemon(for: target).machineID, from: ctx.services.paneController(for: focused)), direction: direction,
+                                      machine: .decided(cloud))
         }
         // Ghostty's `tab-inherit-working-directory = false`: the home folder (NewTerminalStart).
         let tabCwd = cwd ?? NewTerminalStart.uninherited(.tab, services: ctx.services, daemon: ctx.services.daemon(for: pane),
@@ -61,17 +73,22 @@ enum TabLifecycle {
             let chatStart = tabCwd ?? NewTerminalStart.inherited(besides: controller.selectedTab, in: pane, services: ctx.services)
             let spawn = SpawnOptions(cwd: chatStart, size: controller.newTerminalSize, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
             var target: PaneController? = controller
-            if invocation.origin == .user, ChatColumnPlacement.resolve(from: controller, services: ctx.services) != .dockChat { target = ChatColumnPlacement.route(from: controller, respawn: .terminal(spawn), services: ctx.services) }
+            if invocation.origin == .user, case let placement = ChatColumnPlacement.resolve(from: controller, services: ctx.services), placement != .dockChat {
+                // A Cloud terminal beside a lone pinned dock is a tab aimed at the dock, which the daemon puts in a column right of it.
+                target = cloud != nil && placement == .besideDock ? controller : ChatColumnPlacement.route(from: controller, respawn: .terminal(spawn), services: ctx.services)
+            }
             // A pinned dock taking no tab (Home's before its `allow_tabs`, FC-1) refuses one: a column right of it (H1, H5).
-            if let closed = target, closed.isClosedPinnedDockPane { return ChatColumnPlacement.openBesideDock(closed, respawn: .terminal(spawn), services: ctx.services) }
+            if cloud == nil, let closed = target, closed.isClosedPinnedDockPane { return ChatColumnPlacement.openBesideDock(closed, respawn: .terminal(spawn), services: ctx.services) }
             // A script's tab aimed at Home's dock opens beside it (HomeDockOpens), in its slot or not.
             let homePlacement = target.map { HomeDockOpens.opensBeside($0.pane, services: ctx.services) } ?? false
             let placed = target.flatMap { HomeDockOpens.placing($0.pane, services: ctx.services, focus: true,
                                                                 then: NewTabSlot.placing(target === controller ? slot : nil, services: ctx.services, then: nil)) }
+            if let cloud, let target { cloud.openTerminal(in: target.pane, placed: placed, placementOwner: homePlacement, services: ctx.services); return }
             target?.newTerminalTab(cwd: target === controller ? tabCwd : chatStart, keep: keep, fromSelectedTab: true, daemonResolvesCwd: target !== controller,
                                    placementOwner: homePlacement, then: placed)
             return
         }
+        if let cloud { cloud.openTerminal(in: pane, services: ctx.services); return }
         let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd, size: servicesSinglePaneTerminalSize(ctx.services), workspace: ctx.services.workspaceKey(of: pane), keep: keep)
         // Home's dock that no window shows opens nothing in itself either: the tab moves beside it, the focus kept; a dock taking no tab: a column right of it (as above).
         let beside = HomeDockOpens.opensBeside(pane, services: ctx.services), width = ctx.services.newColumnWidth(nextTo: pane)
@@ -237,15 +254,23 @@ enum TabLifecycle {
         if case .explicit(let id) = profileRequest, !ctx.services.browserProfiles.isKnown(id) {
             return ctx.refuse(MiscHandlerStrings.unknownBrowserProfile(id))
         }
-        guard let invoked = ctx.daemonPane(invocation), !CloudFrontedChats.openOnCloud(.browser, pane: invoked, invocation: invocation, namesPlace: plan.engine == BrowserEngineTag.webkit.rawValue, url: url, services: ctx.services) else { return }
+        guard let invoked = ctx.daemonPane(invocation) else { return }
+        // From a Cloud tab the browser's localhost is its machine's, placed below exactly as any browser (CloudTool,
+        // cmux#57249); an explicit WebKit request names this Mac's engine and stays here.
+        let cloud = CloudTool.of(.browser, pane: invoked, invocation: invocation, namesPlace: plan.engine == BrowserEngineTag.webkit.rawValue,
+                                 url: url, services: ctx.services)
         let engine = plan.engine
-        if openBrowserFromDock(ctx, invocation, pane: invoked, url: url, engine: engine, profile: profileRequest) { return }
+        if openBrowserFromDock(ctx, invocation, pane: invoked, url: url, engine: engine, profile: profileRequest, cloud: cloud) { return }
         // From the docked agent chat, a tab in the strip (ChatColumnPlacement); the header's Preview as an agent's. A lone chat's New Browser Tab (Shift-Cmd-L, menus, palette) stays a tab in its pane, never docks (#49625).
         let pane: PaneModel
         var docked = false
-        if invocation.origin == .user, !invocation.besideCaller, let chat = ctx.services.paneController(for: invoked), ChatColumnPlacement.resolve(from: chat, services: ctx.services) != .dockChat {
+        if invocation.origin == .user, !invocation.besideCaller, let chat = ctx.services.paneController(for: invoked),
+           case let placement = ChatColumnPlacement.resolve(from: chat, services: ctx.services), placement != .dockChat {
             let respawn = chatRespawn(ctx, url: url, engine: engine, profile: profileRequest)
-            if let target = ChatColumnPlacement.route(from: chat, respawn: respawn, services: ctx.services) {
+            // A Cloud browser beside a lone pinned dock is a tab aimed at the dock, which the daemon puts in a column right of it.
+            if cloud != nil, placement == .besideDock {
+                pane = invoked
+            } else if let target = ChatColumnPlacement.route(from: chat, respawn: respawn, services: ctx.services) {
                 pane = target.pane
             } else {
                 // A lone chat docked and left the browser in its pane.
@@ -296,6 +321,7 @@ enum TabLifecycle {
         }
         switch profileRequest {
         case .cascade: break
+        case .explicit where cloud != nil, .agent where cloud != nil: break // a Cloud page signs in as its pane does (CloudFrontedChats.makeBrowser)
         case .explicit(let id):
             return openInProfile(ctx, pane: pane, url: url, engine: engine, profile: id, background: background,
                                   placementOwner: homePlacement, then: agentTab)
@@ -324,11 +350,29 @@ enum TabLifecycle {
             then = { @MainActor surface in PanePlacementRouting.moveToSplit(ctx, surface, of: target, direction: direction) }
         }
         if let beside {
+            // The header's Preview of a Cloud chat: the same tab beside it, its page made for the machine first.
+            if let cloud {
+                let placed = agentTab
+                cloud.openBrowser(url: url, in: beside.pane, from: beside, services: ctx.services) { [weak beside] adopt in
+                    guard let beside else { return false }
+                    return adopt(beside, background, false, placed, nil)
+                }
+                return
+            }
             _ = beside.newBrowserTab(url: url, engine: engine, background: background, then: agentTab)
             return
         }
         // In its slot at once (NewTabSuccession), only once it opens in this pane (one routed elsewhere lands there as reported).
         if then == nil { then = NewTabSlot.placing(pane === invoked ? slot : nil, services: ctx.services, then: agentTab) }
+        if let cloud {
+            // The same tab in the same place, its page made for the machine first.
+            let placed = then, owner = homePlacement, controller = ctx.services.paneController(for: opener)
+            cloud.openBrowser(url: url, in: opener, from: ctx.services.paneController(for: invoked) ?? controller, services: ctx.services) { adopt in
+                guard let controller else { return false }
+                return adopt(controller, background, owner, placed, nil)
+            }
+            return
+        }
         if let controller = ctx.services.paneController(for: opener) {
             // No URL given: a blank tab on the New Tab page, never an address the selected tab
             // shows (#37384: a terminal's or a chat's localhost link looked like the last closed tab
@@ -390,140 +434,5 @@ enum TabLifecycle {
                 return "new-frontend-browser-tab: \(error)"
             }
         })
-    }
-
-    /// With an explicit tab target the tab may be in any workspace; without
-    /// one, the focused pane's selected tab (session-local browser tabs too).
-    static func close(_ ctx: AppActionContext, _ invocation: ActionInvocation) {
-        guard invocation.target?.kind == .tab || invocation["tab"]?.targetValue != nil else {
-            // The burst bench's marks name the key event that ran this press (its press time).
-            let trace = ctx.services.burstTrace
-            let input = trace.isArmed ? ctx.registry.dispatchingInputEvent()?.timestamp ?? invocation.inputTimestamp : nil
-            // Cmd-W while the focus a creation asked for is still on its way (Cmd-D, then Cmd-W at
-            // once: its pane may have no controller yet, and the old pane still has the focus): the
-            // creation it focuses closes, never the old pane's tab (CancelledCreation).
-            if let content = ctx.focusedContent, case .tab(let id)? = content.focus.state.expectation?.key, content.daemon.cancelCreation(tab: id) {
-                trace.mark(.creationCancelled, input: input)
-                ctx.services.keyRouter.creationInputCoordinator.drop(tab: id, in: content.contentView.window); return content.showCancelledCreation()
-            }
-            // A press aimed at a pane the last close emptied (made before the frame showing the
-            // focus elsewhere was presented, or a repeat of the held key that emptied it) closes
-            // nothing, and says so (PaneCloseAim, Leo 2026-10-21, Lawrence 2026-10-23); the refusal
-            // HUD marks it `refusal` for the burst bench.
-            let press = TabCloseGuard.press(ctx, invocation)
-            if invocation.origin == .user, let focus = ctx.focusedContent?.focus, focus.aimsAtEmptiedPane(press) {
-                return ctx.refuse(RefusalStrings.closeAimedAtClosedPane)
-            }
-            guard let (pane, selected) = ctx.tab(invocation) else { return }
-            defer { pane.workspace?.showCancelledCreation() } // a close of a pending split's stand-in: the focus to a live pane now
-            // A Cmd-W while the last one's close still asks the daemon closes the next tab (TabCloseGuard).
-            guard let id = invocation.origin == .user ? TabCloseGuard.cmdWTarget(selected, in: pane) : selected else { return }
-            // The user's Cmd-W closes a pinned tab like any other, as Chrome's does (cmux-ad i8); the close
-            // selects by the one close-selection rule (TabCloseSelection: its opener's family, else the next tab). Only Home's tab is kept.
-            if invocation.origin == .user {
-                // Several selected tabs close together (Chrome).
-                if let selected = pane.stripModel.keyboardCloseSelection(id) {
-                    let empties = TabCloseGuard.empties(pane, closing: selected)
-                    if empties { pane.workspace?.focus.noteEmptied(pane.paneKey, by: press) }
-                    trace.closed(tabs: selected.map(\.rawValue), emptiesPane: empties, input: input)
-                    return CloseUndoToasts.close(in: pane, selected)
-                }
-                switch pane.stripModel.keyboardClose(id) {
-                case .close: break
-                case .select(let next): return pane.select(next)
-                // Cmd-W in the Home Chief pane: nothing to close there, so no notice either.
-                case .ignore: return
-                }
-            }
-            let empties = TabCloseGuard.empties(pane, closing: [id])
-            if invocation.origin == .user {
-                if empties { pane.workspace?.focus.noteEmptied(pane.paneKey, by: press) }
-                trace.closed(tabs: [id.rawValue], emptiesPane: empties, input: input)
-            }
-            // A link's tab outside the pane it was clicked in gives the focus back there, only as
-            // its pane closes with it; while the pane has tabs, the focus stays (LinkOpener).
-            let back = ctx.services.linkOpener.returnPane(closing: id, in: pane, emptiesPane: empties)
-            // A user's Cmd-W gets an undo toast (REOPEN-CLOSED); automation does not.
-            CloseUndoToasts.close(in: pane, [id])
-            if let back, let content = back.workspace { PaneHandlers.focus(back.layoutPaneID, in: content) }
-            return
-        }
-        guard let (tab, pane) = ctx.daemonTab(invocation) else { return }
-        if let controller = ctx.services.paneController(for: pane) {
-            return CloseUndoToasts.close(in: controller, ctx.actingTabs(invocation, controller, StripTabID(tab.id)))
-        }
-        let daemon = ctx.services.daemon(for: pane)
-        if ProvisionalTab.isProvisional(surface: tab.surface) { _ = daemon.cancelCreation(tab: tab.id); return }
-        let command = daemon.closeCommand(for: tab, closeSizing: LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: nil))
-        if tab.kind == .remoteTerminal { ctx.services.remoteTerminals.viewClosed(tab) }
-        ctx.send(command.label, command.run)
-    }
-
-    /// The explicitly targeted tab when no window shows it (rename and pin
-    /// then go straight to the daemon; shown tabs use the strip's path).
-    private static func hiddenTab(_ ctx: AppActionContext, _ invocation: ActionInvocation) -> TabModel? {
-        guard invocation.target?.kind == .tab || invocation["tab"]?.targetValue != nil,
-              let (tab, pane) = ctx.daemonTab(invocation), ctx.services.paneController(for: pane) == nil else { return nil }
-        return tab
-    }
-
-    /// Renames a hidden targeted tab. Returns false when the tab is shown
-    /// (or not targeted) and the caller should take the strip path.
-    static func renameHidden(_ ctx: AppActionContext, _ invocation: ActionInvocation, name: String?) -> Bool {
-        guard let tab = hiddenTab(ctx, invocation), let name else { return false }
-        let surface = tab.surface
-        ctx.send("rename-surface") { try await $0.renameTab(surface, to: name) }
-        return true
-    }
-}
-
-extension TabLifecycle {
-    /// Tools opened by a person from the chat dock are placed before Auto Layout: its strip is
-    /// the right column, regardless of which strip pane was focused last or the tiling setting.
-    /// The working directory comes from the chat, never from the terminal above the new split.
-    static func openTerminalFromDock(_ ctx: AppActionContext, _ invocation: ActionInvocation, pane: PaneModel,
-                                     cwd: String?, keep: Bool?) -> Bool {
-        guard invocation.origin == .user, !invocation.besideCaller,
-              let chat = ctx.services.paneController(for: pane) else { return false }
-        let start = cwd ?? NewTerminalStart.uninherited(.tab, services: ctx.services, daemon: chat.daemon, besides: chat.selectedTab)
-            ?? NewTerminalStart.inherited(besides: chat.selectedTab, in: pane, services: ctx.services)
-        return ChatColumnPlacement.openTool(from: chat, services: ctx.services, kind: .terminal) { target, placed in
-            guard target.daemon.connection != nil else { return false }
-            let then = placed ?? NewTabSlot.placing(after: target.selectedTab, services: ctx.services, then: nil)
-            target.newTerminalTab(cwd: start, keep: keep, daemonResolvesCwd: true, placementOwner: placed != nil, then: then)
-            return true
-        }
-    }
-
-    /// A browser uses the same serialized right-column open as a terminal. Preserve the requested
-    /// profile; while a split is being made, its upper pane keeps
-    /// showing its existing tab and the browser appears only after its move below lands.
-    static func openBrowserFromDock(_ ctx: AppActionContext, _ invocation: ActionInvocation, pane: PaneModel,
-                                    url: URL?, engine: String?, profile: AgentBrowserProfile.Request) -> Bool {
-        guard invocation.origin == .user, !invocation.besideCaller,
-              let chat = ctx.services.paneController(for: pane) else { return false }
-        return ChatColumnPlacement.openTool(from: chat, services: ctx.services, background: invocation.opensInBackground, kind: .browser) { target, placed in
-            let then = placed ?? NewTabSlot.placing(after: target.selectedTab, services: ctx.services, then: nil)
-            let background = placed != nil || invocation.opensInBackground
-            switch profile {
-            case .cascade:
-                // No URL given: a blank tab, as from any other pane (#37384).
-                return target.newBrowserTab(url: url, engine: engine, background: background, placementOwner: placed != nil, then: then)
-            case .explicit(let id):
-                return target.newBrowserTab(url: url, engine: engine, background: background, profile: id, placementOwner: placed != nil, then: then)
-            case .agent:
-                let profiles = ctx.services.browserProfiles
-                ctx.registry.track(Task { @MainActor in
-                    do {
-                        let id = try await AgentBrowserProfile.ensure(profiles)
-                        target.newBrowserTab(url: url, engine: engine, background: background, profile: id, placementOwner: placed != nil, then: then)
-                        return nil
-                    } catch {
-                        return "agent-browser-profile: \(error)"
-                    }
-                })
-                return true
-            }
-        }
     }
 }

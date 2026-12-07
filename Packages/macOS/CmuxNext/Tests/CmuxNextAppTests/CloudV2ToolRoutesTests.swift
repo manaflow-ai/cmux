@@ -8,7 +8,7 @@ import Testing
 
 /// A Cloud v2 chat's machine terminal (a tab of this Mac whose program reaches the machine, ``CloudTerminalMarks``)
 /// belongs to the chat that opened it: every way a person opens a terminal or browser from that tab goes to the same
-/// chat, through the one rule (``CloudChatFocus``) and the one open (`CloudFrontedChats.openOnCloud`), as from the
+/// chat, through the one rule (``CloudChatFocus``) and the one open (`CloudTool`, which asks a Cloud v2 chat's page), as from the
 /// chat itself. User, 2026-12-05: "selecting a cloud chat and doing ctrl + ` for cloud terminal and cmd shift L for
 /// cloud browser".
 @MainActor @Suite(.serialized)
@@ -29,7 +29,8 @@ struct CloudV2ToolRoutesTests {
             daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: "ws-mac", name: "Mac", screens: [screen])]))
             daemon.store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.frontendBrowserTabs.rawValue], generation: "v2-routes"))
             pane = try #require(daemon.store.workspaces.first?.screens.first?.panes.first)
-            services.agentTabs.frontedChats.openToolOverride = { [unowned self] browser, chat, _, _ in
+            // A person's open from the pane takes this Mac's place rule (CloudTool, #74722), the chat's machine making only the tab.
+            services.agentTabs.frontedChats.placedToolOverride = { [unowned self] browser, chat, _, _ in
                 opened.append(Opened(browser: browser, machine: chat.machine, key: chat.key)); return true
             }
         }
@@ -86,11 +87,23 @@ struct CloudV2ToolRoutesTests {
     func aMachineTerminalOfAClosedChatOpensNothing(_ id: String) throws {
         let f = try Fixture()
         f.services.agentTabs.frontedChats.openToolOverride = nil
+        f.services.agentTabs.frontedChats.placedToolOverride = nil
         f.services.agentTabs.cloudTerminals.mark(f.surface, chat: (machine: f.local, key: "gone-chat"))
         let before = f.pane.tabs.count
         let refusal = f.services.registry.capturingRefusal { _ = f.services.registry.perform(ActionID(rawValue: id), invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: f.pane.id), origin: .user)) }
         #expect(refusal == WorkspaceVerbStrings.cloudChatClosed)
         #expect(f.pane.tabs.count == before && f.opened.isEmpty)
+    }
+
+    /// An open from a v2 chat's machine terminal keeps the place #75394 gave it under CloudTool (#74722): the tool knows
+    /// the pane it came from and that it is a machine tab's, so the chat's page lands it there (CloudToolPlace), not
+    /// beside the chat; an open from the chat's own tab would not.
+    @Test func aMachineTerminalsToolKeepsItsPane() throws {
+        let f = try Fixture()
+        f.services.agentTabs.cloudTerminals.mark(f.surface, chat: (machine: f.local, key: "v2-chat"))
+        let invocation = ActionInvocation(target: ActionTargetRef(kind: .pane, id: f.pane.id), origin: .user)
+        let tool = try #require(CloudTool.of(.terminal, pane: f.pane, invocation: invocation, services: f.services))
+        #expect(tool.chat.key == "v2-chat" && tool.fromV2Tool && tool.origin?.id == f.pane.id)
     }
 
     /// A plain terminal of this Mac, and a script's run from a machine terminal, open here as before.
