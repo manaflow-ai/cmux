@@ -255,6 +255,25 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
   return fresh.flatMap((entry) => (entry.id === stands ? lead : [entry]));
 }
 
+/// The ids the "cmux models" endpoint takes when a person adds it (Settings > Agents > Add > Endpoint, the cmux
+/// Models preset: its name's slug) or names it cmux.
+const LOCAL_CMUX_IDS: ReadonlySet<string> = new Set(["cmux-models", "cmux"]);
+
+/// This Mac's picker: the person's "cmux models" endpoint (cmux's own hosted models, signed by their cmux
+/// account) reads as the cmux entry a Cloud picker has, under the same name and mark, and keeps its own id, so a
+/// pick starts it as any other agent of this Mac. Where it stands in the rail is `familyTabs`' (after the
+/// person's own agents). An endpoint under another id is left as the person named it.
+export function withLocalCmuxEntry<E extends { id: string; name: string; endpoint?: true }>(
+  entries: readonly E[],
+  account?: string,
+): E[] {
+  return entries.map((entry) =>
+    entry.endpoint && LOCAL_CMUX_IDS.has(entry.id)
+      ? { ...entry, name: INCLUDED_NAME, mark: INCLUDED_MARK, ...(account ? { accountName: account } : {}) }
+      : entry,
+  );
+}
+
 /// The plan's included model leads whatever order the rest took (Austin, 2026-12-05: "particle harness is up at the
 /// top for the ones that are set up if users select cloud machines").
 export function includedFirst<T extends { included?: string }>(shown: readonly T[], more: readonly T[]) {

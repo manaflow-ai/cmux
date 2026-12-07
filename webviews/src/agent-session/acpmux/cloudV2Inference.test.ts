@@ -577,3 +577,20 @@ test("a started chat's own entry: every included model on an included chat, none
   expect(ids(login)).toEqual([[CLOUD_V2_HARNESS, ["claude/opus"]]]);
   expect(login[0]!.name).toBe("Claude Code");
 });
+
+test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its id; other endpoints stay as named", async () => {
+  const { withLocalCmuxEntry } = await import("./cloudV2Inference");
+  const entries: { id: string; name: string; endpoint?: true }[] = [
+    { id: "claude", name: "Claude Code" },
+    { id: "cmux-models", name: "cmux Models", endpoint: true as const },
+    { id: "my-proxy", name: "My Proxy", endpoint: true as const },
+    // Not an endpoint: an agent that happens to be called cmux is not re-named.
+    { id: "cmux", name: "Other" },
+  ];
+  expect<unknown>(withLocalCmuxEntry(entries, "Included with your plan")).toEqual([
+    { id: "claude", name: "Claude Code" },
+    { id: "cmux-models", name: "cmux", endpoint: true, mark: "provider:cmux", accountName: "Included with your plan" },
+    { id: "my-proxy", name: "My Proxy", endpoint: true },
+    { id: "cmux", name: "Other" },
+  ]);
+});
