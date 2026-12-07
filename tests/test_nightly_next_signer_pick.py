@@ -16,6 +16,7 @@ import json
 import re
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -177,6 +178,42 @@ class PickTests(unittest.TestCase):
         self.assertEqual(host, "ultra1", why)
         self.assertIn("tail job", why)
 
+    def test_a_tie_between_tail_hosts_goes_to_the_signer_order_not_the_name(self):
+        """Run 47855180202's pick, 2026-12-07 15:33Z: cmux32 and cmux15 both busy with a tail, cmux32 first in
+        NIGHTLY_NEXT_SIGNER_ORDER; the tie went to the name (cmux15)."""
+        runners = [runner("cmux32-glaeda", busy=True), runner("cmux15-glaeda", busy=True)]
+        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order("cmux32,cmux15")):
+            host, pin, why = pick_mod.pick(runners, [])
+        self.assertEqual(host, "cmux32", why)
+        self.assert_pin(pin, "cmux32-glaeda")
+        self.assertIn("tail job", why)
+
+    def test_a_long_tail_ranks_with_the_builds_not_before_them(self):
+        """LONG_TAIL_IS_A_BUILD: sign-live-code-variant holds the whole Mac 22 to 71 min; run 47855180202's
+        nightly-next-one waited 58 min on cmux15 behind run 47848780823's while cmux32 freed up in minutes."""
+        runners = [runner("cmux32-glaeda", busy=True), runner("cmux15-glaeda", busy=True),
+                   runner("cmux15-glaeda-1", busy=True)]
+        live = {"name": "sign-live-code-variant", "status": "in_progress", "runner_name": "cmux15-glaeda-1",
+                "started_at": "2026-12-07T15:38:00Z"}
+        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order("cmux15,cmux32")):
+            with self.subTest("a short tail on cmux32 beats a long one on cmux15, order notwithstanding"):
+                host, _, why = pick_mod.pick(runners, [live])
+                self.assertEqual(host, "cmux32", why)
+            with self.subTest("a finishing build beats the long tail"):
+                holders = [live, one("in_progress", "cmux32-glaeda", steps=FINISHING, started="2026-12-07T15:10:00Z")]
+                host, _, why = pick_mod.pick(runners, holders)
+                self.assertEqual(host, "cmux32", why)
+                self.assertIn("notarizing or publishing", why)
+            with self.subTest("against a build, the one that started first"):
+                holders = [live, one("in_progress", "cmux32-glaeda", started="2026-12-07T15:40:00Z")]
+                host, _, why = pick_mod.pick(runners, holders)
+                self.assertEqual(host, "cmux15", why)
+                self.assertIn("long tail sign-live-code-variant", why)
+            with self.subTest("a finished long tail is no tail"):
+                host, _, why = pick_mod.pick(runners, [{**live, "status": "completed"}])
+                self.assertEqual(host, "cmux15", why)
+                self.assertIn("busy only with a signer tail job", why)
+
     def test_never_a_second_waiting_build_on_one_host(self):
         runners = fleet(cmux15_glaeda=runner("cmux15-glaeda", busy=True), ultra1_glaeda=runner("ultra1-glaeda", busy=True))
         holders = [one("in_progress", "cmux15-glaeda", steps=FINISHING),
@@ -210,6 +247,59 @@ class PickTests(unittest.TestCase):
         runners = [runner("ultra1-glaeda", signer=False), runner("cmux15-glaeda", busy=True)]
         host, pin, why = pick_mod.pick(runners, [one("pending", labels=[SIGNER, "glaeda-runner-cmux15-glaeda"])])
         self.assertEqual((host, pin), ("cmux15", LABEL_ONLY), why)
+
+
+class SignerOrderTests(unittest.TestCase):
+    """SIGNER_ORDER: the repository variable NIGHTLY_NEXT_SIGNER_ORDER puts the fastest signer first."""
+
+    def test_the_variable_s_hosts_go_first_then_the_rest(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        self.assertEqual(pick_mod.host_order(second), (second, first))
+        self.assertEqual(pick_mod.host_order(f" {second} , {first} "), (second, first))
+        self.assertEqual(pick_mod.host_order("other-mac"), ("other-mac", first, second))
+
+    def test_unset_or_malformed_keeps_hosts_as_written(self):
+        for raw in (None, "", " , ", "Bad Name", "a;b", "-x"):
+            with self.subTest(raw=raw):
+                self.assertEqual(pick_mod.host_order(raw), pick_mod.DEFAULT_HOSTS)
+
+    def test_the_pick_follows_the_order(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order(second)):
+            host, pin, why = pick_mod.pick(fleet(), [])
+            self.assertEqual(host, second, why)
+            self.assertEqual(json.loads(pin)[0], SIGNER)
+            # the order's first host building: the next free signer takes it, as before
+            runners = fleet(**{f"{second}_glaeda": runner(f"{second}-glaeda", busy=True)})
+            host, _, why = pick_mod.pick(runners, [one("in_progress", f"{second}-glaeda")])
+            self.assertEqual(host, first, why)
+
+    def test_the_workflow_passes_the_variable_to_the_pick(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("NIGHTLY_NEXT_SIGNER_ORDER: ${{ vars.NIGHTLY_NEXT_SIGNER_ORDER }}", text)
+
+
+class ReservedHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_EXCLUDE: a reserved host is never picked and never hedges, even with signer runners online."""
+
+    def test_host_set_drops_malformed_names(self):
+        self.assertEqual(pick_mod.host_set(" spare-mac , ,Bad Name,ultra1"), frozenset({"spare-mac", "ultra1"}))
+        self.assertEqual(pick_mod.host_set(None), frozenset())
+
+    def test_a_reserved_host_is_never_picked_or_hedged(self):
+        runners = fleet(**{"spare_mac_glaeda": runner("spare-mac-glaeda")})
+        self.assertIn("spare-mac", pick_mod.signers(runners))
+        with mock.patch.object(pick_mod, "EXCLUDED", frozenset({"spare-mac"})):
+            self.assertNotIn("spare-mac", pick_mod.signers(runners))
+            host, pin, _ = pick_mod.pick(runners, [])
+            self.assertNotEqual(host, "spare-mac")
+            self.assertNotIn("spare-mac", pin)
+            other = next(h for h in pick_mod.signers(runners) if h != host)
+            self.assertNotEqual(pick_mod.hedge(runners, [], other)[0], "spare-mac")
+
+    def test_workflow_passes_the_variable(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("NIGHTLY_NEXT_SIGNER_EXCLUDE: ${{ vars.NIGHTLY_NEXT_SIGNER_EXCLUDE }}", text)
 
 
 class EvaluateTests(unittest.TestCase):
@@ -486,7 +576,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/nightly-next'", self.pick["if"])
         self.assertEqual(self.pick.get("permissions"), {"actions": "read", "contents": "read"})
         self.assertIn("pick-nightly-next-signer", self.one["needs"])
-        self.assertIn("vars.CI_NIGHTLY_MINI == ''", self.pick["if"])
+        # The pick's `if` no longer reads vars.CI_NIGHTLY_MINI (nightly.yml replaced it with `true`): the pick runs
+        # whether or not the mini variable is set.
+        self.assertNotIn("vars.CI_NIGHTLY_MINI", self.pick["if"])
         self.assertTrue(self.pick.get("continue-on-error"))
         self.assertLessEqual(int(self.pick.get("timeout-minutes", 99)), 5)
         self.assertIn("nightly_next_signer_pick.py", text)
@@ -497,6 +589,33 @@ class WorkflowTests(unittest.TestCase):
         for step in pick_mod.FINISH_STEPS:
             self.assertIn(step, names)
 
+
+
+class OverloadedHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_LOAD: a signer whose load is over its cores goes after every other one."""
+
+    def load(self, minutes_ago=5, **hosts):
+        generated = (NOW - dt.timedelta(minutes=minutes_ago)).isoformat().replace("+00:00", "Z")
+        return json.dumps({"generated_at": generated, "hosts": hosts})
+
+    def test_load_over_cores_is_overloaded(self):
+        raw = self.load(cmux15={"load1": 105, "cores": 30}, ultra1={"load1": 3, "cores": 30})
+        self.assertEqual(pick_mod.overloaded_hosts(raw, NOW), {"cmux15"})
+
+    def test_a_stale_or_malformed_reading_demotes_nothing(self):
+        for raw in (self.load(minutes_ago=31, cmux15={"load1": 105, "cores": 30}), "", "{", "[]",
+                    json.dumps({"hosts": {"cmux15": {"load1": 105, "cores": 30}}})):
+            with self.subTest(raw=raw):
+                self.assertEqual(pick_mod.overloaded_hosts(raw, NOW), frozenset())
+
+    def test_the_pick_takes_the_quiet_host_over_the_overloaded_one(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        host, _, why = pick_mod.pick(fleet(), [], {first})
+        self.assertEqual(host, second, why)
+
+    def test_the_workflow_passes_the_variable_to_the_pick(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("NIGHTLY_NEXT_SIGNER_LOAD: ${{ vars.NIGHTLY_NEXT_SIGNER_LOAD }}", text)
 
 if __name__ == "__main__":
     unittest.main()

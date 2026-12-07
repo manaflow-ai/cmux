@@ -1,4 +1,5 @@
 import CmuxNextBrowser
+import CmuxNextCompat
 import Foundation
 import Observation
 
@@ -12,6 +13,9 @@ final class DialogBroker {
     private var dialogs: [String: BrowserPrompt] = [:]
     private var seen: Set<ObjectIdentifier> = []
     private var watched: Set<BrowserTabID> = []
+    /// Each watched tab's armed tracking, cancelled when the watch stops: a stopped watch left it on the tab, and a
+    /// later watch of the same tab then ran two chains that each re-armed for good.
+    private var registrations: [BrowserTabID: CancellableTracking] = [:]
     private let emit: (String, [String: DriverJSON]) -> Void
 
     init(emit: @escaping (String, [String: DriverJSON]) -> Void) {
@@ -26,11 +30,13 @@ final class DialogBroker {
 
     func stopWatching(_ id: BrowserTabID) {
         watched.remove(id)
+        registrations.removeValue(forKey: id)?.cancel()
     }
 
     private func observe(_ tab: WebKitTab) {
         guard watched.contains(tab.id) else { return }
-        let prompts = withObservationTracking {
+        registrations[tab.id]?.cancel()
+        let (prompts, registration) = CancellableTracking.track {
             tab.pendingPrompts
         } onChange: { [weak self, weak tab] in
             Task { @MainActor in
@@ -38,6 +44,7 @@ final class DialogBroker {
                 self.observe(tab)
             }
         }
+        registrations[tab.id] = registration
         for prompt in prompts where seen.insert(ObjectIdentifier(prompt)).inserted {
             guard let (type, message, defaultValue) = Self.describe(prompt.kind) else { continue }
             let id = prompt.id.uuidString

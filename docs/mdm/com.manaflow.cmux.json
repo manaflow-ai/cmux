@@ -2,7 +2,7 @@
   "description" : "Managed settings for cmux (every channel). Keys are cmux.json key paths; capitalized keys are policy keys. Forced values lock the setting; non-forced values replace its default. Exception: agents.chats.roots adds locked roots to the user list; agents.chats.enabled and agents.chats.discovery can only be forced off.",
   "properties" : {
     "agentPane.attachmentView" : {
-      "default" : "strip",
+      "default" : "inline",
       "description" : "How pictures and files show in the composer and in sent messages.",
       "enum" : [
         "inline",
@@ -207,6 +207,12 @@
       "title" : "Chat Interface Font Family",
       "type" : "string"
     },
+    "agentPane.display.framesPreview" : {
+      "default" : false,
+      "description" : "A floating window over the chat with a live picture of what the agent's turn changes.",
+      "title" : "Floating Turn Preview",
+      "type" : "boolean"
+    },
     "agentPane.display.fullWidth" : {
       "default" : false,
       "description" : "The chat fills the whole pane instead of the text width.",
@@ -344,12 +350,6 @@
       ],
       "title" : "Chat Presentation",
       "type" : "string"
-    },
-    "agentPane.display.promptCoach" : {
-      "default" : true,
-      "description" : "After a chat with many corrections, shows a better first prompt.",
-      "title" : "Prompt Coach",
-      "type" : "boolean"
     },
     "agentPane.display.queueing" : {
       "default" : true,
@@ -3571,6 +3571,16 @@
       "title" : "Tint with Desktop Wallpaper",
       "type" : "boolean"
     },
+    "browser.addressBarLayout" : {
+      "default" : "separate",
+      "description" : "Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs.",
+      "enum" : [
+        "separate",
+        "compact"
+      ],
+      "title" : "Search Bar Layout",
+      "type" : "string"
+    },
     "browser.agentMouse.maxMoveMs" : {
       "default" : 350,
       "description" : "The longest time one agent pointer move takes with human motion. Short moves take less.",
@@ -5533,6 +5543,12 @@
       "title" : "Show App Store",
       "type" : "boolean"
     },
+    "labs.autoCloud" : {
+      "default" : false,
+      "description" : "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud.",
+      "title" : "AutoCloud",
+      "type" : "boolean"
+    },
     "labs.automations" : {
       "default" : false,
       "description" : "Show the cloud automations and webhook editor in Settings. Still being shaped.",
@@ -6011,7 +6027,7 @@
     },
     "mobile.allowIPhoneConnections" : {
       "default" : true,
-      "description" : "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once.",
+      "description" : "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once.",
       "title" : "Allow iPhone Connections",
       "type" : "boolean"
     },
@@ -6021,10 +6037,22 @@
       "title" : "Approve Phone Requests Automatically",
       "type" : "boolean"
     },
+    "mobile.phoneFolderAccess" : {
+      "default" : true,
+      "description" : "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones.",
+      "title" : "Let iPhones Browse Folders",
+      "type" : "boolean"
+    },
     "mobile.siteDataHandoff" : {
-      "default" : false,
+      "default" : true,
       "description" : "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.",
       "title" : "Share Cookies and Site Data on iPhone",
+      "type" : "boolean"
+    },
+    "mobile.startFromPhone" : {
+      "default" : true,
+      "description" : "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep.",
+      "title" : "Let Your Phone Start cmux",
       "type" : "boolean"
     },
     "mobile.terminalSizing" : {
@@ -6679,6 +6707,12 @@
       ],
       "title" : "Keep Mac Awake for Your Phone",
       "type" : "string"
+    },
+    "phone.keepAwakeWhileConnected" : {
+      "default" : false,
+      "description" : "Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep.",
+      "title" : "Stay Awake While a Phone Is Connected",
+      "type" : "boolean"
     },
     "picker.pinned" : {
       "default" : [
@@ -8273,7 +8307,7 @@
     },
     "tabs.verticalTabs" : {
       "default" : false,
-      "description" : "Tabs in a list beside the panes. A tab bar's menu changes one workspace.",
+      "description" : "Tabs in a list beside the panes, in every workspace.",
       "title" : "Use Vertical Tabs for All Workspaces",
       "type" : "boolean"
     },
@@ -8528,6 +8562,12 @@
       "title" : "Calm Mode",
       "type" : "string"
     },
+    "ui.haptics.dragReorder" : {
+      "default" : true,
+      "description" : "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad.",
+      "title" : "Drag-to-Reorder Haptics",
+      "type" : "boolean"
+    },
     "ui.paneAnimations" : {
       "default" : true,
       "description" : "Splits, closes, moves, zooms and column scrolls slide into place.",
@@ -8734,9 +8774,10 @@
       "type" : "string"
     },
     "workspaceColors.indicatorStyle" : {
-      "default" : "leftRail",
+      "default" : "glass",
       "description" : "How a workspace's color shows in the sidebar.",
       "enum" : [
+        "glass",
         "dot",
         "leftRail",
         "fill"

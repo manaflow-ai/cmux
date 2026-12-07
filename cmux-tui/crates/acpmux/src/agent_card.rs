@@ -349,12 +349,17 @@ const CAPABILITIES: &[Capability] = &[
         line: "Reach the person's other machines (machines, machine_exec, machine_read) and start a Cloud machine (machine_start).",
         detail: "machines lists the person's linked machines; machine_exec, machine_read and machine_edit work on them; machine_start makes a cmux Cloud machine of a size you pick.",
     },
+    // AutoCloud is behind the `labs.autoCloud` flag (not ready for launch): agents are not told
+    // about `--on auto`. When it ships, the line was: "This chat can move itself between Local,
+    // Cloud and AutoCloud (`cmux chat move --on local|cloud|auto`, or move_chat); its work comes
+    // along." and the detail added "auto is here while the Mac is up and in the Cloud while it
+    // sleeps".
     Capability {
         id: "move",
         server: None,
         places: &[],
-        line: "This chat can move itself between Local, Cloud and AutoCloud (`cmux chat move --on local|cloud|auto`, or move_chat); its work comes along.",
-        detail: "`cmux chat move --on PLACE` moves this chat (its own, with no SESSION): local is this Mac, cloud stays in cmux Cloud, auto is here while the Mac is up and in the Cloud while it sleeps; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
+        line: "This chat can move itself between Local and Cloud (`cmux chat move --on local|cloud`, or move_chat); its work comes along.",
+        detail: "`cmux chat move --on PLACE` moves this chat (its own, with no SESSION): local is this Mac, cloud stays in cmux Cloud; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
     },
     Capability {
         id: "grow",
@@ -458,7 +463,7 @@ fn intro(place: Place) -> &'static str {
 }
 
 /// What a Cloud agent is told about where its heavy work runs (Leo, 2026-12-01: "agent home vm /
-/// their work vm / them knowing wtf is going on"). Constant per machine, so it sits before the
+/// their work vm / them knowing what is going on"). Constant per machine, so it sits before the
 /// numbers without costing the prompt cache.
 pub const RUN_VMS_LINE: &str = "This machine is your home: it runs you and your tools. Builds and test runs you start (cargo build or test, swift, go, xcodebuild, bun, npm or pnpm test, pytest and the like) run on a run VM, a fork of this machine cmux makes for that one call; their output streams back and the files they change land here before the call returns, so run them as usual. If no run VM can be had, the command runs here and says why.";
 

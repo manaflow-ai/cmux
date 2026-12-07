@@ -1,5 +1,7 @@
 import CmuxMobileTransport
+import CmuxSurfaceLatency
 import enum CmuxMobileModel.UserFacingError
+import CoreGraphics
 import Foundation
 import Observation
 import os
@@ -101,11 +103,19 @@ public final class StreamedBrowserModel: BrowserTabState {
     public private(set) var notice: String?
     /// The page's focused text field (`rb.text_input`): the keyboard rises for it.
     public private(set) var field: StreamedBrowserField?
+    /// The page's software keyboard shows (or is asked for). A Keyboard button sets it: the
+    /// page's own, or the one in the browser's bottom row with the horizontal tabs. The page
+    /// itself, its key bar's Hide Keyboard and a swipe down clear it.
+    public var keyboard = false
     /// The newest numbers for the overlay: frames per second, kbit/s,
     /// capture-to-decoded latency (median of the last second), decode time.
     public private(set) var meter = Meter()
     /// The last shown picture for the grid card.
     public private(set) var snapshot: CGImageBox?
+    /// The page's color at its top edge, from the frames it shows (`BrowserVideoDecoder.topEdge`
+    /// fills the screen above the page with it, frame by frame); here only when it changes, for
+    /// the toolbar's own light or dark. Nil before the first picture.
+    public private(set) var topColor: CGColor?
     /// The page drew a picture of its own (not held by a freeze). Until it does,
     /// a tab opening with a frozen frame keeps that frame over the page
     /// (`coversWithSnapshot`), as Safari keeps a tab's last frame while it loads.
@@ -154,6 +164,19 @@ public final class StreamedBrowserModel: BrowserTabState {
     public var host: String { Self.displayHost(url) }
 
     @ObservationIgnored public let decoder = BrowserVideoDecoder()
+    /// What this stream shows, for the `stream_*` latency surfaces (OBSERVABILITY.md): a Mac
+    /// browser page (the default), a Mac phone tab's simulator, or a Cloud machine's desktop.
+    /// The directory sets it when it makes the model.
+    @ObservationIgnored var streamKind: StreamKind = .browser {
+        didSet { quality = StreamQualityTracker(kind: streamKind, mode: .onChange) }
+    }
+    /// Start, fps, freezes, decode drops, bitrate and frame age of this stream while it is on
+    /// screen, as numbers in memory; they leave as a summary when the page is hidden or closed,
+    /// and once a minute from a frame.
+    @ObservationIgnored private var quality = StreamQualityTracker(kind: .browser, mode: .onChange)
+    @ObservationIgnored private var qualityFlushedAt: UInt64 = 0
+    @ObservationIgnored var latency: SurfaceLatencyReporter = .shared
+    static let qualityFlushInterval: UInt64 = 60_000_000_000
     @ObservationIgnored let wire = RemoteBrowserWire()
     @ObservationIgnored private let open: @Sendable (_ sink: any BrowserStreamSink, _ tab: String, _ url: URL?) async throws -> any BrowserStreamConnection
     @ObservationIgnored private var connection: (any BrowserStreamConnection)?
@@ -261,6 +284,10 @@ public final class StreamedBrowserModel: BrowserTabState {
         decoder.shown = { [weak self] shown in
             Task { @MainActor in self?.note(shown) }
         }
+        decoder.topColorChanged = { [weak self] color in
+            let color = UncheckedColor(color)
+            Task { @MainActor in self?.topColor = color.value }
+        }
     }
 
     /// The page view's size changed (and on first layout): lays the page out
@@ -281,6 +308,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         guard connection == nil, !connecting, screen != nil else { return }
         connecting = true
         canReopen = false
+        quality.requested(at: latency.now())
         phase = reconnecting ? .waiting(Self.reconnectingText) : .connecting
         let sink = Sink(model: self)
         self.sink = sink
@@ -348,6 +376,11 @@ public final class StreamedBrowserModel: BrowserTabState {
         // Hidden (another tab shown, the workspace left): its card shows the
         // page as it was last seen, not as it was when the grid last showed.
         if !visible, showsPicture, !isFrozen { takeSnapshot() }
+        // A stream nobody sees is not frozen: its window goes out and its quiet is forgotten.
+        if !visible {
+            flushQuality()
+            quality.pause()
+        }
         updateWatch()
         // Shown again (on screen, app active) with its stream gone: open it.
         if visible { reconnect() }
@@ -367,6 +400,7 @@ public final class StreamedBrowserModel: BrowserTabState {
     }
 
     public func close() {
+        flushQuality()
         closedForGood = true
         connection?.close()
         connection = nil
@@ -506,7 +540,7 @@ public final class StreamedBrowserModel: BrowserTabState {
                 ? String(localized: "This page is open on another device.")
                 : String(localized: "Your Mac stopped this page."))
         case .waitForLink:
-            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : String(localized: "Reconnecting to the Mac…"))
+            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : LinkError.reconnectingLine())
         }
     }
 
@@ -571,8 +605,30 @@ public final class StreamedBrowserModel: BrowserTabState {
             meter.trackRecovered = stats.trackPacketsRecovered
         }
         self.meter = meter
+        noteQuality(shown, meter: meter)
         if meter.frames % 30 == 1 {
             log.info("browser \(self.tab, privacy: .public): \(meter.fps) fps \(meter.kbps) kbps latency \(meter.latencyMillis ?? -1, format: .fixed(precision: 1)) ms decode \(meter.decodeMillis, format: .fixed(precision: 1)) ms \(meter.width)x\(meter.height) via \(meter.carrier, privacy: .public) dropped \(meter.trackDropped) recovered \(meter.trackRecovered)")
+        }
+    }
+
+    /// One shown picture for the `stream_*` latency surfaces: the first is the start time, the
+    /// rest feed the window's fps, freezes, drops and bitrate (all in memory).
+    private func noteQuality(_ shown: BrowserVideoDecoder.Shown, meter: Meter) {
+        guard visible else { return }
+        let now = latency.now()
+        let result = quality.frame(at: now, hostAgeMicros: shown.latencyMicros)
+        let op = streamKind.rawValue
+        if let startMs = result.startMs {
+            latency.emit(surface: .streamStart, op: op, nanos: UInt64(max(0, startMs) * 1_000_000), outcome: .ok)
+        }
+        // Only a host that stamps frames gives an age (`BrowserVideoDecoder.Shown.latencyMicros`).
+        if let ageMs = result.frameAgeMs {
+            latency.emit(surface: .streamFrameAge, op: op, nanos: UInt64(max(0, ageMs) * 1_000_000), outcome: .ok)
+        }
+        quality.decodeDrops(total: Double(meter.trackDropped))
+        quality.bitrate(kbps: Double(meter.kbps), at: now)
+        if now &- qualityFlushedAt >= Self.qualityFlushInterval {
+            if qualityFlushedAt != 0 { flushQuality() } else { qualityFlushedAt = now }
         }
     }
 
@@ -643,8 +699,8 @@ public final class StreamedBrowserModel: BrowserTabState {
     }
 
     /// The Mac did not load an address: the page stays where it is (the address bar
-    /// goes back to it) and the person reads why, in this phone's words when the Mac
-    /// named the reason.
+    /// goes back to it) and the person reads why: the Mac's own words, as they come (T45: the
+    /// phone adds no rule of its own, such as "can't open from your iPhone").
     func refused(code: String?, reason: String?) {
         // The refusal of the phone's own navigation: nothing loads. A link's inside the
         // page: the Mac is taking the page back, and its reports say when it is done.
@@ -653,16 +709,13 @@ public final class StreamedBrowserModel: BrowserTabState {
             url = from
             isLoading = false
         }
-        notice = Self.refusalText(code: code) ?? reason ?? String(localized: "Your Mac can't open this address.")
+        notice = reason.flatMap { $0.isEmpty ? nil : $0 } ?? Self.refusalText(code: code) ?? String(localized: "Your Mac can't open this address.")
     }
 
+    /// Words for a refusal the Mac sent with no reason of its own.
     static func refusalText(code: String?) -> String? {
         switch code {
-        case "file_not_shared": String(localized: "This file isn't in a folder this Mac shares with your iPhone.")
-        case "file_missing": String(localized: "There's no such file in the folders this Mac shares.")
-        case "script": String(localized: "Scripts can't run from your iPhone's address bar.")
-        case "browser_page": String(localized: "Browser settings and internal pages can't open from your iPhone.")
-        case "app_scheme": String(localized: "Links that open other apps on your Mac can't open from your iPhone.")
+        case "file_missing": String(localized: "There's no such file on this Mac.")
         case "malformed": String(localized: "This address can't be opened.")
         default: nil
         }
@@ -907,7 +960,18 @@ public final class StreamedBrowserModel: BrowserTabState {
 
     func input(_ event: Data, mustDeliver: Bool = true) {
         try? connection?.send(input: event, mustDeliver: mustDeliver)
-        if connection != nil { watchdog.inputSent(at: .now) }
+        if connection != nil {
+            watchdog.inputSent(at: .now)
+            // Input is when a page is meant to answer: a picture later than 300 ms is a freeze.
+            if visible { quality.expectFrames(at: latency.now()) }
+        }
+    }
+
+    /// Sends the stream's quality summary (see ``quality``) and starts a new window.
+    private func flushQuality() {
+        let now = latency.now()
+        qualityFlushedAt = now
+        if let summary = quality.takeSummary(at: now) { latency.emitSummary(summary) }
     }
 
     // MARK: Watchdog
@@ -1087,3 +1151,9 @@ enum LinkErrorText {
 }
 
 import VideoToolbox
+
+/// A `CGColor` handed from the decode queue to the main actor (it is immutable).
+private struct UncheckedColor: @unchecked Sendable {
+    let value: CGColor
+    init(_ value: CGColor) { self.value = value }
+}

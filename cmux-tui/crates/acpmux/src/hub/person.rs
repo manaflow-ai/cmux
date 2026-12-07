@@ -535,7 +535,8 @@ impl PersonGate {
             kept.push(row);
         }
         out.insert("folders".into(), Value::Array(kept));
-        let harnesses = params.get("harnesses").and_then(Value::as_array).cloned().unwrap_or_default();
+        let harnesses =
+            params.get("harnesses").and_then(Value::as_array).cloned().unwrap_or_default();
         if harnesses.len() > MAX_PICK_HARNESSES {
             return Err(bad(&format!("at most {MAX_PICK_HARNESSES} harnesses")));
         }

@@ -716,6 +716,11 @@ pub struct Settings {
     /// The codex turn preset (`optchat-chief-codex-<home id>`), when a codex
     /// harness exists: a turn on codex starts with it.
     pub codex_preset: Option<String>,
+    /// The non-Claude, non-Codex turn preset (`optchat-chief-other-<home id>`),
+    /// when another non-brain harness exists: a turn on gemini, opencode,
+    /// antigravity, pi, etc. starts with it instead of falling back to the
+    /// Claude turn preset.
+    pub other_preset: Option<String>,
     /// The open-source brains (Hermes, OpenClaw; brain_home.rs): each brain harness's turn
     /// preset and whether it can run a turn. A turn engine.json puts on one that cannot runs on
     /// `harness` with a visible note.
@@ -983,6 +988,9 @@ pub struct Brain {
     /// The turn (its key) whose running work the steer deadline asked to
     /// move to the background, once a turn (`steer.rs`).
     backgrounded: Option<String>,
+    /// The turn (its key) whose unread steer waits for its running tool
+    /// call to end (`steer.rs`; logged once a turn).
+    waiting_tool: Option<String>,
     /// The turn (its key) whose running work did move to the background
     /// (`steer.rs`): its session must outlive the turn (`background.rs`).
     moved: Option<String>,
@@ -1350,6 +1358,7 @@ impl Brain {
             steer_left: None,
             withdrawing: None,
             backgrounded: None,
+            waiting_tool: None,
             moved: None,
             draining: Vec::new(),
             steer_seq: 0,
@@ -1853,7 +1862,11 @@ impl Brain {
             // wakes past it. The awake-clock timeout stays as a backstop, a
             // little after the deadline, so a lost tick never stalls the
             // timers; without the timer it is the only wait.
-            let backstop = if timer.is_some() { TIMER_SLACK } else { Duration::ZERO };
+            let backstop = if timer.is_some() {
+                TIMER_SLACK
+            } else {
+                Duration::ZERO
+            };
             let input = match deadline {
                 Some(at) => {
                     let wait = at.saturating_duration_since(Instant::now()) + backstop;

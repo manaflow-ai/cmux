@@ -204,6 +204,89 @@ class InstallGitHooksTests(unittest.TestCase):
         self.assert_trusted_hooks_installed()
         self.assert_merge_driver_installed()
 
+    def installed_snapshot(self):
+        """Bytes, modes and symlink targets; the shared lock's PID is bookkeeping."""
+        result = {}
+        for directory in ("cmux-git-hooks", "cmux-merge-drivers"):
+            root = self.common_dir() / directory
+            if not root.exists():
+                continue
+            for path in root.rglob("*"):
+                if path.name == "install.lock":
+                    continue
+                relative = str(path.relative_to(self.common_dir()))
+                mode = path.lstat().st_mode
+                if path.is_symlink():
+                    result[relative] = (mode, os.readlink(path))
+                elif path.is_file():
+                    result[relative] = (mode, path.read_bytes())
+                else:
+                    result[relative] = (mode, None)
+        result["config"] = (self.common_dir() / "config").read_bytes()
+        return result
+
+    def test_registry_only_preserves_other_installed_bytes_and_configuration(self):
+        installed = self.common_dir() / "cmux-git-hooks"
+        names = ("validate_test_execution_registry.py", "test_execution_registry.py", "workload_entrypoints.py")
+        # Model an existing installation with independently refreshed checks and optional helpers.
+        checks = installed / "cmux-next-checks.existing"
+        checks.mkdir(parents=True)
+        (installed / "cmux-next-checks").symlink_to(checks.name)
+        for name in (*names, "pre-commit", "post-merge", "pre-push", "python3-path", "hook_python.sh",
+                     "lint_swift_namespaces.py", "swift_source_mask.py", "merge_python.sh"):
+            target = installed / name
+            target.write_text("# existing installed " + name + "\n")
+            target.chmod(0o755)
+        for name in ("arch-ratchet.py", ".pairs", ".source", ".in-use"):
+            (checks / name).write_text("# installed custom copy\n")
+        drivers = self.common_dir() / "cmux-merge-drivers"
+        drivers.mkdir()
+        (drivers / "merge-baseline.py").write_text("# existing merge driver\n")
+        before = self.installed_snapshot()
+        for name in names:
+            source = self.repo / "scripts/ci" / name
+            source.write_bytes(source.read_bytes() + b"\n# registry update fixture\n")
+        # Selective repair must not need or copy the rest of the source set.
+        (self.repo / "scripts/git-hooks/refresh_checks.py").unlink()
+        result = self.install(None, "--registry-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = self.installed_snapshot()
+        changed = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
+        self.assertEqual(changed, {"cmux-git-hooks/" + name for name in names})
+        for name in names:
+            self.assertEqual((installed / name).read_bytes(), (self.repo / "scripts/ci" / name).read_bytes())
+
+    def test_registry_only_does_not_wire_hooks_or_install_other_modules(self):
+        before_config = (self.common_dir() / "config").read_bytes()
+        result = self.install(None, "--registry-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = self.common_dir() / "cmux-git-hooks"
+        self.assertEqual({path.name for path in installed.iterdir()}, {
+            "install.lock", "validate_test_execution_registry.py", "test_execution_registry.py",
+            "workload_entrypoints.py"})
+        self.assertEqual((self.common_dir() / "config").read_bytes(), before_config)
+        self.assertFalse((self.common_dir() / "cmux-merge-drivers").exists())
+
+    def test_registry_only_rejects_namespace_fix_before_writing(self):
+        result = self.install(None, "--registry-only", "--namespace-fix")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("cannot be combined", result.stderr)
+        self.assertFalse((self.common_dir() / "cmux-git-hooks").exists())
+
+    def test_registry_only_uses_the_shared_install_lock(self):
+        import fcntl
+
+        installed = self.common_dir() / "cmux-git-hooks"
+        installed.mkdir()
+        with (installed / "install.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.env["CMUX_HOOKS_INSTALL_LOCK_WAIT_SECONDS"] = "0.1"
+            result = subprocess.run(["bash", INSTALLER, "--registry-only"], cwd=self.repo, env=self.env,
+                                    text=True, capture_output=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("still holds", result.stderr)
+        self.assertEqual({path.name for path in installed.iterdir()}, {"install.lock"})
+
     def test_cmux_next_checks_include_the_arch_rule_modules(self):
         # arch-ratchet.py loads arch_rules/*.py from its own directory: without them the installed ratchet ran no
         # layer gate. Other folders (tests) stay out of the copy.
@@ -1220,6 +1303,20 @@ mkdir -p node_modules/.bin
         result = self.run_child_with_extra_path(extra, "inert-file --version")
         self.assertNotIn("inert-file isn't in CHILD_TOOLS", result.stderr)
         self.assertIn("exit 127", result.stderr)
+
+    def test_a_child_git_reaches_the_lane_gh_remote_helper(self):
+        """git runs git-remote-lanegh for a lazy fetch in a partial clone whose promisor is
+        the lane-gh broker; the hook stubbed it as not in CHILD_TOOLS (2026-12-06)."""
+        self.assertEqual(self.install().returncode, 0)
+        marker = self.root / "lanegh-ran"
+        extra = self.root / "extra-bin"
+        extra.mkdir()
+        helper = extra / "git-remote-lanegh"
+        helper.write_text(f"#!/bin/sh\n: > {shlex.quote(str(marker))}\n")
+        helper.chmod(0o755)
+        result = self.run_child_with_extra_path(extra, "git-remote-lanegh --version")
+        self.assertNotIn("git-remote-lanegh isn't in CHILD_TOOLS", result.stderr)
+        self.assertTrue(marker.exists(), "the listed helper runs\n" + result.stderr)
 
     def run_child_with_extra_path(self, extra, call):
         env = self.bootstrap_env()

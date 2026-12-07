@@ -393,6 +393,18 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
     def is_file(r: str) -> bool:
         return (root / r).is_file() if files is None else r in files
 
+    under: dict[str, int] = {}  # tracked files per folder, counted from the listing once (not one git call a folder)
+
+    def files_under(r: str) -> int:
+        if files is None:
+            return len(tracked(root, r))
+        if not under:
+            for f in files:
+                for parent in Path(f).parents:
+                    if str(parent) != ".":
+                        under[str(parent)] = under.get(str(parent), 0) + 1
+        return under.get(r.rstrip("/"), 0)
+
     def reads_of(text: str) -> set[str]:
         if text in cache:
             return cache[text]
@@ -403,7 +415,7 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
                 continue
             if r not in exists:
                 exists[r] = on_disk(r)
-            if exists[r] and (is_file(r) or (enumerates and len(tracked(root, r)) <= MAX_READ_DIR_FILES)):
+            if exists[r] and (is_file(r) or (enumerates and files_under(r) <= MAX_READ_DIR_FILES)):
                 out.add(r)
         cache[text] = out
         return out

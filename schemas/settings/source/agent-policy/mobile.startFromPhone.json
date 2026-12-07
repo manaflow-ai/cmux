@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "On, paired phones can start cmux on this Mac when it is not open, through a login item."
+}

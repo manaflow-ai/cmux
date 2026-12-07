@@ -40,7 +40,7 @@ final class TerminalFrameHold {
     /// Whether a held frame is on screen.
     var isHolding: Bool { view.superview != nil }
 
-    /// Whether a timer will end the hold (only once its content is queued: ``limit``).
+    /// Whether the draw deadline is scheduled.
     var hasDeadline: Bool { deadline.isScheduled }
 
     /// The frame on screen while a hold shows one, as the pane shows it; nil while nothing is held.
@@ -75,14 +75,25 @@ final class TerminalFrameHold {
         waitForDraw()
     }
 
-    /// Paints `frame` (an evicted terminal's last frame, an IOSurface; or its frame from the last
-    /// quit, a CGImage) over `fresh`, a new session's first surface, until the first content
-    /// queued on its lane (``contentQueued()``) is parsed and drawn. No timer ends it before that:
-    /// the empty surface under it is never what the pane should show.
-    func begin(lastFrame frame: HeldFrame, over fresh: TerminalSurfaceView, in host: NSView) {
+    /// Paints `frame` (an evicted terminal's last frame, a purged reveal's paused picture, or its frame
+    /// from the last quit) over `fresh`. Bounded by `explicitDeadline` when provided (warm purged-reveal
+    /// fallback); otherwise waits until `contentQueued()` switches to `limit` (no pre-content timer).
+    func begin(lastFrame frame: HeldFrame, over fresh: TerminalSurfaceView, in host: NSView,
+               deadline explicitDeadline: Duration? = nil) {
         end()
         show(frame, over: fresh, like: fresh.layer, in: host)
-        awaitingContent = true
+        let gen = generation
+        if let explicitDeadline {
+            awaitingContent = false
+            frames.activate()
+            parsed = (fresh.presentedFrame, 0)
+            deadline.schedule(after: explicitDeadline) { @MainActor [weak self] in
+                guard let self, self.generation == gen else { return }
+                self.end()
+            }
+        } else {
+            awaitingContent = true
+        }
     }
 
     /// The session queued its first content on the surface's lane: a last-frame hold now waits

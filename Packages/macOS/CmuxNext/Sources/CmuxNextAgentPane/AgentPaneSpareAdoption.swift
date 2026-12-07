@@ -77,13 +77,16 @@ public nonisolated struct AgentPaneSpareReadiness: Sendable, Equatable {
 extension AgentPaneModel {
     /// Whether this page, parked as the spare, may serve a tab opening an existing chat now
     /// (``AgentPaneSpareReadiness``, with this Mac's power and thermal state read now).
-    public var servesExistingChat: Bool {
+    public var servesExistingChat: Bool { spareReadiness.servesChat }
+
+    /// This page's readiness as a parked spare, with this Mac's power and thermal state read now.
+    public var spareReadiness: AgentPaneSpareReadiness {
         AgentPaneSpareReadiness(handshake: hasHandshake, painted: hasPainted, clientReady: clientReady,
                                 lowPower: LowPowerMode.system.isEnabled,
-                                thermal: ProcessInfo.processInfo.thermalState).servesChat
+                                thermal: ProcessInfo.processInfo.thermalState)
     }
 
-    /// Why this page refused to become an existing chat (``adoptSpareSession(_:)``), for the open's trace.
+    /// Why this page refused to become an existing chat (``adoptSpareSession(_:seed:)``), for the open's trace.
     public var spareRefusal: String { spareRefusalReason.text }
 
     /// The refusal's reason (``spareRefusal`` is its trace text; the Release counts key on it).
@@ -100,8 +103,10 @@ public enum AgentPaneSpareOutcome: Sendable {
     /// The chat-open trace's account of this outcome (bench and debug builds only; a no-op in
     /// Release, which has no `ChatOpenTrace`).
     /// Also counts the outcome in `sources`, every build; `why` is a refusal's reason.
+    /// `gap`: why the pool had no page, or none ready (``AgentPaneSpareGap``), counted beside an empty or unready outcome.
     @MainActor
-    public func trace(note: @autoclosure () -> String? = nil, why: AgentPaneSpareRefusalReason = .unknown, into sources: AgentPageSources) {
+    public func trace(note: @autoclosure () -> String? = nil, why: AgentPaneSpareRefusalReason = .unknown, gap: AgentPaneSpareGap? = nil, into sources: AgentPageSources) {
+        if let gap, self == .empty || self == .unready { sources.note(gap: gap, empty: self == .empty) }
         switch self {
         case .adopted: sources.record(.spareAdopted)
         case .empty: sources.record(.spareEmpty)
@@ -145,6 +150,21 @@ public nonisolated struct AgentPaneSpareSlot<Spare> {
     /// The next spare to hand out, out of the queue.
     public mutating func take() -> Spare? {
         spares.isEmpty ? nil : spares.removeFirst()
+    }
+
+    /// Takes the first spare matching `predicate`, else the oldest spare (`take()`).
+    public mutating func take(preferring predicate: (Spare) -> Bool) -> Spare? {
+        if let index = spares.firstIndex(where: predicate) {
+            return spares.remove(at: index)
+        }
+        return take()
+    }
+
+    /// Takes the oldest spare that `serves` (one matching `predicate` first), nil when none does: a spare that
+    /// still loads stays parked behind a ready one, so a chat's open is not refused for the pool's youngest page.
+    public mutating func take(serving serves: (Spare) -> Bool, preferring predicate: (Spare) -> Bool = { _ in false }) -> Spare? {
+        guard let index = spares.firstIndex(where: { serves($0) && predicate($0) }) ?? spares.firstIndex(where: serves) else { return nil }
+        return spares.remove(at: index)
     }
 
     /// Every spare, out of the queue (memory pressure, the last window closing).
