@@ -114,7 +114,8 @@ holds off the idle pause for up to 24 h, billed while it runs; `--hours 0` ends 
     },
     Verb {
         id: "move-chat",
-        line: "Move this chat: `cmux chat move --on local|cloud|auto` (or move_chat); the \
+        // `--on auto` (AutoCloud) is behind the `labs.autoCloud` flag, not ready for launch.
+        line: "Move this chat: `cmux chat move --on local|cloud` (or move_chat); the \
 conversation and the folder follow.",
         cli: &["chat move"],
         mcp: &["move_chat"],

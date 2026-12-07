@@ -150,6 +150,20 @@ class BuiltApp(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("90683-purpose-string: uses SFSpeechRecognizer", result.stdout)
 
+    def test_a_release_app_without_voice_needs_no_voice_keys(self) -> None:
+        # I56: voice compiled out of Release, so neither key is there; WebRTC's playback session
+        # category is not the microphone API.
+        info = {k: v for k, v in CLEAN_INFO.items()
+                if k not in ("NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription", "UIBackgroundModes")}
+        result = check("--app", str(make_app(self.root, info=info, binary=b"_OBJC_CLASS_$_AVAudioPlayer _AVAudioSessionCategoryPlayAndRecord")))
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_record_permission_request_without_its_key_is_refused(self) -> None:
+        info = {k: v for k, v in CLEAN_INFO.items() if k != "NSMicrophoneUsageDescription"}
+        result = check("--app", str(make_app(self.root, info=info, binary=b"requestRecordPermissionWithCompletionHandler:")))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("uses requestRecordPermission but has no NSMicrophoneUsageDescription", result.stdout)
+
     def test_an_empty_purpose_string_is_refused(self) -> None:
         result = check("--app", str(make_app(self.root, info=CLEAN_INFO | {"NSMicrophoneUsageDescription": " "})))
         self.assertIn("NSMicrophoneUsageDescription is empty", result.stdout)
@@ -194,6 +208,25 @@ class Source(unittest.TestCase):
             root = make_source(Path(tmp), INTENTS % ("Fine.", ""), PROPS)
             (root / "cmux-next-ios/App/Transcriber.swift").write_text("import Speech\nlet r = SFSpeechRecognizer()\n")
             self.assertIn("uses SFSpeechRecognizer", check("--source", str(root)).stdout)
+
+    def test_voice_compiled_out_of_release_needs_no_voice_keys(self) -> None:
+        # I56: the recorder and the recognizer only in DEBUG code (DEV builds), and named in a
+        # comment, ask for no microphone or speech key in project.yml.
+        with tempfile.TemporaryDirectory() as tmp:
+            props = "NSLocalNetworkUsageDescription: Connect directly to your Mac on this network.\n"
+            root = make_source(Path(tmp), INTENTS % ("Fine.", ""), props)
+            (root / "cmux-next-ios/App/Voice.swift").write_text(
+                "// Release links no AVAudioRecorder.\n#if os(iOS) && DEBUG\nimport Speech\n"
+                "let r = SFSpeechRecognizer()\nlet a = try AVAudioRecorder(url: u, settings: [:])\n"
+                "#elseif CMUX_MOBILE_DEMO\nlet b = 1\n#else\nlet c = 2\n#endif\n")
+            result = check("--source", str(root))
+            self.assertNotIn("90683-purpose-string", result.stdout)
+            # The same code outside DEBUG still needs its keys.
+            (root / "cmux-next-ios/App/Voice.swift").write_text(
+                "#if os(iOS)\nlet r = SFSpeechRecognizer()\nlet ok = await AVAudioApplication.requestRecordPermission()\n#endif\n")
+            result = check("--source", str(root))
+            self.assertIn("uses SFSpeechRecognizer", result.stdout)
+            self.assertIn("uses AVAudioApplication", result.stdout)
 
     def _private_framework_tree(self, swift: str, rel: str = "Packages/iOS/Kit/Sources/Kit/Art.swift") -> Path:
         tmp = Path(tempfile.mkdtemp())

@@ -3,10 +3,10 @@
 //! autocloud and such").
 //!
 //! It runs `acpmux session place SESSION --on PLACE --json` (acpmux `chat_place.rs`), which makes
-//! the move one Auto `set`: the store's fenced handoff. From the person's terminal any move goes;
-//! from an agent's shell only its own chat: off the Mac while AutoCloud is on, and home to the
-//! Mac, also from the Cloud machine it runs on; any other move is asked of the person in cmux
-//! ("asked; approve in cmux (ask ID)"; `--wait` waits for their answer). An agent in a chat has the same move as its `move_chat` tool.
+//! the move one Auto `set`: the store's fenced handoff. Any move goes, from the person's terminal
+//! or any agent's shell, for any chat (Leo, 2026-12-05: drop the agent chat-move refusal; agents
+//! should just run the move); the daemon logs who moved it and `--reason`. An agent in a chat has
+//! the same move as its `move_chat` tool. `--wait` is accepted and ignored.
 
 use std::time::Duration;
 
@@ -14,22 +14,20 @@ use cmux_process::Command;
 
 use super::{UsageError, chat_start::joined, cloud_start_chat, wire};
 
+// AutoCloud is behind the `labs.autoCloud` flag (not ready for launch), so the usage names only
+// local and cloud. With the flag on, `--on auto` still works; restore these lines when it ships:
+//   usage: ... --on local|cloud|auto ...
+//   auto    AutoCloud: here while the Mac is up, in the Cloud while it sleeps
 pub(super) const USAGE: &str = "\
-usage: cmux chat move [SESSION] --on local|cloud|auto [--reason TEXT] [--wait] [--json]
+usage: cmux chat move [SESSION] --on local|cloud [--reason TEXT] [--json]
 
 Moves the chat SESSION (with none, the chat this runs in) to where it should run:
 
-  local   this Mac (Auto off); the Cloud's changes come back into the folder
+  local   this Mac; the Cloud's changes come back into the folder
   cloud   cmux Cloud, staying there when the Mac comes back
-  auto    AutoCloud: here while the Mac is up, in the Cloud while it sleeps
 
-From an agent's shell only its own chat moves: off the Mac while the AutoCloud setting is on,
-and back to local, also from the Cloud machine it runs on (it arrives as auto; local again there
-keeps it on the Mac only). Any other move is asked of the person in cmux: the answer is
-\"asked; approve in cmux (ask ID)\", and with --wait the move's own answer once they chose.
-
-With AutoCloud on, a move to cloud or auto with no Cloud machine yet has one first, as
-`cmux setup cloud-machine` does: the person allows it in cmux (it costs money while it runs).
+Anyone may move any chat, from the person's terminal or an agent's shell; the move's log
+names who moved it and the --reason.
 
   cmux chat move --on cloud          # from an agent: its own chat
   cmux chat move s-1 --on cloud
@@ -71,7 +69,7 @@ pub(super) fn parse_in(words: &[String], own: Option<String>) -> Result<Parsed, 
     let session = session.or(own).ok_or_else(|| {
         UsageError("SESSION is required outside a chat (no ACPMUX_SESSION_ID)".to_owned())
     })?;
-    let on = on.ok_or_else(|| UsageError("--on local|cloud|auto is required".to_owned()))?;
+    let on = on.ok_or_else(|| UsageError("--on local|cloud is required".to_owned()))?;
     if !matches!(
         on.to_ascii_lowercase().as_str(),
         "local"
@@ -84,7 +82,7 @@ pub(super) fn parse_in(words: &[String], own: Option<String>) -> Result<Parsed, 
             | "auto-cloud"
             | "auto_cloud"
     ) {
-        return Err(UsageError(format!("--on must be local, cloud or auto (got {on:?})")));
+        return Err(UsageError(format!("--on must be local or cloud (got {on:?})")));
     }
     Ok(Parsed::Run { session, on, reason, wait })
 }
@@ -109,6 +107,15 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             print!("{USAGE}");
             return Some(0);
         }
+        // labs.autoCloud gate (AutoCloud not ready for launch); the daemon refuses it too.
+        Ok(Parsed::Run { on, .. }) if is_auto(&on) && !acpmux::placement::labs_auto_cloud_on() => {
+            return Some(super::app::failure(
+                "autocloud.unavailable",
+                &format!("cmux: {}", acpmux::placement::LABS_AUTO_CLOUD_OFF),
+                global.output,
+                2,
+            ));
+        }
         Ok(Parsed::Run { session, on, reason, wait }) => (session, on, reason, wait),
         Err(error) => {
             return Some(super::app::failure(
@@ -119,6 +126,19 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             ));
         }
     };
+    Some(run_place(&global, session, on, reason, wait))
+}
+
+/// Moves `session` to `on` (`local`, `cloud`, `auto`) through `acpmux session place`, and prints
+/// its answer: this command's run, and `cmux move --to cloud|here` on the handoff
+/// ([`super::agent_move_handoff`]).
+pub(super) fn run_place(
+    global: &super::GlobalArgs,
+    session: String,
+    on: String,
+    reason: Option<String>,
+    wait: bool,
+) -> i32 {
     let to_cloud = goes_off_the_mac(&on);
     let mut words = vec!["session".to_owned(), "place".to_owned(), session, "--on".to_owned(), on];
     if let Some(reason) = reason {
@@ -132,14 +152,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let executable = match std::env::current_exe() {
         Ok(executable) => executable,
         Err(error) => {
-            return Some(wire::print_local_error(
+            return wire::print_local_error(
                 &serde_json::json!({"code":"acpmux.unreachable","message":format!("cannot find cmux: {error}"),"details":{},"retryable":true}),
                 global.output,
                 3,
-            ));
+            );
         }
     };
-    let socket = super::agents::chat::app_acpmux(&global);
+    let socket = super::agents::chat::app_acpmux(global);
     let place = || {
         let mut command = Command::new(&executable);
         command.arg0("cmux");
@@ -154,7 +174,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let missing = matches!(&result, Err(error) if no_machine(error));
     if to_cloud && missing && acpmux::placement::auto_cloud_on() {
         let first = result.as_ref().err().cloned().unwrap_or_default();
-        result = match super::setup::cloud_machine_report(&global) {
+        result = match super::setup::cloud_machine_report(global) {
             Ok(report) if machine_ready(&report) => {
                 let mut again = place();
                 for _ in 1..MACHINE_TRIES {
@@ -174,21 +194,19 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         };
     }
     match result {
-        // An ask says one line a person reads: where to approve it.
-        Ok(value)
-            if value["status"] == "asked" && matches!(global.output, super::OutputMode::Human) =>
-        {
-            println!("{}", value["message"].as_str().unwrap_or("asked; approve in cmux"));
-            Some(0)
-        }
-        Ok(value) => Some(wire::print_local_success(&value, global.output)),
-        Err(error) => Some(wire::print_local_error(&error, global.output, 1)),
+        Ok(value) => wire::print_local_success(&value, global.output),
+        Err(error) => wire::print_local_error(&error, global.output, 1),
     }
 }
 
 /// How many times a move runs once a Cloud machine is there, and the wait between them.
 const MACHINE_TRIES: usize = 4;
 const MACHINE_LOOK: Duration = Duration::from_secs(11);
+
+/// Whether `on` names AutoCloud.
+fn is_auto(on: &str) -> bool {
+    matches!(on.to_ascii_lowercase().as_str(), "auto" | "autocloud" | "auto-cloud" | "auto_cloud")
+}
 
 /// Whether `on` takes the chat off the Mac (cloud or auto), where it needs a Cloud machine.
 fn goes_off_the_mac(on: &str) -> bool {
@@ -211,9 +229,10 @@ fn machine_ready(report: &serde_json::Value) -> bool {
 
 /// The answer when there is still no machine: what the person must do, from setup's report.
 fn needs_machine(first: &serde_json::Value, setup: serde_json::Value) -> serde_json::Value {
-    let step = setup["user_action"]["text"]
-        .as_str()
-        .or_else(|| setup["message"].as_str())
+    let step = setup
+        .pointer("/user_action/text")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| setup.get("message").and_then(serde_json::Value::as_str))
         .unwrap_or("run `cmux setup cloud-machine`");
     serde_json::json!({
         "code": "chat_move.no_machine",

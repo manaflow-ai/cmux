@@ -117,6 +117,7 @@
     "CmuxNextDesign/Toast/CmuxToastView.swift": "native-overlay",
     "CmuxNextDesign/Tooltip/TooltipPanel.swift": "material-source",
     "CmuxNextDesign/WindowMaterialView.swift": "window-chrome",
+    "CmuxNextFeedback/SendFeedbackView.swift": "native-overlay",
     "CmuxNextFloating/ChiefPet/ChiefPetBubble.swift": "native-overlay",
     "CmuxNextFloating/ChiefPet/ChiefPetRail.swift": "native-overlay",
     "CmuxNextFloating/ChiefPet/ChiefPetReplyPanel.swift": "native-overlay",
@@ -166,8 +167,10 @@
     "CmuxNextTabs/Groups/Editor/TabGroupEditorPanel.swift": "native-overlay",
     "CmuxNextTabs/PaneZoomIndicatorView.swift": "native-overlay",
     "CmuxNextTabs/TabStripView.swift": "window-chrome",
+    "CmuxNextTerminal/TerminalConnectedDevicesPopover.swift": "native-overlay",
     "CmuxNextTerminal/TerminalDictationPreview.swift": "native-overlay",
     "CmuxNextTerminal/TerminalFindBarView.swift": "native-overlay",
+    "CmuxNextTerminal/TerminalSizedForChip.swift": "native-overlay",
     "CmuxNextTerminalComments/TerminalCommentsPopup.swift": "native-overlay",
     "CmuxNextUpdater/Share/ShareCmuxView.swift": "native-overlay",
     "CmuxNextUpdater/UpdateSheetController.swift": "native-overlay"

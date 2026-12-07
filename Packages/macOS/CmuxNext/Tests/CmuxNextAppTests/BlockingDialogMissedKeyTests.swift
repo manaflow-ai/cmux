@@ -54,11 +54,12 @@ import Testing
         CmuxDialogButton(id: "allow", title: "Allow", role: .default),
     ], identifier: "cmux.dialog.terminalClipboard")
 
-    private static var timestamp: TimeInterval = 7000
+    private static var timestamp: TimeInterval = 0
 
+    /// A key typed now (after the dialog showed: an earlier Return is type-ahead and presses nothing, #74398).
     private static func key(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = [],
                             in window: NSWindow) throws -> NSEvent {
-        timestamp += 1
+        timestamp = max(timestamp + 0.001, ProcessInfo.processInfo.systemUptime)
         return try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: timestamp,
                                              windowNumber: window.windowNumber, context: nil, characters: characters,
                                              charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))

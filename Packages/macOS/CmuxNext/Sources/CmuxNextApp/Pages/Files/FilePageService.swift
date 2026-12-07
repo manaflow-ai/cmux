@@ -416,7 +416,7 @@ final class FilePageService: InternalPageProvider {
         provider.reveal = tab.reveal
         tab.reveal = nil
         let native = AppPageNativeProvider(services: services, page: kind.descriptor)
-        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
+        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)] + annotationRoutes(provider, key: key)
         guard let page = PageWebView(descriptor: kind.descriptor, routes: routes, options: Self.engineOptions, surface: kind.surface,
                                      dynamicResources: kind == .markdown ? provider : nil) else {
             return NSView()
@@ -440,9 +440,9 @@ final class FilePageService: InternalPageProvider {
     }
 
     /// The Markdown omnibar above a markdown tab's page (plans/cmux-next/markdown-omnibar-DESIGN.md):
-    /// the browser's omnibar row showing the file's path, its git state and the Share menu.
+    /// the browser's omnibar row showing the file's path, with the Share menu.
     func makeTopBar(for key: String) -> NSView? {
-        // Its repo chip, Share menu and live links read and serve this Mac's file: none for a file of
+        // Its Share menu and live links read and serve this Mac's file: none for a file of
         // another machine (the page then names its file itself).
         guard kind == .markdown, let tab = tabs[key], tab.files.isLocal, let page = tab.page else { return nil }
         let actions = MarkdownOmnibarActions(
