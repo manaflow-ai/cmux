@@ -925,9 +925,9 @@ impl Started {
                     state.read_held(&events_tx).await;
                     if state.exit_h.is_none() {
                         state.end_background_shells().await;
-                        state.codex_closed();
                     }
                     state.stdout_done = true;
+                    state.codex_closed_after_stderr();
                     state.maybe_push_exit();
                 }
                 Event::Stderr(Some(line)) => {
@@ -937,6 +937,7 @@ impl Started {
                 }
                 Event::Stderr(None) => {
                     state.stderr_done = true;
+                    state.codex_closed_after_stderr();
                     state.maybe_push_exit();
                 }
                 Event::Exited(code) => {
@@ -1490,7 +1491,18 @@ impl State {
     /// it, before the exit entry.
     fn codex_closed(&mut self) {
         if let Some(cx) = self.codex.clone() {
-            self.codex_out(cx.server_closed("it exited"));
+            self.codex_out(cx.server_closed(crate::codex_app_server::EXITED));
+        }
+    }
+
+    /// [`Self::codex_closed`] once both of the app-server's pipes ended, so the line it printed
+    /// as it died (a sign-in failure, its account's limit) is logged before the error that
+    /// answers its open prompt: the hub classes the cut turn by that line, and a turn whose
+    /// answer overtook it would be continued as a plain process exit. An output that stays open
+    /// past the exit is closed by the drain bound, which answers too (`Event::DrainOver`).
+    fn codex_closed_after_stderr(&mut self) {
+        if self.stdout_done && self.stderr_done && self.exit_h.is_none() {
+            self.codex_closed();
         }
     }
 
