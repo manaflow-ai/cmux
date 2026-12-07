@@ -5151,11 +5151,11 @@
             "pinned",
             "group",
             "hidden_dividers",
-            "floating"
+            "floating",
+            "layout_revision"
           ],
           "omit": [
-            "quick_terminal",
-            "layout_revision"
+            "quick_terminal"
           ],
           "fields": {
             "id": {
@@ -5237,14 +5237,13 @@
               "doc": [
                 "SF Symbol name or one emoji grapheme."
               ]
-            }
-          },
-          "extra": {
-            "layoutRevision": {
-              "type": "UInt64?",
-              "default": "nil",
+            },
+            "layout_revision": {
+              "type": "UInt64",
+              "optional": true,
+              "lenient": true,
               "doc": [
-                "Monotonic layout revision of the screen (`layout-revision-fence-v1`); populated from `layout_revision` on `list-workspaces` and screen deltas."
+                "Monotonic layout revision of the screen (`layout-revision-fence-v1`)."
               ]
             }
           }
