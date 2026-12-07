@@ -405,6 +405,36 @@ pub(super) fn moved_error(to: &Value) -> RpcError {
 }
 
 impl Hub {
+    /// Cuts the running turn `running` off for a move: logs its continuation (`how`), gives it
+    /// the head of the queue as a record of its own, and stops the turn. Returns the
+    /// continuation's prompt id; None when the turn gets none.
+    pub(super) async fn cut_turn_to_move(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        running: &str,
+        how: super::auto_resume::Cut,
+    ) -> Option<String> {
+        let carried = self.log_continuation(session, running, how);
+        if let Some(id) = &carried {
+            let order: Vec<String> = std::iter::once(id.clone())
+                .chain(
+                    session
+                        .queue
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .iter()
+                        .map(|q| q.prompt_id.clone()),
+                )
+                .collect();
+            self.append(session, "mux", "queue_order", json!({"promptId": id, "order": order}));
+        }
+        match &carried {
+            Some(id) => self.cancel_turn_for_replacement(session, running, id).await,
+            None => self.cancel_turn(session, running).await,
+        }
+        carried
+    }
+
     /// `_acpmux/transfer_*`, for the local socket and peers only: a bundle holds the whole chat.
     pub async fn transfer_request(
         self: &Arc<Self>,

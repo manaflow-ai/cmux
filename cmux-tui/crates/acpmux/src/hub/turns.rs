@@ -7,7 +7,6 @@ use super::transcript::REPLAY_CHARS;
 use super::*;
 use crate::close_why::{CloseActor, CloseRecord, CloseWhy};
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use super::message_events::{
     embed_message_context, ensure_message_provenance, keep_message, message_context,
