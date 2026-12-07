@@ -269,7 +269,12 @@ impl ProviderMachineRuntime {
                     last_snapshot_notice = snapshot.notice.clone();
                     last_snapshot = snapshot.clone();
                     let (machine_lifecycle_snapshot, workspace_snapshot) =
-                        match load_auxiliary_snapshots(&client, &snapshot) {
+                        match load_auxiliary_snapshots(
+                            &client,
+                            &snapshot,
+                            Some(&last_machine_lifecycle_snapshot),
+                            last_workspace_snapshot.as_ref(),
+                        ) {
                             Ok(snapshots) => snapshots,
                             Err(error) => {
                                 let mut ui = machine_ui_state(
