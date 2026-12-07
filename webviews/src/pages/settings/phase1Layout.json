@@ -497,11 +497,6 @@
               "summary": "Unified highlight color for selections, toggles, focus rings and active controls."
             },
             {
-              "key": "appearance.liquidGlass",
-              "title": "Transparency",
-              "summary": "Use solid surfaces or translucent macOS Liquid Glass across chrome."
-            },
-            {
               "key": "appearance.themeFile",
               "title": "Theme file",
               "summary": "Edit your custom Ghostty or cmux theme file directly."
@@ -599,6 +594,7 @@
         }
       ],
       "cut": [
+        "appearance.liquidGlass",
         "appearance.selection",
         "appearance.highlightColor",
         "ui.reducedBackgrounds",
