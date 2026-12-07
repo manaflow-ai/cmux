@@ -43,7 +43,16 @@ enum ConversationVideoImport {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject,
               asset.mediaType == .video else { throw Failure.unreadable }
         let name = originalName(of: asset)
-        let source = try await requestAVAsset(asset) { progress(photosShare * $0) }
+        // An iCloud download that fails (a network blip) is retried on its own while the card's ring
+        // shows; a video Photos cannot read is refused at once.
+        let source: Box<AVAsset>
+        do {
+            source = try await ConversationRetry.run(retrying: { $0 is CloudDownloadFailed }) {
+                try await requestAVAsset(asset) { progress(photosShare * $0) }
+            }
+        } catch is CloudDownloadFailed {
+            throw Failure.unreadable
+        }
         let bytes = (source.value as? AVURLAsset).flatMap { fileSize($0.url) }
         return try await prepare(source.value, name: name, sourceBytes: bytes) { progress(photosShare + (1 - photosShare) * $0) }
     }
@@ -293,6 +302,8 @@ enum ConversationVideoImport {
                         continuation.resume(returning: Box(avAsset))
                     } else if (info?[PHImageCancelledKey] as? Bool) == true {
                         continuation.resume(throwing: CancellationError())
+                    } else if (info?[PHImageResultIsInCloudKey] as? Bool) == true {
+                        continuation.resume(throwing: CloudDownloadFailed())
                     } else {
                         continuation.resume(throwing: Failure.unreadable)
                     }
@@ -303,6 +314,9 @@ enum ConversationVideoImport {
             request.cancel()
         }
     }
+
+    /// Photos could not download the video's movie from iCloud (``prepare(assetID:progress:)`` retries it).
+    private struct CloudDownloadFailed: Error {}
 
     static func fileSize(_ url: URL) -> Int64? {
         (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
