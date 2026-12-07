@@ -40,7 +40,7 @@ Declare its placements (menu, group, rank) and whether the CLI offers it, or nam
 - `pane`: 142
 - `screen`: 65
 - `tab`: 113
-- `terminal`: 44
+- `terminal`: 42
 - `browser`: 273
 - `sidebar`: 93
 - `notifications`: 34
@@ -49,9 +49,9 @@ Declare its placements (menu, group, rank) and whether the CLI offers it, or nam
 - `remote`: 39
 - `settings`: 189
 
-## Counts (1599 actions)
+## Counts (1597 actions)
 
-Palette 1539, CLI verbs 922, right-click 626, MCP tools 837.
+Palette 1537, CLI verbs 920, right-click 626, MCP tools 835.
 
 ## Menus
 
