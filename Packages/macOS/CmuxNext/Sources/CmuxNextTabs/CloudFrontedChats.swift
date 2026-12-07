@@ -165,7 +165,9 @@ public final class CloudFrontedChats {
         guard old != new else { return }
         if renamed.count >= Self.renamedLimit { renamed.removeAll() }
         renamed[old] = new
-        guard let front = fronts.removeValue(forKey: old) else { return }
+        // Read first: almost every renamed tab fronts nothing, and a write of the fronts wakes every reader of them.
+        guard let front = fronts[old] else { return }
+        fronts[old] = nil
         fronts[new] = front
         persist()
     }
@@ -178,7 +180,10 @@ public final class CloudFrontedChats {
 
     /// A tab went (no store lists it): a Mac tab's Cloud chat ends with it; a Cloud tab's Mac tab shows its own page.
     public func gone(_ tab: AgentTabKey) {
-        if let front = fronts.removeValue(forKey: tab) {
+        // Read first: most tabs that go are no front and show none. `removeValue(forKey:)` of a key the dictionary
+        // does not hold is still a write to an observed property, and it wakes every tab title of the session.
+        if let front = fronts[tab] {
+            fronts[tab] = nil
             persist()
             dropUnfrontedReconnects()
             closeCloud(front)

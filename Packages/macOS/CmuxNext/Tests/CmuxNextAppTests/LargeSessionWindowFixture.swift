@@ -126,15 +126,23 @@ enum LargeSessionWindowFixture {
     static func withController<T>(_ size: SessionFixtureSize, services: AppServices,
                                   _ body: @MainActor (DaemonStore, WindowController) async throws -> T) async throws -> T {
         try #require(size.mixFaults.isEmpty, "fixture: the \(size.rawValue) mix is wrong: \(size.mixFaults)")
-        let workspaces = size.workspaces
+        let keys = [key(size.workspaces)] + (1..<size.workspaces).map(key)
+        return try await withController(tree: tree(size), keys: keys, services: services, body)
+    }
+
+    /// A whole window of `tree` (its workspaces listed in the window in `keys` order, the first one shown) on the
+    /// services a test made: what ``withController(_:services:_:)`` opens for a size, for a test that builds its own
+    /// session (``ActionWakesSession``).
+    static func withController<T>(tree: DaemonTree, keys: [String], services: AppServices,
+                                  _ body: @MainActor (DaemonStore, WindowController) async throws -> T) async throws -> T {
+        let workspaces = tree.workspaces.count
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
         let store = services.machines.local.store
         let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
         store.noteHandshake(identity)
         store.connectionState = .connected(identity)
-        store.apply(snapshot: tree(size))
-        let keys = [key(workspaces)] + (1..<workspaces).map(key)
+        store.apply(snapshot: tree)
         let controller = try #require(services.windows.openWindow(workspaces: keys, frame: CGRect(x: 200, y: 200, width: 1600, height: 900)))
         defer { controller.teardown(); controller.window?.close() }
         for _ in 0..<50 where controller.workspaceContent == nil { await drainMain() }
