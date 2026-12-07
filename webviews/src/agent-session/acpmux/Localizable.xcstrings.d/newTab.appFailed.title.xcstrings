@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{app} could not draw this New Tab page."
+            "value" : "{app} could not draw."
           }
         },
         "es" : {
