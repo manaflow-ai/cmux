@@ -6934,6 +6934,7 @@ PACKAGE_JOBS = {
                   # window registry, motion, action catalog): test_the_declared_reads_cover_the_tree lists them
                   "cmux-tui/crates/cmux-action-catalog/", "cmux-tui/crates/cmux-layout-reducer/",
                   "cmux-tui/crates/cmux-mobile-workspaces-list/", "cmux-tui/crates/cmux-motion/",
+                  "cmux-tui/crates/cmux-focus-core/", "schemas/agent-cursor-visibility/", "schemas/focus-state-rules/",
                   "cmux-tui/crates/acpmux/data/protected-folders.json",
                   "Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json",
                   "plans/cmux-next/spec-proposals/visuals/design-tokens.json", "schemas/settings/settings-schema.json",
@@ -7006,6 +7007,7 @@ PACKAGE_JOBS = {
                   # test_the_declared_reads_cover_the_tree failed on these at feat-cmux-next)
                   "cmux-tui/crates/cmux-action-catalog/", "cmux-tui/crates/cmux-layout-reducer/",
                   "cmux-tui/crates/cmux-mobile-workspaces-list/", "cmux-tui/crates/cmux-motion/",
+                  "cmux-tui/crates/cmux-focus-core/", "schemas/agent-cursor-visibility/", "schemas/focus-state-rules/",
                   "Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json",
                   "plans/cmux-next/spec-proposals/visuals/design-tokens.json",
                   "schemas/settings/settings-schema.json", "schemas/sidebar-drag-geometry/vectors.json",

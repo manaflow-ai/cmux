@@ -26,7 +26,6 @@ ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
 LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 
 GATEWAY_MAC = frozenset({
-    "stable-next.yml#perf-budgets",  # on the gateway label by vars.CI_EVAL_STEP_GATEWAY (cmux#54437)
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
     # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
@@ -84,6 +83,8 @@ GATEWAY_MAC = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
+    # Submits the stable perf budgets measurement to an M4 Pro and waits (#73290 moved it here from mac-gui).
+    "stable-next.yml#perf-budgets-fleet",
 })
 
 MOVED = {
@@ -101,8 +102,8 @@ MOVED = {
 # swift" and "... compile" on every batch until #56548 renamed them swift-fleet and compile-fleet.
 # A repository variable can name the gateway too (vars.*GATEWAY).
 GATEWAY_VAR = re.compile(r"vars\.\w*GATEWAY\b")
-# Known: ci-macos.yml (called from ci.yml) takes vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY on pull requests when
-# that opt-in variable is set (hq#794); its id has about 70 references, so its rename is its own change.
+# None known. ci-macos.yml#swift-package-tests read vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY (hq#794) until #75070
+# folded that variable, set nowhere, out of its runs-on; a new entry here needs its own reason.
 REUSABLE_GATEWAY_KNOWN: frozenset[str] = frozenset()
 
 
@@ -130,7 +131,6 @@ HOOK_NAMED = frozenset({
 # Gateway jobs the hook's list does not name and whose id does not end in -fleet, from before this check. Each still
 # runs or is skipped by its own condition; renaming one to -fleet takes it off this list.
 HOOK_UNNAMED_KNOWN = frozenset({
-    "stable-next.yml#perf-budgets",
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
     "ios-base-bisect.yml#bisect",

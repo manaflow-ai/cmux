@@ -620,7 +620,7 @@
       "class": "macos-runtime-tests",
       "placement_followup": "Kept in the maintainers' notes."
     },
-    "stable-next.yml#perf-budgets": {
+    "stable-next.yml#perf-budgets-fleet": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
