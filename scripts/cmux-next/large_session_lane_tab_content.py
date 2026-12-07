@@ -215,6 +215,37 @@ class Lane:
             self.say(f"{row}: " + ", ".join(f"{side} {(spread([(p.get(side) or {}).get(CONTENT_MARK) for p in self.pairs[row]]) or {}).get('p50')} ms"
                                            for side in ("chromium", "webkit", "chrome")))
 
+    def browser_stages(self):
+        """Where a new cmux browser tab's time goes before its page asks for its address: the app's own bench of the
+        action (`debug.new_tab bench_create`: the action's main-thread time, the frame its tab showed, the daemon's
+        confirm, its browser view, its page painted, and the main-thread spans by name), beside the page's marks."""
+        for engine in ENGINES:
+            row = f"browser_new_stages:light:{engine}"
+            for index in range(self.rounds):
+                token = self.token()
+                began = time.time()
+                reply = self.arm.call("debug.new_tab", {"action": "bench_create", "command": "new_browser", "run": f"openBrowser.{engine}",
+                                                        "url": self.pages.url("light", token)}, timeout=60)
+                entry = {k: round(v, 1) for k, v in reply.items() if number(v) is not None}
+                entry["call_ms"] = round((time.time() - began) * 1000, 1)
+                entry["page"] = self.page_marks(token, began, timeout=10)
+                spans: dict = {}
+                for span in reply.get("spans") or []:
+                    if isinstance(span, dict) and number(span.get("ms")) is not None:
+                        name = str(span.get("name"))
+                        spans[name] = {"at": round(number(span.get("at")) or 0, 1), "ms": round(max(span["ms"], (spans.get(name) or {}).get("ms", 0)), 2)}
+                entry["spans"] = dict(sorted(spans.items(), key=lambda item: item[1]["at"])[:40])
+                if reply.get("error"):
+                    entry["error"] = str(reply["error"])[:200]
+                self.pair(row, {"round": index, "cmux": entry})
+                if not reply.get("error"):
+                    self.arm.act("closeTab")  # the tab the action made is the one in front
+                time.sleep(0.8)
+            ran = [p["cmux"] for p in self.pairs.get(row, [])]
+            self.say(f"{row}: action {(spread([e.get('key_ms') for e in ran]) or {}).get('p50')} ms, tab shown {(spread([e.get('visible_ms') for e in ran]) or {}).get('p50')} ms, "
+                     f"browser view {(spread([e.get('chrome_ms') for e in ran]) or {}).get('p50')} ms, page painted {(spread([e.get('page_ms') for e in ran]) or {}).get('p50')} ms, "
+                     f"request (bench clock) {(spread([(e.get('page') or {}).get('request') for e in ran]) or {}).get('p50')} ms")
+
     def browser_switch(self):
         """A page left in a background tab, then shown: the page's own `shown` (visible and two frames ran)."""
         for kind in SWITCH_KINDS:
@@ -517,29 +548,40 @@ class Lane:
 
     # ----- the whole lane
 
+    def step(self, name: str, body):
+        """One part of the lane: its failure is its own (`errors`), the parts after it still run."""
+        began = time.monotonic()
+        try:
+            body()
+        except Exception as error:  # noqa: BLE001
+            self.result.setdefault("errors", {})[name] = f"{type(error).__name__}: {error}"
+            self.say(f"ERROR in {name}: {type(error).__name__}: {error}")
+        self.result.setdefault("step_seconds", {})[name] = round(time.monotonic() - began, 1)
+
     def measure(self):
         arm = self.arm
         arm.act("goToWorkspace", workspace=arm.bench_ws)
         time.sleep(1)
         driver, log = arm.start_turns(3600, "tab-content")  # the mock chats take turns for as long as the lane runs
         try:
-            self.start_chrome()
+            self.step("chrome", self.start_chrome)
             self.cef_report("before")
-            self.browser_new()
+            self.step("browser_new", self.browser_new)
             self.cef_report("after_new")
-            self.browser_switch()
+            self.step("browser_stages", self.browser_stages)
+            self.step("browser_switch", self.browser_switch)
             self.cef_report("after_switch")
-            self.start_terminals()
-            self.terminal_new()
-            self.terminal_switch()
+            self.step("terminals", self.start_terminals)
+            self.step("terminal_new", self.terminal_new)
+            self.step("terminal_switch_warm", self.terminal_switch)
             if arm.report["agents"].get("chats"):
-                self.traced_open("chat_new", "new.agentChat.tab", self.rounds)
+                self.step("chat_new", lambda: self.traced_open("chat_new", "new.agentChat.tab", self.rounds))
             else:
                 self.not_measured["chat_new"] = "no mock agent in this arm"
-            self.traced_open("new_tab_page_new", "new.newTabPage.tab", self.rounds)
-            self.page_kinds()
-            self.kept_alive()
-            self.prepare_restore()
+            self.step("new_tab_page_new", lambda: self.traced_open("new_tab_page_new", "new.newTabPage.tab", self.rounds))
+            self.step("page_kinds", self.page_kinds)
+            self.step("kept_alive", self.kept_alive)
+            self.step("prepare_restore", self.prepare_restore)
         finally:
             if driver is not None:
                 if driver.poll() is None:
@@ -634,7 +676,7 @@ class Lane:
         for name, pairs in self.pairs.items():
             if name.startswith("browser_switch_warm") or name.startswith("browser_switch_parked"):
                 rows[name] = summarize(pairs, ("chromium", "webkit", "chrome"), "shown")
-            elif name.startswith("browser"):
+            elif name.startswith("browser") and not name.startswith("browser_new_stages"):
                 rows[name] = summarize(pairs, ("chromium", "webkit", "chrome"), CONTENT_MARK)
                 for mark in ("request", "fcp", "load", "shown"):
                     rows[name][mark] = {side: (spread([(p.get(side) or {}).get(mark) for p in pairs]) or {}).get("p50")
@@ -642,6 +684,14 @@ class Lane:
                 reloaded = {side: sum(1 for p in pairs if (p.get(side) or {}).get("reloaded")) for side in ("chromium", "webkit", "chrome")}
                 if any(reloaded.values()):
                     rows[name]["reloaded"] = reloaded
+            elif name.startswith("browser_new_stages"):
+                rows[name] = {"rounds": len(pairs), "cmux": {k: spread([(p.get("cmux") or {}).get(k) for p in pairs])
+                                                             for k in ("key_ms", "visible_ms", "confirmed_ms", "chrome_ms", "page_ms", "ready_ms", "call_ms")},
+                              "page": {k: spread([((p.get("cmux") or {}).get("page") or {}).get(k) for p in pairs]) for k in ("request", "fcp", "content")}}
+                names = sorted({n for p in pairs for n in ((p.get("cmux") or {}).get("spans") or {})})
+                spans = {n: {"at": pct([(((p.get("cmux") or {}).get("spans") or {}).get(n) or {}).get("at") for p in pairs], .5),
+                             "ms": pct([(((p.get("cmux") or {}).get("spans") or {}).get(n) or {}).get("ms") for p in pairs], .5)} for n in names}
+                rows[name]["spans_p50"] = dict(sorted(spans.items(), key=lambda item: item[1]["at"] or 0))
             elif name == "terminal_new":
                 rows[name] = summarize(pairs, ("cmux", "Terminal.app", "Ghostty"), "prompt")
                 rows[name]["spawn"] = {side: (spread([(p.get(side) or {}).get("spawn") for p in pairs]) or {}).get("p50")

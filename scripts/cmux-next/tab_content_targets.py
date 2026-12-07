@@ -184,12 +184,15 @@ class Chrome:
         message = {"id": self.ids, "method": method, "params": params or {}}
         if session:
             message["sessionId"] = session
-        self.ws.send(json.dumps(message))
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            reply = json.loads(self.ws.recv(max(0.1, deadline - time.monotonic())))
-            if reply.get("id") == self.ids:
-                return reply.get("result") if "result" in reply else {"error": reply.get("error")}
+        try:
+            self.ws.send(json.dumps(message))
+            while time.monotonic() < deadline:
+                reply = json.loads(self.ws.recv(max(0.1, deadline - time.monotonic())))
+                if reply.get("id") == self.ids:
+                    return reply.get("result") if "result" in reply else {"error": reply.get("error")}
+        except (OSError, ValueError) as error:  # a timeout is an OSError: the caller's round is lost, not the run
+            return {"error": f"{method}: {type(error).__name__}: {error}"}
         return {"error": f"{method}: no reply in {timeout} s"}
 
     def helper_session(self) -> str | None:
@@ -250,29 +253,27 @@ class Chrome:
             if target:
                 self.close_tab(target)
 
-    # Chrome's own discards page: the row of the tab whose address carries the token, its [Urgent Discard] link.
-    DISCARD_JS = """(async (token) => {
-      let tab = null;
-      for (let i = 0; i < 80 && !(tab && tab.shadowRoot && tab.shadowRoot.querySelector('tr')); i++) {
-        const main = document.querySelector('discards-main');
-        tab = main && main.shadowRoot && main.shadowRoot.querySelector('discards-tab');
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      if (!(tab && tab.shadowRoot)) return 'chrome://discards did not load its table';
-      const rowOf = () => Array.from(tab.shadowRoot.querySelectorAll('tr')).find((r) => r.innerText.includes('n=' + token));
-      const row = rowOf();
+    # Chrome's own discards page: the row of the tab whose address carries the token, its [Urgent Discard] link. Each
+    # step is one synchronous read: a background page's timers are throttled, so nothing here waits inside the page.
+    DISCARDS_ROW = """(() => {
+      const main = document.querySelector('discards-main');
+      const tab = main && main.shadowRoot && main.shadowRoot.querySelector('discards-tab');
+      if (!(tab && tab.shadowRoot && tab.shadowRoot.querySelector('tr'))) return 'loading';
+      const row = Array.from(tab.shadowRoot.querySelectorAll('tr')).find((r) => r.innerText.includes('n=' + %s));
       if (!row) return 'no tab';
-      const link = Array.from(row.querySelectorAll('div')).find((d) => d.textContent.trim() === '[Urgent Discard]');
-      if (!link) return 'no discard link';
-      link.click();
-      for (let i = 0; i < 30; i++) {
-        await new Promise((r) => setTimeout(r, 100));
-        const now = rowOf();
-        if (now && /\\bdiscarded\\b/.test(now.innerText)) return 'discarded';
+      if (%s) {
+        const link = Array.from(row.querySelectorAll('div')).find((d) => d.textContent.trim() === '[Urgent Discard]');
+        if (!link) return 'no discard link';
+        link.click();
+        return 'asked';
       }
-      const now = rowOf();
-      return 'asked: ' + (now ? now.innerText.replace(/\\s+/g, ' ').slice(0, 160) : 'row gone');
-    })(%s)"""
+      return /\\bdiscarded\\b/.test(row.innerText) ? 'discarded' : 'row: ' + row.innerText.replace(/\\s+/g, ' ').slice(0, 160);
+    })()"""
+
+    def discards_page(self, token: str, click: bool) -> str:
+        reply = self.call("Runtime.evaluate", {"expression": self.DISCARDS_ROW % (json.dumps(token), "true" if click else "false"),
+                                               "returnByValue": True}, session=self.discards, timeout=10)
+        return str(((reply or {}).get("result") or {}).get("value") or reply)[:200]
 
     def discard(self, token: str) -> str:
         """Discards the background tab of `token`: `chrome.tabs.discard` through the extension when this Chrome loaded
@@ -282,13 +283,22 @@ class Chrome:
         if not getattr(self, "discards", None):
             made = self.call("Target.createTarget", {"url": "chrome://discards", "background": True})
             self.discards = (self.call("Target.attachToTarget", {"targetId": made.get("targetId"), "flatten": True}) or {}).get("sessionId")
-            time.sleep(1.0)
         if not self.discards:
             return "no chrome://discards page"
-        reply = self.call("Runtime.evaluate", {"expression": self.DISCARD_JS % json.dumps(token), "awaitPromise": True,
-                                               "returnByValue": True}, session=self.discards)
-        result = (reply or {}).get("result") or {}
-        return str(result.get("value") or (reply or {}).get("exceptionDetails", {}).get("text") or reply)[:200]
+        state, deadline = "loading", time.monotonic() + 10
+        while state == "loading" and time.monotonic() < deadline:
+            state = self.discards_page(token, click=True)
+            if state == "loading":
+                time.sleep(0.2)
+        if state != "asked":
+            return state
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            state = self.discards_page(token, click=False)
+            if state == "discarded":
+                break
+            time.sleep(0.2)
+        return state
 
     def new_tab(self, url: str, background: bool = False) -> dict:
         return self.call("Target.createTarget", {"url": url, "background": background})
