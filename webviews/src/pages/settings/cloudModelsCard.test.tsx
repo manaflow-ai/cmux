@@ -1124,3 +1124,44 @@ test("Cloud models shows its error only after the quiet re-reads, and a later re
   expect(alert()).toBeNull();
   expect(ids(rendered)).toEqual(["claude-token"]);
 });
+
+for (const [path, cardId] of [
+  ["/settings/cloud", "cloudModels"],
+  ["/settings/models", "models"],
+] as const) {
+  test(`a Models push before the first read never stands in for it (${cardId})`, async () => {
+    // cmux#74437: the host pushes the card's state on any change, and before its first acpmux read
+    // that state says unavailable. Seeded into the cache, it made the section's read skip the host,
+    // so the card showed "Couldn't load model connections." on first open until Try again.
+    const loaded = structuredClone({ cloudHarnesses: ["claude"], ...mockModels.claudeForCloud });
+    const rendered = await render(loaded, "/settings/general");
+    const before = ops(rendered.provider, "cmux.settings.models.state").length;
+    const unread = structuredClone(mockModels.empty);
+    unread.personal.available = false;
+    await act(async () => rendered.provider.setModels(unread));
+    // What the host's read answers: acpmux's connections.
+    rendered.provider.models = loaded;
+    await act(async () => rendered.history.push(path));
+    await settle();
+    const shown = rendered.container.querySelector<HTMLElement>(`[data-card="${cardId}"]`)!;
+    expect(shown.querySelector('[role="alert"]')).toBeNull();
+    expect(shown.querySelectorAll("[data-connection]").length).toBeGreaterThan(0);
+    expect(ops(rendered.provider, "cmux.settings.models.state").length).toBeGreaterThan(before);
+  });
+}
+
+test("an unavailable Models push after a read re-reads quietly instead of showing the error", async () => {
+  const loaded = structuredClone({ cloudHarnesses: ["claude"], ...mockModels.claudeForCloud });
+  const rendered = await render(loaded, "/settings/cloud", { delayMs: 20, quietReads: 1_000 });
+  expect(ids(rendered)).toEqual(["claude-token"]);
+  const unavailable = structuredClone(mockModels.empty);
+  unavailable.personal.available = false;
+  await act(async () => rendered.provider.setModels(unavailable));
+  rendered.provider.models = loaded;
+  expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
+  for (let i = 0; i < 200 && ids(rendered).length === 0; i++) {
+    expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 10)));
+  }
+  expect(ids(rendered)).toEqual(["claude-token"]);
+});
