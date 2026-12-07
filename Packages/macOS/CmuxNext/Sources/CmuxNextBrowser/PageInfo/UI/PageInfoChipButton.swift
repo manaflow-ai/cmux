@@ -133,29 +133,36 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     }
     private var measuredSkew: (image: NSImage, scale: CGFloat, value: CGFloat)?
 
-    /// `image`'s first lit row less its first lit column (top-left origin), counting each pixel of `scale` past 2% alpha,
-    /// as a 2x capture of the bar counts the ink (`OmnibarIconCornerTests`); 0 when it draws nothing.
+    /// How far right the chip moves `image` so its ink starts as far from the chip's left as from its top: the image's
+    /// first lit row less its first lit column (from the top-left), in points, on the pixel grid of `scale`:
+    /// pixels past 2% alpha, as a 2x capture of the bar counts the ink (`OmnibarIconCornerTests`); 0 when it draws
+    /// nothing. The glyph is rasterized through Core Graphics into an alpha-only buffer whose rows run top to bottom
+    /// (as `StatusMarkArt.inkBounds` reads a symbol).
     static func inkSkew(_ image: NSImage, scale: CGFloat) -> CGFloat {
-        let width = Int((image.size.width * scale).rounded()), height = Int((image.size.height * scale).rounded())
-        guard width > 0, height > 0, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
-                                                                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-              let context = NSGraphicsContext(bitmapImageRep: rep) else { return 0 }
-        rep.size = image.size
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        image.draw(in: NSRect(origin: .zero, size: image.size))
-        NSGraphicsContext.restoreGraphicsState()
-        // The rep's rows run top to bottom.
-        var top: Int?, left: Int?
-        for y in 0..<height {
-            for x in 0..<width where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.02 {
-                if top == nil { top = y }
-                left = min(left ?? x, x)
-            }
+        let transform = NSAffineTransform()
+        transform.scale(by: scale)
+        var proposed = CGRect(origin: .zero, size: image.size)
+        guard image.size.width > 0, let cg = image.cgImage(forProposedRect: &proposed, context: nil, hints: [.ctm: transform]) else { return 0 }
+        let width = cg.width, height = cg.height
+        var alpha = [UInt8](repeating: 0, count: width * height)
+        let drawn = alpha.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)
+            else { return false }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
         }
-        guard let top, let left else { return 0 }
-        return CGFloat(top - left) / scale
+        guard drawn else { return 0 }
+        var top: Int?, left = width
+        for (index, value) in alpha.enumerated() where value > 5 {
+            if top == nil { top = index / width }
+            left = min(left, index % width)
+        }
+        guard let top else { return 0 }
+        let pixelsPerPoint = CGFloat(width) / image.size.width
+        // The chip centers the image on both axes: a canvas wider than tall starts its ink that much further in.
+        let canvas = (image.size.width - image.size.height) / 2
+        return ((CGFloat(top - left) / pixelsPerPoint + canvas) * scale).rounded() / scale
     }
 
     // MARK: Mouse and keyboard
