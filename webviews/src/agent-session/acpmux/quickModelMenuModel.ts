@@ -299,7 +299,25 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.mark = GEMINI_TAB;
     }
   }
-  return geminiUnderCodex([...tabs.values()]);
+  return cmuxUnderAgents(geminiUnderCodex([...tabs.values()]));
+}
+
+/// cmux's own models (the plan's included ones, on this Mac the "cmux models" endpoint): their tab's key is the
+/// cmux mark's brand.
+const CMUX_TAB = "cmux";
+const OPENCODE_TAB = "opencode";
+const CLAUDE_TAB = "claude";
+
+/// The cmux tab sits directly under OpenCode in the default rail (Austin 2026-12-07: "move the cmux thing under
+/// the opencode please"), else under Gemini, Codex, or Claude; with none of them, where the rail put it. A
+/// person's own drag order (modelPickerOrder.ts) still wins over this.
+function cmuxUnderAgents(tabs: QuickTab[]): QuickTab[] {
+  const cmux = tabs.findIndex((tab) => tab.key === CMUX_TAB);
+  const above = [OPENCODE_TAB, GEMINI_TAB, CODEX_TAB, CLAUDE_TAB].find((key) => tabs.some((tab) => tab.key === key));
+  if (cmux < 0 || !above) return tabs;
+  const [tab] = tabs.splice(cmux, 1);
+  tabs.splice(tabs.findIndex((other) => other.key === above) + 1, 0, tab!);
+  return tabs;
 }
 
 const GEMINI_TAB = "gemini";
