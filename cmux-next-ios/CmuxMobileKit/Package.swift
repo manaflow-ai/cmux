@@ -372,6 +372,8 @@ let package = Package(
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
             .product(name: "CmuxConversationUI", package: "CmuxConversation", condition: .when(platforms: [.iOS])),
+            // ChiefComposerRelayoutTests: the composer row's geometry.
+            .product(name: "CmuxConversationGeometry", package: "CmuxConversation", condition: .when(platforms: [.iOS])),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
         ]),
     ],

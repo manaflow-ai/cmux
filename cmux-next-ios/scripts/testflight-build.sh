@@ -731,7 +731,9 @@ archive_build() {
   local settings=() setting
   if [[ $compilation_cache == 1 ]]; then
     settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
-    while IFS= read -r setting; do settings+=("$setting"); done < <(bash "$repo/scripts/ci/fleet-compilation-cache.sh")
+    # DerivedData's own root ($work/dd, the archive's -derivedDataPath) maps too, so a hit holds across builds.
+    while IFS= read -r setting; do settings+=("$setting"); done < <(
+      CMUX_FLEET_CAS_DERIVED_DATA="$work/dd" bash "$repo/scripts/ci/fleet-compilation-cache.sh")
     [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] || settings+=(COMPILATION_CACHE_CAS_PATH="$local_compilation_cache")
   fi
   xcodebuild archive "${args[@]}" ${settings[@]+"${settings[@]}"}

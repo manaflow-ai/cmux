@@ -51,6 +51,7 @@
     "field:relay/join#slot",
     "field:relay/join#ticket",
     "field:relay/ping#nonce",
+    "field:relay/ping#pausing",
     "field:relay/pong#nonce",
     "field:relay/ready#circuit",
     "field:relay/ready#generation",
