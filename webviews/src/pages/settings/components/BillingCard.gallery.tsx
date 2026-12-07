@@ -19,11 +19,7 @@ async function load() {
           signedOut={state === "signedOut"}
           loading={state === "loading"}
           onRetry={noop}
-          onUpgrade={noop}
           onManageBilling={noop}
-          onBuyCredits={noop}
-          onSeats={noop}
-          onSharedData={noop}
         />
       </section>
     );
@@ -39,20 +35,19 @@ export default componentEntry<Props>({
   covers: [
     "pages/settings/components/BillingCard.tsx",
     "pages/settings/components/BillingInference.tsx",
-    "pages/settings/components/billingCard.css",
     "pages/settings/mockBilling.ts",
   ],
   keywords: ["billing", "plan", "usage", "meters", "payment", "cloud"],
   load,
   styles: () => Promise.all([import("../page.css"), import("../tailwind.css")]),
   variants: {
-    "no-plan": { note: "No plan: Choose Plan button, no meters.", props: { state: "noPlan" } },
+    "no-plan": { note: "No plan: Choose Plan opens the billing page; no usage.", props: { state: "noPlan" } },
     "plan-no-card": {
-      note: "A plan the server reports with no card on file: usage shows with Manage Billing.",
+      note: "A plan the server reports with no card on file: machine time, the rest under Details, Manage subscription.",
       props: { state: "planNoCard" },
     },
     "mid-usage": {
-      note: "NEXT Pro mid-period: standard hours, active machines, memory, snapshots, Upgrade and Manage Billing.",
+      note: "NEXT Pro mid-period: Cloud machine time as one bar, the other meters under Details, Manage subscription.",
       props: { state: "midUsage" },
     },
     "included-models": {
@@ -65,11 +60,11 @@ export default componentEntry<Props>({
       props: { state: "overLimit" },
     },
     "inference-credits": {
-      note: "NEXT Plus with Inference & Credits: quotas as a share used, the shared-data multiple, wallets, packs.",
+      note: "NEXT Plus with model usage: the window closest to its limit as one bar with its data tier, and the credits bought on top as a short value.",
       props: { state: "inferenceCredits" },
     },
     "two-balances": {
-      note: "NEXT Pro where model usage credits and Cloud machine minutes are bought apart: the plan's price and the three plans with the current one marked, then each balance with its own packs.",
+      note: "NEXT Pro with both balances: Model usage and Cloud machine time, each one bar, each with what was bought on top as a short value; one button, Manage subscription.",
       props: { state: "twoBalances" },
     },
     "signed-out": { note: "No one is signed in: one plain line, no buttons.", props: { state: "signedOut" } },

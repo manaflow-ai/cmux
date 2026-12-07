@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "cloudIncluded.settings.billingMinutesHelp" : {
-      "comment" : "Settings > Accounts > Billing: under the balance of bought Cloud machine minutes.",
+    "cloudIncluded.settings.billingManage" : {
+      "comment" : "Settings > Accounts > Billing: the card's one button. It opens the billing page on cmux.com, where the plan, the card and the invoices are.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Used after your plan's included machine time runs out."
+            "value" : "Manage subscription"
           }
         }
       }
