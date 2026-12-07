@@ -64,7 +64,7 @@ class WorkspaceOpenNightly(Bench):
                 if not duration(sample["history_rpc_ms"]) or sample["history_events"] <= 0:
                     raise ValueError("missing history RPC sample")
                 status = sample["status"]
-                if status == "paint_timeout":
+                if status in ("paint_timeout", "paint_forced_reveal"):
                     continue
                 if status != "painted" or not duration(sample["selection_ms"]) or not duration(sample["pane_ms"]):
                     raise ValueError("missing paint sample")
@@ -91,7 +91,11 @@ class WorkspaceOpenNightly(Bench):
             route_samples = [sample for sample in samples if sample["route"] == route]
             painted = [sample for sample in route_samples if sample["status"] == "painted"]
             route_labels = {**labels, "route": peer_route if route == "peer" else route}
-            ctx.row("paint_timeouts", len(route_samples) - len(painted), "count", n=pairs, labels=route_labels)
+            timeouts = sum(sample["status"] == "paint_timeout" for sample in route_samples)
+            forced_reveals = len(route_samples) - len(painted) - timeouts
+            ctx.row("paint_timeouts", timeouts, "count", n=pairs, labels=route_labels)
+            if forced_reveals:
+                ctx.row("paint_forced_reveals", forced_reveals, "count", n=pairs, labels=route_labels)
             for metric in ("selection_ms", "pane_ms"):
                 ctx.row(metric, samples=[sample[metric] for sample in painted], labels=route_labels)
             ctx.row("dispatch_to_pane_ms", samples=[s["selection_ms"] - s["pane_ms"] for s in painted

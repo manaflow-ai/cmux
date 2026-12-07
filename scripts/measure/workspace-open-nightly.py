@@ -26,6 +26,7 @@ import bench_relaunch_reconnect as relaunch
 import idle_cost_load as load
 
 PAINT = re.compile(r"chat-open painted ms=(\d+).*\bseen=true\b")
+FORCED_REVEAL = "agent pane page did not report its first paint in sight; showing it"
 HISTORY_LIMIT = 400
 ROWS_PER_TURN = 300
 STREAM_CHUNKS_PER_SECOND = 30
@@ -104,11 +105,16 @@ def wait_for_paint(events, session, begin, deadline):
         except Empty:
             break
         message = packet["eventMessage"]
-        if session_field not in message.split():
+        forced_reveal = FORCED_REVEAL in message
+        if not forced_reveal and session_field not in message.split():
             continue
         when = datetime.fromisoformat(packet["timestamp"]).timestamp()
         if when < begin:
             continue
+        if forced_reveal:
+            # Older builds emit a paint receipt when the native fallback uncovers the pane.
+            # Its warning has no session ID, so conservatively reject the current selection.
+            return {"status": "paint_forced_reveal", "mark": FORCED_REVEAL}
         last_mark = message.replace(session, "<fixture>")
         if receipt := PAINT.search(message):
             return {"status": "painted", "paint_epoch": when, "pane_ms": int(receipt[1]), "mark": last_mark}
@@ -294,7 +300,9 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
             report["load"] = {"extra_workspaces": workspace_fill, "workspaces_seen": shown,
                               "streaming_chats": streaming, "chunks_per_second_per_chat": STREAM_CHUNKS_PER_SECOND}
             executable = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
-            predicate = ('subsystem == "com.cmuxterm.app.next" AND category == "chat-open" AND '
+            predicate = ('subsystem == "com.cmuxterm.app.next" AND '
+                         '(category == "chat-open" OR (category == "agent-pane.webview" AND '
+                         f'eventMessage CONTAINS {json.dumps(FORCED_REVEAL)})) AND '
                          f"processImagePath == {json.dumps(str(executable))}")
             log = ["/usr/bin/log", "stream", "--style", "ndjson", "--predicate", predicate]
             with subprocess.Popen(log, stdout=subprocess.PIPE, text=True) as process:
