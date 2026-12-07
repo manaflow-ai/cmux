@@ -211,9 +211,9 @@ class SigningOnCmux15Test(unittest.TestCase):
                                           context), LABEL)
 
     def test_promote_keeps_its_earlier_route(self) -> None:
+        # #75070 folded the one-mini arm (vars.CI_NIGHTLY_MINI, set nowhere) out; the rest is the earlier route.
         self.assertEqual(manaflow_route("promote-nightly-next").strip(),
-                         "${{  vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_SIGN_RUNNER || "
-                         "github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
+                         "${{  github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
                          "vars.CI_NIGHTLY_SIGN_RUNNER || "
                          "'mac-nightly' }}")
 
