@@ -95,7 +95,10 @@ jobs:
     # No secret in this job: the lab's mock data drives the list.
     # CI v2 (RFD 0106 steps 8/9): the job names only what it needs, one simulator, 6 cores and 16 GiB, and its
     # own per-run label; the CI controller grants an owned Mac with that much free a one-job runner carrying it.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g"]', github.run_id, github.run_attempt)) }}
+    # Xcode 27.2 is required by the pool pin and the iOS 27.2 simulator. Request
+    # the capability explicitly so the controller cannot hand this job a
+    # macOS-26 host that still carries only Xcode 26.x.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g","xcode-27.2"]', github.run_id, github.run_attempt)) }}
     timeout-minutes: 150
     steps:
       - name: Checkout
