@@ -134,6 +134,15 @@ public final class TabFaviconStore {
         return image
     }
 
+    /// How many times the icon at `address` for `profile` landed or ended a failure memory; read inside an observation,
+    /// it observes that one icon's cell, nothing else (``image(for:profile:tab:)`` and ``face(for:profile:tab:page:origin:persist:fetching:)``
+    /// observe the same cell). For a keyed feed that maps a row or tab outside its read of the icon: a row whose icon
+    /// failed reads this for its address and maps again (and fetches it) when its failure memory ends, and no other row does.
+    public func iconChanges(for address: String?, profile: BrowserProfileID) -> UInt64 {
+        guard let address, let url = URL(string: address) else { return 0 }
+        return changes[Key(profile: profile, url: url)] ?? 0
+    }
+
     /// The icon at `address` for `profile` when it is already here; never fetches (a list
     /// of every bookmark must not fetch every site's icon).
     public func cachedImage(for address: String, profile: BrowserProfileID) -> TabImage? {

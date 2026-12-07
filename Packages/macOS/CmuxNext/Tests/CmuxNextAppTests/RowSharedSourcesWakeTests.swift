@@ -8,6 +8,7 @@ import CmuxNextCompat
 @testable import CmuxNextFavicons
 @testable import CmuxNextSettings
 import CmuxNextTabs
+import CmuxNextWakeupsTestSupport
 import Foundation
 import Observation
 import Testing
@@ -59,7 +60,8 @@ struct RowSharedSourcesWakeTests {
         return NSImage(cgImage: context.makeImage()!, size: NSSize(width: 2, height: 2))
     }
 
-    /// Answers every icon at once, except `held`, whose fetch waits for ``release()``.
+    /// Every icon but `held` is in the shared cache already (each row reads it without a fetch, as a page that loaded
+    /// its own icon); `held` is fetched, and its fetch waits for ``release()``.
     @MainActor private final class HeldLoader: BrowserFaviconLoading {
         let held: URL
         var calls = 0
@@ -74,7 +76,7 @@ struct RowSharedSourcesWakeTests {
             return RowSharedSourcesWakeTests.icon()
         }
 
-        func cachedFavicon(at url: URL, profile: BrowserProfileID) -> NSImage? { nil }
+        func cachedFavicon(at url: URL, profile: BrowserProfileID) -> NSImage? { url == held ? nil : RowSharedSourcesWakeTests.icon() }
 
         func release() {
             released = true
@@ -91,8 +93,9 @@ struct RowSharedSourcesWakeTests {
         let store = TabFaviconStore(loader: loader)
         let addresses = (0..<rows).map { "https://site\($0).example/favicon.ico" } + [held]
         for address in addresses { _ = store.image(for: address, profile: .default) }
-        try #require(await Self.until { loader.calls == addresses.count && addresses.dropLast().allSatisfy { store.cachedImage(for: $0, profile: .default) != nil } },
-                     "fixture: \(loader.calls) of \(addresses.count) fetches, not every row's icon landed")
+        try #require(await Self.until { loader.calls == 1 && store.isFetching(held, profile: .default) },
+                     "fixture: \(loader.calls) fetches, not the held one alone")
+        try #require(addresses.dropLast().allSatisfy { store.image(for: $0, profile: .default) != nil }, "fixture: a row has no icon")
 
         let woken = Woken()
         Self.arm(addresses.count, woken) { _ = store.image(for: addresses[$0], profile: .default) }
@@ -100,6 +103,42 @@ struct RowSharedSourcesWakeTests {
         try #require(await Self.until { store.cachedImage(for: held, profile: .default) != nil }, "the held icon never landed")
         print("favicons, \(rows) rows: one landed icon woke \(woken.all.count) row readers (each reader of the whole cache: \(addresses.count))")
         #expect(woken.all == [rows], "with \(rows) rows, one landed icon woke \(woken.all.count) readers, not the one row that shows it")
+    }
+
+    /// A failed icon whose failure memory ends wakes the readers of that icon (they fetch it again), through
+    /// ``TabFaviconStore/iconChanges(for:profile:)`` as through ``TabFaviconStore/image(for:profile:tab:)``; no other row.
+    @Test(.timeLimit(.minutes(2)), arguments: [200, 2_000])
+    func aFailureThatEndsWakesOnlyTheRowsOfThatIcon(rows: Int) async throws {
+        let failing = "https://fails.example/favicon.ico"
+        let loader = FailOneLoader(failing: try #require(URL(string: failing)))
+        let clock = ManualClock()
+        let store = TabFaviconStore(loader: loader, clock: clock)
+        let addresses = (0..<rows).map { "https://site\($0).example/favicon.ico" } + [failing]
+        for address in addresses { _ = store.image(for: address, profile: .default) }
+        try #require(await Self.until { loader.calls == 1 && !store.isFetching(failing, profile: .default) },
+                     "fixture: \(loader.calls) fetches, not the failing one alone")
+        let images = Woken(), counts = Woken()
+        Self.arm(addresses.count, images) { _ = store.image(for: addresses[$0], profile: .default) }
+        Self.arm(addresses.count, counts) { _ = store.iconChanges(for: addresses[$0], profile: .default) }
+        let before = store.iconChanges(for: failing, profile: .default)
+        try? await clock.waitForSleeper()
+        clock.advance(by: TabFaviconStore.failureMemory)
+        try #require(await Self.until { store.iconChanges(for: failing, profile: .default) != before }, "the failure memory never ended")
+        print("favicons, \(rows) rows: one ended failure woke \(images.all.count) image readers and \(counts.all.count) change readers")
+        #expect(images.all == [rows], "with \(rows) rows, one ended failure woke \(images.all.count) image readers")
+        #expect(counts.all == [rows], "with \(rows) rows, one ended failure woke \(counts.all.count) change readers")
+    }
+
+    /// Every icon but `failing` is in the shared cache (no fetch); `failing` is fetched and fails.
+    @MainActor private final class FailOneLoader: BrowserFaviconLoading {
+        let failing: URL
+        var calls = 0
+        init(failing: URL) { self.failing = failing }
+        func favicon(at url: URL, profile: BrowserProfileID) async -> NSImage? {
+            calls += 1
+            return url == failing ? nil : RowSharedSourcesWakeTests.icon()
+        }
+        func cachedFavicon(at url: URL, profile: BrowserProfileID) -> NSImage? { url == failing ? nil : RowSharedSourcesWakeTests.icon() }
     }
 
     /// One site icon read back from disk wakes the readers of that site only.
