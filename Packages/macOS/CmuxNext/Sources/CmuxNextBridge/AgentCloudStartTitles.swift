@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextDaemon
 import Foundation
 public import Observation
@@ -11,44 +12,57 @@ public import Observation
 /// Each tab is held weakly by its record's identity: a closed tab's entry never names a later tab.
 /// The app owns one (`AppServices.cloudStartTitles`): the start's runner writes it, the tab strip, the sidebar row
 /// and the workspace name read it.
+///
+/// Every agent tab's title reads this (`TabTitleResolver.untitled`), so each tab's reads observe its own entry
+/// (``ObservedMap``, sparse: few tabs ever start a Cloud chat): a start of one tab re-runs no other starting tab's
+/// title, and a write that adds or drops no tab (a retried Send, a second Send gesture) re-runs none at all. As whole
+/// dictionaries and sets, one Cloud Send re-ran every agent tab's title in every workspace's control cache
+/// (hang-watch ca1a7635cf, 4.1 s and 4.3 s on Leo's NIGHTLY). A tab with no entry observes each map's key set.
+/// Slots of tabs whose start ended stay (one per start this run made); a gone tab's entry is dropped at the next start.
 @MainActor @Observable
 public final class AgentCloudStartTitles {
-    private struct Entry {
+    private struct Entry: Equatable {
         weak var tab: TabModel?
         let title: String
+        /// The tab shows the chat its start opened in place (``opened(_:)``, `CloudFrontedChats`): it keeps its start's
+        /// title, which ``title(of:showing:untitled:)`` reads until the chat has a title of its own (cmux#55540). A Mac tab is
+        /// this Mac's own record, so the title holds whatever the chat's machine does to its record of the chat. Kept in the
+        /// tab's entry so its reads observe nothing another tab's ``opened(_:)`` writes.
+        var inPlace = false
+
+        static func == (lhs: Entry, rhs: Entry) -> Bool { lhs.tab === rhs.tab && lhs.title == rhs.title && lhs.inPlace == rhs.inPlace }
     }
 
-    private struct Mark { weak var tab: TabModel? }
+    private struct Mark: Equatable {
+        weak var tab: TabModel?
+        static func == (lhs: Mark, rhs: Mark) -> Bool { lhs.tab === rhs.tab }
+    }
 
-    private var titles: [ObjectIdentifier: Entry] = [:]
+    @ObservationIgnored private let titles = ObservedMap<ObjectIdentifier, Entry>(sparse: true)
     /// The titles handed to the chats starts opened on their machines (``hand(from:to:)``), by the chat tab's resource id
     /// (`tab_` and random hex, unique on every machine): a store that rebuilds the chat's pane makes a new record for the
     /// same tab, which keeps its title (cmux#55540). A tab with no resource id yet is held by its record only. The latest
     /// ``handedKept`` are kept; a chat open that long has its own title.
-    private var handed: [String: String] = [:]
-    private var handedOrder: [String] = []
+    @ObservationIgnored private let handed = ObservedMap<String, String>(sparse: true)
+    @ObservationIgnored private var handedOrder: [String] = []
     static let handedKept = 32
     /// New Tab pages whose Send started a Cloud chat (cmux#51000): marked from the Send, kept when the start fails (its
     /// page shows the failure and Retry), cleared once the chat shows in place (``CloudFrontedChats`` marks it then).
-    private var cloudSends: [ObjectIdentifier: Mark] = [:]
-    /// Mac tabs that show the chat their start opened in place (``opened(_:)``, `CloudFrontedChats`): each keeps its start's
-    /// title, which ``title(of:showing:untitled:)`` reads until the chat has a title of its own (cmux#55540). A Mac tab is
-    /// this Mac's own record, so the title holds whatever the chat's machine does to its record of the chat.
-    private var inPlace: Set<ObjectIdentifier> = []
+    @ObservationIgnored private let cloudSends = ObservedMap<ObjectIdentifier, Mark>(sparse: true)
     /// New Cloud Chat's own workspaces (cmux#45947): each row reads as Cloud from the click, before a Send names its chat.
-    private var cloudWorkspaces: Set<String> = []
+    @ObservationIgnored private let cloudWorkspaces = ObservedMap<String, Bool>(sparse: true)
 
     public init() {}
 
     /// The title `tab` reads while it starts a Cloud chat, or shows the chat one started; nil for any other tab.
     public func title(of tab: TabModel) -> String? {
-        if let entry = titles[ObjectIdentifier(tab)], entry.tab === tab { return inPlace.contains(ObjectIdentifier(tab)) ? nil : entry.title }
-        return handed.isEmpty ? nil : tab.resourceID.flatMap { handed[$0.rawValue] }
+        if let entry = titles[ObjectIdentifier(tab)], entry.tab === tab { return entry.inPlace ? nil : entry.title }
+        return tab.resourceID.flatMap { handed[$0.rawValue] }
     }
 
     /// The start's title Mac tab `mac` keeps while it shows the chat that start opened in place; nil for any other tab.
     public func inPlaceTitle(of mac: TabModel) -> String? {
-        guard !inPlace.isEmpty, inPlace.contains(ObjectIdentifier(mac)), let entry = titles[ObjectIdentifier(mac)], entry.tab === mac else { return nil }
+        guard let entry = titles[ObjectIdentifier(mac)], entry.tab === mac, entry.inPlace else { return nil }
         return entry.title
     }
 
@@ -65,26 +79,30 @@ public final class AgentCloudStartTitles {
     public func startsInCloud(_ tab: TabModel) -> Bool { title(of: tab) != nil }
 
     /// Whether workspace `id` is one New Cloud Chat opened for its chat (``beginWorkspace(_:)``), until its start ends.
-    public func startsInCloud(workspace id: String) -> Bool { cloudWorkspaces.contains(id) }
+    public func startsInCloud(workspace id: String) -> Bool { cloudWorkspaces[id] != nil }
 
     /// New Cloud Chat opened workspace `id` for its chat: its tab wears the cloud from now (``marksCloud(_:workspace:)``).
-    public func beginWorkspace(_ id: String) { cloudWorkspaces.insert(id) }
+    public func beginWorkspace(_ id: String) { cloudWorkspaces[id] = true }
 
     /// The start in workspace `id` ended: on its machine the chat has a row of its own, and on this Mac it is a local chat.
-    public func endWorkspace(_ id: String?) { if let id, cloudWorkspaces.contains(id) { cloudWorkspaces.remove(id) } }
+    public func endWorkspace(_ id: String?) { if let id { cloudWorkspaces[id] = nil } }
 
     /// The Send of `tab` starts a Cloud chat whose first prompt is `task`; `untitled` when it names nothing (only attachments).
     public func begin(_ tab: TabModel, task: String, untitled: String) {
-        titles = titles.filter { $0.value.tab != nil }
-        inPlace = inPlace.filter { titles[$0] != nil && $0 != ObjectIdentifier(tab) }
-        titles[ObjectIdentifier(tab)] = Entry(tab: tab, title: Self.title(task: task) ?? untitled)
-        cloudSends = cloudSends.filter { $0.value.tab != nil }
+        dropGone()
+        titles[ObjectIdentifier(tab)] = Entry(tab: tab, title: Self.title(task: task) ?? untitled) // not in place: a new start
         cloudSends[ObjectIdentifier(tab)] = Mark(tab: tab)
     }
 
     /// Whether `tab`'s Send started a Cloud chat that is starting or failed (``begin(_:task:untitled:)`` until ``opened(_:)``):
     /// its tab shows the cloud (cmux#51000). Only the tab strip reads it; no sidebar row draws a cloud.
     public func sentToCloud(_ tab: TabModel) -> Bool { cloudSends[ObjectIdentifier(tab)]?.tab === tab }
+
+    /// Drops the entries of closed tabs (each write only of a key that has one, so a tab's readers hear their own).
+    private func dropGone() {
+        for (id, entry) in titles.entries where entry.tab == nil { titles[id] = nil }
+        for (id, mark) in cloudSends.entries where mark.tab == nil { cloudSends[id] = nil }
+    }
 
     /// Whether `tab`, in workspace `workspace`, wears the cloud while it is a Cloud chat not yet shown in place (cmux#51000): its Send started
     /// one (``sentToCloud(_:)``), or New Cloud Chat opened its workspace for it (``startsInCloud(workspace:)``), from the click, before any Send.
@@ -95,22 +113,22 @@ public final class AgentCloudStartTitles {
     /// The person pressed Send on `tab` with Cloud picked (its gesture, before the start reaches the runner, cmux#51000): its tab wears the
     /// cloud from now, as ``begin(_:task:untitled:)`` marks it.
     public func sending(_ tab: TabModel) {
-        cloudSends = cloudSends.filter { $0.value.tab != nil }
+        for (id, mark) in cloudSends.entries where mark.tab == nil { cloudSends[id] = nil }
         if cloudSends[ObjectIdentifier(tab)]?.tab !== tab { cloudSends[ObjectIdentifier(tab)] = Mark(tab: tab) }
     }
 
     /// `tab`'s start opened its chat, which now shows in place: the front marks it from here (``sentToCloud(_:)`` ends), and
     /// the tab keeps its start's title for that chat (``inPlaceTitle(of:)``), past ``end(_:)``.
     public func opened(_ tab: TabModel) {
-        if cloudSends[ObjectIdentifier(tab)] != nil { cloudSends[ObjectIdentifier(tab)] = nil }
-        if titles[ObjectIdentifier(tab)]?.tab === tab { inPlace.insert(ObjectIdentifier(tab)) }
+        cloudSends[ObjectIdentifier(tab)] = nil
+        if var entry = titles[ObjectIdentifier(tab)], entry.tab === tab { entry.inPlace = true; titles[ObjectIdentifier(tab)] = entry }
     }
 
     /// The start of `tab` ended (refused, failed or handed over): it reads as its page again. A tab that shows its chat in place
     /// keeps the title for that chat.
     public func end(_ tab: TabModel) {
-        guard !inPlace.contains(ObjectIdentifier(tab)) else { return }
-        if titles[ObjectIdentifier(tab)] != nil { titles[ObjectIdentifier(tab)] = nil }
+        guard let entry = titles[ObjectIdentifier(tab)], !entry.inPlace else { return }
+        titles[ObjectIdentifier(tab)] = nil
     }
 
     /// The chat opened as `opened` on its machine: it takes the title `origin` reads. `origin` keeps it until its start
@@ -118,10 +136,16 @@ public final class AgentCloudStartTitles {
     /// and its row "workspace-NNN" while the chat's page painted (cmux#55540).
     public func hand(from origin: TabModel, to opened: TabModel) {
         guard let title = title(of: origin) else { return }
-        titles[ObjectIdentifier(opened)] = Entry(tab: opened, title: title)
+        // A tab already shown in place stays so (the set this replaced kept it).
+        titles[ObjectIdentifier(opened)] = Entry(tab: opened, title: title, inPlace: titles[ObjectIdentifier(opened)]?.inPlace ?? false)
         guard let id = opened.resourceID?.rawValue else { return }
-        if handed.updateValue(title, forKey: id) == nil { handedOrder.append(id) }
+        if handed[id] == nil { handedOrder.append(id) }
+        handed[id] = title
+        guard handedOrder.count > Self.handedKept else { return }
         while handedOrder.count > Self.handedKept { handed[handedOrder.removeFirst()] = nil }
+        // In the same call as the removals: their readers re-run after it and find no slot, so they observe the key set.
+        let kept = Set(handedOrder)
+        handed.compact(keeping: kept.contains)
     }
 
     /// The title a start whose first prompt is `task` reads as: the prompt's naming line, as acpmux titles a chat by it.
