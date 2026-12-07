@@ -208,14 +208,15 @@ pub(crate) fn record_root_removed() -> bool {
 }
 
 /// How long a host serves no client before it ends its terminal in every
-/// build, normal installs included: no cmux has shown the terminal for a
-/// week, so no daemon will adopt it again (a renamed tag's or a deleted
-/// build's record directory). A running daemon keeps a stream to every host
-/// it adopted. The holder's `cmux_holder::ABANDONED_GRACE` is the same week;
-/// the holder builds only on Unix, so this host-side copy stands on its own.
-/// Leo, 2026-11-09, on 35 terminal processes, some weeks old: "well those
-/// need to get auto cleaned up...".
-pub(crate) const ABANDONED_HOST_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// build, normal installs included. A replacement daemon has this bounded
+/// window to adopt the host after its owner dies. A running daemon keeps a
+/// stream to every host it adopted, so active terminals are unaffected.
+/// Keep this aligned with `cmux_holder::ABANDONED_GRACE`.
+///
+/// Leo, 2026-11-21: a dead owner must not leave terminal hosts behind for
+/// days. Ten minutes matches the existing DEV/staging orphan window while
+/// leaving enough time for a restart on a loaded machine.
+pub(crate) const ABANDONED_HOST_GRACE: Duration = Duration::from_secs(10 * 60);
 
 /// Whether a stray `SIGTERM` may end an orphaned host: only in a build with
 /// an orphan grace of its own, or once its record directory is gone. A
@@ -516,6 +517,58 @@ pub(crate) struct SmartStreamState {
     pub(crate) source_cursor: AtomicU64,
     pub(crate) applied_cursor: AtomicU64,
     pub(crate) retained: Mutex<SmartRetention>,
+    pub(crate) successor_hold: SuccessorHold,
+}
+
+/// The longest a host holds its PTY reader for a successor owner that has
+/// not subscribed yet; past it the host reads on, as before the hold.
+pub(crate) const SUCCESSOR_HOLD_MAX: Duration = Duration::from_secs(5);
+
+/// Set by a daemon's `Detach` for a successor ([`DETACH_FOR_SUCCESSOR`]):
+/// the PTY reader waits before publishing until the next owner mirror
+/// subscribes, so the bytes between the old owner's fence and the new
+/// owner's subscribe stay in the PTY and reach the new owner as output.
+#[derive(Default)]
+pub(crate) struct SuccessorHold {
+    until: Mutex<Option<Instant>>,
+    released: Condvar,
+}
+
+impl SuccessorHold {
+    pub(crate) fn hold(&self) {
+        *self.until.lock().recover_poison() = Some(Instant::now() + SUCCESSOR_HOLD_MAX);
+    }
+
+    pub(crate) fn release(&self) {
+        if self.until.lock().recover_poison().take().is_some() {
+            self.released.notify_all();
+        }
+    }
+
+    pub(crate) fn is_held(&self) -> bool {
+        let mut until = self.until.lock().recover_poison();
+        match *until {
+            Some(deadline) if Instant::now() < deadline => true,
+            Some(_) => {
+                *until = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Block until released or the bound passes.
+    pub(crate) fn wait(&self) {
+        let mut until = self.until.lock().recover_poison();
+        while let Some(deadline) = *until {
+            let now = Instant::now();
+            if now >= deadline {
+                *until = None;
+                break;
+            }
+            until = self.released.wait_timeout(until, deadline - now).recover_poison().0;
+        }
+    }
 }
 
 impl SmartStreamState {
@@ -526,6 +579,7 @@ impl SmartStreamState {
             source_cursor: AtomicU64::new(0),
             applied_cursor: AtomicU64::new(0),
             retained: Mutex::new(SmartRetention::default()),
+            successor_hold: SuccessorHold::default(),
         }
     }
 

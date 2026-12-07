@@ -100,7 +100,7 @@ struct ShellView: View {
                 LinkOverlayHost.applyLaunchDemo(demo, to: store)
             }
             #endif
-            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
+            if let tab = options.initialTab.flatMap(RootTab.init(launchName:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
                 shell.tab = .settings
                 shell.settingsPath = [page]
@@ -231,9 +231,12 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            // Settings > Developer > Switches > Caret Trace: the composer's caret to a rolling file.
+            CaretTrace.attach()
             // Before the demo: WorkspacesLaunchStatesUITests reads every frame of its first load.
             LaunchBandMeter.startIfRequested()
             MainStallWatchdog.startPingLogIfRequested()
+            PerfStallSampler.startLogIfRequested()
             NewTabLiveProbe.attach(shell)
             PhoneNavRig.attach(shell)
             // Settings > Developer > Performance: the monitor, its dashboard and the stress bench.
