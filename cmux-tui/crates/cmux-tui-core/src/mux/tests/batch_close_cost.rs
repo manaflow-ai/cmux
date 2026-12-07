@@ -157,10 +157,7 @@ fn close_tabs_pane_and_surface_cost_is_flat_at_60_vs_826_workspaces() {
             .unwrap();
         });
         let close_surface_cost = measure_op(&mux, || {
-            let key = format!("close-surface-cost-{workspaces}");
-            let fp = json!({"op": "close-surface", "surface": tab_for_surface});
-            mux.commit_resource_surface_close_effect(tab_for_surface, &key, "surface.close", &fp)
-                .unwrap();
+            assert!(mux.close_surface(tab_for_surface).unwrap());
         });
         (close_tabs_cost, close_pane_cost, close_surface_cost)
     };
@@ -224,14 +221,7 @@ fn scoped_batch_and_surface_closes_match_full_projection() {
     mux.close_container_ending_terminals_as(&Actor::Daemon, BatchCloseTarget::Pane(pane_for_close))
         .unwrap();
 
-    let fp = json!({"op": "close-surface", "surface": tab_for_surface});
-    mux.commit_resource_surface_close_effect(
-        tab_for_surface,
-        "crosscheck-surface",
-        "surface.close",
-        &fp,
-    )
-    .unwrap();
+    assert!(mux.close_surface(tab_for_surface).unwrap());
 
     // Cascaded workspace close via close-tabs emptying the last tab of workspace 7.
     let last_tab_of_ws7 = mux.with_state(|state| {

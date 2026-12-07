@@ -227,11 +227,11 @@ import Testing
         let browserTab = store.tab(surface: SurfaceID(rawValue: 1001))!
         #expect(browserTab.kind == .browser)
         browserTab.terminalResourceID = ResourceID(rawValue: "term_should_ignore")
-        #expect(!store.sparse.terminalResourceIDs.contains(ResourceID(rawValue: "term_should_ignore")))
+        #expect(!store.sparse.terminalResourceIDs.contains("term_should_ignore"))
 
         // Deterministic insertion order across repeated reads.
-        let firstBrowserOrder = store.sparse.browserTabs.map(\.id)
-        let secondBrowserOrder = store.sparse.browserTabs.map(\.id)
+        let firstBrowserOrder = store.sparse.browserTabs.map(\.tab.id)
+        let secondBrowserOrder = store.sparse.browserTabs.map(\.tab.id)
         #expect(firstBrowserOrder == secondBrowserOrder)
         #expect(firstBrowserOrder.count == 4)
     }

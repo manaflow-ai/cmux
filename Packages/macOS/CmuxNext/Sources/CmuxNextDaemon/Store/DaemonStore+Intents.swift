@@ -126,7 +126,7 @@ extension DaemonStore {
     /// Ensures rolling back an intent emits a net bus delta even when lift/restore recording was suspended.
     private func recordRejectedIntentOnBus(_ entry: PendingIntent) {
         switch entry.kind {
-        case .tabName(let surface, _), .tabPinned(let surface, _):
+        case .renameTab(let surface, _), .setTabPinned(let surface, _), .bindAgentSession(let surface, _, _):
             if let tab = index.tabsBySurface[surface] {
                 bus.recordTabChanged(tab.id, pane: index.pane(holding: tab)?.handle, workspace: sparse.unobservedWorkspace(holding: tab)?.id)
             }
@@ -151,21 +151,42 @@ extension DaemonStore {
                     if let ws = sparse.unobservedWorkspace(holding: tab)?.id { batch.workspacesChanged.insert(ws) }
                 }
             }
-        case .paneName(let pane, _):
+        case .renamePane(let pane, _), .zoomPane(let pane, _), .closeStandInPane(let pane, _, _):
             let ws = index.panesByHandle[pane].flatMap(index.screen(holding:)).flatMap(index.workspace(holding:))?.id
             bus.recordPaneChanged(pane, workspace: ws)
-        case .workspaceName(let key, _), .workspaceColor(let key, _), .workspacePlace(let key, _, _):
+        case .swapPanes(let leading, let trailing):
+            let ws = index.panesByHandle[leading].flatMap(index.screen(holding:)).flatMap(index.workspace(holding:))?.id
+            bus.record { batch in
+                batch.panesChanged.insert(leading); batch.panesChanged.insert(trailing)
+                if let ws { batch.workspacesChanged.insert(ws) }
+            }
+        case .renameScreen(let screen, _), .setScreenColor(let screen, _), .setScreenIcon(let screen, _),
+             .setScreenPinned(let screen, _), .setDividerVisible(let screen, _, _):
+            if let ws = index.screensByHandle[screen].flatMap(index.workspace(holding:))?.id {
+                bus.record { $0.workspacesChanged.insert(ws) }
+            }
+        case .renameWorkspace(let key, _), .setWorkspaceColor(let key, _):
             if let ws = workspacesByKey[key] { bus.record { $0.workspacesChanged.insert(ws.id) } }
+        case .moveWorkspace(let key, _), .setWorkspaceGroup(let key, _), .placeWorkspace(let key, _, _):
+            bus.record { batch in
+                batch.workspaceOrderChanged = true
+                if let ws = workspacesByKey[key] { batch.workspacesChanged.insert(ws.id) }
+            }
+        case .createWorkspace(let provisional, _):
+            bus.record { batch in
+                batch.workspacesRemoved.insert(provisional.key.rawValue)
+                batch.workspaceOrderChanged = true
+            }
         case .createTab(let pane, let provisional):
             let ws = index.panesByHandle[pane].flatMap(index.screen(holding:)).flatMap(index.workspace(holding:))?.id
             bus.recordTabChanged(provisional.tabResourceID?.rawValue ?? "tab:\(provisional.surface.rawValue)", pane: pane, workspace: ws)
-        case .splitPane(let pane, _, _, let provisional):
+        case .splitPane(let pane, _, _, let provisional), .dockTab(_, let pane, let provisional, _, _):
             let ws = index.panesByHandle[pane].flatMap(index.screen(holding:)).flatMap(index.workspace(holding:))?.id
             bus.record { batch in
                 batch.panesChanged.insert(pane); batch.panesChanged.insert(provisional.handle)
                 if let ws { batch.workspacesChanged.insert(ws) }
             }
-        default: break
+        case .setWorkspaceGroupCollapsed, .setTabGroupCollapsed, .setRowHeights: break
         }
     }
 

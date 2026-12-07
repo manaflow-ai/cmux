@@ -220,7 +220,7 @@ import Testing
 
         func fetch(_ row: SidebarWorkspace) -> WorkspaceRowContent {
             cache.content(RowContentCache.Key(
-                workspace: row, machine: nil, asTabs: false, preferences: .defaults, expanded: false, now: baseDate, relative: false
+                workspace: row, machine: nil, asTabs: false, preferences: WorkspaceRowPreferences(), expanded: false, now: baseDate, relative: false
             )) {
                 WorkspaceRowContent(detail: row.title, badge: row.status)
             }
