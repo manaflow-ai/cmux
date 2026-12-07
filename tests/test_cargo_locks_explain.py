@@ -583,7 +583,6 @@ PASSES_THROUGH = {
     "scripts/cmux-next/cargo-locks.py": "the explainer; its left: lines are its own fix's",
     "scripts/cmux-next/prepush-gate.py": "runs cargo-locks.py check; its ::error lines are other guards'",
     ".github/scripts/test_cmux_tui_clippy_changed.py": "a test of cmux-tui-clippy-changed.py; ::error is asserted",
-    "scripts/cmux-next/cloud-devloop.ts": "FAIL build prints cargo's error lines and tail",
     "scripts/ci/car_guards.py": "a red result prints cargo's output tail",
     "scripts/ci/chief-first-turn-cost.sh": "set -e stops at the cargo build, its stderr in the log",
     "scripts/ci/cmux-tui-focused-test.sh": "set -e stops at cargo; the ::error lines judge a listing",

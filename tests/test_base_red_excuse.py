@@ -20233,7 +20233,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
             # The Billing lane (cmux#42867): billing web, DB and iOS package tests.
             "billing.yml",
-            "backend.yml", "ci.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
+            "backend.yml", "ci.yml", "cloud-vm-guest-install.yml",
             "cloudflare-relay.yml", "device-hub.yml", "cmux-cloud-cli.yml", "cmux-next-crash-class.yml",
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
@@ -20294,8 +20294,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
             "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml",
             "executor-journey.yml", "helm-chart.yml",
-            "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
-            "vm-hassle.yml", "zero-to-going.yml",
+            "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
+            "zero-to-going.yml",
             # RFD 0087 §9.3 two-owner forum run on staging (#69483), path-gated on its own script.
             "forum-two-owner-run.yml",
             # RFD 0166's cas/1 replay: cmux-cas's tests and the web bundle replay (reports, does not gate).
@@ -20311,8 +20311,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # The Make cmux Yours intro walk (#60998), path-gated on the onboarding page: a red is that page's.
             "intro-walk-check.yml",
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
-            # (#57443) and the pause-policy A/B on staging (#54833).
-            "ios-launch-tti-hosted.yml", "pause-ab.yml"),
+            # (#57443).
+            "ios-launch-tti-hosted.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "classic-frozen-guard.yml", "labels-sync.yml",
             "merge-freeze.yml", "pr-body-checks.yml", "cmux-next-pr-autofix-closed-cancel.yml", "cmux-next-pr-autofix.yml",

@@ -42,20 +42,19 @@ def profile_env(document: dict, job: str) -> dict[str, str]:
     }
 
 
-# (workflow, job) pairs that restore the cargo build cloud-journey-pr.yml's `seed` saves.
+# (workflow, job) pairs that restore the R2 cargo build under scripts/cmux-next/cloud-journey-cargo-key.sh.
 CONSUMERS = [
     ("cloudflare-relay.yml", "build-journey-cmux"),
-    ("migrate-journey-pr.yml", "migrate"),
     ("repro-capsule-journey.yml", "replay"),
 ]
 
 
 def main() -> int:
     failures: list[str] = []
-    journey_pr = load("cloud-journey-pr.yml")
-    seed_env = profile_env(journey_pr, "seed")
+    first_workflow, first_job = CONSUMERS[0]
+    seed_env = profile_env(load(first_workflow), first_job)
     if not seed_env:
-        failures.append("cloud-journey-pr.yml's seed sets no CARGO_PROFILE_* env; this guard is reading the wrong job")
+        failures.append(f"{first_workflow}'s {first_job} sets no CARGO_PROFILE_* env; this guard is reading the wrong job")
     for workflow, job in CONSUMERS:
         failures.extend(check(load(workflow), workflow, job, seed_env))
     for failure in failures:

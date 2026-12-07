@@ -70,7 +70,7 @@ scale. Ranks match the RFD: 1 is the highest risk.
 | 9 | Search All Windows | `Packages/macOS/CmuxNext/Sources/CmuxNextPalette/GlobalSearch`, `cmux-tui/crates/cmux-palette-ranker/src/global_search.rs` | `global_search::stress_sweep` | 1.2M lines (50 agent tabs × 24k) | tests by path: key 12 of a typed query tests at most 2% of the lines | Timing is the stress sweep by hand; the bound on PRs is the scanned-lines count (RFD 0199 section 9). |
 | 10 | iOS workspace sync and live link | `cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive` | `WorkspaceSyncPerformanceTests`, `LinkSmoothnessBenchTests`, `mobile-flows` | 32 streaming agents (the sync test); 1,000 workspaces (`WorkspaceSyncKnownTests`); not at 1,100 workspaces | tests by path: `cmux-next-ios-kit.yml` kit tests (macOS swift test) | Budget is counts the kit tests assert: 0 whole-tree reads on an unchanged redial at 1,000 workspaces. The 1,100-workspace sync test (RFD 0225 gap 7, #69193), the catch-up list and tab-close round-trip counts, and the reconnect, terminal-load and read-first benches left with the iPhone app's return to its 2026-11-22 code (#73277). Main-thread CPU is printed, not budgeted. |
 | 10 | iOS terminal | `cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal` | `phone-speed` | synthetic; 100 and 10,000 lines | `phone-speed-icount` (Callgrind Ir within 10% of its baseline) | The Swift view layer has no bench: its history-window and scroll benches left with the iPhone app's return to its 2026-11-22 code (#73277); `phone-speed` counts the projection it renders through. |
-| 11 | Cloud relay and sync | `cmux-tui/crates/cmux-relay` | `relay::forward_bench::at_scale_budgets` and the cached-route model check; `forward_bench` (p95, ignored), `cloud-turn`, `bytes-path`, `projection-scale`, `projection-way-back` | 1,100 registered daemons, 20 and 2,000 ready circuits, 1 KB frames; real relay; N files | yes: `cmux-relay-bench.yml` by path (Linux, release): a cached frame's thread CPU at 2,000 circuits at most 3x its CPU at 20, every frame delivered once and whole, no wait on the relay-wide lock | Real-network latency (`cloud-turn`, `bytes-path`, projection) stays manual. |
+| 11 | Cloud relay and sync | `cmux-tui/crates/cmux-relay` | `relay::forward_bench::at_scale_budgets` and the cached-route model check; `forward_bench` (p95, ignored), `bytes-path`, `projection-scale`, `projection-way-back` | 1,100 registered daemons, 20 and 2,000 ready circuits, 1 KB frames; real relay; N files | yes: `cmux-relay-bench.yml` by path (Linux, release): a cached frame's thread CPU at 2,000 circuits at most 3x its CPU at 20, every frame delivered once and whole, no wait on the relay-wide lock | Real-network latency (`bytes-path`, projection) stays manual. |
 | 11 | Cloud wire | `cmux-tui/crates/cmux-cloud-wire` | `bytes-path` | per folder kind | no | Manual only. |
 | 12 | Browser chrome | `Packages/macOS/CmuxNext/Sources/CmuxNextBrowser` | `BrowserChromeSwitchBench`, `BrowserChromeMemoryBench`, `xbench`, `web-vitals` | n/a | the switch bench checks one render per switch | No time budget. |
 | 13 | New Tab (web) | `webviews/src/agent-session/acpmux/newtab`, `webviews/src/agent-session/acpmux/NewTabPage.tsx`, `webviews/src/agent-session/acpmux/newTabModel.ts`, `webviews/src/agent-session/acpmux/projectRepos.ts`, `webviews/src/agent-session/acpmux/ProjectChooser.tsx`, `webviews/src/agent-session/acpmux/lastPick.ts` | `webviews/bench/project-picker-open.bench.ts`, `webviews/bench/new-tab-scale.bench.tsx`, `webviews/bench/new-tab-omnibar-keystroke.bench.ts` | 1,000-10,000 projects | for-paths --run (needs Chromium; fails open without it) | No budget yet (RFD 0199 area 2). |
@@ -130,15 +130,12 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `app-stream-bytes` | agent pane transport | 20 chats | no |
 | `app-try-plan` | dev loop (`cmux app try dir:` plan phase) | unchanged tree | no |
 | `ask-card-wait` | agent chat | replayed logs | no |
-| `autocloud-repo-ready` | cloud | real repo | no |
 | `bundle` | app bundle | n/a | no |
 | `bytes-path` | cloud | per folder kind | no |
 | `chat-size` | chat index | 1 MB-4 GB | no |
 | `chief-latency` | Chief | 15 asks | no |
 | `ci-vm-idle` | CI | 24 h inventory | no |
 | `claude-vs-acpmux` | acpmux daemon | real model | no |
-| `cloud-first-byte` | cloud | Cloud Git active | no |
-| `cloud-turn` | cloud | real relay | no |
 | `coord-sim` | acpmux daemon | several coordinator chats | no |
 | `coordinator-cpu` | acpmux daemon, chat renderer | 20 live subagents | no |
 | `daemon-latency` | acpmux daemon | commits | no |

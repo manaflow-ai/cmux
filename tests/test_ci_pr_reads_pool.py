@@ -59,8 +59,6 @@ REVIEWED = {
         "the red-fast-gate name read (#69558) ends `2>/dev/null || true`: a refusal names the gate 'unnamed', never a red",
     ("classic-api-guard.yml", "classic-api", "Check the changed paths against classic's auto-deploys"):
         "reads the merge ref with git first; the files API is a fallback, and into feat-cmux-next it only warns",
-    ("cloud-journey-pr.yml", "journey", "Does this pull request time a folder chat's repo seed?"):
-        "the read is a condition (2>/dev/null in an if): a refusal is 'no', never a red",
     ("cmux-next-ios-verify-auto.yml", "verify-fleet", "Check the pull request"):
         "workflow_dispatch on feat-cmux-next only (the job's if); its read already walks the CI pool tokens (TOKENS)",
     ("cmux-next-media.yml", "route", "Decide whether this pull request gets a tour"):

@@ -32,10 +32,10 @@
 .github/actions/setup-cmux-tui-rust/action.yml
 .github/actions/tree-result/action.yml
 .github/checkout-lean.json
+.github/ci-infra.manifest
+.github/ci-infra.pin
 .github/classic-frozen.txt
 .github/cloud-backend-paths.json
-.github/cloud-machine-count-probe/request
-.github/cloud-surge-proof/request
 .github/design-surfaces.json
 .github/github-token-budget.json
 .github/hourly-full-tier.json
@@ -97,11 +97,8 @@
 .github/workflows/classic-frozen-guard.yml
 .github/workflows/classic-migration-staging.yml
 .github/workflows/cloud-capture-provision.yml
-.github/workflows/cloud-chat-proof.yml
 .github/workflows/cloud-chief-machine.yml
-.github/workflows/cloud-journey-pr.yml
 .github/workflows/cloud-ops-served-by-platform.yml
-.github/workflows/cloud-selftest.yml
 .github/workflows/cloud-vm-dogfood.yml
 .github/workflows/cloud-vm-image-bake.yml
 .github/workflows/cloud-vm-image-roll.yml
@@ -209,7 +206,6 @@
 .github/workflows/language-boundaries.yml
 .github/workflows/machine-vault-e2e.yml
 .github/workflows/main-compile-probe.yml
-.github/workflows/migrate-journey-pr.yml
 .github/workflows/mobile-worker-prod-deploy.yml
 .github/workflows/nightly-compilation-cache.yml
 .github/workflows/nightly-next-canary.yml
@@ -262,7 +258,6 @@
 .github/workflows/ui-proof-stale-sweep.yml
 .github/workflows/vault-e2e.yml
 .github/workflows/vercel-auth-health.yml
-.github/workflows/vm-hassle.yml
 .github/workflows/vm-image-rootfs-export.yml
 .github/workflows/web-bundle-matrix.yml
 .github/workflows/web-complexity.yml
@@ -333,6 +328,7 @@ Packages/macOS/CmuxNext/CEFShim/src/browser_host_main.mm
 Packages/macOS/CmuxNext/CEFShim/src/command_line_apply.h
 Packages/macOS/CmuxNext/CEFShim/src/helper_main.mm
 Packages/macOS/CmuxNext/CEFShim/src/rb_host_helper_main.mm
+Packages/macOS/CmuxNext/CEFShim/src/shim_browser.mm
 Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm
 Packages/macOS/CmuxNext/CEFShim/src/shim_process.mm
 Packages/macOS/CmuxNext/Package.resolved
@@ -413,6 +409,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudAgentPrewarm.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMoveCore.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudMoveStrings.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCompat/KillSwitches.swift
+Packages/macOS/CmuxNext/Sources/CmuxNextCompat/ObservationStream.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextControl/ControlService.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/AgentSession/AgentSessionAttachClient.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Tree/ProtectedFolderEntry.generated.swift
@@ -699,7 +696,6 @@ cmux-tui/crates/acpmux/src/byo_endpoint.rs
 cmux-tui/crates/acpmux/src/chats/watch.rs
 cmux-tui/crates/acpmux/src/cli/help_examples/session.rs
 cmux-tui/crates/acpmux/src/cli/send_relay.rs
-cmux-tui/crates/acpmux/src/codex_cloud_auth.rs
 cmux-tui/crates/acpmux/src/daemon.rs
 cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs
 cmux-tui/crates/acpmux/src/deliver.rs
@@ -779,7 +775,6 @@ cmux-tui/crates/cmux-link/src/app_caller.rs
 cmux-tui/crates/cmux-link/src/caller.rs
 cmux-tui/crates/cmux-link/src/caller_macos.rs
 cmux-tui/crates/cmux-link/src/caller_macos_sign_clone_tests.rs
-cmux-tui/crates/cmux-migrate/src/lib.rs
 cmux-tui/crates/cmux-migrate/src/plan.rs
 cmux-tui/crates/cmux-mobile-ffi/**
 cmux-tui/crates/cmux-mobile-ffi/src/lib.rs
@@ -802,6 +797,7 @@ cmux-tui/crates/cmux-rd-host/src/main.rs
 cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs
 cmux-tui/crates/cmux-rd-screen/src/stream/paste_tests.rs
 cmux-tui/crates/cmux-remote-browser-host/csrc/**
+cmux-tui/crates/cmux-remote-browser-host/csrc/command_line_apply.h
 cmux-tui/crates/cmux-remote-browser-host/csrc/rb_shim.mm
 cmux-tui/crates/cmux-remote-browser/src/lib.rs
 cmux-tui/crates/cmux-remote-protocol/src/frame.rs

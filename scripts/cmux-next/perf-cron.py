@@ -547,14 +547,6 @@ PARTS = [
     # chat to 100k rows on simulated time against an empty chat; bytes per simulated hour and their ratio
     # (chat_disk.growth_ratio). About 30 s after the build, which runs first under its own cap.
     {"name": "chat-disk", "where": "linux", "kind": "webui", "needs": "chat-disk"},
-    # cmux Cloud claim-to-ready (scripts/cmux-next/cloud-claim-rows.py): p50 and p95 over the newest 24 production
-    # claims the hourly Cloud journey (cloud-journey-prod.yml) made, read from its probe.json artifacts; no machine is
-    # made here. Its rows are cloud.claim_to_ready*, report-only (REPORT_ONLY_ROW_RE): the number is the deployed
-    # Cloud's, not the measured commit's, so a bisect over cmux commits could not find its culprit. Their targets are
-    # cmuxterm-hq plans/cloud/ARCHITECTURE-2026-11.md T3 "Click to agent ready", shown and marked over target.
-    # Its command took 101 s for 24 claims (2026-11-19, a lane VM); the script stops reading at 240 s (DEADLINE_S).
-    {"name": "cloud-claim", "where": "linux", "kind": "webui", "needs": "cloud-claim", "row_prefix": "cloud.",
-     "run_seconds": 300},
     # Terminal scroll integrity (scripts/measure/terminal-scroll-stress-linux.sh, goal terminal-scroll-integrity in
     # cmuxterm-hq's NOW): blank rows, missing rows and viewport jumps while scrolled back, on a local daemon and over
     # a loopback sshd, in the byte client's own mirror and in the daemon's render viewport. Counts, target 0. Its
@@ -620,7 +612,6 @@ ROW_PARTS = [
     (r"^webui\.power_user\.", "web-ui-power-user"),
     (r"^webui\.settled_page\.", "web-ui-settled"),
     (r"^webui\.chat_disk\.", "chat-disk"),
-    (r"^cloud\.claim_to_ready", "cloud-claim"),
     (r"^webui\.daemon_restart\.", "daemon-restart"),
     (r"^webui\.coord_sim\.", "coord-sim"),
     (r"^webui\.chat_search\.", "chat-search"),
@@ -1531,8 +1522,6 @@ def linux_bench_runs(root, part="diff-viewer"):
     if part == "chat-disk" or part == "terminal-scroll":
         script = os.path.join(root, CHAT_DISK if part == "chat-disk" else TERMINAL_SCROLL)
         return {"build": (["bash", script, "build-only"], root or ".", {}), "suite": (["bash", script], root or ".", {})}
-    if part == "cloud-claim":
-        return {"suite": (["python3", os.path.join(root, CLOUD_CLAIM)], root or ".", {})}
     if part == "daemon-restart":
         script = os.path.join(root, DAEMON_RESTART)
         return {"build": (["bash", script, "build-only"], root or ".", {}), "suite": (["bash", script], root or ".", {})}
@@ -3503,8 +3492,6 @@ def supported_parts_at(sha):
             ok = has_path(sha, f"{INFINITE_ITEMS}")
         elif need == "chat-disk":
             ok = has_path(sha, f"{CHAT_DISK}")
-        elif need == "cloud-claim":
-            ok = has_path(sha, f"{CLOUD_CLAIM}")
         elif need == "typing":
             text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
@@ -3613,7 +3600,6 @@ POWER_USER_NATIVE = "scripts/perf-bench/power_user_native.py"
 SETTLED_PAGE_BENCH = "webviews/bench/settled-page.bench.ts"
 INFINITE_ITEMS = "scripts/measure/infinite-items-linux.sh"
 CHAT_DISK = "scripts/measure/chat-disk-growth-linux.sh"
-CLOUD_CLAIM = "scripts/cmux-next/cloud-claim-rows.py"
 CHAT_SEARCH = "scripts/measure/chat-search-linux.sh"
 TERMINAL_SCROLL = "scripts/measure/terminal-scroll-stress-linux.sh"
 DAEMON_RESTART = "scripts/measure/daemon-restart-linux.sh"
@@ -4825,7 +4811,7 @@ def linux_matrix(parts):
 
 
 # Parts that spend the repository's GITHUB_TOKEN budget themselves: a drained budget cannot run them.
-STAND_IN_SKIPPED = {"cloud-claim"}
+STAND_IN_SKIPPED = set()
 
 
 def stand_in_parts(tip):
@@ -6312,10 +6298,8 @@ LINUX_ANSWER_SLACK_MINUTES = 60
 # long after such an answer (linux_pool_full) the part answered so runs on the runner at once, and every other part the
 # controller would be asked for joins the runner matrix beside it; one part is still asked, to see the pool come back.
 LINUX_POOL_FULL_MINUTES = 60
-# The Linux parts the controller never runs: cloud-claim reads the production Cloud journey's artifacts with the run's
-# own token (the linux job's GH_TOKEN), which a pool worker has not. Asked of the controller, it waited two answer
-# windows (about 3 h 20 min) for an answer that never comes before it ran on the runner.
-LINUX_RUNNER_ONLY = frozenset({"cloud-claim"})
+# The Linux parts the controller never runs (e.g. parts that need a runner-only token a pool worker has not).
+LINUX_RUNNER_ONLY = frozenset()
 # A Linux part whose newest stored rows (state['part_stored']) are older than this, or that has none, runs on the runner
 # job and is not asked of the controller (linux_starved, linux_picks). The controller takes one Linux request a tick,
 # the first in part_order, which puts the stalest part first; its request then waits an answer window (about 2 h) and

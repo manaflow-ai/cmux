@@ -103,9 +103,9 @@ class BasePushSelectionTests(unittest.TestCase):
 
     def test_a_workflow_merge_selects_the_workflow_readers_within_the_cap(self) -> None:
         # The merge that touches one workflow runs its readers on the base, and they fit the step.
-        got = selected(ROOT, ".github/workflows/cloud-selftest.yml")
+        got = selected(ROOT, ".github/workflows/cloud-chief-machine.yml")
         self.assertIn("tests/test_ci_api_call_log_bootstrap.py", got)
-        lane = {t["path"] for t in self.step.select([".github/workflows/cloud-selftest.yml"])}
+        lane = {t["path"] for t in self.step.select([".github/workflows/cloud-chief-machine.yml"])}
         self.assertLessEqual(len(lane), self.step.CAP)
 
 

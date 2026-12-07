@@ -86,7 +86,8 @@ import {
   waitMachine,
   waitRunning,
 } from "./cloud-journey.ts";
-import type { StepKind } from "./vm-hassle.ts";
+
+export type StepKind = "command" | "wait" | "physical";
 
 export type Level = "agent" | "app" | "cli" | "chief" | "phone";
 export type Actor = "person" | "agent";

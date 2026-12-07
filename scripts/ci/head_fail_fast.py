@@ -72,7 +72,6 @@ HEAVY = frozenset({
     "ios-reliability-matrix.yml",
     "test-ios.yml",
     "cmux-next-ios-kit.yml",
-    "cloud-journey-pr.yml",
     "cmux-tui-artifacts.yml",
     "cmux-next-terminal.yml",
     "rust-workspaces.yml",

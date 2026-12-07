@@ -72,9 +72,6 @@
   "classic-frozen-guard.yml": {
    "classic-frozen": "pull_request_target only: runs the base's workflow with write access, not the tree under test; reads pull request metadata or the base (github.event.pull_request.base.ref, github.event.pull_request.base.sha, github.event.pull_request.head.sha), not only the tree; checks out ${{ github.event.pull_request.base.sha }}, not the run's commit"
   },
-  "cloud-journey-pr.yml": {
-   "journey": "reads secrets; publish, release, deploy, live or cloud work (by its name)"
-  },
   "cloud-vm-guest-install.yml": {
    "guest-install": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for"
   },
