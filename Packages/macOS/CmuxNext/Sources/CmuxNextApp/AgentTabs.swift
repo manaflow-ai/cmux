@@ -230,6 +230,8 @@ final class AgentTabStore {
     /// The session each tab's page reported, ahead of the store's echo of the bind and across a
     /// web content crash or a view rebuilt after the tab was released.
     var sessions: AgentTabMap<String> = .init()
+    /// In-flight `agent.open` actions, shared by the workspace and tab entry points.
+    let sessionOpenCoordinator = AgentSessionOpenCoordinator()
     /// A tab's page now shows another acpmux session (its first, or a `chat.select` switch).
     var onTabSession: @MainActor () -> Void = {}
     var firstSessionWaits: [String: @MainActor (String) -> Void] = [:] // by tab id: a hybrid Cloud send begins its move at the first session (``CloudHybridGUIStart``)
