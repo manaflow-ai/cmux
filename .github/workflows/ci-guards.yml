@@ -3275,6 +3275,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_next_feed_rollback.py
 
+      - name: Validate nightly-next language pack publication
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_publish_language_packs.py
+
       - name: Validate the nightly-next fresh-home launch smoke harness
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_fresh_home_launch_smoke.py
