@@ -35,9 +35,10 @@ extension DaemonStore {
         }
         verifyMirrorUnchanged(before: "intent")
         guard intentLog.append(intent, transaction: transaction, shownAt: shownAt) else { return }
+        sparse.beginHold(); bus.beginHold()
         if !intentLog.setShown(IntentOverlay.show(intent, in: self), at: intentLog.entries.count - 1) { reportMirrorViolation("intent log is empty after an append") }
         recomputeSidebarIfNeeded()
-        publishTabListChange()
+        publishTabListChange(); sparse.endHoldAndFlush(); bus.endHoldAndFlush()
         recordMirror()
         workspaceListMayHaveChanged()
     }
@@ -114,13 +115,11 @@ extension DaemonStore {
         }
     }
 
-    /// Runs `body` (event or snapshot apply, a settlement) on the confirmed
-    /// records, then shows the pending intents again. `snapshot` settles the
-    /// intents waiting for one. Nested calls run `body` directly.
+    /// Runs `body` on confirmed records, then restores pending intents. Nested calls run `body` directly.
     func withOverlayLifted<T>(writer: String = "daemon apply", snapshot: Bool = false, _ body: () -> T) -> T {
         guard !overlayLifted else { return body() }
         verifyMirrorUnchanged(before: writer)
-        overlayLifted = true
+        overlayLifted = true; sparse.beginHold(); bus.beginHold()
         let held = holdOverlayPublication()
         liftOverlay()
         let result = body()
@@ -136,7 +135,7 @@ extension DaemonStore {
         overlayLifted = false
         publishOverlayNetChange(held)
         recomputeSidebarIfNeeded()
-        publishTabListChange()
+        publishTabListChange(); sparse.endHoldAndFlush(); bus.endHoldAndFlush()
         checkOverlayConservation(confirmed: confirmedTabs)
         recordMirror()
         workspaceListMayHaveChanged()

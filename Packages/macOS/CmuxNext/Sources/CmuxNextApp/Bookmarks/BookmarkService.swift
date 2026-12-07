@@ -2,6 +2,7 @@ import CmuxNextBookmarks
 import CmuxNextBrowser
 import CmuxNextBrowserImport
 import CmuxNextDaemon
+import CmuxNextSettings
 import Foundation
 import Observation
 import os
@@ -36,7 +37,7 @@ final class BookmarkService {
     @ObservationIgnored var homeSettled = false
     @ObservationIgnored var fetching: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var homeObservation: Task<Void, Never>?
-    @ObservationIgnored var barObservation: Task<Void, Never>?
+    @ObservationIgnored var barObservation: SettingsPrefToken?
     /// Stored folder icons a bar drew the folder symbol for while they load (``followFolderIcons()``).
     var awaitedFolderIcons: Set<String> = []
     @ObservationIgnored var folderIconObservation: Task<Void, Never>?

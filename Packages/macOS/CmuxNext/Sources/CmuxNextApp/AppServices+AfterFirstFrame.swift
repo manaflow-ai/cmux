@@ -30,7 +30,7 @@ extension AppServices {
         Task { [weak self, weak settings] in
             guard let settings else { return }
             await settings.waitForLoad(atLeast: 1)
-            for await github in ObservationStream({ settings.snapshot.feedGitHub }) {
+            for await github in ObservationStream({ settings.prefs.slice(\.feedGitHub) }) {
                 self?.feed.configureGitHub(enabled: github.enabled, pollIntervalSeconds: github.pollIntervalSeconds)
             }
         }
@@ -78,13 +78,13 @@ extension AppServices {
                                 browserFailures: cache.cef.crashLog.total, footprintMegabytes: 0,
                                 actions: CrashContext.actions(runs, now: Date(), nowUptimeNanos: ActionBudgetMonitor.now()))
         }
-        // Needs you's marked tabs (tab-attention-v1) for every agent page and the palette.
-        attentionTabsWatch = AttentionTabsWatch(tabs: attentionTabs, machines: { [weak self] in
+        // Needs you's marked tabs (tab-attention-v1) driven by O(1) sparse attention index (0 per-workspace Tasks).
+        attentionTabsWatch = AttentionTabsWatch.live(tabs: attentionTabs, machines: { [weak self] in
             self?.machines.daemons.filter { $0.supports(DaemonCapability.tabAttentionRequestID.rawValue) }.map { (machine: $0.machineID, store: $0.store) }
         }, onChange: { [weak self] items, eligibleRequests in
             self?.notifications.attention.marksChanged(items, eligibleRequests: eligibleRequests)
         })
-        attentionTabs.places.follow({ [weak self] in self?.linkPlaceWorkspaces() }, titles: .init(workspace: { [weak self] in self?.shownWorkspaceName($0) ?? $0.displayName }, tabs: { [weak self] in self.map(SidebarBridge.tabTitle) ?? { $1.displayTitle } }))
+        attentionTabs.places.followLazy(stores: { [weak self] in self?.machines.daemons.map { (store: $0.store, host: self?.otherMachineName($0)) } }, titles: .init(workspace: { [weak self] in self?.shownWorkspaceName($0) ?? $0.displayName }, tabs: { [weak self] in self.map(SidebarBridge.tabTitle) ?? { $1.displayTitle } }))
         DebugTimings.markLaunch("launch.non_paint_services")
     }
 

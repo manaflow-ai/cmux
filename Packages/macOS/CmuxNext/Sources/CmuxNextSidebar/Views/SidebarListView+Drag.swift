@@ -8,7 +8,7 @@ extension SidebarListViewComponents {
     func beginDrag(_ press: Press) {
         hoverCards.dismiss(.click)
         abandonSettle()
-        endLanding()
+        endLanding(); displayed.materializeProjectedGeometry()
         guard let pressed = displayed.row(for: press.key) else { return }
         let payload: DragPayload
         var hidden: Set<SidebarRowKey>

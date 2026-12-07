@@ -135,11 +135,10 @@ extension IPhoneHostService {
                 return (chats.roots + chats.managedRoots).map { $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
             },
             workspaces: { [weak daemon] in daemon?.store.workspaces ?? [] },
+            folderStore: { [weak daemon] in daemon?.store },
             agentTabHost: agentTabHost,
             newChatPicks: newChatPicks,
-            // Each build is its own device on the phone: the Stable lane by the computer's name
-            // alone, every other build with its lane (`MacBook Pro (NIGHTLY)`), so two builds on one
-            // Mac read apart. The rig's override is used as given.
+            // Stable uses computer name alone; other lanes include their lane suffix. The rig's override wins.
             computerName: {
                 if let nameOverride { return nameOverride }
                 return MobileHostDeviceName(computer: await computerName(), label: instanceLabel).value

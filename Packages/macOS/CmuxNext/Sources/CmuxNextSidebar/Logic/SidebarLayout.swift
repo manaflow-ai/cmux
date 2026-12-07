@@ -1,12 +1,11 @@
 public import CoreGraphics
-import Accelerate
-import Foundation
+import Accelerate; import CmuxVisibleRows; import Foundation
 
 /// Flattened sidebar: rows with frames, plus the live gap when dragging.
 public nonisolated struct SidebarLayout: Hashable, Sendable {
     public private(set) var rows: [SidebarRow]
     /// Key to row index, so lookups stay O(1) with 10,000 workspaces, and a fold's splice rehashes no row.
-    private var index: SidebarLayoutKeyIndex
+    private var index: SidebarLayoutKeyIndex; var projectedGeometry: (tree: SidebarGeometryTree<SidebarRowKey>, metrics: SidebarGeometryMetrics)?
     public var totalHeight: CGFloat
     /// Top of the open gap, if any.
     public var gapY: CGFloat?
@@ -36,15 +35,19 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
 
     public static let empty = SidebarLayout(rows: [], totalHeight: 0, gapY: nil, gapHeight: 0, gapShift: 0)
 
-    public func row(for key: SidebarRowKey) -> SidebarRow? { index.position(of: key).map { rows[$0] } }
-
-    /// The position of `key`'s row in `rows`, or nil.
+    func resolvedRow(at i: Int) -> SidebarRow {
+        var r = rows[i]; if let p = projectedGeometry, let f = p.tree.frame(at: i, metrics: p.metrics) { (r.y, r.height) = (f.y, f.height) }; return r
+    }
+    mutating func materializeProjectedGeometry() {
+        guard let p = projectedGeometry else { return }; p.tree.forEachFrame(metrics: p.metrics) { i, y, h in rows[i].y = y; rows[i].height = h }; projectedGeometry = nil
+    }
+    public func row(for key: SidebarRowKey) -> SidebarRow? { index.position(of: key).map(resolvedRow(at:)) }
     func position(of key: SidebarRowKey) -> Int? { index.position(of: key) }
 
     /// Replaces `rows[range]` with `new` and moves every row after them by `dy` (a group's fold,
     /// `folding`): the cost is the replaced rows plus one move per later row; no key is hashed again.
     mutating func replaceRows(_ range: Range<Int>, with new: [SidebarRow], shiftingFollowingBy dy: CGFloat) {
-        rows.replaceSubrange(range, with: new)
+        materializeProjectedGeometry(); rows.replaceSubrange(range, with: new)
         if dy != 0 {
             Self.shiftY(of: &rows, from: range.lowerBound + new.count, by: dy)
             totalHeight += dy
@@ -78,7 +81,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     /// every row after it by the difference: one vector add of their y, as a fold; no row is built again and no key is
     /// hashed again, so the cost is the same at 100 rows as at 10,000.
     mutating func resizeRow(at position: Int, to height: CGFloat, content: WorkspaceRowContent) {
-        let dy = height - rows[position].height
+        materializeProjectedGeometry(); let dy = height - rows[position].height
         rows[position].height = height
         rows[position].content = content
         guard dy != 0 else { return }
@@ -121,28 +124,23 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         rows[i].content = content
     }
 
-    /// Row whose hit area contains `y`, or nil in padding, a section or
-    /// group gap, or the drop gap. A row's hit area is its frame plus half
-    /// the `rowSpacing` to a neighbor on each side, so consecutive rows'
-    /// hit areas meet; the pill stays inset in the frame.
     public func row(at y: CGFloat) -> SidebarRow? {
+        if let p = projectedGeometry { return p.tree.index(atY: y, metrics: p.metrics).map(resolvedRow(at:)) }
         guard let i = lastIndex(startingAtOrBefore: y) else { return nil }
         if y < rows[i].maxY { return rows[i] }
         guard i + 1 < rows.count else { return nil }
         let gap = rows[i + 1].y - rows[i].maxY
-        guard gap > 0, gap <= rowSpacing else { return nil }
-        return y < rows[i].maxY + gap / 2 ? rows[i] : rows[i + 1]
+        return (gap > 0 && gap <= rowSpacing) ? (y < rows[i].maxY + gap / 2 ? rows[i] : rows[i + 1]) : nil
     }
 
-    /// Index of the last row whose top is at or above `y` (rows are sorted
-    /// by y). Binary search keeps hit testing O(log n).
     func lastIndex(startingAtOrBefore y: CGFloat) -> Int? {
-        var low = 0
-        var high = rows.count
-        while low < high {
-            let mid = (low + high) / 2
-            if rows[mid].y <= y { low = mid + 1 } else { high = mid }
+        if let p = projectedGeometry {
+            guard !rows.isEmpty else { return nil }
+            var i = min(p.tree.firstIndex(endingAfter: y, metrics: p.metrics), rows.count - 1)
+            while i >= 0, let f = p.tree.frame(at: i, metrics: p.metrics), f.y > y { i -= 1 }; return i >= 0 ? i : nil
         }
+        var low = 0, high = rows.count
+        while low < high { let mid = (low + high) / 2; if rows[mid].y <= y { low = mid + 1 } else { high = mid } }
         return low == 0 ? nil : low - 1
     }
 

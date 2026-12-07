@@ -155,10 +155,8 @@ final class SidebarBridge {
         guard let windowState = state else { return }
         // Decorations go on after the feed: the pass names rows by stub (no title yet), and a patched row is undecorated.
         let feed = rowFeed, customization = services.sidebarCustomization, faces = faceBuffers, decor = SidebarDecorationCache()
-        feed.onChange = { [weak self] changed in
-            let decorations = customization.rowDecorations
-            self?.rows.patch(changed.map { $0.decorated(by: decorations) })
-        }
+        feed.onChange = { [weak self] changed in let d = customization.rowDecorations; self?.rows.patch(changed.map { $0.decorated(by: d) }) }
+        model.onRealizedWorkspacesChanged = { [weak feed] ids in feed?.setViewport(ids) }
         // `state.id` is read inside: the launch window adopts a saved id.
         // The layout too: removing the Home item lists the home workspace.
         // And the New Tab pages (a chat lists as a chat) and the muted set.
@@ -171,7 +169,7 @@ final class SidebarBridge {
             let (listed, launching, failed) = Self.passSections(services, window: windowState, feed: feed, faces: faces, rows: feed.laneRowSource(chiefAvatar: { [listedFaces = services.home.chiefFaces] in SidebarChiefAvatar(home: listedFaces[$0]) }))
             // Not the creates' rows (PendingWorkspaceRows): they draw from the press (its redraws below), and a walk reads them as it shows.
             return ((PendingWorkspaceRows.shared.listing(listed, in: windowState.id, machines: machines, doc: services.sidebarDoc), services.sidebarCustomization.versionedRowDecorations,
-                     services.sidebarDoc.store?.shownChanges, services.settings?.snapshot.sidebarSections.projection ?? .defaults), launching, failed, SidebarSpaceBar.profiles(machines.local, window: windowState.id, windows: services.windows), SidebarProfileKey(windowState.profileID.rawValue),
+                     services.sidebarDoc.store?.shownChanges, services.settings?.prefs.slice(\.sidebarSections).projection ?? .defaults), launching, failed, SidebarSpaceBar.profiles(machines.local, window: windowState.id, windows: services.windows), SidebarProfileKey(windowState.profileID.rawValue),
                     SidebarRows.visibleLayout(services, window: windowState))
         }) { [weak self] value in
             let ((sections, decorations, shownAt, projection), launching, failed, profiles, active, shown) = value
@@ -328,7 +326,7 @@ final class SidebarBridge {
             machines, doc: services.sidebarDoc, registry: services.windows.registry, window: window, creations: services.cloud.creations,
             hidesHome: hidesHome, rowNewTabPages: services.agentTabs, muted: muted,
             top: .make(layout, machines: machines, room: window.profileID.rawValue), pageFace: pageFace ?? services.sidebarPageFace,
-            tabTitle: tabTitle(services), rows: rows, listing: feed?.listingSource, groupConfig: services.settings?.snapshot.workspaceGroups ?? WorkspaceGroupConfig(),
+            tabTitle: tabTitle(services), rows: rows, listing: feed?.listingSource, groupConfig: services.settings?.prefs.slice(\.workspaceGroups) ?? WorkspaceGroupConfig(),
             workspaceFilter: { workspace in
                 if let onboardingVisible, !onboardingVisible.contains(workspace.id) { return false }
                 return AgentLaneStore.shared.keepsWorkspace(workspace, turns: AgentTurnStateStore.shared)

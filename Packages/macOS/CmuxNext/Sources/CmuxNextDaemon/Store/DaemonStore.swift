@@ -31,7 +31,7 @@ public final class DaemonStore: StateResourceQueries {
             guard listBeforeLift == nil else { workspaceList = newValue; return }
             let old = workspaceList
             withMutation(keyPath: \.workspaces) { workspaceList = newValue }
-            adoptUnread(from: old)
+            adoptUnread(from: old); bus.recordWorkspaceListDiff(from: old, to: newValue)
         }
     }
     @ObservationIgnored var workspaceList: [WorkspaceModel] = []
@@ -158,7 +158,7 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored public var notificationLimit = 200
 
     /// O(1) lookups kept in step with the records (StoreIndex.swift).
-    @ObservationIgnored var index = StoreIndex()
+    @ObservationIgnored var index = StoreIndex(); @ObservationIgnored public let bus = DaemonEntityBus(); @ObservationIgnored public let sparse = StoreSparseIndex()
     var tabsBySurface: [SurfaceID: TabModel] { index.tabsBySurface }
     var panesByHandle: [PaneID: PaneModel] { index.panesByHandle }
     var screensByHandle: [ScreenID: ScreenModel] { index.screensByHandle }
@@ -275,7 +275,7 @@ public final class DaemonStore: StateResourceQueries {
         }
     }
 
-    public init() {}
+    public init() { sparse.store = self; index.sparse = sparse }
 
     // MARK: Lookup (O(1))
 

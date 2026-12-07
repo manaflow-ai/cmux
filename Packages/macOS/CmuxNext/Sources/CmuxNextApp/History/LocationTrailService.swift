@@ -89,20 +89,13 @@ final class LocationTrailService {
         scopeObservation?.cancel()
     }
 
-    private var scopeObservation: Task<Void, Never>?
+    private var scopeObservation: SettingsPrefToken?
 
     /// Tells the observers when `navigation.historyScope` changes, so the titlebar buttons re-read
-    /// ``canNavigate(_:)`` with no trail change. Event driven (observation of the settings snapshot).
+    /// ``canNavigate(_:)`` with no trail change.
     func watchScope(settings: SettingsController) {
         scopeObservation?.cancel()
-        scopeObservation = Task { [weak self] in
-            var last: String?
-            for await scope in ObservationStream({ settings.snapshot.navigationHistoryScope }) {
-                defer { last = scope }
-                guard let last, last != scope else { continue }
-                self?.notify()
-            }
-        }
+        scopeObservation = settings.prefs.onChange(\.navigationHistoryScope, initial: false) { [weak self] _ in self?.notify() }
     }
 
     // MARK: Recording

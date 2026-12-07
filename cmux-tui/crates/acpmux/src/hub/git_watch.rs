@@ -21,13 +21,20 @@
 use super::*;
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "macos"))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(not(target_os = "macos"))]
 use std::sync::mpsc::RecvTimeoutError;
+#[cfg(not(target_os = "macos"))]
 use std::time::Instant;
 
+#[cfg(not(target_os = "macos"))]
 use notify::Watcher as _;
 
-use super::harness_watch::{MAX_BURST, QUIET, WakeTx, wake, wake_slot};
+#[cfg(not(target_os = "macos"))]
+use super::harness_watch::MAX_BURST;
+use super::harness_watch::{QUIET, WakeTx, wake, wake_slot};
 use crate::git_state::{GitState, head_dir};
 
 /// The hub's git watch: the task's wake-up, the task, and the branch each
@@ -49,9 +56,19 @@ impl Drop for GitWatchState {
 }
 
 /// The watcher and the folders it watches, used only off the runtime.
+#[cfg(not(target_os = "macos"))]
 struct Watched {
     watcher: notify::RecommendedWatcher,
     dirs: HashSet<PathBuf>,
+}
+
+/// macOS: non-recursive kqueue vnode watches multiplexed on `SharedKqueueWatcher`
+/// (zero dedicated `FSEvents` or `acpmux-git-watch` OS threads).
+#[cfg(target_os = "macos")]
+struct Watched {
+    watch: Option<crate::agent_host::record_watch::DirWatch>,
+    dirs: HashSet<PathBuf>,
+    signal: WakeTx,
 }
 
 impl Hub {
@@ -62,22 +79,34 @@ impl Hub {
             tracing::warn!("git watch: no async runtime");
             return;
         };
-        let (tx, rx) = std::sync::mpsc::channel();
-        let watcher = match notify::recommended_watcher(move |event| {
-            let _ = tx.send(event);
-        }) {
-            Ok(watcher) => watcher,
-            Err(e) => {
-                tracing::warn!("git watch cannot start: {e}");
-                return;
-            }
-        };
-        let watched = Arc::new(StdMutex::new(Watched { watcher, dirs: HashSet::new() }));
         let (signal, mut wakes) = wake_slot();
         *self.git_watch.signal.lock().unwrap_or_else(|p| p.into_inner()) = Some(signal.clone());
+        #[cfg(target_os = "macos")]
+        let watched = Arc::new(StdMutex::new(Watched {
+            watch: None,
+            dirs: HashSet::new(),
+            signal: signal.clone(),
+        }));
+        #[cfg(not(target_os = "macos"))]
+        let (watched, rx) = {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let watcher = match notify::recommended_watcher(move |event| {
+                let _ = tx.send(event);
+            }) {
+                Ok(watcher) => watcher,
+                Err(e) => {
+                    tracing::warn!("git watch cannot start: {e}");
+                    return;
+                }
+            };
+            (Arc::new(StdMutex::new(Watched { watcher, dirs: HashSet::new() })), rx)
+        };
         let hub = Arc::downgrade(self);
         let task = handle.spawn(async move {
             while wakes.recv().await.is_some() {
+                // On macOS coalesce bursts of kqueue directory wakes inside this task (no OS thread).
+                #[cfg(target_os = "macos")]
+                tokio::time::sleep(QUIET).await;
                 while wakes.try_recv().is_ok() {}
                 let Some(hub) = hub.upgrade() else { break };
                 let held = hub.held_sessions();
@@ -110,11 +139,14 @@ impl Hub {
             }
         });
         *self.git_watch.task.lock().unwrap_or_else(|p| p.into_inner()) = Some(task);
-        let thread = std::thread::Builder::new()
-            .name("acpmux-git-watch".into())
-            .spawn(move || run(&rx, &signal));
-        if let Err(e) = thread {
-            tracing::warn!("git watch thread cannot start: {e}");
+        #[cfg(not(target_os = "macos"))]
+        {
+            let thread = std::thread::Builder::new()
+                .name("acpmux-git-watch".into())
+                .spawn(move || run(&rx, &signal));
+            if let Err(e) = thread {
+                tracing::warn!("git watch thread cannot start: {e}");
+            }
         }
     }
 
@@ -211,6 +243,31 @@ impl Hub {
 
 /// The watch moved to the folders' HEADs, then each folder's branch: read
 /// after the watch is in place, so a checkout between the two is not missed.
+#[cfg(target_os = "macos")]
+fn read_and_watch(watched: &StdMutex<Watched>, cwds: Vec<PathBuf>) -> Vec<Option<String>> {
+    let wanted: HashSet<PathBuf> = cwds.iter().filter_map(|cwd| head_dir(cwd)).collect();
+    {
+        let mut watched = watched.lock().unwrap_or_else(|p| p.into_inner());
+        if watched.dirs != wanted {
+            watched.watch = None;
+            watched.dirs = wanted;
+            if !watched.dirs.is_empty() {
+                let dirs: Vec<PathBuf> = watched.dirs.iter().cloned().collect();
+                let signal = watched.signal.clone();
+                watched.watch =
+                    crate::agent_host::record_watch::DirWatch::start(&dirs, move || {
+                        wake(&signal);
+                        false
+                    });
+            }
+        }
+    }
+    cwds.iter().map(|cwd| GitState::read(cwd).branch).collect()
+}
+
+/// The watch moved to the folders' HEADs, then each folder's branch: read
+/// after the watch is in place, so a checkout between the two is not missed.
+#[cfg(not(target_os = "macos"))]
 fn read_and_watch(watched: &StdMutex<Watched>, cwds: Vec<PathBuf>) -> Vec<Option<String>> {
     let wanted: HashSet<PathBuf> = cwds.iter().filter_map(|cwd| head_dir(cwd)).collect();
     {
@@ -234,12 +291,14 @@ fn read_and_watch(watched: &StdMutex<Watched>, cwds: Vec<PathBuf>) -> Vec<Option
 }
 
 /// A change to a HEAD file (git renames `HEAD.lock` over it).
+#[cfg(not(target_os = "macos"))]
 fn is_head(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name == "HEAD")
 }
 
 /// Ends when the watcher is dropped (the channel closes), or when the task
 /// is gone (the runtime stopped or the hub dropped).
+#[cfg(not(target_os = "macos"))]
 fn run(rx: &std::sync::mpsc::Receiver<notify::Result<notify::Event>>, signal: &WakeTx) {
     let matters = |event: notify::Result<notify::Event>| match event {
         // A watcher error may have dropped events: read again.

@@ -9,11 +9,8 @@ import CmuxNextDesign
 extension WorkspaceContentView: PaneFirstPaintGated {
     var awaitsFirstPaint: Bool {
         let targetSize = pendingRevealTarget?.size ?? superview?.bounds.size
-        let sizeChanged = targetSize.map { $0.width >= 1 && $0.height >= 1 && (abs(frame.width - $0.width) > 0.5 || abs(frame.height - $0.height) > 0.5) } ?? false
         let scaleChanged = pendingRevealTarget.flatMap { target in explicitBackingScale.map { abs($0 - target.scale) > 0.01 } } ?? false
-        let firstFrame = WorkspaceFirstFrame(of: self)
-        let childNeedsRedraw = firstFrame.hasChildMismatchOrPendingReveal(targetSize: targetSize)
-        return firstFrame.awaits(resized: sizeChanged || scaleChanged || childNeedsRedraw, prerendered: !isHidden && isParkedOffScreen && !sizeChanged && !scaleChanged && !childNeedsRedraw)
+        return WorkspaceFirstFrame(of: self).awaitsReveal(targetSize: targetSize, scaleChanged: scaleChanged, prerendered: !isHidden && isParkedOffScreen)
     }
 
     func whenFirstPainted(_ body: @escaping () -> Void) {

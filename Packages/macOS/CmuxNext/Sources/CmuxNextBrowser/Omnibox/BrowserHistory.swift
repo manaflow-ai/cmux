@@ -59,7 +59,11 @@ public extension BrowserHistoryStore {
 /// to it (the omnibar still reads memory only). It is the omnibar's history
 /// source until the daemon owns visits (`BrowserHistory+Source`).
 public final class InMemoryBrowserHistory: BrowserHistoryStore {
-    private var byKey: [String: BrowserHistoryEntry] = [:]
+    private var byKey: [String: BrowserHistoryEntry] = [:] {
+        didSet { cachedSortedEntries = nil }
+    }
+    /// Sorted snapshot of `byKey` (`lastVisit` descending), rebuilt lazily after any mutation.
+    private var cachedSortedEntries: [BrowserHistoryEntry]?
     public weak var persistence: (any BrowserHistoryPersistence)?
     /// Omnibar indexes following this history, by token.
     var observers: [Int: @MainActor (OmniboxHistoryChange) -> Void] = [:]
@@ -74,7 +78,10 @@ public final class InMemoryBrowserHistory: BrowserHistoryStore {
     }
 
     public var entries: [BrowserHistoryEntry] {
-        byKey.values.sorted { $0.lastVisit > $1.lastVisit }
+        if let cached = cachedSortedEntries { return cached }
+        let sorted = byKey.values.sorted { $0.lastVisit > $1.lastVisit }
+        cachedSortedEntries = sorted
+        return sorted
     }
 
     public func recordVisit(url: URL, title: String?, at date: Date) {

@@ -88,7 +88,7 @@ extension UpdaterService {
             guard let settings else { return }
             await settings.waitForLoad(atLeast: 1)
             for await (updates, announcements, tips, _) in ObservationStream({
-                (settings.snapshot.updates, settings.snapshot.announcements, settings.snapshot.sidebarSections.showsTips, settings.snapshot.previewFeatures)
+                (settings.prefs.slice(\.updates), settings.prefs.slice(\.announcements), settings.prefs.slice(\.sidebarSections).showsTips, settings.prefs.slice(\.previewFeatures))
             }) {
                 self?.apply(updates)
                 let whatsNewEnabled = updates.showWhatsNew

@@ -91,7 +91,7 @@ extension SidebarBridge {
         sectionsPass = SidebarSectionsPass(model: model, hold: hold, read: { () -> Inputs in
             _ = (apps.apps, ChiefSidebar.shared.status, DesignSettings.shared.appLanguage) // the language: titles are read below
             return (service.document, NotificationCenterService.unreadCount(store), home.unreadConversations.count,
-                    Self.builtInShortcuts(registry), SidebarWorkspaceItems.workspaceInfos(service.document, refs: WorkspaceLayoutRefs(machines: machines), autoNames: settings?.snapshot.sidebarSections.autoNamesWorkspaces ?? true, pageFace: pageFace, faces: faces), chiefPicture(), settings?.snapshot.showsAppStore == true, settings?.snapshot.showsForum == true, settings?.snapshot.showsFeed == true,
+                    Self.builtInShortcuts(registry), SidebarWorkspaceItems.workspaceInfos(service.document, refs: WorkspaceLayoutRefs(machines: machines), autoNames: settings?.prefs.slice(\.sidebarSections).autoNamesWorkspaces ?? true, pageFace: pageFace, faces: faces), chiefPicture(), settings?.prefs.slice(\.showsAppStore) == true, settings?.prefs.slice(\.showsForum) == true, settings?.prefs.slice(\.showsFeed) == true,
                     model.listedBuiltIns)
         }, values: { (inputs: Inputs) in
             let (layout, unread, homeUnread, shortcuts, workspaces, picture, showsStore, showsForum, showsFeed, listed) = inputs

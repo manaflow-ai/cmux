@@ -232,19 +232,17 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         // task-owner: lives as long as this view; event-driven (Observation): the user's agents for the first-run
         // glance, only while it can show (the Chief with no messages yet): otherwise no tab is read, so tab changes
         // never wake a Chief with history. The feed reads one workspace in each observation: a new tab wakes no stream here.
-        let agentsFeed = HomeAgentGlances(services: services).feed {
-            store.rows.first { $0.summary.id == id }.map { $0.summary.lastSeq == 0 && $0.summary.participants.contains { $0.agentClass == .chief } } ?? false
-        }
         agentsWatch = Task { [weak self] in
-            agentsFeed.start()
             for await case let (agents, starters)? in ObservationStream({ () -> ([HomeAgentGlance], HomeStarterContext)? in
-                guard let agents = agentsFeed.observedItems?.flatMap({ $0 }) else { return nil }
-                return (agents, HomeAgentGlances(services: services).starters(agents: agents, badges: SidebarSessionTree.shared.pullRequests))
+                let shows = store.rows.first { $0.summary.id == id }.map { $0.summary.lastSeq == 0 && $0.summary.participants.contains { $0.agentClass == .chief } } ?? false
+                guard shows else { return nil }
+                let glances = HomeAgentGlances(services: services)
+                let agents = glances.currentGlances()
+                return (agents, glances.starters(agents: agents, badges: SidebarSessionTree.shared.pullRequests))
             }) {
                 self?.transcript.setFirstRunAgents(agents)
                 self?.transcript.setFirstRunStarters(starters)
             }
-            agentsFeed.stop() // the view's release cancelled this task: the feed's observations end with it
         }
         // Onboarding: the Chief's first-open message, contextual (ChiefIntroStore). The only Chief welcomes once per
         // install in the chat itself (ChiefWelcome: its typing dots, then its messages, drawn by the iMessage

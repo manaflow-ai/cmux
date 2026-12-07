@@ -132,7 +132,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// Suspends or resumes every pane's strip and content work (`drawsNothing`).
     private func setDrawsNothing(_ value: Bool) {
         guard drawsNothing != value else { return }
-        drawsNothing = value
+        drawsNothing = value; contentView.setChromeTokensPaused(value)
         for controller in panes.values {
             if value { controller.suspend() } else { controller.resume() }
         }

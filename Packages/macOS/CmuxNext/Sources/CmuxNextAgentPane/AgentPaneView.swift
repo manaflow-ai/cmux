@@ -493,11 +493,10 @@ public final class AgentPaneView: NSView {
         }
     }
 
-    private func observeMotion() {
+    private var hiddenDefer = HiddenChromeDeferral(); private func observeMotion() {
         motionObservation = Task { [weak self] in
             for await _ in ObservationStream({ (Motion.speed, Motion.web.isEnabled, Motion.indicators.isEnabled, DesignSettings.shared.statusIndicator.animation, DesignSettings.shared.focusRing.enabled, DesignSettings.shared.homeCardStyle) }) {
-                guard let self else { return }
-                self.applyTheme()
+                if let self { self.hiddenDefer.runOrDefer(in: self, bit: 1) { self.applyTheme() } }
             }
         }
         // Reduce Motion is not observable through Observation.
@@ -514,8 +513,7 @@ public final class AgentPaneView: NSView {
         applyZoom()
         uiScaleObservation = Task { [weak self] in
             for await _ in ObservationStream({ (DesignSettings.shared.uiScale, Typography.pageScale, Typography.pageDensityScale, Typography.pageDensityTextScale, Typography.pageRowTextScale, DesignSettings.shared.pageMetrics) }) {
-                guard let self else { return }
-                self.applyZoom()
+                if let self { self.hiddenDefer.runOrDefer(in: self, bit: 2) { self.applyZoom() } }
             }
         }
     }
@@ -740,7 +738,7 @@ public final class AgentPaneView: NSView {
 
     /// Shown again, itself or a hidden ancestor (a workspace switch): toasts avoid its composer again.
     public override func viewDidUnhide() {
-        super.viewDidUnhide()
+        super.viewDidUnhide(); hiddenDefer.flush(bit: 1) { applyTheme() }; hiddenDefer.flush(bit: 2) { applyZoom() }
         toastAvoidanceMoved()
     }
 

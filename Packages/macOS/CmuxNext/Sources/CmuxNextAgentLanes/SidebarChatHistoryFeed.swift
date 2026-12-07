@@ -53,6 +53,49 @@ public final class SidebarChatHistoryFeed {
         var live: Set<String>?
     }
 
+    /// Zero-per-tab-Task variant driven directly from each store's O(1) sparse `agentSessionTabs` index.
+    public func start(stores: @escaping @MainActor @Sendable () -> [DaemonStore], localHost: String?,
+                      open: @escaping @MainActor (String) -> Void, windows: AcpmuxChatWindows,
+                      lanes: AgentLaneStore = .shared, history: SidebarChatHistory = .shared) {
+        guard task == nil else { return }
+        history.onOpen = open
+        let earlier = windows.window(Self.earlierWindow)
+        let pinned = windows.window(Self.pinnedWindow)
+        let joined = joined
+        listTask = Task { [weak self] in
+            for await live in ObservationStream({ () -> Set<String>? in
+                guard DesignSettings.shared.sidebarSections.sessionTree else { return nil }
+                var chats: Set<String> = []
+                for store in stores() {
+                    for entry in store.sparse.agentSessionTabs {
+                        if let chat = Self.liveChat(entry.tab, lanes: lanes, localHost: localHost) { chats.insert(chat) }
+                    }
+                }
+                return chats
+            }) {
+                guard self != nil else { return }
+                if joined.live != live { joined.live = live }
+            }
+        }
+        task = Task {
+            for await shown in ObservationStream({ () -> Shown? in
+                guard DesignSettings.shared.sidebarSections.sessionTree, let live = joined.live else { return nil }
+                let inputs = Inputs(live: live, pinned: history.pinned, limit: history.limit, folded: history.earlierFolded)
+                return Shown(inputs: inputs, state: Self.state(earlier: earlier.rows, more: earlier.hasMore, pinned: pinned.rows,
+                                                               inputs: inputs, loading: !earlier.hasAnswered))
+            }) {
+                if let shown {
+                    windows.open(shown.inputs.earlierSpec)
+                    windows.open(shown.inputs.pinnedSpec)
+                } else {
+                    windows.close(Self.earlierWindow)
+                    windows.close(Self.pinnedWindow)
+                }
+                if history.state != shown?.state { history.state = shown?.state }
+            }
+        }
+    }
+
     /// Follows the setting, acpmux's windows, the lanes, every machine's live tabs and the
     /// user's pins from now on; a row opens its chat with `open` (the app's Open Chat path).
     /// The live tab list is observed without reading any tab's fields, and each tab's chat is its own

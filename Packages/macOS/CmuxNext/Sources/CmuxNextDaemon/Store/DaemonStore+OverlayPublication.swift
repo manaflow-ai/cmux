@@ -59,7 +59,7 @@ extension DaemonStore {
             // The unread counts take in only what the lift changed (`adoptUnread(from:)`, from the list before it).
             if !before.sharesStorage(with: workspaceList), !before.elementsEqual(workspaceList, by: ===) {
                 withMutation(keyPath: \.workspaces) {}
-                adoptUnread(from: before)
+                adoptUnread(from: before); bus.recordWorkspaceListDiff(from: before, to: workspaceList)
             }
         }
         for workspace in held.workspaces { workspace.publishHeldScreens() }

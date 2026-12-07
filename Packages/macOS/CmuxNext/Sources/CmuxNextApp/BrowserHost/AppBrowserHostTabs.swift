@@ -25,10 +25,6 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
     private var accessMemo: [String: (extensions: [BrowserExtensionInfo], url: URL?, names: [String])] = [:]
     /// Hidden agent-driven WebKit tabs render here (``keepRendering(_:)``).
     let renderWindows = AgentRenderWindows()
-    /// The announced tabs of each local workspace, one observation per workspace: a tab that comes or goes re-reads
-    /// its own workspace only. The provider's one tracking read every pane's tab list, so each New Tab key cancelled
-    /// and re-armed it over the whole session in the key's turn (CMD-T BUDGET 2026-11-10).
-    private var listed: ObservedItemsFeed<WorkspaceModel, WorkspaceTabs>?
     /// The tabs `providerTabs` listed last, by id (`access(forTab:)` of the same pass; `providerTab(_:)`).
     private var announced: [String: (model: TabModel, workspace: String)] = [:]
 
@@ -36,24 +32,20 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
         self.services = services
     }
 
-    /// Starts following the local workspaces (once, before the provider reads `providerTabs`).
-    func start() {
-        guard listed == nil, let services else { return }
-        let store = services.daemon.store, windows = services.windows
-        let listed = ObservedItemsFeed<WorkspaceModel, WorkspaceTabs>(
-            list: { [weak store] in store?.workspaces }, id: { "\(ObjectIdentifier($0))" },
-            // This workspace's own facts only (its window kind, its panes' tabs): no id lookup in the session.
-            item: { [weak windows] workspace in workspace.tabs(of: .browser, hidden: windows.map { Self.hidesFromAgents(workspace, $0) } ?? true) })
-        self.listed = listed
-        listed.start()
-    }
+    /// Driven directly from `DaemonStore.sparse.browserTabs` (zero per-workspace Tasks).
+    func start() {}
 
-    /// The provider announces `tab` (the list follows the store by one main-actor turn).
+    /// The provider announces `tab`.
     private func lists(_ tab: TabModel) -> Bool { localBrowserTabs.contains { $0.model === tab } }
 
-    /// The listed tabs with their workspace ids, one turn behind the store: the host's view (`providerTabs`, the waits).
+    /// The listed browser tabs with their workspace ids from the store's O(1) sparse browser index.
     private var localBrowserTabs: [(model: TabModel, workspace: String)] {
-        (listed?.observedItems ?? []).flatMap { entry in entry.tabs.map { (model: $0, workspace: entry.workspace) } }
+        guard let services else { return [] }
+        let windows = services.windows
+        return services.daemon.store.sparse.browserTabs.compactMap { entry in
+            guard !Self.hidesFromAgents(entry.workspace, windows) else { return nil }
+            return (model: entry.tab, workspace: entry.workspace.id)
+        }
     }
 
     /// Tab `targetID` as the list will hold it, from the store's index for that one tab now (exact in the turn of

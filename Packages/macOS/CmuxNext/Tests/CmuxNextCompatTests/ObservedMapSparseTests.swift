@@ -53,4 +53,14 @@ struct ObservedMapSparseTests {
         map["a"] = "back"
         #expect(flag.fired)
     }
+
+    @Test func insertingUnrelatedKeyWakesOnlyItsSparseBucketNotAllAbsentReaders() {
+        let map = ObservedMap<String, String>(sparse: true)
+        let flags = (0..<512).map { i in observe { _ = map["absent-\(i)"] } }
+        #expect(map.slotCount == 0)
+        map["brand-new-key"] = "active"
+        let woken = flags.filter(\.fired).count
+        // 256-bucket sharding wakes ~2 of 512 unrelated absent readers instead of all 512.
+        #expect(woken < 20, "expected sharded sparse wake (<20), got \(woken) of 512")
+    }
 }

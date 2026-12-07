@@ -23,10 +23,7 @@ final class TerminalClipboardReadService {
     private weak var services: AppServices?
     private var broker: TerminalClipboardBroker?
     private var sideEvents: UInt64?
-    /// Each workspace's terminals, one observation per workspace: a new tab used to cancel and re-arm one tracking
-    /// of every tab of the session in the key's turn (CMD-T BUDGET 2026-11-10).
-    private var terminals: ObservedItemsFeed<WorkspaceModel, [String]>?
-    /// Follows the connection and the feed's items (three cells); ends with the service.
+    /// Follows the connection and `store.sparse.terminalResourceRevision` (zero per-workspace Tasks).
     private var observation: Task<Void, Never>?
 
     init(services: AppServices) {
@@ -54,20 +51,14 @@ final class TerminalClipboardReadService {
             }))
         sideEvents = daemon.store.sideEvents.subscribe { [weak self] event in self?.broker?.handle(event) }
         let store = daemon.store
-        let terminals = ObservedItemsFeed<WorkspaceModel, [String]>(
-            list: { [weak store] in store?.workspaces },
-            // By object: a workspace the store replaced is a new model.
-            id: { "\(ObjectIdentifier($0))" }, item: { $0.terminalResourceIDs })
-        self.terminals = terminals
-        terminals.start()
         observation = Task { [weak self] in
-            for await (connected, ids) in ObservationStream({
-                (TerminalClipboardReadService.isConnected(store.connectionState) && store.supports(capability), terminals.observedItems)
+            for await (connected, _) in ObservationStream({
+                (TerminalClipboardReadService.isConnected(store.connectionState) && store.supports(capability), store.sparse.terminalResourceRevision)
             }) {
                 guard let broker = self?.broker else { return }
                 // The epoch changes on every reconnect, which resubscribes.
                 broker.setConnection(connected ? store.connectionEpoch : nil)
-                if let ids { broker.setTerminals(ids.joined()) } // nil: the workspaces are not read yet
+                broker.setTerminals(store.sparse.terminalResourceIDs)
             }
         }
     }
@@ -75,8 +66,6 @@ final class TerminalClipboardReadService {
     func stop() {
         observation?.cancel()
         observation = nil
-        terminals?.stop()
-        terminals = nil
         broker?.stop()
         if let sideEvents { services?.daemon.store.sideEvents.unsubscribe(sideEvents) }
         sideEvents = nil

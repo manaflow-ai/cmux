@@ -16,7 +16,7 @@ import Foundation
 /// `update` from a snapshot, an insert, a removal, a move) is followed by
 /// `insert` of the changed record (or `remove`), in the same turn.
 @MainActor struct StoreIndex {
-    private(set) var tabsBySurface: [SurfaceID: TabModel] = [:]
+    private(set) var tabsBySurface: [SurfaceID: TabModel] = [:]; weak var sparse: StoreSparseIndex?
     private(set) var tabsByID: [String: TabModel] = [:]
     private(set) var tabsByTerminal: [TerminalID: TabModel] = [:]
     private(set) var tabsByResource: [ResourceID: TabModel] = [:]
@@ -144,8 +144,9 @@ import Foundation
         let keyedBefore: [ResourceID: WorkspaceModel] = workspacesByResource
         let keyWaits = workspaceKeyWaits
         let keysBefore: [WorkspaceKey: WorkspaceModel] = workspacesByKey
-        let takenPanes = takenPaneMembership
+        let takenPanes = takenPaneMembership; let sparseRef = sparse
         self = StoreIndex() // its own new cells, which no wait reads: the inserts below touch none of `waits`
+        sparse = sparseRef; sparseRef?.clearAll()
         indexedRecords = counted
         takenPaneMembership = takenPanes // the same panes indexed again are no pane list change
         for workspace in workspaces { insert(workspace) }
@@ -305,6 +306,7 @@ import Foundation
                 recordsByTerminalResource[terminalResource, default: []].append(ObjectIdentifier(tab))
             }
             if Self.isOverlayTab(id: id, surface: surface) { provisionalTabCount += 1 }
+            sparse?.indexTab(tab, workspaceID: pane(holding: tab).flatMap(screen(holding:)).flatMap(workspace(holding:))?.id)
         }
     }
 
@@ -360,6 +362,7 @@ import Foundation
                 if recordsByTerminalResource[terminalResource]?.isEmpty == true { recordsByTerminalResource[terminalResource] = nil }
             }
             if Self.isOverlayTab(id: id, surface: surface) { provisionalTabCount -= 1 }
+            if let tab = record as? TabModel { sparse?.removeTab(tab) }
         }
     }
 

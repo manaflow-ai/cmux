@@ -23,36 +23,29 @@ final class AgentPanePageSettings {
     private(set) var display = AgentPaneDisplaySetting.fallback
     private var displayObservation: Task<Void, Never>?
     private let fontFaces = ChatFontFaces.Loader()
-    private var previewObservation: Task<Void, Never>?; private var liveTreeObservation: Task<Void, Never>?
-    private var editedFilesObservation: Task<Void, Never>?
-    private var zoomObservation: Task<Void, Never>?
-    private var composerObservation: Task<Void, Never>?
+    private let prefRegistrar = SettingsPrefRegistrar()
     private var reasoningSliderObservation: Task<Void, Never>?
     private var sidebarPreviewVariantObservation: Task<Void, Never>?
     private var diffColorsObservation: Task<Void, Never>?
-    private var experimentsObservation: Task<Void, Never>?
     /// Where the composer's Hide or Show Context Usage writes (``setComposer(_:_:)``).
     private weak var settings: SettingsController?
 
     /// Follows both keys in `settings`; `push` runs after each change, to reach the open views.
     func follow(_ settings: SettingsController, push: @escaping () -> Void) {
-        for task in [previewObservation, liveTreeObservation, editedFilesObservation, zoomObservation, composerObservation, reasoningSliderObservation, sidebarPreviewVariantObservation, diffColorsObservation, displayObservation, experimentsObservation] { task?.cancel() }  // a new controller replaces, never adds
+        prefRegistrar.removeAll()
+        for task in [reasoningSliderObservation, sidebarPreviewVariantObservation, diffColorsObservation, displayObservation] { task?.cancel() }
         self.settings = settings
-        // `sessions.promptSuggestions`: the pages, and the next acpmux daemon this app starts.
-        AgentPaneSuggestedTasks.shared.setting = { [weak settings] in settings?.snapshot.sessions.promptSuggestions ?? SessionSettings.promptSuggestionsDefault }
-        // `agentPane.needsYou.enabled` (App Store): read as each new agent page is made.
-        AgentPaneTunables.needsYouInstalled = { [weak settings] in settings?.snapshot.agentPaneNeedsYouEnabled ?? false }
-        previewObservation = observe({ settings.snapshot.previewFeatures }, push: push) { $0.previewFeatures = $1 }; liveTreeObservation = observe({ settings.snapshot.liveTree }, push: push) { $0.liveTree = $1 }
-        experimentsObservation = observe({ settings.snapshot.experimentSwitches }, push: push) { $0.experiments = $1 }
-        editedFilesObservation = observe({ settings.snapshot.agentPaneEditedFiles }, push: push) { $0.editedFiles = $1 }
-        zoomObservation = observe({ settings.snapshot.agentPaneZoom }, push: push) { $0.zoom = $1 }
-        composerObservation = Task { [weak self] in
-            for await value in ObservationStream({ settings.snapshot.agentPaneComposer }) {
-                guard let self else { return }
-                // The reasoning slider is the Debug Settings toggle's, not cmux.json's.
-                composer = value.keepingDebugToggles(of: composer)
-                push()
-            }
+        AgentPaneSuggestedTasks.shared.setting = { [weak settings] in settings?.prefs.slice(\.sessions).promptSuggestions ?? SessionSettings.promptSuggestionsDefault }
+        AgentPaneTunables.needsYouInstalled = { [weak settings] in settings?.prefs.slice(\.agentPaneNeedsYouEnabled) ?? false }
+        prefRegistrar.onChange(settings, \.previewFeatures) { [weak self] in self?.previewFeatures = $0; push() }
+        prefRegistrar.onChange(settings, \.liveTree) { [weak self] in self?.liveTree = $0; push() }
+        prefRegistrar.onChange(settings, \.experimentSwitches) { [weak self] in self?.experiments = $0; push() }
+        prefRegistrar.onChange(settings, \.agentPaneEditedFiles) { [weak self] in self?.editedFiles = $0; push() }
+        prefRegistrar.onChange(settings, \.agentPaneZoom) { [weak self] in self?.zoom = $0; push() }
+        prefRegistrar.onChange(settings, \.agentPaneComposer) { [weak self] value in
+            guard let self else { return }
+            self.composer = value.keepingDebugToggles(of: self.composer)
+            push()
         }
         // task-owner: lives as long as the tabs; event-driven (Observation)
         reasoningSliderObservation = Task { [weak self] in
@@ -86,7 +79,7 @@ final class AgentPanePageSettings {
     private func followDisplay(_ settings: SettingsController, push: @escaping () -> Void) {
         // task-owner: lives as long as the tabs; event-driven (Observation)
         displayObservation = Task { [weak self] in
-            for await (inputs, lookRoot) in ObservationStream({ (settings.chatDisplayInputs, settings.applied.root) }) {
+            for await (inputs, lookRoot) in ObservationStream({ (settings.chatDisplayInputs, settings.prefs.appliedSlice(\.root)) }) {
                 guard let fontFaces = self?.fontFaces else { return }
                 let value = await AgentPaneDisplaySetting.read(fileRoot: inputs.root, lookRoot: lookRoot,
                                                                managedHarnessPlacement: inputs.managedHarnessPlacement,
@@ -102,19 +95,6 @@ final class AgentPanePageSettings {
     /// The observation above then pushes the new look to every page.
     func setDisplay(_ path: [String], _ value: JSONValue?) async throws {
         try await settings?.setSetting(at: path, to: value, by: .caller("page"))
-    }
-
-    /// One cmux.json value, followed: each change is stored by `store`, then `push` reaches the open views.
-    private func observe<Value: Sendable>(_ read: @escaping @MainActor @Sendable () -> Value, push: @escaping () -> Void,
-                                          store: @escaping (AgentPanePageSettings, Value) -> Void) -> Task<Void, Never> {
-        // task-owner: lives as long as the tabs; event-driven (Observation)
-        Task { [weak self] in
-            for await value in ObservationStream(read) {
-                guard let self else { return }
-                store(self, value)
-                push()
-            }
-        }
     }
 
     /// The composer's Hide or Show Context Usage and Hide dictation button: writes the flag at

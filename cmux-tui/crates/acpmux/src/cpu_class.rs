@@ -243,31 +243,27 @@ impl CpuClass {
     }
 }
 
-/// The class a session's harness takes at its exec: its starter's, without a background class or
-/// a utility disk tier it would inherit (macOS; elsewhere `cmd` is unchanged). Every harness start uses it: each has a
-/// deadline (module docs, item 1).
-pub fn start_at_normal(cmd: &mut tokio::process::Command) {
-    // The disk tier only under acpmux's own policy: with `ACPMUX_QOS=off` its host took no utility
-    // tier, and a starter's own (`taskpolicy -d`) is kept. Read here: the hook reads no env.
-    #[cfg(target_os = "macos")]
-    let reset_disk = crate::qos::enabled();
-    #[cfg(target_os = "macos")]
-    // SAFETY: the hook runs in the child between fork and exec and makes one setpriority(2) and
-    // at most one setiopolicy_np(3) call on itself: no allocation, no lock, async-signal-safe. It
-    // never fails the spawn: a harness whose class could not be cleared starts as before.
-    unsafe {
-        cmd.pre_exec(move || {
-            libc::setpriority(libc::PRIO_DARWIN_PROCESS, 0, 0);
-            if reset_disk {
-                crate::qos::default_disk_io();
-            }
-            Ok(())
-        });
+/// Zero-`fork()` version of [`start_at_normal`] for [`cmux_process::Command`]: clears any
+/// inherited Darwin background class and floors nice at `0` using `POSIX_SPAWN_START_SUSPENDED`
+/// on macOS (without `fork()` or `posix_spawnattr_set_qos_class_np`).
+pub fn start_at_normal_cmux(cmd: &mut cmux_process::Command) {
+    #[cfg(unix)]
+    {
+        cmd.clear_darwin_bg().nice_floor(0);
     }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
+/// The class a session's harness takes at its exec: its starter's, without a background class or
+/// a utility disk tier it would inherit (non-macOS fallback; macOS spawns through
+/// [`start_at_normal_cmux`] with zero `fork()`).
+#[cfg(not(target_os = "macos"))]
+pub fn start_at_normal(cmd: &mut tokio::process::Command) {
     // A daemon that took a negative nice (`daemon_priority.rs`) starts its harness at no better
     // than the default: the daemon outranks its agents, never lends them its rank.
     #[cfg(unix)]
-    // SAFETY: as above: getpriority(2) and setpriority(2) on itself, async-signal-safe.
+    // SAFETY: getpriority(2) and setpriority(2) on itself, async-signal-safe.
     unsafe {
         cmd.pre_exec(|| {
             crate::qos::at_least_default_nice();

@@ -9,7 +9,7 @@ public final class WorkspaceModel: Identifiable {
     public internal(set) var handle: WorkspaceHandle
     /// Durable resource id (`ws_…`) on registry daemons.
     public internal(set) var resourceID: ResourceID?
-    public internal(set) var name: String
+    public internal(set) var name: String { didSet { notifyBus(renamed: true) } }
     public internal(set) var nameSource: WorkspaceNameSource
     public internal(set) var nameRevision: UInt64
     /// The screens in order. While the store holds them (a pending create's overlay takes its stand-in screen out
@@ -25,7 +25,7 @@ public final class WorkspaceModel: Identifiable {
                 return
             }
             withMutation(keyPath: \.screens) { screenList = newValue }
-            adoptUnread()
+            adoptUnread(); notifyBus()
         }
     }
     @ObservationIgnored private var screenList: [ScreenModel] = []
@@ -35,13 +35,13 @@ public final class WorkspaceModel: Identifiable {
     public func pane(_ handle: PaneID) -> PaneModel? { screens.lazy.compactMap { $0.pane(handle) }.first }
     /// Screen group runs in screen order (`screen-groups-v1`).
     public internal(set) var screenGroups: [ScreenGroupSnapshot]
-    public internal(set) var group: WorkspaceGroupID?
-    public internal(set) var color: String?
-    public internal(set) var icon: String?
-    public internal(set) var title: String?
+    public internal(set) var group: WorkspaceGroupID? { didSet { notifyBus() } }
+    public internal(set) var color: String? { didSet { notifyBus() } }
+    public internal(set) var icon: String? { didSet { notifyBus() } }
+    public internal(set) var title: String? { didSet { notifyBus(renamed: true) } }
     /// Closed by the daemon at its next start (incognito); from the daemon's
     /// state resources (`DaemonStore.session`).
-    public internal(set) var ephemeral = false
+    public internal(set) var ephemeral = false { didSet { notifyBus() } }
     /// The folder new agent chats of this workspace start in, set by the user with "Choose
     /// Folder…" (`workspace.agent_folder.set`); from the daemon's state resources.
     public internal(set) var agentFolder: String?
@@ -50,13 +50,13 @@ public final class WorkspaceModel: Identifiable {
     public internal(set) var workspaceDescription: String?
     /// The task lane the person pinned (Mark as Done, Set Workspace Status,
     /// `workspace-status-v1`); nil is automatic. From the daemon's state resources.
-    public internal(set) var taskStatus: WorkspaceTaskStatus?
+    public internal(set) var taskStatus: WorkspaceTaskStatus? { didSet { notifyBus() } }
     /// Who made the workspace and why (`extra.created_by`): the person, an agent session or a
     /// script; nil on a daemon that does not say. From the daemon's state resources.
     public internal(set) var createdBy: WorkspaceCreator?
     /// Status line, progress, and newest log line hooks and the CLI report
     /// (`workspace_status.*`); from the daemon's state resources.
-    public internal(set) var status: WorkspaceStatus?
+    public internal(set) var status: WorkspaceStatus? { didSet { notifyBus() } }
     /// The checklist, in list order (`workspace_checklist.*`, `workspace-checklist-v1`); from the
     /// daemon's state resources. Empty without items or on a daemon that keeps none.
     public internal(set) var checklist: [WorkspaceChecklistItem] = []
@@ -68,13 +68,13 @@ public final class WorkspaceModel: Identifiable {
     /// workspace, so it needs no cap.
     @ObservationIgnored var tookOverStandIn: (pane: PaneID, firstTab: SurfaceID?)?
     /// Listed in the sidebar's Pinned section (`workspace-pin-v1`).
-    public internal(set) var pinned: Bool
+    public internal(set) var pinned: Bool { didSet { notifyBus() } }
     /// The daemon's copy of Keep Workspace Awake (`workspace-keep-awake-v1`), which its freeing timer honors;
     /// the app's own set is `WorkspaceKeepAwakeStore`, mirrored here by `WorkspaceKeepAwakeFlags`.
     public internal(set) var keepAwake = false
     /// Marked unread by hand (`notification-mark-unread-v1`), apart from
     /// notification markers; cleared when the workspace is used.
-    public internal(set) var markedUnread: Bool { didSet { noteUnreadChange() } }
+    public internal(set) var markedUnread: Bool { didSet { noteUnreadChange(); notifyBus() } }
     /// `home` for the store's home workspace (`workspace-kind-v1`).
     public internal(set) var kind: String?
     /// The app of an app workspace (`app-screens-v1`): its one pane shows the
@@ -278,5 +278,10 @@ public final class WorkspaceModel: Identifiable {
         reordered.remove(at: from)
         reordered.insert(screen, at: target)
         screens = reordered
+    }
+
+    private func notifyBus(renamed: Bool = false) {
+        unreadStore?.bus.record { $0.workspacesChanged.insert(id) }
+        if renamed { unreadStore?.sparse.workspaceDidRename(self) }
     }
 }

@@ -28,6 +28,14 @@ public final class NewTabPlacesKept {
     public static let maximumIcons = 512
 
     private var feed: ObservedItemsFeed<WorkspaceModel, NewTabPlaces.Rows>?
+    /// Bus-driven incremental mode (`followBus`): zero per-workspace Tasks; keeps `rows` and `folders`
+    /// warm for instant `Cmd+T` New Tab open while patching only changed workspaces on bus deltas.
+    private var busWatch: Task<Void, Never>?
+    private var busTokens: [ObjectIdentifier: DaemonBusToken] = [:]
+    private var busRowIndex: [ObjectIdentifier: Int] = [:]
+    private var busWorkspaces: [WorkspaceModel] = []
+    private var busFolderHolders: [String: Int] = [:]
+    private var busFolderIndex: [String: Int] = [:]
     /// The call of `changed` that waits for its turn: the changes of one turn make one call.
     private var announcing: Task<Void, Never>?
 
@@ -50,6 +58,96 @@ public final class NewTabPlacesKept {
     ///   - machine: The machine that holds it; the icon of a listed row is looked up there.
     public func mapped(_ workspace: WorkspaceModel, machine: String?) -> NewTabPlaces.Rows {
         NewTabPlaces(home: home).rows(source(workspace), machine: machine)
+    }
+
+    /// Zero-per-workspace-Task follow driven by ``DaemonEntityBus``: populates `rows` once and
+    /// patches only changed workspaces in O(1) on each flushed bus delta (zero `ObservedItems` Tasks).
+    public func followBus(stores: @escaping @MainActor @Sendable () -> [DaemonStore]?,
+                          rows makeRows: @escaping @MainActor @Sendable (WorkspaceModel) -> NewTabPlaces.Rows?,
+                          changed: @escaping @MainActor @Sendable () -> Void) {
+        guard busWatch == nil, feed == nil else { return }
+        let notify: @MainActor () -> Void = { [weak self] in
+            guard let self, self.announcing == nil else { return }
+            self.announcing = Task { [weak self] in
+                guard let self else { return }
+                self.announcing = nil
+                changed()
+            }
+        }
+        let rebuildAll: @MainActor ([DaemonStore]) -> Void = { [weak self] list in
+            guard let self else { return }
+            let all = list.flatMap(\.workspaces)
+            self.busWorkspaces = all
+            var nextIndex: [ObjectIdentifier: Int] = [:]
+            nextIndex.reserveCapacity(all.count)
+            var built: [NewTabPlaces.Rows] = []
+            built.reserveCapacity(all.count)
+            for ws in all {
+                guard let mapped = makeRows(ws) else { continue }
+                nextIndex[ObjectIdentifier(ws)] = built.count
+                built.append(mapped)
+            }
+            self.busRowIndex = nextIndex
+            self.keep(built)
+            self.rebuildBusFolderHolders(built)
+            notify()
+        }
+        busWatch = Task { [weak self] in
+            for await trigger in ObservationStream({ ObservationTrigger(stores()) }) {
+                guard let self, let list = trigger.value else { self?.busTokens.removeAll(); return }
+                let keepIDs = Set(list.map(ObjectIdentifier.init))
+                for key in Array(self.busTokens.keys) where !keepIDs.contains(key) { self.busTokens[key] = nil }
+                for store in list {
+                    let key = ObjectIdentifier(store)
+                    guard self.busTokens[key] == nil else { continue }
+                    self.busTokens[key] = store.bus.onDeltas { [weak self] batch in
+                        guard let self else { return }
+                        if batch.touchesWorkspaceList {
+                            if let current = stores() { rebuildAll(current) }
+                            return
+                        }
+                        var anyChanged = false
+                        for wsID in batch.workspacesChanged {
+                            guard let ws = store.workspace(indexedID: wsID),
+                                  let pos = self.busRowIndex[ObjectIdentifier(ws)],
+                                  self.rows?.indices.contains(pos) == true,
+                                  let old = self.rows?[pos],
+                                  let next = makeRows(ws),
+                                  old != next else { continue }
+                            self.rows?[pos] = next
+                            if old.folders != next.folders { self.patchBusFolders(old: old.folders, new: next.folders) }
+                            anyChanged = true
+                        }
+                        if anyChanged { notify() }
+                    }
+                }
+                rebuildAll(list)
+            }
+        }
+    }
+
+    private func rebuildBusFolderHolders(_ all: [NewTabPlaces.Rows]) {
+        busFolderHolders.removeAll(keepingCapacity: true)
+        busFolderIndex.removeAll(keepingCapacity: true)
+        for row in all { for f in row.folders { busFolderHolders[f, default: 0] += 1 } }
+        for (i, f) in folders.enumerated() { busFolderIndex[f] = i }
+    }
+
+    private func patchBusFolders(old: [String], new: [String]) {
+        let oldSet = Set(old), newSet = Set(new)
+        for gone in oldSet.subtracting(newSet) {
+            guard let c = busFolderHolders[gone] else { continue }
+            if c > 1 { busFolderHolders[gone] = c - 1; continue }
+            busFolderHolders[gone] = nil
+            guard let pos = busFolderIndex.removeValue(forKey: gone), pos < folders.count else { continue }
+            let last = folders.removeLast()
+            if pos < folders.count { folders[pos] = last; busFolderIndex[last] = pos }
+        }
+        for came in newSet.subtracting(oldSet) {
+            let c = busFolderHolders[came] ?? 0
+            busFolderHolders[came] = c + 1
+            if c == 0, busFolderIndex[came] == nil { busFolderIndex[came] = folders.count; folders.append(came) }
+        }
     }
 
     /// Starts following the workspaces (once), for the app's life: their rows are kept from the first ones on.

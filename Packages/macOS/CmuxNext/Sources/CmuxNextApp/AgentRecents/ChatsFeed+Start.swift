@@ -15,7 +15,7 @@ extension ChatsFeed {
             // The showcase has no acpmux daemon, but the DEBUG pull-request fixture still needs the real sidebar
             // feed to publish its sample badges. A real environment's startup below keeps the local host identity.
             if SidebarPullRequestFixture.enabled {
-                SidebarSessionTreeFeed.shared.start(workspaces: { services.machines.allWorkspaces.map { $0.0 } }, localHost: nil)
+                SidebarSessionTreeFeed.shared.start(stores: { services.machines.daemons.map(\.store) }, localHost: nil)
             }
             return nil
         }
@@ -36,11 +36,11 @@ extension ChatsFeed {
         let localHost = (try? services.cloud.localDeviceID()).map(AgentSessionRef.host(installID:))
         turns.start(localHost: localHost)
         startChiefTurnStates(tag: services.environment.tag)
-        SidebarSessionTreeFeed.shared.start(workspaces: { services.machines.allWorkspaces.map { $0.0 } }, localHost: localHost)
+        SidebarSessionTreeFeed.shared.start(stores: { services.machines.daemons.map(\.store) }, localHost: localHost)
         let feed = ChatsFeed(socketPath: environment.socketPath, drained: { DebugTimings.chatsFeedApplied(lines: $0, $1) })
         // The session tree's chat history: two windows acpmux keeps (never the whole index); rows
         // open through the shared Open Chat path.
-        SidebarChatHistoryFeed.shared.start(liveTabs: { services.machines.daemons.flatMap { $0.store.liveTabs } }, localHost: localHost,
+        SidebarChatHistoryFeed.shared.start(stores: { services.machines.daemons.map(\.store) }, localHost: localHost,
                                             open: { [weak services] key in services?.chatsOpener.open(key) }, windows: feed.windows)
         return feed
     }

@@ -64,12 +64,12 @@ public final class DesignSettings {
     /// Every motion-setting change, for hosts outside Observation (``Motion/changes``).
     public let motionChanges = MotionChanges()
     /// The composite tokens a layout reads many times a frame, kept until an input changes (``TokenMemo``).
-    let tokenMemos = TokenMemos()
+    let tokenMemos = TokenMemos(); @ObservationIgnored public private(set) var chromeTokenEpoch: UInt64 = 0
 
     /// Intentional Command/Control hold hints (`shortcuts.showModifierHoldHints`).
     public var showModifierHoldHints = true
     /// `appearance.density`: the active density's token set (plans/cmux-next/density-DESIGN.md).
-    public var densityTokens: DensityTokens = .compact
+    public var densityTokens: DensityTokens = .compact { didSet { if densityTokens != oldValue { chromeTokenEpoch &+= 1 } } }
     /// `appearance.customDensities`: the user's own densities, in file order.
     public var customDensities: [DensityTokens] = []
     /// Whether `densityTokens` is the active theme file's own density (its `"density"` block): then a change to it
@@ -87,12 +87,12 @@ public final class DesignSettings {
     }
     /// `app.uiScale`, the content/page scale. Chrome uses `interfaceScale`.
     /// Terminal content deliberately remains owned by Ghostty's font size.
-    public var uiScale: CGFloat = 1
+    public var uiScale: CGFloat = 1 { didSet { if uiScale != oldValue { chromeTokenEpoch &+= 1 } } }
     /// `app.language`: the code cmux's own text is in, nil for System; pages get it on every document.
     public var appLanguage: String?
     /// `appearance.interfaceScale`: the opt-in multiplier for the app chrome. A single token
     /// multiplier drives type, spacing and control heights across native surfaces.
-    public var interfaceScale: CGFloat = 1
+    public var interfaceScale: CGFloat = 1 { didSet { if interfaceScale != oldValue { chromeTokenEpoch &+= 1 } } }
     /// Whether `interfaceScale` applies: the Debug Settings toggle `chrome.interfaceSize`, off by
     /// default (and always off in Release, where the tunable store is inert).
     public var interfaceScaleEnabled: Bool { ChromeTunables.interfaceSize.override ?? false }
@@ -137,7 +137,7 @@ public final class DesignSettings {
     }
     private static func cssNumber(_ value: Double) -> String { String(format: "%g", value) }
     /// `agentPane.zoom`, the focused agent chat's own display scale.
-    public var agentPaneZoom: CGFloat = 1
+    public var agentPaneZoom: CGFloat = 1 { didSet { if agentPaneZoom != oldValue { chromeTokenEpoch &+= 1 } } }
     /// `ui.animationSpeed`: how fast chrome animates (see `Motion`). A change posts
     /// `Motion.speedDidChange` and tells `motionChanges`, for hosts outside Observation (a video
     /// wallpaper's player).
@@ -248,7 +248,7 @@ public final class DesignSettings {
     public var homeChiefPetEnabled = false
     /// Per-metric overrides in points, clamped by `setOverride`.
     public private(set) var overrides: [MetricKey: CGFloat] = [:] {
-        didSet {
+        didSet { if overrides != oldValue { chromeTokenEpoch &+= 1 }
             // A look's active fill and header divider are paint: a change repaints, as the tab shape does.
             let painted: [MetricKey] = [.toolbarButtonActiveFill, .headerDivider]
             if painted.contains(where: { overrides[$0] != oldValue[$0] }) { ThemeScope.app.store.repaintAll() }
@@ -256,7 +256,7 @@ public final class DesignSettings {
     }
     /// Pane padding, corner radius and border from cmux.json `layout.*`,
     /// clamped by `setPaneChrome`.
-    public private(set) var paneChrome = PaneChromeOverrides()
+    public private(set) var paneChrome = PaneChromeOverrides() { didSet { if paneChrome != oldValue { chromeTokenEpoch &+= 1 } } }
     /// `layout.centerFocusedColumn`.
     public var centerFocusedColumn: CenterFocusedColumn = .never
     /// `tabs.overflow`: crowded tab strips shrink their tabs (default) or scroll sooner.
@@ -273,7 +273,7 @@ public final class DesignSettings {
     public var stripScrollbar: StripScrollbarMode = .system
     /// `sidebar.*`: section look and pinned band caps.
     public var sidebarSections = SidebarSectionsPreferences.defaults {
-        didSet {
+        didSet { if sidebarSections != oldValue { chromeTokenEpoch &+= 1 }
             // The Wallpaper and Pictorial group palettes need the desktop picture (`DesktopWallpaperWatch.samplesForGroups`).
             let follows = sidebarSections.groupPalette.followsWallpaper
             if follows != oldValue.groupPalette.followsWallpaper { BackdropImageStore.shared.desktop.samplesForGroups = follows }
@@ -360,7 +360,7 @@ public final class DesignSettings {
     /// `focusRing.*`: the focused pane's ring or glow.
     public var focusRing = FocusRingSettings()
     /// Theme Flourishes: the accent glow, tab close colors, sidebar header and pane art.
-    public var flourishes = ThemeFlourishes.none
+    public var flourishes = ThemeFlourishes.none { didSet { if flourishes != oldValue { chromeTokenEpoch &+= 1 } } }
     /// `sidebar.border` and `sidebar.borderWidth`.
     public var sidebarBorder = SidebarBorder()
     /// `notifications.attention.*`: the unread pane's attention ring.
@@ -405,7 +405,7 @@ public final class DesignSettings {
     public var statusBehavior = StatusBehaviorSettings()
     /// `appearance.borders`: default, or none (no border, hairline or
     /// separator anywhere; `Borders`).
-    public var borders: BorderMode = .default
+    public var borders: BorderMode = .default { didSet { if borders != oldValue { chromeTokenEpoch &+= 1 } } }
     /// `sidebar.drawnMenus`: the sidebar's right-click and more-button menus open as ``GlassMenu``s, which
     /// the menu look styles; off keeps the system menu. Read as a menu opens.
     public var sidebarDrawnMenus = false
@@ -453,7 +453,7 @@ public final class DesignSettings {
     /// keys refine (`ChromeStyle`).
     public var chromeStyle: ChromeStyle = .default
     /// `appearance.toolbarButtonStyle`: how a pane's top right buttons and the tab bar's + draw (`ToolbarButtonStyle`).
-    public var toolbarButtonStyle: ToolbarButtonStyle = .standard
+    public var toolbarButtonStyle: ToolbarButtonStyle = .standard { didSet { if toolbarButtonStyle != oldValue { chromeTokenEpoch &+= 1 } } }
     /// `appearance.titleAreaContrast`: how strongly the chrome around the content (the titlebar, the tab
     /// row and the sidebar) is shaded, as a share of the theme's shade
     /// (``Metrics/mainPaneChromeShade(isDark:)``). 1, the default, is the shade as it was; lower is softer.
@@ -481,7 +481,7 @@ public final class DesignSettings {
     /// `appearance.tabShape`: how blocky the tabs of every tab bar and the sidebar's rows are (``TabShape``): block (the
     /// default) or rounded; a change repaints, as the tone does. The gooey look is `appearance.cornerFlush` flush-goo.
     public var tabShape: TabShape = .block {
-        didSet { if tabShape != oldValue { ThemeScope.app.store.repaintAll() } }
+        didSet { if tabShape != oldValue { chromeTokenEpoch &+= 1; ThemeScope.app.store.repaintAll() } }
     }
     /// `appearance.homeCardStyle`: how the cards on Home and the New Tab page draw (``HomeCardStyle``). The cards are
     /// web: open pages follow through the pane's theme push, which observes this property (`AgentPaneView.observeMotion`).
@@ -520,15 +520,15 @@ public final class DesignSettings {
     /// `sidebar.spacesVisibility` (cx-5k3r).
     public var spacesVisibility: SpacesVisibilityMode = .hover
     /// `tabs.barPosition` (R109).
-    public var tabBarPosition: TabBarPosition = .top
+    public var tabBarPosition: TabBarPosition = .top { didSet { if tabBarPosition != oldValue { chromeTokenEpoch &+= 1 } } }
     /// `tabs.barOrder` (R109).
-    public var tabBarOrder: TabBarOrder = .aboveToolbar
+    public var tabBarOrder: TabBarOrder = .aboveToolbar { didSet { if tabBarOrder != oldValue { chromeTokenEpoch &+= 1 } } }
     /// `browser.toolbarPosition`: the omnibar row above or below the page.
-    public var browserToolbarPosition: ToolbarPosition = .top
-    public var browserAddressBarLayout: OmnibarPlacement = .separate // `browser.addressBarLayout`: the address field in that row, or in the tab row
+    public var browserToolbarPosition: ToolbarPosition = .top { didSet { if browserToolbarPosition != oldValue { chromeTokenEpoch &+= 1 } } }
+    public var browserAddressBarLayout: OmnibarPlacement = .separate { didSet { if browserAddressBarLayout != oldValue { chromeTokenEpoch &+= 1 } } } // `browser.addressBarLayout`: the address field in that row, or in the tab row
     public var browserShowsLoadingBar = false // `browser.showLoadingBar`: the progress line under a loading page's toolbar. Off by default.
     /// `appearance.paneBackgrounds`: one background for the window or a copy per pane.
-    public var paneBackgrounds: PaneBackgroundMode = .shared
+    public var paneBackgrounds: PaneBackgroundMode = .shared { didSet { if paneBackgrounds != oldValue { chromeTokenEpoch &+= 1 } } }
 
     public init() {}
 

@@ -99,7 +99,7 @@ final class BrowserHibernation {
     /// Memory pressure changed (the App resizes the terminal warm set).
     var onPressureChange: ((MemoryPressureLevel) -> Void)?
     private(set) var exemptions: [String: HibernationPlanner.Exemption] = [:]
-    private var settingsObservation: Task<Void, Never>?
+    private var settingsObservation: SettingsPrefToken?
     private(set) var hibernatedCount = 0
     /// Hidden agent chat pages, on the same setting and pressure.
     var agentPages: AgentPageHibernation? {
@@ -193,10 +193,8 @@ final class BrowserHibernation {
     /// Applies every loaded cmux.json snapshot's `browser.hibernation`.
     func follow(_ settings: SettingsController) {
         settingsObservation?.cancel()
-        settingsObservation = Task { [weak self] in
-            for await setting in ObservationStream({ settings.snapshot.browserHibernation }) {
-                self?.apply(setting)
-            }
+        settingsObservation = settings.prefs.onChange(\.browserHibernation) { [weak self] setting in
+            self?.apply(setting)
         }
     }
 

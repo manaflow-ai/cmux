@@ -160,7 +160,7 @@ public final class SidebarModel {
     /// The lists whose "Show N more" row the person opened, kept here for the same reason.
     @ObservationIgnored var openShowMore: Set<SidebarDoneFoldID> = []
     /// Told the workspaces `patchWorkspaces` changed in place (the list reconfigures their rows).
-    @ObservationIgnored public var onRowsPatched: (([SidebarWorkspace]) -> Void)?
+    @ObservationIgnored public var onRowsPatched: (([SidebarWorkspace]) -> Void)?; @ObservationIgnored public var onRealizedWorkspacesChanged: ((Set<WorkspaceID>) -> Void)?
     /// The same row patches with their previous values, for projections that only need to react
     /// when a row crosses one of their states. The list callback above still receives every patch.
     @ObservationIgnored public var onRowsPatchedWithPrevious: (([SidebarNeedsYou.RowPatch]) -> Void)?

@@ -178,12 +178,13 @@ struct TerminalRevealAndLifecycleTests {
         #expect(DesignSettings().sideSlidePageHold == true, "sideSlidePageHold should default to true")
 
         let gb: UInt64 = 1 << 30
-        #expect(WarmSetBudget.forMemory(physicalBytes: 8 * gb, pressure: .normal).terminalCapacity == 4)
-        #expect(WarmSetBudget.forMemory(physicalBytes: 16 * gb, pressure: .normal).terminalCapacity == 5)
-        #expect(WarmSetBudget.forMemory(physicalBytes: 64 * gb, pressure: .normal).terminalCapacity == 8)
-        #expect(WarmSetBudget.forMemory(physicalBytes: 64 * gb, pressure: .warning).terminalCapacity == 2)
+        #expect(WarmSetBudget.forMemory(physicalBytes: 8 * gb, pressure: .normal).terminalCapacity == 8)
+        #expect(WarmSetBudget.forMemory(physicalBytes: 16 * gb, pressure: .normal).terminalCapacity == 8)
+        #expect(WarmSetBudget.forMemory(physicalBytes: 64 * gb, pressure: .normal).terminalCapacity == 21)
+        #expect(WarmSetBudget.forMemory(physicalBytes: 128 * gb, pressure: .normal).terminalCapacity == 24)
+        #expect(WarmSetBudget.forMemory(physicalBytes: 64 * gb, pressure: .warning).terminalCapacity == 6)
         #expect(WarmSetBudget.forMemory(physicalBytes: 64 * gb, pressure: .critical).terminalCapacity == 0)
-        #expect(ParkedWorkspaceBudget.standard.capacity == 8)
+        #expect(ParkedWorkspaceBudget.standard.capacity == 32)
         #expect(TerminalLastFrames.capacity(warm: 8, physicalBytes: 128 * gb) == 40)
     }
 

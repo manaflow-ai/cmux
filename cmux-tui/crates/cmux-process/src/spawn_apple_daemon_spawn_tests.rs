@@ -60,3 +60,32 @@ fn a_child_that_exited_before_the_registration_is_seen_at_once() {
     );
     assert!(child.try_wait().unwrap().expect("reaped after the event").success());
 }
+
+#[test]
+fn current_dir_fd_changes_child_cwd_without_path_lookup() {
+    use std::os::fd::AsFd;
+    let dir = std::env::temp_dir().join(format!("cmux-proc-fchdir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let canonical = std::fs::canonicalize(&dir).unwrap();
+    let file = std::fs::File::open(&dir).unwrap();
+    let mut cmd = Command::new("/bin/pwd");
+    cmd.current_dir_fd(file.as_fd()).unwrap();
+    let out = cmd.output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), canonical.to_string_lossy());
+}
+
+#[test]
+fn nice_floor_and_clear_darwin_bg_spawn_suspended_and_resume() {
+    // SAFETY: reads this process's nice.
+    let ours = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+    let target = ours.max(11);
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "ps -o nice= -p $$"]).nice_floor(target).clear_darwin_bg();
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    let got: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+    assert_eq!(got, target);
+}

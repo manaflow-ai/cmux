@@ -28,17 +28,17 @@ public final class SidebarSessionTreeFeed {
         self.recordedParents = recordedParents ?? AgentSessionParents(defaults: .standard)
     }
 
-    private var task: Task<Void, Never>?
+    var task: Task<Void, Never>?
     /// Follows the workspace list (which workspaces, never their fields) while the pass runs.
-    private var listTask: Task<Void, Never>?
+    var listTask: Task<Void, Never>?
     /// One observation per workspace of its agent chats (main-thread-scheduling.md section 3, O2): a tab change
     /// re-reads that workspace's tabs only, never every workspace's.
     private var observed: ObservedItems<WorkspaceModel, WorkspaceChats>?
     /// The workspaces `start` lists now, in order.
     private var listed: [WorkspaceModel] = []
     /// Each listed workspace's agent chats, joined: what the pass and ``workspaces(showing:)`` read.
-    private let joined = JoinedChats()
-    private var localHost: String?
+    let joined = JoinedChats()
+    var localHost: String?
     /// Also read by ``checksFailing(_:)``, the Priority view's Red CI.
     let pullRequests = SidebarPullRequestStore()
 
@@ -85,7 +85,7 @@ public final class SidebarSessionTreeFeed {
         let fixture = SidebarPullRequestFixture.enabled
         let joined = joined
         observed = ObservedItems(item: { workspace in Self.chats(of: workspace, named: fixture) }, same: { $0 == $1 },
-                                 changed: { [weak self] in self?.settle() })
+                                 changedItem: { [weak self] change in self?.itemChanged(change) })
         // task-owner: the app (one feed for the app's life); event-driven (Observation)
         listTask = Task { [weak self] in
             for await trigger in ObservationStream({ () -> ObservationTrigger<[WorkspaceModel]?> in
@@ -174,13 +174,11 @@ public final class SidebarSessionTreeFeed {
         return pass
     }
 
-    /// The listed workspaces' chats now: only workspaces new to the list are read (their own observations
-    /// keep the rest); the joined list is written only when it changed.
-    private func settle() {
-        guard let observed else { return }
-        let chats = observed.items(for: listed, id: { "\(ObjectIdentifier($0))" })
-        if joined.chats != chats { joined.chats = chats }
+    private func itemChanged(_ change: ObservedItems<WorkspaceModel, WorkspaceChats>.Change) {
+        guard var current = joined.chats, current.indices.contains(change.position), current[change.position] == change.old else { return settle() }
+        current[change.position] = change.new; joined.chats = current
     }
+    private func settle() { guard let observed else { return }; let chats = observed.items(for: listed, id: { "\(ObjectIdentifier($0))" }); if joined.chats != chats { joined.chats = chats } }
 
     /// The workspaces whose agent tab shows one of `sessions` (this Mac's acpmux sessions), with that
     /// session: the Needs You tray's answerable items (``SidebarApprovals``). It reads the joined chats

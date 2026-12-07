@@ -43,6 +43,8 @@ import Observation
     @ObservationIgnored private var items: [[Favicon]] = []
     /// By site origin: the places in ``items`` that have a favicon of that site.
     @ObservationIgnored private var holders: [String: SortedPositions] = [:]
+    /// Direct holder workspace per site origin when driven by `DaemonStore.sparse.faviconTabs` (zero per-workspace Tasks).
+    @ObservationIgnored private var sparseHolders: [String: WorkspaceModel] = [:]
     @ObservationIgnored private var listTask: Task<Void, Never>?
 
     public init() {}
@@ -73,29 +75,45 @@ import Observation
         listChanged()
     }
 
-    /// This table, started: while ``start(workspaces:favicons:)`` did not run, it makes that call over the workspaces
-    /// of `store`, each through `source` (held weakly). For an owner that asks at each read: the closures of the start
-    /// are made one time, not at each ask.
+    /// This table, started over `store`'s O(1) sparse favicon index (zero per-workspace Tasks).
     public func started(over store: DaemonStore, from source: any OpenTabFaviconSource) -> OpenTabFavicons {
         if listTask == nil {
-            start(workspaces: { store.workspaces }, favicons: { [weak source] in source?.openTabFavicons(of: $0) ?? [] })
+            let applySparse: @MainActor () -> Void = { [weak self, weak store, weak source] in
+                guard let self, let store, let source else { return }
+                let sparseEntries = store.sparse.faviconTabs
+                var workspacesSeen: Set<ObjectIdentifier> = []
+                var table: [String: String] = [:]
+                var holdersByOrigin: [String: WorkspaceModel] = [:]
+                for entry in sparseEntries {
+                    let ws = entry.workspace
+                    guard workspacesSeen.insert(ObjectIdentifier(ws)).inserted else { continue }
+                    for fav in source.openTabFavicons(of: ws) where table[fav.origin] == nil {
+                        table[fav.origin] = fav.address
+                        holdersByOrigin[fav.origin] = ws
+                    }
+                }
+                let filtered = table.filter { $0.value != $0.key + "/favicon.ico" }
+                self.sparseHolders = holdersByOrigin
+                if self.byOrigin != filtered { self.byOrigin = filtered }
+            }
+            let (_, later) = ObservationStream.current({ store.sparse.faviconsRevision })
+            applySparse()
+            // task-owner: the app's services (live for the app); wakes ONLY when a browser tab's favicon changes.
+            listTask = Task { [weak self] in
+                for await _ in later {
+                    guard self != nil else { return }
+                    applySparse()
+                }
+            }
         }
         return self
     }
 
-    /// The favicon address that a page of site `origin` draws when the page is not an open tab (a bookmark, a recent
-    /// page, an omnibar row): the one the first open tab of the site shows, else the site's own `/favicon.ico`. One
-    /// read of ``byOrigin``: no workspace is visited, and a reader hears a change of the table.
-    ///
-    /// `incognito` is asked for ONE workspace at most: the one whose tab gave the table's address (the app:
-    /// `WindowManager.isIncognito(workspace:)` of the model, its facts of now). The table hears a workspace's turn to
-    /// incognito some main actor turns late (the workspace's watch task), and until then it still has the address
-    /// of that workspace's page. With this read the answer is the site's own address in the turn of the flag
-    /// already, so an incognito page's address never goes out. A reader inside a tracking hears a change of that one
-    /// workspace's incognito facts too. While the table is late, a later holder of the site is not asked: the
-    /// answer is the site's own address until the table has the change (a walk gave the later holder's address).
     public func address(origin: String, incognito: @MainActor (WorkspaceModel) -> Bool) -> String {
         guard let address = byOrigin[origin] else { return origin + "/favicon.ico" }
+        if let ws = sparseHolders[origin] {
+            return incognito(ws) ? origin + "/favicon.ico" : address
+        }
         guard let first = holders[origin]?.first, listed.indices.contains(first), incognito(listed[first]) else { return address }
         return origin + "/favicon.ico"
     }

@@ -202,7 +202,7 @@ extension SidebarListViewComponents {
         let old = displayed
         // Read before the loop below shows the new blocks: what this change pins and unpins (`SidebarPinMove`).
         let pins = pinMove(animated: animated && !old.rows.isEmpty)
-        displayed = layout
+        displayed = layout; geometryAdapter.sync(layout: layout, metrics: metrics, options: options(includeGap: false))
         spliceBase = nil // a reload sets it again for its own full layout
         // A splice's rows (added, taken out, moved; none for a row's new height) are its only change: nothing below walks
         // every row to find what changed. O(the splice's rows).
@@ -642,8 +642,8 @@ extension SidebarListViewComponents {
         defer { reportGooeySelection() } // a scroll moves the selected row under the window's shade
         chatHistory.followScroll()
         let realize = realizationRect()
-        for index in displayed.rowIndices(from: realize.minY, to: realize.maxY) {
-            let row = displayed.rows[index]
+        for index in geometryAdapter.visibleRange(minY: realize.minY, maxY: realize.maxY, fallback: displayed) {
+            let row = geometryAdapter.resolvedRow(at: index, in: &displayed)
             guard rowViews[row.key] == nil else { continue }
             let target = frame(for: row)
             listWork.laidOut()
@@ -657,7 +657,7 @@ extension SidebarListViewComponents {
             rowViews[row.key] = view
         }
         followStuckHeader()
-        pruneOffscreen()
+        pruneOffscreen(); geometryAdapter.notifyRealizedWorkspaces(in: self)
         // A block's own items (a long Pinned or custom section) realize with the scroll too.
         for view in rowViews.values { (view as? SidebarBlockRowView)?.region.realizeItems() }
         showLinesInView()
