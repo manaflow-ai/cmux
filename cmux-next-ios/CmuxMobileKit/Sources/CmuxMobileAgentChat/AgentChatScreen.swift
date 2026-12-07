@@ -593,6 +593,9 @@ public struct AgentChatTranscript: View {
     var placement: ChatDockPlacement
     var onUserScroll: ((CGFloat) -> Void)?
     @State private var warningTrigger = 0
+    /// The transcript is on screen (not left, nor under a page pushed over it).
+    @State private var onScreen = false
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(DevSwitch.chatTelegram.key) private var chatTelegram = "off"
     /// A file the agent named (a link in an answer, a tool call's path, a diff's
     /// file), previewed full screen from the Mac.
@@ -625,6 +628,11 @@ public struct AgentChatTranscript: View {
         self.placement = placement
         self.topInset = topInset
         self.onUserScroll = onUserScroll
+    }
+
+    /// Whether the person reads the chat now (``AgentChatStore/reading``).
+    private func reads(onScreen: Bool) -> Bool {
+        onScreen && scenePhase == .active && surface.following
     }
 
     public var body: some View {
@@ -717,6 +725,14 @@ public struct AgentChatTranscript: View {
         // The chat left the screen (not a page pushed over it, such as Session Info): what it
         // was reading stops.
         .onDisappear { if surface.parityRoute == nil { ChatReadAloud.shared.stopIfReading(chat: store.summary.id) } }
+        // The person reads the chat while it shows, the app is active and the view is at its
+        // newest row: the Mac hears it was seen (`AgentChatStore.reading`), as from its own page.
+        .onAppear { onScreen = true; store.reading = reads(onScreen: true) }
+        .onDisappear { onScreen = false; store.reading = false }
+        .onChange(of: scenePhase) { store.reading = reads(onScreen: onScreen) }
+        .onChange(of: surface.following) { store.reading = reads(onScreen: onScreen) }
+        // A chat that started here is rebuilt on its session's own store (StartOnSendAgentSource).
+        .onChange(of: ObjectIdentifier(store)) { store.reading = reads(onScreen: onScreen) }
         .sheet(item: $surface.editingEarlier) { edit in
             if let actions = surface.tabActions {
                 EarlierPromptEditSheet(edit: edit, actions: actions)

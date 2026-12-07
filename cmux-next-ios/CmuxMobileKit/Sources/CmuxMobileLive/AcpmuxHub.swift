@@ -1647,6 +1647,41 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         hub?.refreshPermissions(sessionID: sessionID)
     }
 
+    /// The newest seq the Mac's acpmux was told this phone's person saw (`_acpmux/seen`).
+    private var seenSent = 0
+    /// A `_acpmux/seen` is on its way: a newer read waits for it and goes after, one at a time.
+    private var seenInFlight = false
+    /// The Mac's acpmux has no `_acpmux/seen` (an older Mac): the phone stops asking.
+    private var seenUnsupported = false
+
+    /// The person reads the chat on this phone (it is on screen, the app active, at its newest
+    /// row): tells the Mac's acpmux they saw it through the newest record applied
+    /// (`_acpmux/seen {sessionId, seq}`, acpmux `server/view.rs` `seen`), as the Mac's page does
+    /// (direct.ts `markSeenThrough`). The Mac then draws no "new since" line for what was read here.
+    /// One request at a time; each seq once. With the link down it waits for the next read.
+    public func markSeen() {
+        guard !seenInFlight, !seenUnsupported, lastSeq > seenSent, let hub, hub.isReady else { return }
+        let seq = lastSeq, sessionID = sessionID
+        seenInFlight = true
+        Task { [weak self] in
+            var sent = true
+            do {
+                _ = try await hub.request("_acpmux/seen", .object([
+                    "sessionId": .string(sessionID), "seq": .number(Double(seq)),
+                ]))
+            } catch let error as AcpmuxConnection.RPCError where error.code == -32601 {
+                self?.seenUnsupported = true
+            } catch {
+                sent = false // the link dropped: the next read sends it again
+            }
+            guard let self else { return }
+            self.seenInFlight = false
+            if sent { self.seenSent = max(self.seenSent, seq) }
+            // Records the person read while this one was on its way.
+            if sent, self.lastSeq > self.seenSent { self.markSeen() }
+        }
+    }
+
     public var eventJournal: AgentEventJournal? { journal }
 
     /// The most records Replay reads (pages of `pageSize`).

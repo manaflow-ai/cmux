@@ -586,12 +586,21 @@ public final class AgentChatStore {
     /// applies them first, so the order of events never changes.
     @ObservationIgnored private var pendingChunks: [AgentSessionEvent] = []
     @ObservationIgnored private var chunkFlush: Task<Void, Never>?
+    /// The person reads this chat now: it is on screen, the app is active and the view is at its
+    /// newest row (``AgentChatTranscript``). While it holds, what arrives counts as seen and the
+    /// source tells its Mac (``AgentSessionSource/markSeen()``), so the Mac draws no "new since"
+    /// line for what was read on this phone.
+    @ObservationIgnored public var reading = false {
+        didSet { if reading, !oldValue { source.markSeen() } }
+    }
     /// Waits for the next display frame. nil applies every event at once (tests, macOS).
     @ObservationIgnored var nextFrame: (@MainActor () async -> Void)? = AgentChatStore.defaultNextFrame
     /// Coalesced applies (tests: one per frame, not one per chunk).
     @ObservationIgnored private(set) var chunkFlushes = 0
 
     func receive(_ event: AgentSessionEvent) {
+        // Read as it arrives: the person is at the newest row (the source sends each seq once).
+        defer { if reading { source.markSeen() } }
         guard let nextFrame, Self.isTextChunk(event) else {
             flushChunks()
             apply(event)
