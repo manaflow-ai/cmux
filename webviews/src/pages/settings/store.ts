@@ -2107,9 +2107,10 @@ export class SettingsStore {
     const state = this.queryClient.getQueryState<ModelsData>(settingsKeys.models);
     // Never read: the section's own read asks the host when it opens.
     if (state?.data === undefined) return;
-    this.queryClient.setQueryData(settingsKeys.models, models);
-    // A read in flight or a re-read already scheduled answers for this push.
+    // A read in flight or a re-read already scheduled answers for this push. The re-read is scheduled
+    // before the write, so the page the write redraws already draws it as loading, not as the error.
     if (state.fetchStatus !== "fetching" && this.modelsRetryTimer === undefined) this.modelsRead(false);
+    this.queryClient.setQueryData(settingsKeys.models, models);
   }
 
   /** One Models read's outcome: an available one ends the re-reads; an unavailable one schedules
