@@ -182,7 +182,7 @@ jobs:
         run: bash scripts/ci/init-submodule.sh ghostty
       - name: Install Linux build dependencies
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
       - name: Resolve Ghostty Zig version
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         id: zig
