@@ -164,6 +164,15 @@ extension DaemonStore {
 
     /// Records `tree`, applied in full, as the last applied live snapshot (the next one diffs
     /// against it). O(tree) on main, as the full apply itself is.
+    /// Records the launch snapshot `tree`, just applied, as the memo the first live tree is compared with. A daemon
+    /// that kept running across the relaunch (the same generation and registry, which the launch snapshot names)
+    /// then applies only the workspaces that differ, not every record of the session a second time on the main
+    /// thread (2,000 workspaces: every model applied, indexed and laid again right after the first frame). A
+    /// snapshot that names no daemon cannot prove that: the first live tree applies in full (`incrementalDiff`).
+    func recordLaunchMemo(_ tree: DaemonTree) {
+        if tree.generation != nil, tree.registryID != nil { recordSnapshotMemo(tree) } else { snapshotMemo.reset() }
+    }
+
     func recordSnapshotMemo(_ tree: DaemonTree) {
         snapshotWorkspacesWalkedOnMain &+= tree.workspaces.count
         let order = tree.workspaces.map(WorkspaceModel.identity)
