@@ -13,9 +13,9 @@ struct TabDragHapticSlotTests {
         #expect(TabDragHapticSlot(.strip(stripID: strip, index: 1, groupID: nil)) != TabDragHapticSlot(.strip(stripID: strip, index: 2, groupID: nil)))
         #expect(TabDragHapticSlot(.strip(stripID: strip, index: 1, groupID: nil)) == TabDragHapticSlot(.strip(stripID: strip, index: 1, groupID: nil)))
         #expect(TabDragHapticSlot(.tearOff(screenPoint: CGPoint(x: 1, y: 2))) == nil)
-        #expect(TabDragHapticSlot(.moveWindow(screenPoint: .zero)) == nil)
+        #expect(TabDragHapticSlot(TabDragOutcome.moveWindow(screenPoint: .zero)) == nil)
         #expect(TabDragHapticSlot(.moveWorkspaceToNewWindow(screenPoint: .zero)) == nil)
-        #expect(TabDragHapticSlot(.cancel) == nil)
+        #expect(TabDragHapticSlot(TabDragOutcome.cancel) == nil)
     }
 
     @Test func aMoveWithinOneSurfaceAligns_anotherSurfaceChangesLevel() throws {
