@@ -20,7 +20,7 @@ import WebKit
 /// `AppBrowserHostTabs+Following.swift`), so one page's title or load reports
 /// that tab only; visibility is pushed with `refreshTabs(_:)` for the tabs that changed.
 final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, AutomationTabProvider, ProviderAgentMarking, ProviderTabOpening {
-    private weak var services: AppServices?
+    weak var services: AppServices?
     /// Extension access depends on manifests read from disk: computed again
     /// only when the profile's extension list or the page URL changes.
     private var accessMemo: [String: (extensions: [BrowserExtensionInfo], url: URL?, names: [String])] = [:]
