@@ -76,15 +76,38 @@ def base_push_files(event: str, files: list[str], tests: list[dict], own: list[s
     return own
 
 
+def check(root: Path = ROOT) -> int:
+    """One `red:` line per path {INPUTS} lacks or has extra against render(); exit 1 on any. The cmux-next fast gates'
+    static checks run it on every pull request that touches tests/, scripts/, ci/ or .github/ (#75913 added
+    scripts/ci/ios_pair_mac_dd.py and merged with its land gates deferred, so the drift test that runs at land never
+    ran, and every later pull request routing the step failed on it until #75998)."""
+    want = [line for line in render(root).splitlines() if line and not line.startswith("#")]
+    try:
+        text = (root / INPUTS).read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    have = [line for line in text.splitlines() if line and not line.startswith("#")]
+    red = [f"red: {INPUTS}: missing {p}" for p in sorted(set(want) - set(have))]
+    red += [f"red: {INPUTS}: stale {p}" for p in sorted(set(have) - set(want))]
+    for line in red:
+        print(line)
+    if red:
+        print(f"{INPUTS} drifted from what the tests read: python3 {Path(__file__).relative_to(root)} --write")
+    return 1 if red else 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE"))
     parser.add_argument("--write", action="store_true", help=f"regenerate {INPUTS} from the tests")
     parser.add_argument("--list", action="store_true", help="print the selection, run nothing")
+    parser.add_argument("--check", action="store_true", help=f"fail when {INPUTS} differs from what --write writes")
     args = parser.parse_args(argv)
     if args.write:
         (ROOT / INPUTS).write_text(render(), encoding="utf-8")
         return 0
+    if args.check:
+        return check()
     files = changed(args.paths_file)
     tests = select(files)
     event = os.environ.get("GITHUB_EVENT_NAME", "pull_request")

@@ -95,6 +95,16 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
      ("schemas/settings/", "persisted-formats/", "cmux-tui/persisted-formats/", "cmux-tui/crates/",
       "Packages/", "cmux-next-ios/", "webviews/src/", "scripts/ci/persisted_formats.py",
       "scripts/ci/fast_gate_static_checks.py")),
+    # 2026-12-06: #75913 added scripts/ci/ios_pair_mac_dd.py, which a shell guard reads, without regenerating
+    # ci/shell-guard-reads.txt; the drift test runs in a land gate, deferred on that pull request, so it merged and
+    # every later pull request routing shell-guards-reading-changes failed on it (#75799) until #75998. The route
+    # maps a step's `inputs_from` reads are checked here, on every pull request that can change them; under a second.
+    ("Shell guard route map (ci/shell-guard-reads.txt)",
+     ["python3", "-I", "scripts/ci/shell_guards_reading_changes.py", "--check"],
+     ("tests/", "scripts/", "ci/shell-guard-reads.txt", ".github/workflows/ci-guards.yml")),
+    ("Python test route map (ci/test-reads.txt)",
+     ["python3", "-I", "scripts/ci/python_tests_reading_changes.py", "--check"],
+     ("tests/", "scripts/", "ci/test-reads.txt", "cmux-next-ios/verify/")),
 ]
 
 TIMEOUT_S = 600
