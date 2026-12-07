@@ -232,7 +232,9 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       // restores the copy, and the machine loads the session instead of creating one.
       creating = { chatId: chat.id, manifest };
       try {
-        t = ctx.control.createThread({ agent: chat.agent, title: chat.title, model: req.model, size: req.size, machineId: req.machineId }, principal);
+        // The person's model login rides with the thread's start, as any start's does (model-route.ts).
+        const start = { agent: chat.agent, title: chat.title, model: req.model, size: req.size, machineId: req.machineId, ...(req.credentials ? { credentials: req.credentials } : {}) };
+        t = ctx.control.createThread(start, principal);
       } finally {
         creating = null;
       }

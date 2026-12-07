@@ -7,15 +7,20 @@ name: private-names
 # where a match sits (title, body line, file:line), never what matched.
 #
 # pull_request, not pull_request_target: no code from the pull request runs (nothing is checked out), and a
-# fork's run has no secrets, so a fork's pull request is skipped. edited reruns it when a title or body changes.
+# fork's run has no secrets, so a fork's pull request is skipped. edited reruns it when a title, body or base changes.
+#
+# No reopened or ready_for_review: neither moves the head, the title, the body or the base, so each run re-read
+# exactly what the last run on that head read. An edit made while the pull request is closed or a draft still fires
+# edited. On 50 merged feat-cmux-next pull requests (2026-12-05) these two events started 10 private-names runs, for no new
+# answer; the PR routing jobs sampled with them waited a median 24.5 min for a Linux runner to run 0.6 min.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, edited]
 
 permissions: {}
 
 concurrency:
-  group: private-names-${{ github.event.pull_request.number }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: private-names-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 env:
@@ -29,7 +34,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The checker fetch's wait (at most 240 s) and the checker's PRIVATE_NAMES_READ_BOUND_S (300 s), inside 10 minutes.
     timeout-minutes: 10
     steps:

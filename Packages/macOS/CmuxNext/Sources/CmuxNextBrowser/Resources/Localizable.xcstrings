@@ -7221,127 +7221,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search or enter address"
+            "value": "Search or type a URL"
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ابحث أو أدخل عنوانًا"
+            "state": "translated",
+            "value": "ابحث أو اكتب عنوان URL"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pretražite ili unesite adresu"
+            "state": "translated",
+            "value": "Pretražite ili unesite URL"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Søg, eller indtast adresse"
+            "state": "translated",
+            "value": "Søg, eller indtast en webadresse"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Suchen oder Adresse eingeben"
+            "state": "translated",
+            "value": "Suchen oder URL eingeben"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Busca o introduce una dirección"
+            "state": "translated",
+            "value": "Busca o escribe una URL"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Rechercher ou saisir une adresse"
+            "state": "translated",
+            "value": "Rechercher ou saisir une URL"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Cerca o inserisci un indirizzo"
+            "state": "translated",
+            "value": "Cerca o digita un URL"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "検索またはアドレスを入力"
+            "value": "検索または URL を入力"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ស្វែងរក ឬបញ្ចូលអាសយដ្ឋាន"
+            "state": "translated",
+            "value": "ស្វែងរក ឬវាយ URL"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "검색 또는 주소 입력"
+            "state": "translated",
+            "value": "검색 또는 URL 입력"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Søk eller skriv inn adresse"
+            "state": "translated",
+            "value": "Søk eller skriv inn en nettadresse"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Wyszukaj lub wpisz adres"
+            "state": "translated",
+            "value": "Wyszukaj lub wpisz adres URL"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pesquise ou digite um endereço"
+            "state": "translated",
+            "value": "Pesquise ou digite um URL"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Поиск или адрес"
+            "state": "translated",
+            "value": "Поиск или URL"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ค้นหาหรือป้อนที่อยู่"
+            "state": "translated",
+            "value": "ค้นหาหรือพิมพ์ URL"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Arayın veya adres girin"
+            "state": "translated",
+            "value": "Arayın veya bir URL yazın"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Пошук або адреса"
+            "state": "translated",
+            "value": "Пошук або URL-адреса"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tìm kiếm hoặc nhập địa chỉ"
+            "state": "translated",
+            "value": "Tìm kiếm hoặc nhập URL"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "搜索或输入地址"
+            "state": "translated",
+            "value": "搜索或输入网址"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "搜尋或輸入地址"
+            "state": "translated",
+            "value": "搜尋或輸入網址"
           }
         }
       }
@@ -35922,6 +35922,268 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "已拷貝"
+          }
+        }
+      }
+    },
+    "browser.permission.localNetwork": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ wants to look for and connect to devices on your local network."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يريد %@ البحث عن الأجهزة على شبكتك المحلية والاتصال بها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ želi tražiti i povezati se s uređajima na vašoj lokalnoj mreži."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vil søge efter og oprette forbindelse til enheder på dit lokale netværk."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ möchte Geräte in Ihrem lokalen Netzwerk suchen und sich mit ihnen verbinden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ quiere buscar y conectarse a dispositivos en tu red local."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ souhaite rechercher des appareils sur votre réseau local et s'y connecter."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vuole cercare e connettersi ai dispositivi sulla tua rete locale."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ がローカルネットワーク上のデバイスを検索して接続しようとしています。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ចង់ស្វែងរក និងភ្ជាប់ទៅឧបករណ៍នៅលើបណ្តាញមូលដ្ឋានរបស់អ្នក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 로컬 네트워크의 기기를 찾고 연결하려고 합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ønsker å søke etter og koble til enheter på det lokale nettverket ditt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ chce wyszukiwać urządzenia w sieci lokalnej i łączyć się z nimi."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ deseja procurar e conectar-se a dispositivos na sua rede local."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ хочет искать устройства в вашей локальной сети и подключаться к ним."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ต้องการค้นหาและเชื่อมต่อกับอุปกรณ์บนเครือข่ายในพื้นที่ของคุณ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ yerel ağınızdaki cihazları aramak ve bunlara bağlanmak istiyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ хоче шукати пристрої у вашій локальній мережі та підключатися до них."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ muốn tìm kiếm và kết nối với các thiết bị trên mạng cục bộ của bạn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 想要查找并连接您本地网络上的设备。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 想要尋找並連線至您區域網路上的裝置。"
+          }
+        }
+      }
+    },
+    "browser.permission.loopbackNetwork": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ wants to connect to other apps and services on this device."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يريد %@ الاتصال بالتطبيقات والخدمات الأخرى على هذا الجهاز."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ želi se povezati s drugim aplikacijama i servisima na ovom uređaju."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vil oprette forbindelse til andre apps og tjenester på denne enhed."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ möchte sich mit anderen Apps und Diensten auf diesem Gerät verbinden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ quiere conectarse a otras aplicaciones y servicios en este dispositivo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ souhaite se connecter à d'autres applications et services sur cet appareil."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vuole connettersi ad altre app e servizi su questo dispositivo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ がこのデバイス上の他のアプリやサービスに接続しようとしています。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ចង់ភ្ជាប់ទៅកម្មវិធី និងសេវាកម្មផ្សេងទៀតនៅលើឧបករណ៍នេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 이 기기의 다른 앱 및 서비스에 연결하려고 합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ønsker å koble til andre apper og tjenester på denne enheten."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ chce połączyć się z innymi aplikacjami i usługami na tym urządzeniu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ deseja conectar-se a outros aplicativos e serviços neste dispositivo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ хочет подключиться к другим приложениям и службам на этом устройстве."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ต้องการเชื่อมต่อกับแอปและบริการอื่น ๆ บนอุปกรณ์นี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bu cihazdaki diğer uygulamalara ve servislere bağlanmak istiyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ хоче підключитися до інших програм і служб на цьому пристрої."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ muốn kết nối với các ứng dụng và dịch vụ khác trên thiết bị này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 想要连接此设备上的其他应用和服务。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 想要連線至此裝置上的其他應用程式與服務。"
           }
         }
       }

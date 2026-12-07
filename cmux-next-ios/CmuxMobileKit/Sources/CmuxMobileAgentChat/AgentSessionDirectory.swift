@@ -2,6 +2,7 @@
 import CmuxMobileModel
 import CmuxSpinner
 import SwiftUI
+import UIKit
 
 /// Owns one `AgentChatStore` per agent tab so the chat, Home and Feed share
 /// session state (answering in the Feed updates the open chat). Live data
@@ -72,11 +73,27 @@ public final class AgentSessionDirectory {
         macID.isEmpty ? id : "\(macID)\u{1}\(id)"
     }
 
+    /// Redials a Mac by id (the shell sets it to the live link's retry while signed in): a chat of a
+    /// known Mac takes it as its toast's Retry (``AgentChatStore/reconnect``), so its connection
+    /// line may show after the link's grace. Nil: no Retry, and the line waits the shared bound.
+    @ObservationIgnored public var reconnect: (@MainActor (String) -> Void)? {
+        didSet { for store in stores.values { wireReconnect(store, macID: store.summary.macID) } }
+    }
+
+    private func wireReconnect(_ store: AgentChatStore, macID: String) {
+        guard let reconnect, !macID.isEmpty else {
+            store.reconnect = nil
+            return
+        }
+        store.reconnect = { reconnect(macID) }
+    }
+
     public func store(for summary: AgentSessionSummary) -> AgentChatStore {
         _ = generation
         let key = Self.key(id: summary.id, macID: summary.macID)
         if let store = stores[key] { return store }
         let store = AgentChatStore(source: makeSource(summary))
+        wireReconnect(store, macID: summary.macID)
         // Kept for the tab while the person is elsewhere: it spills and answers memory warnings
         // on its own, as the chat on screen does.
         store.boundsMemoryOffScreen()
@@ -94,6 +111,7 @@ public final class AgentSessionDirectory {
 
     /// `store` is the tab's chat from now on (a tab this phone opened before its Mac made it).
     public func adopt(_ store: AgentChatStore, id: String, macID: String = "") {
+        wireReconnect(store, macID: macID)
         stores[Self.key(id: id, macID: macID)] = store
         generation += 1
     }
@@ -153,6 +171,8 @@ public struct AgentChatDestinationView: View {
         }
     }
     @State private var remembered = Remembered()
+    /// The chat's composer, held here so a close can keep what was typed (`closed`).
+    @State private var surface = AgentChatSurface()
     @Environment(\.dismiss) private var dismiss
     /// The tab stayed missing on a connected Mac past the grace: it closed.
     @State private var confirmedClosed = false
@@ -167,14 +187,20 @@ public struct AgentChatDestinationView: View {
         let found = current
         if let shown = remembered.shown(found, closed: confirmedClosed) {
             let mac = appStore.teams.flatMap(\.macs).first { $0.id == shown.workspace.macID }?.name ?? "Mac"
-            AgentChatScreen(store: AgentSessionDirectory.shared.store(workspace: shown.workspace, tab: shown.tab, macName: mac))
+            AgentChatScreen(store: AgentSessionDirectory.shared.store(workspace: shown.workspace, tab: shown.tab, macName: mac),
+                            surface: surface)
                 .onAppear { appStore.noteOpened(tabID: shown.tab.id, in: shown.workspace.id) }
                 .task(id: found == nil ? (linkUp(shown.workspace.macID) ? 2 : 1) : 0) {
+                    guard found == nil else { return }
+                    // The Mac said it closed the tab (`AppStore.noteClosed`): back at once, and say so.
+                    if let cause = appStore.closedTab(shown.tab.id, macID: shown.workspace.macID) {
+                        return closed(shown, mac: mac, reason: .closed(cause))
+                    }
                     // A reconnect can list the workspace without the tab for a few seconds: the chat
                     // stays, and goes back only once the tab stays missing on a connected Mac.
-                    guard found == nil, linkUp(shown.workspace.macID) else { return }
+                    guard linkUp(shown.workspace.macID) else { return }
                     try? await Task.sleep(for: .seconds(10))
-                    if !Task.isCancelled, current == nil, linkUp(shown.workspace.macID) { confirmedClosed = true }
+                    if !Task.isCancelled, current == nil, linkUp(shown.workspace.macID) { closed(shown, mac: mac, reason: .gone) }
                 }
         } else if isLoading {
             // The workspaces are still on their way (a cold open from a notification): the
@@ -189,6 +215,16 @@ public struct AgentChatDestinationView: View {
                 .accessibilityIdentifier("agentChat.destination.closed")
                 .onAppear { dismiss() }
         }
+    }
+
+    /// The chat's tab closed: the screen goes back, and the screen it goes back to says what
+    /// closed, keeping what was typed (Copy Text).
+    private func closed(_ shown: (workspace: Workspace, tab: WorkspaceTab), mac: String, reason: CloseNotice.Reason) {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        // One slot: an older close's unsent text comes along (`replacing`).
+        appStore.closeNotice = CloseNotice(subject: .tab, title: shown.tab.title, macName: mac, reason: reason, draft: surface.text,
+                                           macID: shown.workspace.macID, subjectID: shown.tab.id).replacing(appStore.closeNotice)
+        confirmedClosed = true
     }
 
     private func linkUp(_ macID: String) -> Bool {
