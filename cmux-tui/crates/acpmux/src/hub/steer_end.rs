@@ -94,7 +94,8 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     let published = std::sync::atomic::AtomicBool::new(false);
     let settled = |answer: Value| {
         let sent = delivery_started.load(std::sync::atomic::Ordering::SeqCst);
-        if steer && !sent && answer["stopReason"] != "cancelled" {
+        if steer && !sent && answer.get("stopReason").and_then(|v| v.as_str()) != Some("cancelled")
+        {
             Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN))
         } else if steer && (!sent || forced(&answer)) {
             // A Stop ended the turn before the agent answered this steer: never written, or
@@ -287,6 +288,10 @@ impl Hub {
         }
         let mut params = json!({"sessionId": agent_sid, "prompt": wire_blocks});
         // Its promptId names it to a withdraw (`queue_edit.rs` `withdraw`).
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "serde_json::Value keyed index: the params and record here are objects built a few lines up"
+        )]
         params["_meta"] = json!({"steer": true, "promptId": prompt_id});
         // Until the agent answers it, Send now can stop the agent's step for it
         // (`queue_edit.rs`); a queued prompt sent now stops it right away.
@@ -331,6 +336,10 @@ impl Hub {
             now.step.remove(&prompt_id) || opts.steer_now
         };
         if step_now {
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "serde_json::Value keyed index: the params and record here are objects built a few lines up"
+            )]
             params["_meta"]["steerNow"] = json!(true);
             // The person's own words stop the step: no line after them may say no one asked
             // for the stop (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`, only for an
@@ -356,6 +365,10 @@ impl Hub {
             && !crate::prompt_uploads::any(&blocks)
             && !super::digest::inbox_digest::is_digest(opts.provenance.as_ref())
         {
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "serde_json::Value keyed index: the params and record here are objects built a few lines up"
+            )]
             params["_meta"]["batch"] = json!({"from": from});
         } else if !step_now
             && super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
