@@ -41,7 +41,7 @@ def dev(u):
     return devs[u]
 sub = a[0]
 if sub == "list":
-    if "runtimes" in a: print(json.dumps({"runtimes": [{"platform": "iOS", "isAvailable": True, "identifier": "rt.iOS-27-2"}]}))
+    if "runtimes" in a: print(json.dumps({"runtimes": [{"platform": "iOS", "isAvailable": True, "identifier": "rt.iOS-27-2", "version": "27.2", "supportedDeviceTypes": [{"name": "iPhone 17 Pro", "identifier": "dt.iPhone-17-Pro"}]}]}))
     elif "devicetypes" in a: print(json.dumps({"devicetypes": [{"name": "iPhone 17 Pro", "identifier": "dt.iPhone-17-Pro"}]}))
     elif "-j" in a: print(json.dumps({"devices": {"rt.iOS-27-2": [{"name": d["name"], "udid": u, "state": d["state"], "isAvailable": True} for u, d in devs.items()]}}))
     else:

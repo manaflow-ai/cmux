@@ -25,7 +25,8 @@ each other and signed in to the staging agent account. It is up before you ask. 
 scripts/ios-live/ios-live pair                 # take a pair (yours again, else a free one) -> ios-live-pair/phone.png, mac.png
 scripts/ios-live/ios-live pair swap            # your change into the phone app, warm, still paired
 scripts/ios-live/ios-live pair up              # your change into both apps (incremental), then they pair again
-scripts/ios-live/ios-live pair tap X Y | type TEXT | tree | video [SECONDS]
+scripts/ios-live/ios-live pair tap X Y | tap --label TEXT | tap --id ID   # HID to the phone: no window, no focus
+scripts/ios-live/ios-live pair type TEXT | tree | video [SECONDS]
 scripts/ios-live/ios-live pair list            # every pair: up, base, holder, reservation
 scripts/ios-live/ios-live pair release         # free it; it goes back to the tip on its own
 ```
@@ -43,6 +44,14 @@ scripts/ios-live/ios-live pair release         # free it; it goes back to the ti
   the hold ends, launchd starts a new one, and the apps pair again. A crash or a reboot heals itself, and the
   supervisor keeps the phone's app running in between. NOW pages when a pair is down for more than 5 min
   (leo-workspace `tools/now_ios_pairs_source.py`, `machines/ios-live-pairs.json`).
+- Every slot's and pair's phone is an iPhone 17 Pro on the newest iOS runtime that has one (host.sh `device_pick`;
+  with none, the newest runtime's last one-screen iPhone, said in the log). A build (`up`, `swap`, `pair up`, the
+  keeper's rebuild at the tip) makes a phone of another model or runtime again, and deletes the set's devices whose
+  runtime is gone; the pair then pairs its new phone at the hold's start. `shot`, `tap` and `tree` take it as it is.
+- `tap`, `type` and `tree` drive the phone in its own device set through AXe with `devset.dylib` inserted (host.sh
+  `axe_set`; plain AXe reads only the default set and found no slot's or pair's phone). The host builds it at the first
+  use, or at `pair setup` and every `pair up`, under `~/ios-live/tools/axe-devset-VERSION-KEY/`. Taps are HID events
+  to the simulator: no Simulator window, no focus taken on the host.
 - Setting up a pair is one command from a Mac with `gh`: `ios-live pair setup HOST/N`. It signs the host in (below)
   if it isn't yet, builds both apps at the tip and starts the agent. The first Mac build is cold, about 20 to 40 min
   on a fleet M4 Pro.
