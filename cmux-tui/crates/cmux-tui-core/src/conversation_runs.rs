@@ -220,6 +220,10 @@ pub(crate) struct Run {
     pub session: Option<SessionLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    /// Past the cap, its steps other than agent messages were dropped (`prune_runs`):
+    /// `step_count` still counts every step it had.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trimmed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -444,8 +448,16 @@ impl ConversationStore {
             return Err(refused("not_agent"));
         }
         let existing = load_run(&transaction, conversation, &input.id)?;
-        if existing.is_none() {
-            prune_runs(&transaction, conversation)?;
+        match &existing {
+            None => prune_runs(&transaction, conversation)?,
+            // A trimmed run written again (a retry) counts toward the cap again.
+            Some(run) if run.trimmed => {
+                transaction.execute(
+                    "DELETE FROM conversation_run_trimmed WHERE conversation = ?1 AND run = ?2",
+                    params![conversation, input.id],
+                )?;
+            }
+            Some(_) => {}
         }
         let mut run = match existing {
             Some(run) if run.author != actor => return Err(refused("not_run_author")),
@@ -471,6 +483,7 @@ impl ConversationStore {
                 error: None,
                 session: None,
                 workspace: None,
+                trimmed: false,
             },
         };
         let before = serde_json::to_value(&run)?;
@@ -608,17 +621,19 @@ impl ConversationStore {
             return Err(rejected(Reject::UnknownConversation));
         }
         if let Some(answers) = answers {
-            let mut statement = self
-                .connection
-                .prepare("SELECT run_json FROM conversation_run WHERE conversation = ?1")?;
-            let wanted: std::collections::HashSet<&str> =
-                answers.iter().map(String::as_str).collect();
+            // Matched in SQLite: trimmed runs stay (`prune_runs`), so a conversation's run count
+            // grows with its history, and only the matches are decoded.
+            let mut statement = self.connection.prepare(
+                "SELECT r.run_json FROM conversation_run r WHERE r.conversation = ?1 AND EXISTS
+                   (SELECT 1 FROM json_each(r.run_json, '$.answers') a
+                    WHERE a.value IN (SELECT value FROM json_each(?2)))",
+            )?;
+            let wanted = serde_json::to_string(answers)?;
             let mut runs = Vec::new();
-            for json in statement.query_map(params![conversation], |row| row.get::<_, String>(0))? {
-                let run: Run = serde_json::from_str(&json?)?;
-                if run.answers.iter().any(|answer| wanted.contains(answer.as_str())) {
-                    runs.push(run);
-                }
+            for json in
+                statement.query_map(params![conversation, wanted], |row| row.get::<_, String>(0))?
+            {
+                runs.push(serde_json::from_str(&json?)?);
             }
             return Ok((runs, false));
         }
@@ -802,6 +817,14 @@ fn trim_run(connection: &Connection, conversation: &str, run: &str) -> anyhow::R
         )?;
     }
     if kept > 0 {
+        if let Some(mut stored) = load_run(connection, conversation, run)? {
+            stored.trimmed = true;
+            stored.rev += 1;
+            connection.execute(
+                "UPDATE conversation_run SET rev = ?3, run_json = ?4 WHERE conversation = ?1 AND run = ?2",
+                params![conversation, run, to_i64(stored.rev)?, serde_json::to_string(&stored)?],
+            )?;
+        }
         connection.execute(
             "INSERT OR IGNORE INTO conversation_run_trimmed(conversation, run) VALUES(?1, ?2)",
             params![conversation, run],

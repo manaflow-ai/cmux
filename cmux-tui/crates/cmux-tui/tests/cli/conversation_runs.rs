@@ -366,7 +366,7 @@ fn an_old_run_past_the_cap_keeps_the_agent_messages_home_draws_pills_from() {
         "conversation-run-append",
         append(
             &channel,
-            json!({"id": old, "turn": old, "status": "done", "started_at": 1_000}),
+            json!({"id": old, "turn": old, "answers": ["msg_old_ask"], "status": "done", "started_at": 1_000}),
             json!([
                 {"id": "thought:0", "kind": "thought", "text": "plan"},
                 {"id": "tool:bash", "kind": "tool", "status": "done",
@@ -405,6 +405,17 @@ fn an_old_run_past_the_cap_keeps_the_agent_messages_home_draws_pills_from() {
     let ids: Vec<&str> =
         steps["steps"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["tool:spawn", "tool:tell", "tool:codex-tell", "report:a1542:1"], "{steps}");
+    // The run says it was trimmed; its step count stays what it had.
+    assert_eq!(steps["run"]["trimmed"], true, "{steps}");
+    assert_eq!(steps["run"]["step_count"], 7, "{steps}");
+    // A silent report's run is found by the message it answers too (`answers`).
+    let by_answer = page.request(
+        "conversation-runs",
+        json!({"conversation": channel, "answers": ["msg_none", "msg_old_ask"]}),
+    );
+    let answered: Vec<&str> =
+        by_answer["runs"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(answered, [old], "{by_answer}");
     // A trimmed run no longer counts: 200 more runs keep it and trim the first 200 bulk runs.
     for index in 200..400 {
         chief.request(
@@ -425,4 +436,32 @@ fn an_old_run_past_the_cap_keeps_the_agent_messages_home_draws_pills_from() {
     let kept = page.request("conversation-runs", json!({"conversation": channel, "limit": 200}));
     assert_eq!(kept["runs"].as_array().unwrap().len(), 200, "{kept}");
     assert_eq!(kept["has_more"], true, "{kept}");
+    // A trimmed run written again counts toward the cap again: the next new run past the cap
+    // trims it once more and keeps its agent messages, old and new.
+    chief.request(
+        "conversation-run-append",
+        append(
+            &channel,
+            json!({"id": old, "status": "done"}),
+            json!([{"id": "tool:tell-2", "kind": "tool", "status": "done",
+                    "tool": {"name": "optchat.tell", "input": {"id": "a1542", "message": "again"}}},
+                   {"id": "thought:1", "kind": "thought", "text": "y"}]),
+        ),
+    );
+    chief.request(
+        "conversation-run-append",
+        append(
+            &channel,
+            json!({"id": "turn:bulk:400", "status": "done", "started_at": 2_400}),
+            json!([]),
+        ),
+    );
+    let retried = page.request("conversation-run", json!({"conversation": channel, "run": old}));
+    let ids: Vec<&str> =
+        retried["steps"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        ["tool:spawn", "tool:tell", "tool:codex-tell", "report:a1542:1", "tool:tell-2"],
+        "{retried}"
+    );
 }

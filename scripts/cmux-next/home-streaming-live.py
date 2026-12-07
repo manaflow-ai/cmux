@@ -31,7 +31,7 @@ draft A, then draft B (a new turn), then late items of A. Home must show B's
 text and never bring A back (debug.home draft and window snapshots).
 
 Usage (under `zsh -lic`, for the account gateway route):
-  home-streaming-live.py --tag <tag> --app <path to cmux DEV <tag>.app> --out DIR [--late-turn | --live-frames]
+  home-streaming-live.py --tag <tag> --app <path to cmux DEV <tag>.app> --out DIR [--late-turn | --live-frames | --old-pills]
 """
 import argparse, fcntl, glob, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 import re
@@ -50,6 +50,10 @@ parser.add_argument("--late-turn", action="store_true",
 parser.add_argument("--live-frames", action="store_true",
                     help="instead of a real turn: a stand-in brain publishes chief-live-v1 frames; Home shows the "
                          "activity line and the streaming text, joins mid-run from run.live, and the reply lands in place (cx-kmak2)")
+parser.add_argument("--old-pills", action="store_true",
+                    help="instead of a real turn: a stand-in brain posts a reply whose run spawns an agent, 210 newer "
+                         "runs, then a second such reply; after an app restart both replies must still show their "
+                         "agent pill (user 2026-12-07: older replies lost their pills after an update)")
 opts = parser.parse_args()
 
 TAG = opts.tag
@@ -438,6 +442,62 @@ def live_frames(conversation, session):
         sys.exit("FAIL: Home did not show the Chief's live run as required (live-frames.json)")
 
 
+def old_pills(conversation, session):
+    """A reply past the owner's run cap keeps its agent pill after a restart (Home reloads runs then)."""
+    path = chief_socket(session)
+    token = Line(path).request("conversation-agent-token", participant="agent_mux")["token"]
+    brain = Line(path)
+    brain.request("conversation-bind", participant="agent_mux", token=token)
+    stamp = int(time.time())
+
+    def reply(run, text, peer, task, started):
+        brain.request("conversation-run-append", conversation=conversation,
+                      run={"id": run, "turn": run, "status": "done", "started_at": started},
+                      steps=[{"id": "thought:0", "kind": "thought", "text": "planning"},
+                             {"id": "tool:spawn", "kind": "tool", "status": "done",
+                              "tool": {"name": "mcp__optchat__spawn", "input": {"tasks": [f"Title: {task}\n{task}."]},
+                                       "output": f"- {peer}: started"}},
+                             {"id": "talk:0", "kind": "talk", "text": text}])
+        brain.request("conversation-op", conversation=conversation, idempotency_key=run,
+                      op={"kind": "message.send", "client_msg_id": run, "parts": [{"type": "text", "text": text}]})
+
+    now_ms = stamp * 1000
+    old, new = f"turn:optchat:old:{stamp}", f"turn:optchat:new:{stamp}"
+    reply(old, "OLD reply: starting a1901 on the old task.", "a1901", "Old task pill", now_ms - 3_600_000)
+    # More newer runs than the owner keeps whole (200): turns that spawned no agent.
+    for index in range(210):
+        brain.request("conversation-run-append", conversation=conversation,
+                      run={"id": f"turn:filler:{stamp}:{index}", "status": "done",
+                           "started_at": now_ms - 3_000_000 + index},
+                      steps=[{"id": "thought:0", "kind": "thought", "text": "filler"}])
+    reply(new, "NEW reply: starting a1902 on the new task.", "a1902", "New task pill", now_ms)
+    owner = brain.request("conversation-run", conversation=conversation, run=old)
+
+    def pills():
+        # Each reply's agents row is one row keyed `agent-messages:<group hash>`; the two replies are the
+        # newest ones, so both rows are on screen.
+        keys = [r.get("key", "") for r in drive("rows").get("rows", [])]
+        agents = [k for k in keys if "agent-messages:" in k]
+        return {"old": len(agents) >= 2, "new": len(agents) >= 1, "agent_rows": len(agents), "rows": keys}
+
+    def snap(name):
+        rpc("debug.window_snapshot", {"path": os.path.join(opts.out, f"old-pills-{name}.png")}, timeout=10)
+
+    before = wait(lambda: (p := pills())["new"] and p, 30) or pills()
+    snap("1-before-restart")
+    restart_app()
+    after = wait(lambda: (p := pills())["new"] and p, 60) or pills()
+    # Give a late run read a moment to bring the old pill too, then the shot.
+    after = wait(lambda: (p := pills())["old"] and p, 15) or pills()
+    snap("2-after-restart")
+    result = {"owner_kept_old_run_steps": [s["id"] for s in owner.get("steps", [])],
+              "pills_before_restart": before, "pills_after_restart": after}
+    json.dump(result, open(os.path.join(opts.out, "old-pills.json"), "w"), indent=1)
+    print(json.dumps(result, indent=1), flush=True)
+    if not (after["old"] and after["new"]):
+        sys.exit("FAIL: after a restart a reply lost its agent pill (old-pills.json)")
+
+
 def launch_app():
     global app
     config = os.path.join(SCRATCH, "cmux.json")
@@ -495,6 +555,9 @@ def main():
     if opts.late_turn:
         session = ((rpc("debug.home") or {}).get("chief_owner") or {}).get("session")
         return late_turn(chief_row()["id"], session)
+    if opts.old_pills:
+        session = ((rpc("debug.home") or {}).get("chief_owner") or {}).get("session")
+        return old_pills(chief_row()["id"], session)
     # A warm-up turn, so the measured turn does not include the session start.
     for action, extra in (("focus", {}), ("type", {"text": "Reply with one word: READY."}), ("send", {})):
         rpc("debug.home.drive", {"action": action, **extra})
