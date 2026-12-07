@@ -8849,6 +8849,12 @@ WS_CHECK_STEP_EXIT = re.compile(r" \(exit (-?\d+), ran \d+, skipped \d+, gh call
 # run 43011639090: `every other tools/test_*.py ... [test_ws_deploy_swap.py]`; #4297 at 7c9ae719, run 42997255537).
 WS_CHECK_UNIT = r"(?: \[[^\]\n]+\])?"
 WS_CHECK_SHARD = re.compile(r" \d+/\d+$")  # "[test_lane_place.py 2/4]": a big suite's shard
+# A step ws-check runs in its own process, labelled "ws-check: ..." (leo-workspace tools/ws_check_run.py JSON_STEP),
+# prints only its result line, no group: "ws-check step FAILED: ws-check: every committed JSON file parses (...) [PATH:
+# error] (exit 1, ...)". 2026-12-06: read as a step with a group, every such red was refused "no '##[group]ws-check:
+# every committed JSON file parses ...' line before its result", main's own red too, so it was never excused
+# (leo-workspace#19851, main 17ef48d6 red the same way).
+WS_CHECK_OWN_STEP = "ws-check: "
 # The checkout root a ws-check run's paths start with: fast-checks.yml's workspace, or ws-check-heads.yml's clone.
 WS_CHECK_ROOT = re.compile(r"(?:/[\w.-]+)*/_work/(?:cmuxterm-hq/cmuxterm-hq|_temp/lw)/")
 # A cmux-ci run's run-name (cmuxterm-hq fast-checks.yml): `Fast checks SNAPSHOT`, then ` tests REPO@SHA` (the tested
@@ -9198,12 +9204,18 @@ def ws_check_crash(section: list[str]) -> str | None:
 
 def ws_check_step(lines: list[str], end: int, step: str) -> dict:
     """{"tests", "lines", "failures" ({test: its failure text, unittest_failures'})} for red STEP, whose closing line
-    is LINES[END]; Refused when its output cannot be read."""
+    is LINES[END]: its group's lines, or the result line of ws-check's own groupless step (WS_CHECK_OWN_STEP); Refused
+    when its output cannot be read."""
     start = next((n for n in range(end - 1, -1, -1) if lines[n] in (f"##[group]{step}", f"::group::{step}")), None)
-    if start is None:
-        raise Refused(f"no '##[group]{step}' line before its result")
-    section = [text for text in lines[start + 1:end] if text and text not in ("##[endgroup]", "::endgroup::")]
     code = WS_CHECK_STEP_EXIT.search(lines[end])
+    if start is None and step.startswith(WS_CHECK_OWN_STEP) and code is not None:
+        # ws-check's own in-process check prints no group: its result line, cut at its exit, is all it says (the
+        # finding in its unit, ws_check_run.py json_step), so that line is the step's output, compared as a lint's is.
+        section = [lines[end][:code.start()]]
+    elif start is None:
+        raise Refused(f"no '##[group]{step}' line before its result")
+    else:
+        section = [text for text in lines[start + 1:end] if text and text not in ("##[endgroup]", "::endgroup::")]
     if code is None:
         raise Refused(f"'{step}': its result line names no exit code")
     if int(code[1]) < 0 or int(code[1]) > 128:
