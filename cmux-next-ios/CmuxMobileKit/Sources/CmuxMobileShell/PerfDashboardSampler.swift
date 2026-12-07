@@ -14,7 +14,10 @@
 //   perf.dashboard.port   optional (default 17350 over http, 443 over https)
 // One launch, nothing stored: the launch environment's CMUX_MOBILE_PERF_DASHBOARD=HOST[:PORT].
 // A host ending in `.ts.net` is reached over https (`tailscale serve`); any other over plain http, which
-// the app's `NSAllowsLocalNetworking` allows for IP addresses, `.local` and unqualified names.
+// the app's `NSAllowsLocalNetworking` allows for private IP addresses, `.local` and unqualified names.
+// A tailnet address (100.64.0.0/10) is none of those: App Transport Security refuses URLSession's
+// plain http to it (NSURLErrorDomain -1022, both of Aziz's iPhones, 2026-12-06), so the post to one
+// goes over a plain TCP connection (`PerfDashboardPlainPost`), which that policy does not cover.
 // The collector is `scripts/perf-dashboard.py`. Only numbers, the names above and the build's label
 // leave the phone.
 #if os(iOS) && DEBUG
@@ -22,6 +25,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import Darwin
 import Foundation
+import Network
 import os
 import UIKit
 
@@ -207,6 +211,65 @@ public final class PerfDashboardSampler {
     }
 }
 
+/// A failed post's reason as the log says it: "NSURLErrorDomain -1022".
+struct PerfDashboardPostError: Error, CustomStringConvertible {
+    var domain: String
+    var code: Int
+    var description: String { "\(domain) \(code)" }
+}
+
+/// One `POST` over a plain TCP connection, for a collector at a tailnet address: URLSession's plain
+/// http to 100.64.0.0/10 is refused by App Transport Security, which Network.framework is not under.
+enum PerfDashboardPlainPost {
+    /// An IPv4 literal in 100.64.0.0/10 (Tailscale's range).
+    static func isTailnetAddress(_ host: String) -> Bool {
+        let fields = host.split(separator: ".", omittingEmptySubsequences: false)
+        let parts = fields.compactMap { UInt8($0) }
+        return fields.count == 4 && parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
+    }
+
+    /// Sends `body` to `url` and calls `done` once, on `queue`, with the answer's status (nil: none
+    /// came in 5 s) and the connection's error.
+    static func send(_ body: Data, to url: URL, on queue: DispatchQueue, done: @escaping @Sendable (Int?, (any Error)?) -> Void) {
+        guard let host = url.host, let port = NWEndpoint.Port(rawValue: UInt16(clamping: url.port ?? 80)) else {
+            queue.async { done(nil, nil) }
+            return
+        }
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        let called = OSAllocatedUnfairLock(initialState: false)
+        let finish: @Sendable (Int?, (any Error)?) -> Void = { status, error in
+            let first = called.withLock { was -> Bool in
+                defer { was = true }
+                return !was
+            }
+            guard first else { return }
+            connection.cancel()
+            done(status, error)
+        }
+        let path = url.path.isEmpty ? "/" : url.path
+        let head = "POST \(path) HTTP/1.1\r\nHost: \(host):\(port.rawValue)\r\nContent-Type: application/json\r\n"
+            + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .failed(let error), .waiting(let error): finish(nil, error)
+            case .cancelled: finish(nil, nil)
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+        connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { error in
+            if let error { finish(nil, error) }
+        })
+        // The status line, "HTTP/1.1 200 OK".
+        connection.receive(minimumIncompleteLength: 12, maximumLength: 4096) { data, _, _, error in
+            let line = data.map { String(decoding: $0.prefix(16), as: UTF8.self) } ?? ""
+            let fields = line.split(separator: " ")
+            finish(line.hasPrefix("HTTP/") && fields.count > 1 ? Int(fields[1]) : nil, error)
+        }
+        queue.asyncAfter(deadline: .now() + 5) { finish(nil, PerfDashboardPostError(domain: "timeout", code: 5)) }
+    }
+}
+
 /// The sampler's shared state and its once-a-second work. Every thread reaches the state through one
 /// lock; `sample()` and the upload run on `queue`, never on the main thread.
 final class PerfDashboardCore: Sendable {
@@ -266,10 +329,13 @@ final class PerfDashboardCore: Sendable {
     private let mainThread: thread_act_t
     private let deviceJSON: Data
     private let session: URLSession
+    /// Posts go over a plain TCP connection, not URLSession (a tailnet address; a test can ask for it).
+    private let plainSocket: Bool
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init(endpoint: URL, mainThread: thread_act_t, device: [String: String]) {
+    init(endpoint: URL, mainThread: thread_act_t, device: [String: String], plainSocket: Bool? = nil) {
         self.endpoint = endpoint
+        self.plainSocket = plainSocket ?? PerfDashboardPlainPost.isTailnetAddress(endpoint.host ?? "")
         self.mainThread = mainThread
         deviceJSON = (try? JSONSerialization.data(withJSONObject: device)) ?? Data("{}".utf8)
         let configuration = URLSessionConfiguration.ephemeral
@@ -282,10 +348,11 @@ final class PerfDashboardCore: Sendable {
         session = URLSession(configuration: configuration)
     }
 
-    /// Ends the session on the queue, behind any sample that is running. Called from the main thread
-    /// it could end the session between a sample's start and its post: a task made on an ended session
-    /// raises an Objective-C exception, which ends the app (turning the switch off, or changing the
-    /// host, about one second in a thousand).
+    /// Ends the session on the queue, behind any sample that is running, so no post starts on an
+    /// ended session (the switch off, or the host changed, while a tick is between its start and its
+    /// post). URLSession has raised "Task created in a session that has been invalidated" for that;
+    /// on the iOS 27.2 simulator it does not (the task just fails, 2026-12-06), so this is a guard,
+    /// not the fix of a crash that was reproduced.
     func shutdown() {
         queue.async { [self] in
             state.withLock { $0.stopped = true }
@@ -463,15 +530,10 @@ final class PerfDashboardCore: Sendable {
             body.append(sample)
         }
         body.append(Data("]}".utf8))
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body
         let lock = state
         let log = log
         let target = endpoint.absoluteString
-        session.dataTask(with: request) { _, response, error in
-            let status = (response as? HTTPURLResponse)?.statusCode
+        let done: @Sendable (Int?, (any Error)?) -> Void = { status, error in
             let ok = status.map { (200..<300).contains($0) } ?? false
             let finished = DispatchTime.now().uptimeNanoseconds
             // The first failure and the first success after failures are said once each, so a
@@ -492,12 +554,22 @@ final class PerfDashboardCore: Sendable {
                 return (!ok && before == 0 && !state.stopped, ok && before > 0)
             }
             if firstFailure {
-                let code = (error as NSError?)?.code ?? 0
-                let domain = (error as NSError?)?.domain ?? "http"
-                log.error("perf dashboard: post to \(target, privacy: .public) failed (\(domain, privacy: .public) \(code), status \(status ?? 0)); retrying with a back-off")
+                let text = error.map { String(describing: $0) } ?? "no error"
+                log.error("perf dashboard: post to \(target, privacy: .public) failed (\(text, privacy: .public), status \(status ?? 0)); retrying with a back-off")
             } else if recovered {
                 log.notice("perf dashboard: posts to \(target, privacy: .public) go through again")
             }
+        }
+        if plainSocket {
+            PerfDashboardPlainPost.send(body, to: endpoint, on: queue, done: done)
+            return
+        }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        session.dataTask(with: request) { _, response, error in
+            done((response as? HTTPURLResponse)?.statusCode, error.map { $0 as NSError }.map { PerfDashboardPostError(domain: $0.domain, code: $0.code) })
         }.resume()
     }
 

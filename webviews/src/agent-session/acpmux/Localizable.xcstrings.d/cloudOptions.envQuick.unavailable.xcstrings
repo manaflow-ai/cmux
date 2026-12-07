@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "annotation.selectedText" : {
-      "comment" : "Agent pane: label over an annotation's selected text in the annotations list",
+    "cloudOptions.envQuick.unavailable" : {
+      "comment" : "Agent pane: Cloud options > Environment variables, the environments could not be read",
       "extractionState" : "manual",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Selected text:"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "النص المحدد:"
+            "value" : "تعذرت قراءة بيئات السحابة لديك."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Odabrani tekst:"
+            "value" : "Nije moguće pročitati vaša Cloud okruženja."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Markeret tekst:"
+            "value" : "Dine Cloud-miljøer kunne ikke læses."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ausgewählter Text:"
+            "value" : "Deine Cloud-Umgebungen konnten nicht gelesen werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't read your Cloud environments."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Texto seleccionado:"
+            "value" : "No se pudieron leer tus entornos de Cloud."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Texte sélectionné :"
+            "value" : "Impossible de lire vos environnements Cloud."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Testo selezionato:"
+            "value" : "Impossibile leggere i tuoi ambienti Cloud."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "選択したテキスト:"
+            "value" : "Cloud 環境を読み込めませんでした。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "អត្ថបទដែលបានជ្រើស៖"
+            "value" : "មិនអាចអានបរិស្ថាន Cloud របស់អ្នកបានទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "선택한 텍스트:"
+            "value" : "Cloud 환경을 읽을 수 없습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Markert tekst:"
+            "value" : "Kunne ikke lese Cloud-miljøene dine."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Zaznaczony tekst:"
+            "value" : "Nie udało się odczytać Twoich środowisk Cloud."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Texto selecionado:"
+            "value" : "Não foi possível ler seus ambientes do Cloud."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Выделенный текст:"
+            "value" : "Не удалось прочитать ваши окружения Cloud."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ข้อความที่เลือก:"
+            "value" : "อ่านสภาพแวดล้อม Cloud ของคุณไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Seçilen metin:"
+            "value" : "Cloud ortamlarınız okunamadı."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Виділений текст:"
+            "value" : "Не вдалося прочитати ваші середовища Cloud."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Văn bản đã chọn:"
+            "value" : "Không thể đọc các môi trường Cloud của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "所选文本："
+            "value" : "无法读取你的 Cloud 环境。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "選取的文字："
+            "value" : "無法讀取你的 Cloud 環境。"
           }
         }
       }

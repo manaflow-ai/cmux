@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "annotation.number" : {
-      "comment" : "Agent pane: an annotation's number in the annotations list, e.g. \"1.\"",
+    "cloudOptions.envQuick.addLabel" : {
+      "comment" : "Agent pane: Cloud options > Environment variables, label of the paste field",
       "extractionState" : "manual",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "{number}."
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "إضافة متغيرات"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Dodaj varijable"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Tilføj variabler"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Variablen hinzufügen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add variables"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Añadir variables"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Ajouter des variables"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Aggiungi variabili"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "変数を追加"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "បន្ថែមអថេរ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "변수 추가"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Legg til variabler"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Dodaj zmienne"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Adicionar variáveis"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Добавить переменные"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "เพิ่มตัวแปร"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Değişken ekle"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Додати змінні"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "Thêm biến"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "添加变量"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{number}."
+            "value" : "新增變數"
           }
         }
       }

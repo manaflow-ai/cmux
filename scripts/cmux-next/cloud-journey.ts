@@ -864,6 +864,13 @@ export function installChallengeParams(user: string, install: string, team?: str
   return { user, install, ...(team ? { team } : {}) };
 }
 
+/** The scoped mint, when its team is the team the journey's machines are made in (API_TEAM, the --team the main Api
+ *  sends); else none. Without --team the machine is made in the account's default team, and a shared-team token reads
+ *  it as cloud.machine.not_found (journey-production after cmux#73656, runs 47719151382 and 47720091478). */
+export function scopedInstallForMachines<S extends { team: string }>(scoped: S | undefined, apiTeam: string | undefined): S | undefined {
+  return scoped && apiTeam && scoped.team === apiTeam ? scoped : undefined;
+}
+
 /** Keep the shared-team install token and its expiry when the scoped mint succeeds. */
 export function activeInstallToken<T extends { token: string; expiresAt: number; team?: string }>(install: T, scoped?: { token: string; expiresAt: number; team: string }): T {
   return scoped ? { ...install, ...scoped } : install;
@@ -7683,7 +7690,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       scopedInstall = { token: tok.body.access_token as string, expiresAt: expiresAtMs(Number(tok.body.expires_at)), team: scopedTeam };
       return { value: null, detail: `team ${scopedTeam} via ${via}, minted in ${ms} ms` };
     }).catch(() => undefined);
-    const activeInstall = activeInstallToken(install, scopedInstall);
+    const activeInstall = activeInstallToken(install, scopedInstallForMachines(scopedInstall, api.team));
     const installApi = new Api(backend.api, activeInstall.team ?? team);
     installApi.bearer = activeInstall.token;
     installApi.expiresAt = expiresAtMs(activeInstall.expiresAt);
