@@ -9,7 +9,7 @@ import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMe
 import { authText, type SessionAuth } from "./sessionAuth";
 import { translate } from "./i18n";
 import { settleReact } from "../../../test/support/domTeardown";
-import { modelMenuHeight, modelMenuWidth, setModelMenuHeight, setModelMenuWidth } from "./modelMenuWidth";
+import { modelMenuHeight, modelMenuWidth, roomAround, setModelMenuHeight, setModelMenuWidth } from "./modelMenuWidth";
 
 let QuickModelColumns: typeof import("./QuickModelColumns").QuickModelColumns;
 
@@ -1835,4 +1835,36 @@ test("menuSizeNames: included row notes never widen the menu; only short tags me
     models: [{ ...model("claude", "Opus"), tag: "New" }],
   };
   expect(menuSizeNames([withBadge])).toContain("Opus  New");
+});
+
+test("roomAround: a flex-growing row note (.acpmux-cols-tag) never inflates measured menu chrome", () => {
+  installDom();
+  const makeRow = (withTag: boolean) => {
+    const rowEl = document.createElement("div");
+    rowEl.className = "acpmux-cols-row";
+    rowEl.style.paddingLeft = "8px";
+    rowEl.style.paddingRight = "8px";
+    rowEl.style.columnGap = "6px";
+    Object.defineProperty(rowEl, "clientWidth", { value: 260 });
+    const nameEl = document.createElement("span");
+    nameEl.className = "acpmux-cols-name";
+    nameEl.textContent = "Particle-1 (Lil Cmux)";
+    rowEl.appendChild(nameEl);
+    if (withTag) {
+      const tagEl = document.createElement("span");
+      tagEl.className = "acpmux-cols-tag";
+      tagEl.textContent = "Included · Non-ZDR (1.5x)";
+      tagEl.getBoundingClientRect = () => ({ width: 140 }) as DOMRect;
+      rowEl.appendChild(tagEl);
+    }
+    const checkEl = document.createElement("span");
+    checkEl.className = "acpmux-cols-check";
+    checkEl.getBoundingClientRect = () => ({ width: 14 }) as DOMRect;
+    rowEl.appendChild(checkEl);
+    document.body.appendChild(rowEl);
+    return { rowEl, nameEl };
+  };
+  const plain = makeRow(false);
+  const tagged = makeRow(true);
+  expect(roomAround(tagged.nameEl, 268)).toBe(roomAround(plain.nameEl, 268));
 });
