@@ -22,7 +22,8 @@ struct OneTreeRequestPerConnectTests {
             #expect(after == before, "the kept-tab relaunch sent \(after - before) whole-tree requests of its own")
             // Not the connect's relaunch any more: the tree as it is now.
             _ = try await h.connection.relaunchKeptTabs()
-            #expect(await h.connection.treeRequests == before + 1, "a later relaunch must read the tree again")
+            let later = await h.connection.treeRequests
+            #expect(later == before + 1, "a later relaunch must read the tree again")
         } catch {
             await h.stop()
             throw error
@@ -47,9 +48,11 @@ struct OneTreeRequestPerConnectTests {
         let connection = DaemonConnection(configuration: BranchDaemonHarness.configuration(), endpointProvider: launcher.endpointProvider)
         _ = try await connection.start()
         _ = try await connection.relaunchKeptTabs()
-        #expect(await connection.treeRequests == 1, "the relaunch sent \(await connection.treeRequests) whole-tree requests")
+        let afterRelaunch = await connection.treeRequests
+        #expect(afterRelaunch == 1, "the relaunch sent \(afterRelaunch) whole-tree requests")
         let snapshot = try await connection.snapshot()
-        #expect(await connection.treeRequests == 1, "the store's snapshot after the relaunch sent a whole-tree request of its own")
+        let afterSnapshot = await connection.treeRequests
+        #expect(afterSnapshot == 1, "the store's snapshot after the relaunch sent a whole-tree request of its own")
         #expect(snapshot.tree.workspaces.count >= 0)
         _ = await connection.endSessionsAndStop(keepingLayout: false)
     }
