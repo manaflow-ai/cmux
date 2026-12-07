@@ -82,10 +82,10 @@ fn nice_floor_and_clear_darwin_bg_spawn_suspended_and_resume() {
     // SAFETY: reads this process's nice.
     let ours = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
     let target = ours.max(11);
-    let mut cmd = Command::new("/usr/bin/nice");
-    cmd.nice_floor(target).clear_darwin_bg();
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "ps -o nice= -p $$"]).nice_floor(target).clear_darwin_bg();
     let out = cmd.output().unwrap();
-    assert!(out.status.success());
+    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
     let got: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
     assert_eq!(got, target);
 }
