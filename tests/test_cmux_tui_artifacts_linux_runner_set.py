@@ -93,15 +93,15 @@ NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight
 # Trunk runs go ahead of pull request jobs (Leo, 2026-12-05: "fix it then"; nightly-next sat 17 commits behind while
 # feat-cmux-next's keep-feat-channel and supersede-feat-runs queued 25-31 min on cmux-linux behind PR gate jobs). Every
 # other one-label job of this workflow takes the same nightly pin; a re-run and any other branch keep cmux-linux.
-NIGHTLY_TAIL_JOBS = ("supersede-feat-runs", "fixit-handoff", "record-input-pass", "publish-ref-notice", "sentry-dsyms",
+NIGHTLY_TAIL_JOBS = ("next-feat-build", "fixit-handoff", "record-input-pass", "publish-ref-notice", "sentry-dsyms",
                      "rerun-deferred-commits", "publish-windows", "publish-tree-windows", "publish-tree-tested",
                      "request-team-signed-tree", "keep-feat-channel", "point-feat-channel", "point-windows-channel",
                      "sweep-commit-manifests", "sweep-pending-tree-notify", "sign-nightly-linux-release",
                      "point-machine-channel", "point-mac-live-channel", "request-image-roll", "request-nightly-next",
                      "notify-unpublished-tree", "drop-build-artifacts")
 NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS + NIGHTLY_TAIL_JOBS
-# #75617: vars.CMUX_TUI_NIGHTLY_RUNNER overrides the pin's label; unset, the pin is the nightly label.
-NIGHTLY_ARM = "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && (vars.CMUX_TUI_NIGHTLY_RUNNER || 'cmux-gcp-nightly-x64') || "
+# #75673: the nightly path's pin is the nightly label itself on every attempt (the workflow reads no override).
+NIGHTLY_ARM = "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || "
 # #75561: a compound cmux-linux route reads the Linux overflow switch ahead of its one label.
 OVERFLOW_READ = "vars.CI_OVERFLOW_LINUX || "
 # Runner variables these routes read that the repository leaves unset: the overrides (#75617) and the overflow

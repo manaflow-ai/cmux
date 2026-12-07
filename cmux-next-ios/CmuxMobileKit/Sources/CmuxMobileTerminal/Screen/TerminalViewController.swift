@@ -3,6 +3,7 @@ import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileSupport
 import CmuxMobileTransport
+import CmuxSurfaceLatency
 import GhosttyNextKit
 import SwiftUI
 import UIKit
@@ -356,6 +357,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The launch marks' first typed key and its echo on screen (`LaunchMarks`).
     private var firstEcho = TerminalFirstEcho()
 
+    /// Echo, visible and render latency of this terminal for the `terminal_*` latency surfaces
+    /// (OBSERVABILITY.md): a few timestamps per key, nothing allocated, the sink hears only an
+    /// echo, a frame or a sampled batch.
+    private let latencyMeter = TerminalLatencyMeter()
+
     #if DEBUG
     /// Rig echo probe and text export (`-CmuxMobileTermProbe`, G-08/G-09).
     private lazy var devProbe: TerminalDevProbe? = TerminalDevProbe.isEnabled
@@ -414,6 +420,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     isolated deinit {
+        latencyMeter.flush()
         outputLink?.invalidate()
         hiddenFeed?.cancel()
         followFallback?.invalidate()
@@ -795,6 +802,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // "Keys typed while your Mac was unreachable" notice.
             if surface.isEncodingUserInput {
                 model.session.send(data)
+                // A key the session took and the Mac will answer (not refused, not held for a reattach).
+                if model.connectionState.isAttached, !inputRefused { latencyMeter.keyTyped() }
                 // The launch marks' key: one the session took (not refused, not held for a
                 // reattach), in the one terminal whose echo is then tracked (the marks are per process).
                 if model.connectionState.isAttached, !inputRefused, !LaunchMarks.shared.has("terminal_key_sent"),
@@ -1199,7 +1208,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // Only the last answer queued is drawn: the replay gate counts
             // the replay after the last reset, and the older ones' resets
             // would end it early.
+            let queuedBefore = self.output.pendingBytes
             self.output.keepLastStaleAnswer()
+            self.latencyMeter.dropped(bytes: queuedBefore - self.output.pendingBytes)
             self.output.clearStale()
             self.scheduleOutput()
             if self.freezeView != nil, self.model.isTUI, self.heldFrameMayGo() { self.unfreeze() }
@@ -1571,6 +1582,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         switch event {
         case .output(let data):
+            latencyMeter.outputArrived(bytes: data.count)
             let isReset = data == Self.mirrorReset
             if isReset {
                 sizingLog.notice("mirror reset cause=session-reset (the session's replay follows)")
@@ -1610,6 +1622,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // shift and the artifact scan happen once per display frame.
             model.ingest(event)
             output.append(data)
+            latencyMeter.queueDepth(bytes: output.pendingBytes)
             if !outputPaused, output.isOverHighWater {
                 outputPaused = true
                 model.session.setOutputPaused(true)
@@ -1632,7 +1645,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if stale {
                 sizingLog.notice("answer \(columns, privacy: .public)x\(rows, privacy: .public) is for an older resize: it waits for the newest")
                 armStaleAnswerExpiry()
-            } else if output.dropStaleAnswers() > 0 {
+            } else if case let droppedBytes = output.dropStaleAnswers(), droppedBytes > 0 {
+                latencyMeter.dropped(bytes: droppedBytes)
                 sizingLog.notice("older answers dropped: the newest one is \(columns, privacy: .public)x\(rows, privacy: .public)")
                 // A dropped grid may have been the one the keyboard hold
                 // waits for: the hold is judged again for the newest.
@@ -1806,6 +1820,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                     transform = nil
                 }
                 let raw = data.count
+                let parseBegan = latencyMeter.batchBegan()
                 #if DEBUG
                 let traced = TerminalLatencyTrace.shared.isTraced(model.session)
                 if traced { TerminalLatencyTrace.hit(.fed, data: data) }
@@ -1815,6 +1830,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                     #if DEBUG
                     if traced { TerminalLatencyTrace.hit(.gparsed, bytes: raw) }
                     #endif
+                    self.latencyMeter.batchParsed(since: parseBegan)
                     self.measured("output-batch") { self.outputProcessed(raw) }
                 }
             }
@@ -2773,6 +2789,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// against the previous frame's rows for the candidate shifts (none, the
     /// last report, the last request), and the best match places it.
     private func surfacePresented() {
+        latencyMeter.framePresented()
         #if DEBUG
         if TerminalLatencyTrace.shared.isTraced(model.session) { TerminalLatencyTrace.hit(.present) }
         #endif

@@ -1,4 +1,5 @@
 import CmuxMobileTransport
+import CmuxSurfaceLatency
 import enum CmuxMobileModel.UserFacingError
 import CoreGraphics
 import Foundation
@@ -175,6 +176,19 @@ public final class StreamedBrowserModel: BrowserTabState {
     public var host: String { Self.displayHost(url) }
 
     @ObservationIgnored public let decoder = BrowserVideoDecoder()
+    /// What this stream shows, for the `stream_*` latency surfaces (OBSERVABILITY.md): a Mac
+    /// browser page (the default), a Mac phone tab's simulator, or a Cloud machine's desktop.
+    /// The directory sets it when it makes the model.
+    @ObservationIgnored var streamKind: StreamKind = .browser {
+        didSet { quality = StreamQualityTracker(kind: streamKind, mode: .onChange) }
+    }
+    /// Start, fps, freezes, decode drops, bitrate and frame age of this stream while it is on
+    /// screen, as numbers in memory; they leave as a summary when the page is hidden or closed,
+    /// and once a minute from a frame.
+    @ObservationIgnored private var quality = StreamQualityTracker(kind: .browser, mode: .onChange)
+    @ObservationIgnored private var qualityFlushedAt: UInt64 = 0
+    @ObservationIgnored var latency: SurfaceLatencyReporter = .shared
+    static let qualityFlushInterval: UInt64 = 60_000_000_000
     @ObservationIgnored let wire = RemoteBrowserWire()
     @ObservationIgnored private let open: @Sendable (_ sink: any BrowserStreamSink, _ tab: String, _ url: URL?) async throws -> any BrowserStreamConnection
     @ObservationIgnored private var connection: (any BrowserStreamConnection)?
@@ -306,6 +320,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         guard connection == nil, !connecting, screen != nil else { return }
         connecting = true
         canReopen = false
+        quality.requested(at: latency.now())
         phase = reconnecting ? .waiting(Self.reconnectingText) : .connecting
         let sink = Sink(model: self)
         self.sink = sink
@@ -373,6 +388,11 @@ public final class StreamedBrowserModel: BrowserTabState {
         // Hidden (another tab shown, the workspace left): its card shows the
         // page as it was last seen, not as it was when the grid last showed.
         if !visible, showsPicture, !isFrozen { takeSnapshot() }
+        // A stream nobody sees is not frozen: its window goes out and its quiet is forgotten.
+        if !visible {
+            flushQuality()
+            quality.pause()
+        }
         updateWatch()
         // Shown again (on screen, app active) with its stream gone: open it.
         if visible { reconnect() }
@@ -392,6 +412,7 @@ public final class StreamedBrowserModel: BrowserTabState {
     }
 
     public func close() {
+        flushQuality()
         closedForGood = true
         connection?.close()
         connection = nil
@@ -602,8 +623,30 @@ public final class StreamedBrowserModel: BrowserTabState {
             meter.trackRecovered = stats.trackPacketsRecovered
         }
         self.meter = meter
+        noteQuality(shown, meter: meter)
         if meter.frames % 30 == 1 {
             log.info("browser \(self.tab, privacy: .public): \(meter.fps) fps \(meter.kbps) kbps latency \(meter.latencyMillis ?? -1, format: .fixed(precision: 1)) ms decode \(meter.decodeMillis, format: .fixed(precision: 1)) ms \(meter.width)x\(meter.height) via \(meter.carrier, privacy: .public) dropped \(meter.trackDropped) recovered \(meter.trackRecovered)")
+        }
+    }
+
+    /// One shown picture for the `stream_*` latency surfaces: the first is the start time, the
+    /// rest feed the window's fps, freezes, drops and bitrate (all in memory).
+    private func noteQuality(_ shown: BrowserVideoDecoder.Shown, meter: Meter) {
+        guard visible else { return }
+        let now = latency.now()
+        let result = quality.frame(at: now, hostAgeMicros: shown.latencyMicros)
+        let op = streamKind.rawValue
+        if let startMs = result.startMs {
+            latency.emit(surface: .streamStart, op: op, nanos: UInt64(max(0, startMs) * 1_000_000), outcome: .ok)
+        }
+        // Only a host that stamps frames gives an age (`BrowserVideoDecoder.Shown.latencyMicros`).
+        if let ageMs = result.frameAgeMs {
+            latency.emit(surface: .streamFrameAge, op: op, nanos: UInt64(max(0, ageMs) * 1_000_000), outcome: .ok)
+        }
+        quality.decodeDrops(total: Double(meter.trackDropped))
+        quality.bitrate(kbps: Double(meter.kbps), at: now)
+        if now &- qualityFlushedAt >= Self.qualityFlushInterval {
+            if qualityFlushedAt != 0 { flushQuality() } else { qualityFlushedAt = now }
         }
     }
 
@@ -967,7 +1010,18 @@ public final class StreamedBrowserModel: BrowserTabState {
 
     func input(_ event: Data, mustDeliver: Bool = true) {
         try? connection?.send(input: event, mustDeliver: mustDeliver)
-        if connection != nil { watchdog.inputSent(at: .now) }
+        if connection != nil {
+            watchdog.inputSent(at: .now)
+            // Input is when a page is meant to answer: a picture later than 300 ms is a freeze.
+            if visible { quality.expectFrames(at: latency.now()) }
+        }
+    }
+
+    /// Sends the stream's quality summary (see ``quality``) and starts a new window.
+    private func flushQuality() {
+        let now = latency.now()
+        qualityFlushedAt = now
+        if let summary = quality.takeSummary(at: now) { latency.emitSummary(summary) }
     }
 
     // MARK: Watchdog
