@@ -108,7 +108,7 @@ fn a_pinned_group_of_the_machine_goes_with_all_its_members() {
     let mut other = Item::workspace(WorkspaceRef::new(GONE, "g6"), PINNED_SECTION_ID);
     other.parent = Some("grp_pinned".into());
     other.order = "b".into();
-    // A group holds one machine's workspaces: every member goes, so the group does.
+    // Every member of the gone machine goes; an emptied group goes with them.
     apply_in_place(&mut doc, &[Op::ItemPut { item: other }], &mut minter()).expect("put");
     apply_in_place(&mut doc, &[forget(GONE)], &mut minter()).expect("forget");
     assert!(doc.item("grp_pinned").is_none());

@@ -98,7 +98,11 @@ pub struct Batch<'d> {
 
 impl Drop for Batch<'_> {
     fn drop(&mut self) {
-        restore(self.doc, std::mem::take(&mut self.items), std::mem::take(&mut self.sections));
+        restore(
+            self.doc,
+            std::mem::take(&mut self.items),
+            std::mem::take(&mut self.sections),
+        );
     }
 }
 
@@ -133,7 +137,12 @@ fn restore(
 impl<'d> Batch<'d> {
     pub fn new(doc: &'d mut Doc) -> Self {
         let start_revision = doc.revision;
-        Batch { doc, start_revision, items: HashMap::new(), sections: HashMap::new() }
+        Batch {
+            doc,
+            start_revision,
+            items: HashMap::new(),
+            sections: HashMap::new(),
+        }
     }
 
     pub fn doc(&self) -> &Doc {
@@ -143,14 +152,20 @@ impl<'d> Batch<'d> {
     /// Apply `ops` in order and check the rows they touched; a refusal
     /// restores those rows.
     pub fn apply(&mut self, ops: &[Op], mint: &mut dyn FnMut() -> ItemId) -> Result<(), Refusal> {
-        let mut tx = Tx { doc: &mut *self.doc, items: HashMap::new(), sections: HashMap::new() };
+        let mut tx = Tx {
+            doc: &mut *self.doc,
+            items: HashMap::new(),
+            sections: HashMap::new(),
+        };
         let result = ops
             .iter()
             .try_for_each(|op| apply_op(&mut tx, op, mint))
             .and_then(|()| check::touched(tx.doc, &tx.items, &tx.sections));
         match result {
             Ok(()) => {
-                let Tx { items, sections, .. } = tx;
+                let Tx {
+                    items, sections, ..
+                } = tx;
                 for (id, old) in items {
                     self.items.entry(id).or_insert(old);
                 }
@@ -185,7 +200,9 @@ impl<'d> Batch<'d> {
                 None => applied.changes.deleted_sections.push(id.clone()),
             }
             applied.inverse.push(match old {
-                Some(section) => Op::SectionPut { section: section.clone() },
+                Some(section) => Op::SectionPut {
+                    section: section.clone(),
+                },
                 None => Op::SectionDelete { id: id.clone() },
             });
         }
@@ -224,13 +241,15 @@ pub(super) struct Tx<'a> {
 impl Tx<'_> {
     pub(super) fn touch_item(&mut self, id: &str) {
         if !self.items.contains_key(id) {
-            self.items.insert(id.to_string(), self.doc.item(id).cloned());
+            self.items
+                .insert(id.to_string(), self.doc.item(id).cloned());
         }
     }
 
     pub(super) fn touch_section(&mut self, id: &str) {
         if !self.sections.contains_key(id) {
-            self.sections.insert(id.to_string(), self.doc.section(id).cloned());
+            self.sections
+                .insert(id.to_string(), self.doc.section(id).cloned());
         }
     }
 
@@ -275,7 +294,9 @@ impl Tx<'_> {
 
 fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<(), Refusal> {
     // A stale op applies to the document as it is now ([`super::stale`]); nothing left to do is no refusal.
-    let Some(op) = super::stale::rebase(tx.doc, op) else { return Ok(()) };
+    let Some(op) = super::stale::rebase(tx.doc, op) else {
+        return Ok(());
+    };
     match op.as_ref() {
         Op::Move { items, to } => {
             place(tx, items, to)?;
@@ -288,8 +309,12 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
         Op::ItemAdd { item, to } => add_item(tx, item, to, mint),
         Op::ItemRemove { id } => {
             let item = tx.doc.item(id).ok_or(Refusal::UnknownItem)?;
-            let children: Vec<ItemId> =
-                tx.doc.descendants(item).into_iter().map(|child| child.id.clone()).collect();
+            let children: Vec<ItemId> = tx
+                .doc
+                .descendants(item)
+                .into_iter()
+                .map(|child| child.id.clone())
+                .collect();
             for child in children {
                 tx.remove_item(&child);
             }
@@ -308,7 +333,15 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
             Ok(())
         }
         Op::SectionRemove { id } => remove_section(tx, id),
-        Op::GroupCreate { id, name, color, icon, profile, items, to } => {
+        Op::GroupCreate {
+            id,
+            name,
+            color,
+            icon,
+            profile,
+            items,
+            to,
+        } => {
             validate_title(name)?;
             let id = id.clone().unwrap_or_else(&mut *mint);
             ensure_new_id(tx.doc, &id)?;
@@ -331,7 +364,9 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
                     }
                 }
             };
-            tx.doc.section(&target.section).ok_or(Refusal::UnknownSection)?;
+            tx.doc
+                .section(&target.section)
+                .ok_or(Refusal::UnknownSection)?;
             tx.put_item(Item::new(
                 &id,
                 &target.section,
@@ -355,7 +390,14 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
             Ok(())
         }
         Op::GroupUpdate { id, patch } => tx.edit_item(id, |item| {
-            let Body::Group { name, color, icon, collapsed, profile } = &mut item.body else {
+            let Body::Group {
+                name,
+                color,
+                icon,
+                collapsed,
+                profile,
+            } = &mut item.body
+            else {
                 return Err(Refusal::InvalidValue);
             };
             if let Some(new_name) = &patch.name {
@@ -386,7 +428,8 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
                 Patch::Set(value) => {
                     match GroupSort::read(value).ok_or(Refusal::InvalidValue)?.value() {
                         Some(stored) => {
-                            item.extra.insert(GROUP_SORT_KEY.into(), Value::String(stored.into()));
+                            item.extra
+                                .insert(GROUP_SORT_KEY.into(), Value::String(stored.into()));
                         }
                         None => {
                             item.extra.remove(GROUP_SORT_KEY);
@@ -401,8 +444,13 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
                 }
                 Patch::Set(value) => {
                     let cap = crate::sidebar_caps::read_cap(value).ok_or(Refusal::InvalidValue)?;
-                    let stored = if cap == 0 { "all".to_string() } else { cap.to_string() };
-                    item.extra.insert(GROUP_ROW_LIMIT_KEY.into(), Value::String(stored));
+                    let stored = if cap == 0 {
+                        "all".to_string()
+                    } else {
+                        cap.to_string()
+                    };
+                    item.extra
+                        .insert(GROUP_ROW_LIMIT_KEY.into(), Value::String(stored));
                 }
             }
             match patch.revealed {
@@ -414,7 +462,8 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
                     if !(1..=MAX_GROUP_REVEALED).contains(&rows) {
                         return Err(Refusal::InvalidValue);
                     }
-                    item.extra.insert(GROUP_REVEALED_KEY.into(), Value::from(rows));
+                    item.extra
+                        .insert(GROUP_REVEALED_KEY.into(), Value::from(rows));
                 }
             }
             Ok(())
@@ -426,11 +475,19 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
             }
             let section = group.section.clone();
             let parent = group.parent.clone();
-            let children: Vec<ItemId> =
-                tx.doc.list(&section, Some(id.as_str())).map(|child| child.id.clone()).collect();
+            let children: Vec<ItemId> = tx
+                .doc
+                .list(&section, Some(id.as_str()))
+                .map(|child| child.id.clone())
+                .collect();
             if !children.is_empty() {
                 // Into the ungrouped group's own place: its parent group, or the top level.
-                let to = Target { section, parent, after: Some(id.clone()), ..Target::default() };
+                let to = Target {
+                    section,
+                    parent,
+                    after: Some(id.clone()),
+                    ..Target::default()
+                };
                 place(tx, &children, &to)?;
             }
             tx.remove_item(id);
@@ -566,7 +623,9 @@ pub(super) fn neighbors(
 ) -> Result<(Option<ListEntry>, Option<ListEntry>), Refusal> {
     let skip = |id: &str| moved.contains(id);
     let empty = std::collections::BTreeSet::new();
-    let list = doc.list_entries(&to.section, to.parent.as_deref()).unwrap_or(&empty);
+    let list = doc
+        .list_entries(&to.section, to.parent.as_deref())
+        .unwrap_or(&empty);
     let anchor = |id: &ItemId| -> Result<ListEntry, Refusal> {
         let item = doc
             .item(id)
@@ -616,7 +675,6 @@ pub(super) fn validate_placement(
         return Err(Refusal::ProviderOwned);
     }
     let target_machine = section.kind.machine().map(str::to_string);
-    let mut parent_machine = None;
     let mut parent_level = 0;
     if let Some(parent) = &to.parent {
         let group = doc.item(parent).ok_or(Refusal::UnknownItem)?;
@@ -625,22 +683,15 @@ pub(super) fn validate_placement(
         }
         // Not into itself or anything under a moved group.
         if moved_set.contains(parent)
-            || doc.ancestors(group).iter().any(|ancestor| moved_set.contains(&ancestor.id))
+            || doc
+                .ancestors(group)
+                .iter()
+                .any(|ancestor| moved_set.contains(&ancestor.id))
         {
             return Err(Refusal::InvalidTarget);
         }
         parent_level = doc.group_level(group);
-        let root = doc.root(group);
-        parent_machine = doc
-            .descendants(root)
-            .into_iter()
-            .filter(|child| {
-                !moved_set.contains(&child.id)
-                    && !doc.ancestors(child).iter().any(|a| moved_set.contains(&a.id))
-            })
-            .find_map(|child| child.body.workspace().map(|r| r.session_id.clone()));
     }
-    let mut moved_machine: Option<String> = None;
     for id in moved {
         let item = doc.item(id).ok_or(Refusal::UnknownItem)?;
         if to.parent.is_some()
@@ -649,18 +700,16 @@ pub(super) fn validate_placement(
         {
             return Err(Refusal::Nesting);
         }
-        if let Some(machine) = doc.item_machine(item) {
-            if target_machine.as_ref().is_some_and(|target| *target != machine)
-                || parent_machine.as_ref().is_some_and(|group| *group != machine)
-            {
-                return Err(Refusal::CrossMachine);
-            }
-            if to.parent.is_some() {
-                match &moved_machine {
-                    Some(previous) if *previous != machine => return Err(Refusal::CrossMachine),
-                    _ => moved_machine = Some(machine),
-                }
-            }
+        // Loose in a machine's section: only that machine's workspace. A group holds workspaces
+        // of any machine (each keeps its own), so a group, and anything into a group, lands anywhere.
+        if to.parent.is_none()
+            && item.body.workspace().is_some()
+            && let Some(machine) = doc.item_machine(item)
+            && target_machine
+                .as_ref()
+                .is_some_and(|target| *target != machine)
+        {
+            return Err(Refusal::CrossMachine);
         }
     }
     Ok(())
@@ -681,8 +730,10 @@ pub(super) fn place(tx: &mut Tx, ids: &[ItemId], to: &Target) -> Result<(), Refu
     validate_placement(tx.doc, &moved, &moved_set, to)?;
     // Archived items list last (archiving-DESIGN.md): a run that mixes both
     // goes in two steps, and each keeps to its side.
-    let (archived, unarchived): (Vec<ItemId>, Vec<ItemId>) =
-        moved.iter().cloned().partition(|id| tx.doc.item(id).is_some_and(Item::archived));
+    let (archived, unarchived): (Vec<ItemId>, Vec<ItemId>) = moved
+        .iter()
+        .cloned()
+        .partition(|id| tx.doc.item(id).is_some_and(Item::archived));
     if !archived.is_empty() && !unarchived.is_empty() {
         place(tx, &unarchived, to)?;
         return place(tx, &archived, to);
@@ -727,8 +778,10 @@ fn pinned_side(
         .as_ref()
         .and_then(|high| siblings.iter().position(|entry| *entry == high))
         .unwrap_or(siblings.len());
-    let run =
-        siblings.iter().filter(|(_, id)| doc.item(id).is_some_and(Item::pinned_in_group)).count();
+    let run = siblings
+        .iter()
+        .filter(|(_, id)| doc.item(id).is_some_and(Item::pinned_in_group))
+        .count();
     let clamped = if pinned { at.min(run) } else { at.max(run) };
     if clamped == at {
         return Ok(to.clone());
@@ -750,22 +803,34 @@ fn place_run(
     to: &Target,
 ) -> Result<(), Refusal> {
     let (low, high) = neighbors(tx.doc, to, moved_set)?;
-    let (low_key, high_key) =
-        (low.as_ref().map(|e| e.0.as_str()), high.as_ref().map(|e| e.0.as_str()));
+    let (low_key, high_key) = (
+        low.as_ref().map(|e| e.0.as_str()),
+        high.as_ref().map(|e| e.0.as_str()),
+    );
     let keys = order_key::sequence(low_key, high_key, moved.len());
     let mut assignments: Vec<(ItemId, String)> = moved.iter().cloned().zip(keys).collect();
     if order_key::needs_spread(low_key, high_key)
-        || assignments.iter().any(|(_, key)| key.len() > MAX_ORDER_KEY_CHARS)
+        || assignments
+            .iter()
+            .any(|(_, key)| key.len() > MAX_ORDER_KEY_CHARS)
     {
         // Renumber this one sibling list (rare: keys grew too long, or old
         // keys were out of order).
         let siblings: Vec<ListEntry> = tx
             .doc
             .list_entries(&to.section, to.parent.as_deref())
-            .map(|set| set.iter().filter(|(_, id)| !moved_set.contains(id)).cloned().collect())
+            .map(|set| {
+                set.iter()
+                    .filter(|(_, id)| !moved_set.contains(id))
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default();
         let at = match &high {
-            Some(high) => siblings.iter().position(|entry| entry == high).unwrap_or(siblings.len()),
+            Some(high) => siblings
+                .iter()
+                .position(|entry| entry == high)
+                .unwrap_or(siblings.len()),
             None => siblings.len(),
         };
         let run: Vec<ItemId> = siblings[..at]
@@ -774,7 +839,11 @@ fn place_run(
             .chain(moved.iter().cloned())
             .chain(siblings[at..].iter().map(|(_, id)| id.clone()))
             .collect();
-        assignments = run.iter().cloned().zip(order_key::spread(run.len())).collect();
+        assignments = run
+            .iter()
+            .cloned()
+            .zip(order_key::spread(run.len()))
+            .collect();
     }
     // Where each moved group's subtree is now, before the group moves.
     let subtrees: Vec<(Vec<ItemId>, SectionId)> = moved
@@ -800,8 +869,10 @@ fn place_run(
         .filter_map(|id| tx.doc.item(id))
         .filter(|item| enters_band && (item.section != PINNED_SECTION_ID || item.parent.is_some()))
         .map(|item| {
-            let after =
-                tx.doc.list_entries(&item.section, item.parent.as_deref()).and_then(|set| {
+            let after = tx
+                .doc
+                .list_entries(&item.section, item.parent.as_deref())
+                .and_then(|set| {
                     Doc::entry_before(set, &(item.order.clone(), item.id.clone()), &|id| {
                         moved_set.contains(id)
                     })
@@ -866,7 +937,10 @@ pub(super) fn ensure_machine_section(tx: &mut Tx, session: &str) -> SectionId {
         .filter(|s| s.kind.machine().is_some() && s.region == section.region)
         .max_by(|a, b| a.order.cmp(&b.order))
         .map(|s| s.id.clone());
-    let place = SectionPlace { after: last_machine, ..SectionPlace::default() };
+    let place = SectionPlace {
+        after: last_machine,
+        ..SectionPlace::default()
+    };
     let _ = place_section(tx, &mut section, &place);
     let id = section.id.clone();
     tx.put_section(section);
@@ -878,7 +952,14 @@ fn ensure_pinned_section(tx: &mut Tx) {
         return;
     }
     let mut section = Section::pinned();
-    let _ = place_section(tx, &mut section, &SectionPlace { index: Some(0), ..Default::default() });
+    let _ = place_section(
+        tx,
+        &mut section,
+        &SectionPlace {
+            index: Some(0),
+            ..Default::default()
+        },
+    );
     tx.put_section(section);
 }
 
@@ -914,14 +995,18 @@ fn adopt(tx: &mut Tx, refs: &[WorkspaceRef], to: Option<&Target>) -> Result<(), 
         }
         // Resolve an item placed by workspace key before its id was known.
         if let Some(key) = reference.placement_ref()
-            && let Some(id) =
-                tx.doc.placement_item(&reference.session_id, key).map(|item| item.id.clone())
+            && let Some(id) = tx
+                .doc
+                .placement_item(&reference.session_id, key)
+                .map(|item| item.id.clone())
         {
             let mut resolved = reference.clone();
             resolved.extra.remove("unresolved");
             resolved.extra.insert("workspace_ref".into(), key.into());
             tx.edit_item(&id, |item| {
-                item.body = Body::Workspace { reference: resolved };
+                item.body = Body::Workspace {
+                    reference: resolved,
+                };
                 Ok(())
             })?;
             continue;
@@ -949,8 +1034,14 @@ fn adopt(tx: &mut Tx, refs: &[WorkspaceRef], to: Option<&Target>) -> Result<(), 
 
 fn close(tx: &mut Tx, refs: &[WorkspaceRef]) {
     for reference in refs {
-        let Some(item) = tx.doc.workspace_item(reference).cloned() else { continue };
-        if tx.doc.section(&item.section).is_some_and(|section| section.keeps_closed) {
+        let Some(item) = tx.doc.workspace_item(reference).cloned() else {
+            continue;
+        };
+        if tx
+            .doc
+            .section(&item.section)
+            .is_some_and(|section| section.keeps_closed)
+        {
             continue;
         }
         tx.remove_item(&item.id);
@@ -960,7 +1051,9 @@ fn close(tx: &mut Tx, refs: &[WorkspaceRef]) {
             if tx.doc.list_len(&item.section, Some(parent.as_str())) != 0 {
                 break;
             }
-            let Some(group) = tx.doc.item(&parent) else { break };
+            let Some(group) = tx.doc.item(&parent) else {
+                break;
+            };
             emptied = group.parent.clone();
             tx.remove_item(&parent);
         }
@@ -972,13 +1065,18 @@ fn close(tx: &mut Tx, refs: &[WorkspaceRef]) {
 /// with the groups there that it leaves empty. One pass over the items: it
 /// runs once per machine that went away, never per interaction.
 fn forget_machine(tx: &mut Tx, session: &str) {
-    let section = tx.doc.machine_section(session).map(|section| section.id.clone());
+    let section = tx
+        .doc
+        .machine_section(session)
+        .map(|section| section.id.clone());
     let mut gone: Vec<ItemId> = Vec::new();
     let mut parents: Vec<(SectionId, ItemId)> = Vec::new();
     for item in tx.doc.items_unordered() {
         let in_section = section.as_deref() == Some(item.section.as_str());
-        let placed_elsewhere =
-            item.body.workspace().is_some_and(|reference| reference.session_id == session);
+        let placed_elsewhere = item
+            .body
+            .workspace()
+            .is_some_and(|reference| reference.session_id == session);
         if !in_section && !placed_elsewhere {
             continue;
         }
@@ -995,7 +1093,9 @@ fn forget_machine(tx: &mut Tx, session: &str) {
     for (section, parent) in parents {
         let mut emptied = Some(parent);
         while let Some(parent) = emptied {
-            let Some(group) = tx.doc.item(&parent) else { break };
+            let Some(group) = tx.doc.item(&parent) else {
+                break;
+            };
             if tx.doc.list_len(&section, Some(parent.as_str())) != 0 {
                 break;
             }
@@ -1036,7 +1136,10 @@ fn update_item(tx: &mut Tx, id: &str, patch: &ItemPatch) -> Result<(), Refusal> 
             }
         }
         if !patch.title.is_keep() || !patch.icon_url.is_keep() {
-            let Body::Url { title, icon_url, .. } = &mut item.body else {
+            let Body::Url {
+                title, icon_url, ..
+            } = &mut item.body
+            else {
                 return Err(Refusal::InvalidValue);
             };
             patch.title.apply(title);
@@ -1165,11 +1268,16 @@ pub(super) fn place_section(
         .collect();
     siblings.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     let position = match (&place.before, &place.after, place.index) {
-        (Some(anchor), _, _) => {
-            siblings.iter().position(|(id, _)| id == anchor).ok_or(Refusal::InvalidTarget)?
-        }
+        (Some(anchor), _, _) => siblings
+            .iter()
+            .position(|(id, _)| id == anchor)
+            .ok_or(Refusal::InvalidTarget)?,
         (None, Some(anchor), _) => {
-            siblings.iter().position(|(id, _)| id == anchor).ok_or(Refusal::InvalidTarget)? + 1
+            siblings
+                .iter()
+                .position(|(id, _)| id == anchor)
+                .ok_or(Refusal::InvalidTarget)?
+                + 1
         }
         (None, None, Some(index)) => index.clamp(0, siblings.len() as i64) as usize,
         (None, None, None) => siblings.len(),
@@ -1202,15 +1310,20 @@ fn remove_section(tx: &mut Tx, id: &str) -> Result<(), Refusal> {
     }
     let top: Vec<ItemId> = tx.doc.list(id, None).map(|item| item.id.clone()).collect();
     for item_id in top {
-        let Some(item) = tx.doc.item(&item_id) else { continue };
+        let Some(item) = tx.doc.item(&item_id) else {
+            continue;
+        };
         match tx.doc.item_machine(item) {
             Some(machine) => {
                 let target = ensure_machine_section(tx, &machine);
                 place(tx, std::slice::from_ref(&item_id), &Target::end(&target))?;
             }
             None => {
-                let children: Vec<ItemId> =
-                    tx.doc.list(id, Some(item_id.as_str())).map(|child| child.id.clone()).collect();
+                let children: Vec<ItemId> = tx
+                    .doc
+                    .list(id, Some(item_id.as_str()))
+                    .map(|child| child.id.clone())
+                    .collect();
                 for child in children {
                     tx.remove_item(&child);
                 }

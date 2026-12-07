@@ -18,7 +18,7 @@
 //! and a workspace's creator runs on its machine.
 
 use super::{
-    Intent, Location, Member, Node, Position, Section, SectionId, Workspace, can_place,
+    Intent, Location, Member, Node, Position, Section, SectionId, Workspace, can_join, can_place,
     remove_workspaces, tree_order, wire, workspace,
 };
 use std::collections::{HashMap, HashSet};
@@ -79,14 +79,18 @@ pub(super) fn parents(links: &[Link<'_>]) -> Vec<Option<usize>> {
     let mut index: HashMap<(&str, &str), usize> = HashMap::new();
     for (at, ws) in links.iter().enumerate() {
         if let Some(ws) = ws {
-            index.entry((ws.id.as_str(), ws.machine.as_str())).or_insert(at);
+            index
+                .entry((ws.id.as_str(), ws.machine.as_str()))
+                .or_insert(at);
         }
     }
     let mut parents: Vec<Option<usize>> = links
         .iter()
         .map(|ws| {
             let ws = (*ws)?;
-            index.get(&(ws.creator.as_deref()?, ws.machine.as_str())).copied()
+            index
+                .get(&(ws.creator.as_deref()?, ws.machine.as_str()))
+                .copied()
         })
         .collect();
     // 0: not walked; 1: on the current walk; 2: settled.
@@ -141,9 +145,10 @@ pub(super) fn nesting(links: &[Link<'_>], parents: &[Option<usize>]) -> Nesting 
     for (at, (link, parent)) in links.iter().zip(parents).enumerate() {
         // Rows stay open while the next one lists under them; a group or an item closes all.
         let keep = match (link, parent) {
-            (Some(_), Some(parent)) => {
-                open.iter().rposition(|row| row == parent).map_or(0, |p| p + 1)
-            }
+            (Some(_), Some(parent)) => open
+                .iter()
+                .rposition(|row| row == parent)
+                .map_or(0, |p| p + 1),
             _ => 0,
         };
         for closed in open.drain(keep..) {
@@ -174,8 +179,10 @@ fn children(parents: &[Option<usize>]) -> Vec<Vec<usize>> {
 /// The rows under `root`, in their listed order (pre-order), without it.
 fn subtree(root: usize, children: &[Vec<usize>]) -> Vec<usize> {
     let mut out = Vec::new();
-    let mut stack: Vec<usize> =
-        children.get(root).map(|list| list.iter().rev().copied().collect()).unwrap_or_default();
+    let mut stack: Vec<usize> = children
+        .get(root)
+        .map(|list| list.iter().rev().copied().collect())
+        .unwrap_or_default();
     while let Some(row) = stack.pop() {
         out.push(row);
         stack.extend(children.get(row).into_iter().flatten().rev());
@@ -219,7 +226,9 @@ fn container<'a>(
     let Some(section) = sections.iter().find(|candidate| &candidate.id == section) else {
         return Vec::new();
     };
-    let Some(group) = group else { return links(&section.nodes) };
+    let Some(group) = group else {
+        return links(&section.nodes);
+    };
     section
         .nodes
         .iter()
@@ -284,9 +293,20 @@ pub(super) fn carrying(
     position: &Position,
     sections: &[Section],
 ) -> (Vec<String>, Position) {
-    let target = sections.iter().find(|section| section.id == position.section);
+    let target = sections
+        .iter()
+        .find(|section| section.id == position.section);
     let named: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    let carried = carried(&named, sections, |ws| target.is_none_or(|target| can_place(ws, target)));
+    let into_group = position.group.is_some();
+    let carried = carried(&named, sections, |ws| {
+        target.is_none_or(|target| {
+            if into_group {
+                can_join(ws, target)
+            } else {
+                can_place(ws, target)
+            }
+        })
+    });
     if carried.is_empty() {
         return (ids.to_vec(), position.clone());
     }
@@ -310,11 +330,19 @@ pub(super) fn carrying(
 /// its creator's subtree: only that creator's other children may stop there,
 /// anything else would be listed after the subtree again.
 pub(super) fn opens(slot: &Position, head: &Workspace, section: &Section) -> bool {
-    let links = container(std::slice::from_ref(section), &slot.section, slot.group.as_deref());
+    let links = container(
+        std::slice::from_ref(section),
+        &slot.section,
+        slot.group.as_deref(),
+    );
     let parents = parents(&links);
     let row = usize::try_from(slot.index).unwrap_or(usize::MAX);
     match parents.get(row).copied().flatten() {
-        Some(parent) => links.get(parent).copied().flatten().is_some_and(|ws| creates(ws, head)),
+        Some(parent) => links
+            .get(parent)
+            .copied()
+            .flatten()
+            .is_some_and(|ws| creates(ws, head)),
         None => true,
     }
 }
@@ -335,12 +363,20 @@ pub(super) fn reorder_slot(
     let wanted = usize::try_from(slot.index.max(0)).unwrap_or(usize::MAX);
     let (mut at, mut staying) = (0, 0);
     while staying < wanted && at < rows.len() {
-        if !rows.get(at).copied().flatten().is_some_and(|ws| moving.contains(ws.id.as_str())) {
+        if !rows
+            .get(at)
+            .copied()
+            .flatten()
+            .is_some_and(|ws| moving.contains(ws.id.as_str()))
+        {
             staying += 1;
         }
         at += 1;
     }
-    Position { index: wire(at), ..slot.clone() }
+    Position {
+        index: wire(at),
+        ..slot.clone()
+    }
 }
 
 /// The ids an intent names to move, whose links it breaks when they land
@@ -397,7 +433,12 @@ fn settle_container<R: Row>(
                     return Some(row);
                 }
                 // A named row stays linked only inside its listed creator's subtree.
-                let inside = nesting.depth.get(row).copied().flatten().is_some_and(|d| d > 0);
+                let inside = nesting
+                    .depth
+                    .get(row)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|d| d > 0);
                 (named.contains(ws.id.as_str()) && !inside && listed_now.contains(&key))
                     .then_some(row)
             })
@@ -413,7 +454,11 @@ fn settle_container<R: Row>(
         return;
     }
     let mut slots: Vec<Option<R>> = std::mem::take(rows).into_iter().map(Some).collect();
-    rows.extend(order.into_iter().filter_map(|row| slots.get_mut(row).and_then(Option::take)));
+    rows.extend(
+        order
+            .into_iter()
+            .filter_map(|row| slots.get_mut(row).and_then(Option::take)),
+    );
 }
 
 fn node_workspaces(node: &mut Node) -> Box<dyn Iterator<Item = &mut Workspace> + '_> {
@@ -425,7 +470,10 @@ fn node_workspaces(node: &mut Node) -> Box<dyn Iterator<Item = &mut Workspace> +
 }
 
 fn workspaces_mut(sections: &mut [Section]) -> impl Iterator<Item = &mut Workspace> {
-    sections.iter_mut().flat_map(|section| &mut section.nodes).flat_map(node_workspaces)
+    sections
+        .iter_mut()
+        .flat_map(|section| &mut section.nodes)
+        .flat_map(node_workspaces)
 }
 
 /// `Detach`: breaks the links of `ids`; `settle` lists each after its old
@@ -447,7 +495,9 @@ pub(super) fn toggle_children(id: &str, sections: &mut [Section]) -> bool {
     if carried(&HashSet::from([id]), sections, |_| true).is_empty() {
         return false;
     }
-    let Some(ws) = workspaces_mut(sections).find(|ws| ws.id == id) else { return false };
+    let Some(ws) = workspaces_mut(sections).find(|ws| ws.id == id) else {
+        return false;
+    };
     ws.collapsed_children = !ws.collapsed_children;
     true
 }
@@ -460,12 +510,22 @@ fn locate_on(id: &str, machine: &str, sections: &[Section]) -> Option<Location> 
                 Node::Workspace { workspace }
                     if workspace.id == id && workspace.machine == machine =>
                 {
-                    return Some(Location { section: s, node: n, child: None });
+                    return Some(Location {
+                        section: s,
+                        node: n,
+                        child: None,
+                    });
                 }
                 Node::Group { group } => {
-                    let at = group.workspaces().position(|ws| ws.id == id && ws.machine == machine);
+                    let at = group
+                        .workspaces()
+                        .position(|ws| ws.id == id && ws.machine == machine);
                     if let Some(c) = at {
-                        return Some(Location { section: s, node: n, child: Some(c) });
+                        return Some(Location {
+                            section: s,
+                            node: n,
+                            child: Some(c),
+                        });
                     }
                 }
                 Node::Workspace { .. } | Node::Item { .. } => {}
@@ -486,19 +546,27 @@ pub(super) fn attach(ids: &[String], creator: &str, sections: &mut [Section]) ->
     if ordered.is_empty() || ordered.iter().any(|id| id == creator) {
         return false;
     }
-    let Some(machine) =
-        ordered.first().and_then(|id| workspace(id, sections)).map(|ws| ws.machine.clone())
+    let Some(machine) = ordered
+        .first()
+        .and_then(|id| workspace(id, sections))
+        .map(|ws| ws.machine.clone())
     else {
         return false;
     };
-    let Some(home) = locate_on(creator, &machine, sections) else { return false };
+    let Some(home) = locate_on(creator, &machine, sections) else {
+        return false;
+    };
     let named: HashSet<&str> = ordered.iter().map(String::as_str).collect();
     // A loop: the creator is (by its stored links) under one of the ids.
     let up: HashMap<&str, &str> = sections
         .iter()
         .flat_map(Section::workspaces)
         .filter(|ws| ws.machine == machine)
-        .filter_map(|ws| ws.creator.as_deref().map(|creator| (ws.id.as_str(), creator)))
+        .filter_map(|ws| {
+            ws.creator
+                .as_deref()
+                .map(|creator| (ws.id.as_str(), creator))
+        })
         .collect();
     let mut at = up.get(creator).copied();
     let mut steps = 0;
@@ -511,7 +579,9 @@ pub(super) fn attach(ids: &[String], creator: &str, sections: &mut [Section]) ->
         at = up.get(row).copied();
         steps += 1;
     }
-    let Some(section) = sections.get(home.section) else { return false };
+    let Some(section) = sections.get(home.section) else {
+        return false;
+    };
     if already_children(&named, creator, &home, section) {
         return false;
     }
@@ -524,8 +594,10 @@ pub(super) fn attach(ids: &[String], creator: &str, sections: &mut [Section]) ->
     if shared {
         return false;
     }
-    let placeable =
-        moving.iter().filter_map(|id| workspace(id, sections)).all(|ws| can_place(ws, section));
+    let placeable = moving
+        .iter()
+        .filter_map(|id| workspace(id, sections))
+        .all(|ws| can_place(ws, section));
     if !placeable {
         return false;
     }
@@ -565,9 +637,17 @@ fn already_children(
         if !named.contains(ws.id.as_str()) {
             continue;
         }
-        let under =
-            parents.get(row).copied().flatten().and_then(|p| links.get(p).copied().flatten());
-        let inside = nesting.depth.get(row).copied().flatten().is_some_and(|d| d > 0);
+        let under = parents
+            .get(row)
+            .copied()
+            .flatten()
+            .and_then(|p| links.get(p).copied().flatten());
+        let inside = nesting
+            .depth
+            .get(row)
+            .copied()
+            .flatten()
+            .is_some_and(|d| d > 0);
         if !(inside && under.is_some_and(|under| under.id == creator && creates(under, ws))) {
             return false;
         }
@@ -589,5 +669,9 @@ fn after_subtree(creator: &str, machine: &str, sections: &[Section]) -> Option<P
         .position(|link| link.is_some_and(|ws| ws.id == creator && ws.machine == machine))?;
     let children = children(&parents(&links));
     let last = subtree(row, &children).into_iter().max().unwrap_or(row);
-    Some(Position { section: section.id.clone(), group, index: wire(last + 1) })
+    Some(Position {
+        section: section.id.clone(),
+        group,
+        index: wire(last + 1),
+    })
 }

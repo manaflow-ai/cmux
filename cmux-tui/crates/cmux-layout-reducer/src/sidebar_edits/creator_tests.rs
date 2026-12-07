@@ -26,7 +26,9 @@ fn row(spec: &str) -> Workspace {
 }
 
 fn loose(spec: &str) -> Node {
-    Node::Workspace { workspace: row(spec) }
+    Node::Workspace {
+        workspace: row(spec),
+    }
 }
 
 fn group(id: &str, members: &[&str]) -> Node {
@@ -39,7 +41,9 @@ fn group(id: &str, members: &[&str]) -> Node {
             collapsed: false,
             members: members
                 .iter()
-                .map(|spec| Member::Workspace { workspace: row(spec) })
+                .map(|spec| Member::Workspace {
+                    workspace: row(spec),
+                })
                 .collect(),
         },
     }
@@ -50,7 +54,11 @@ fn machine(id: &str) -> SectionId {
 }
 
 fn tree(nodes: Vec<Node>) -> Vec<Section> {
-    vec![Section { id: machine(LOCAL), collapsed: false, nodes }]
+    vec![Section {
+        id: machine(LOCAL),
+        collapsed: false,
+        nodes,
+    }]
 }
 
 fn ids(list: &[&str]) -> Vec<String> {
@@ -79,7 +87,9 @@ fn top(sections: &[Section]) -> Vec<String> {
 
 fn members(sections: &[Section], id: &str) -> Vec<String> {
     let (s, n) = locate_group(id, sections).expect("group listed");
-    let Node::Group { group } = &sections[s].nodes[n] else { panic!("not a group") };
+    let Node::Group { group } = &sections[s].nodes[n] else {
+        panic!("not a group")
+    };
     listed(group.members.iter().map(|member| match member {
         Member::Workspace { workspace } => spec(workspace),
         Member::Item { r#ref } => format!("item{ref}"),
@@ -93,7 +103,11 @@ fn run(intent: Intent, sections: &[Section]) -> (bool, Vec<Section>) {
 }
 
 fn at(group: Option<&str>, index: i64) -> Position {
-    Position { section: machine(LOCAL), group: group.map(str::to_owned), index }
+    Position {
+        section: machine(LOCAL),
+        group: group.map(str::to_owned),
+        index,
+    }
 }
 
 // MARK: Rules
@@ -101,8 +115,20 @@ fn at(group: Option<&str>, index: i64) -> Position {
 #[test]
 fn attach_places_the_child_right_after_its_creators_subtree() {
     // `a` made `b`, and `b` made `c`; `x` is attached to `a`.
-    let sections = tree(vec![loose("x"), loose("a"), loose("b<a"), loose("c<b"), loose("d")]);
-    let (changed, after) = run(Intent::Attach { ids: ids(&["x"]), creator: "a".into() }, &sections);
+    let sections = tree(vec![
+        loose("x"),
+        loose("a"),
+        loose("b<a"),
+        loose("c<b"),
+        loose("d"),
+    ]);
+    let (changed, after) = run(
+        Intent::Attach {
+            ids: ids(&["x"]),
+            creator: "a".into(),
+        },
+        &sections,
+    );
     assert!(changed);
     assert_eq!(top(&after), ["a", "b<a", "c<b", "x<a", "d"]);
 }
@@ -110,7 +136,13 @@ fn attach_places_the_child_right_after_its_creators_subtree() {
 #[test]
 fn attach_moves_the_child_into_its_creators_group() {
     let sections = tree(vec![loose("x"), group("g", &["a", "b"])]);
-    let (changed, after) = run(Intent::Attach { ids: ids(&["x"]), creator: "a".into() }, &sections);
+    let (changed, after) = run(
+        Intent::Attach {
+            ids: ids(&["x"]),
+            creator: "a".into(),
+        },
+        &sections,
+    );
     assert!(changed);
     assert_eq!(top(&after), ["g"]);
     assert_eq!(members(&after, "g"), ["a", "x<a", "b"]);
@@ -118,10 +150,21 @@ fn attach_moves_the_child_into_its_creators_group() {
 
 #[test]
 fn moving_a_creator_moves_its_children() {
-    let sections = tree(vec![loose("a"), loose("b<a"), loose("c<b"), loose("d"), loose("e")]);
+    let sections = tree(vec![
+        loose("a"),
+        loose("b<a"),
+        loose("c<b"),
+        loose("d"),
+        loose("e"),
+    ]);
     // `a` alone is named (the index counts the rows without it); its subtree comes with it.
-    let (changed, after) =
-        run(Intent::Reorder { ids: ids(&["a"]), position: at(None, 4) }, &sections);
+    let (changed, after) = run(
+        Intent::Reorder {
+            ids: ids(&["a"]),
+            position: at(None, 4),
+        },
+        &sections,
+    );
     assert!(changed);
     assert_eq!(top(&after), ["d", "e", "a", "b<a", "c<b"]);
 }
@@ -129,7 +172,13 @@ fn moving_a_creator_moves_its_children() {
 #[test]
 fn moving_a_creator_into_a_group_moves_its_children() {
     let sections = tree(vec![loose("a"), loose("b<a"), group("g", &["m"])]);
-    let (changed, after) = run(Intent::Move { ids: ids(&["a"]), group: "g".into() }, &sections);
+    let (changed, after) = run(
+        Intent::Move {
+            ids: ids(&["a"]),
+            group: "g".into(),
+        },
+        &sections,
+    );
     assert!(changed);
     assert_eq!(top(&after), ["g"]);
     assert_eq!(members(&after, "g"), ["m", "a", "b<a"]);
@@ -138,8 +187,13 @@ fn moving_a_creator_into_a_group_moves_its_children() {
 #[test]
 fn moving_a_child_among_its_siblings_keeps_the_link() {
     let sections = tree(vec![loose("a"), loose("b<a"), loose("c<a"), loose("d")]);
-    let (changed, after) =
-        run(Intent::Reorder { ids: ids(&["c"]), position: at(None, 1) }, &sections);
+    let (changed, after) = run(
+        Intent::Reorder {
+            ids: ids(&["c"]),
+            position: at(None, 1),
+        },
+        &sections,
+    );
     assert!(changed);
     assert_eq!(top(&after), ["a", "c<a", "b<a", "d"]);
 }
@@ -147,8 +201,13 @@ fn moving_a_child_among_its_siblings_keeps_the_link() {
 #[test]
 fn moving_a_child_out_of_its_creators_group_detaches_it() {
     let sections = tree(vec![group("g", &["a", "b<a"]), loose("d")]);
-    let (changed, after) =
-        run(Intent::Reorder { ids: ids(&["b"]), position: at(None, 2) }, &sections);
+    let (changed, after) = run(
+        Intent::Reorder {
+            ids: ids(&["b"]),
+            position: at(None, 2),
+        },
+        &sections,
+    );
     assert!(changed);
     assert_eq!(top(&after), ["g", "d", "b"]);
     assert_eq!(members(&after, "g"), ["a"]);
@@ -157,18 +216,34 @@ fn moving_a_child_out_of_its_creators_group_detaches_it() {
 #[test]
 fn moving_a_child_out_of_its_creators_subtree_detaches_it() {
     let sections = tree(vec![loose("d"), loose("a"), loose("b<a")]);
-    let (changed, after) =
-        run(Intent::Reorder { ids: ids(&["b"]), position: at(None, 0) }, &sections);
+    let (changed, after) = run(
+        Intent::Reorder {
+            ids: ids(&["b"]),
+            position: at(None, 0),
+        },
+        &sections,
+    );
     assert!(changed);
     assert_eq!(top(&after), ["b", "d", "a"]);
 }
 
 #[test]
 fn a_row_dropped_inside_a_subtree_lands_after_it() {
-    let sections = tree(vec![loose("x"), loose("a"), loose("b<a"), loose("c<a"), loose("d")]);
+    let sections = tree(vec![
+        loose("x"),
+        loose("a"),
+        loose("b<a"),
+        loose("c<a"),
+        loose("d"),
+    ]);
     // Between `b` and `c`: `x` is no child of `a`, so it lists after `a`'s children.
-    let (changed, after) =
-        run(Intent::Reorder { ids: ids(&["x"]), position: at(None, 2) }, &sections);
+    let (changed, after) = run(
+        Intent::Reorder {
+            ids: ids(&["x"]),
+            position: at(None, 2),
+        },
+        &sections,
+    );
     assert!(changed);
     assert_eq!(top(&after), ["a", "b<a", "c<a", "x", "d"]);
 }
@@ -185,11 +260,19 @@ fn closing_a_creator_clears_its_childrens_link() {
 fn closing_a_creators_group_clears_its_childrens_link() {
     // `b` lists in another section; its creator goes with the closed group.
     let mut sections = tree(vec![group("g", &["a"])]);
-    sections
-        .insert(0, Section { id: SectionId::Pinned, collapsed: false, nodes: vec![loose("b<a")] });
+    sections.insert(
+        0,
+        Section {
+            id: SectionId::Pinned,
+            collapsed: false,
+            nodes: vec![loose("b<a")],
+        },
+    );
     let (changed, after) = run(Intent::CloseGroup { group: "g".into() }, &sections);
     assert!(changed);
-    let Node::Workspace { workspace } = &after[0].nodes[0] else { panic!("b listed") };
+    let Node::Workspace { workspace } = &after[0].nodes[0] else {
+        panic!("b listed")
+    };
     assert_eq!(workspace.creator, None);
 }
 
@@ -207,25 +290,46 @@ fn an_attach_that_makes_a_cycle_is_refused() {
     for (id, creator) in [("a", "c"), ("a", "b"), ("a", "a")] {
         let reply = edit(&EditRequest {
             sections: sections.clone(),
-            intent: Intent::Attach { ids: ids(&[id]), creator: creator.into() },
+            intent: Intent::Attach {
+                ids: ids(&[id]),
+                creator: creator.into(),
+            },
             prunes: true,
         });
-        assert_eq!(reply, EditReply { changed: false, sections: None }, "{id} under {creator}");
+        assert_eq!(
+            reply,
+            EditReply {
+                changed: false,
+                sections: None
+            },
+            "{id} under {creator}"
+        );
     }
 }
 
 #[test]
 fn an_attach_to_an_unlisted_creator_is_refused() {
     let sections = tree(vec![loose("a"), loose("b")]);
-    let (changed, after) =
-        run(Intent::Attach { ids: ids(&["b"]), creator: "gone".into() }, &sections);
+    let (changed, after) = run(
+        Intent::Attach {
+            ids: ids(&["b"]),
+            creator: "gone".into(),
+        },
+        &sections,
+    );
     assert!(!changed);
     assert_eq!(after, sections);
 }
 
 #[test]
 fn detach_breaks_the_link_and_lists_the_row_after_its_old_subtree() {
-    let sections = tree(vec![loose("a"), loose("b<a"), loose("c<b"), loose("d<a"), loose("e")]);
+    let sections = tree(vec![
+        loose("a"),
+        loose("b<a"),
+        loose("c<b"),
+        loose("d<a"),
+        loose("e"),
+    ]);
     let (changed, after) = run(Intent::Detach { ids: ids(&["b"]) }, &sections);
     assert!(changed);
     // `b` keeps its own child `c`.
@@ -237,7 +341,9 @@ fn toggle_children_flips_the_creators_collapse() {
     let sections = tree(vec![loose("a"), loose("b<a")]);
     let (changed, after) = run(Intent::ToggleChildren { id: "a".into() }, &sections);
     assert!(changed);
-    let Node::Workspace { workspace } = &after[0].nodes[0] else { panic!("a listed") };
+    let Node::Workspace { workspace } = &after[0].nodes[0] else {
+        panic!("a listed")
+    };
     assert!(workspace.collapsed_children);
     let (_, again) = run(Intent::ToggleChildren { id: "a".into() }, &after);
     assert_eq!(again, sections);
@@ -251,7 +357,13 @@ fn toggle_children_on_a_row_without_children_changes_nothing() {
         intent: Intent::ToggleChildren { id: "a".into() },
         prunes: true,
     });
-    assert_eq!(reply, EditReply { changed: false, sections: None });
+    assert_eq!(
+        reply,
+        EditReply {
+            changed: false,
+            sections: None
+        }
+    );
 }
 
 #[test]
@@ -259,16 +371,31 @@ fn attaching_a_row_already_under_its_creator_changes_nothing() {
     let sections = tree(vec![loose("a"), loose("b<a"), loose("c<a")]);
     let reply = edit(&EditRequest {
         sections,
-        intent: Intent::Attach { ids: ids(&["b"]), creator: "a".into() },
+        intent: Intent::Attach {
+            ids: ids(&["b"]),
+            creator: "a".into(),
+        },
         prunes: true,
     });
-    assert_eq!(reply, EditReply { changed: false, sections: None });
+    assert_eq!(
+        reply,
+        EditReply {
+            changed: false,
+            sections: None
+        }
+    );
 }
 
 #[test]
 fn attaching_a_child_to_another_creator_in_its_container_moves_it() {
     let sections = tree(vec![loose("a"), loose("b<a"), loose("c")]);
-    let (changed, after) = run(Intent::Attach { ids: ids(&["b"]), creator: "c".into() }, &sections);
+    let (changed, after) = run(
+        Intent::Attach {
+            ids: ids(&["b"]),
+            creator: "c".into(),
+        },
+        &sections,
+    );
     assert!(changed);
     assert_eq!(top(&after), ["a", "c", "b<c"]);
 }
@@ -276,8 +403,13 @@ fn attaching_a_child_to_another_creator_in_its_container_moves_it() {
 #[test]
 fn moving_a_row_whose_creator_is_not_listed_keeps_the_link() {
     let sections = tree(vec![loose("b<elsewhere"), loose("x")]);
-    let (changed, after) =
-        run(Intent::Reorder { ids: ids(&["b"]), position: at(None, 1) }, &sections);
+    let (changed, after) = run(
+        Intent::Reorder {
+            ids: ids(&["b"]),
+            position: at(None, 1),
+        },
+        &sections,
+    );
     assert!(changed);
     assert_eq!(top(&after), ["x", "b<elsewhere"]);
 }
@@ -285,7 +417,13 @@ fn moving_a_row_whose_creator_is_not_listed_keeps_the_link() {
 /// One keyboard step of `id`, as the app runs it: the slot, then a reorder.
 fn step(id: &str, direction: Direction, sections: &[Section]) -> Vec<String> {
     let position = keyboard_target(&ids(&[id]), direction, sections).expect("a slot");
-    let (changed, after) = run(Intent::Reorder { ids: ids(&[id]), position }, sections);
+    let (changed, after) = run(
+        Intent::Reorder {
+            ids: ids(&[id]),
+            position,
+        },
+        sections,
+    );
     assert!(changed, "{id} {direction:?} moved");
     top(&after)
 }
@@ -308,7 +446,10 @@ fn keyboard_up_below_a_subtree_steps_over_it() {
 #[test]
 fn keyboard_steps_a_child_among_its_siblings() {
     let sections = tree(vec![loose("a"), loose("b<a"), loose("c<a"), loose("d")]);
-    assert_eq!(step("b", Direction::Down, &sections), ["a", "c<a", "b<a", "d"]);
+    assert_eq!(
+        step("b", Direction::Down, &sections),
+        ["a", "c<a", "b<a", "d"]
+    );
 }
 
 #[test]
@@ -323,7 +464,13 @@ fn a_creator_is_matched_on_its_childs_machine() {
     }];
     let rows = rows(&sections, 12);
     assert_eq!(find(&rows, "b").depth, 0);
-    let (changed, _) = run(Intent::Attach { ids: ids(&["b"]), creator: "a".into() }, &sections);
+    let (changed, _) = run(
+        Intent::Attach {
+            ids: ids(&["b"]),
+            creator: "a".into(),
+        },
+        &sections,
+    );
     assert!(!changed);
 }
 
@@ -336,10 +483,24 @@ fn an_attach_whose_id_another_machine_shares_is_refused() {
         Node::Workspace { workspace }
     };
     let sections = vec![
-        Section { id: SectionId::Pinned, collapsed: false, nodes: vec![cloud("a"), cloud("b")] },
-        Section { id: machine(LOCAL), collapsed: false, nodes: vec![loose("b")] },
+        Section {
+            id: SectionId::Pinned,
+            collapsed: false,
+            nodes: vec![cloud("a"), cloud("b")],
+        },
+        Section {
+            id: machine(LOCAL),
+            collapsed: false,
+            nodes: vec![loose("b")],
+        },
     ];
-    let (changed, after) = run(Intent::Attach { ids: ids(&["b"]), creator: "a".into() }, &sections);
+    let (changed, after) = run(
+        Intent::Attach {
+            ids: ids(&["b"]),
+            creator: "a".into(),
+        },
+        &sections,
+    );
     assert!(!changed);
     assert_eq!(after, sections);
 }
@@ -365,7 +526,9 @@ fn rows_past_depth_three_flatten_to_depth_three() {
     assert_eq!(depths, [0, 1, 2, 3, 3, 3]);
     assert_eq!(find(&rows, "e").indent, 36);
     // The cap is the layout's: the stored links are unchanged.
-    let Node::Workspace { workspace } = &sections[0].nodes[4] else { panic!("e listed") };
+    let Node::Workspace { workspace } = &sections[0].nodes[4] else {
+        panic!("e listed")
+    };
     assert_eq!(workspace.creator.as_deref(), Some("d"));
 }
 
@@ -432,7 +595,13 @@ fn the_new_intents_and_fields_have_their_wire_shape() {
         {"kind": "attach", "ids": ["b"], "creator": "a"}
     ))
     .unwrap();
-    assert_eq!(attach, Intent::Attach { ids: ids(&["b"]), creator: "a".into() });
+    assert_eq!(
+        attach,
+        Intent::Attach {
+            ids: ids(&["b"]),
+            creator: "a".into()
+        }
+    );
     let toggle: Intent = serde_json::from_value(serde_json::json!(
         {"kind": "toggle_children", "id": "a"}
     ))

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 use super::{
-    Member, Node, Position, Section, can_place, creator, locate, locate_group, position_of,
+    Member, Node, Position, Section, can_join, creator, locate, locate_group, position_of,
     remove_workspaces, tree_order, wire, workspace,
 };
 
@@ -59,7 +59,12 @@ pub fn keyboard_target(
         Direction::Up => i.checked_sub(1)?,
         Direction::Down => i.checked_add(1)?,
     };
-    Some(creator::reorder_slot(slots.get(j)?, &ordered, &moving, sections))
+    Some(creator::reorder_slot(
+        slots.get(j)?,
+        &ordered,
+        &moving,
+        sections,
+    ))
 }
 
 /// Every insertion slot of a section, in visual order. Nested groups list
@@ -108,7 +113,9 @@ pub(super) fn slots(section: &Section) -> Vec<Position> {
 pub fn group_index(group: &str, step: GroupMove, sections: &[Section]) -> Option<i64> {
     let (section, node) = locate_group(group, sections)?;
     let mut staying = sections.get(section)?.nodes.clone();
-    let Node::Group { group: moved } = staying.remove(node) else { return None };
+    let Node::Group { group: moved } = staying.remove(node) else {
+        return None;
+    };
     if moved.parent.is_some() {
         return None;
     }
@@ -132,34 +139,48 @@ pub fn group_index(group: &str, step: GroupMove, sections: &[Section]) -> Option
     if target > count || target == current {
         return None;
     }
-    Some(wire(top_level.get(target).map_or(staying.len(), |index| *index)))
+    Some(wire(
+        top_level.get(target).map_or(staying.len(), |index| *index),
+    ))
 }
 
 /// The groups Collapse Other Groups toggles, in sidebar order: every other
 /// expanded group, and `keeping` itself when it is collapsed (it opens).
 pub fn groups_toggled_by_collapsing_others(keeping: &str, sections: &[Section]) -> Vec<String> {
     groups(sections)
-        .filter(|group| if group.id == keeping { group.collapsed } else { !group.collapsed })
+        .filter(|group| {
+            if group.id == keeping {
+                group.collapsed
+            } else {
+                !group.collapsed
+            }
+        })
         .map(|group| group.id.clone())
         .collect()
 }
 
 fn groups(sections: &[Section]) -> impl Iterator<Item = &super::Group> {
-    sections.iter().flat_map(|section| &section.nodes).filter_map(|node| match node {
-        Node::Group { group } => Some(group),
-        Node::Workspace { .. } | Node::Item { .. } => None,
-    })
+    sections
+        .iter()
+        .flat_map(|section| &section.nodes)
+        .filter_map(|node| match node {
+            Node::Group { group } => Some(group),
+            Node::Workspace { .. } | Node::Item { .. } => None,
+        })
 }
 
 /// Whether every workspace `ids` names may join `group`: the group exists
-/// and each may live in its section (a group holds one machine row's
-/// workspaces). The one rule for a drag, the palette and the CLI.
+/// and each one is listed ([`can_join`]: a group holds workspaces of any
+/// machine, each keeping its own). The one rule for a drag, the palette
+/// and the CLI.
 pub fn can_move(ids: &[String], group: &str, sections: &[Section]) -> bool {
     let Some(home) = locate_group(group, sections).and_then(|(s, _)| sections.get(s)) else {
         return false;
     };
     !ids.is_empty()
-        && ids.iter().all(|id| workspace(id, sections).is_some_and(|ws| can_place(ws, home)))
+        && ids
+            .iter()
+            .all(|id| workspace(id, sections).is_some_and(|ws| can_join(ws, home)))
 }
 
 /// The groups a workspace's Move to Group lists, in sidebar order: every

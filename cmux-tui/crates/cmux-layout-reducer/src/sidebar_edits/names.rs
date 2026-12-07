@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Node, Section, Workspace, can_move, can_place, workspace};
+use super::{Node, Section, Workspace, can_join, can_move, workspace};
 
 /// The machine id of this Mac.
 const LOCAL_MACHINE: &str = "local";
@@ -55,11 +55,13 @@ pub fn group_named(
     sections: &[Section],
     machine: Option<&str>,
 ) -> Option<String> {
-    let unlisted = machine.filter(|_| workspace(id, sections).is_none()).map(|machine| Workspace {
-        id: id.to_owned(),
-        machine: machine.to_owned(),
-        ..Workspace::default()
-    });
+    let unlisted = machine
+        .filter(|_| workspace(id, sections).is_none())
+        .map(|machine| Workspace {
+            id: id.to_owned(),
+            machine: machine.to_owned(),
+            ..Workspace::default()
+        });
     let ids = [id.to_owned()];
     let find = |exact: bool| {
         sections.iter().find_map(|section| {
@@ -72,7 +74,7 @@ pub fn group_named(
                     }) =>
                 {
                     let accepts = match &unlisted {
-                        Some(ws) => can_place(ws, section),
+                        Some(ws) => can_join(ws, section),
                         None => can_move(&ids, &group.id, sections),
                     };
                     accepts.then(|| group.id.clone())
@@ -85,10 +87,13 @@ pub fn group_named(
     if let Some(exact) = find(true) {
         return Some(exact);
     }
-    let listed = sections.iter().flat_map(|section| &section.nodes).any(|node| match node {
-        Node::Group { group } => group.name == name,
-        Node::Workspace { .. } | Node::Item { .. } => false,
-    });
+    let listed = sections
+        .iter()
+        .flat_map(|section| &section.nodes)
+        .any(|node| match node {
+            Node::Group { group } => group.name == name,
+            Node::Workspace { .. } | Node::Item { .. } => false,
+        });
     if listed { None } else { find(false) }
 }
 
@@ -113,8 +118,11 @@ pub struct NamedRow {
 pub fn predecessor(name: &str, group: &str, sidebars: &[Vec<NamedGroup>]) -> Option<String> {
     let rows = |exact: bool| {
         sidebars.iter().flatten().find_map(|listed| {
-            let matches =
-                if exact { listed.name == group } else { same_group_name(&listed.name, group) };
+            let matches = if exact {
+                listed.name == group
+            } else {
+                same_group_name(&listed.name, group)
+            };
             if !matches {
                 return None;
             }

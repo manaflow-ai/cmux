@@ -5,9 +5,9 @@
 //! - an item's parent is a group of the same section; a group may sit in a
 //!   group while its tree has at most [`MAX_GROUP_DEPTH`] levels of groups,
 //!   and parents never cycle (`nesting`);
-//! - the workspaces of one tree (a top-level group and everything under
-//!   it) are of one machine, and a machine section holds only its machine's
-//!   workspaces and groups (`cross_machine`);
+//! - a machine section's loose workspaces are its machine's
+//!   (`cross_machine`); a group holds workspaces of any machine, each
+//!   keeping its own (a Cloud machine's beside this Mac's);
 //! - an app section holds no items (`provider_owned`).
 //!
 //! [`touched`] checks only what an op list can have broken: the rows it
@@ -43,26 +43,15 @@ pub(crate) fn touched(
                         for item in doc.section_items(id) {
                             check_item(doc, item)?;
                         }
-                        for group in doc.list(id, None).filter(|item| item.body.is_group()) {
-                            check_tree(doc, group)?;
-                        }
                     }
                 }
             }
         }
     }
-    // Groups that may have gained a member or moved.
-    let mut groups: HashSet<&str> = HashSet::new();
     for (id, old) in items {
         let now = doc.item(id);
         if let Some(item) = now {
             check_item(doc, item)?;
-            if item.body.is_group() {
-                groups.insert(item.id.as_str());
-            }
-            if let Some(parent) = &item.parent {
-                groups.insert(parent.as_str());
-            }
         }
         // Children of a group that went, moved or stopped being a group.
         let same_place = match (old, now) {
@@ -76,22 +65,14 @@ pub(crate) fn touched(
         if same_place {
             continue;
         }
-        let places =
-            [now.map(|item| item.section.as_str()), old.as_ref().map(|item| item.section.as_str())];
+        let places = [
+            now.map(|item| item.section.as_str()),
+            old.as_ref().map(|item| item.section.as_str()),
+        ];
         for section in places.into_iter().flatten() {
             for child in doc.list(section, Some(id.as_str())) {
                 check_item(doc, child)?;
             }
-        }
-    }
-    // Each touched group's whole tree (a member deep in a tree must agree
-    // with the members elsewhere in it), once per tree.
-    let mut roots: HashSet<&str> = HashSet::new();
-    for group in groups {
-        let Some(item) = doc.item(group) else { continue };
-        let root = doc.root(item);
-        if root.body.is_group() && roots.insert(root.id.as_str()) {
-            check_tree(doc, root)?;
         }
     }
     Ok(())
@@ -169,7 +150,9 @@ fn check_item(doc: &Doc, item: &Item) -> Result<(), Refusal> {
         if doc.ref_count(reference) > 1 {
             return Err(Refusal::DuplicateRef);
         }
-        if let Some(machine) = section.kind.machine()
+        // Loose in a machine's section: that machine's. In a group: any machine's.
+        if item.parent.is_none()
+            && let Some(machine) = section.kind.machine()
             && machine != reference.session_id
         {
             return Err(Refusal::CrossMachine);
@@ -178,48 +161,11 @@ fn check_item(doc: &Doc, item: &Item) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// `reference` is of the machine the tree's earlier workspaces named.
-fn agree<'a>(machine: &mut Option<&'a str>, reference: &'a WorkspaceRef) -> Result<(), Refusal> {
-    match machine {
-        Some(m) if *m != reference.session_id => Err(Refusal::CrossMachine),
-        _ => {
-            *machine = Some(reference.session_id.as_str());
-            Ok(())
-        }
-    }
-}
-
-/// A tree's workspaces (every workspace under the top-level group `root`,
-/// at any depth) are of one machine, and that machine owns the tree's
-/// section when it is a machine section.
-fn check_tree(doc: &Doc, root: &Item) -> Result<(), Refusal> {
-    let mut machine: Option<&str> = None;
-    for item in doc.descendants(root) {
-        if let Some(reference) = item.body.workspace() {
-            agree(&mut machine, reference)?;
-        }
-    }
-    if let Some(machine) = machine
-        && let Some(owner) = doc.section(&root.section).and_then(|s| s.kind.machine())
-        && owner != machine
-    {
-        return Err(Refusal::CrossMachine);
-    }
-    Ok(())
-}
-
 /// Check every invariant of the document.
 pub fn check(doc: &Doc) -> Result<(), Refusal> {
     check_sections(doc)?;
-    let mut roots = Vec::new();
     for item in doc.items_unordered() {
         check_item(doc, item)?;
-        if item.body.is_group() && item.parent.is_none() {
-            roots.push(item);
-        }
-    }
-    for root in roots {
-        check_tree(doc, root)?;
     }
     Ok(())
 }
@@ -257,7 +203,13 @@ pub fn diff(before: &Doc, after: &Doc) -> Changes {
 
 /// `title` cut to the document limit (old stores allow longer names).
 pub fn fit_title(title: &str) -> String {
-    title.trim().chars().take(MAX_TITLE_CHARS).collect::<String>().trim_end().to_string()
+    title
+        .trim()
+        .chars()
+        .take(MAX_TITLE_CHARS)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
 }
 
 /// Make a document read from old or stored data pass [`check`], so one bad
@@ -307,23 +259,31 @@ pub fn repair(doc: &mut Doc) -> bool {
             section.host_group = false;
         }
     }
-    if sections.iter().any(|section| !order_key::is_valid(&section.order)) {
+    if sections
+        .iter()
+        .any(|section| !order_key::is_valid(&section.order))
+    {
         let keys = order_key::spread(sections.len());
         for (section, key) in sections.iter_mut().zip(keys) {
             section.order = key;
         }
     }
-    let kinds: HashMap<String, SectionKind> =
-        sections.iter().map(|s| (s.id.clone(), s.kind.clone())).collect();
+    let kinds: HashMap<String, SectionKind> = sections
+        .iter()
+        .map(|s| (s.id.clone(), s.kind.clone()))
+        .collect();
     let mut refs: HashSet<(String, String)> = HashSet::new();
     items.retain(|item| {
-        let Some(kind) = kinds.get(&item.section) else { return false };
+        let Some(kind) = kinds.get(&item.section) else {
+            return false;
+        };
         if matches!(kind, SectionKind::App { .. }) || !ids.insert(item.id.clone()) {
             return false;
         }
         match item.body.workspace() {
             Some(reference) => {
-                kind.machine().is_none_or(|machine| machine == reference.session_id)
+                kind.machine()
+                    .is_none_or(|machine| machine == reference.session_id)
                     && refs.insert((reference.session_id.clone(), reference.workspace_id.clone()))
             }
             None => true,
@@ -337,12 +297,18 @@ pub fn repair(doc: &mut Doc) -> bool {
     for item in &mut items {
         if let Body::Group { name, .. } = &mut item.body {
             let fitted = fit_title(name);
-            *name = if fitted.is_empty() { "Group".into() } else { fitted };
+            *name = if fitted.is_empty() {
+                "Group".into()
+            } else {
+                fitted
+            };
         }
         if item.span.is_some_and(|span| !(1..=12).contains(&span)) {
             item.span = None;
         }
-        let Some(parent) = item.parent.clone() else { continue };
+        let Some(parent) = item.parent.clone() else {
+            continue;
+        };
         if parent == item.id || groups.get(&parent) != Some(&item.section) {
             item.parent = None;
         }
@@ -350,8 +316,10 @@ pub fn repair(doc: &mut Doc) -> bool {
     lift_deep_or_cyclic_groups(&mut items);
     // The top-level group of each grouped item, then one machine per tree:
     // a workspace that disagrees with its tree's first one is lifted out.
-    let parent_of: HashMap<String, Option<String>> =
-        items.iter().map(|item| (item.id.clone(), item.parent.clone())).collect();
+    let parent_of: HashMap<String, Option<String>> = items
+        .iter()
+        .map(|item| (item.id.clone(), item.parent.clone()))
+        .collect();
     let root_of = |id: &str| -> String {
         let mut current = id.to_string();
         for _ in 0..=MAX_GROUP_DEPTH {
@@ -364,9 +332,13 @@ pub fn repair(doc: &mut Doc) -> bool {
     };
     let mut group_machine: HashMap<String, String> = HashMap::new();
     for item in &mut items {
-        let (Some(_), Some(reference)) = (&item.parent, item.body.workspace()) else { continue };
+        let (Some(_), Some(reference)) = (&item.parent, item.body.workspace()) else {
+            continue;
+        };
         let root = root_of(&item.id);
-        if *group_machine.entry(root).or_insert_with(|| reference.session_id.clone())
+        if *group_machine
+            .entry(root)
+            .or_insert_with(|| reference.session_id.clone())
             != reference.session_id
         {
             item.parent = None;
@@ -374,7 +346,9 @@ pub fn repair(doc: &mut Doc) -> bool {
     }
     // A tree whose workspaces belong to another machine than its section.
     items.retain(|item| {
-        let Some(machine) = group_machine.get(&item.id) else { return true };
+        let Some(machine) = group_machine.get(&item.id) else {
+            return true;
+        };
         kinds
             .get(&item.section)
             .and_then(|kind| kind.machine())
@@ -382,16 +356,26 @@ pub fn repair(doc: &mut Doc) -> bool {
     });
     let kept: HashSet<String> = items.iter().map(|item| item.id.clone()).collect();
     for item in &mut items {
-        if item.parent.as_ref().is_some_and(|parent| !kept.contains(parent)) {
+        if item
+            .parent
+            .as_ref()
+            .is_some_and(|parent| !kept.contains(parent))
+        {
             item.parent = None;
         }
     }
     let mut lists: HashMap<(String, Option<String>), Vec<usize>> = HashMap::new();
     for (index, item) in items.iter().enumerate() {
-        lists.entry((item.section.clone(), item.parent.clone())).or_default().push(index);
+        lists
+            .entry((item.section.clone(), item.parent.clone()))
+            .or_default()
+            .push(index);
     }
     for indexes in lists.values() {
-        if indexes.iter().any(|&index| !order_key::is_valid(&items[index].order)) {
+        if indexes
+            .iter()
+            .any(|&index| !order_key::is_valid(&items[index].order))
+        {
             for (&index, key) in indexes.iter().zip(order_key::spread(indexes.len())) {
                 items[index].order = key;
             }

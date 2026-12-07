@@ -125,8 +125,8 @@ public nonisolated enum SidebarEdits {
         return sections.flatMap(\.workspaces).map(\.id).filter { wanted.contains($0) }
     }
 
-    /// Whether every workspace `ids` names may join group `group`: the group exists and each one
-    /// may live in its section (a group holds workspaces of one machine row). The one rule for a
+    /// Whether every workspace `ids` names may join group `group`: the group exists and each one is
+    /// listed (a group holds workspaces of any machine, each keeping its own). The one rule for a
     /// drag, the palette and the CLI (`moveWorkspaceToGroup`), shared (`sidebar_edits` `can_move`).
     public static func canMove(_ ids: [WorkspaceID], toGroup group: GroupID, in sections: [SidebarSection]) -> Bool {
         var request = RustEditRequest("can_move", sections: RustSidebarEdits(sections).sections)
