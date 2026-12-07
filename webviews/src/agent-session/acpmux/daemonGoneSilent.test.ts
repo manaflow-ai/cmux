@@ -365,6 +365,41 @@ test("a daemon that streams events while its probe answer is late keeps its sock
   }
 });
 
+// The page's own event loop can stall (a loaded Mac) so a check runs a minute after it was due while the
+// daemon's answer sits unread in the socket buffer. That is a starved page, not a dead daemon.
+test("a liveness check that runs long past its time does not end a socket the page had no chance to read", async () => {
+  const { client, request, lost, mockHost } = await connected(["_acpmux/events", "_acpmux/peers"]);
+  try {
+    jest.useFakeTimers();
+    const read = request("_acpmux/events", { sessionId: mockHost.sessionId, afterSeq: 0, limit: 1 }, 1_000);
+    read.catch(() => undefined);
+    for (let second = 0; second < 8; second++) {
+      jest.advanceTimersByTime(1_000);
+      await settle();
+    }
+    const inner = client as unknown as {
+      daemonProbe?: { at: number; id: number };
+      daemonLivenessDue?: number;
+      checkDaemonLiveness(): void;
+    };
+    expect(inner.daemonProbe).toBeDefined();
+    // The probe went out a minute ago by the page's clock, and this check is a minute late.
+    inner.daemonProbe = { ...inner.daemonProbe!, at: Date.now() - 60_000 };
+    inner.daemonLivenessDue = Date.now() - 60_000;
+    inner.checkDaemonLiveness();
+    expect(lost()).toBe(0);
+    expect(inner.daemonProbe!.at).toBeGreaterThan(Date.now() - 1_000);
+    // Still silent after that: given up by the usual bound.
+    for (let second = 0; second < 25 && lost() === 0; second++) {
+      jest.advanceTimersByTime(1_000);
+      await settle();
+    }
+    expect(lost()).toBe(1);
+  } finally {
+    client.close();
+  }
+});
+
 test("a daemon that sends nothing while its probe is out is still given up within 25 s", async () => {
   const { client, request, lost, mockHost } = await connected(["_acpmux/events", "_acpmux/peers"]);
   try {
