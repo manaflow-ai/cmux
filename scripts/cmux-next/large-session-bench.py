@@ -1161,9 +1161,11 @@ class Arm:
         # Turns start faster here than in the churn, so most mock chats are mid-turn when the first tab is made.
         driver, log = self.start_turns(steps_wanted * (gap + 6) + 40, "chat-tab-load", rate=self.opts.load_rate)
         time.sleep(min(20.0, 4 + self.report["agents"]["chats"] / max(1.0, self.opts.load_rate)))
+        self.call("debug.sidebar_perf", {"reset": True})
         self.call("perf.record", {"action": "start"})
         window = self.hang_window()
         steps, tabs = [], []
+        window_began, spans = time.monotonic(), {"tab": [], "control": []}
         try:
             for index in range(steps_wanted):
                 began, u0 = time.monotonic(), uptime_ns()
@@ -1177,6 +1179,8 @@ class Arm:
         finally:
             hangs = self.hang_close(window)
             record = self.call("perf.record", {"action": "stop"}, timeout=120)
+            counters = self.call("debug.sidebar_perf", {"reset": False})
+            window_s = max(0.1, time.monotonic() - window_began)
             turns = self.end_turns(driver, log, wait=5)
         for step in steps:
             u0, u1 = step.pop("u0"), step.pop("u1")
@@ -1185,12 +1189,30 @@ class Arm:
             start = u1 + STALL_AFTER_NS + 1e6
             control = near_stalls(hangs["records"], start + STALL_BEFORE_NS, start + STALL_BEFORE_NS + (u1 - u0))
             step["control_stalled_ms"], step["control_longest_ms"] = control["stalled_ms"], control["longest_ms"]
+            step["control_stalls"] = control["stalls"]
             step["excess_ms"] = round(max(0.0, step["stalled_ms"] - control["stalled_ms"]), 1)
+            spans["tab"].append((u0 - STALL_BEFORE_NS, u1 + STALL_AFTER_NS))
+            spans["control"].append((start, start + (u1 - u0) + STALL_BEFORE_NS + STALL_AFTER_NS))
         tabs_made = self.count("tabs", far)
         closed = [refusal(self.close_tab(tab)) for tab in tabs]
         time.sleep(2)
         self.stop_chats()
         runs = main_task_runs(record)
+        # The same window cut in two: the stretches around a tab and the stretches with none, each with its own stalls,
+        # owners and unnamed frames; and the whole window's rates, so two builds are compared at an equal turn rate.
+        split = {}
+        for name, pairs in spans.items():
+            inside = [r for r in hangs["records"] if any(a <= (number(r.get("start_uptime_ns")) or 0) <= b for a, b in pairs)]
+            part = stall_summary(inside, 0)
+            seconds = sum(b - a for a, b in pairs) / 1e9
+            split[name] = {"seconds": round(seconds, 2), "stalls": part["stalls"], "stall_ms": part["stall_ms"],
+                           "stall_ms_per_s": round(part["stall_ms"] / max(0.1, seconds), 1), "over_100ms": part["over_100ms"],
+                           "owners_ms": part["owners_ms"], "unnamed_by_frames": part["unnamed_by_frames"]}
+        out["windows"] = split
+        out["rates"] = {"seconds": round(window_s, 1), "turns_per_s": round((number((turns or {}).get("turns")) or 0) / window_s, 2),
+                        "main_task_runs_per_s": round(runs["total"] / window_s, 1),
+                        "main_task_owners_per_s": {k: round(v / window_s, 1) for k, v in list(runs["owners"].items())[:15]},
+                        "sidebar_counts_per_s": {k: round(v * 1.0 / window_s, 1) for k, v in per_action(counters, 1).items()}}
         charged = sorted(s["stalled_ms"] for s in steps if not s["error"])
         excess = sorted(s["excess_ms"] for s in steps if not s["error"])
         background = sorted(s["control_stalled_ms"] for s in steps if not s["error"])
@@ -1687,12 +1709,17 @@ class Arm:
         worker = threading.Thread(target=background, daemon=True)
         worker.start()
         time.sleep(3)  # the first turns have started
+        self.call("debug.sidebar_perf", {"reset": True})
         try:
             out = self.doctor(seconds, "churn")
         finally:
             stop.set()
             worker.join(15)
+        counters = self.call("debug.sidebar_perf", {"reset": False})
         out["turns"] = self.end_turns(driver, log)
+        out["rates"] = {"turns_per_s": round((number((out["turns"] or {}).get("turns")) or 0) / max(1, seconds), 2),
+                        "main_task_runs_per_s": round(((out.get("main_task") or {}).get("total") or 0) / max(1, seconds), 1),
+                        "sidebar_counts_per_s": {k: round(v * 1.0 / max(1, seconds), 1) for k, v in per_action(counters, 1).items()}}
         self.report["churn"] = out
         self.say(f"churn: {json.dumps({k: out.get(k) for k in ('stall_ms_per_min', 'over_250ms', 'frame_p95_ms', 'app_cpu_pct', 'daemon_cpu_pct', 'disk_write_bytes_per_s', 'turns')})}")
         self.note_agents("churn")
