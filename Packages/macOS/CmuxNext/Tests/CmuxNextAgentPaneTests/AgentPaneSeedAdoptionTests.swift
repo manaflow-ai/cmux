@@ -45,16 +45,20 @@ struct AgentPaneSeedAdoptionTests {
     /// Which paint reports of an adopted page are still its New Tab screen's (AgentPaneSeedAdoptionPaint).
     @Test func anAdoptedPagesNewTabPaintReportsAreNotTheChats() {
         var paint = AgentPaneSeedAdoptionPaint()
+        // `ignores` changes the watch, so each answer is read before it is expected.
+        func ignored(_ newTabDrawn: Bool?) -> Bool { paint.ignores(newTabDrawn: newTabDrawn) }
         // No adoption: every report counts.
-        #expect(!paint.ignores(newTabDrawn: true) && !paint.ignores(newTabDrawn: nil))
+        let (none, noneNewTab) = (ignored(nil), ignored(true))
+        #expect(!none && !noneNewTab)
         // Until the seed was handed, no report is the chat's.
         paint.phase = .pending
-        #expect(paint.ignores(newTabDrawn: true) && paint.ignores(newTabDrawn: nil))
+        let (pending, pendingNewTab) = (ignored(nil), ignored(true))
+        #expect(pending && pendingNewTab)
         // Handed: a report that says New Tab was on its way; the first without it is the chat's and ends the watch.
         paint.phase = .handed
-        #expect(paint.ignores(newTabDrawn: true))
-        #expect(paint.ignores(newTabDrawn: false))
-        #expect(!paint.ignores(newTabDrawn: nil))
+        let (drawn, notDrawn, chat) = (ignored(true), ignored(false), ignored(nil))
+        #expect(drawn && notDrawn, "a New Tab report after the seed was handed counted as the chat's")
+        #expect(!chat, "the chat's own report was ignored")
         #expect(paint.phase == .none)
     }
 
