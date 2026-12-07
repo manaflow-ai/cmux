@@ -7,127 +7,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "للوكلاء على أجهزتك في Cloud والأجهزة التي تنضم إليها. القيم للكتابة فقط: بعد حفظها، لن يعرضها cmux مرة أخرى. لتغيير قيمة، أدخل قيمة جديدة."
+            "value" : "للوكلاء على أجهزتك في Cloud والأجهزة المنضم إليها. لا تُعرض القيم المحفوظة مرة أخرى؛ لتغيير قيمة، أدخل قيمة جديدة."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Za agente na vašim Cloud mašinama i mašinama kojima se pridružite. Vrijednosti su samo za upis: nakon čuvanja, cmux ih više nikad ne prikazuje. Da promijenite vrijednost, unesite novu."
+            "value" : "Za agente na vašim Cloud mašinama i mašinama kojima ste se pridružili. Sačuvane vrijednosti se više ne prikazuju; da promijenite jednu, unesite novu."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Til agenter på dine Cloud-maskiner og de maskiner, du tilslutter dig. Værdier kan kun skrives: når de er gemt, viser cmux dem aldrig igen. Indtast en ny værdi for at ændre en."
+            "value" : "Til agenter på dine Cloud-maskiner og tilsluttede maskiner. Gemte værdier vises aldrig igen; indtast en ny værdi for at ændre en."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Für Agenten auf deinen Cloud-Maschinen und den Maschinen, denen du beitrittst. Werte sind nur schreibbar: Nach dem Sichern zeigt cmux sie nie wieder an. Gib zum Ändern einfach einen neuen Wert ein."
+            "value" : "Für Agenten auf deinen Cloud-Maschinen und beigetretenen Maschinen. Gesicherte Werte werden nie wieder angezeigt; gib zum Ändern einen neuen Wert ein."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "For agents on your Cloud machines and the machines you join. Values are write-only: once saved, cmux never shows them again. To change one, enter a new value."
+            "value" : "For agents on your Cloud machines and joined machines. Saved values are never shown again; to change one, enter a new value."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para agentes en tus máquinas de Cloud y en las máquinas a las que te unas. Los valores son de solo escritura: una vez guardados, cmux no vuelve a mostrarlos. Para cambiar uno, introduce un valor nuevo."
+            "value" : "Para agentes en tus máquinas de Cloud y máquinas unidas. Los valores guardados no se vuelven a mostrar; para cambiar uno, introduce un valor nuevo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pour les agents sur vos machines Cloud et les machines que vous rejoignez. Les valeurs sont en écriture seule : une fois enregistrées, cmux ne les affiche plus jamais. Pour en modifier une, saisissez une nouvelle valeur."
+            "value" : "Pour les agents sur vos machines Cloud et les machines rejointes. Les valeurs enregistrées ne sont plus jamais affichées ; pour en modifier une, saisissez une nouvelle valeur."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Per gli agenti sulle tue macchine Cloud e sulle macchine a cui ti unisci. I valori sono di sola scrittura: una volta salvati, cmux non li mostra mai più. Per cambiarne uno, inserisci un nuovo valore."
+            "value" : "Per gli agenti sulle tue macchine Cloud e sulle macchine a cui ti sei unito. I valori salvati non vengono più mostrati; per cambiarne uno, inserisci un nuovo valore."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud マシンと参加したマシン上のエージェント用です。値は書き込み専用です。保存後、cmux が再び表示することはありません。変更するには新しい値を入力します。"
+            "value" : "Cloud マシンと参加したマシン上のエージェント用です。保存した値は再表示されません。変更するには新しい値を入力します。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "សម្រាប់ភ្នាក់ងារនៅលើម៉ាស៊ីន Cloud របស់អ្នក និងម៉ាស៊ីនដែលអ្នកចូលរួម។ តម្លៃអាចសរសេរបានតែប៉ុណ្ណោះ៖ ក្រោយរក្សាទុក cmux នឹងមិនបង្ហាញវាម្ដងទៀតទេ។ ដើម្បីប្ដូរ សូមបញ្ចូលតម្លៃថ្មី។"
+            "value" : "សម្រាប់ភ្នាក់ងារនៅលើម៉ាស៊ីន Cloud របស់អ្នក និងម៉ាស៊ីនដែលបានចូលរួម។ តម្លៃដែលបានរក្សាទុកនឹងមិនបង្ហាញម្ដងទៀតទេ។ ដើម្បីប្ដូរ សូមបញ្ចូលតម្លៃថ្មី។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud 머신과 참여한 머신의 에이전트용입니다. 값은 쓰기 전용입니다. 저장한 뒤에는 cmux가 다시 보여 주지 않습니다. 변경하려면 새 값을 입력하세요."
+            "value" : "Cloud 머신과 참여한 머신의 에이전트용입니다. 저장된 값은 다시 표시되지 않습니다. 변경하려면 새 값을 입력하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "For agenter på Cloud-maskinene dine og maskinene du blir med i. Verdier kan bare skrives: når de er lagret, viser cmux dem aldri igjen. Skriv inn en ny verdi for å endre en."
+            "value" : "For agenter på Cloud-maskinene dine og maskiner du har blitt med i. Lagrede verdier vises aldri igjen; skriv inn en ny verdi for å endre en."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dla agentów na Twoich maszynach Cloud i maszynach, do których dołączysz. Wartości są tylko do zapisu: po zapisaniu cmux nigdy ich nie pokaże. Aby zmienić wartość, wpisz nową."
+            "value" : "Dla agentów na Twoich maszynach Cloud i maszynach, do których dołączono. Zapisane wartości nie są ponownie pokazywane; aby zmienić wartość, wpisz nową."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para agentes nas suas máquinas do Cloud e nas máquinas em que você entrar. Os valores são somente gravação: depois de salvos, o cmux nunca os mostra de novo. Para alterar um, insira um novo valor."
+            "value" : "Para agentes nas suas máquinas do Cloud e máquinas em que você entrou. Valores salvos nunca são mostrados de novo; para alterar um, insira um novo valor."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Для агентов на ваших машинах Cloud и машинах, к которым вы присоединяетесь. Значения доступны только для записи: после сохранения cmux больше никогда их не покажет. Чтобы изменить значение, введите новое."
+            "value" : "Для агентов на ваших машинах Cloud и присоединённых машинах. Сохранённые значения больше не показываются; чтобы изменить значение, введите новое."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "สำหรับเอเจนต์บนเครื่อง Cloud ของคุณและเครื่องที่คุณเข้าร่วม ค่าเป็นแบบเขียนอย่างเดียว เมื่อบันทึกแล้ว cmux จะไม่แสดงอีก หากต้องการเปลี่ยน ให้ป้อนค่าใหม่"
+            "value" : "สำหรับเอเจนต์บนเครื่อง Cloud ของคุณและเครื่องที่เข้าร่วม ค่าที่บันทึกแล้วจะไม่แสดงอีก หากต้องการเปลี่ยน ให้ป้อนค่าใหม่"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud makinelerinizdeki ve katıldığınız makinelerdeki ajanlar için. Değerler yalnızca yazılabilir: kaydedildikten sonra cmux bunları bir daha göstermez. Birini değiştirmek için yeni bir değer girin."
+            "value" : "Cloud makinelerinizdeki ve katıldığınız makinelerdeki ajanlar için. Kayıtlı değerler bir daha gösterilmez; birini değiştirmek için yeni bir değer girin."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Для агентів на ваших машинах Cloud і машинах, до яких ви приєднуєтеся. Значення лише для запису: після збереження cmux більше ніколи їх не покаже. Щоб змінити значення, введіть нове."
+            "value" : "Для агентів на ваших машинах Cloud і приєднаних машинах. Збережені значення більше не показуються; щоб змінити значення, введіть нове."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dành cho agent trên các máy Cloud của bạn và các máy bạn tham gia. Giá trị chỉ ghi: sau khi lưu, cmux sẽ không bao giờ hiện lại. Để thay đổi, hãy nhập giá trị mới."
+            "value" : "Dành cho agent trên các máy Cloud của bạn và các máy đã tham gia. Giá trị đã lưu sẽ không hiện lại; để thay đổi, hãy nhập giá trị mới."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "供你的 Cloud 机器和你加入的机器上的代理使用。值为只写：保存后，cmux 不会再显示。要更改，请输入新值。"
+            "value" : "供你的 Cloud 机器和已加入的机器上的代理使用。已保存的值不会再显示；要更改，请输入新值。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "供你的 Cloud 機器和你加入的機器上的代理使用。值為唯寫：儲存後，cmux 不會再顯示。若要變更，請輸入新值。"
+            "value" : "供你的 Cloud 機器和已加入的機器上的代理使用。已儲存的值不會再顯示；若要變更，請輸入新值。"
           }
         }
       }
