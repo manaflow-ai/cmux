@@ -163,13 +163,16 @@ final class GestureConflictUITests: XCTestCase {
 
     @MainActor
     private func assertDragScrollsText(_ app: XCUIApplication, _ field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        // Typing at the end leaves the draft scrolled to its bottom.
+        let top = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        let bottom = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+        // The draft must have text above the field to pull back in. A typed draft ends scrolled to
+        // its bottom, but a seeded one can open at its top (the terminal demo did on run
+        // 829f36371a66, so the drag below had nothing to scroll): one slow drag up takes it to its end.
+        bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.1)
         attach(app, "1-long-draft")
         let frameBefore = field.frame
         let textBefore = field.screenshot().pngRepresentation
         // Down inside the field, staying inside it: the reader pulls the draft's start into view.
-        let top = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
-        let bottom = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
         top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 0.1)
         attach(app, "2-after-drag")
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays up: the drag was the draft's scroll; \(state(app, field))", file: file, line: line)
