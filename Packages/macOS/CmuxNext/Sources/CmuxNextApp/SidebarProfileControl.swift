@@ -28,15 +28,32 @@ import Observation
         // The first value now, so the window's first frame draws the avatar at its size, never the account glyph it
         // replaced a turn later (the relaunch bench's `SidebarAvatarView shown` in every window). The window's shown
         // workspace stands in for the sidebar's active one, which the selection pass sets later in this turn.
-        let first = Self.avatar(profile: avatar(workspace: model.activeWorkspaceID?.rawValue ?? state?.workspaceID), account: account)
-        if model.profileAvatar != first { model.profileAvatar = first }
+        let first = shown(workspace: model.activeWorkspaceID?.rawValue ?? state?.workspaceID)
+        AccountAvatarImages.shared.load(first.picture)
+        if model.profileAvatar != first.avatar { model.profileAvatar = first.avatar }
         // task-owner: ends with the model (the window's sidebar); event-driven (Observation)
         Task { [weak model] in
-            for await avatar in ObservationStream({ [weak model] in Self.avatar(profile: control.avatar(workspace: model?.activeWorkspaceID?.rawValue), account: control.account) }) {
+            // The tracked read only reads; the picture's fetch starts in the body, outside it.
+            for await shown in ObservationStream({ [weak model] in control.shown(workspace: model?.activeWorkspaceID?.rawValue) }) {
                 guard let model else { return }
-                if model.profileAvatar != avatar { model.profileAvatar = avatar }
+                AccountAvatarImages.shared.load(shown.picture)
+                if model.profileAvatar != shown.avatar { model.profileAvatar = shown.avatar }
             }
         }
+    }
+
+    /// What the control shows and the account picture it needs, read without side effects: the observation above
+    /// reads it per change. The workspace's browser profile is read from that workspace's cells (the stores' indexes,
+    /// its personal choices), so a workspace made, closed, reordered or pinned elsewhere wakes no window's control.
+    struct Shown: Sendable, Equatable {
+        var avatar: SidebarAvatar
+        var picture: String?
+    }
+
+    func shown(workspace: String?) -> Shown {
+        let auth = services.cloud.auth
+        return Shown(avatar: Self.avatar(profile: avatar(workspace: workspace), account: SidebarAccount(auth)),
+                     picture: auth.user?.profileImageURL)
     }
 
     func avatar(workspace: String?) -> SidebarAvatar {

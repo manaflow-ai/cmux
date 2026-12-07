@@ -41,8 +41,10 @@ final class SessionRegistrar {
                 let store = machines.local.store
                 // connectionState changes on each reconnect; sync reads the connection epoch.
                 let link: String = Self.homeKey(store.connectionState, epoch: store.connectionEpoch)
-                let home: [String] = [String(store.personal.revision), String(store.personal.isLoaded),
-                                      String(store.isProvisional), link]
+                // The session records `sync` reads (each one's import state), never `personal.revision`: that moves on
+                // every personal change (a reorder, a pin, a notification's move to the top), and `sync` reads no other row.
+                let sessions: [String] = store.personal.sessions.map { "\($0.id):\($0.migrated)" }
+                let home: [String] = [String(store.personal.isLoaded), String(store.isProvisional), link] + sessions
                 let daemons: [String] = machines.daemons.map { "\($0.machineID):\($0.store.isLoaded):\($0.store.registryID ?? "")" }
                 let ssh: [String] = machines.ssh.map { "\($0.machineID):\($0.autoConnect)" }
                 let servers: [String] = machines.servers.map { "\($0.machineID):\($0.autoConnect)" }

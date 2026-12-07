@@ -191,13 +191,9 @@ final class ThemeCoordinator {
             }
         }
         observation = Task { [weak self] in
-            for await _ in ObservationStream({ () -> [String?] in
-                store.profiles.map(\.theme) + store.personal.workspaces.map(\.theme)
-                    + [String(describing: store.personal.terminalThemes), String(describing: terminalThemes.themes),
-                       String(describing: workspaceBackgrounds.backgrounds), String(describing: workspaceOpacities.backgrounds),
-                       String(describing: appearanceScopes.backgrounds),
-                       String(store.identity?.supports(DaemonCapability.personalTerminals.rawValue) ?? false)]
-            }) {
+            for await _ in ObservationStream({ Self.themeInputs(store, terminalThemes: terminalThemes, workspaceBackgrounds: workspaceBackgrounds,
+                                                                workspaceOpacities: workspaceOpacities, appearanceScopes: appearanceScopes) }) {
+                self?.settlePending()
                 self?.migrateTerminalThemes()
                 self?.apply()
             }
@@ -242,17 +238,7 @@ final class ThemeCoordinator {
 
     func workspaceTheme(_ workspaceID: String) -> String? {
         if let preview, preview.target == .workspace(workspaceID) { return preview.spec }
-        let saved = WindowProfiles.qualified(workspaceID, machines: services.machines).flatMap {
-            services.machines.local.store.personal.workspace(session: $0.session, key: $0.key)?.theme
-        }
-        return settled(.workspace(workspaceID), saved: saved)
-    }
-
-    /// The pending value until the daemon reports it, then the saved one.
-    func settled(_ target: ThemePreview.Target, saved: String?) -> String? {
-        guard let value = pending[target] else { return saved }
-        if value == saved { pending[target] = nil }
-        return value
+        return settled(.workspace(workspaceID), saved: savedWorkspaceTheme(workspaceID))
     }
 
     func terminalTheme(_ key: TerminalThemeKey) -> String? {
@@ -303,6 +289,7 @@ final class ThemeCoordinator {
             pending[target] = .some(spec)
         }
         preview = nil
+        settlePending()
         apply()
     }
 
