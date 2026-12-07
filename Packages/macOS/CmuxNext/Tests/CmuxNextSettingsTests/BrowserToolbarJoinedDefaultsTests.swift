@@ -36,7 +36,7 @@ import Testing
     }
 
     /// Lawrence's file: DevTools pinned before the profile button existed. After the launch pass the
-    /// toolbar pins the profile button and keeps his DevTools.
+    /// toolbar pins the profile button and keeps his DevTools, written in toolbar order like Show in Toolbar.
     @Test func aListStoredBeforeTheProfileButtonGainsIt() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
         let settings = try await controller(#"{ "browser": { "toolbarButtons": ["media", "zoom", "downloads", "devTools"] } }"#)
@@ -47,7 +47,8 @@ import Testing
         let pinned = BrowserToolbarButtonsSetting.current(settings).pinned
         #expect(pinned.contains("profile"), "the profile button is still unpinned: \(pinned)")
         #expect(pinned.contains("devTools"), "the person's own pin was lost: \(pinned)")
-        #expect(try await stored(settings) == ["media", "zoom", "downloads", "devTools", "profile"])
+        let list = try await stored(settings)
+        #expect(list == ["media", "zoom", "downloads", "profile", "devTools"], "the list is not in toolbar order: \(String(describing: list))")
     }
 
     /// The pass runs once per button: a person who unpins the profile button afterwards keeps it unpinned.
@@ -56,7 +57,8 @@ import Testing
         let settings = try await controller(#"{ "browser": { "toolbarButtons": ["devTools"] } }"#)
         let marker = try marker()
         #expect(try await settings.addJoinedBrowserToolbarDefaults(marker: marker) == ["profile"])
-        #expect(try await stored(settings) == ["devTools", "profile"])
+        let list = try await stored(settings)
+        #expect(list == ["profile", "devTools"], "the list is not in toolbar order: \(String(describing: list))")
 
         try await settings.setSetting(at: BrowserToolbarButtonsSetting.configPath, to: .array([.string("devTools")]), by: .user)
         #expect(try await settings.addJoinedBrowserToolbarDefaults(marker: marker).isEmpty, "a second launch pinned it again")
