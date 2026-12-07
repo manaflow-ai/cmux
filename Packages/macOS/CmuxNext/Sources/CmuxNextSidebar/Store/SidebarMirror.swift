@@ -29,8 +29,7 @@ public final class SidebarMirror {
     }
 
     /// The bytes `project` moved over the bridge (request and reply), in this process: one pin's redraw costs the rows
-    /// it changed, not every row (RFD 0226 piece 4).
-    /// The bytes `project` moved over the bridge (request and reply), for the redraw cost tests.
+    /// it changed, not every row (RFD 0226 piece 4). Read by the redraw cost tests.
     nonisolated var projectBytes: Int { projectBytesCounter.withLock { $0 } }
     private nonisolated let projectBytesCounter = OSAllocatedUnfairLock(initialState: 0)
 
@@ -230,19 +229,28 @@ public final class SidebarMirror {
             projectionBase.withLockUnchecked { held in
                 let base = held
                 held = nil
-                guard let answer = project(since: base, request) else { return nil }
-                if let full = answer.full {
-                    held = ProjectionBase(generation: answer.gen, projection: full, live: request.live)
-                    return full
-                }
-                if var projection = base?.projection, let delta = answer.delta, projection.apply(delta) {
-                    held = ProjectionBase(generation: answer.gen, projection: projection, live: request.live)
-                    return projection
+                switch project(since: base, request) {
+                case nil: return nil
+                case let .bare(projection): return projection
+                case let .delta(answer):
+                    if let full = answer.full {
+                        held = ProjectionBase(generation: answer.gen, projection: full, live: request.live)
+                        return full
+                    }
+                    if var projection = base?.projection, let delta = answer.delta, projection.apply(delta) {
+                        held = ProjectionBase(generation: answer.gen, projection: projection, live: request.live)
+                        return projection
+                    }
                 }
                 // Not the base it was made from: ask again for the whole projection (no `since`).
-                guard let whole = project(since: nil, request), let full = whole.full else { return nil }
-                held = ProjectionBase(generation: whole.gen, projection: full, live: request.live)
-                return full
+                switch project(since: nil, request) {
+                case let .bare(projection): return projection
+                case let .delta(whole):
+                    guard let full = whole.full else { return nil }
+                    held = ProjectionBase(generation: whole.gen, projection: full, live: request.live)
+                    return full
+                case nil: return nil
+                }
             }
         }
     }
@@ -250,13 +258,29 @@ public final class SidebarMirror {
     /// Drops the delta base: the next `project` is the whole projection (a test's fresh rebuild).
     nonisolated func forgetProjectionBase() { projectionBase.withLock { $0 = nil } }
 
-    private nonisolated func project(since base: ProjectionBase?, _ request: SidebarViewRequest) -> SidebarDocWire.DeltaReply? {
+    /// Whether the mirror answered the last `project` with a generation (`{gen, full}` or `{gen, delta}`), so the next
+    /// one asks for what changed. False after a bare projection: an app FFI from before the delta.
+    nonisolated var holdsProjectionBase: Bool { projectionBase.withLock { $0 != nil } }
+
+    /// A `project` answer: `{gen, full | delta}`, or the bare projection of an app FFI from before the delta, which
+    /// ignores `delta` and `since`. A bare answer keeps no base, so the next ask sends `live` again and no `since`.
+    private nonisolated enum ProjectAnswer {
+        case delta(SidebarDocWire.DeltaReply)
+        case bare(SidebarDocWire.Projection)
+    }
+
+    private nonisolated func project(since base: ProjectionBase?, _ request: SidebarViewRequest) -> ProjectAnswer? {
         let ask = SidebarDocWire.DeltaRequest(since: base?.generation, live: base?.live == request.live ? nil : request.live,
                                               filter: request.filter, collapsed: request.collapsed)
         guard let body = try? JSONEncoder().encode(ask) else { return nil }
-        let answer = reply("project", cmux_sidebar_mirror_project, body)
-        projectBytesCounter.withLock { $0 += body.count + (answer?.count ?? 0) }
-        return answer.flatMap { try? JSONDecoder().decode(SidebarDocWire.DeltaReply.self, from: $0) }
+        guard let answer = reply("project", cmux_sidebar_mirror_project, body) else {
+            projectBytesCounter.withLock { $0 += body.count }
+            return nil
+        }
+        projectBytesCounter.withLock { $0 += body.count + answer.count }
+        let decoder = JSONDecoder()
+        if let delta = try? decoder.decode(SidebarDocWire.DeltaReply.self, from: answer) { return .delta(delta) }
+        return (try? decoder.decode(SidebarDocWire.Projection.self, from: answer)).map(ProjectAnswer.bare)
     }
 
     /// The ops the reducer plans for `request` (`sidebar_doc::plan`: `{plan: "subgroup" | "host_group", ...}`) on the
