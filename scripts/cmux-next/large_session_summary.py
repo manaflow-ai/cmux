@@ -214,11 +214,11 @@ def verify(summary: dict, stable: list | None, target: str | None, pr: str | Non
     reasons = []
     if out["launch_ok"] is not True:
         reasons.append("the app did not launch and stay up on every arm, or macOS wrote a crash report")
-    for key, text in (("state_correct", "state was not correct after the bursts on head"), ("no_agent_died", "an agent died on head")):
+    for key, text in (("state_correct", "state correct after the bursts"), ("no_agent_died", "no agent died")):
         if out[key] is False:
-            reasons.append(text)
+            reasons.append(f"{text}: FAIL on head")
         elif out[key] is None:
-            reasons.append(text.split(" on head")[0].replace("was not", "was not measured:").replace("an agent died", "agent deaths were not measured"))
+            reasons.append(f"{text}: not measured on head (not measured never passes)")
     if bad:
         reasons.append(f"{len(bad)} metrics worse than base beyond the noise, the largest {bad[0]}")
     if target and not out["target"]["moved_as_claimed"]:
