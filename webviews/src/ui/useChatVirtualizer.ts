@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   observeElementOffset,
   observeElementRect,
@@ -23,6 +23,8 @@ export type ChatVirtualizerOptions = {
   paddingEnd: number;
   initialOffset?: number | (() => number);
   initialRect?: Rect;
+  /** Version tag for `getItemKey`: keeping it unchanged across tail-only streamed tokens avoids full O(N) measurement rebuilds. */
+  itemKeyVersion?: string | number;
   onProgrammaticWrite?: (landed: number) => void;
 };
 
@@ -30,9 +32,12 @@ export type ChatVirtualizerApi = {
   measureElement: (node: Element | null) => void;
   /** Measures a mounted row now, also while the list scrolls (`measureElement` skips that). */
   remeasureElement: (node: Element) => void;
+  /** Clears cached measurements and synchronously re-measures `nodes` without triggering `flushSync` or scroll adjustments. */
+  remeasureMounted: (nodes: Iterable<Element>) => void;
   getVirtualItems: () => VirtualItem[];
   getMeasurements: () => VirtualItem[];
   getTotalSize: () => number;
+  getCachedSizeCount: () => number;
   getOffsetForIndex: (
     index: number,
     align?: ScrollToOptions["align"],
@@ -67,15 +72,23 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
+  const getItemKeyRef = useRef(options.getItemKey);
+  getItemKeyRef.current = options.getItemKey;
   useLayoutEffect(() => {
     fallbackRectRef.current = options.initialRect;
     onProgrammaticWriteRef.current = options.onProgrammaticWrite;
   });
+  const stableGetItemKey = useMemo(
+    () => (index: number) => getItemKeyRef.current(index),
+    // Rebuild identity only when the caller's structural key version changes (not on tail-only token streams).
+    [options.itemKeyVersion],
+  );
+  const getItemKey = options.itemKeyVersion !== undefined ? stableGetItemKey : options.getItemKey;
   const virtualizer = useVirtualizer({
     count: options.count,
     getScrollElement: options.getScrollElement,
     estimateSize: options.estimateSize,
-    getItemKey: options.getItemKey,
+    getItemKey,
     measureElement: options.measureElement,
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
@@ -116,6 +129,21 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     },
   });
 
+  // Bound `itemSizeCache` to live row keys so long-running chats that shed older records never
+  // accumulate unbounded dead string keys in the JS heap.
+  useLayoutEffect(() => {
+    const cache = virtualizer.itemSizeCache;
+    const limit = Math.max(options.count * 2, 1024);
+    if (cache.size <= limit) return;
+    const live = new Set<string | number>();
+    for (let i = 0; i < options.count; i += 1) {
+      live.add(getItemKeyRef.current(i));
+    }
+    for (const key of cache.keys()) {
+      if (!live.has(key)) cache.delete(key);
+    }
+  }, [virtualizer, options.count, options.itemKeyVersion]);
+
   const latestRef = useRef(virtualizer);
   useLayoutEffect(() => {
     latestRef.current = virtualizer;
@@ -135,9 +163,31 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       const size = instance.options.measureElement(node, undefined, instance);
       if (instance.itemSizeCache.get(instance.options.getItemKey(index)) !== size) instance.resizeItem(index, size);
     },
+    remeasureMounted: (nodes) => {
+      const instance = latestRef.current;
+      const prevThreshold = instance.options.scrollEndThreshold;
+      const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
+      instance.options.scrollEndThreshold = -1;
+      instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+      try {
+        instance.measure();
+        for (const node of nodes) {
+          if (!node.isConnected) continue;
+          const index = instance.indexFromElement(node);
+          if (index < 0 || index >= instance.options.count) continue;
+          const size = instance.options.measureElement(node, undefined, instance);
+          instance.resizeItem(index, size);
+        }
+        instance.getMeasurements();
+      } finally {
+        instance.options.scrollEndThreshold = prevThreshold;
+        instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
+      }
+    },
     getVirtualItems: () => latestRef.current.getVirtualItems(),
-    getMeasurements: () => latestRef.current.measurementsCache,
+    getMeasurements: () => latestRef.current.getMeasurements(),
     getTotalSize: () => latestRef.current.getTotalSize(),
+    getCachedSizeCount: () => latestRef.current.itemSizeCache.size,
     getOffsetForIndex: (index, align) => latestRef.current.getOffsetForIndex(index, align),
     scrollToOffset: (toOffset, opts) => latestRef.current.scrollToOffset(toOffset, opts),
     scrollToIndex: (index, opts) => latestRef.current.scrollToIndex(index, opts),

@@ -431,11 +431,163 @@ test("window resize preserves visible row anchor when scrolled up and stays pinn
     expect(Math.abs(afterShrinkScreenY! - beforeScreenY)).toBeLessThanOrEqual(4);
 
     // Restore original width and height: the anchored row remains in place.
-    await fireResize(760, 600);
+    const errors: string[] = [];
+    const origError = console.error;
+    console.error = (...args: unknown[]) => errors.push(args.map(String).join(" "));
+    try {
+      await fireResize(760, 600);
+    } finally {
+      console.error = origError;
+    }
+    expect(errors.some((line) => line.includes("flushSync"))).toBe(false);
     expect(following).toBe(false);
     const afterRestoreScreenY = rowScreenTop(anchorId);
     expect(afterRestoreScreenY).toBeDefined();
     expect(Math.abs(afterRestoreScreenY! - beforeScreenY)).toBeLessThanOrEqual(4);
+
+    // 3. Immediately scrolling within the resize settle window cancels restore and never snaps back.
+    await fireResize(340, 420);
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -300, bubbles: true }));
+      scroller().scrollTop = 320;
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(scroller().scrollTop).toBe(320);
+    await act(async () => {
+      for (const cb of [...resizeCallbacks]) cb();
+    });
+    expect(scroller().scrollTop).toBe(320);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("pre-ResizeObserver native clamp during tall resize does not overwrite the saved reading anchor", async () => {
+  const rows = turnView(turnsOf(16), new Set());
+  let following = true;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="pre-ro-clamp"
+          rows={rows}
+          onFollowingChange={(value) => (following = value)}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    const end600 = scrollerEnd(scroller());
+    const parked = Math.max(0, end600 - 120);
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+      scroller().scrollTop = parked;
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(following).toBe(false);
+    expect(scroller().scrollTop).toBe(parked);
+
+    // Chromium resizes viewport taller (600 -> 850) and delivers native scroll clamp BEFORE ResizeObserver.
+    await act(async () => {
+      viewportHeight = 850;
+      const clamped = scrollerEnd(scroller());
+      expect(clamped).toBeLessThan(parked);
+      scroller().scrollTop = clamped;
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    await act(async () => {
+      for (const cb of [...resizeCallbacks]) cb();
+    });
+
+    // Shrinking back to 600 restores the original parked scroll position instead of staying clamped.
+    await act(async () => {
+      viewportHeight = 600;
+      for (const cb of [...resizeCallbacks]) cb();
+    });
+    expect(following).toBe(false);
+    expect(Math.abs(scroller().scrollTop - parked)).toBeLessThanOrEqual(4);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("useChatVirtualizer keeps streaming tokens O(1) and evicts shed itemSizeCache keys", async () => {
+  const { useChatVirtualizer } = await import("../src/ui/useChatVirtualizer");
+  const { useRef } = await import("react");
+  let keyCalls = 0;
+  let estimateCalls = 0;
+  let latestApi: ReturnType<typeof useChatVirtualizer>["api"] | undefined;
+  let currentIds = Array.from({ length: 1_500 }, (_, i) => `row-${i}`);
+
+  function Harness({ ids, tick }: { ids: string[]; tick: number }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const version = `s:${ids.length}:${ids[0] ?? ""}:${ids.at(-1) ?? ""}:${ids.length > 1 ? (ids.at(-2) ?? "") : ""}`;
+    const v = useChatVirtualizer({
+      count: ids.length,
+      getScrollElement: () => ref.current,
+      estimateSize: () => {
+        estimateCalls += 1;
+        return 60;
+      },
+      getItemKey: (index) => {
+        keyCalls += 1;
+        return ids[index] ?? index;
+      },
+      itemKeyVersion: version,
+      measureElement: () => 64,
+      followOnAppend: "auto",
+      scrollEndThreshold: 64,
+      overscan: 4,
+      paddingStart: 0,
+      paddingEnd: 0,
+      initialRect: { width: 760, height: 600 },
+    });
+    latestApi = v.api;
+    return (
+      <div ref={ref} data-tick={tick}>
+        <div className="acpmux-spacer" style={{ height: v.totalSize }} />
+      </div>
+    );
+  }
+
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  try {
+    await act(async () => root.render(<Harness ids={currentIds} tick={0} />));
+    keyCalls = 0;
+    estimateCalls = 0;
+
+    // 30 streamed token re-renders with identical structural keys must NOT rebuild all 1,500 items.
+    for (let tick = 1; tick <= 30; tick += 1) {
+      currentIds = [...currentIds];
+      await act(async () => root.render(<Harness ids={currentIds} tick={tick} />));
+    }
+    expect(estimateCalls).toBe(0);
+    expect(keyCalls).toBeLessThan(200);
+
+    // Growing and shedding 3,000 rows down to 500 live rows keeps itemSizeCache bounded (no leak).
+    let nextId = 1_500;
+    for (let round = 0; round < 6; round += 1) {
+      const added = Array.from({ length: 500 }, () => `row-${nextId++}`);
+      currentIds = [...currentIds, ...added].slice(-500);
+      await act(async () => root.render(<Harness ids={currentIds} tick={100 + round} />));
+      // Simulate measuring 300 rows per round so itemSizeCache would grow unboundedly without eviction.
+      const dummy = dom.window.document.createElement("div");
+      dom.window.document.body.appendChild(dummy);
+      await act(async () => {
+        for (let idx = 0; idx < 300; idx += 1) {
+          dummy.setAttribute("data-index", String(idx));
+          latestApi!.measureElement(dummy);
+        }
+      });
+      dummy.remove();
+    }
+    // One more shed commit triggers eviction once cache exceeds max(count * 2, 1024).
+    currentIds = [...currentIds.slice(1), `row-${nextId++}`];
+    await act(async () => root.render(<Harness ids={currentIds} tick={200} />));
+    expect(latestApi!.getCachedSizeCount()).toBeLessThanOrEqual(1_024);
   } finally {
     await act(async () => root.unmount());
   }

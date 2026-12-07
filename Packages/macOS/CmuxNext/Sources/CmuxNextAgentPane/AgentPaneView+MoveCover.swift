@@ -170,7 +170,7 @@ extension AgentPaneView {
         if !whenMovedPageShows(body) { redraw.when(self, body) }
     }
 
-    private func movedPageShown() {
+    func movedPageShown() {
         let waiting = movedPageWaiters
         movedPageWaiters = []
         waiting.forEach { $0() }

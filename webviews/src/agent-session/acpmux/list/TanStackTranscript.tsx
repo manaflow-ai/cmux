@@ -468,6 +468,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
   }, []);
   const boxHeightRef = useRef(box.height);
+  const lastClientSizeRef = useRef({ w: 0, h: 0 });
   const originRef = useRef(0);
   const olderRoomRef = useRef(olderRoomPx);
   const newerRoomRef = useRef(newerRoomPx);
@@ -475,6 +476,23 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const draggingThumbRef = useRef(false);
   const resizingUntilRef = useRef(0);
   const resizeRestorePendingRef = useRef(false);
+  const glideTokenRef = useRef(0);
+  const prevReserveMetaRef = useRef<{
+    sessionId: string | undefined;
+    firstId: string | undefined;
+    length: number;
+    loadsOlder: boolean;
+    loadsNewer: boolean;
+    earlier: number | undefined;
+    promptCount: number | undefined;
+    boxHeight: number;
+    footRoom: number;
+    dragging: boolean;
+  } | null>(null);
+  const cancelResizeRestore = useCallback(() => {
+    resizingUntilRef.current = 0;
+    resizeRestorePendingRef.current = false;
+  }, []);
   const readingAnchorRef = useRef<{ sessionId: string | undefined; rowId: string; screenY: number } | null>(null);
   const needsPositioning = rows.length > 0 && (switched || positionedSession !== sessionId);
   const pendingScroll = needsPositioning;
@@ -585,16 +603,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const paddingEnd = baseBottomPadding + sendTopRoom + newerRoomPx;
 
   // Estimated content span (without footRoom) for openHold settling and foot-seating short chats.
-  const estimatedRowsHeight = useMemo(() => {
-    let sum = 0;
-    for (let i = 0; i < rows.length; i += 1) {
-      sum += i < estimate.heights.length ? estimate.heights[i]! : 56;
-      if (i + 1 < estimateGaps.length) sum += estimateGaps[i + 1]!;
-    }
-    return sum;
-  }, [rows.length, estimate.heights, estimateGaps]);
+  // `estimate.totalHeight` already includes `firstGap` and every row height + inter-row gap (O(1)).
+  const estimatedRowsHeight = Math.max(0, estimate.totalHeight - firstGap);
 
-  const rawContentHeight = contentStart + firstGap + estimatedRowsHeight + baseBottomPadding;
+  const rawContentHeight = contentStart + estimate.totalHeight + baseBottomPadding;
   openHold.settle({
     sessionId,
     rowCount: rows.length,
@@ -697,6 +709,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const initialRect = useMemo(() => ({ width: box.width, height: box.height }), [box.width, box.height]);
 
+  const itemKeyVersion = `${sessionId ?? ""}:${rows.length}:${rows[0]?.id ?? ""}:${rows.at(-1)?.id ?? ""}:${rows.length > 1 ? (rows.at(-2)?.id ?? "") : ""}`;
+
   const virtualizer = useChatVirtualizer({
     // Keep `count: rows.length` even when `released` is true (hidden tab) so the spacer height
     // and scrollTop stay preserved; `mountedRanges` unmounts row DOM while hidden.
@@ -704,6 +718,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     getScrollElement,
     estimateSize: estimateRowSize,
     getItemKey: getRowKey,
+    itemKeyVersion,
     measureElement: measureRowElement,
     followOnAppend: following && !pendingScroll && !canLoadNewer ? "auto" : false,
     // Setting `-1` when not following disables TanStack Virtual's `wasAtEnd` resize adjustment so
@@ -815,19 +830,16 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     [virtualApi, writeProgrammaticScrollTop],
   );
 
-  // `virtualApi.measure()` clears `itemSizeCache` without re-measuring nodes already in
-  // `elementsCache`. Re-measure mounted `.acpmux-row` nodes synchronously right after so rows whose
-  // `ResizeObserver` box did not change never fall back to estimates and overlap adjacent rows.
-  // `remeasureElement`, not `measureElement`: that one skips the resize while the list scrolls, as
-  // it does right after a send, and an image prompt then kept its estimate (100 px for a 209 px row)
-  // under the rows after it until the chat was opened again.
+  // `virtualApi.remeasureMounted()` clears `itemSizeCache` and synchronously re-measures mounted
+  // `.acpmux-row` nodes without invoking `flushSync` inside `useLayoutEffect` or triggering
+  // estimate->actual scroll jumps during a resize.
   const remeasureMounted = useCallback(() => {
-    virtualApi.measure();
     const host = thread.current;
-    if (!host) return;
-    for (const node of host.querySelectorAll<HTMLElement>(".acpmux-row")) {
-      virtualApi.remeasureElement(node);
+    if (!host) {
+      virtualApi.measure();
+      return;
     }
+    virtualApi.remeasureMounted(host.querySelectorAll<HTMLElement>(".acpmux-row"));
   }, [virtualApi]);
 
   // Re-measure cached row heights when width, font/look, or attachment display changes, and
@@ -847,6 +859,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   useLayoutEffect(() => {
     const prev = prevWidthLookRef.current;
     const widthChanged = rowWidth > 0 && prev.rowWidth !== rowWidth;
+    const hadPriorBox = prev.boxWidth > 0 && prev.boxHeight > 0;
     const boxChanged =
       (box.width > 0 && prev.boxWidth !== box.width) || (box.height > 0 && prev.boxHeight !== box.height);
     const lookChanged =
@@ -856,6 +869,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       prev.registry !== registry;
     const applyResize = (shouldRemeasure: boolean) => {
       const el = scroller.current;
+      if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+        lastClientSizeRef.current = { w: el.clientWidth, h: el.clientHeight };
+      }
       if (
         el &&
         !followingRef.current &&
@@ -878,7 +894,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         const landed = writeProgrammaticScrollTop(el, maxTop, "follow");
         virtualApi.syncOffset(landed);
         minimapPlaced.current?.(landed);
-      } else if (!followingRef.current) {
+      } else if (!followingRef.current && !draggingThumbRef.current && !userScrollIntent(el).isScrollbarDragging()) {
         resizeRestorePendingRef.current = true;
         restoreReadingAnchor(el);
       }
@@ -893,7 +909,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         attachmentView,
         registry,
       };
-      resizingUntilRef.current = performance.now() + RESIZE_SETTLE_MS;
+      // Only arm the resize settle window on a real post-open resize (never initial 0x0 -> WxH mount).
+      if (!pendingScrollRef.current && (hadPriorBox || widthChanged || lookChanged)) {
+        resizingUntilRef.current = performance.now() + RESIZE_SETTLE_MS;
+      }
       if (released || rowWidth <= 0) {
         if (widthChanged || lookChanged) pendingRemeasureRef.current = true;
       } else {
@@ -902,7 +921,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       return;
     }
     if (pendingRemeasureRef.current && !released && rowWidth > 0) {
-      resizingUntilRef.current = performance.now() + RESIZE_SETTLE_MS;
+      if (!pendingScrollRef.current) resizingUntilRef.current = performance.now() + RESIZE_SETTLE_MS;
       applyResize(true);
     }
   }, [
@@ -929,7 +948,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (released || pendingScroll || followingRef.current || rows.length === 0) return;
     if (!resizeRestorePendingRef.current && performance.now() >= resizingUntilRef.current) return;
     const el = scroller.current;
-    if (!el || el.clientHeight <= 0) return;
+    if (!el || el.clientHeight <= 0 || draggingThumbRef.current || userScrollIntent(el).isScrollbarDragging()) return;
     restoreReadingAnchor(el);
   }, [released, pendingScroll, rows.length, placedLayout, totalSize, box.width, box.height, restoreReadingAnchor]);
 
@@ -1069,6 +1088,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   useLayoutEffect(() => {
     if (lastSessionRef.current === sessionId) return;
     lastSessionRef.current = sessionId;
+    glideTokenRef.current += 1;
     stopListGlide();
     clearClampRetry();
     applySubpixelLift(0);
@@ -1080,11 +1100,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     olderStateRef.current = undefined;
     newerStateRef.current = undefined;
     prevReserveRowsRef.current = undefined;
+    prevReserveMetaRef.current = null;
     prevAppliedOlderRef.current = { sessionId, room: 0 };
     pinnedAnchorRef.current = null;
     readingAnchorRef.current = null;
-    resizeRestorePendingRef.current = false;
-    resizingUntilRef.current = 0;
+    cancelResizeRestore();
     lastWrittenTopRef.current = null;
     scrollIntentDirRef.current = null;
     upwardWheelPxRef.current = 0;
@@ -1103,7 +1123,16 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     onFollowingChange?.(true);
     setRefinedSession(UNPOSITIONED);
     remeasureMounted();
-  }, [sessionId, remeasureMounted, olderAsk, onFollowingChange, stopListGlide, clearClampRetry, applySubpixelLift]);
+  }, [
+    sessionId,
+    remeasureMounted,
+    olderAsk,
+    onFollowingChange,
+    stopListGlide,
+    clearClampRetry,
+    cancelResizeRestore,
+    applySubpixelLift,
+  ]);
 
   // Seen rows & keepFrom reporting (throttled to 1 rAF per scroll frame).
   const [seenTracker] = useState(() => new SeenRows());
@@ -1155,12 +1184,65 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Reserve room above/below rows when older/newer history pages are unloaded (e.g. middle-window rail jumps).
   useLayoutEffect(() => {
+    const loadsOlder = canLoadOlder && !noOlderTurns;
     if (rows.length === 0) {
       olderStateRef.current = undefined;
       newerStateRef.current = undefined;
       prevReserveRowsRef.current = undefined;
+      prevReserveMetaRef.current = null;
+      reserveDirtyRef.current = false;
       return;
     }
+    // Fast-path O(1): whole chats with no older/newer reserve skip allocating Float64Array(N) on every streamed token.
+    if (
+      !loadsOlder &&
+      !canLoadNewer &&
+      reserveRoom.session === sessionId &&
+      reserveRoom.older === 0 &&
+      reserveRoom.newer === 0
+    ) {
+      olderStateRef.current = undefined;
+      newerStateRef.current = undefined;
+      prevReserveRowsRef.current = undefined;
+      prevReserveMetaRef.current = null;
+      reserveDirtyRef.current = false;
+      return;
+    }
+    // Fast-path O(1): tail-only streamed tokens on a long chat do not alter older/newer reserve bounds.
+    const meta = {
+      sessionId,
+      firstId: rows[0]?.id,
+      length: rows.length,
+      loadsOlder,
+      loadsNewer: canLoadNewer,
+      earlier: earlier?.length,
+      promptCount,
+      boxHeight: box.height,
+      footRoom,
+      dragging: draggingThumbRef.current,
+    };
+    const prevMeta = prevReserveMetaRef.current;
+    if (
+      !canLoadNewer &&
+      rows.length > 2 &&
+      olderStateRef.current !== undefined &&
+      newerStateRef.current !== undefined &&
+      prevMeta !== null &&
+      prevMeta.sessionId === meta.sessionId &&
+      prevMeta.firstId === meta.firstId &&
+      prevMeta.length === meta.length &&
+      prevMeta.loadsOlder === meta.loadsOlder &&
+      prevMeta.loadsNewer === meta.loadsNewer &&
+      prevMeta.earlier === meta.earlier &&
+      prevMeta.promptCount === meta.promptCount &&
+      prevMeta.boxHeight === meta.boxHeight &&
+      prevMeta.footRoom === meta.footRoom &&
+      prevMeta.dragging === meta.dragging
+    ) {
+      reserveDirtyRef.current = false;
+      return;
+    }
+    prevReserveMetaRef.current = meta;
     const count = rows.length;
     const tops = new Float64Array(count);
     let running = firstGap;
@@ -1194,7 +1276,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       rows,
       geometry: bareGeometry,
       rowsHeight: bareRowsHeight,
-      loadsOlder: canLoadOlder && !noOlderTurns,
+      loadsOlder,
       loadsNewer: canLoadNewer,
       earlier: earlier?.length,
       promptCount,
@@ -1256,6 +1338,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
     positionedSessionRef.current = sessionId;
     pendingScrollRef.current = false;
+    if (el.clientWidth > 0 && el.clientHeight > 0) {
+      lastClientSizeRef.current = { w: el.clientWidth, h: el.clientHeight };
+    }
     const viewH = el.clientHeight > 0 ? el.clientHeight : box.height;
 
     const scheduleClampRetry = (targetTop: number) => {
@@ -1488,7 +1573,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       )
         return;
       if (!followingRef.current) {
-        if (resizeRestorePendingRef.current || performance.now() < resizingUntilRef.current) {
+        if (
+          !draggingThumbRef.current &&
+          !userScrollIntent(el).isScrollbarDragging() &&
+          (resizeRestorePendingRef.current || performance.now() < resizingUntilRef.current)
+        ) {
           restoreReadingAnchor(el);
         }
         return;
@@ -1518,12 +1607,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     (options: { focused: boolean; behavior?: ScrollBehavior; isSend?: boolean }) => {
       const { focused, behavior, isSend = false } = options;
       const el = scroller.current;
+      glideTokenRef.current += 1;
       stopListGlide();
       clearClampRetry();
+      cancelResizeRestore();
       applySubpixelLift(0);
       pinnedAnchorRef.current = null;
       readingAnchorRef.current = null;
-      resizeRestorePendingRef.current = false;
       wheelGlideRef.current?.stop();
       if (el) stopScroll(el);
       activeGlideRef.current = false;
@@ -1562,6 +1652,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
             if (start !== el.scrollTop) writeProgrammaticScrollTop(el, start, "jump");
             const ms = glide.ms(Math.abs(end - start));
             if (ms > 0) {
+              const glideSession = lastSessionRef.current;
+              const glideToken = ++glideTokenRef.current;
               const syncLanded = () => {
                 activeGlideRef.current = false;
                 const landed = el.scrollTop;
@@ -1571,6 +1663,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
                 minimapPlaced.current?.(landed);
               };
               const onCancel = () => {
+                if (glideTokenRef.current !== glideToken || lastSessionRef.current !== glideSession) return;
                 syncLanded();
                 if (targetEnd() - el.scrollTop > REENGAGE_END_THRESHOLD) {
                   updateFollowing(false, true);
@@ -1612,6 +1705,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       focusComposer,
       stopListGlide,
       clearClampRetry,
+      cancelResizeRestore,
       applySubpixelLift,
       updateFollowing,
       captureReadingAnchor,
@@ -1710,6 +1804,18 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const isOwnEcho = activeGlideRef.current || matchedOwnWrite;
       const readerMoved = fromScrollEvent && !isOwnEcho;
       const viewH = el.clientHeight > 0 ? el.clientHeight : box.height;
+      const prevClient = lastClientSizeRef.current;
+      const boxResizedNow =
+        fromScrollEvent &&
+        el.clientHeight > 0 &&
+        el.clientWidth > 0 &&
+        prevClient.h > 0 &&
+        prevClient.w > 0 &&
+        (Math.abs(el.clientHeight - prevClient.h) > 0.5 || Math.abs(el.clientWidth - prevClient.w) > 0.5);
+      if (boxResizedNow) {
+        resizingUntilRef.current = performance.now() + RESIZE_SETTLE_MS;
+        if (!followingRef.current) resizeRestorePendingRef.current = true;
+      }
       let domMaxTop = Math.max(0, el.scrollHeight - viewH);
       let clampedOlder = false;
       let clampedNewer = false;
@@ -1730,7 +1836,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
             top = writeProgrammaticScrollTop(el, floor, "anchor");
             virtualApi.syncOffset(top);
             clampedOlder = true;
-          } else if (newerRoomRef.current > 0.5 && top > loadedMaxTop + 0.5) {
+          } else if (newerRoomRef.current > 0.5 && delta > 0.5 && top > loadedMaxTop + 0.5) {
             top = writeProgrammaticScrollTop(el, loadedMaxTop, "anchor");
             virtualApi.syncOffset(top);
             clampedNewer = true;
@@ -1754,7 +1860,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
       // Re-engage live-edge following only when user actively scrolls DOWN back to the bottom
       // without an active text selection (never on an upward scroll step near the bottom).
-      const resizing = performance.now() < resizingUntilRef.current;
+      const resizing = boxResizedNow || performance.now() < resizingUntilRef.current;
       const pulledUpByReader =
         upwardWheelPxRef.current >= WHEEL_BREAK_PX ||
         draggingThumbRef.current ||
@@ -1774,8 +1880,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
         updateFollowing(false, true);
       }
-      if (readerMoved && !followingRef.current && !resizing) {
-        resizeRestorePendingRef.current = false;
+      // Genuine non-clamp reader scroll cancels any pending resize anchor restore and captures the new anchor.
+      if (
+        readerMoved &&
+        !followingRef.current &&
+        (!resizing || (!boxResizedNow && domBelow > 1 && Math.abs(delta) > 0.5))
+      ) {
+        cancelResizeRestore();
         readingAnchorRef.current = captureReadingAnchor(el);
       }
 
@@ -1809,6 +1920,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       box.height,
       canLoadNewer,
       clearClampRetry,
+      cancelResizeRestore,
       updateFollowing,
       captureReadingAnchor,
       virtualApi,
@@ -1919,6 +2031,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const px = wheelPixels(event, el.clientHeight);
       // Horizontal drift (`deltaY === 0`) neither advances nor resets upward scroll accumulation.
       if (px === 0) return;
+      resizingUntilRef.current = 0;
+      resizeRestorePendingRef.current = false;
       adapter.noteMove(true);
       if (px < 0) {
         scrollIntentDirRef.current = "up";
@@ -1944,6 +2058,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const onScrollbar = event.clientX >= rect.left + el.clientWidth;
       draggingThumbRef.current = onScrollbar;
       if (onScrollbar) {
+        resizingUntilRef.current = 0;
+        resizeRestorePendingRef.current = false;
         inputHandlersRef.current.stopFollowing();
       }
     };
@@ -1963,9 +2079,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         event.key === "Home" ||
         (event.key === " " && event.shiftKey)
       ) {
+        resizingUntilRef.current = 0;
+        resizeRestorePendingRef.current = false;
         scrollIntentDirRef.current = "up";
         inputHandlersRef.current.stopFollowing();
       } else if (event.key === "PageDown" || event.key === "ArrowDown" || event.key === "End") {
+        resizingUntilRef.current = 0;
+        resizeRestorePendingRef.current = false;
         inputHandlersRef.current.stopListGlide();
         scrollIntentDirRef.current = "down";
         if (event.key !== "PageDown") inputHandlersRef.current.maybeReengageAtBottom();
@@ -2037,7 +2157,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const idx = rowIndexOf(rowsRef.current, rowId);
       if (idx === undefined) return false;
       const el = scroller.current;
+      glideTokenRef.current += 1;
       stopListGlide();
+      cancelResizeRestore();
       wheelGlideRef.current?.stop();
       if (el) stopScroll(el);
       stopFollowing();
@@ -2050,7 +2172,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
           ? Math.max(0, Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight) - viewH)
           : Math.max(0, placedLayoutRef.current.totalHeight);
         const floor = olderRoomRef.current;
-        return Math.max(floor, Math.min(max, top + within - (offsetFromTop ?? 0)));
+        const ceiling = newerRoomRef.current > 0 ? Math.max(floor, max - newerRoomRef.current) : max;
+        return Math.max(floor, Math.min(ceiling, top + within - (offsetFromTop ?? 0)));
       };
       const target = targetFor();
       const useGlide = glide !== undefined && el !== null && motionMode(el.ownerDocument, el) === "full";
@@ -2132,6 +2255,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       box.height,
       topInset,
       stopListGlide,
+      cancelResizeRestore,
       stopFollowing,
       applySubpixelLift,
       virtualApi,
