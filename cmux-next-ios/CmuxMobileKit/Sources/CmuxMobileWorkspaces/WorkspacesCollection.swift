@@ -1846,8 +1846,19 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // `speedLead` seconds, whichever is further: a fling UIKit sped up (one flick after
         // another) and a scroll no finger began (to the top, a bench's) have no lift to read.
         var travel = coastTravel()
-        let carried = max(-Self.speedReach * screen, min(Self.speedReach * screen, speed * Self.speedLead))
-        if abs(carried) > abs(travel) { travel = carried }
+        // `length`: under a finger the list's speed leads nowhere. On the scroll indicator it is
+        // the finger's times the list's length over the track's, and it turns with every point
+        // the finger gives. Two strokes down 545 rows asked for a next page and, 24 to 37 ms
+        // later, for the page before, three times, and the indicator stepped 8 to 16 pt between
+        // two frames ten times, five of them back against the finger; without the lead, no such
+        // pair and one step of 10 pt (real touches on a simulator, 2026-12-07). The pages two
+        // screens around the screen are asked for as before, and a page the finger outruns comes
+        // in the frame the screen reaches it (`fillUnderScreen`).
+        let underFinger = indicatorMode == .length && collectionView.isDragging && !collectionView.isDecelerating
+        if !underFinger {
+            let carried = max(-Self.speedReach * screen, min(Self.speedReach * screen, speed * Self.speedLead))
+            if abs(carried) > abs(travel) { travel = carried }
+        }
         // `length`: past an end the list is on its way back to it (the system's bounce), not to
         // where that speed would carry it. (A finger let go of the scroll indicator past the end
         // of its track: the way back read as a coast of 7,400 pt, and four pages before the last
@@ -2818,6 +2829,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             let minY = -collectionView.adjustedContentInset.top
             let maxY = max(minY, collectionView.contentSize.height - collectionView.bounds.height
                 + collectionView.adjustedContentInset.bottom)
+            // `length`: under a finger the list can be past its end (the scroll indicator pulled
+            // past the end of its track), and the row stays where the finger has it: brought
+            // within the end, the rows on screen moved 461 pt in the frame a page came in (the
+            // busiest bench, its last page 37 rows, 2026-12-07). The system brings the list back
+            // as the finger lifts.
+            if indicatorMode == .length, collectionView.isTracking { return max(frame.minY - delta, minY) }
             return min(max(frame.minY - delta, minY), maxY)
         }
         var moves = 0
@@ -2863,6 +2880,19 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// pages on the way (`askForPages`).
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
                                    targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        // `length`: a finger that lets go of the scroll indicator is no fling. The system hands
+        // over the speed of the list under that finger, which is the finger's times the list's
+        // length over the track's: 11 to 83 pt a millisecond after a finger that rested at the end
+        // of the track (10,000 rows), with a landing place 5,400 to 36,900 pt up the list when its
+        // last movement was up. The list does not go there: it stays, or comes back from past its
+        // end. Read as a fling, pages before the last came within 65 ms of the lift, three at a
+        // large text size, and the rows on screen moved 156 pt in a frame (2026-12-07). The two
+        // are told apart by the finger's own way: on the list it moves the list against itself
+        // (up the screen is down the list, the same speed), on the indicator with itself.
+        if indicatorMode == .length, velocity.y * scrollView.panGestureRecognizer.velocity(in: nil).y > 0 {
+            coast = nil
+            return
+        }
         guard velocity.y != 0 else {
             coast = nil
             return
