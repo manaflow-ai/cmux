@@ -51,11 +51,6 @@ extension AgentPaneNewTabFrame {
         cover.layer?.contentsGravity = .topLeft
         cover.layer?.contentsScale = image.recommendedLayerContentsScale(host.window?.backingScaleFactor ?? 2)
         cover.layer?.contents = image.layerContents(forContentsScale: cover.layer?.contentsScale ?? 2)
-        // Under the picture's clear areas, the ground the host paints under a New Tab page at rest. A host that paints
-        // none now (a chat's tools share the tab row: the chat painted the only ground) would show the window's backdrop
-        // there. A host that paints one shows it already: a second fill over a see-through ground would make the pane
-        // more opaque than the page shows it. In a see-through window the resting ground is nil, as under the page.
-        if (host.layer?.backgroundColor?.alpha ?? 0) == 0, !host.paneGroundIsOwnedAbove { cover.layer?.backgroundColor = host.restingGround }
         for case let view? in views where view.superview === host && !view.isHidden && view.alphaValue > 0 {
             cover.cleared.append(NewTabKeyCover.Cleared(view: view, alpha: view.alphaValue))
             view.alphaValue = 0
@@ -67,8 +62,8 @@ extension AgentPaneNewTabFrame {
 
     /// Takes `host`'s New Tab key picture away, in one transaction: each view it cleared draws again with the alpha it
     /// had (one that something else gave an alpha meanwhile keeps that one). Its pane shows its selection
-    /// (`showSelected`, in the transaction that shows the page or the tab shown instead), lets its content go (a close, a
-    /// move), or takes a second key. Inside a caller's transaction, the change commits with the caller's.
+    /// (`showSelected`, before it shows the page or the tab shown instead), lets its content go (a close, a move), or
+    /// takes a second key.
     public static func uncover(_ host: PaneContentAreaView) {
         guard let cover = host.keyCover else { return }
         host.keyCover = nil

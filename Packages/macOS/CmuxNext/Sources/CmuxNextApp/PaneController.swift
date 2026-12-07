@@ -465,7 +465,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
             services.presentation.setNeedsShowSelected(self)
             return
         }
-        if key != currentTabKey {
+        AgentPaneNewTabFrame.uncover(view.contentHost); if key != currentTabKey { // a cold New Tab key's picture (`NewTabPage.open`) goes in the turn that shows the page over its own picture, or the tab shown instead
             InputJournal.shared.append(window: state?.id, .content(tab: key ?? "-", event: "show pane=\(paneKey) from=\(currentTabKey ?? "-")"))
             // Another tab's last page from the launch must not stay under this one.
             view.clearLaunchImage()
@@ -489,7 +489,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if let key, content != nil, !ownsView { BenchSpans.measure("switch.present") { services.cache.present(key, by: self, presence: presence) } }
         DebugTabSwitch.mark(self, "reveal")
         var presented = content
-        CATransaction.begin(); CATransaction.setDisableActions(true); AgentPaneNewTabFrame.uncover(view.contentHost) // strip pill + omnibar + content mount atomically in one transaction; a cold New Tab key's picture (`NewTabPage.open`) goes in it too, with what shows next: its own commit before the page was made showed the tab before for a frame
+        CATransaction.begin(); CATransaction.setDisableActions(true) // strip pill + omnibar + content mount atomically in one transaction
         if case .browser(let entry) = content {
             let live = key.flatMap { services.cache.browsers[$0] } ?? entry // re-read if `present` restored a hibernated WebKit tab synchronously
             presented = .browser(live)
