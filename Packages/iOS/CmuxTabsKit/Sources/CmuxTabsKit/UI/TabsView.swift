@@ -66,6 +66,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var chrome = ChromeState()
     /// Bumped when the strip must go back to the active chip by itself (a New Tab that failed).
     @State private var stripRestToken = 0
+    /// Bumped to open the active chip's drawer as a tap on it does: the page menu's ≡ when the
+    /// source makes it a second way into the drawer (`TabsDataSource.pageMenuOpensTabDrawer`).
+    @State private var stripDrawerToken = 0
     /// A tapped chip the page is sliding to.
     @State private var stripTapTarget: Int?
     /// The strip's finger is moving the page (`stripMoved`), until the release it ends with
@@ -292,7 +295,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onLeave: { if let id = activeID { source.leave(id) } },
                         onPageBack: { if let id = activeID { source.goBackInPage(id) } },
                         onReload: { if let id = activeID { source.reloadOrStop(id) } },
-                        onMenu: openMenu, onTabs: openOverview, onBeginEditing: beginEditing,
+                        onMenu: openToolbarMenu, onTabs: openOverview, onBeginEditing: beginEditing,
                         onEndEditing: { endEditing() }, onGo: go,
                         onSwipeChanged: swipeChanged, onSwipeEnded: swipeEnded,
                         onSwipeUpChanged: swipeUpChanged, onSwipeUpEnded: swipeUpEnded,
@@ -301,9 +304,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          newTabIsPage: newTabIsPage,
                                                          newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
-                                                         restToken: stripRestToken,
+                                                         restToken: stripRestToken, drawerToken: stripDrawerToken,
                                                          onMove: stripMoved, onRelease: { stripReleased($0) }, quick: quickSlideContext,
-                                                         tabMenu: { activeTab.map { source.pageMenu(for: $0) } ?? [] },
+                                                         // The chip's menu lists a submenu's rows inline.
+                                                         tabMenu: { activeTab.map { TabsKitMenuItem.flattened(source.pageMenu(for: $0, from: .tabDrawer)) } ?? [] },
                                                          follow: stripFollow) : nil)
                 .opacity(1 - overviewShown)
                 // Usable on the page, and while a zoom heads back to the page
@@ -473,9 +477,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
             zoomDriver.onHeadingToPage = { chrome.expand(tap: true, theme) }
         }
         #if DEBUG
-        // Screenshot harness: use the same action and menu as a toolbar tap.
-        // The single delay is bounded and cancelled when this screen disappears.
-        .task {
+        // Screenshot harness: use the same action and menu as a toolbar tap, once the page has
+        // settled and again each time another tab becomes the active one (a UI test pages the
+        // strip to a tab, then reads that tab's page menu). The single delay is bounded and
+        // cancelled when this screen disappears or the tab changes again.
+        .task(id: activeID) {
             guard ProcessInfo.processInfo.arguments.contains("-tabs-kit-demo-page-menu") else { return }
             do { try await Task.sleep(for: .milliseconds(1_500)) } catch { return }
             guard !Task.isCancelled, activeTab?.features.contains(.pageMenu) == true else { return }
@@ -842,10 +848,23 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private func openMenu() { openPageMenu(from: nil) }
 
+    /// The toolbar's menu: the capsule's glyph, or, with the paged strip, the active chip's tap when
+    /// its native menu could not come up. That one is the chip's own menu, never sent back to the chip.
+    private func openToolbarMenu() { openPageMenu(from: nil, fromChip: showsStrip) }
+
     /// `anchor`: the capsule a page's own row opened it from (nil: the bar's capsule).
-    private func openPageMenu(from anchor: CGRect?) {
+    private func openPageMenu(from anchor: CGRect?, fromChip: Bool = false) {
+        // Beside the chip's menu the source may make the page menu a second way into it.
+        if showsStrip, !fromChip, !chrome.menuOpen, let tab = activeTab, source.pageMenuOpensTabDrawer(for: tab) {
+            stripDrawerToken += 1
+            return
+        }
         menuAnchor = anchor
-        menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
+        // The chip's own menu lists a submenu's rows inline; the page menu opens them in place.
+        menuGroups = activeTab.map {
+            fromChip ? TabsKitMenuItem.flattened(source.pageMenu(for: $0, from: .tabDrawer))
+                : source.pageMenu(for: $0, from: .pageMenu(besideDrawer: showsStrip))
+        } ?? []
         chrome.menuOpen = true
         menuExpanded = false
         menuContent = false
