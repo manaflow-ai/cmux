@@ -67,9 +67,6 @@ EXEMPT = {
         "Rust only (the cmux-rd bench, VideoToolbox through the image's SDK); no Swift or xcodebuild",
     ("machine-vault-e2e.yml", "e2e"): "runs the published cmux CLI and a disposable user's join; builds nothing, no Xcode",
     ("cmux-tui.yml", "test"): "Rust only; no Xcode",
-    ("cmux-next-daemon-macos-shadow.yml", "cmux-next-daemon-macos-shadow"):
-        "Rust only; no Xcode (the macOS-only daemon tests, a non-blocking shadow "
-        "of the Linux promotion gate)",
     ("cmux-tui.yml", "cdp-browser-smoke"): "Rust only; no Xcode",
     ("cmux-tui.yml", "macos"):
         "Rust and Zig only (cargo clippy/test with libghostty-vt from Zig); no "

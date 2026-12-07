@@ -143,7 +143,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_cargo_step_reads.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_cargo_step_reads.py"
 
 [[test]]
 path = "tests/test_ci_cdn_user_agent.py"
@@ -707,6 +708,10 @@ path = "tests/test_ci_linux_overflow_switch_read.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_linux_runs_on_no_variable.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_linux_single_size.py"
 lane = "linux-guard"
 
@@ -1213,8 +1218,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_release_product_manifest.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_release_product_manifest.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_release_product_reuse.py"
