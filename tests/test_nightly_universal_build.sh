@@ -813,7 +813,7 @@ if ! awk '
 fi
 
 if ! awk '
-  # nightly.yml shares step conditions as YAML anchors (#73944): an `if: *name` counts when that anchor's value
+  # nightly.yml shares step conditions as YAML anchors (#73944): an if: *name alias counts when the value of that anchor
   # starts with the should_publish condition.
   match($0, /if: &[A-Za-z0-9_-]+ needs\.decide\.outputs\.should_publish == '\''true'\''/) {
     a = substr($0, RSTART + 5); publish_anchor[substr(a, 1, index(a, " ") - 1)] = 1
