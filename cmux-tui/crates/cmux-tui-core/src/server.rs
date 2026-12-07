@@ -3231,9 +3231,9 @@ fn get_surface(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> 
 
 /// [`get_surface`] that never starts a parked tab (closing one).
 fn get_surface_without_start(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> {
-    mux.surface(id)
-        .filter(|surface| !surface.is_dead())
-        .ok_or_else(|| anyhow::anyhow!("unknown surface {id}"))
+    mux.surface(id).filter(|surface| !surface.is_dead()).ok_or_else(|| {
+        responses::unknown_surface(id, mux.with_state(|state| state.pane_of(id).is_some()))
+    })
 }
 
 fn require_pty(surface: &crate::Surface) -> anyhow::Result<()> {

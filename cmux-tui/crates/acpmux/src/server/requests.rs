@@ -3390,8 +3390,9 @@ async fn dispatch_method(
             // Never a peer daemon's link, which attaches hidden for the people it carries.
             let quiet_hidden = params.get("quietHidden") == Some(&Value::Bool(true))
                 && conn.origin != Origin::Peer;
-            if params.get("hold") == Some(&Value::Bool(true)) {
-                let filter = hold_attach_filter(&params)?;
+            let subscribe = |event_stream, filter| {
+                // Opening a hibernated chat on screen wakes its agent, unless an earlier daemon
+                // hibernated it (`hub/idle.rs` `wake_for`); a CLI's read does not (`attach_shows`).
                 if attach_shows(conn, &params) {
                     hub.wake_for(&s, super::trust_gate::for_web(conn.origin, &params), "click");
                     if person_asks(conn) {
@@ -3403,21 +3404,19 @@ async fn dispatch_method(
                     conn,
                     &s,
                     SubOpts {
-                        event_stream: true,
+                        event_stream,
                         filter,
                         hidden,
                         idle: !hidden && params.get("attending") == Some(&Value::Bool(false)),
-                        remote: false,
-                        remote_peer: None,
-                        remote_presence: None,
-                        rows: None,
                         omit_time_breakdown: omits_time_breakdown(&params),
                         quiet_hidden,
-                        left_out: 0,
-                        left_from: 0,
-                        stream_sent: 0,
+                        ..SubOpts::default()
                     },
                 );
+            };
+            if params.get("hold") == Some(&Value::Bool(true)) {
+                let filter = hold_attach_filter(&params)?;
+                subscribe(true, filter);
                 let detail = hub.session_detail(&s);
                 let last = s.meta().last_seq;
                 let presence = if view::a_link(conn) {
@@ -3456,35 +3455,7 @@ async fn dispatch_method(
             }
             let filter = crate::hub::EventFilter::parse(params.get("kinds"))?;
             let event_stream = params.get("eventStream").and_then(Value::as_bool).unwrap_or(false);
-            // Opening a hibernated chat on screen wakes its agent, unless an earlier daemon
-            // hibernated it (`hub/idle.rs` `wake_for`); a CLI's read does not (`attach_shows`).
-            if attach_shows(conn, &params) {
-                hub.wake_for(&s, super::trust_gate::for_web(conn.origin, &params), "click");
-                // The person opening a held chat in the app lets it run (`hub/session_hold.rs`).
-                if person_asks(conn) {
-                    hub.release_session_hold_for_person(&s);
-                }
-            }
-            view::attach(
-                hub,
-                conn,
-                &s,
-                SubOpts {
-                    event_stream,
-                    filter: filter.clone(),
-                    hidden,
-                    idle: !hidden && params.get("attending") == Some(&Value::Bool(false)),
-                    remote: false,
-                    remote_peer: None,
-                    remote_presence: None,
-                    rows: None,
-                    omit_time_breakdown: omits_time_breakdown(&params),
-                    quiet_hidden,
-                    left_out: 0,
-                    left_from: 0,
-                    stream_sent: 0,
-                },
-            );
+            subscribe(event_stream, filter.clone());
             let settled_key = match settled {
                 Some((_, Some(view))) => {
                     let key = view.key.clone();

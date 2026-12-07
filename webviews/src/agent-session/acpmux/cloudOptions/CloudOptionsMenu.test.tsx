@@ -466,3 +466,10 @@ test("opening the menu with the plan known reads nothing more", async () => {
   await openSubmenu(translate("cloudOptions.size"));
   expectMaxLocks();
 });
+
+test("MCP servers submenu is hidden in Cloud options while other sections stay visible", async () => {
+  await openMenu();
+  const labels = menuItems().map((el) => el.textContent ?? "");
+  expect(labels.some((text) => text.includes(translate("cloudOptions.env.title")))).toBe(true);
+  expect(labels.some((text) => text.includes(translate("cloudOptions.mcp.title")))).toBe(false);
+});

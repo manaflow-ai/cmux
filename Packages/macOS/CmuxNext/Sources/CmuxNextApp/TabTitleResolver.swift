@@ -21,6 +21,8 @@ struct TabTitleResolver {
     var newTabPageTitle: @MainActor (TabModel) -> String? = { _ in nil }
     /// A subagent pane's own name (``SubagentTabTitles``), nil for any other tab.
     var subagentTitle: @MainActor (TabModel) -> String? = { SubagentTabTitles.shared.title(ofTab: $0.id) }
+    /// The untitled names in the app's language, looked up once for every tab this resolver names (`TabTitleWords`).
+    var words = TabTitleWords(language: { .module.inAppLanguage }) { $0 == .terminal ? Strings.untitledTerminal : $0 == .browser ? Strings.untitledBrowser : AgentPaneModel.tabTitle }
     /// An agent chat's title before the user names it (`AgentChatTabTitle`).
     var chatTitle: @MainActor (TabModel) -> String = { AgentChatTabTitle.untitled($0.agentSession) }
     /// The name of the workspace an asked tab is in, when the caller knows it: an agent chat
@@ -82,21 +84,21 @@ struct TabTitleResolver {
     }
 
     /// The name `tab` shows when its program or page gave none (`fallback`
-    /// for a terminal).
-    func untitled(_ tab: TabModel, fallback: String = Strings.untitledTerminal) -> String {
+    /// for a terminal, else "Terminal"; looked up only for a terminal that shows it).
+    func untitled(_ tab: TabModel, fallback: String? = nil) -> String {
         if tab.agentSession != nil {
-            if isNewTabPage(tab) { return newTabPageTitle(tab) ?? Strings.untitledBrowser }
+            if isNewTabPage(tab) { return newTabPageTitle(tab) ?? words(.browser) }
             // A subagent's pane is a tab on its chat's session: it shows the subagent's own name, never
             // the chat's (Leo 2026-10-30: "subagents shouldn't be tab-named the exact same as the parent").
             if let subagent = subagentTitle(tab) { return subagent }
             let title = chatTitle(tab)
-            if title == AgentPaneModel.tabTitle, let name = workspaceName.flatMap(AgentChatTabTitle.taskName) { return name }
+            if title == words(.agent), let name = workspaceName.flatMap(AgentChatTabTitle.taskName) { return name }
             return title
         }
         switch tab.kind {
         case .conversation: return conversationTitle(tab)
-        case .browser: return Strings.untitledBrowser
-        default: return fallback
+        case .browser: return words(.browser)
+        default: return fallback ?? words(.terminal)
         }
     }
 
@@ -106,7 +108,7 @@ struct TabTitleResolver {
     /// `incognito`: the tab's answer when the caller knows (a sidebar row's workspace: no tab list read, F6).
     func title(_ tab: TabModel, incognito: Bool?) -> String {
         if let page = page(tab) { return page.title }
-        if let incognito = incognitoTitle(tab, incognito) { return incognito ?? Strings.untitledBrowser }
-        return TabItemMapping.shared.title(tab, fallbackTitle: untitled(tab))
+        if let incognito = incognitoTitle(tab, incognito) { return incognito ?? words(.browser) }
+        return TabItemMapping.shared.title(tab, fallbackTitle: { untitled(tab) }) // only for a tab that shows it
     }
 }
