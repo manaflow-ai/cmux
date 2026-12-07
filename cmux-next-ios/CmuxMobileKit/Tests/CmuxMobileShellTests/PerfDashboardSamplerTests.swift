@@ -89,11 +89,12 @@ import Testing
                     if let name = event["name"] as? String { events.append(name) }
                 }
             }
+            let (newSamples, newEvents) = (kept, events)
             seen.withLock { seen in
                 seen.posts += 1
                 seen.device = device
-                seen.samples.append(contentsOf: kept)
-                seen.events.append(contentsOf: events)
+                seen.samples.append(contentsOf: newSamples)
+                seen.events.append(contentsOf: newEvents)
             }
         }
     }
