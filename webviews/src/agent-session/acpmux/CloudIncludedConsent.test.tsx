@@ -12,6 +12,7 @@ import { settleReact } from "../../../test/support/domTeardown";
 import { cloudLimitAppHandlers } from "./cloudLimitHandlers";
 import { setCloudPlanForTest } from "./cloudMachines";
 import { CloudStartView } from "./CloudStartView";
+import { resetCloudLimitSheetsForTest } from "./CloudLimitActions";
 import { cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
 import { CloudInferenceStore, cloudInference, type InferenceBridge } from "./cloudV2Inference";
 import { InferenceConsentHost } from "./InferenceConsentHost";
@@ -60,6 +61,7 @@ afterEach(async () => {
   saved.clear();
   setCloudPlanForTest();
   cloudInference.resetForTests();
+  resetCloudLimitSheetsForTest();
 });
 
 const shared = (active = false): InferenceTiers => ({
@@ -126,6 +128,12 @@ async function draw(
     actions: () =>
       [...doc.querySelectorAll("[data-cloud-limit-actions] [data-action]")].map((b) => b.getAttribute("data-action")),
     button: (action: string) => doc.querySelector<HTMLButtonElement>(`[data-action="${action}"]`),
+    /** The chat's line under the sheet: "See options" puts the sheet in front again. */
+    reopen: async () => {
+      await act(async () =>
+        doc.querySelector<HTMLButtonElement>('[data-cloud-limit-line] [data-action="options"]')!.click(),
+      );
+    },
     sheet: (id: string) => doc.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`),
   };
 }
