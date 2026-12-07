@@ -1,5 +1,8 @@
 //! Journal maintenance: hook delivery dispatch, internal diagnostics, reconnect checkpoints, journal checkpoints and segments, the periodic maintenance worker, and their test hooks.
 
+mod diagnostic_sinks;
+pub(super) use diagnostic_sinks::DiagnosticSinks;
+
 use super::*;
 
 const JOURNAL_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
@@ -701,30 +704,6 @@ impl Mux {
         Ok(())
     }
 
-    /// Sends a diagnostic to the frontend-owned sink without writing to a
-    /// frontend terminal. The first messages are retained when startup races
-    /// sink installation, so a later startup message cannot replace an
-    /// earlier one (the agent roster restore reports before hook retries).
-    pub(crate) fn report_internal_diagnostic(&self, message: impl Into<String>) {
-        let message = message.into();
-        if let Some(reporter) = self.diagnostic_reporter.get().cloned() {
-            reporter(&message);
-            return;
-        }
-
-        // Mux construction can start hosted-surface readers before the
-        // frontend has a chance to install its reporter. Recheck under the
-        // pending slot lock so a concurrent setter cannot leave this message
-        // stranded between the initial lookup and the store.
-        let mut pending = self.pending_diagnostics.lock().unwrap();
-        if let Some(reporter) = self.diagnostic_reporter.get().cloned() {
-            drop(pending);
-            reporter(&message);
-        } else if pending.len() < MAX_PENDING_DIAGNOSTICS {
-            pending.push(message);
-        }
-    }
-
     /// Logs a skipped terminal-host reconnect checkpoint at most once
     /// until a later reconnect checkpoint succeeds. A checkpoint is a
     /// journal-replay optimization: skipping one only moves the next replay
@@ -742,24 +721,6 @@ impl Mux {
             return;
         }
         self.report_internal_diagnostic(message);
-    }
-
-    /// Installs the frontend-owned sink for diagnostics emitted by the mux.
-    ///
-    /// A mux has one owner for its lifetime, so accepting the first reporter
-    /// avoids replacing a sink while a reconnect worker is reporting. A
-    /// caller that tries to install a second sink receives `false` and must
-    /// keep the original owner unchanged.
-    pub fn set_diagnostic_reporter(&self, reporter: DiagnosticReporter) -> bool {
-        let pending_reporter = reporter.clone();
-        if self.diagnostic_reporter.set(reporter).is_err() {
-            return false;
-        }
-        let pending = std::mem::take(&mut *self.pending_diagnostics.lock().unwrap());
-        for message in pending {
-            pending_reporter(&message);
-        }
-        true
     }
 
     pub(crate) fn note_reconnect_checkpoint_captured(&self) {

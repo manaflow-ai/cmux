@@ -22,10 +22,6 @@ path = "tests/test_ci_actionlint_covers_every_workflow.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_admission_placement.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_advisory_idle_step.py"
 lane = "linux-guard"
 
@@ -685,10 +681,6 @@ path = "tests/test_ci_lane_host_heavy_jobs.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_late_placement.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_launch_budget_gate.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_launch_budget_gate.py"
@@ -816,7 +808,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_nightly_labels_reserved.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow guard no workflow runs: no pull_request, pull_request_target or merge_group job (reusable calls included) routes to the reserved cmux-gcp-nightly-x64 or cmux-gcp-nightly-jit-x64 labels; run python3 tests/test_ci_nightly_labels_reserved.py yourself after changing a PR-triggered or reusable workflow's runs-on, a runner input or env, or these labels (about 15 s, no build)."
+reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow guard no workflow runs: no pull_request, pull_request_target or merge_group job (reusable calls included) routes to the reserved cmux-need-xl or cmux-need-secret-nightly labels; run python3 tests/test_ci_nightly_labels_reserved.py yourself after changing a PR-triggered or reusable workflow's runs-on, a runner input or env, or these labels (about 15 s, no build)."
 
 [[test]]
 path = "tests/test_ci_nightly_network_fetch_retry.py"
@@ -1218,6 +1210,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_release_helper_archs.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_release_product_manifest.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_release_product_manifest.py"
 
 [[test]]
 path = "tests/test_ci_release_product_reuse.py"
