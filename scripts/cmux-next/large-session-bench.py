@@ -819,7 +819,7 @@ class Arm:
         seed["seconds"] = round(time.monotonic() - started, 1)
         seed["s_per_workspace"] = round(seed["seconds"] / max(1, made - 1), 4)
         if self.saved is not None:
-            seed["fixture"] = self.saved
+            seed["fixture"] = dict(self.saved, tag=self.bench.tag)  # a fixture is its tag's: the report says which
         # The workspace the chat tabs go to: a lane chat in the middle of the list, off screen, picked before the mix
         # (which leaves it as it is) and kept for every phase.
         self.far_ws = created[len(created) // 2] if created else None

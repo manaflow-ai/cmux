@@ -436,6 +436,7 @@ job() {
       (( code == 0 )) || { tail -n 25 "$out/fixture.log" | cut -c1-400; break; }
     done
     release_measure_lock
+    say "fixture tag: $(basename "$head_app" .app | sed 's/^cmux DEV //') (a fixture is its tag's: the suite's huge arm must run an app of this tag; --tag NAME pins it across commits)"
     say "fixture reports: $(hostname -s):$RUN/fixture-<size>/ ; cache: $ROOT/cache/session-fixtures ($(du -sh "$ROOT/cache/session-fixtures" 2>/dev/null | cut -f1))"
     exit "$code"
   fi
