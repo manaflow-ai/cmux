@@ -1005,6 +1005,11 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
   (no local replay).
 - Toasts (`CmuxMobileToast`): glass capsule at the top under the toolbar, `footnote` text, optional
   leading symbol, 3 s, swipe up to dismiss; one at a time, newest replaces.
+- Toast symbols (T64): a toast, banner or page notice that says something went wrong or can't be
+  done leads with the outline `exclamationmark.triangle` (`ToastSymbol.warning`, read "Warning" by
+  VoiceOver): a failed send or request, a tab or workspace closed on the Mac, a Mac that can't be
+  reached. A state keeps its own symbol (`wifi.slash`, the Mac's offline reason, `stop.circle` for
+  an ended shell), and so do a success (`checkmark`) and a pointer to a next step (`desktopcomputer`).
 
 ---
 
