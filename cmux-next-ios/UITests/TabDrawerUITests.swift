@@ -36,8 +36,10 @@ final class TabDrawerUITests: XCTestCase {
     static let landscape = environment["CMUX_DRAWER_LANDSCAPE"] == "1"
     static let textSize = environment["CMUX_DRAWER_TEXT_SIZE"]
     static let appShots = environment["CMUX_DRAWER_APP_SHOTS"] == "1"
-    /// What Paste pastes: the terminal's directory, which the palette's Copy Directory copies.
-    static let pasteMarker = "development/cmux"
+    /// What Paste pastes: the terminal's directory (~/Development/cmux), which the palette's Copy
+    /// Directory copies. The screen's text is read from a picture, which misreads a letter of
+    /// "cmux" now and then, so the lines are searched for the directory's first word.
+    static let pasteMarker = "/development"
     /// How many of the screen's lines held `pasteMarker` before Paste.
     private var pasteBaseline = 0
     /// Launch arguments every launch of this test adds.

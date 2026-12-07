@@ -429,8 +429,11 @@ extension WorkspaceTabsSource {
             duplicates = false
             own = [
                 [face],
-                [row("Agent Edits"), row("Files and Artifacts"), row("chat.sessionInfo"), row("chat.copy")],
-                [counted(Self.subagentsItemID, "Subagents", chatStore(tab, workspace).subagents.count, least: 1),
+                // The bar's three, then what the chat holds: Files and Artifacts is not left a
+                // group of its own under the bar.
+                [row("Agent Edits"), row("chat.sessionInfo"), row("chat.copy")],
+                [row("Files and Artifacts"),
+                 counted(Self.subagentsItemID, "Subagents", chatStore(tab, workspace).subagents.count, least: 1),
                  row("Checkpoints"), row("Find in Chat…")],
                 [row("fork-conversation"), row("Continue in…"), row("agentChat.toggleNotificationMute"), row("Archive")],
             ]
