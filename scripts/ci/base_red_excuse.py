@@ -6957,7 +6957,7 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-cloud-phone-acp/",
                   # files those crates include_str! and paths the kit's Swift names as literals (same date)
                   "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/BackdropArt/van-gogh-starry-night.avif",
-                  "cmux-tui/crates/acpmux/src/share_approval_vectors.json", "cmux-tui/crates/acpmux/data/protected-folders.json", "design/icons/source/agent-composer.json",
+                  "cmux-tui/crates/acpmux/src/share_approval_vectors.json", "design/icons/source/agent-composer.json",
                   "schemas/notice-timing/notice-timing.json", "schemas/settings/source/browser.json",
                   "schemas/terminal-sizing/fixtures.json",
                   # cmux-mobile-link-ffi reaches cmux-local-url, cmux-mobile-host reaches cmux-phone-page; the
@@ -8601,14 +8601,8 @@ WS_CHECK_TESTED_TIPS = 70  # base commits whose squash tree a run may have teste
 # fail there too (discount_base_reds): the status counts only the run's own failed steps, "N of M steps failed: UNIT
 # (+K base red discounted, main SHA8)", or since lw#9754 "N of M steps failed (+K base red discounted, main SHA8): UNIT",
 # while WS_CHECK_RESULT's `failed` still lists every failed step. ws_check_discount reads that count back from the log.
-# Since leo-workspace tools/ws-check learned per-test discounting (2026-12), a discount with no per-test data on either
-# side counts apart too: ", B by file only" after the flakes, in both forms. Those units are among the K discounted,
-# so the counts this reads are unchanged. Unread, lw#19713 at 67cc708a ("48 failed after discounting 34 on main
-# 5e8dcbc2, 4 by file only: python3 tools/bash32_chec...") was refused "names no failed steps" on 2026-12-06.
-WS_CHECK_BY_FILE = r"(?:, \d+ by file only)?"
 WS_CHECK_DESCRIPTION = re.compile(r"(?:base red \(main [0-9a-f]{8} fails it too\) )?(\d+) of (\d+) steps failed"
-                                  r"(?: \(\+(\d+) base red discounted" + WS_CHECK_BY_FILE
-                                  + r", main ([0-9a-f]{8})\))?: (.*)", re.S)
+                                  r"(?: \(\+(\d+) base red discounted, main ([0-9a-f]{8})\))?: (.*)", re.S)
 # Since lw#11671 (2026-11-26) a discounted status too long for 139 characters keeps its counts, base and first unit:
 # "N failed after discounting K on main SHA8: UNIT", N the run's own failed units (not steps), UNIT the first one's
 # file (a step's " [UNIT]" part, or the step when it has none). Unread, every such red was refused "names no failed
@@ -8621,11 +8615,9 @@ WS_CHECK_DESCRIPTION = re.compile(r"(?:base red \(main [0-9a-f]{8} fails it too\
 # 9 on main 67c96e79, 7 flaky: test_timing_asserts.py") was refused "names no failed steps". A flake is a FAILED label
 # the log keeps as the head's, so the counts split the log's labels as own + discounted + flaky, and the first unit is
 # any of the head's (the flakes, which ws-check leaves out of its own, are not marked in the log this reads).
-WS_CHECK_LONG_DESCRIPTION = re.compile(r"(\d+) failed after discounting (\d+) on main ([0-9a-f]{8})(?:, (\d+) flaky)?"
-                                       + WS_CHECK_BY_FILE + r": (.*)", re.S)
-WS_CHECK_FLAKY_MARKER = re.compile(r" \(\+\d+ base red discounted, (\d+) flaky" + WS_CHECK_BY_FILE
-                                   + r", main [0-9a-f]{8}\)")
-WS_CHECK_BY_FILE_MARKER = re.compile(r" \(\+\d+ base red discounted(?:, \d+ flaky)?, (\d+) by file only, main [0-9a-f]{8}\)")
+WS_CHECK_LONG_DESCRIPTION = re.compile(r"(\d+) failed after discounting (\d+) on main ([0-9a-f]{8})(?:, (\d+) flaky)?: (.*)",
+                                       re.S)
+WS_CHECK_FLAKY_MARKER = re.compile(r" \(\+\d+ base red discounted, (\d+) flaky, main [0-9a-f]{8}\)")
 # leo-workspace tools/ws-check publish_failed ends a main commit's red status with its failed set, " [fails N: HASHES]"
 # (5 base64url characters a label), cutting the text before it so the whole stays at 139. It is no part of the step a
 # description names, so it is dropped before the description is read. 2026-11-27: every red main status carried it
@@ -8716,8 +8708,6 @@ def ws_check_described(named: re.Match, failed: list[str], steps, lines: list[st
     if count != own_steps and not (flaky and 1 <= count < own_steps):
         return False
     flakes = f", {flaky[1]} flaky" if flaky else ""
-    by_file = WS_CHECK_BY_FILE_MARKER.search(described) if not named[3] else None
-    flakes += f", {by_file[1]} by file only" if by_file else ""
     marker = f" (+{discounted} base red discounted{flakes}, main {main[:8]})"
     if named[3]:  # lw#9754's shape: the marker before the unit
         return (int(named[3]), named[4]) == (discounted, main[:8]) and ws_check_names_step(described, own[0])

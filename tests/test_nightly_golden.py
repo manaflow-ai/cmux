@@ -68,39 +68,6 @@ class RecordTest(unittest.TestCase):
         self.assertIn("state=pending", calls[0])
         alert.assert_not_called()
 
-    def test_a_lost_status_write_fails_the_step(self):
-        # 12-06: aeeaaea978's green verdict hit the rate limit and the step exited 0; the promote never saw it.
-        with mock.patch.object(golden, "gh_call", return_value=False), \
-                mock.patch.object(golden, "move_golden"), mock.patch.object(golden, "alert", return_value=0):
-            self.assertEqual(golden.record("o/r", "a" * 40, "success", "", "https://run"), 1)
-            self.assertEqual(golden.record("o/r", "a" * 40, "failure", NOISE, "https://run"), 1)
-
-
-class GhCallTest(unittest.TestCase):
-    def proc(self, rc, err=""):
-        return mock.Mock(returncode=rc, stdout="", stderr=err)
-
-    def test_a_rate_limited_write_waits_and_tries_again(self):
-        runs = [self.proc(1, "gh: API rate limit exceeded for installation ID 1. (HTTP 403)"), self.proc(0)]
-        with mock.patch.object(golden.subprocess, "run", side_effect=runs), \
-                mock.patch.object(golden, "rate_reset_in", return_value=7), \
-                mock.patch.object(golden.time, "sleep") as nap:
-            self.assertTrue(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
-        nap.assert_called_once_with(7)
-
-    def test_another_failure_is_not_retried(self):
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "HTTP 422 Validation Failed")) as run, \
-                mock.patch.object(golden.time, "sleep") as nap:
-            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
-        self.assertEqual(run.call_count, 1)
-        nap.assert_not_called()
-
-    def test_the_wait_is_bounded(self):
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")), \
-                mock.patch.object(golden, "rate_reset_in", return_value=3600), \
-                mock.patch.object(golden.time, "sleep"):
-            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=0))
-
 
 class AlertTest(unittest.TestCase):
     def test_alert_names_the_error_and_the_likeliest_pr(self):

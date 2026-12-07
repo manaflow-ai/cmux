@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Live check: in-tree Chromium pages and the windows around them (CMUX-1255, 1256, 1257, 1271, 1272, 1474).
+"""Live check: in-tree Chromium pages and the windows around them (CMUX-1255, 1256, 1257, 1271, 1272).
 
-  scripts/cmux-next/intree-windows-live.py --app PATH.app --out DIR --onscreen BIN [--only ROWS] [--bitwarden DIR]
+  scripts/cmux-next/intree-windows-live.py --app PATH.app --out DIR --onscreen BIN
 
 Launches the tagged DEV app (activated: window keys and page focus are what it checks) with two test extensions: the
 passkey probe of tests/passkeys/extension-fallback (it takes a WebAuthn get the way Bitwarden does and opens a
@@ -19,14 +19,6 @@ Rows (each `ok` true or false in result.json, and one PASS or FAIL line each):
   popup was, sampled by the window server every 16 ms for 1.5 s (`--onscreen`, tests/intree-windows/onscreen.swift).
 - 1271 action-popup-closes: an extension's action popup closes on a press in the page outside it.
 - 1272 one-popout: one press on "Verify" (the page's WebAuthn get, taken by the passkey probe) opens one popout.
-- 1474 devtools-close-gone: DevTools open in their own window (`devtools.openInWindow`), then closed by the close button's
-  path (`devtools.close`, the window's performClose runs the same `perform(.close)`): no window of the app stays on
-  screen past the close, sampled every 16 ms for 1.5 s.
-- 1272 bitwarden (`--bitwarden DIR`, the unpacked Bitwarden extension in place of the passkey probe): what one press on
-  "Verify" does with the real extension: whether it took the WebAuthn get, and how many popouts it opened.
-
-`--only` runs the named rows (comma list of 1255, 1256, 1257, 1271, 1272, window, split, 1474, bitwarden); 1255 runs
-first whenever 1256 or 1257 runs (they use its popup).
 
 Exit 0 when every row passed.
 """
@@ -53,23 +45,7 @@ parser.add_argument("--app", required=True)
 parser.add_argument("--out", required=True)
 parser.add_argument("--onscreen", required=True, help="the built tests/intree-windows/onscreen.swift (window server samples; rows 1257, 1271 and 1272 measure with it)")
 parser.add_argument("--record", action="store_true", help="debug.window_record each row (frames under --out)")
-parser.add_argument("--only", default="", help="comma list of rows to run (default: every row but bitwarden)")
-parser.add_argument("--bitwarden", default="", help="an unpacked Bitwarden extension: loaded in place of the passkey probe")
 opts = parser.parse_args()
-ROWS = {"1255": 1, "1256": 1, "1257": 1, "1271": 1, "1272": 1, "window": 2, "split": 1, "1474": 1, "bitwarden": 1}  # rows each records
-ONLY = {x.strip() for x in opts.only.split(",") if x.strip()}
-if ONLY - set(ROWS):
-    sys.exit(f"--only: unknown rows {sorted(ONLY - set(ROWS))}; known: {', '.join(ROWS)}")
-if opts.bitwarden and "1272" in ONLY:
-    sys.exit("--bitwarden replaces the passkey probe that row 1272 reads; run 1272 without --bitwarden")
-if ONLY & {"1256", "1257"}:
-    ONLY.add("1255")
-if opts.bitwarden and not ONLY:
-    ONLY = {"bitwarden"}
-
-
-def runs(name):
-    return name in ONLY if ONLY else name != "bitwarden"
 os.makedirs(opts.out, exist_ok=True)
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
 ROOT = os.path.join(REPO, "tests/intree-windows")
@@ -207,24 +183,6 @@ def onscreen(pid, every_ms=0, for_ms=0):
     return [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
 
 
-def sample_close(pid, close):
-    """Runs `close()` while the window server samples the app's windows every 16 ms for 1.5 s. Returns the samples
-    and the close's asked and answered times on the sampler's own clock: its first line (a sample before the close) is
-    read first, and the close counts from that line. Counting from the sampler's launch instead put every sample later
-    than its `t_ms` said by the sampler's start-up time, so a window that lingered that long read as gone."""
-    sampler = subprocess.Popen([opts.onscreen, str(pid), "16", "1500"], stdout=subprocess.PIPE, text=True)
-    first = sampler.stdout.readline()
-    zero = time.monotonic()
-    base = json.loads(first)["t_ms"] if first.strip() else 0
-    time.sleep(0.05)  # test harness: a few samples before the close
-    asked_ms = base + (time.monotonic() - zero) * 1000
-    reply = close()
-    answered_ms = base + (time.monotonic() - zero) * 1000
-    rest = sampler.communicate(timeout=30)[0]
-    samples = [json.loads(line) for line in [first] + rest.splitlines() if line.strip()]
-    return samples, asked_ms, answered_ms, reply
-
-
 def record(name):
     if opts.record:
         # One recording at a time: a row starts its clip once the row before's has ended.
@@ -250,8 +208,7 @@ with open(config, "w") as f:
     json.dump({}, f)
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
-extensions = ":".join([os.path.abspath(opts.bitwarden) if opts.bitwarden else os.path.join(REPO, "tests/passkeys/extension-fallback/extension"),
-                       os.path.join(ROOT, "extension")])
+extensions = ":".join([os.path.join(REPO, "tests/passkeys/extension-fallback/extension"), os.path.join(ROOT, "extension")])
 app = subprocess.Popen([BINARY], env={
     "HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
     "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_CONFIG_FILE": config,
@@ -296,8 +253,7 @@ try:
         popup_focus = jsj("window.__pop && {has: window.__pop.document.hasFocus(), active: window.__pop.document.activeElement && window.__pop.document.activeElement.id, log: window.__pop.__log || []}") or {}
         row("1255 popup-focus", shown and pop and pop[0].get("key") and popup_focus.get("has") is True,
             popup_key=pop[0].get("key") if pop else None, popup_page=popup_focus, focus=focus())
-    if runs("1255"):
-        guarded('1255 popup-focus', row_1255)
+    guarded('1255 popup-focus', row_1255)
 
     # 1256: a press in the opener's page content, the popup key, gives that page the keyboard.
     def row_1256():
@@ -311,8 +267,7 @@ try:
         has = js("document.hasFocus()")
         row("1256 click-focus", after.get("is_key") and has is True, page_has_focus=has, after=after,
             log=(jsj("window.__log") or [])[-6:])
-    if runs("1256"):
-        guarded('1256 click-focus', row_1256)
+    guarded('1256 click-focus', row_1256)
 
     # 1257: the popup closes and nothing of it stays on screen: once by its close button's path (`debug.popups
     # {action: close}`, BrowserPopupWindow.close), once by window.close() from its opener. A window of the app that was
@@ -328,10 +283,16 @@ try:
                 wait(lambda: panels() and jsj("window.__pop && window.__pop.document.readyState === 'complete'"), 20)
                 wait_stable(lambda: json.dumps([(x.get("key"), x.get("visible")) for x in panels()]), "the popup again",
                             timeout=5, interval=0.1, reads=6, raise_on_timeout=False)
-            if not panels():
-                raise RuntimeError(f"no popup open to close ({how}): row 1255 or the reopen did not leave one")
-            samples, asked_ms, answered_ms, _ = sample_close(app.pid, (lambda: rpc("debug.popups", {"action": "close"}))
-                                                             if how == "close-button" else (lambda: js("window.__pop && window.__pop.close()")))
+            sampler = subprocess.Popen([opts.onscreen, str(app.pid), "16", "1500"], stdout=subprocess.PIPE, text=True) if opts.onscreen else None
+            started = time.monotonic()
+            time.sleep(0.05)  # test harness: the sampler's first line is before the close
+            asked_ms = (time.monotonic() - started) * 1000
+            if how == "close-button":
+                rpc("debug.popups", {"action": "close"})
+            else:
+                js("window.__pop && window.__pop.close()")
+            answered_ms = (time.monotonic() - started) * 1000
+            samples = [json.loads(line) for line in (sampler.communicate(timeout=30)[0].splitlines() if sampler else []) if line.strip()]
             gone = wait(lambda: not panels(), 5)
             # Visible: a window of the app not on screen before the popup, alpha above 5%, sampled after the close
             # call answered (the window's close ran by then: debug.popups closes in its call; window.close() asks
@@ -346,8 +307,7 @@ try:
                              "series": [(x["t_ms"], [(w["n"], w["x"], w["y"], w["w"], w["h"], round(w["alpha"], 3)) for w in x["windows"]])
                                         for x in lingering][::2]}
         row("1257 close-gone", all(v["gone"] and v["until_ms"] <= 50 for v in lingered.values()), popup_frame=frame, **lingered)
-    if runs("1257"):
-        guarded('1257 close-gone', row_1257)
+    guarded('1257 close-gone', row_1257)
 
     # 1271: an extension's action popup closes on a press outside it.
     def row_1271():
@@ -384,8 +344,7 @@ try:
             windows_after=count(after_windows), shown_before=shown(before_windows), shown_with_popup=shown(with_popup),
             shown_after=shown(after_windows))
         rpc("debug.extensions.popup", {"hide": True})
-    if runs("1271"):
-        guarded('1271 action-popup-closes', row_1271)
+    guarded('1271 action-popup-closes', row_1271)
 
     # 1272: one press on Verify opens one popout.
     def row_1272():
@@ -417,90 +376,7 @@ try:
             on_screen=shown, panel_frames=[x.get("frame") for x in panels()], panels=len(panels()), popouts_created=len(created),
             gets=len(gets), clicks=js("window.__clicks"), probe=probe[-8:], cef_popup_windows=(rpc("debug.cef") or {}).get("popup_windows"))
         rpc("debug.popups", {"action": "close"})
-    if runs("1272"):
-        guarded('1272 one-popout', row_1272)
-
-    # 1474: DevTools in their own window close with nothing left on screen. The close runs `devtools.close`, the path of
-    # the window's close button (CEFDevToolsWindow.performClose and the close key run the controller's perform(.close)).
-    def row_1474():
-        record("1474")
-        p = page_point(at=(60, 420))
-        step("press the page first", point=p, reply=press(p))
-        wait(lambda: js("document.hasFocus()", tab=TAB) is True, 5)
-        before = {w["n"] for s in onscreen(app.pid) for w in s["windows"]}
-
-        def tools():
-            # The DevTools window: a window of the app not on screen before, window sized (its title bar panel holds
-            # the DevTools view, which brings no window of its own in tree).
-            return [w for s in onscreen(app.pid)[:1] for w in s["windows"]
-                    if w["n"] not in before and w["alpha"] > 0.05 and w["w"] >= 300 and w["h"] >= 200]
-        step("open DevTools in a window", reply=rpc("action.run", {"action": "devtools.openInWindow"}))
-        shown = wait(tools, 30)
-        wait_stable(lambda: json.dumps([(w["n"], w["w"], w["h"]) for w in tools()]), "the DevTools window", timeout=10,
-                    interval=0.2, reads=10, raise_on_timeout=False)
-        # The DevTools frontend drew (its document loaded), so the close has the tools to show.
-        wait(lambda: (rpc("debug.cef.devtools_layout") or {}).get("open"), 15)
-        layout = rpc("debug.cef.devtools_layout") or {}
-        numbers = {w["n"] for w in tools()}
-        samples, asked_ms, answered_ms, reply = sample_close(app.pid, lambda: rpc("action.run", {"action": "devtools.close"}))
-        visible = lambda w: w["n"] not in before and w["alpha"] > 0.05  # noqa: E731
-        lingering = [{"t_ms": x["t_ms"], "windows": [w for w in x["windows"] if visible(w)]}
-                     for x in samples if x["t_ms"] >= answered_ms and any(visible(w) for w in x["windows"])]
-        until_ms = round(lingering[-1]["t_ms"] - answered_ms) if lingering else 0
-        closed = wait(lambda: not (rpc("debug.cef.devtools_layout") or {}).get("open"), 5)
-        row("1474 devtools-close-gone", bool(shown) and bool(numbers) and bool(closed) and "error" not in (reply or {"error": 1})
-            and until_ms <= 50,
-            opened=bool(shown), devtools_windows=sorted(numbers), layout_open=layout.get("open"), dock=layout.get("dock"),
-            close_reply=reply, closed=bool(closed), close_asked_ms=round(asked_ms), close_answered_ms=round(answered_ms),
-            until_ms=until_ms, samples=len(samples),
-            # Each lingering window's alpha over time: a fade-out, or a window shown as it was.
-            series=[(x["t_ms"], [(w["n"], w["x"], w["y"], w["w"], w["h"], round(w["alpha"], 3)) for w in x["windows"]])
-                    for x in lingering][::2])
-    if runs("1474"):
-        try:
-            guarded("1474 devtools-close-gone", row_1474)
-        finally:
-            # The rows after this one need no DevTools window (it can hold the keys).
-            if (rpc("debug.cef.devtools_layout") or {}).get("open"):
-                rpc("action.run", {"action": "devtools.close"})
-                wait(lambda: not (rpc("debug.cef.devtools_layout") or {}).get("open"), 5)
-
-    # 1272 with the real Bitwarden extension (`--bitwarden`): whether it took the page's WebAuthn get (its page script
-    # wraps navigator.credentials only for a signed-in account), and how many popouts one press on Verify opened.
-    def row_bitwarden():
-        record("bitwarden")
-        rpc("debug.extensions.click", {"button": "extensions"})
-        wait(lambda: (rpc("debug.extensions.menu") or {}).get("open"), 5)
-        items = (rpc("debug.extensions.menu") or {}).get("items") or []
-        rpc("debug.extensions.menu", {"dismiss": True})
-        loaded = [i.get("title") for i in items if isinstance(i, dict) and "bitwarden" in str(i.get("title", "")).lower()]
-        devtools("WebAuthn.enable", {"enableUI": False})
-        devtools("WebAuthn.addVirtualAuthenticator", {"options": {
-            "protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True,
-            "isUserVerified": True, "automaticPresenceSimulation": True}})
-        js("window.__reg = null; register().then(id => window.__reg = 'ok ' + id, e => window.__reg = 'failed ' + e)")
-        registered = wait(lambda: js("window.__reg"), 30)
-        wrapped = js("!String(navigator.credentials.get).includes('[native code]')")
-        p = page_point("#signin")
-        step("press Verify", wrapped=wrapped, point=p, reply=press(p))
-        wait(lambda: panels() or str(js("window.__status") or "").startswith(("signed", "failed")), 15)
-        wait_stable(lambda: json.dumps([x.get("url") for x in panels()]), "the popouts", timeout=8, interval=0.2, reads=10,
-                    raise_on_timeout=False)
-        shown = [(w["n"], w["x"], w["y"], w["w"], w["h"], round(w["alpha"], 2)) for x in onscreen(app.pid)[:1]
-                 for w in x["windows"] if w["n"] not in BASELINE and w["alpha"] > 0.05]
-        inside = lambda a, b: a is not b and b[1] <= a[1] and b[2] <= a[2] and a[1] + a[3] <= b[1] + b[3] and a[2] + a[4] <= b[2] + b[4]  # noqa: E731
-        outer = [a for a in shown if not any(inside(a, b) for b in shown)]
-        bitwarden_panels = [x for x in panels() if "chrome-extension://" in str(x.get("url", ""))]
-        # One press, one request: one Bitwarden popout. A get Bitwarden never took (no signed-in or locked account:
-        # its passkey scripts are not registered) checks nothing, so the row fails as inconclusive.
-        took = bool(loaded) and wrapped is True
-        row("1272 bitwarden", took and len(bitwarden_panels) == 1 and len(outer) <= 1,
-            verdict=("checked" if took else "inconclusive: Bitwarden did not take the get (signed out?)"), bitwarden_loaded=loaded, registered=registered, get_wrapped=wrapped, bitwarden_popouts=len(bitwarden_panels),
-            panel_urls=[x.get("url") for x in panels()], outer_windows=len(outer), on_screen=shown,
-            page_status=js("window.__status"), log=(jsj("window.__log") or [])[-8:])
-        rpc("debug.popups", {"action": "close"})
-    if runs("bitwarden"):
-        guarded("1272 bitwarden", row_bitwarden)
+    guarded('1272 one-popout', row_1272)
 
     # 1255 (Cmd-Shift-N) and 1256 (a press behind another window): a new cmux window takes the keys; then a press in the page
     # of the window behind it brings that window forward and gives its page the keyboard, as Chrome's activation does.
@@ -545,8 +421,7 @@ try:
         row("1256 click-behind-window", mine.get("is_key") is True and has is True, page_has_focus=has, is_key=mine.get("is_key"),
             app_active=report.get("app_active"), key_window=report.get("key_window"),
             appkit=mine.get("appkit"), in_tree=report.get("in_tree"))
-    if runs("window"):
-        guarded("1256 click-behind-window", row_window)
+    guarded("1256 click-behind-window", row_window)
 
     # 1256 in a split: a press on the page of the pane that is not focused focuses that pane and its page.
     def row_split():
@@ -579,8 +454,7 @@ try:
         row("1256 split-press-focuses-pane", away.get("classified") != page_pane and back.get("classified") == page_pane
             and back.get("first_responder") == "RenderWidgetHostViewCocoa" and has is True,
             page_pane=page_pane, away=away, back=back, page_has_focus=has, in_tree=(rpc("debug.focus") or {}).get("in_tree"))
-    if runs("split"):
-        guarded("1256 split-press-focuses-pane", row_split)
+    guarded("1256 split-press-focuses-pane", row_split)
 
 finally:
     with open(os.path.join(opts.out, "result.json"), "w") as f:
@@ -591,6 +465,5 @@ finally:
     except subprocess.TimeoutExpired:
         app.terminate()
 failed = [k for k, v in RESULT["rows"].items() if not v["ok"]]
-enough = len(RESULT["rows"]) >= sum(n for name, n in ROWS.items() if runs(name))
-print("ALL PASS" if not failed and enough else f"FAILED {failed}", flush=True)
-sys.exit(0 if not failed and enough else 1)
+print("ALL PASS" if not failed and len(RESULT["rows"]) >= 5 else f"FAILED {failed}", flush=True)
+sys.exit(0 if not failed and len(RESULT["rows"]) >= 5 else 1)

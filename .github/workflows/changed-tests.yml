@@ -115,9 +115,5 @@ jobs:
         env:
           CHANGED_TESTS: ${{ steps.route.outputs.changed_tests }}
         run: |
-          set -euo pipefail
           read -ra files <<< "$CHANGED_TESTS"
-          # A changed shell test that calls a workflow-guard module (yaml, bashlex) gets CI's pinned python3 first
-          # on PATH, as the car guards do: scripts/ci/car-guard-python.sh.
-          pinned="$(bash scripts/ci/car-guard-python.sh)"
-          PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --run "${files[@]}"
+          python3 scripts/ci/changed_test_files.py --timeout 1500 --run "${files[@]}"

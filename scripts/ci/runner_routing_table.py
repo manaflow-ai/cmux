@@ -80,8 +80,7 @@ MACOS_HINT = re.compile(
     # glaeda-gateway-xcode-26.6 and the rest to them).
     r"macos|glaeda-|\bmac-[a-z]|MACOS_RUNNER|CI_SIDE_LANE_RUNNER|CI_LIGHT_LANE_RUNNER"
     # inputs.nightly_runner is a boolean (cmux-tui-build-package.yml: take the nightly Linux pool), not a label.
-    # vars.CMUX_TUI_NIGHTLY_RUNNER (#75617) overrides cmux-tui-artifacts.yml's Linux nightly label, not a Mac.
-    r"|CI_NEXT_[A-Z_]*POOL|CI_SEED_TRUSTED_POOL|(?<!inputs\.)(?<!CMUX_TUI_)NIGHTLY_[A-Z_]*(RUNNER|POOL)"
+    r"|CI_NEXT_[A-Z_]*POOL|CI_SEED_TRUSTED_POOL|(?<!inputs\.)NIGHTLY_[A-Z_]*(RUNNER|POOL)"
     r"|pr_[a-z_]*runner|macos_runner|mini_runner|pick-nightly-build-runner\.outputs\.helper"
     r"|early_(?!(?:linux|mini)_runner)[a-z_]+_runner",
     re.IGNORECASE,

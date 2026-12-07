@@ -234,7 +234,7 @@
         "mobile-worker-dev-deploy.yml",
         "mobile-worker-prod-deploy.yml",
         "platform-billing-test-secrets.yml",
-        "prod-reads.yml",
+        "platform-fleet-inventory.yml",
         "vm-hassle.yml"
       ],
       "status": "proposed; semantics and caller migration not yet proven"
@@ -432,7 +432,7 @@
         "classic-migration-staging.yml",
         "cmux-cas-replay.yml",
         "cmux-duress.yml",
-        "prod-reads.yml",
+        "cmux-mobile-link-stats.yml",
         "cmux-next-degenerate-lab.yml",
         "cmux-next-ios-keyboard-motion.yml",
         "cmux-next-iphone-clips.yml",
@@ -447,6 +447,7 @@
         "machine-join-e2e.yml",
         "machine-vault-e2e.yml",
         "migrate-journey-pr.yml",
+        "pair-machine-join-check.yml",
         "pause-ab.yml",
         "repro-capsule-journey.yml",
         "rfd0135-gates.yml",
@@ -499,7 +500,7 @@
       "owner": "operations helper (assign owner)",
       "migration": "One read-only diagnostics and one explicitly selected maintenance dispatcher; preserve job-level environments, credentials and destructive-input defaults. Signing-keychain is protected on any delivery reachability finding.",
       "files": [
-        "prod-reads.yml",
+        "cmux-api-prod-logs.yml",
         "cmux-platform-prod-logs.yml",
         "device-hub-logs.yml",
         "git-mirror-bundle.yml",
@@ -937,7 +938,7 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/prod-reads.yml",
+      "path": ".github/workflows/cmux-api-prod-logs.yml",
       "area": "infrastructure-operations",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1005,6 +1006,12 @@
     {
       "path": ".github/workflows/cmux-mobile-ffi.yml",
       "area": "rust-build-cache",
+      "disposition": "consolidate-or-retire-after-proof",
+      "telemetry_30d": "not established by this plan"
+    },
+    {
+      "path": ".github/workflows/cmux-mobile-link-stats.yml",
+      "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -1993,6 +2000,12 @@
       "telemetry_30d": "not established by this plan"
     },
     {
+      "path": ".github/workflows/pair-machine-join-check.yml",
+      "area": "journeys-reliability",
+      "disposition": "consolidate-or-retire-after-proof",
+      "telemetry_30d": "not established by this plan"
+    },
+    {
       "path": ".github/workflows/pause-ab.yml",
       "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
@@ -2006,6 +2019,12 @@
     },
     {
       "path": ".github/workflows/platform-billing-test-secrets.yml",
+      "area": "cloud-backend",
+      "disposition": "consolidate-or-retire-after-proof",
+      "telemetry_30d": "not established by this plan"
+    },
+    {
+      "path": ".github/workflows/platform-fleet-inventory.yml",
       "area": "cloud-backend",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"

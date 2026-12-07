@@ -119,7 +119,6 @@ jobs:
       - name: Checkout the router (the merge commit and the base tip)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          path: .ci-sparse/pr-router-route
           persist-credentials: false
           fetch-depth: 2
           # A same-repo pull request's runner reads the git mirror, which serves whole blobs in about 10 s; a blob
@@ -177,7 +176,6 @@ jobs:
       # push of both workflows ended startup_failure, so no tree was published for an hour. The workflows a PR changes
       # are often not ones its own CI runs, so this reads every workflow of the merge commit, here, on every head.
       - name: Every reusable-workflow call stays within its caller's permissions
-        working-directory: .ci-sparse/pr-router-route
         run: python3 -I scripts/ci/check_reusable_workflow_permissions.py --workflows-dir .github/workflows
       # A workflow GitHub cannot parse starts 0 jobs, so no check of its own can catch it: cmux#75631 put timeout-minutes
       # on a job that calls a reusable workflow (invalid, actionlint syntax-check) and merged at 10:42Z 2026-12-06; every
@@ -186,7 +184,6 @@ jobs:
       # (a cheap head), so it never ran. Here it runs on every head that touches .github/, whatever its tier: it
       # fails only on an actionlint finding the change adds.
       - name: A change to a workflow adds no actionlint syntax finding
-        working-directory: .ci-sparse/pr-router-route
         env:
           ACTIONLINT_VERSION: "1.7.12-manaflow.1"
           ACTIONLINT_SHA256: "9446e75901c9bc4447fa6cc1706b7b1b0c1af77fac1586a7c227170c902ecc25"
@@ -220,7 +217,6 @@ jobs:
           permission-contents: read
           permission-statuses: read
       - name: Route
-        working-directory: .ci-sparse/pr-router-route
         id: route
         # A draft head starts only callees marked `draft` (scripts/ci/head_tier.py); 0 turns that off.
         env:
@@ -304,7 +300,6 @@ jobs:
       # nothing and reads only the workflows' `on:` blocks (about 0.4 s). CI_PLAN_SHADOW=0 turns it off.
       # (scripts/ci/pr_plan_shadow.py, tests/test_ci_pr_plan_shadow.py)
       - name: "Shadow: the workflows outside the one plan"
-        working-directory: .ci-sparse/pr-router-route
         if: ${{ format('{0}', vars.CI_PLAN_SHADOW) != '0' }}
         continue-on-error: true
         timeout-minutes: 1
@@ -316,7 +311,6 @@ jobs:
       # checkout on every full-tier head, 1,460 runner-min in 6 h (943 runs, 2026-11-26 02Z..08Z). A failure
       # leaves the outputs empty and the callee's plan job answers instead.
       - name: Does the machine channel need this head
-        working-directory: .ci-sparse/pr-router-route
         id: machine-channel
         if: ${{ contains(fromJSON(steps.route.outputs.start || '[]'), 'cmux-machine-channel.yml') }}
         continue-on-error: true
@@ -358,7 +352,6 @@ jobs:
       # job below retries past a spent hourly budget and goes red when it cannot (cmux#57743 waited 6 h on a
       # success that four runs computed and never posted, under the ::warning this step used to print).
       - name: Post the land tier status
-        working-directory: .ci-sparse/pr-router-route
         id: land-status-post
         if: ${{ steps.route.outputs.land_status != '' && github.event.pull_request.head.repo.full_name == github.repository }}
         timeout-minutes: 3
@@ -494,7 +487,6 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
       - name: Post the iOS fast verdict status
-        working-directory: .ci-sparse/pr-router-route
         if: ${{ steps.route.outputs.ios_status != '' && github.event.pull_request.head.repo.full_name == github.repository }}
         timeout-minutes: 3
         continue-on-error: true
@@ -510,7 +502,6 @@ jobs:
       # pending on a visual head until ui-proof-status reads a look at that head. Leo, 2026-11-27: "obviously for
       # visuals we'll need to do better before getting them in but you know".
       - name: Post the UI proof status
-        working-directory: .ci-sparse/pr-router-route
         if: ${{ steps.route.outputs.ui_status != '' && github.event.pull_request.head.repo.full_name == github.repository }}
         timeout-minutes: 3
         continue-on-error: true
@@ -538,7 +529,6 @@ jobs:
       # once a pull request carries `ready-to-land`: on that labeled event (every check) and on any push or edit after.
       # CI_ADVISORY_AT_LAND=0 dispatches on every event as before.
       - name: Hand the advisory report to the base tip
-        working-directory: .ci-sparse/pr-router-route
         if: ${{ github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_ADVISORY_DISPATCH) != '0' && (format('{0}', vars.CI_ADVISORY_AT_LAND) == '0' || contains(github.event.pull_request.labels.*.name, 'ready-to-land')) && (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land' && format('{0}', vars.CI_ADVISORY_AT_LAND) != '0' || contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) || github.event.action == 'edited' && github.event.changes.body && (contains(github.event.pull_request.body, 'Size:') || contains(github.event.changes.body.from, 'Size:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')) && vars.CI_QUOTA_HOLD != '1' && !github.event.pull_request.draft) }}
         timeout-minutes: 2
         continue-on-error: true
@@ -1003,7 +993,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          path: .ci-sparse/pr-router-ios-fast-status
           fetch-depth: 1
           # Same as the route job's checkout: a same-repo head reads the runner's git mirror with whole blobs.
           filter: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) && 'blob:none' || '' }}
@@ -1035,7 +1024,6 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
       - name: Post the verdict
-        working-directory: .ci-sparse/pr-router-ios-fast-status
         env:
           TOKENS: ${{ steps.status-token.outputs.token }} ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO: ${{ github.repository }}
