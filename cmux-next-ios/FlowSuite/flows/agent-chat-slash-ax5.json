@@ -1,0 +1,14 @@
+{
+  "id": "agent-chat-slash-ax5",
+  "title": "Typing / in the agent chat composer at the largest accessibility text size opens the command list without a main-thread stall on the smallest iPhone, in light and dark, and picking a command puts it in the field",
+  "source": ["pr:74321"],
+  "kit": ["CmuxMobileAgentChatTests/SlashSuggestionsBoundTests", "CmuxMobileAgentChatTests/SlashSuggestionsReachTests"],
+  "ui": ["AgentChatSlashLargeTextUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/SlashSuggestionsBound.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/UITests/AgentChatSlashLargeTextUITests.swift"
+  ]
+}

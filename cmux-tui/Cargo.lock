@@ -66,7 +66,6 @@ dependencies = [
  "cmux-netwatch",
  "cmux-palette-ranker",
  "cmux-panic-log",
- "cmux-place-cost",
  "cmux-pool-pod",
  "cmux-presence",
  "cmux-process",
@@ -95,6 +94,7 @@ dependencies = [
  "cmux-tailnet-local",
  "cmux-tcp-listeners",
  "cmux-team-messaging",
+ "cmux-tier-caps",
  "cmux-transport",
  "cmux-transport-rewrite",
  "cmux-tui-hooks",
@@ -1635,6 +1635,7 @@ dependencies = [
  "cmux-json",
  "cmux-process",
  "cmux-tcp-listeners",
+ "cmux-tui-platform",
  "getrandom 0.3.4",
  "hmac",
  "libc",
@@ -2418,6 +2419,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tempfile",
  "unicode-segmentation",
 ]
 
@@ -2734,6 +2736,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-mobile-workspaces-list"
+version = "0.1.0"
+dependencies = [
+ "cmux-layout-reducer",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "cmux-mock-codex"
+version = "0.1.0"
+dependencies = [
+ "cmux-codex-acp",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
 name = "cmux-motion"
 version = "0.1.0"
 dependencies = [
@@ -2857,13 +2879,6 @@ dependencies = [
 
 [[package]]
 name = "cmux-phone-page"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "cmux-place-cost"
 version = "0.1.0"
 dependencies = [
  "serde_json",
@@ -3062,11 +3077,13 @@ dependencies = [
  "axum",
  "base64",
  "bytes",
+ "cmux-egress",
  "cmux-remote-protocol",
  "cmux-scope",
  "futures-util",
  "getrandom 0.3.4",
  "hmac",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3151,6 +3168,7 @@ dependencies = [
  "uuid",
  "x25519-dalek",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -4072,6 +4090,7 @@ dependencies = [
  "cmux-link",
  "cmux-live-sync",
  "cmux-migrate",
+ "cmux-mock-codex",
  "cmux-no-checkout",
  "cmux-palette-ranker",
  "cmux-panic-log",
@@ -4204,6 +4223,7 @@ dependencies = [
  "libc",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "uds_windows",
  "url",
  "windows-sys 0.61.2",

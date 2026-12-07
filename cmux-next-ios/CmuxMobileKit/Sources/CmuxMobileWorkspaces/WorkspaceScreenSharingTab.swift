@@ -39,6 +39,17 @@ extension WorkspaceTabsSource {
         refreshTabs()
     }
 
+    /// Screen Sharing stopped being offered (its feature hidden, or signed out) while its tab
+    /// was the one on screen: the tab next to it shows instead, the Mac's last tab (it listed right
+    /// after it), never a blank page. The tab stays open for this run, and shows again once
+    /// Screen Sharing is offered again.
+    func screenSharingHidden() {
+        guard selectedTabID == Self.screenSharingTabID else { return }
+        let tabs = workspaceSnapshot?.tabs ?? []
+        selectedTabID = Self.neighbour(at: tabs.count - 1, in: tabs)?.id
+        if openedTab == Self.screenSharingTabID { openedTab = selectedTabID }
+    }
+
     /// Whether `id` is listed: one of the Mac's tabs, or the open Screen Sharing tab.
     func isListed(_ id: String?) -> Bool {
         guard let id else { return false }
@@ -66,7 +77,7 @@ extension WorkspaceTabsSource {
         let close = TabsKitMenuItem(title: "Close Tab", systemImage: "xmark", isDestructive: true) { [weak self] in
             self?.closeScreenSharingTab()
         }
-        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.exit() }
+        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.leaveForList(.show) }
         return [[leave], [close]]
     }
 }
@@ -81,12 +92,18 @@ struct ScreenSharingTabPage: View {
         Group {
             if let service = source.screenSharing {
                 ScreenSharingPage(service: service)
-                    .contentMargins(.top, context.chromeInsets.top, for: .scrollContent)
+                    .contentMargins(.top, context.safeAreaInsets.top, for: .scrollContent)
                     .contentMargins(.bottom, context.safeAreaInsets.bottom, for: .scrollContent)
+                    // Between the screen's side insets (iPhone Duo's vertical bar). Padding, not side
+                    // content margins: those would replace the list's own (none on other iPhones).
+                    .padding(.leading, context.safeAreaInsets.leading)
+                    .padding(.trailing, context.safeAreaInsets.trailing)
             } else {
                 Text("Sign in to cmux to share your Mac's screen.")
                     .font(theme.type.rowSubtitle).foregroundStyle(theme.colors.label2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.leading, context.safeAreaInsets.leading)
+                    .padding(.trailing, context.safeAreaInsets.trailing)
             }
         }
         .background(theme.colors.bg.color.ignoresSafeArea())
@@ -111,6 +128,9 @@ struct ScreenSharingTabCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.top, insets.top)
+        // Centred between the page's sides (a card on iPhone Duo's inner display shows that band).
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
         .background(theme.colors.bg.color)
     }
 }

@@ -495,7 +495,7 @@ class Plan(unittest.TestCase):
         self.assertIn("pr pipeline / mac", got[0]["note"])
 
     def test_manifest_pairing_flows_ask_for_pair_e2e(self):
-        flows = json.loads((ROOT / "cmux-next-ios/FlowSuite/flows.json").read_text())["flows"]
+        flows = ios_verify.select_flows.load_manifest()["flows"]
         self.assertTrue(any(f.get("pair_e2e") for f in flows))
 
     def test_visual_summary(self):

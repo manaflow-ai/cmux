@@ -72,7 +72,8 @@ struct ProvisionalWorkspaceModels {
     /// The next Cmd-N's workspace, made before its key (``DaemonStore/reserveWorkspace(_:)``). Its own field: the
     /// prune of settled creates (`releaseSettledProvisionalWorkspaces`) keeps only keys a pending create names.
     var reserved: ReservedWorkspace?
-    /// Memory pressure: nothing is reserved until it is normal again.
+    /// The chat renderer recycle: nothing is reserved until it ends (memory pressure holds reserving in the app, which asks
+    /// its memory pressure events before each reservation).
     var paused = false
 }
 
@@ -134,7 +135,7 @@ extension DaemonStore {
     /// The reserved next Cmd-N workspace, if any.
     public var reservedWorkspace: ReservedWorkspace? { provisionalWorkspaces.reserved }
 
-    /// Memory pressure pauses reserving (the caller lets the reservation go); normal pressure resumes it.
+    /// The chat renderer recycle pauses reserving (memory pressure is the app's own check before each reservation).
     public var reservationPaused: Bool {
         get { provisionalWorkspaces.paused }
         set { provisionalWorkspaces.paused = newValue }
@@ -212,7 +213,7 @@ extension DaemonStore {
             let at = min(max(index ?? store.workspaces.count, 0), store.workspaces.count)
             store.workspaces.insert(workspace, at: at)
             store.index.insert(workspace)
-            store.sidebarNeedsRecompute = true
+            store.sidebarJoined(workspace, at: at) // its section takes it; no walk of the list
             inserted = true
         }
         store.provisionalWorkspaces.screensByID[provisional.key.rawValue] = screen
@@ -267,7 +268,7 @@ extension DaemonStore {
         guard inserted else { return }
         store.index.remove(workspace)
         store.workspaces.removeAll { $0 === workspace }
-        store.sidebarNeedsRecompute = true
+        store.sidebarLeft(workspace)
     }
 }
 

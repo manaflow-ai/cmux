@@ -1,8 +1,8 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1536,
-    "shortcuts": 210
+    "entries": 1539,
+    "shortcuts": 212
   },
   "sections": [
     {
@@ -3976,6 +3976,12 @@
           "command": "cmux terminal clear"
         },
         {
+          "id": "terminal.connectedDevices",
+          "title": "Connected Devices…",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "terminalCopy",
           "title": "Copy",
           "shortcut": "⌘C",
@@ -4102,12 +4108,6 @@
           "command": "cmux terminal reset"
         },
         {
-          "id": "terminal.clearTheme",
-          "title": "Reset Terminal Theme",
-          "shortcut": null,
-          "command": "cmux terminal clear-theme"
-        },
-        {
           "id": "terminal.runLastCommandAgain",
           "title": "Run Last Command Again",
           "shortcut": null,
@@ -4184,12 +4184,6 @@
           "title": "Set Tab Tint…",
           "shortcut": null,
           "command": "cmux tab set-tint"
-        },
-        {
-          "id": "terminal.setTheme",
-          "title": "Set Terminal Theme…",
-          "shortcut": null,
-          "command": "cmux terminal set-theme"
         },
         {
           "id": "toggleTerminalCopyMode",
@@ -5734,12 +5728,6 @@
           "command": null
         },
         {
-          "id": "toggleReactGrab",
-          "title": "Toggle React Grab",
-          "shortcut": null,
-          "command": null
-        },
-        {
           "id": "toggleFileEditorWordWrap",
           "title": "Toggle Word Wrap",
           "shortcut": "⌥Z",
@@ -6347,7 +6335,7 @@
       "entries": [
         {
           "id": "agent.triage.answer",
-          "title": "Allow and Go to Next Waiting Agent",
+          "title": "Allow and Go to Next Agent",
           "shortcut": "⌃⌘Y",
           "command": null
         },
@@ -7192,6 +7180,12 @@
           "command": null
         },
         {
+          "id": "agentPane.toggleSessionRecap",
+          "title": "Session Recap",
+          "shortcut": null,
+          "command": "cmux agent toggle-session-recap"
+        },
+        {
           "id": "agentPane.setEffort",
           "title": "Set Agent Chat Effort…",
           "shortcut": null,
@@ -7262,6 +7256,12 @@
           "title": "Show Subagents in Session Info",
           "shortcut": null,
           "command": "cmux agent show-subagents"
+        },
+        {
+          "id": "agentPane.toggleVerboseTranscript",
+          "title": "Show Verbose Transcript",
+          "shortcut": null,
+          "command": null
         },
         {
           "id": "palette.quickAgentChat",
@@ -7446,7 +7446,7 @@
         {
           "id": "cloudBringBack",
           "title": "Bring Back Local",
-          "shortcut": null,
+          "shortcut": "⌃⇧⌘Y",
           "command": "cmux cloud bring-back"
         },
         {
@@ -7544,6 +7544,12 @@
           "title": "Create Cloud Firewall Rule",
           "shortcut": null,
           "command": "cmux cloud firewall-create"
+        },
+        {
+          "id": "accounts.createTeam",
+          "title": "Create Team…",
+          "shortcut": null,
+          "command": "cmux accounts create-team"
         },
         {
           "id": "cloudFirewallDelete",
@@ -7686,7 +7692,7 @@
         {
           "id": "cloudMove",
           "title": "Move to Cloud",
-          "shortcut": null,
+          "shortcut": "⌥⇧⌘Y",
           "command": "cmux cloud move"
         },
         {
@@ -8315,7 +8321,7 @@
         },
         {
           "id": "help.documentation",
-          "title": "cmux Documentation…",
+          "title": "cmux Documentation",
           "shortcut": null,
           "command": null
         },

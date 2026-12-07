@@ -15,6 +15,10 @@ public struct ConversationPresentationOptions {
     public var trailingSymbol: String
     /// Host customization; the default retains the Messages presentation.
     public var header: ConversationHeaderPresentation
+    /// A conversation with no messages yet opens with the keyboard up, as a new message does in
+    /// Messages. False for one that is a tab's root (Chief's): the app opens on it, and a keyboard
+    /// nobody asked for would cover the tab bar.
+    public var focusesComposerWhenEmpty: Bool
 
     public init(
         placeholder: String? = nil,
@@ -22,7 +26,8 @@ public struct ConversationPresentationOptions {
         serviceSubtitle: String? = nil,
         unreadCount: Int = 0,
         trailingSymbol: String = "video",
-        header: ConversationHeaderPresentation = .init()
+        header: ConversationHeaderPresentation = .init(),
+        focusesComposerWhenEmpty: Bool = true
     ) {
         self.placeholder = placeholder
         self.serviceTitle = serviceTitle
@@ -30,6 +35,7 @@ public struct ConversationPresentationOptions {
         self.unreadCount = unreadCount
         self.trailingSymbol = trailingSymbol
         self.header = header
+        self.focusesComposerWhenEmpty = focusesComposerWhenEmpty
     }
 }
 
@@ -53,6 +59,19 @@ public final class ConversationViewController: UIViewController {
             view.setNeedsLayout()
         }
     }
+    /// How far the message field rests below the bottom safe-area edge with no keyboard
+    /// (``ConversationKeyboardPinGeometry/restingFieldDrop``): a host whose bottom safe area ends
+    /// at its own bar adds it, and a gap, to keep the field off the bar.
+    public static var restingFieldDrop: CGFloat { ConversationKeyboardPinGeometry.restingFieldDrop }
+    /// The host says why the conversation is not connected somewhere else (Chief's root shows a
+    /// toast for the link to the Mac, no Mac, or Chief not started there): the header's
+    /// "Connecting…" line stays off while it does, so the screen says one thing.
+    public var connectionStatusHidden = false {
+        didSet {
+            guard oldValue != connectionStatusHidden, isViewLoaded else { return }
+            updateConnectionStatus()
+        }
+    }
     /// The header's bottom edge in this controller's view, below its
     /// "Connecting…" line while that shows (the line hangs under the name
     /// pill, past the header's frame): a host places its pinned row
@@ -64,6 +83,12 @@ public final class ConversationViewController: UIViewController {
     /// Where content may start under the header and a host's pinned row:
     /// the reply thread and a full composer field stop here.
     var contentTop: CGFloat { headerAccessoryRoom > 0 ? headerMaxY + headerAccessoryRoom : header.frame.maxY }
+    /// Where the scroll indicator starts: under the header and a host's pinned row, or under the
+    /// host's own chrome when the header is hidden (New Message's To: field).
+    var indicatorChromeBottom: CGFloat { showsHeader ? contentTop : embeddedTopInset }
+    /// Where the scroll indicator ends: the field's top edge, which sits 4 pt into the composer's
+    /// container (`fieldBottom` below, the 16.71 pt rest in `updateInsets`).
+    var indicatorComposerTop: CGFloat { composerContainer.frame.minY + 4 }
     /// Replaces the details page when the name or avatar is activated.
     public var onHeaderInfo: (() -> Void)?
     /// Runs only in the normal header state. Reply/edit/select still dismiss
@@ -82,9 +107,6 @@ public final class ConversationViewController: UIViewController {
     /// A tapped link in a message: return true when the host handled it (a
     /// file preview); false, or unset, opens it with the system.
     public var onOpenLink: ((URL) -> Bool)?
-    /// Read after each send: true closes the keyboard once the message is sent (the host's
-    /// "Dismiss keyboard after sending" setting). Unset, the keyboard stays, as Messages does.
-    public var dismissesKeyboardAfterSend: (@MainActor () -> Bool)?
     /// Reply with Selection. When set, the edit menu of a bubble's selected
     /// text offers "Reply with Selection", which ends the selection and hands
     /// the host the message and the selected words; the host usually answers
@@ -126,7 +148,7 @@ public final class ConversationViewController: UIViewController {
     var pendingFlightRowIDs: Set<String> = []
     var composerBottomConstraint: NSLayoutConstraint?
     /// Shown until the newest page arrives (slow links can take seconds).
-    let initialSpinner = CmuxSpinnerView(side: 20)
+    let initialSpinner = CmuxSpinnerView(side: 20, role: .page)
     lazy var cameraDelegate: ConversationMediaDelegate = {
         let delegate = ConversationMediaDelegate()
         delegate.controller = self
@@ -158,7 +180,7 @@ public final class ConversationViewController: UIViewController {
     /// rows it inserts or changes (and their followers' spacing), so a layout
     /// pass over a long transcript is a sum instead of a walk over row models.
     private var rowMetrics: [RowMetrics] = []
-    private var rowMetricsKey: (width: CGFloat, margin: CGFloat) = (0, 0)
+    private var rowMetricsKey: (width: CGFloat, margins: ConversationSideInsets, safe: ConversationSideInsets) = (0, .zero, .zero)
     /// When the layout pass in progress began (DEBUG probe; 0 when off).
     private var layoutPrepareStart: CFTimeInterval = 0
     /// Rows whose insertion should use a specific appearance on the next update.
@@ -191,6 +213,8 @@ public final class ConversationViewController: UIViewController {
     var backUnreadCount: Int?
     private var headerUnreadCount: Int { backUnreadCount ?? options.unreadCount }
     private var lastBottomInset: CGFloat = 0
+    /// The transcript's size at the last layout pass (``followNewestAfterResize()``).
+    private var lastTranscriptSize: CGSize = .zero
     /// Whether the reader is following the bottom. Only the reader's own
     /// scrolling (or a send) changes it; inset changes never do.
     var isPinnedToBottom = true
@@ -208,7 +232,19 @@ public final class ConversationViewController: UIViewController {
     /// loads history only once it comes to rest at the spinner, so a page
     /// never lands under (and is never chased by) that animation.
     var isScrollingToTop = false
-    var layoutMargin: CGFloat { view.directionalLayoutMargins.leading }
+    /// Each side's own layout margin: the system margin plus that side's
+    /// safe-area inset. Rows place incoming bubbles on the left one and
+    /// outgoing bubbles on the right one; an iPhone Duo's vertical system
+    /// bar (about 84 pt) is on one side only, so the two are never assumed
+    /// equal. On an iPhone in portrait both are the system margin.
+    var transcriptMargins: ConversationSideInsets {
+        ConversationSideInsets(left: view.layoutMargins.left, right: view.layoutMargins.right)
+    }
+    /// The transcript's horizontal safe-area insets, for rows that span it
+    /// (dates, notices, select mode's check circles, the swipe-left send times).
+    var transcriptSafeSides: ConversationSideInsets {
+        ConversationSideInsets(left: view.safeAreaInsets.left, right: view.safeAreaInsets.right)
+    }
 
     // Interaction state (see +Gestures).
     var timestampReveal: CGFloat = 0
@@ -251,6 +287,8 @@ public final class ConversationViewController: UIViewController {
     var photoDrawer: ConversationPhotoSheetController?
     var photoSheetLink: CADisplayLink?
     var pickedAssets: [String: UUID] = [:]
+    /// A received video being read from the owner to play (one at a time).
+    var loadingVideoID: String?
     /// The open Quick Look preview's data source (photos and documents).
     var quickLookPresenter: ConversationQuickLookPresenter?
     /// The photo viewer's zoom transition (the presented viewer holds it weakly).
@@ -302,6 +340,8 @@ public final class ConversationViewController: UIViewController {
         layout.dataSource = self
         collectionView.backgroundColor = ConversationTheme.background
         collectionView.contentInsetAdjustmentBehavior = .never
+        // The indicator's insets are the whole of its track (`updateInsets`): no safe area on top.
+        collectionView.automaticallyAdjustsScrollIndicatorInsets = false
         collectionView.keyboardDismissMode = .interactive
         collectionView.alwaysBounceVertical = true
         collectionView.dataSource = self
@@ -378,8 +418,11 @@ public final class ConversationViewController: UIViewController {
             composerBase.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             composerBase.heightAnchor.constraint(equalToConstant: 0),
             composer.topAnchor.constraint(equalTo: composerContainer.topAnchor),
-            composer.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor),
-            composer.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor),
+            // The container (and its scroll edge) spans the screen; the bar
+            // stays inside each side's safe area (an iPhone Duo's vertical
+            // system bar is on one side only; 0 on an iPhone in portrait).
+            composer.leadingAnchor.constraint(equalTo: composerContainer.safeAreaLayoutGuide.leadingAnchor),
+            composer.trailingAnchor.constraint(equalTo: composerContainer.safeAreaLayoutGuide.trailingAnchor),
             composer.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor),
             composerHeight,
         ])
@@ -391,16 +434,13 @@ public final class ConversationViewController: UIViewController {
             // is active), so the system pocket under the header takes over;
             // the header is its container (see +Background).
             collectionView.topEdgeEffect.isHidden = true
-            collectionView.topEdgeEffect.style = options.header.scrollEdge == .system && options.header.hardTopEdge ? .hard : .soft
+            collectionView.topEdgeEffect.style = .soft
             let top = UIScrollEdgeElementContainerInteraction()
             top.scrollView = collectionView
             top.edge = .top
             header.addInteraction(top)
             collectionView.bottomEdgeEffect.style = .soft
-            let bottom = UIScrollEdgeElementContainerInteraction()
-            bottom.scrollView = collectionView
-            bottom.edge = .bottom
-            composerContainer.addInteraction(bottom)
+            composer.addBottomEdge(for: collectionView, host: composerContainer)
         }
 
         installGestures()
@@ -415,7 +455,7 @@ public final class ConversationViewController: UIViewController {
         initialSpinner.accessibilityIdentifier = "conversation.initialLoading"
         view.insertSubview(initialSpinner, belowSubview: header)
         NSLayoutConstraint.activate([
-            initialSpinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            initialSpinner.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             initialSpinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
         NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
@@ -450,10 +490,11 @@ public final class ConversationViewController: UIViewController {
         header.isHidden = !showsHeader
         topEdgeFade.isHidden = !showsHeader
         if #available(iOS 26.0, *), !showsHeader {
-            // Shown under another screen's field (New Message's To:): the system's soft edge
-            // effect at the top, as under a navigation bar, instead of the header's own fade.
+            // Shown under another screen's field (New Message's To:): the system's edge effect at
+            // the top, as under a navigation bar, instead of the header's own fade; the style New
+            // Message's list takes under the same field (ConversationComposeViewController.edgeStyle).
             collectionView.topEdgeEffect.isHidden = false
-            collectionView.topEdgeEffect.style = .soft
+            collectionView.topEdgeEffect.style = ConversationComposeViewController.edgeStyle
         }
         updateInsets()
     }
@@ -470,6 +511,7 @@ public final class ConversationViewController: UIViewController {
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        configureHeaderPlaceholder()
         if hidesNavigationBar { navigationController?.setNavigationBarHidden(true, animated: animated) }
         // In front: the theme takes this conversation's text size.
         ConversationThemeOwners.appeared(self)
@@ -543,10 +585,12 @@ public final class ConversationViewController: UIViewController {
             view.layoutIfNeeded()
         }
         updateInsets()
+        followNewestAfterResize()
         // A full field stops 3.3 pt below the header's bottom edge (and below a
         // host's pinned row), just under the name pill (Messages: field top 157.3 pt, pill bottom 148.6 pt).
         let fieldBottom = composerContainer.frame.maxY - 4
         composer.maximumFieldHeight = max(ConversationTheme.composerMinHeight, fieldBottom - contentTop - 3.3)
+        restoreSideInsetPin()
         layoutReplyOverlay()
         if store.background != nil, !wantsSystemTopPocket {
             collectionView.topFadeHeaderBottom = header.frame.maxY - collectionView.frame.minY
@@ -622,6 +666,11 @@ public final class ConversationViewController: UIViewController {
         // lands it there on iOS 26 and 27): the field sits 4 pt into the
         // container and the content ends 6 pt below the last row.
         let bottom = max(0, view.bounds.maxY - composerContainer.frame.minY) + 16.71 - 4 - 6 + translationIndicatorReserve
+        // The scroll indicator runs from the header's bottom edge to the field's top edge
+        // (`ScrollIndicatorEdges`, T28): the spacing under the header and the 16.71 pt the last
+        // body rests above the field are the content's own. Every pass, before the content's
+        // guard: the field moves with the keyboard and its own growth.
+        collectionView.runVerticalIndicator(chromeBottom: indicatorChromeBottom, composerTop: indicatorComposerTop)
         let old = collectionView.contentInset
         guard old.top != top || old.bottom != bottom else { return }
         // Resting on the newest message counts as following it, whatever the
@@ -630,29 +679,51 @@ public final class ConversationViewController: UIViewController {
         if !collectionView.isTracking, !collectionView.isDecelerating, hasPositionedInitially, isNearBottom(tolerance: 2) {
             isPinnedToBottom = true
         }
-        // A reader pinned to the bottom stays pinned as the keyboard, drawer or
-        // composer changes the inset; a reader scrolled up stays where they are.
+        // Wherever the reader is, what sits right above the composer stays
+        // right above it as the keyboard, drawer or composer changes the inset
+        // (`ChatBottomPin`): pinned to the bottom it stays there, scrolled up
+        // the content moves with the composer's top edge.
         collectionView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         collectionView.edgeBottomInset = bottom
-        collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         if old.top != top { layout.invalidateLayout() }
         let offsetBefore = collectionView.contentOffset.y
         defer { decelerationFill.contentShifted(by: collectionView.contentOffset.y - offsetBefore) }
-        if !collectionView.isTracking, hasPositionedInitially {
-            if isPinnedToBottom {
+        // The keyboard's own hide after a finger let go of it (a flick down the transcript, or a
+        // release partway): UIKit starts that animation before it ends the pan, so the transcript
+        // still reads as tracking in this pass, yet the finger no longer moves the keyboard. The
+        // content rides the composer in that animation, from where the finger left it (as the
+        // agent chat's `ChatKeyboardDock` does); a drag's own frames come with no animation.
+        let keyboardLetGo = collectionView.isTracking && UIView.inheritedAnimationDuration > 0 && bottom != old.bottom
+        if !collectionView.isTracking || keyboardLetGo, hasPositionedInitially {
+            if isPinnedToBottom, !keyboardLetGo {
                 // Inside the keyboard's animation, so the newest message
                 // rides the keyboard with the composer, frame by frame.
                 collectionView.contentOffset = bottomOffset
             } else {
+                // Inside the keyboard's (or the composer's) animation too, so
+                // the content rides the composer's top edge frame by frame.
                 var offset = collectionView.contentOffset
+                offset.y = ChatBottomPin.offset(offset.y, insetDelta: bottom - old.bottom,
+                                                minOffset: -top, maxOffset: bottomOffset.y)
                 if let id = revealRowID, let index = rowIndex[id], let frame = layout.frame(at: index) {
-                    offset.y = max(offset.y, frame.maxY + bottom - collectionView.bounds.height)
+                    offset.y = min(max(offset.y, frame.maxY + bottom - collectionView.bounds.height), bottomOffset.y)
                 }
-                offset.y = min(max(-top, offset.y), bottomOffset.y)
                 collectionView.contentOffset = offset
             }
         }
         lastBottomInset = bottom
+    }
+
+    /// The transcript took a new size (its first real one, when it was built off screen at a
+    /// zero or interim size; a rotation) while the reader rests on the newest message: it stays
+    /// on the newest. ``updateInsets()`` keeps it there only when an inset moves.
+    private func followNewestAfterResize() {
+        let size = collectionView.bounds.size
+        guard size != lastTranscriptSize else { return }
+        lastTranscriptSize = size
+        guard hasPositionedInitially, isPinnedToBottom, !collectionView.isTracking, !collectionView.isDecelerating else { return }
+        collectionView.layoutIfNeeded()
+        collectionView.contentOffset = bottomOffset
     }
 
     /// 0 with the keyboard hidden, 1 when it is fully shown (the share of the
@@ -804,6 +875,62 @@ public final class ConversationViewController: UIViewController {
             guard let self else { return }
             self.isTransitioningSize = false
             if followsNewest { self.isPinnedToBottom = true }
+            self.relayoutForSideInsetsIfNeeded()
+        }
+    }
+
+    // An iPhone Duo's vertical system bar arrives as a safe-area inset on one
+    // side, and can appear or change sides with no change of width (the
+    // layout's `shouldInvalidateLayout(forBoundsChange:)` never sees it).
+    public override func viewLayoutMarginsDidChange() {
+        super.viewLayoutMarginsDidChange()
+        relayoutForSideInsetsIfNeeded()
+    }
+
+    public override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        relayoutForSideInsetsIfNeeded()
+    }
+
+    /// Re-lays the rows out when a side's margin or safe-area inset is no
+    /// longer the one they were measured for. Nothing happens while the two
+    /// sides are unchanged (an iPhone's never change in portrait); a size
+    /// transition re-lays out on its own and checks again when it ends.
+    private func relayoutForSideInsetsIfNeeded() {
+        guard hasPositionedInitially, !isTransitioningSize, rowMetricsKey.width > 0,
+              rowMetricsKey.margins != transcriptMargins || rowMetricsKey.safe != transcriptSafeSides else { return }
+        sideInsetPin = isPinnedToBottom ? SideInsetPin.newest : captureAnchor().map(SideInsetPin.anchor)
+        // Both callbacks report one change; the second finds it handled.
+        rowMetricsKey = (rowMetricsKey.width, transcriptMargins, transcriptSafeSides)
+        invalidateRowMetrics()
+        layout.invalidateLayout()
+        // Visible cells were configured for the old margins; the layout
+        // re-measures rows but never reconfigures a cell it keeps.
+        forgetAllMessageReuseIDs()
+        // visible-only: a side inset changed (fold, rotation); reconfigures only the cells the collection view holds, never on scroll
+        collectionView.reloadData()
+        relayoutReplyThreadForSideInsets()
+        view.setNeedsLayout()
+    }
+
+    /// What the next layout pass keeps in place after a side inset changed.
+    private enum SideInsetPin {
+        case newest
+        case anchor(Anchor)
+    }
+
+    private var sideInsetPin: SideInsetPin?
+
+    private func restoreSideInsetPin() {
+        guard let pin = sideInsetPin else { return }
+        sideInsetPin = nil
+        collectionView.layoutIfNeeded()
+        switch pin {
+        case .newest:
+            collectionView.setContentOffset(bottomOffset, animated: false)
+            isPinnedToBottom = true
+        case let .anchor(anchor):
+            restore(anchor)
         }
     }
 
@@ -826,11 +953,7 @@ public final class ConversationViewController: UIViewController {
         // Reduce Motion keeps this: it only ever rides the system keyboard's
         // own animation (remaining > 0), which Reduce Motion doesn't remove;
         // landing early would part the composer from the keyboard.
-        // Interruptible: without `.allowUserInteraction` UIKit drops every
-        // touch on the views this pass moves until the keyboard settles, so a
-        // tap on the field or the transcript inside the keyboard's animation
-        // did nothing (`MobileKeyboardDock.follow`, the terminal's dock).
-        UIView.animate(withDuration: remaining, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        UIView.animate(withDuration: remaining, delay: 0, options: [.beginFromCurrentState]) {
             self.view.layoutIfNeeded()
         }
     }
@@ -854,10 +977,8 @@ public final class ConversationViewController: UIViewController {
         detailsController?.storeDidChange(change)
         switch change {
         case .connection:
-            header.setConnectionStatus(store.connection == .connected ? nil : String(localized: "conversation.header.connecting", defaultValue: "Connecting…", bundle: .module))
-            // A host's pinned row sits under that line: it moves with it.
-            parent?.view.setNeedsLayout()
-            if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: headerUnreadCount) }
+            updateConnectionStatus()
+            if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: headerUnreadCount) } else { configureHeaderPlaceholder() }
             return
         case .readState:
             updateCatchUp()
@@ -1041,7 +1162,7 @@ public final class ConversationViewController: UIViewController {
     /// whether the rows wait for that (the measured rows rebuild again).
     private func measureAhead(_ newRows: [ConversationRow], splice: ConversationPrependRows?, generation: Int?, builtFrom: RowsBase) -> Bool {
         let width = collectionView.bounds.width
-        let margin = layoutMargin
+        let margins = transcriptMargins
         guard hasPositionedInitially, width > 0 else { return false }
         let probeStart = probeClock()
         defer { probeSection(.measureAhead, since: probeStart) }
@@ -1050,7 +1171,7 @@ public final class ConversationViewController: UIViewController {
         for row in newRows[..<(splice?.reused.lowerBound ?? newRows.count)] {
             if case let .message(model) = row, rowIndex[model.rowID] == nil { fresh.append(model) }
         }
-        let pending = layoutCache.unmeasured(fresh, width: width, margin: margin)
+        let pending = layoutCache.unmeasured(fresh, width: width, margins: margins)
         guard pending.count >= Self.measureAheadMinimum else { return false }
         measureGeneration += 1
         let generation = measureGeneration
@@ -1067,7 +1188,7 @@ public final class ConversationViewController: UIViewController {
                 result.reserveCapacity(work.models.count)
                 traits.performAsCurrent {
                     for model in work.models {
-                        result.append(MessageLayoutCache.measure(model, width: width, margin: margin))
+                        result.append(MessageLayoutCache.measure(model, width: width, margins: margins))
                     }
                 }
                 return MeasuredBatch(items: result)
@@ -1076,7 +1197,7 @@ public final class ConversationViewController: UIViewController {
             let probeStart = self.probeClock()
             // Measured under a text size or colours that changed since: measured again in place.
             if themeEpoch == ConversationTheme.themeEpoch {
-                self.layoutCache.adopt(measured.items, width: width, margin: margin)
+                self.layoutCache.adopt(measured.items, width: width, margins: margins)
             }
             self.probeSection(.measured, since: probeStart)
             guard generation == self.measureGeneration else { return }
@@ -1107,13 +1228,13 @@ public final class ConversationViewController: UIViewController {
         let width = collectionView.bounds.width
         guard width > 0, let inputs = ConversationBubbleInputs.live(message, meID: store.meID),
               store.translations.presentation(for: message) == nil else { return nil }
-        let margin = layoutMargin
+        let margins = transcriptMargins
         let traits = collectionView.traitCollection
         return {
             await Task.detached(priority: .userInitiated) {
                 traits.performAsCurrent {
                     let body = MessageCellLayout.attributedBody(inputs)
-                    _ = BubbleTextCache.shared.size(of: body, width: MessageCellLayout.bubbleTextWidth(width: width, margin: margin))
+                    _ = BubbleTextCache.shared.size(of: body, width: MessageCellLayout.bubbleTextWidth(width: width, margins: margins))
                 }
             }.value
         }
@@ -1126,6 +1247,24 @@ public final class ConversationViewController: UIViewController {
     private var isHeldPageLandingScheduled = false
     private var rebuildSerial = 0
 
+    /// The header's "Connecting…" line while the store is not connected, unless the host says why
+    /// itself (``connectionStatusHidden``).
+    func updateConnectionStatus() {
+        let connecting = store.connection != .connected && !connectionStatusHidden
+        header.setConnectionStatus(connecting ? String(localized: "conversation.header.connecting", defaultValue: "Connecting…", bundle: .module) : nil)
+        // A host's pinned row sits under that line: it moves with it.
+        parent?.view.setNeedsLayout()
+    }
+
+    /// Until the store names the conversation, the host's placeholder
+    /// (``ConversationHeaderPresentation/placeholder``): its name and avatar instead of a blank
+    /// header. The store's info replaces it the first time rows apply with it.
+    func configureHeaderPlaceholder() {
+        guard store.info == nil, let placeholder = options.header.placeholder else { return }
+        let me = store.meID ?? placeholder.participants.first(where: \.isMe)?.id
+        header.configure(info: placeholder, meID: me, unreadCount: headerUnreadCount)
+    }
+
     private var hasConfiguredHeader = false
     private var configuredHeaderTitle: String?
     private var didFocusEmptyConversation = false
@@ -1133,7 +1272,7 @@ public final class ConversationViewController: UIViewController {
     /// A conversation with no messages yet opens with the keyboard up, as a
     /// new message does in Messages.
     func focusComposerIfEmpty() {
-        guard !didFocusEmptyConversation, store.hasLoadedNewest, store.older == .exhausted,
+        guard options.focusesComposerWhenEmpty, !didFocusEmptyConversation, store.hasLoadedNewest, store.older == .exhausted,
               store.messages.isEmpty, view.window != nil else { return }
         didFocusEmptyConversation = true
         composer.textView.becomeFirstResponder()
@@ -1149,7 +1288,7 @@ public final class ConversationViewController: UIViewController {
     /// older page joins it to a run), and the bubble must not move.
     private func bubbleTop(at index: Int) -> CGFloat? {
         guard index < rows.count, case let .message(model) = rows[index], let frame = layout.frame(at: index) else { return nil }
-        let content = layoutCache.layout(for: model, width: collectionView.bounds.width, margin: layoutMargin).contentFrame
+        let content = layoutCache.layout(for: model, width: collectionView.bounds.width, margins: transcriptMargins).contentFrame
         return frame.minY + content.minY
     }
 
@@ -1554,14 +1693,26 @@ public final class ConversationViewController: UIViewController {
                 collectionView.setContentOffset(collectionView.contentOffset, animated: false)
                 isScrollingToTop = false
             }
+            // A whole new window (the server's newest page over the kept messages, a trim) while the
+            // reader rests on the newest message: it stays on the newest, as a first load does. A row
+            // kept in place there needs a row on screen to keep: before the transcript was first laid
+            // out in a window (a tab's root, built at launch, takes the page while off screen) there
+            // was none, and the transcript stayed where the kept rows had put it, on old history.
+            let followsNewest = change == .reset && wasAtBottom && !collectionView.isTracking && !collectionView.isDecelerating
             UIView.performWithoutAnimation {
                 self.collectionView.performBatchUpdates(updates)
                 if structural, !updated.isEmpty { self.collectionView.reconfigureItems(at: updated) }
-                // The batch already prepared the new layout, so the anchor is
-                // restored first: laying out at the stale offset would build
-                // a screenful of cells (a page landing above shifts every
-                // row) only to throw them away.
-                self.restore(anchor)
+                if followsNewest {
+                    self.isPinnedToBottom = true
+                    self.collectionView.layoutIfNeeded()
+                    self.collectionView.contentOffset = self.bottomOffset
+                } else {
+                    // The batch already prepared the new layout, so the anchor is
+                    // restored first: laying out at the stale offset would build
+                    // a screenful of cells (a page landing above shifts every
+                    // row) only to throw them away.
+                    self.restore(anchor)
+                }
                 self.collectionView.layoutIfNeeded()
             }
             glideRegrouped(from: screenBefore)
@@ -1828,7 +1979,10 @@ public final class ConversationViewController: UIViewController {
             options.dimmingColor = .clear
             options.alignmentRectProvider = { context in
                 let zoomed = context.zoomedViewController.view!
-                return ConversationDetailsHeaderGeometry.zoomAlignmentRect(width: zoomed.bounds.width, safeTop: zoomed.safeAreaInsets.top)
+                let safe = zoomed.safeAreaInsets
+                return ConversationDetailsHeaderGeometry.zoomAlignmentRect(
+                    width: zoomed.bounds.width, safeTop: safe.top, sides: ConversationSideInsets(left: safe.left, right: safe.right)
+                )
             }
             container.preferredTransition = .zoom(options: options) { [weak self] _ in self?.header.zoomSourceView }
         } else {
@@ -1867,10 +2021,11 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     private func makeCell(_ collectionView: UICollectionView, at indexPath: IndexPath) -> UICollectionViewCell {
         switch rows[indexPath.item] {
         case let .message(model):
-            let cellLayout = layoutCache.layout(for: model, width: collectionView.bounds.width, margin: layoutMargin)
+            let cellLayout = layoutCache.layout(for: model, width: collectionView.bounds.width, margins: transcriptMargins)
             let reuseClass = messageReuseClass(for: model.rowID, height: cellLayout.height)
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: MessageCell.reuseID(class: reuseClass), for: indexPath) as! MessageCell
             messageReuseClasses.dequeued(ObjectIdentifier(cell), forRow: model.rowID, reuseClass: reuseClass, previousRowID: cell.model?.rowID)
+            cell.safeSides = transcriptSafeSides
             cell.audioDelegate = self
             cell.threadLeadIn = threadLeadIn(at: indexPath.item, layout: cellLayout)
             cell.configure(model: model, layout: cellLayout, text: layoutCache.attributedText(for: model))
@@ -1884,22 +2039,27 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
             return cell
         case let .timestamp(_, date):
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: TimestampCell.reuseID, for: indexPath) as! TimestampCell
+            cell.safeSides = transcriptSafeSides
             cell.configure(date: date)
             return cell
         case let .notice(notice):
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: TimestampCell.reuseID, for: indexPath) as! TimestampCell
+            cell.safeSides = transcriptSafeSides
             cell.configure(notice: notice)
             return cell
         case let .sendLaterHeader(rowID, date, failed):
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: SendLaterHeaderCell.reuseID, for: indexPath) as! SendLaterHeaderCell
+            cell.safeSides = transcriptSafeSides
             cell.configure(date: date, failed: failed, menu: sendLaterMenu(for: rowID))
             return cell
         case let .systemEvent(_, text):
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: SystemEventCell.reuseID, for: indexPath) as! SystemEventCell
+            cell.safeSides = transcriptSafeSides
             cell.configure(text)
             return cell
         case let .unavailability(name, messageID):
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: UnavailabilityCell.reuseID, for: indexPath) as! UnavailabilityCell
+            cell.safeSides = transcriptSafeSides
             cell.configure(name: name, showsNotifyAnyway: messageID != nil)
             cell.onNotifyAnyway = { [weak self] in
                 guard let messageID else { return }
@@ -1908,15 +2068,17 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
             return cell
         case .loadingOlder:
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: LoadingCell.reuseID, for: indexPath) as! LoadingCell
+            cell.safeSides = transcriptSafeSides
             cell.configure(active: true)
             return cell
         case .conversationStart:
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ConversationStartCell.reuseID, for: indexPath) as! ConversationStartCell
+            cell.safeSides = transcriptSafeSides
             cell.configure(title: options.serviceTitle, subtitle: options.serviceSubtitle)
             return cell
         case let .typing(ids):
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: TypingCell.reuseID, for: indexPath) as! TypingCell
-            cell.margin = layoutMargin
+            cell.margin = transcriptMargins.left
             cell.timestampDrawerOffset = timestampReveal * timestampRevealDistance
             // Batch updates and reuse strip layer animations; restart the pulse.
             cell.indicator.startAnimating()
@@ -2074,19 +2236,16 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         }
     }
 
-    public func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        (cell as? MessageCell)?.activeTextSelection?.end()
-    }
-
     func transcriptItemCount() -> Int { rows.count }
     func transcriptItemIDs() -> [String] { rowIDs }
     func transcriptIndex(ofItemID id: String) -> Int? { rowIndex[id] }
 
     func transcriptWillPrepare(width: CGFloat) {
         layoutPrepareStart = probeClock()
-        let margin = layoutMargin
-        if rowMetricsKey.width != width || rowMetricsKey.margin != margin {
-            rowMetricsKey = (width, margin)
+        let margins = transcriptMargins
+        let safe = transcriptSafeSides
+        if rowMetricsKey.width != width || rowMetricsKey.margins != margins || rowMetricsKey.safe != safe {
+            rowMetricsKey = (width, margins, safe)
             invalidateRowMetrics()
         } else if rowMetrics.count != rows.count {
             invalidateRowMetrics()
@@ -2106,16 +2265,16 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
 
     func transcriptBottomOverhang() -> CGFloat {
         guard case let .message(model) = rows.last else { return 0 }
-        return layoutCache.layout(for: model, width: collectionView.bounds.width, margin: layoutMargin).tailOverhang
+        return layoutCache.layout(for: model, width: collectionView.bounds.width, margins: transcriptMargins).tailOverhang
     }
 
     private func measuredHeight(at index: Int, width: CGFloat) -> CGFloat {
         switch rows[index] {
         case let .message(model):
-            return layoutCache.layout(for: model, width: width, margin: layoutMargin).height
+            return layoutCache.layout(for: model, width: width, margins: transcriptMargins).height
         case .timestamp, .notice: return TimestampCell.height
         case .sendLaterHeader: return SendLaterHeaderCell.height
-        case let .systemEvent(_, text): return SystemEventCell.height(text, width: width)
+        case let .systemEvent(_, text): return SystemEventCell.height(text, width: width - transcriptSafeSides.horizontal)
         case let .unavailability(_, messageID): return UnavailabilityCell.height(showsNotifyAnyway: messageID != nil)
         case .loadingOlder: return LoadingCell.height
         // No service line (a conversation with people): only the room above the first timestamp.
@@ -2138,7 +2297,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         case .line:
             return -spacing
         case .belowLeading:
-            let overhang = layoutCache.layout(for: previous, width: collectionView.bounds.width, margin: layoutMargin).tailOverhang
+            let overhang = layoutCache.layout(for: previous, width: collectionView.bounds.width, margins: transcriptMargins).tailOverhang
             return -spacing - overhang + ConversationTheme.ungroupedSpacing + ConversationReplyThread.lineWidth / 2
         }
     }
@@ -2161,7 +2320,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
                 // Body to separator line as in Messages; the tail above hangs
                 // into the gap and our row's line sits below its top.
                 if index > 0, case let .message(previous) = rows[index - 1] {
-                    let overhang = layoutCache.layout(for: previous, width: collectionView.bounds.width, margin: layoutMargin).tailOverhang
+                    let overhang = layoutCache.layout(for: previous, width: collectionView.bounds.width, margins: transcriptMargins).tailOverhang
                     return TimestampCell.gapAfterBody - overhang - TimestampCell.lineTop
                 }
                 return 0
@@ -2172,7 +2331,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         guard index > 0, case let .message(previous) = rows[index - 1] else { return TimestampCell.nextRowGap }
         // Gaps run body to body; the previous row's tail hangs into this one.
         let width = collectionView.bounds.width
-        let previousLayout = layoutCache.layout(for: previous, width: width, margin: layoutMargin)
+        let previousLayout = layoutCache.layout(for: previous, width: width, margins: transcriptMargins)
         let overhang = previousLayout.tailOverhang
         var gap = model.isFirstInGroup ? ConversationTheme.ungroupedSpacing : ConversationTheme.groupedSpacing
         // A thread block stands apart: Messages adds space above its quote and
@@ -2187,7 +2346,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         // Large, iOS 27.0 "Delivered" to the next bubble), even in a run.
         if previousLayout.endsWithCaption { gap = max(gap, ConversationTheme.footerGap) }
         // A tapback badge that clears the bubble above sideways rises beside it.
-        let layout = layoutCache.layout(for: model, width: width, margin: layoutMargin)
+        let layout = layoutCache.layout(for: model, width: width, margins: transcriptMargins)
         if !model.reactionKinds.isEmpty, let anchor = layout.reactionAnchor {
             let corner = CGRect(x: anchor.x - (model.isOutgoing ? 0 : 1), y: anchor.y, width: 1, height: 1)
             let platter = ConversationTapbackGeometry.platterFrame(forBody: corner, onTrailingCorner: !model.isOutgoing)
@@ -2264,9 +2423,9 @@ extension ConversationViewController {
         guard index < rows.count, case let .message(model) = rows[index] else { return }
         let width = collectionView.bounds.width
         let scale = view.window?.screen.scale ?? traitCollection.displayScale
-        let cellLayout = layoutCache.layout(for: model, width: width, margin: layoutMargin)
-        for (index, frame) in cellLayout.imageFrames.enumerated() where index < model.message.imageAttachments.count {
-            let attachment = model.message.imageAttachments[index]
+        let cellLayout = layoutCache.layout(for: model, width: width, margins: transcriptMargins)
+        for (index, frame) in cellLayout.imageFrames.enumerated() where index < model.message.mediaAttachments.count {
+            let attachment = model.message.mediaAttachments[index]
             let pixelWidth = frame.width * scale
             guard ConversationImageLoader.shared.cachedImage(for: attachment, pixelWidth: pixelWidth) == nil else { continue }
             Task { _ = await ConversationImageLoader.shared.image(for: attachment, pixelWidth: pixelWidth) }

@@ -135,6 +135,27 @@ sys.exit(tour.main())
 '''
 
 
+# tour.py's CLI on a runner whose screen no route can capture: no screencapture route, no capture helper and no
+# window video, as on the Linux CI runners. Without it the probe on a Mac with a Screen Recording grant (an agent's
+# laptop) captured that Mac's real display, found the "direct" route, and the snapshot-error tests got a display
+# capture mode instead of the app window's (2 reds in AppWindowCaptureTests and EveryWindowCaptureTests).
+NO_ROUTE_LAUNCHER = r'''import sys
+sys.path.insert(0, sys.argv[1])
+import tour
+tour.HELPER_CANDIDATES = ()
+_init = tour.Session.__init__
+def no_routes(self):
+    _init(self)
+    self.capture_routes = []
+tour.Session.__init__ = no_routes
+def no_video(self):
+    self.reason = "no screen in this test"
+    return False
+tour.WindowVideo.start = no_video
+sys.argv = [tour.__file__] + sys.argv[2:]
+sys.exit(tour.main())
+'''
+
 def executable(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -167,7 +188,9 @@ class AppWindowCaptureTests(unittest.TestCase):
         env = {key: value for key, value in os.environ.items() if not key.startswith("CMUX_")}
         env.update(PATH=f"{self.root / 'bin'}{os.pathsep}{env.get('PATH', '')}", FAKE_LOG=str(self.log), **extra)
         out = self.root / "out"
-        argv = [sys.executable, str(SCRIPT)]
+        launcher = self.root / "no-route.py"
+        launcher.write_text(NO_ROUTE_LAUNCHER, encoding="utf-8")
+        argv = [sys.executable, str(launcher), str(SCRIPT.parent)]
         if screen_route:
             route, launcher = self.root / "route", self.root / "launch.py"
             executable(route, FAKE_ROUTE)
@@ -1180,10 +1203,21 @@ class StepEnvironmentTests(unittest.TestCase):
             self.assertEqual(env["CMUX_AUTOMATIONS_DIR"], automations)
             self.assertNotIn("ACPMUX_HARNESS_FIXTURE", env, "only the app's files, not every launch knob")
 
-    def test_with_no_tour_settings_the_caller_keeps_its_own(self) -> None:
+    def test_with_no_tour_settings_each_run_starts_from_an_empty_settings_file(self) -> None:
+        """A tagged DEV app keeps its settings file between launches, so a tour with no `settings` used to inherit
+        what the last tour on that tag wrote: a1422's omnibar tour ended on `cmux settings set appearance.density
+        spacious`, its next run on the same tag started at Spacious, and its Default shots looked like Spacious, which
+        read as "the density setting does nothing" (2026-12-03). Every run gets its own empty file instead."""
         with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"CMUX_NEXT_CONFIG_FILE": "/runner/own.json"}):
-            env = self.app(Path(temp)).environment()
-            self.assertEqual(env["CMUX_NEXT_CONFIG_FILE"], "/runner/own.json")
+            root = Path(temp)
+            first = self.app(root / "first")
+            first_file = Path(first.environment()["CMUX_NEXT_CONFIG_FILE"])
+            self.assertEqual(first_file, root / "first/work/cmux-next.json")
+            self.assertEqual(json.loads(first_file.read_text(encoding="utf-8")), {})
+            first_file.write_text(json.dumps({"appearance": {"density": "spacious"}}), encoding="utf-8")
+            second_file = Path(self.app(root / "second").environment()["CMUX_NEXT_CONFIG_FILE"])
+            self.assertEqual(json.loads(second_file.read_text(encoding="utf-8")), {},
+                             "the last run's `settings set` must not reach the next run of the same tag")
 
     def test_a_clip_that_installs_a_theme_has_its_own_settings_file(self) -> None:
         """`theme install` writes the settings file and the themes beside it; without the tour's own file that is

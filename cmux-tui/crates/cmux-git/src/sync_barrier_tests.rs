@@ -185,3 +185,84 @@ fn a_partial_sync_reads_ready_with_its_note_until_a_whole_sync_completes_it() {
     assert_eq!(partial(&repo), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A head sync whose process died before its extend (a Cloud machine paused, its daemon
+/// restarted) left the marker at `0`: every turn in that chat was refused "repository sync did
+/// not complete" for good. Mounted whole again, the folder is marked ready; a live producer's
+/// sync, a ready marker and a folder with no sync are left alone.
+#[test]
+fn an_ended_head_sync_is_marked_ready_by_the_whole_remount() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+
+    // No sync ever ran: nothing is made beside the folder.
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Nothing);
+    assert!(!marker(&repo).unwrap().exists());
+
+    // A head sync that ended before its extend.
+    let mut sync = Sync::begin(&repo).unwrap();
+    sync.head_ready();
+    drop(sync);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Marked);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Ready(_)));
+    // Ready already: nothing to do.
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Nothing);
+
+    // A live producer keeps its sync.
+    // A live producer (an old daemon still draining in a handover) keeps its sync, and once it
+    // ends short of ready the whole remount's next ask marks the folder.
+    let live = Sync::begin(&repo).unwrap();
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Held);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Syncing));
+    drop(live);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Marked);
+}
+
+/// A probe leases every folder of a path, and the path itself unless it is a regular file: no
+/// producer begins at a file. Each tool call's probe made one lease file per file it named.
+#[test]
+fn a_probe_leases_no_file_only_its_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let full = root.join("full");
+    std::fs::create_dir(&full).unwrap();
+    let file = full.join("lib.rs");
+    std::fs::write(&file, "fn main() {}").unwrap();
+    let absent = full.join("new.rs");
+    let lease = |path: &Path| creation_lock_path(path);
+    for path in [&full, &file, &absent] {
+        let _ = std::fs::remove_file(lease(path));
+    }
+    for path in [&file, &absent] {
+        assert!(matches!(probe(path).unwrap(), Probe::Ready(_)));
+    }
+    assert!(!lease(&file).exists(), "a regular file gets no lease");
+    assert!(lease(&full).exists(), "its folder is leased: a sync may begin on a folder with files");
+    assert!(lease(&absent).exists(), "a path not there yet is leased: a producer may begin there");
+    for path in [&full, &absent] {
+        let _ = std::fs::remove_file(lease(path));
+    }
+}
+
+/// RFD 0206: a path below a partial folder finds it and its note; a count in the note reads as
+/// "N files missing", none leaves the count out.
+#[test]
+fn a_path_below_a_partial_folder_finds_its_note() {
+    let dir = std::env::temp_dir().join(format!("cmux-sync-partial-within-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let repo = dir.canonicalize().unwrap().join("repo");
+    assert_eq!(partial_within(&repo.join("a/b.rs")), None, "no sync: nothing");
+    let mut sync = Sync::begin(&repo).unwrap();
+    sync.head_ready();
+    sync.complete_partial("source_missing").unwrap();
+    let (folder, note) = partial_within(&repo.join("a/b.rs")).unwrap();
+    assert_eq!((folder.as_path(), note.as_str()), (repo.as_path(), "source_missing"));
+    assert!(!crate::native_hook::partial_line(&folder, &note).contains("missing;"));
+    assert!(
+        crate::native_hook::partial_line(&folder, "source_missing 12")
+            .starts_with("this folder is partial: its source was deleted; 12 files missing (")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -53,10 +53,6 @@ SCRIPTS: dict[str, tuple[int, str]] = {
         3, "safe: `sudo -n xcode-select` only after DEVELOPER_DIR is set and plain xcode-select failed; warns and goes on"),
     "scripts/install-zig-ci.sh": (
         15, "safe: move/copy fallback and ownership calls stay inside install_zig_with_sudo, reached only after `sudo -n true`; otherwise installs job-locally"),
-    "scripts/cmux-next/cloud-journey.ts": (
-        12, "safe: `sudo -n` runs on the cloud VM it drives, each with a non-root fallback (#64195's provider-key probe "
-        "added four; 41f770da folded them into the clean-room key probe, so the count went back to 11; #67170's "
-        "first-turn split reads the host log with plain tail first and `sudo -n tail` only after it fails)"),
     "scripts/ci/cmux_next_pair_e2e.py": (
         4, "safe: one call, pf()'s `sudo -n /sbin/pfctl` for #64112's flaps rig (the other three are its docstrings "
         "and NOT RUN text); it never prompts, and a failed `pfctl -s info` records the flaps leg NOT RUN and returns"),
@@ -69,6 +65,9 @@ SCRIPTS: dict[str, tuple[int, str]] = {
         4, "safe: one `sudo -n /sbin/pfctl` call (pf()), never prompts; its failure records the flap leg as NOT RUN, "
         "never a pass; the other three are its docstrings and the NOT RUN note (#64112)"),
     "scripts/ci/nightly-steps/ensure-gh.sh": (8, "safe: apt-get, reached only on Linux when gh is missing"),
+    "scripts/ci/macos-tailnet-keep-dns.sh": (
+        4, "safe: reached only when tailscale/github-action already set the tailnet resolver with its own sudo "
+        "networksetup on this job, so the job has root there; with no 100.100.100.100 service it runs no sudo (#73868)"),
     "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh": (1, "safe: apt-get only when RUNNER_OS is Linux"),
     "scripts/ci/cmux_next_pair_e2e.py": (
         4, "safe: one `sudo -n pfctl` call (pf(), the rest name it in text) for the flaps rig; when it fails the rig "

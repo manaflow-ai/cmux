@@ -266,7 +266,7 @@ impl Hub {
             && !super::subsession_guard::is_family_prompt(opts.provenance.as_ref())
             && !self.own_lane_report(session, opts.provenance.as_ref());
         // The person's own steer goes into any running turn, one another agent's message started
-        // too (Leo, 2026-11-05: "WHY THE FUCK ARE MY MESSAGES BEING QUEUED INSTEAD OF STEERING").
+        // too (Leo, 2026-11-05: "Why are my messages being queued instead of steering").
         let trigger = crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
         let trigger_held = trigger || running.as_ref().is_some_and(|t| t.trigger);
         if steer
@@ -451,6 +451,23 @@ impl Hub {
             && session.steering.load(Ordering::SeqCst)
             && after_turn.is_none()
             && !opts.no_queue;
+        // Another agent's steer that queues only because no turn takes it now: none shows yet, or
+        // the person's own or a trigger's turn runs. It steers into the next turn that takes an
+        // agent's steer once that turn shows (`queue.rs` `QueuedPrompt::agent_steer`), not after
+        // it, where later messages it never saw overtook it (a1362, 2026-12-03). Any other hold
+        // (the cap, a review box, a person's prompt waiting, Codex unanswered) keeps it queued as
+        // before.
+        let agent_steer = steer
+            && from_agent
+            && !trigger
+            && session.steering.load(Ordering::SeqCst)
+            && after_turn.is_none()
+            && !opts.no_queue
+            && (running.is_none() || persons_held || trigger_held)
+            && !capped
+            && !review_held
+            && !prompt_held
+            && !codex_held;
         // Queued behind the running turn (and the queue) it waits for its turn (`queue.rs`).
         let slot = super::queue::Slot {
             text: &text,
@@ -476,6 +493,7 @@ impl Hub {
             admitted: opts.admitted,
             after_turn: after_turn.is_some(),
             steer_on_start,
+            agent_steer,
             answer_due: admission.queue_due(),
         };
         // A prompt the queue already holds (restored after a restart or a move, `queue.rs`
@@ -657,7 +675,7 @@ impl Hub {
         let mut shown = (shown_src, turn.masked_preview.clone());
         turn.trigger = trigger;
         // Its sender, set with the turn so no steer and no read sees the turn without it.
-        turn.device = run.full_access_device.clone().filter(|_| control == Control::Web);
+        turn.device = self.turn_device(control, run.full_access_device.as_deref());
         // A queued prompt was accepted when it was queued; any other is, once its checks pass.
         turn.accepted = waiting;
         // Before the turn shows: a Stop from then on fences its unwritten prompt (`cancel.rs`).
@@ -949,6 +967,9 @@ impl Hub {
         let (mut child, agent_sid) = match started {
             Ok(started) => started,
             Err(mut e) => {
+                // An agent that failed to start on the keychain or its preferences may be in a
+                // login that ended: that cause, not Sign in, is what the chat says.
+                Self::retype_if_login_ended(session, &mut e, false).await;
                 // A turn the shutdown settles writes no end of its own (`start_retry.rs`).
                 let failed = self.fail_unless_shutdown_settles(
                     session,
@@ -981,6 +1002,11 @@ impl Hub {
         let resumed = session.resumed_cut.swap(false, Ordering::SeqCst);
         // A Web steer while the agent started made this a Web turn.
         let control = session.turn().map_or(control, |t| t.control);
+        // A mode the chat held since a start that did not take it goes back on an agent that
+        // offers it now (`held_mode.rs`), before the checks below read the mode.
+        if !resumed {
+            Box::pin(self.reapply_held_mode(session)).await;
+        }
         // Starting the agent may have changed its mode (a spawn, a resume, a
         // pool claim, a replayed config): checked again before the prompt.
         if let Err(e) = self
@@ -1047,6 +1073,7 @@ impl Hub {
                 && crate::context_inventory::append_owed_rules(
                     m.cmux_context.as_deref(),
                     m.spawn_argv.as_deref(),
+                    m.rules_in_session(),
                     &mut blocks,
                 )
         };
@@ -1075,7 +1102,7 @@ impl Hub {
             || super::inbox::is_notice(provenance.as_ref());
         if resumed {
             // Its own transcript is what it goes on from.
-        } else if session.take_rehydrate()
+        } else if self.take_rehydrate_and_save(session)
             && let Some(transcript) = self.transcript(session, REPLAY_CHARS, &prompt_id)
         {
             // The whole transcript covers what an older agent session lacked too.
@@ -1403,13 +1430,14 @@ impl Hub {
                                 && crate::context_inventory::append_owed_rules(
                                     m.cmux_context.as_deref(),
                                     m.spawn_argv.as_deref(),
+                                    m.rules_in_session(),
                                     &mut blocks,
                                 )
                         };
                         // The rules this message carries: owed here, or kept from the first
                         // attempt's blocks, whose write may have failed before it was confirmed.
                         let rules_in_message = rules_owed || rules_owed_here;
-                        if session.take_rehydrate()
+                        if self.take_rehydrate_and_save(session)
                             && let Some(transcript) =
                                 self.transcript(session, REPLAY_CHARS, &prompt_id)
                         {

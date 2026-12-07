@@ -7,7 +7,7 @@
    (`gh pr update-branch N --needs-newer-base cmux/ios-fast`; a pushed base-only merge is held), so the verified head
    holds the base: a merge-combination break (iOS regressions rows 4, 5, 7) fails here, not after landing.
    --no-merge-base skips it. A conflict stops with the files to resolve.
-2. Select. cmux-next-ios/FlowSuite/select_flows.py picks the flows the diff can affect (flows.json).
+2. Select. cmux-next-ios/FlowSuite/select_flows.py picks the flows the diff can affect (flows.json and flows/).
    None (no changed path is iOS-affecting): no simulator run; the proof is a pass whose one run is that selection,
    so a `cmux/ios-fast` that asked for a proof still turns green (cmux#58097).
 3. Run, in parallel, on the simulator fleet: two shards by default, placed by the controller. Explicit --workers
@@ -255,7 +255,7 @@ DETACHED_EXIT = 76  # main(): every unfinished step was left in the fleet queue 
 # bound still spent ~14k runner-min/day verifying nothing. With IOS_VERIFY_DETACH=1 a step goes `cmux-ci run
 # --report-check NAME --detach`: the client exits once the controller has it, and the controller posts check run
 # NAME (REPORT_CHECK_PREFIX) on the head when the step ends. That check_run completed event dispatches this verify
-# again (cmux-next-ios-verify-resume.yml, on main: check_run runs only the default branch's workflows), which finds
+# again (cmux-next-ios-verify-auto.yml#resume, on main: check_run runs only the default branch's workflows), which finds
 # the finished step by its key and posts the record. A queued step with a report check survives the orphan sweep
 # (cmuxterm-hq build-fleet/cmd/controller/orphan_drop.go), so nothing waits on a runner meanwhile.
 REPORT_CHECK_PREFIX = "cmux ios verify step"
@@ -428,6 +428,11 @@ def via_mode(arg: str | None, environ=os.environ) -> str:
 # SLOT_TEST_S, or IOS_VERIFY_SLOT_LEAVE_S before the job's deadline (JOB_END_EPOCH), whichever is first; the lease
 # is dropped and the shard goes to the fleet, which detaches under IOS_VERIFY_DETACH instead of holding the runner.
 SLOT_TEST_S = int(os.environ.get("IOS_VERIFY_SLOT_TEST_S") or 2700)
+# A slot step's exits that are no verdict on the change, as the build-fleet controller reads a simulator step's
+# (sim_stop_on_red.go simNoVerdictExits): 69 and 75 the script's own (75: SwiftPM never resolved, or a full disk,
+# scripts/ci/ios_sim_enospc.py), 124 a timeout, 137 and 143 a kill. Such a shard goes to the fleet, never "fail".
+# scripts/ci/ios_sim_run.py SLOT_NO_VERDICT is the same set.
+SLOT_NO_VERDICT = {69, 75, 124, 137, 143}
 SLOT_LEAVE_S = int(os.environ.get("IOS_VERIFY_SLOT_LEAVE_S") or 600)
 
 
@@ -484,6 +489,10 @@ def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None
         return None
     host = SLOT_HOST.search(text)
     rc = int(done.group(2))
+    if rc in SLOT_NO_VERDICT:
+        print(f"ios verify: {step['name']}: the slot's step gave no verdict (exit {rc}: a host fault such as a full "
+              "disk); the fleet runs it", file=sys.stderr, flush=True)
+        return None
     evidence = REPO_ROOT / done.group(5) / "evidence.zip"
     return {"name": step["name"], "mode": step["mode"], "worker": host.group(1) if host else None,
             "args": step["args"], "step": None, "route": "ios-live slot", "run_id": done.group(1),
@@ -1141,14 +1150,14 @@ def search_prs(repo: str, q: str) -> list[dict]:
 
 def nightly_sha() -> str | None:
     """The commit the NIGHTLY Leo runs was built from: the NIGHTLY_TAG tag (fetched fresh)."""
-    git("fetch", "-q", "--no-tags", "origin", f"+refs/tags/{NIGHTLY_TAG}:refs/tags/{NIGHTLY_TAG}", check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "--no-tags", "origin", f"+refs/tags/{NIGHTLY_TAG}:refs/tags/{NIGHTLY_TAG}", check=False)
     return git("rev-parse", "-q", "--verify", f"refs/tags/{NIGHTLY_TAG}^{{commit}}", check=False) or None
 
 
 def in_nightly(sha: str | None, nightly: str | None) -> bool:
     if not (sha and nightly):
         return False
-    git("fetch", "-q", "--no-tags", "origin", sha, check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "--no-tags", "origin", sha, check=False)
     return subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", sha, nightly]).returncode == 0
 
 
@@ -1243,10 +1252,10 @@ def pr_view(pr: str | None, repo: str | None) -> dict:
 
 def fetch_head(view: dict) -> str:
     """Fetch the PR's base and head (refs/pull/N/head: any checkout of the repo has it, whatever branch it is on)."""
-    git("fetch", "-q", "origin", view["baseRefName"], f"refs/pull/{view['number']}/head", check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "origin", view["baseRefName"], f"refs/pull/{view['number']}/head", check=False)
     oid = view["headRefOid"]
     if not git("cat-file", "-t", f"{oid}^{{commit}}", check=False):
-        git("fetch", "-q", "origin", oid)  # a head not yet under refs/pull: GitHub serves a reachable commit by id
+        git("fetch", "-q", "--no-recurse-submodules", "origin", oid)  # a head not yet under refs/pull: GitHub serves a reachable commit by id
     return oid
 
 
@@ -1286,7 +1295,7 @@ def merge_base_first(view: dict, argv: list[str] | None = None) -> tuple[str, bo
     """Merge the moved base into the checked-out head, then into the PR on GitHub (base_update); returns (head,
     merged). A checkout at another commit re-executes the loop from a worktree at the head (run_in_head_tree)."""
     fetch_head(view)
-    git("fetch", "-q", "origin", view["headRefName"], check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "origin", view["headRefName"], check=False)
     head = git("rev-parse", "HEAD")
     if head != view["headRefOid"]:
         run_in_head_tree(view, sys.argv[1:] if argv is None else argv)
@@ -1341,9 +1350,9 @@ def base_update(view: dict, head: str) -> str:
             raise SystemExit(f"ios verify: GitHub took the base merge but #{number}'s head is still {head[:10]} after "
                              f"{BASE_UPDATE_WAIT_S} s; rerun once it moves")
         time.sleep(5)
-    git("fetch", "-q", "origin", f"refs/pull/{number}/head", check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "origin", f"refs/pull/{number}/head", check=False)
     if not git("cat-file", "-t", f"{new}^{{commit}}", check=False):
-        git("fetch", "-q", "origin", new)
+        git("fetch", "-q", "--no-recurse-submodules", "origin", new)
     if subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", head, new]).returncode:
         raise SystemExit(f"ios verify: #{number}'s head moved to {new[:10]}, which does not hold {head[:10]}; "
                          "someone pushed meanwhile, rerun")
@@ -1620,7 +1629,7 @@ def main(argv: list[str] | None = None) -> int:
         if merged and tool_changed():
             reexec(head, sys.argv[1:] if argv is None else argv)
     base_sha = git("merge-base", f"origin/{view['baseRefName']}", head)
-    manifest = json.loads(select_flows.MANIFEST.read_text())
+    manifest = select_flows.load_manifest()
     changed = select_flows.changed_from_git(base_sha, head)
     selection = select_flows.select(manifest, changed, edited=select_flows.edited_flows(manifest, base_sha, head))
     steps = plan(selection, manifest["flows"], workers, a.pair_e2e, slim=head_takes_slim(head))

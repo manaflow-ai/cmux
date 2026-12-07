@@ -125,9 +125,13 @@ import UIKit
     }
 
     /// A 2000-item subagent, still running or finished.
-    static func longStore(_ count: Int = 2000, running: Bool) -> AgentChatStore {
+    static func longStore(_ count: Int = 2000, running: Bool, windowed: Bool = false) -> AgentChatStore {
         let store = AgentChatStore(source: SmoothChatTests.Silent())
         store.nextFrame = nil
+        // The layout and reader checks here hold the whole transcript in memory (a reader who
+        // brought every page back); the window that sends older items to disk has its own tests
+        // (SubagentWindowTests).
+        if !windowed { store.subagentWindowLimit = nil }
         store.apply(.subagent(AgentSubagentChange(id: "s", name: "Probe", task: "Check the transport", state: .running,
                                                   at: ChatTranscriptSourceTests.at)))
         for n in 0..<count {
@@ -178,7 +182,8 @@ import UIKit
         let (host, _) = await Self.open(store)
         let rows = host.list.layout.items.count
         let landed = host.list.layoutsMadeOffMain
-        #expect(rows > 1000)
+        // 400 answers and 400 runs of reads: its 400 thoughts draw no row (cmux#74479).
+        #expect(rows >= 800)
         #expect(landed > 0, "the off-main layouts landed (\(landed) in 20 s; \(host.list.layoutsMadeNow) made on the main thread)")
         let bar = rows + landed + 8
         #expect(host.list.rowsWeighed <= bar,

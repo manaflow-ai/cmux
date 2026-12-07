@@ -52,7 +52,7 @@ final class PaletteContentView: NSView {
     private var appliedSize = CGSize.zero
     private var appliedTextSizes = PaletteLayout.textSizes
     private var menuHeight: CGFloat = 0
-    private var actionsMenuFadingOut = false
+    private var actionsMenuFadingOut = false; private var actionsMenuGeneration = 0
 
     init(model: PaletteModel) {
         self.model = model
@@ -399,6 +399,7 @@ final class PaletteContentView: NSView {
     /// deliberate entrance motion, but this nested menu opens in one frame;
     /// closing may still fade and shrink toward `Motion.panelCloseScale`.
     func animateActionsMenu(appearing: Bool) {
+        actionsMenuGeneration += 1; let gen = actionsMenuGeneration
         let view = actionsMenuView
         if appearing {
             actionsMenuFadingOut = false
@@ -409,15 +410,14 @@ final class PaletteContentView: NSView {
             view.alphaValue = 1
             return
         }
-
         actionsMenuFadingOut = true
         if let layer = view.layer {
             Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: view.scaled(Motion.panelCloseScale)), movementFade: .fadeOut)
         }
         Motion.overlays.animate(.fadeOut, in: view, { view.animator().alphaValue = 0 }, completion: { [weak self] in
-            guard let self, self.actionsMenuFadingOut, !appearing else { return }
+            guard let self, self.actionsMenuGeneration == gen, self.actionsMenuFadingOut else { return }
             self.actionsMenuFadingOut = false
-            view.isHidden = true
+            self.actionsMenuView.isHidden = true
         })
     }
 }
