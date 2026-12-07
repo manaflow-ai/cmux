@@ -9,7 +9,6 @@ import CmuxNextKeys
 import CmuxNextMobileHost
 import CmuxNextNotifications
 import CmuxNextSettings
-import CmuxNextTabs
 import CmuxNextTerminal
 import CmuxNextWakeups
 import Observation
@@ -67,10 +66,7 @@ final class NotificationCenterService {
     /// When an agent chat's ring last pulsed, for coalescing a burst of turn ends.
     @ObservationIgnored private var lastAgentPulse: ContinuousClock.Instant?
     /// Agent chats whose ring arrives at rest, with no pulse: a later finish in a burst.
-    /// `frontedArrival`: the Mac tab of a Cloud chat whose arrival runs now (``arriveFronted(_:mac:machine:visibility:)``);
-    /// an acknowledgement during the arrival clears it, so it is marked unread only when it was not read on sight.
-    /// `markFrontedUnread` marks that Mac tab unread (``TabUnreadMark``): its dot, its workspace row's dot and its pane's ring.
-    @ObservationIgnored var quietAgentFinishes: Set<String> = []; @ObservationIgnored var frontedArrival: String?; @ObservationIgnored var markFrontedUnread: @MainActor (TabModel) -> Void = { _ in }
+    @ObservationIgnored var quietAgentFinishes: Set<String> = []
     @ObservationIgnored let desktop = DesktopNotifier()
     /// A passkey request's banner was clicked (its request id): the passkey hand-off answers it
     /// (plans/cmux-next/agent-browser-passkey-DESIGN.md 3.2).
@@ -146,7 +142,7 @@ final class NotificationCenterService {
 
     func start(services: AppServices) {
         self.services = services
-        AgentTurnStateStore.shared.onTurnEnded = { [weak self] session in self?.agentTurnEnded(session: session) }; markFrontedUnread = { [weak services] tab in if let daemon = services?.daemon { try? TabUnreadMark.set(true, tab: tab, daemon: daemon) } }
+        AgentTurnStateStore.shared.onTurnEnded = { [weak self] session in self?.agentTurnEnded(session: session) }
         ProgramStatusSeenStore.shared.persist(to: .standard)
         desktopPostingEnabled = !services.environment.showcase
         let feed = services.feed
@@ -454,8 +450,7 @@ final class NotificationCenterService {
     /// Acknowledges `tab` in its daemon (a dismiss verb, or a policy trigger). On another machine only
     /// the daemon is told: banners, feed, approvals and pet are this Mac's, by ids a fork may share.
     func acknowledge(_ tab: TabModel, owner known: DaemonService? = nil) {
-        // Read on sight, the Mac tab of a Cloud chat takes no mark (`arriveFronted`).
-        if frontedArrival == tab.id { frontedArrival = nil }; let remote = (known ?? owner(of: tab)).flatMap { $0.isLocal ? nil : $0 }
+        let remote = (known ?? owner(of: tab)).flatMap { $0.isLocal ? nil : $0 }
         note(remote.map { "ack \(tab.id) on \($0.machineID)" } ?? "ack \(tab.id)")
         if remote == nil {
             if agentFinished[tab.id] != nil { agentFinished[tab.id] = nil }
@@ -464,8 +459,7 @@ final class NotificationCenterService {
             approvals.forget(tab: tab.id, retire: true)
             finishedBursts.read(tab: tab.id)
             chiefPet?.read(tab: tab.id)
-            // A Mac tab that shows a Cloud chat keeps that chat's banners under its machine too (`arriveFronted`).
-            desktop.withdraw(banners.removeValue(forKey: tab.id) ?? []); if let services, let machine = services.agentTabs.frontedChats.front(of: tab, services: services)?.machine { desktop.withdraw(banners.removeValue(forKey: Self.bannerKey(tab.id, machine: machine)) ?? []) }
+            desktop.withdraw(banners.removeValue(forKey: tab.id) ?? [])
         } else if let remote { desktop.withdraw(banners.removeValue(forKey: Self.bannerKey(tab.id, machine: remote.machineID)) ?? []) } // its own banners only
         let driver = remote == nil ? feedDriver : nil
         // Read now (dots, badges, Cmd-Opt-U) and kept while the daemon is down or restoring; the tree's echo settles
@@ -516,8 +510,7 @@ final class NotificationCenterService {
 
     private func arrived(_ notification: DaemonNotification, from daemon: DaemonService) { // a banner of another machine's names it (`bannerMachine`)
         let located = notification.surface.flatMap { locate(surface: $0, in: daemon.store) }, machine = daemon.isLocal ? nil : daemon.machineID
-        // A Cloud chat this Mac's tab shows in place: its tab on the Cloud machine is in no window, so the Mac tab takes it.
-        if let machine, let located, let mac = frontingMacTab(of: located.tab, onMachine: machine) { return arriveFronted(notification, mac: mac, machine: machine) }; arrive(notification, located: located, workspace: located == nil ? daemon.store.workspace(namedBy: notification) : nil, machine: machine)
+        arrive(notification, located: located, workspace: located == nil ? daemon.store.workspace(namedBy: notification) : nil, machine: machine)
     }
 
     /// One arrival on `located` (nil: its tab is not in the store). `workspace`: the workspace a
