@@ -13,121 +13,121 @@
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "استخدم المسار الكامل للمجلد، بدءًا من /."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Upotrijebite punu putanju foldera koja počinje znakom /."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Brug mappens fulde sti, som begynder med /."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Verwende den vollständigen Pfad des Ordners, beginnend mit /."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Usa la ruta completa de la carpeta, que empieza por /."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Utilisez le chemin complet du dossier, commençant par /."
+            "state" : "translated",
+            "value" : "Saisissez le chemin complet du dossier en commençant par /."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Usa il percorso completo della cartella, che inizia con /."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "/ で始まるフォルダのフルパスを使用してください。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "ប្រើផ្លូវពេញរបស់ថត ដែលចាប់ផ្តើមដោយ /។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "/로 시작하는 폴더의 전체 경로를 사용하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Bruk mappens fullstendige bane, som begynner med /."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Użyj pełnej ścieżki folderu zaczynającej się od /."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Use o caminho completo da pasta, começando com /."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Используйте полный путь к папке, начинающийся с /."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "ใช้พาธเต็มของโฟลเดอร์ที่ขึ้นต้นด้วย /"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Klasörün / ile başlayan tam yolunu kullanın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Використайте повний шлях до папки, що починається з /."
+            "state" : "translated",
+            "value" : "Введіть повний шлях до папки, починаючи з /."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Dùng đường dẫn đầy đủ của thư mục, bắt đầu bằng /."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "请使用以 / 开头的文件夹完整路径。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "請使用以 / 開頭的資料夾完整路徑。"
           }
         }
