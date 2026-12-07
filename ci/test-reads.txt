@@ -32,6 +32,8 @@
 .github/actions/setup-cmux-tui-rust/action.yml
 .github/actions/tree-result/action.yml
 .github/checkout-lean.json
+.github/ci-infra.manifest
+.github/ci-infra.pin
 .github/classic-frozen.txt
 .github/cloud-backend-paths.json
 .github/cloud-machine-count-probe/request
@@ -333,6 +335,7 @@ Packages/macOS/CmuxNext/CEFShim/src/browser_host_main.mm
 Packages/macOS/CmuxNext/CEFShim/src/command_line_apply.h
 Packages/macOS/CmuxNext/CEFShim/src/helper_main.mm
 Packages/macOS/CmuxNext/CEFShim/src/rb_host_helper_main.mm
+Packages/macOS/CmuxNext/CEFShim/src/shim_browser.mm
 Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm
 Packages/macOS/CmuxNext/CEFShim/src/shim_process.mm
 Packages/macOS/CmuxNext/Package.resolved
@@ -640,7 +643,7 @@ cmux-next-ios/scripts/review.sh
 cmux-next-ios/scripts/testflight-build.sh
 cmux-next-ios/scripts/try.sh
 cmux-next-ios/verify/ACCEPTANCE.md
-cmux-next-ios/verify/agent-cli-hybrid/**
+cmux-next-ios/verify/agent-cli-hybrid
 cmux-next-ios/verify/alignment/alignscan.swift
 cmux-next-ios/verify/design/terminal/ACCEPTANCE.md
 cmux-next-ios/verify/parity-mac.md
@@ -802,6 +805,7 @@ cmux-tui/crates/cmux-rd-host/src/main.rs
 cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs
 cmux-tui/crates/cmux-rd-screen/src/stream/paste_tests.rs
 cmux-tui/crates/cmux-remote-browser-host/csrc/**
+cmux-tui/crates/cmux-remote-browser-host/csrc/command_line_apply.h
 cmux-tui/crates/cmux-remote-browser-host/csrc/rb_shim.mm
 cmux-tui/crates/cmux-remote-browser/src/lib.rs
 cmux-tui/crates/cmux-remote-protocol/src/frame.rs
