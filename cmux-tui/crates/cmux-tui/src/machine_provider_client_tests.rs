@@ -412,6 +412,64 @@ fn lifecycle_and_workspace_snapshot_partial_failure_cleans_pending_requests() {
 }
 
 #[test]
+fn lifecycle_failure_does_not_wait_for_silent_workspace_snapshot() {
+    let socket = TestSocket::bind();
+    let listener = socket.listener();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept control socket");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone control socket"));
+        accept_hello_with_capabilities(
+            &mut stream,
+            &mut reader,
+            "provider-secret",
+            &[MACHINE_LIFECYCLE_CAPABILITY, WORKSPACE_LIFECYCLE_CAPABILITY],
+        );
+
+        let first: RequestEnvelope = read_test_frame(&mut reader);
+        let second: RequestEnvelope = read_test_frame(&mut reader);
+        let lifecycle = [&first, &second]
+            .iter()
+            .find_map(|request| {
+                matches!(&request.request, ProviderRequest::MachineLifecycleSnapshot(_))
+                    .then(|| request.id.clone())
+            })
+            .expect("lifecycle request was sent");
+        write_test_frame(
+            &mut stream,
+            &ResponseEnvelope::<MachineLifecycleSnapshotResult>::failure(
+                lifecycle,
+                ProviderError {
+                    code: ProviderErrorCode::Unavailable,
+                    message: "lifecycle unavailable".to_string(),
+                    retryable: true,
+                },
+            ),
+        );
+        thread::sleep(Duration::from_millis(200));
+    });
+
+    let (provider, _) = ProviderClient::connect_authenticated(
+        &socket.path,
+        token("provider-secret"),
+        client_descriptor(),
+    )
+    .expect("authenticate provider");
+    provider.set_request_deadlines(ProviderRequestDeadlines {
+        control: Duration::from_millis(500),
+        create: Duration::from_millis(500),
+        open: Duration::from_millis(500),
+    });
+    let started = Instant::now();
+    let error = provider
+        .machine_lifecycle_and_workspace_snapshots(id("personal"), None, id("machine-1"), None)
+        .expect_err("lifecycle failure should fail the combined request");
+    assert!(matches!(error, ProviderClientError::Provider(_)));
+    assert!(started.elapsed() < Duration::from_millis(150));
+    assert!(provider.inner.pending.lock().unwrap().is_empty());
+    server.join().expect("join fake provider");
+}
+
+#[test]
 fn durable_notice_subscription_retains_pre_receiver_delivery_and_acknowledges_it() {
     let socket = TestSocket::bind();
     let listener = socket.listener();

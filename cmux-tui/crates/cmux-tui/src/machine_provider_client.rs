@@ -1319,12 +1319,15 @@ impl ProviderClient {
                 return Err(error);
             }
         };
-        let lifecycle_result = self.finish_request(lifecycle);
-        let workspace_result = self.finish_request(workspace);
-        match (lifecycle_result, workspace_result) {
-            (Ok((lifecycle, _)), Ok((workspace, _))) => Ok((lifecycle, workspace)),
-            (Err(error), _) | (_, Err(error)) => Err(error),
-        }
+        let lifecycle = match self.finish_request(lifecycle) {
+            Ok((lifecycle, _)) => lifecycle,
+            Err(error) => {
+                self.remove_pending(&workspace.id_key);
+                return Err(error);
+            }
+        };
+        let (workspace, _) = self.finish_request(workspace)?;
+        Ok((lifecycle, workspace))
     }
 
     fn remove_pending(&self, id: &str) {
