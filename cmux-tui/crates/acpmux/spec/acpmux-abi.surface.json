@@ -1,5 +1,5 @@
 {
-  "revision": 4,
+  "revision": 5,
   "surface": {
     "event:_acpmux/admission_waiting": {
       "/*untyped*": {
@@ -24561,12 +24561,6 @@
         "nullable": true
       }
     },
-    "request:_acpmux/review_brief": {
-      "/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "request:_acpmux/review_queue": {
       "/*untyped*": {
         "ty": "json",
@@ -41053,12 +41047,6 @@
         "nullable": true
       }
     },
-    "response:_acpmux/review_brief": {
-      "/data/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
     "response:_acpmux/review_queue": {
       "/data/*untyped*": {
         "ty": "json",
@@ -43354,6 +43342,10 @@
       "/data/lastReturn/turns": {
         "ty": "uint64",
         "required": true
+      },
+      "/data/readThrough": {
+        "ty": "uint64",
+        "nullable": true
       }
     },
     "response:_acpmux/vm_host": {
