@@ -550,7 +550,7 @@ def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", d
     with seed_lock(store):
         # Every missing artifact downloads at once (curl, not SwiftPM, so the parallel-download crash above
         # does not apply). One after another, a cold store on an office Mac took 33 min for 11 zips at GitHub's
-        # per-connection speed and held the NIGHTLY slot (nightly-next run 47727630581, cmux30, 2026-12-07).
+        # per-connection speed and held the NIGHTLY slot (nightly-next run 47727630581, 2026-12-07).
         # Leo, 2026-12-07: "bro it's been like 30 minutes ... but still no nightly!"
         items = sorted(artifacts.items())
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(SEED_DOWNLOAD_WORKERS, len(items)))) as pool:
