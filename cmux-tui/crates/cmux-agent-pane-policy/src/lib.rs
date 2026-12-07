@@ -81,6 +81,7 @@ pub mod path_policy;
 pub mod prompt;
 pub mod pull_request;
 pub mod reply;
+pub mod reply_request;
 pub mod service_wait;
 pub mod session_routing;
 pub mod sessions;
