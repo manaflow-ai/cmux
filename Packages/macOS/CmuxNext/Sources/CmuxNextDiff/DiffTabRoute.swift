@@ -29,7 +29,7 @@ public nonisolated enum DiffTabRoute: Sendable, Equatable {
             text = Self.json(object)
         }
         // The daemon refuses a longer route or one with a control character, and the whole tab with it.
-        return (1...4096).contains(text.utf8.count) && !text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } ? text : nil
+        return (1...4096).contains(text.utf8.count) && !text.unicodeScalars.contains { $0.properties.generalCategory == .control } ? text : nil
     }
 
     /// The route of `text`; nil for one this build does not know.

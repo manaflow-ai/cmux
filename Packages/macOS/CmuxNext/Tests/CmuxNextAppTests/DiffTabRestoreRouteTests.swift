@@ -58,6 +58,8 @@ struct DiffTabRestoreRouteTests {
         #expect(config["pick"] == nil)
         #expect(config["payload"]?["sessionSource"] == DiffTurnPatch.pageSource)
         #expect(config["payload"]?["revealPath"]?.stringValue == "notes.txt")
+        let opened = try await provider.call("cmux.diff.sessionOpen", params: ["source": DiffTurnPatch.pageSource], context: PageCallContext(page: "cmux.diff"))
+        #expect(opened["type"]?.stringValue == "sessionOpened")
         let grant = try #require(try await provider.ready?.value).grant
         #expect(try String(contentsOf: grant.turnPatchURL, encoding: .utf8) == Self.patch)
         await provider.close()
