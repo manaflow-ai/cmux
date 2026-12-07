@@ -38,7 +38,8 @@ fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
         // tab has 15 raw entries before target filtering hides `tabGroup.removeTab` (when
         // ungrouped) and `terminal.connectedDevices` (when unshared).
         ("tab", 15),
-        ("pane", 6),
+        // pane: 6 everyday rows plus Copy Pane Link (Leo 2026-12-06).
+        ("pane", 7),
         ("cloudMachine", 11),
         ("agentChat", 4),
         ("sidebarSection", 6),
@@ -135,9 +136,15 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
         assert!(!pane.contains(&gone), "pane still shows {gone}");
         assert!(find(gone).is_some(), "{gone} deleted from catalog");
     }
-    for kept in
-        ["splitRight", "splitDown", "toggleSplitZoom", "equalizeSplits", "renamePane", "closePane"]
-    {
+    for kept in [
+        "splitRight",
+        "splitDown",
+        "toggleSplitZoom",
+        "equalizeSplits",
+        "renamePane",
+        "palette.copyPaneLink",
+        "closePane",
+    ] {
         assert!(pane.contains(&kept), "pane missing {kept}");
     }
 
