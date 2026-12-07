@@ -1,0 +1,76 @@
+import AppKit
+import CmuxNextBrowser
+@testable import CmuxNextDaemon
+import CmuxNextDaemonService
+import CmuxNextRemoteLocalhost
+@testable import CmuxNextRemoteLocalhostService
+import CmuxNextTestSupport
+import Foundation
+import Testing
+@testable import CmuxNextApp
+
+/// The egress switch's choice is its Cloud machine's (https://github.com/manaflow-ai/cmux/issues/76303): every
+/// Cloud browser tab of that machine shows and takes it, it outlives a relaunch, and only a Cloud browser tab (a
+/// tab bound to a proxy machine that carries every host) has one.
+@MainActor
+struct CloudBrowserEgressServiceTests {
+    private static let secret = String(repeating: "s", count: 40)
+
+    private static func service(_ defaults: UserDefaults) -> RemoteLocalhostService {
+        RemoteLocalhostService(machines: MachineRegistry(local: DaemonService()), environment: [:], defaults: defaults)
+    }
+
+    private static func bind(_ service: RemoteLocalhostService, tab: String, machine: String) {
+        let page = NSObject()
+        service.expectPage(page, machine: machine)
+        service.adoptPage(page, key: tab)
+    }
+
+    @Test func aCloudBrowserTabStartsAutomaticAndFollowsItsMachinesChoice() async {
+        let defaults = ChatMachineSignInBindingTests.defaults()
+        let service = Self.service(defaults)
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_1"
+        #expect(service.setProxyMachine(machine, name: "Cloud", port: 41_000, username: "v2-ab", password: Self.secret, everyHost: true))
+        Self.bind(service, tab: "tab-a", machine: machine)
+        Self.bind(service, tab: "tab-b", machine: machine)
+        #expect(service.cloudBrowser(ofTab: "tab-a")?.egress == .automatic)
+        #expect(service.cloudBrowser(ofTab: "tab-a")?.name == "Cloud")
+        #expect(service.tabs(boundTo: machine) == ["tab-a", "tab-b"])
+
+        #expect(await service.setCloudBrowserEgress(.local, machine: machine))
+        #expect(service.cloudBrowser(ofTab: "tab-b")?.egress == .local)
+        #expect(service.cloudBrowserEgress(machine: machine) == .local)
+
+        // A relaunch keeps it.
+        let relaunched = Self.service(defaults)
+        #expect(relaunched.cloudBrowserEgress(machine: machine) == .local)
+
+        // Back to automatic: nothing is kept.
+        #expect(await service.setCloudBrowserEgress(.automatic, machine: machine))
+        #expect(Self.service(defaults).cloudBrowserEgress(machine: machine) == .automatic)
+    }
+
+    @Test func onlyACloudBrowserTabHasASwitch() async {
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        let ownPorts = RemoteLocalhostService.proxyMachinePrefix + "m_2"
+        #expect(service.setProxyMachine(ownPorts, name: "Old", port: 41_001, username: "v2-cd", password: Self.secret))
+        Self.bind(service, tab: "tab-old", machine: ownPorts)
+        #expect(service.cloudBrowser(ofTab: "tab-old") == nil)
+        #expect(await service.setCloudBrowserEgress(.cloud, machine: ownPorts) == false)
+        #expect(service.cloudBrowser(ofTab: "tab-unbound") == nil)
+    }
+
+    @Test func theAppShowsWhereEachPageLoadsFrom() async {
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_3"
+        service.setProxyMachine(machine, name: "Cloud", port: 41_002, username: "v2-ef", password: Self.secret, everyHost: true)
+        Self.bind(service, tab: "tab", machine: machine)
+        let localhost = URL(string: "http://localhost:5173/"), github = URL(string: "https://github.com/")
+        #expect(service.egressSwitch(ofTab: "tab", url: localhost)?.leavesFromCloud == true)
+        #expect(service.egressSwitch(ofTab: "tab", url: github)?.leavesFromCloud == false)
+        await service.setCloudBrowserEgress(.cloud, machine: machine)
+        #expect(service.egressSwitch(ofTab: "tab", url: github)
+            == BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "Cloud"))
+        #expect(service.egressSwitch(ofTab: "other", url: github) == nil)
+    }
+}

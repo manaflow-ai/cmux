@@ -15,10 +15,11 @@ import os
 @MainActor
 public final class RemoteLocalhostService {
     let machines: any RemoteLocalhostMachines
-    private let proxy = RemoteLocalhostProxy()
+    let proxy = RemoteLocalhostProxy()
     /// Machines reached through a proxy of this Mac that another process runs for them, by machine id
     /// (``setProxyMachine(_:name:port:username:password:)``): a Cloud v2 chat's machine. No daemon of the app holds them.
-    private var proxyMachines: [String: (name: String, opener: CloudProxyLoopbackOpener, everyHost: Bool)] = [:]
+    private(set) var proxyMachines: [String: (name: String, opener: CloudProxyLoopbackOpener, everyHost: Bool)] = [:]
+    var cloudEgress: [String: CloudBrowserEgress]? // each Cloud browser machine's egress switch, read on first use (+CloudEgress)
     private var clients: [ObjectIdentifier: LoopbackForwardClient] = [:]
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-localhost")
     /// cmux.json `browser.remoteLocalhost*`, live.
@@ -223,7 +224,7 @@ public final class RemoteLocalhostService {
     /// ``boundLimit`` only the bindings of closed tabs are dropped.
     private(set) var boundTabs: [String: SignInBinding] = [:]
     private var boundOrder: [String] = []
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     public static let boundDefaultsKey = "cmux.next.browser.chatMachineTabs"
     static let boundLimit = 256
 
@@ -452,10 +453,9 @@ public final class RemoteLocalhostService {
     /// to it (``expectPage(_:machine:)``) sends its loopback pages there. A newer call replaces the route (the
     /// bridge restarted). False for an id without the prefix.
     ///
-    /// `everyHost` (the bridge's route says `egress`: its control plane and the machine carry any host): the tab is
-    /// the Cloud's browser, and every request of it, a public site as much as localhost, leaves from the machine.
-    /// Nothing of such a tab connects from this Mac; a tunnel that does not open is an error, never a direct load.
-    /// Without it only the tab's loopback pages go to the machine, as before.
+    /// `everyHost`: the tab is the Cloud's browser, all of it in the machine's store, and where each request leaves
+    /// from is its egress switch's choice (``cloudBrowserEgress(machine:)``: localhost from the machine and the rest
+    /// from this Mac by default). Without it only the tab's loopback pages go to the machine, as before.
     @discardableResult
     public func setProxyMachine(_ id: String, name: String, port: UInt16, username: String, password: String, everyHost: Bool = false) -> Bool {
         guard id.hasPrefix(Self.proxyMachinePrefix), id.count > Self.proxyMachinePrefix.count else { return false }
@@ -491,10 +491,7 @@ public final class RemoteLocalhostService {
         let key = Self.machineKey(registryID: id)
         let port: UInt16
         do {
-            port = try await proxy.listen(for: key, route: .init(
-                machineName: proxied.name, opener: proxied.opener,
-                allowsDirectDestinations: !proxied.everyHost, tunnelsEveryHost: proxied.everyHost
-            ))
+            port = try await proxy.listen(for: key, route: proxyRoute(proxied, machine: id))
         } catch {
             logger.error("remote-localhost proxy for \(proxied.name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             return nil
@@ -547,6 +544,7 @@ public final class RemoteLocalhostService {
             "recent": .array(proxy.recentEvents.map(JSONValue.string)),
             "plans": .object(plans.mapValues(JSONValue.string)),
             "bound": .object(bound),
+            "cloud_egress": .object(cloudEgressReport().mapValues(JSONValue.string)),
         ]
         return .object(fields)
     }
