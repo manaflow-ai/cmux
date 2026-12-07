@@ -1,5 +1,6 @@
 public import CmuxNextAgentActivity
 public import CmuxNextAgentPane
+import CmuxNextBridge
 import CmuxNextCompat
 public import CmuxNextDaemon
 import CmuxNextDesign
