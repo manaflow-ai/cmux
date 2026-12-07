@@ -50,7 +50,16 @@ pub struct Config {
     /// crates.io's sparse index and download bases (`crates`).
     pub crates_index: String,
     pub crates_dl: String,
+    /// How long one fetch may wait on the mirror (holding its wants, then local upload-pack's
+    /// first byte) before github.com answers it instead (`MIRROR_BOUND`).
+    pub mirror_bound: Duration,
 }
+
+/// A git-side stall in the mirror (a walk over many promisor packs, a held lock, a very large ref
+/// store on a loaded host) once held fetches through the cache for several times as long as the
+/// same fetch straight from github.com. Past this bound the fetch goes to github.com, and the
+/// mirror keeps working behind it.
+pub const MIRROR_BOUND: Duration = Duration::from_secs(20);
 
 impl Config {
     pub fn new(cache_root: PathBuf) -> Self {
@@ -68,6 +77,7 @@ impl Config {
             archive_cap: crate::archive::DEFAULT_CAP,
             crates_index: crate::crates::INDEX_UPSTREAM.to_owned(),
             crates_dl: crate::crates::DL_UPSTREAM.to_owned(),
+            mirror_bound: MIRROR_BOUND,
         }
     }
 }
@@ -636,10 +646,25 @@ async fn upload_pack(
     if pkt::filtered(&decoded) {
         Mirrors::mark_partial_only(&dir);
     }
-    let mut held = state
-        .mirrors
-        .ensure(&dir, &upstream_url, &state.peer_urls(route), auth.as_deref(), &wants)
-        .await;
+    let bound = state.cfg.mirror_bound;
+    let peers = state.peer_urls(route);
+    let ensured = tokio::time::timeout(
+        bound,
+        state.mirrors.ensure(&dir, &upstream_url, &peers, auth.as_deref(), &wants),
+    )
+    .await;
+    let Ok(mut held) = ensured else {
+        // The mirror's own git is stuck or slow (dropping `ensure` ends its child): github.com
+        // answers now instead of after it, and one low-priority fill catches the mirror up.
+        state.fallback(
+            &key,
+            &format!("mirror did not answer within its {} s bound", bound.as_secs()),
+        );
+        if !Mirrors::partial_only(&dir) {
+            state.mirrors.fill_later(dir, upstream_url, auth.clone());
+        }
+        return upstream(raw).await;
+    };
     let mut keeper = None;
     if !held && !Mirrors::partial_only(&dir) {
         // One clone at a time writes upstream's pack into the mirror; the others wait for it
@@ -706,8 +731,13 @@ async fn upload_pack(
         }
         return resp;
     }
-    let served = Served { key: key.clone(), caller: short(&caller).to_owned(), started };
-    match serve_local(state, &dir, v2, decoded, served).await {
+    let served = Served {
+        key: key.clone(),
+        caller: short(&caller).to_owned(),
+        started,
+        ready_in: started.elapsed(),
+    };
+    match serve_local(state, &dir, v2, decoded, served, bound).await {
         Ok(resp) => resp,
         Err(e) => {
             state.fallback(&key, &format!("local upload-pack: {e}"));
@@ -731,6 +761,9 @@ struct Served {
     key: String,
     caller: String,
     started: std::time::Instant,
+    /// From the request to local upload-pack's start (access check, holding the wants): the
+    /// part of a slow serve that is the mirror's, not the pack's.
+    ready_in: Duration,
 }
 
 /// `inner` with its last 4 bytes held back; at its end, `trailer` runs, and when those bytes
@@ -782,6 +815,7 @@ async fn serve_local(
     v2: bool,
     body: Vec<u8>,
     served: Served,
+    bound: Duration,
 ) -> Result<Response, String> {
     let sideband = pkt::sideband_pack(&body, v2);
     let mut cmd = git();
@@ -802,7 +836,14 @@ async fn serve_local(
         let _ = stdin.write_all(&body).await;
     });
     let mut first = vec![0u8; 64 << 10];
-    let n = stdout.read(&mut first).await.map_err(|e| e.to_string())?;
+    // Nothing has gone to the caller yet, so a local upload-pack that says nothing within the
+    // bound is dropped (cmux_process ends its group) and github.com answers instead.
+    let n = match tokio::time::timeout(bound, stdout.read(&mut first)).await {
+        Ok(read) => read.map_err(|e| e.to_string())?,
+        Err(_) => {
+            return Err(format!("no first byte within the mirror's {} s bound", bound.as_secs()));
+        }
+    };
     if n == 0 {
         let mut err = String::new();
         let _ = stderr.read_to_string(&mut err).await;
@@ -839,9 +880,10 @@ async fn serve_local(
     let stream = with_trailer(Box::pin(stream), move || {
         let secs = served.started.elapsed().as_secs_f64();
         eprintln!(
-            "git-cache: {} caller={} served by cache, {secs:.1} s ({} bytes local in total)",
+            "git-cache: {} caller={} served by cache, {secs:.1} s ({:.1} s before upload-pack; {} bytes local in total)",
             served.key,
             served.caller,
+            served.ready_in.as_secs_f64(),
             stats.local_bytes.load(Ordering::Relaxed)
         );
         stats_state.write(&stats);

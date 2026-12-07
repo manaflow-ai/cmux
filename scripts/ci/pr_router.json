@@ -829,6 +829,21 @@
    ],
    "skip_docs_only": true,
    "tier_why": "Every guards job runs only on a full-tier head (full-ci, the land handoff, or a base other than feat-cmux-next): on a cheap head all 21 skipped, so the router starts it only on the full tier and a cheap head creates one skipped caller entry instead of 21."
+  },
+  "cmux-rd-windows.yml": {
+   "draft": true,
+   "draft_why": "cmux-rd-windows-host-build.yml started on every pull request that touched cmux-rd-host, drafts included; folded into cmux-rd-windows.yml (CI v2 row 3), its `build` job keeps that.",
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened"
+   ],
+   "paths": [
+    "cmux-tui/crates/cmux-rd-host/**",
+    ".github/workflows/cmux-rd-windows.yml"
+   ],
+   "paths_why": "The Windows build compiles cmux-rd-host's own cargo workspace and nothing else; a docs-only change skips it.",
+   "skip_docs_only": true
   }
  }
 }
