@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47745282454",
+  "recorded_at": "2026-12-07T04:02:35Z",
+  "reason": "cmux-tui e8fd75f2479f changes the image's cmux-tui (pinned 5a3051eca17c)",
+  "dry_run": false,
+  "cmux_tui": "e8fd75f2479f2ebadf0708a2eb4b50d5d3bb0b66",
+  "fixes": [
+    {
+      "sha": "2ba51ed11c88af6a5100e4025f20db3b1af2736a",
+      "mergedAt": "2026-12-07T03:00:04Z",
+      "subject": "Report screen sharing readiness from the Mac daemon (#76051)"
+    },
+    {
+      "sha": "82f30f3129506b5bb7bd44650beb345195e4e308",
+      "mergedAt": "2026-12-07T02:46:42Z",
+      "subject": "fix(acpmux): observe Darwin relay writer closure (#75965)"
+    },
+    {
+      "sha": "24db0046316bb895bcb062962af802d7e4b4e312",
+      "mergedAt": "2026-12-07T02:38:13Z",
+      "subject": "wire manifests: regen acpmux.json and cmux-remote.json (post-merge batch red) (#76146)"
+    },
+    {
+      "sha": "e4275a28f000aea28020836f3592c593d0aa556e",
+      "mergedAt": "2026-12-07T02:37:49Z",
+      "subject": "acpmux session move: show sync progress in the move status (#75645)"
+    },
+    {
+      "sha": "a962fcd1684a25f77d0796dd0ad8107327c9b3b6",
+      "mergedAt": "2026-12-06T18:37:07-08:00",
+      "subject": "Daemon never runs from a Sparkle staging copy; app try replaces such an owner (#75643)"
+    },
+    {
+      "sha": "841038c2b25e8fef79927be283e3b9ead8f967c1",
+      "mergedAt": "2026-12-07T02:33:35Z",
+      "subject": "feat(cmux-tui): warm daemon takeover (RFD 0082 path 4): no output lost across an owner restart (#75717)"
+    },
+    {
+      "sha": "2233284998f99776b755f954e82b1b67a1f608fc",
+      "mergedAt": "2026-12-07T02:32:55Z",
+      "subject": "Fix NEXT: a new chat with no pick starts Local, not Auto (#72365)"
+    },
+    {
+      "sha": "63288ba9956fff5e9053d7715ebca0c26910b9c2",
+      "mergedAt": "2026-12-07T02:32:35Z",
+      "subject": "cloud chat proof: a CI model stub marker sets the start's team route and delivered login aside (#75380)"
+    },
+    {
+      "sha": "34d4f1e6c59b97d6780076bf986f09c5e066507c",
+      "mergedAt": "2026-12-07T02:32:31Z",
+      "subject": "notices: read the git crate source from the source cache and verify kept sources by hash (#75941)"
+    },
+    {
+      "sha": "4ab6cba469ccbc8681d39b9cea69752c2ab15a68",
+      "mergedAt": "2026-12-07T02:31:20Z",
+      "subject": "acpmux: build each line searcher once; subagent open 4-5x faster (#71650)"
+    },
+    {
+      "sha": "d11c517755b1583a3c6abf30f3ca1b700e2395e0",
+      "mergedAt": "2026-12-06T18:27:33-08:00",
+      "subject": "acpmux: hand an initialized client its connection and state at a take-over (RFD 0082 path 3) (#75167)"
+    },
+    {
+      "sha": "b0a4f8248ac55a62712b5cf43c5edbab36b71bb9",
+      "mergedAt": "2026-12-06T18:26:48-08:00",
+      "subject": "acpmux hub carrier: a daemon that handed its listeners over refuses new acpmux streams; the dialer waits for its kept circuit to close (RFD 0082 path 5) (#75943)"
+    },
+    {
+      "sha": "1ad0ba7946bd9235e512dfa97bf0ec8cdccab757",
+      "mergedAt": "2026-12-06T18:22:31-08:00",
+      "subject": "cmux-config: the T45 restore takes no config lock without a settings file (base red: cmux_next_ daemon tests idle_wakeups) (#76187)"
+    },
+    {
+      "sha": "42110ebb0088d9122d20185d7184b736b2c4a69a",
+      "mergedAt": "2026-12-07T02:18:55Z",
+      "subject": "cmux-tui: the app launcher replaces an owner of a deleted state dir (#69541)"
+    },
+    {
+      "sha": "6e862b1b3c40deb076aaf6b7d9ad2b2705b867dc",
+      "mergedAt": "2026-12-06T18:11:20-08:00",
+      "subject": "Merge pull request #75431 from manaflow-ai/feat-cmux-next-home-single-chief"
+    },
+    {
+      "sha": "b0c1e5666d99df07abf45266ab57a024951e0bb9",
+      "mergedAt": "2026-12-07T02:10:48Z",
+      "subject": "Benchmark sidebar scrolling and long-chat return under load (c-91a0f6c680) (#75926)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T04:02:35Z",
+    "snapshot_id": "sh-79e2e9075a6f4bb8b5cd0137ec32c972",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47745282454): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "75698f37f85dbd448770382de71f3ecc0b886bd8",
+    "image": "cloud-native-auto-e8fd75f2-47745282454-1",
+    "revision": "ci-47745282454-1",
+    "at": "2026-12-07T04:02:35Z"
+  },
+  "rolled_back": false
+}
