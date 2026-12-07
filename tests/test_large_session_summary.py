@@ -20,7 +20,8 @@ def report(rows_made=1501.0, stalled=740.0, call=200.0, verdict="fail", reproduc
     if error:
         load["error"] = error
     return {"verdict": verdict, "reasons": ["new_chat_tab: rows_made 1501 per action in the large session"], "seconds": 1200,
-            "count_rows": [{"ok": False}, {"ok": True}], "perfect": [{"name": "no agent died", "pass": True, "detail": "0"}],
+            "count_rows": [{"ok": False}, {"ok": True}], "perfect": [{"name": "no agent died", "pass": True, "detail": "0"},
+                        {"name": "state correct after bursts", "pass": True, "detail": "4 bursts checked"}],
             "repro": {"reproduced": None if error else reproduced, "large": {"stalled_ms_per_tab": load["stalled_ms_per_tab"], "owners": load["owners"]}},
             "arms": {"large": {"actions": {"new_chat_tab": {"counts": {"rows_made": rows_made}, "main_task_runs": 1600.0, "call_ms_p95": call},
                                            "split": {"error": "refused", "counts": {"rows_made": 9}}},
@@ -112,6 +113,14 @@ class Verify(unittest.TestCase):
         self.assertEqual(summary.verify(slower, None, None, "1")["verdict"], "pass")  # counts only: a time is not judged
         check = summary.verify(slower, ["large.new_chat_tab.call_ms_p95"], None, "1")
         self.assertEqual((check["verdict"], check["worse"][0]["metric"]), ("fail", "large.new_chat_tab.call_ms_p95"))
+
+    def test_an_unmeasured_line_never_passes(self):
+        out = self.pair()
+        for run in out["runs"]:
+            run["perfect"] = [p for p in run["perfect"] if p["name"] != "state correct after bursts"]
+        check = summary.verify(out, None, "large.new_chat_tab.counts.rows_made", "1")
+        self.assertEqual(check["verdict"], "fail")
+        self.assertIn("not measured", " ".join(check["reasons"]))
 
     def test_a_crash_report_fails_whatever_the_numbers(self):
         out = self.pair()
