@@ -67,7 +67,9 @@ pub mod sidebar_nav;
 pub mod sidebar_row_index;
 pub mod sidebar_rules;
 pub mod sidebar_section_customization;
+pub mod split_layout;
 mod tab_moves;
+pub mod tiling;
 pub use rows::{ROW_HEIGHT_PERMILLE, Row, RowId, row_layout_is_valid};
 use std::fmt;
 
