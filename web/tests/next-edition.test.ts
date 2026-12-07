@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { NextRequest } from "next/server";
 import middleware from "../proxy";
-import { nextEditionHref, nextEditionRoute } from "../app/lib/next-edition";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  nextEditionHref,
+  nextEditionRoute,
+  nextEditionShortName,
+  withNextEditionName,
+} from "../app/lib/next-edition";
 
 const locales = ["en", "ja", "pt-BR"];
 
@@ -84,5 +92,44 @@ describe("cmux NEXT copy of the site, after launch", () => {
   test("links drop the prefix", () => {
     expect(nextEditionHref("/", true)).toBe("/");
     expect(nextEditionHref("/docs/layout", true)).toBe("/docs/layout");
+  });
+});
+
+describe("the product name follows the launch flag", () => {
+  const messagesDir = resolve(dirname(fileURLToPath(import.meta.url)), "../messages");
+  const nextMessages = readdirSync(messagesDir)
+    .filter((file) => file.endsWith(".json"))
+    .map((file) => ({
+      locale: file.replace(/\.json$/u, ""),
+      next: JSON.parse(readFileSync(resolve(messagesDir, file), "utf8")).next,
+    }));
+
+  test("before launch the site says cmux NEXT, as written", () => {
+    expect(nextEditionShortName(false)).toBe("NEXT");
+    for (const { next } of nextMessages) {
+      expect(withNextEditionName(next.metaTitle, false)).toBe(next.metaTitle);
+      expect(withNextEditionName(next.landing.faq.whatIs.q, false)).toBe(next.landing.faq.whatIs.q);
+    }
+  });
+
+  test("after launch every locale's landing copy says cmux 1.0, and the nightly keeps its name", () => {
+    expect(nextEditionShortName(true)).toBe("1.0");
+    expect(nextMessages.length).toBeGreaterThan(1);
+    for (const { locale, next } of nextMessages) {
+      const shown = [
+        next.metaTitle,
+        next.metaDescription,
+        next.landing.heroAlt,
+        next.landing.featuresTitle,
+        ...Object.values(next.landing.faq as Record<string, { q: string }>).map((item) => item.q),
+      ].map((text: string) => withNextEditionName(text, true));
+      for (const text of shown) {
+        expect({ locale, text, stale: /cmux NEXT(?! NIGHTLY)/u.test(text) }).toEqual({ locale, text, stale: false });
+      }
+      expect(withNextEditionName(next.metaTitle, true)).toContain("cmux 1.0");
+      expect(withNextEditionName(next.landing.faq.whatIs.q, true)).toContain("cmux 1.0");
+      expect(withNextEditionName(next.title, true)).toBe(next.title);
+      expect(withNextEditionName(next.landing.iconAlt, true)).toBe(next.landing.iconAlt);
+    }
   });
 });
