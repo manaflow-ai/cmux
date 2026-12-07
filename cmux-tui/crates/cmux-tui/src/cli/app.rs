@@ -1270,9 +1270,10 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         .then(|| super::mac_screen_view::request_state(stream, None).ok())
         .flatten()
         .map(|state| super::mac_screen_view::keys(&state));
+    let began = Instant::now();
     let response = match wait::request(global, stream, method, &params, timeout)
         .and_then(|response| join_change(global, stream, method, &params, timeout, response))
-        .and_then(|response| settle_move(global, stream, method, &params, timeout, response))
+        .and_then(|response| settle_move(global, stream, method, &params, timeout, began, response))
     {
         Ok(response) => response,
         Err(error) => {
@@ -1381,6 +1382,7 @@ fn settle_move(
     method: &str,
     params: &Value,
     timeout: Option<Duration>,
+    began: Instant,
     response: Result<Value, Value>,
 ) -> Result<Result<Value, Value>, Value> {
     if !move_wait::waits(method, params) {
@@ -1390,7 +1392,9 @@ fn settle_move(
     move_wait::settle(
         response,
         move_wait::MOVE_LIMIT,
+        began,
         Instant::now,
+        std::thread::sleep,
         || match global.output {
             OutputMode::Human => eprintln!("{}", move_wait::note(params)),
             OutputMode::Json | OutputMode::JsonLines | OutputMode::Quiet => {}

@@ -31,9 +31,14 @@ merge LIVE GENERATED --build N --out PATH
 
 published --feed-url URL --build N
     published-build's read-back of its own claim. Exit 0 when the live feed's newest item is build N, or when
-    build N is on the feed under a newer build (a later publication already went out; a notice). Exit 1 with an
-    error when build N is not on the feed: the run says it published, and the feed Leo's app reads did not move
-    (run 45607031207, 2026-11-25: its final gate refused, and its published-build and tail went green).
+    the feed's newest build is newer than N, whether or not N is still listed under it: a later publication
+    replaced it (a notice; run 47727630581, 2026-12-07: build 4772763058101 was read back on the feed at 03:26Z,
+    and by the time its published-build ran, 3b0be01's build 4774391154401 had replaced it, so a published
+    build went red). published-build runs only for a run whose publish job wrote the feed and was not refused,
+    and build numbers rise with the run id, so a newer newest build means this one went out first. Exit 1 with
+    an error when the feed's newest build is older than N or the feed is empty: the run says it published, and
+    the feed Leo's app reads did not move (run 45607031207, 2026-11-25: its final gate refused, and its
+    published-build and tail went green).
 
 usage: nightly_next_delta_check.py newest --feed-url URL --build N   (exit 0 only while N is the feed's newest)
        nightly_next_delta_check.py published --feed-url URL --build N
@@ -168,14 +173,9 @@ def published(xml: bytes, build: int) -> tuple[int, str]:
         return 0, f"the live feed's newest build is {build}, the build this run published"
     if str(build) in versions and newest is not None and newest > build:
         return 0, f"notice: build {build} is on the live feed under the newer build {newest}, which already published"
-    # The feed keeps only its newest items, so builds that published after ours can push ours off it before this
-    # read-back runs (run 47727630581: 4772763058101 published, then 4773688632401 and 4774391154401 did by 04:28Z,
-    # and the check read the feed at 04:35Z). A build older than every item the feed lists was superseded, not
-    # refused; one missing between listed builds still fails.
-    numbers = [int(v) for v in versions if v.isdigit()]
-    if numbers and min(numbers) > build:
-        return 0, (f"notice: build {build} is off the live feed, which now lists only newer builds "
-                   f"({min(numbers)}..{newest}) that published after it")
+    if newest is not None and newest > build:
+        return 0, (f"notice: build {build} was superseded: the live feed's newest build is the newer {newest}, "
+                   "which replaced it after this run wrote the feed")
     return 1, (f"error: this run says it published build {build}, but the live feed's newest build is "
                f"{newest if newest is not None else 'none'} and build {build} is not on it: the feed did not move")
 
