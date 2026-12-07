@@ -5,7 +5,8 @@ import os
 
 /// Checked local directory listing, relative path containment, and user-facing error text for the
 /// Files page (`FileTreePageProvider`), kept in the `CmuxNextFiles` domain package.
-public nonisolated enum FileTreeLocalSupport {
+public nonisolated struct FileTreeLocalSupport {
+    public nonisolated init() {}
     /// Inline reads stay below Chromium's 4 MiB page-bridge frame limit; larger files offer Open in Tab.
     public static let maximumInlineBytes = 2 * 1024 * 1024
     private static let maximumInspectedEntries = 4_000
