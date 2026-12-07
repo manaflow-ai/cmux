@@ -53,6 +53,13 @@ import Foundation
 ///   op: the changed window's (one for an insert or a close, the moved range for a move), at 200 rows as at 15,000;
 ///   `nodes_scanned`: the unchanged nodes it passed over as copies (``ChangedWindow``).
 /// - `doc_reshows`: `SidebarDocStore.reshow` calls (a create's placement: one, with one read of every live ref).
+/// - `layout_seeds`: times a list handed every row to its layout handle (`SidebarLayoutHandle.seed`): once after a full
+///   layout, at the first splice, never per change.
+/// - `layout_rows_sent`: rows and nodes written for the layout handle: every row of a seed, and per change the changed
+///   row and the nodes its rule reads (an insert 1 to 3, a close 1, a fold its group's members), at 200 rows as at 15,000.
+/// - `layout_rows_read`: rows read back from the layout handle (the rows a splice made: 1 for an insert, 0 for a close).
+/// - `row_contents_made`: workspace row contents made from the row's value (`SidebarLayoutOptions.makeBaseRowContent`),
+///   cached or not: one for a spliced insert, none for a close.
 nonisolated enum SidebarPerfCounters {
     enum Counter: String, CaseIterable, Sendable {
         case rebuilds
@@ -97,6 +104,14 @@ nonisolated enum SidebarPerfCounters {
         case slotRows = "slot_rows"
         /// `SidebarDocStore.reshow` calls.
         case docReshows = "doc_reshows"
+        /// Seeds of a layout handle with every row (`SidebarLayoutHandle.seed`).
+        case layoutSeeds = "layout_seeds"
+        /// Rows and nodes written for a layout handle (a seed's rows, a change's own).
+        case layoutRowsSent = "layout_rows_sent"
+        /// Rows read back from a layout handle (the rows a splice made).
+        case layoutRowsRead = "layout_rows_read"
+        /// Workspace row contents made from the row's value, cached or not.
+        case rowContentsMade = "row_contents_made"
         /// ``SidebarRowBatch`` runs: one synchronous Rust call each (`SidebarRowFeed.Make.rows`).
         case rowBatchRuns = "row_batch_runs"
         /// The most synchronous calls (``rowBatchRuns``) one row-feed flush made (`SidebarRowFeed.flush`).

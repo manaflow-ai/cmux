@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct PointerMenuTrimTests {
     private static let tabTrimmed: Set<ActionID> = [
-        "terminal.keep", "terminal.setTheme", "terminal.clearTheme", "palette.toggleTabUnread",
+        "terminal.keep", "palette.toggleTabUnread",
         "palette.toggleFullWidthTab", "tab.muteOtherAudio", "agentChat.toggleNotificationMute",
         "hibernateTab", "wakeTab", "neverHibernateSite", "cloudMove", "cloudBringBack",
         "browser.resetPinnedTab", "tab.screenshot",
@@ -23,6 +23,7 @@ struct PointerMenuTrimTests {
         let shown = Set(catalog.referencedIDs(catalog.entries(for: .tab)))
         #expect(shown.isDisjoint(with: Self.tabTrimmed))
         // Menu Redesign: curated top-level tab actions only (no More ▸ dumpster, no Copy ▸ IDs, no 12-direction Move ▸).
+        // Screen Sharing (macScreen.open) is also palette-only (#76644).
         var retained: Set<ActionID> = [
             "newTab.toRight", "duplicateTab", "reloadTab", "renameTab",
             "palette.toggleTabPin", "toggleTabAudioMute",

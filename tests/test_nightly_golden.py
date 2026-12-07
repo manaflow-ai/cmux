@@ -114,6 +114,13 @@ class MoveGoldenTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(len(writes), 3)
 
+    def test_the_write_skips_githubs_ancestry_walk(self):
+        # 12-07 05:00Z-13:00Z: force=false PATCHes 504'd for eight hours; the compare already proved "ahead".
+        ok, writes = self.run_move([("ok", self.A), ("ok", self.B)], True)
+        self.assertTrue(ok)
+        self.assertIn("force=true", writes[0])
+        self.assertNotIn("force=false", writes[0])
+
     def test_a_504_whose_write_landed_is_not_rewritten(self):
         ok, writes = self.run_move([("ok", self.A), ("ok", self.B)], False)
         self.assertTrue(ok)
