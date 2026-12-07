@@ -300,7 +300,7 @@ final class TabContentCache {
     /// Re-creates Chromium page `key` in the other remote-localhost store
     /// with `url` (its navigation left the store; `BrowserTabIntent.rerouteStore`).
     /// The daemon record keeps the tab; the new page writes its URL back.
-    func reroute(_ key: String, to url: URL) {
+    func reroute(_ key: String, to url: URL?) {
         guard let tab = tabModel(key), let entry = browsers[key], entry.tab.engineKind == .cef,
               pendingBrowsers.insert(key).inserted else { return }
         browserTabs.untrack(key)
