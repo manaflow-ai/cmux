@@ -84,3 +84,27 @@ extension IPv6Address {
         return false
     }
 }
+
+extension IPv4Address {
+    /// A private-network address of this Mac's surroundings: RFC 1918, link-local, shared address space
+    /// (100.64.0.0/10, Tailscale) and the rest of ``isLocalOnly``. A Cloud machine's page that loads other sites from
+    /// this Mac (``CloudBrowserEgress/automatic``) never reaches these.
+    var isPrivateNetwork: Bool {
+        let b = [UInt8](rawValue)
+        guard b.count == 4 else { return false }
+        return isLocalOnly || b[0] == 10 || (b[0] == 172 && (16...31).contains(b[1])) || (b[0] == 192 && b[1] == 168)
+            || (b[0] == 169 && b[1] == 254) || (b[0] == 100 && (64...127).contains(b[1])) || b[0] >= 224
+    }
+}
+
+extension IPv6Address {
+    /// ``IPv4Address/isPrivateNetwork`` for IPv6: link-local fe80::/10, unique local fc00::/7, multicast and the
+    /// IPv4-mapped forms.
+    var isPrivateNetwork: Bool {
+        if isLocalOnly { return true }
+        if let mapped = asIPv4 { return mapped.isPrivateNetwork }
+        let b = [UInt8](rawValue)
+        guard b.count == 16 else { return false }
+        return (b[0] == 0xFE && b[1] & 0xC0 == 0x80) || b[0] & 0xFE == 0xFC || b[0] == 0xFF
+    }
+}

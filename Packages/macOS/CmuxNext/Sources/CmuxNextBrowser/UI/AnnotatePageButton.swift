@@ -45,7 +45,9 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
     /// ("they are literally inside each other").
     static let starSpacing: CGFloat = 2
     /// The room after `view` in the stack `stack` of the bar's trailing buttons.
-    static func spacing(after view: NSView, in stack: NSStackView) -> CGFloat { view is AnnotatePageButton ? starSpacing : stack.spacing }
+    static func spacing(after view: NSView, in stack: NSStackView) -> CGFloat {
+        (view is AnnotatePageButton || view is CloudEgressButton) ? starSpacing : stack.spacing
+    }
     private func applySpacing() {
         guard let stack = superview as? NSStackView, stack.arrangedSubviews.contains(self) else { return }
         stack.setCustomSpacing(Self.starSpacing, after: self)
