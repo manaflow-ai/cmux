@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ProjectedEntry } from "@cloud-ts/protocol/ext/folder";
 import { ProjectionError, ProjectionSource } from "../packages/client/src/projection.ts";
@@ -44,7 +44,16 @@ async function materialize(src: ProjectionSource, to: string) {
 
 /** Every file below `dir` with its size and time: a repository nothing wrote to has the same after as before. */
 function fingerprint(dir: string): string {
-  return Bun.spawnSync(["find", dir, "-type", "f", "-exec", "stat", "-f", "%N %z %m", "{}", "+"]).stdout.toString().split("\n").sort().join("\n");
+  // Not `stat -f`: on Linux that is the filesystem's free space, not the file's size and time.
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => {
+      const full = join(e.parentPath, e.name);
+      const st = statSync(full);
+      return `${full} ${st.size} ${st.mtimeMs}`;
+    })
+    .sort()
+    .join("\n");
 }
 
 test("a linked worktree: the machine sees a whole `.git`, git works in it, and the repository here is not written", async () => {
