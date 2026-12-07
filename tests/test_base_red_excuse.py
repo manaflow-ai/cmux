@@ -22124,5 +22124,51 @@ class TestCompileBaseVerdict(unittest.TestCase):
         self.assertLess(source.index("retargeted_red("), source.index("test_compile_base_verdict("))
 
 
+class FormatRedHidSteps(unittest.TestCase):
+    """hq#49911 (2026-12-06): main's 'gofmt' red skipped every vet and test step of 'go vet + go test'; the head
+    printed main's gofmt diff exactly, was excused, and landed with its own vet and test never run."""
+
+    STEPS_49911 = [("Set up job", "success"), ("Set up runner", "success"), ("Checkout", "success"),
+                   ("Set up Go", "success"), ("gofmt", "failure"), ("go vet", "skipped"),
+                   ("go vet (worker for linux/amd64)", "skipped"), ("go vet (darwin/arm64)", "skipped"),
+                   ("go test (every package but cmd/worker)", "skipped"),
+                   ("fetch the PR base's changed Go test files", "skipped"),
+                   ("go test the PR's changed tests repeatedly (flake check)", "skipped"),
+                   ("go test cmd/loop-ledger (synthetic-failure proof)", "skipped"),
+                   ("controller restart inputs cover go list", "skipped"), ("Post Set up Go", "skipped"),
+                   ("Post Checkout", "success"), ("Complete runner", "success"), ("Complete job", "success")]
+
+    def job(self, steps):
+        return {"name": "go vet + go test", "conclusion": "failure", "run_id": 47702958876,
+                "steps": [{"name": name, "conclusion": conclusion} for name, conclusion in steps]}
+
+    def test_the_49911_job_is_refused_naming_the_steps_it_never_ran(self):
+        why = excuse.format_red_hid_steps("go vet + go test", self.job(self.STEPS_49911))
+        self.assertIsNotNone(why)
+        self.assertIn("'gofmt' skipped 7 later step(s)", why)
+        self.assertIn("go test (every package but cmd/worker)", why)
+        self.assertNotIn("Post Set up Go", why)
+
+    def test_judge_refuses_it_before_comparing_with_the_base(self):
+        source = inspect.getsource(excuse.judge)
+        self.assertLess(source.index("format_red_hid_steps("), source.index("read_head("))
+
+    def test_a_format_step_that_continues_on_error_lets_the_rest_run(self):
+        steps = [(name, "success" if conclusion == "skipped" or name == "gofmt" else conclusion)
+                 for name, conclusion in self.STEPS_49911]
+        steps.insert(-4, ("gofmt is red (its step above lists the files)", "failure"))
+        self.assertIsNone(excuse.format_red_hid_steps("go vet + go test", self.job(steps)))
+
+    def test_a_red_test_step_that_skips_later_steps_is_judged_as_before(self):
+        green = ("gofmt", "go vet", "go vet (worker for linux/amd64)", "go vet (darwin/arm64)")
+        steps = [(name, "failure" if name == "go test (every package but cmd/worker)" else
+                  "success" if name in green else conclusion) for name, conclusion in self.STEPS_49911]
+        self.assertIsNone(excuse.format_red_hid_steps("go vet + go test", self.job(steps)))
+
+    def test_a_format_red_last_in_its_job_is_judged_as_before(self):
+        steps = [("Checkout", "success"), ("go test", "success"), ("gofmt", "failure"), ("Post Checkout", "success")]
+        self.assertIsNone(excuse.format_red_hid_steps("go vet + go test", self.job(steps)))
+
+
 if __name__ == "__main__":
     unittest.main()
