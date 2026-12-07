@@ -209,7 +209,8 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
             }
         case "tab.open":
-            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent {
+            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent,
+               let surface = AgentPaneOpenTab.decodeSurface(params?["surface"]) {
                 let text = params?["text"] as? String ?? ""
                 let cwd = (params?["cwd"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(Self.maximumOpenTabText)) }
                 var open = AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: kind == .terminal ? cwd : nil,
@@ -217,8 +218,9 @@ extension AgentPaneRequest {
                                             run: kind != .terminal || params?["run"] as? Bool != false,
                                             keep: params?["keep"] as? Bool == true,
                                             profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
-                                            inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
+                                            inPlace: surface != nil || params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
                                             beside: kind == .browser && params?["beside"] as? Bool == true)
+                open.surface = surface
                 // A machine that does not parse is refused, never opened as a tab of this Mac's localhost.
                 if kind == .browser, params?["machine"] != nil {
                     guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
@@ -334,6 +336,7 @@ extension AgentPaneRequest {
         case "cloud.startChat": self = AgentPaneCloudStart(params: params).map(Self.cloudStartChat) ?? .unsupported(method)
         case "cloud.repickChat": self = AgentPaneCloudRepick(params: params).map(Self.cloudRepickChat) ?? .unsupported(method)
         case "cloud.answerStart": self = AgentPaneCloudAnswer(params: params).map(Self.cloudAnswerStart) ?? .unsupported(method)
+        case "cloud.inference.consent": self = AgentPaneInferenceConsent(params: params).map(Self.cloudInferenceConsent) ?? .unsupported(method)
         case "share.op":
             // As `action.run`: a `session` that is there must be a usable id, never dropped.
             let session = params?["session"].map { $0 as? String }
