@@ -19,8 +19,11 @@ final class AgentLaneCell {
     init(_ lane: AgentActivityLane?) {
         self.lane = lane
         hasLiveSession = lane != nil
-        links = lane.map(AgentLaneLinks.init)
-        ties = Self.ties(links)
+        // From a local, never from `self.links`: a cell is made inside its first reader's tracking, and a read of
+        // the stored `links` there would register that reader on the links (state included) for good.
+        let made = lane.map(AgentLaneLinks.init)
+        links = made
+        ties = Self.ties(made)
         chat = lane?.chat
     }
 

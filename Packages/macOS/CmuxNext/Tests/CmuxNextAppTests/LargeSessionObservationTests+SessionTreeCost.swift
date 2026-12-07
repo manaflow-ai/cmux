@@ -66,9 +66,16 @@ extension LargeSessionObservationTests {
 
         // 1. One agent starts waiting on the person.
         work.reset()
-        ObservationWork.$current.withValue(work) {
-            lanes.set(Self.treeSession(probe), Self.treeLane(Self.treeSession(probe), .input))
+        // Which observations the write wakes, by site: the pass's stream must not be one of them.
+        let wakes = ObservationWakes()
+        ObservationWakes.$current.withValue(wakes) {
+            ObservationWork.$current.withValue(work) {
+                lanes.set(Self.treeSession(probe), Self.treeLane(Self.treeSession(probe), .input))
+            }
         }
+        print("session-tree-cost workspaces=\(count) change=agent-state wakes_by_site=\(wakes.bySite.sorted { $0.key < $1.key })")
+        let passWakes = wakes.bySite.filter { $0.key.hasPrefix("CmuxNextAgentLanes/SidebarSessionTreeFeed") }
+        #expect(passWakes.isEmpty, "one agent's state change woke the session tree's observations: \(passWakes)")
         await LargeSessionFixture.until { tree.state?.states[probeID] == .blocked }
         await LargeSessionFixture.drainMain()
         #expect(tree.state?.states[probeID] == .blocked, "the tree did not follow the agent's state")
