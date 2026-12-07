@@ -399,8 +399,7 @@ export function EnvQuickSection({
 
       {(listing.state === "loading" || environment) && (
         <>
-          <div className="cloud-options-envq-dir-bar" data-envq-directories="">
-            <span className="cloud-options-envq-dir-label">{t("cloudOptions.envQuick.directory")}</span>
+          <div className="cloud-options-envq-dir-rail" data-envq-directories="">
             <div
               className="cloud-options-envq-dir-tabs"
               role="tablist"
@@ -414,16 +413,25 @@ export function EnvQuickSection({
                     key={dir || "/"}
                     className="cloud-options-envq-dir-tab-wrap"
                     data-active={active ? "" : undefined}
+                    ref={
+                      active
+                        ? (node) => {
+                            node?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+                          }
+                        : undefined
+                    }
                   >
                     <button
                       type="button"
                       role="tab"
                       className="cloud-options-envq-dir-tab"
                       aria-selected={active}
+                      title={dir || "/"}
                       data-envq-dir={dir || "/"}
                       onClick={() => switchDirectory(dir)}
                     >
-                      {dir || "/"}
+                      <Icon name="folder" size={11} />
+                      <span className="cloud-options-envq-dir-tab-label">{dir || "/"}</span>
                     </button>
                     {!isRoot && !readOnly && (
                       <button
@@ -439,59 +447,60 @@ export function EnvQuickSection({
                   </span>
                 );
               })}
-              {!readOnly &&
-                (addingDir ? (
-                  <Input
-                    variant="filled"
-                    size="sm"
-                    className="cloud-options-envq-dir-input"
-                    type="text"
-                    ref={(node) => {
-                      if (node && node.ownerDocument.activeElement !== node) node.focus();
-                    }}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    aria-label={t("cloudOptions.envQuick.addDirectory")}
-                    placeholder={t("cloudOptions.envQuick.directoryPlaceholder")}
-                    data-envq-dir-input=""
-                    value={dirInput}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setAddingDir(false);
-                        setDirInput("");
-                        return;
-                      }
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        confirmAddDirectory();
-                        return;
-                      }
-                      if (!PASSES.has(event.key)) event.stopPropagation();
-                    }}
-                    onBlur={() => {
-                      if (dirInput.trim()) confirmAddDirectory();
-                      else setAddingDir(false);
-                    }}
-                    onChange={(event) => setDirInput(event.target.value)}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    className="cloud-options-envq-dir-add"
-                    aria-label={t("cloudOptions.envQuick.addDirectory")}
-                    title={t("cloudOptions.envQuick.addDirectory")}
-                    data-envq-dir-add=""
-                    onClick={() => setAddingDir(true)}
-                  >
-                    <Icon name="action.add" size={11} />
-                  </button>
-                ))}
             </div>
+            {!readOnly &&
+              (addingDir ? (
+                <Input
+                  variant="filled"
+                  size="sm"
+                  className="cloud-options-envq-dir-input"
+                  type="text"
+                  ref={(node) => {
+                    if (node && node.ownerDocument.activeElement !== node) node.focus();
+                  }}
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-label={t("cloudOptions.envQuick.addDirectory")}
+                  placeholder={t("cloudOptions.envQuick.directoryPlaceholder")}
+                  data-envq-dir-input=""
+                  value={dirInput}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setAddingDir(false);
+                      setDirInput("");
+                      return;
+                    }
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      confirmAddDirectory();
+                      return;
+                    }
+                    if (!PASSES.has(event.key)) event.stopPropagation();
+                  }}
+                  onBlur={() => {
+                    if (dirInput.trim()) confirmAddDirectory();
+                    else setAddingDir(false);
+                  }}
+                  onChange={(event) => setDirInput(event.target.value)}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="cloud-options-envq-dir-add"
+                  aria-label={t("cloudOptions.envQuick.addDirectory")}
+                  title={t("cloudOptions.envQuick.addDirectory")}
+                  data-envq-dir-add=""
+                  onClick={() => setAddingDir(true)}
+                >
+                  <Icon name="action.add" size={11} />
+                  {directories.length === 1 && <span>{t("cloudOptions.envQuick.addDirectory")}</span>}
+                </button>
+              ))}
           </div>
 
           <div className="cloud-options-envq-cols">

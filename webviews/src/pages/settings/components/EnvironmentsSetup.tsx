@@ -648,18 +648,16 @@ function DirectoryEnvironmentValues({
             onChange={(event) => setDirInput(event.target.value)}
           />
         ) : (
-          <Button
+          <button
             type="button"
-            variant="ghost"
-            size="sm"
-            icon
             className="project-setup-dir-add"
             aria-label={t(L.envAdd)}
             data-project-setup-dir-add=""
             onClick={() => setAddingDir(true)}
           >
             <Icon name="plus" />
-          </Button>
+            <span>{t(L.envAdd)}</span>
+          </button>
         )}
       </div>
       {directory === ROOT_DIRECTORY ? (

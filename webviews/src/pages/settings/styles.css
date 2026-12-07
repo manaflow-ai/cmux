@@ -3306,47 +3306,58 @@ button.menu-disclosure {
 
 .project-setup-dir-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  box-shadow: inset 0 calc(-1 * var(--cmux-hairline, 1px)) 0 var(--border);
+}
+
+.project-setup-dir-bar::-webkit-scrollbar {
+  display: none;
 }
 
 .project-setup-dir-tab-wrap {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  height: 24px;
-  border-radius: var(--ds-radius-md);
-  background: var(--input-bg, color-mix(in srgb, currentColor 5%, transparent));
+  gap: 2px;
+  height: 28px;
   color: var(--cmux-text-secondary, var(--muted));
 }
 
-.project-setup-dir-tab-wrap[data-active] {
-  background: color-mix(in srgb, currentColor 13%, transparent);
+.project-setup-dir-tab-wrap:hover {
   color: inherit;
 }
 
+.project-setup-dir-tab-wrap[data-active] {
+  color: inherit;
+  box-shadow: inset 0 -2px 0 currentColor;
+}
+
 .project-setup-dir-tab,
-.project-setup-dir-close {
+.project-setup-dir-close,
+.project-setup-dir-add {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 24px;
+  height: 28px;
   border: 0;
+  padding: 0;
   background: transparent;
   color: inherit;
   cursor: pointer;
 }
 
 .project-setup-dir-tab {
-  padding: 0 8px;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-caption);
+  font-weight: 500;
 }
 
 .project-setup-dir-close {
-  width: 20px;
-  margin-inline-start: -4px;
-  padding: 0;
+  width: 18px;
   opacity: 0.5;
 }
 
@@ -3354,10 +3365,21 @@ button.menu-disclosure {
   opacity: 1;
 }
 
+.project-setup-dir-add {
+  gap: 4px;
+  color: var(--cmux-text-secondary, var(--muted));
+  font-size: var(--text-caption);
+}
+
+.project-setup-dir-add:hover {
+  color: inherit;
+}
+
 .project-setup-dir-input {
   inline-size: 132px !important;
-  min-height: 24px !important;
-  height: 24px;
+  min-height: 22px !important;
+  height: 22px;
+  margin-bottom: 2px;
   padding: 0 8px !important;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-caption);

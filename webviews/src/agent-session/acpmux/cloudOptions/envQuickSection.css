@@ -104,81 +104,96 @@
   color: var(--ds-color-fg, var(--agent-text));
 }
 
-/* Directory tab strip for root (`/`) and multiple nested `.env` directories (`apps/web`, `packages/api`). */
-.cloud-options-envq-dir-bar {
+/* Single-row horizontally scrollable underline directory tab strip (matching controls.css `.ui-tabs-list[data-variant="underline"]`)
+   for root (`/`) and nested `.env` directories (`apps/web`, `packages/api`). Never wraps onto 2 rows. */
+.cloud-options-envq-dir-rail {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-  padding-bottom: 6px;
-  border-bottom: var(--cmux-hairline, 1px) solid
-    var(--ds-color-separator, var(--ui-line, color-mix(in srgb, currentColor 9%, transparent)));
-}
-
-.cloud-options-envq-dir-label {
-  flex: none;
-  color: var(--cmux-text-secondary, var(--agent-muted));
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.3;
+  box-shadow: inset 0 calc(-1 * var(--cmux-hairline, 1px)) 0
+    var(--ds-color-separator, var(--ui-line, color-mix(in srgb, currentColor 10%, transparent)));
 }
 
 .cloud-options-envq-dir-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
+  gap: 12px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.cloud-options-envq-dir-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .cloud-options-envq-dir-tab-wrap {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  height: 22px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 4%, transparent);
+  gap: 2px;
+  height: 26px;
   color: var(--cmux-text-secondary, var(--agent-muted));
   transition:
-    background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
-    color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+    color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
+    box-shadow var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
 }
 
 .cloud-options-envq-dir-tab-wrap:hover {
-  background: var(--ds-color-hover, color-mix(in srgb, currentColor 8%, transparent));
   color: var(--ds-color-fg, var(--agent-text));
 }
 
 .cloud-options-envq-dir-tab-wrap[data-active] {
-  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 13%, transparent);
   color: var(--ds-color-fg, var(--agent-text));
+  box-shadow: inset 0 -2px 0 var(--ds-color-fg, var(--agent-text));
 }
 
 .cloud-options-envq-dir-tab,
 .cloud-options-envq-dir-close,
 .cloud-options-envq-dir-add {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  height: 22px;
+  height: 26px;
   border: 0;
+  padding: 0;
   background: transparent;
   color: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .cloud-options-envq-dir-tab {
-  padding: 0 7px;
+  gap: 5px;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11px;
+  font-size: 11.5px;
+  font-weight: 500;
   line-height: 1;
 }
 
+.cloud-options-envq-dir-tab-label {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cloud-options-envq-dir-tab svg {
+  flex: none;
+  opacity: 0.72;
+}
+
+.cloud-options-envq-dir-tab-wrap[data-active] .cloud-options-envq-dir-tab svg {
+  opacity: 0.95;
+}
+
 .cloud-options-envq-dir-close {
-  width: 18px;
-  margin-inline-start: -4px;
-  padding: 0;
+  width: 16px;
   opacity: 0.45;
-  border-radius: 0 6px 6px 0;
+  border-radius: 4px;
 }
 
 .cloud-options-envq-dir-close:hover {
@@ -186,23 +201,23 @@
 }
 
 .cloud-options-envq-dir-add {
-  width: 22px;
-  padding: 0;
-  border-radius: 6px;
+  gap: 4px;
+  min-width: 22px;
   color: var(--cmux-text-secondary, var(--agent-muted));
-  transition:
-    background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
-    color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+  font-size: 11.5px;
+  line-height: 1;
+  transition: color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
 }
 
 .cloud-options-envq-dir-add:hover {
-  background: var(--ds-color-hover, color-mix(in srgb, currentColor 8%, transparent));
   color: var(--ds-color-fg, var(--agent-text));
 }
 
 .cloud-options-envq-dir-input.ui-input {
-  width: 116px;
-  height: 22px;
+  flex: none;
+  width: 120px;
+  height: 21px;
+  margin-bottom: 2px;
   padding-inline: 7px;
   border: 0;
   border-radius: 6px;
