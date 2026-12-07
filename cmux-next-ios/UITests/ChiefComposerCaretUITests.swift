@@ -445,8 +445,14 @@ private final class Run {
         Thread.sleep(forTimeInterval: 2)
         // The window, the composer and the probe as launched: on the iPhone Duo's outer display
         // (466 pt wide) the composer was laid out above the window's top edge.
-        print("T58 NOTE \(look) | launched: window \(app.windows.firstMatch.frame) composer \(field.frame) "
-              + "hittable \(field.isHittable) probe \(probe.value as? String ?? "-")")
+        let launched = "T58 NOTE \(look) | launched: window \(app.windows.firstMatch.frame) composer \(field.frame) "
+            + "hittable \(field.isHittable) probe \(probe.value as? String ?? "-")"
+        print(launched)
+        // Kept even when a later XCUITest error ends the test before finish().
+        let note = XCTAttachment(string: launched)
+        note.name = "\(look)-launched.txt"
+        note.lifetime = .keepAlways
+        test.add(note)
     }
 
     var keyboard: XCUIElement { app.keyboards.firstMatch }
