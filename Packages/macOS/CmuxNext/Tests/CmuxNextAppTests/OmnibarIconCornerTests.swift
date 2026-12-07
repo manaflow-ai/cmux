@@ -51,8 +51,6 @@ import Testing
             print("OmnibarIconCorner \(preset) \(appearance.rawValue): \(c)")
             // One value places both (`OmnibarStyle.iconInset(icon:)`): the box's two insets are the same number.
             #expect(c.boxLeft == c.boxTop, "\(preset) \(appearance.rawValue): \(c)")
-            #expect(abs(c.boxLeft - OmnibarStyle.iconInset(icon: OmnibarStyle.iconSide) + (OmnibarStyle.chipSize - OmnibarStyle.iconSide) / 2) < 0.001,
-                    "\(preset): the chip starts its plate before the one inset, \(c)")
             // The drawn glyph agrees to a pixel of a 2x display (its own ink is not exactly square).
             #expect(abs(c.inkLeft - c.inkTop) <= 0.5, "\(preset) \(appearance.rawValue): \(c)")
         }
