@@ -36224,6 +36224,30 @@
         }
       }
     },
+    "browser.designMode.dockCount": {
+      "comment": "The Annotate Page dock's count of picks, as the markdown viewer's send dock: \"1 annotation\", \"3 annotations\".",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld annotation"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld annotations"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "browser.designMode.sendTargetFailed": {
       "comment": "Browser notice when the chosen Send target could not take the picks.",
       "extractionState": "manual",

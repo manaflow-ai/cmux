@@ -151,6 +151,32 @@
   let sendTarget = null;
   // The target menu's highlighted row (keyboard or pointer), -1 for none.
   let targetActive = -1;
+  // A target list that came while the menu was open: applied when it closes, so no row moves under the
+  // pointer (Lucas, 2026-12-06: "sometimes there's also a jitter when opening it").
+  let pendingTargets = null;
+  // The dock's count in words (`configure`): `{sample: "{n} annotation(s)"}` per plural sample, read by
+  // the language's plural rule; English until then.
+  let countForms = null;
+  let countLocale = null;
+  const countLabel = (count) => {
+    if (countForms) {
+      try {
+        const rules = new Intl.PluralRules(countLocale || undefined);
+        const kind = rules.select(count);
+        const sample = Object.keys(countForms).find((key) => rules.select(Number(key)) === kind);
+        if (sample) return countForms[sample].replace("{n}", String(count));
+      } catch (_) {}
+    }
+    return `${count} ${count === 1 ? "annotation" : "annotations"}`;
+  };
+  // Asks the app for the targets at most once a second (the pointer coming to the dock asks too).
+  let targetsAskedAt = 0;
+  const askTargets = () => {
+    const now = Date.now();
+    if (now - targetsAskedAt < 1000) return;
+    targetsAskedAt = now;
+    try { handler?.postMessage({ type: "send_targets_requested" }); } catch (_) {}
+  };
   // The dock where it was dragged (`{x, y}`, its top-left corner in the viewport), null for its home.
   let dockPosition = null;
   const maxReplyCharacters = 8000;
@@ -1293,6 +1319,9 @@
     const icon = (paths) => `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">${paths
       .map((d) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round"></path>`)
       .join("")}</svg>`;
+    const shared = (paths) => `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">${paths
+      .map((d) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>`)
+      .join("")}</svg>`;
     const bubbleSubmit = bubbleButton("submit", icon(["M5.25 12.169L9.638 16.557L18.75 7.444"]), () => finishDraft(true));
     const bubbleFooter = document.createElement("div");
     bubbleFooter.className = "footer";
@@ -1321,9 +1350,11 @@
       caretUp: icon(["M8 14L12 10L16 14"]),
       caretDown: icon(["M8 10L12 14L16 10"]),
       check: icon(["M5.5 12.5L10 17L18.5 7.5"]),
-      chat: icon(["M5 6.5C5 5.7 5.7 5 6.5 5H17.5C18.3 5 19 5.7 19 6.5V14.5C19 15.3 18.3 16 17.5 16H10L6 19V16H6.5C5.7 16 5 15.3 5 14.5Z"]),
-      terminal: icon(["M5 7L10 12L5 17", "M12 17H19"]),
-      chief: icon(["M12 4.5L14.2 9.3L19.5 9.9L15.6 13.4L16.7 18.6L12 15.9L7.3 18.6L8.4 13.4L4.5 9.9L9.8 9.3Z"]),
+      // The menu rows' icons: the shared set's line icons (webviews cmuxIcons.json agent.chat,
+      // tab.terminal, agent.chief), as the markdown viewer's send menu draws them.
+      chat: shared(["M8 16.5L6.5 16.5C4.843 16.5 3.5 15.157 3.5 13.5L3.5 7.5C3.5 5.843 4.843 4.5 6.5 4.5L17.5 4.5C19.157 4.5 20.5 5.843 20.5 7.5L20.5 13.5C20.5 15.157 19.157 16.5 17.5 16.5L12 16.5L8 19.5Z", "M9.5 9L9.5 10.5M14.5 9L14.5 10.5"]),
+      terminal: shared(["M4.5 6L10.5 12L4.5 18M13 18L19.5 18"]),
+      chief: shared(["M4.5 16.5L3.5 6.5L8 10.5L12 4.5L16 10.5L20.5 6.5L19.5 16.5Z", "M5 19.5L19 19.5"]),
     };
     const dock = document.createElement("div");
     dock.className = "dock";
@@ -1398,6 +1429,13 @@
     dockSend.className = "send";
     dockSend.firstChild.replaceWith(document.createElement("span"));
     dockSend.firstChild.className = "send-label";
+    // The keys after the word, quieter, as the markdown viewer's Send; its tip keeps only the target.
+    const dockSendKey = document.createElement("kbd");
+    dockSendKey.className = "send-key";
+    dockSendKey.setAttribute("aria-hidden", "true");
+    dockSendKey.textContent = "⌘↩";
+    dockSend.firstChild.after(dockSendKey);
+    dockSend.querySelector(".tip kbd")?.remove();
     const dockCaret = dockButton("caretUp", "⌥↩", () => (targetMenuOpen() ? closeTargetMenu() : openTargetMenu(false)));
     dockCaret.className = "caret";
     dockCaret.setAttribute("aria-haspopup", "menu");
@@ -1407,6 +1445,8 @@
     const targetMenu = document.createElement("div");
     targetMenu.className = "menu targets";
     targetMenu.setAttribute("role", "menu");
+    targetMenu.addEventListener("pointerleave", () => setTargetActive(-1));
+    dock.addEventListener("pointerenter", () => askTargets());
 
     // The right-click menu (react-grab's rows).
     const menu = document.createElement("div");
@@ -1557,7 +1597,7 @@
     .dock .slide { position: absolute; z-index: 0; left: 0; top: 4px; width: 32px; height: 32px; border-radius: 16px;
       background: rgb(10, 132, 255); will-change: transform; transition: transform 200ms cubic-bezier(0.645, 0.045, 0.355, 1); }
     .dock .sep { width: 1px; height: 16px; margin: 0 4px; background: rgba(0, 0, 0, 0.14); }
-    .dock .count { min-width: 24px; padding: 0 2px; text-align: center; font-weight: 600; line-height: 32px; font-variant-numeric: tabular-nums; }
+    .dock .count { padding: 0 8px 0 4px; font-weight: 600; line-height: 32px; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .dock .count[data-zero] { opacity: 0.45; }
     .dock[data-moved] { bottom: auto; transform: none; animation: none; }
     .dock .grip { width: 20px; border-radius: 10px; opacity: 0.55; cursor: grab; }
@@ -1567,19 +1607,25 @@
       color: rgb(255, 255, 255); transition: opacity 150ms ease; }
     .dock .sendgroup[data-off] { opacity: 0.4; }
     .dock .sendgroup button { color: rgb(255, 255, 255); }
-    .dock .send { width: auto; padding: 0 10px 0 14px; border-radius: 16px 0 0 16px; font-size: 13px; font-weight: 500; line-height: 32px; }
+    .dock .send { width: auto; gap: 8px; padding: 0 12px 0 16px; border-radius: 16px 0 0 16px; font-size: 13px; font-weight: 500; line-height: 32px; }
+    .dock .send-key { font: inherit; opacity: 0.6; }
     .dock .caret { width: 26px; border-radius: 0 16px 16px 0; box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.28); }
     @media (hover: hover) and (pointer: fine) {
       .dock .sendgroup button:hover, .dock .caret[aria-expanded="true"] { background: rgba(255, 255, 255, 0.14); color: rgb(255, 255, 255); }
     }
     .dock[data-below] .tip { bottom: auto; top: calc(100% + 10px); transform-origin: top center; }
     .dock[data-menu] .tip, .dock[data-dragging] .tip { opacity: 0; }
-    .targets { min-width: 200px; max-width: 300px; }
-    .targets button { gap: 6px; padding: 0 8px 0 7px; }
-    .targets button[data-active] { background: rgb(10, 132, 255); color: rgb(255, 255, 255); }
-    .targets .ico { display: flex; flex: none; opacity: 0.7; }
+    /* The send menu, as the markdown viewer's (the shared menu grid): the 14 px icon 15 in from the
+       menu's edge, the name 6 after it, the check at the trailing edge; one neutral fill at a time: the
+       row under the pointer or keys, else the target Send goes to now. */
+    .targets { min-width: 220px; max-width: 300px; }
+    .targets .menu-head { padding: 4px 10px 6px; }
+    .targets button { gap: 6px; padding: 0 10px; }
+    .targets button:hover, .targets button[data-active] { background: rgba(0, 0, 0, 0.08); color: inherit; }
+    .targets:not(:has(button[data-active], button:hover)) button[aria-checked="true"] { background: rgba(0, 0, 0, 0.08); }
+    .targets .ico { display: flex; flex: none; color: rgba(0, 0, 0, 0.55); }
     .targets .ico svg, .targets .check svg { width: 14px; height: 14px; }
-    .targets .name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .targets .name { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     .targets .check { display: flex; width: 14px; flex: none; margin-left: auto; padding-left: 10px; box-sizing: content-box; }
     .tip { position: absolute; left: 50%; bottom: calc(100% + 10px); display: flex; gap: 6px; align-items: center; padding: 4px 8px;
       border-radius: 8px; background: rgba(30, 30, 30, 0.97); color: rgb(255, 255, 255); white-space: nowrap; pointer-events: none;
@@ -1610,6 +1656,9 @@
       .dock .sep { background: rgba(255, 255, 255, 0.16); }
       .menu-head { color: rgba(255, 255, 255, 0.5); }
       .menu hr { background: rgba(255, 255, 255, 0.12); }
+      .targets button:hover, .targets button[data-active],
+      .targets:not(:has(button[data-active], button:hover)) button[aria-checked="true"] { background: rgba(255, 255, 255, 0.1); }
+      .targets .ico { color: rgba(255, 255, 255, 0.6); }
       .tip { background: rgba(60, 60, 64, 0.98); }
     }
     @media (prefers-color-scheme: dark) and (hover: hover) and (pointer: fine) {
@@ -2909,6 +2958,27 @@
     copyElement(element, action);
   };
 
+  // Takes the app's list (`setSendTargets`): the same list again changes nothing, so nothing redraws.
+  const applySendTargets = (value) => {
+    const list = Array.isArray(value?.targets) ? value.targets : [];
+    const next = list
+      .filter((target) => target && typeof target.id === "string" && target.id)
+      .slice(0, 24)
+      .map((target) => ({
+        id: target.id,
+        name: truncateMiddle(String(target.name || ""), 48),
+        kind: ["chat", "terminal", "chief"].includes(target.kind) ? target.kind : "chat",
+      }));
+    const fallback = typeof value?.default === "string" ? value.default : null;
+    if (fallback === sendDefault && JSON.stringify(next) === JSON.stringify(sendTargets)) return sendTargets.length;
+    sendTargets = next;
+    sendDefault = fallback;
+    if (sendTarget && !sendTargets.some((target) => target.id === sendTarget)) sendTarget = null;
+    refreshDock();
+    renderTargetMenu();
+    return sendTargets.length;
+  };
+
   // ---- Send ----
 
   // Where Send goes now: the target picked from the menu while the app still lists it, else the default.
@@ -2931,7 +3001,8 @@
   // line. It opens over the dock, or under it when the dock is in the top half.
   const openTargetMenu = (fromKeyboard) => {
     createOverlay();
-    try { handler?.postMessage({ type: "send_targets_requested" }); } catch (_) {}
+    // The list was asked for when the pointer came to the dock; only a menu with none asks now.
+    if (!sendTargets.length) askTargets();
     overlay.targetMenu.style.display = "block";
     overlay.targetMenu.removeAttribute("data-open");
     void overlay.targetMenu.offsetWidth;
@@ -2950,6 +3021,11 @@
     overlay.dockCaret.setAttribute("aria-expanded", "false");
     overlay.dock.removeAttribute("data-menu");
     targetActive = -1;
+    if (pendingTargets) {
+      const next = pendingTargets;
+      pendingTargets = null;
+      applySendTargets(next);
+    }
   };
 
   const renderTargetMenu = () => {
@@ -2962,7 +3038,6 @@
     menu.append(head);
     const current = currentTarget();
     sendTargets.forEach((target, index) => {
-      if (target.kind === "chief" && index > 0) menu.append(document.createElement("hr"));
       const row = document.createElement("button");
       row.type = "button";
       row.setAttribute("role", "menuitemradio");
@@ -3116,7 +3191,7 @@
     overlay.dockClose.setAttribute("aria-label", strings.done);
     overlay.dockClose.querySelector(".tip-text").textContent = strings.done;
     const count = addedReferences().length + addedRegions().length;
-    overlay.dockCount.textContent = String(count);
+    overlay.dockCount.textContent = countLabel(count);
     overlay.dockCount.toggleAttribute("data-zero", count === 0);
     overlay.dockSendGroup.toggleAttribute("data-off", count === 0);
     overlay.dockSend.firstChild.textContent = strings.sendButton;
@@ -3593,9 +3668,22 @@
     configure(words) {
       for (const key of ["placeholder", "add", "save", "send", "sending", "sent", "answered", "failed", "resolve",
         "addButton", "delete", "cancel", "saveButton", "select", "region", "draw", "erase", "done", "comment", "copy",
-        "copyHTML", "copySelector", "selectParent", "copied"]) {
+        "copyHTML", "copySelector", "selectParent", "copied", "sendButton", "sendTo", "move"]) {
         if (typeof words?.[key] === "string" && words[key]) strings[key] = bounded(words[key], 120);
       }
+      // The count's words per plural sample (`{"1": "{n} annotation", "2": "{n} annotations"}`).
+      const forms = words?.countForms;
+      if (forms && typeof forms === "object") {
+        const kept = Object.entries(forms)
+          .filter(([key, value]) => /^[0-9]+$/.test(key) && typeof value === "string" && value.includes("{n}"))
+          .slice(0, 12)
+          .map(([key, value]) => [key, bounded(value, 120)]);
+        if (kept.length) countForms = Object.fromEntries(kept);
+      }
+      if (typeof words?.countLocale === "string" && /^[A-Za-z0-9_-]+$/.test(words.countLocale)) {
+        countLocale = words.countLocale.replaceAll("_", "-").slice(0, 32);
+      }
+      refreshDock();
       return snapshot();
     },
 
@@ -3711,20 +3799,12 @@
     // Where Send can go: `{targets: [{id, name, kind}], default}`, kind `chat`, `terminal` or
     // `chief`. A picked target the list no longer has falls back to the default.
     setSendTargets(value) {
-      const list = Array.isArray(value?.targets) ? value.targets : [];
-      sendTargets = list
-        .filter((target) => target && typeof target.id === "string" && target.id)
-        .slice(0, 24)
-        .map((target) => ({
-          id: target.id,
-          name: truncateMiddle(String(target.name || ""), 48),
-          kind: ["chat", "terminal", "chief"].includes(target.kind) ? target.kind : "chat",
-        }));
-      sendDefault = typeof value?.default === "string" ? value.default : null;
-      if (sendTarget && !sendTargets.some((target) => target.id === sendTarget)) sendTarget = null;
-      refreshDock();
-      renderTargetMenu();
-      return sendTargets.length;
+      // An open menu keeps its rows: the list waits for it to close.
+      if (targetMenuOpen() && sendTargets.length) {
+        pendingTargets = value;
+        return sendTargets.length;
+      }
+      return applySendTargets(value);
     },
 
     // The app delivered (`ok`) the picks a `send_all` asked for: they leave the page.
