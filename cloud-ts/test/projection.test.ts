@@ -468,9 +468,11 @@ test("through the bridge: a folder over the cap is projected, and only its chat'
   expect(listing.dirs[""]!.map((e) => e.n)).toContain("a.txt");
   expect(listing.dirs[""]!.map((e) => e.n)).not.toContain(".env");
   expect(await (await ask({ op: "read", path: "a.txt", off: 0, len: 100 })).text()).toBe("hello\n");
-  // What changed on the computer since the machine last asked goes the same way: the first answer cannot say, the next names the folder.
-  const began = (await (await ask({ op: "changes", since: "" })).json()) as { at: string; all?: boolean };
-  expect([typeof began.at, began.all]).toEqual(["string", true]);
+  // What changed on the computer since the machine last asked goes the same way. The machine began with the folder's
+  // listing while the folder was watched: the first answer says nothing changed (not "anything may have", which made
+  // it read again all it had just been sent), the next names the folder.
+  const began = (await (await ask({ op: "changes", since: "" })).json()) as { at: string; all?: boolean; dirs?: string[] };
+  expect([typeof began.at, began.all, began.dirs]).toEqual(["string", undefined, []]);
   await Bun.sleep(500);
   writeFileSync(join(f, "made-later.txt"), "later\n");
   const named = await until(async () => {

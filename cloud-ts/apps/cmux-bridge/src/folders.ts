@@ -107,7 +107,7 @@ export async function folderStart(
   cwd: string,
   log: (line: string) => void,
   o: { statePath?: string; env?: Record<string, string | undefined> } = {},
-): Promise<{ field: FolderStart; send(): Promise<void> }> {
+): Promise<{ field: FolderStart; send(): Promise<void>; discard(): void }> {
   const t0 = performance.now();
   // `always`: every folder is linked, never copied: the machine reads it from here as it goes, and what changes here shows there.
   // That is the default, as Cloud v1 linked every folder: a copy is the folder as it was at the start and goes stale.
@@ -133,6 +133,11 @@ export async function folderStart(
   (unused as { unref?: () => void }).unref?.();
   return {
     field,
+    // A start that was refused after the folder was read (the plan, a stop) leaves no scratch behind.
+    discard() {
+      clearTimeout(unused);
+      prepared.discard?.();
+    },
     send() {
       clearTimeout(unused);
       return sendFolder(client, field.id, prepared).then(
@@ -155,6 +160,8 @@ function projectedStart(client: CloudClient, cwd: string, log: (line: string) =>
   const field: FolderStart = { id, name: src.name, projected: true };
   return {
     field,
+    // Nothing was copied: a folder served for a start that never came is asked for by no machine.
+    discard() {},
     send() {
       const url = `/v1/folders/${encodeURIComponent(id)}`;
       return client.call("POST", url, { projection: src.projection() }).then(

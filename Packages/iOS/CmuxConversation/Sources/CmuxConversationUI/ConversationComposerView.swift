@@ -219,6 +219,25 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         set { plusGlass.isHidden = newValue }
     }
 
+    /// `scrollView`'s bottom scroll edge container on iOS 26, behind the plus and field glass over the
+    /// same rect (`addBottomEdge(for:host:)`); nil on iOS 27.
+    private(set) var edgeShelf: UIView?
+
+    /// Makes the composer `scrollView`'s bottom scroll edge element, so its soft edge follows the
+    /// composer like a system toolbar's. iOS 26: through a shelf behind the glass (`BottomEdgeShelf`),
+    /// never the composer or a view holding it: glass in a scroll edge container takes the edge's own
+    /// glass style, which on iOS 26 drew a draft taller than about 70 pt lighter with a bright rim.
+    /// iOS 27: `host`, the view holding the composer, is the container (`BottomEdgeShelf.isNeeded`).
+    @available(iOS 26.0, *)
+    func addBottomEdge(for scrollView: UIScrollView, host: UIView) {
+        edgeShelf?.removeFromSuperview()
+        edgeShelf = nil
+        guard let shelf = BottomEdgeShelf.bottomEdge(following: host, of: scrollView) else { return }
+        insertSubview(shelf, at: 0)
+        edgeShelf = shelf
+        setNeedsLayout()
+    }
+
     var hasContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
@@ -396,6 +415,29 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let fieldWidth = layoutRow()
+        // A draft measured at another width (keyboard insets, reply mode,
+        // the Photos drawer, rotation, a first pass before layout) wraps
+        // differently here: measure it again.
+        guard fieldWidth > 0, measurement.needsRemeasure(textWidth: textWidth(forFieldWidth: fieldWidth)) else { return }
+        let height = bounds.height
+        updateHeight(fieldWidth: fieldWidth)
+        // A new line count resizes this view from inside its own layout pass
+        // (the host applies the height at once), and UIKit drops the layout
+        // the new bounds ask for: the "+" and the field stayed where the old
+        // height put them, a line lower than the composer, 6 pt under a
+        // keyboard that had just widened a two-line draft to one (T58). Lay
+        // the row out again in the bounds the host just gave, on whatever
+        // animation moved the composer (the keyboard's), so the field stays
+        // on its bottom edge throughout.
+        if bounds.height != height { layoutRow() }
+    }
+
+    /// The "+", the field and everything in it, for the current bounds,
+    /// field height and keyboard progress. Returns the resting row's field
+    /// width (the audio stage may draw the field wider).
+    @discardableResult
+    private func layoutRow() -> CGFloat {
         let t = ConversationTheme.self
         let sideInset = ComposerBarGeometry.sideInset(keyboardProgress: keyboardProgress, restInset: self.sideInset, keyboardInset: keyboardSideInset)
         let row = ComposerBarGeometry.layout(
@@ -454,13 +496,14 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         if audioStage == nil {
             fieldGlass.layer.cornerRadius = min(fieldHeight / 2, ConversationTheme.composerFieldCornerRadius)
         }
-        // A draft measured at another width (keyboard insets, reply mode,
-        // the Photos drawer, rotation, a first pass before layout) wraps
-        // differently here: measure it again.
-        if field.width > 0, measurement.needsRemeasure(textWidth: textWidth(forFieldWidth: field.width)) {
-            updateHeight()
-        }
         layoutAudioStage(resting: row, sideInset: sideInset)
+        // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
+        // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
+        // undefined).
+        let plus = CGRect(x: plusGlass.center.x - plusGlass.bounds.width / 2, y: plusGlass.center.y - plusGlass.bounds.height / 2,
+                          width: plusGlass.bounds.width, height: plusGlass.bounds.height)
+        edgeShelf?.frame = plus.union(fieldGlass.frame)
+        return row.field.width
     }
 
     /// Recording or reviewing an audio message reshapes the row the way
@@ -665,8 +708,11 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     }
 
     /// `animated` (the photo shelf opening or closing) moves on the shelf spring.
-    func updateHeight(animated: Bool = false) {
-        let width = textWidth(forFieldWidth: fieldGlass.bounds.width > 0 ? fieldGlass.bounds.width : bounds.width - 120)
+    /// `fieldWidth`: the resting row's field width when the caller has it
+    /// (layout; the audio stage may have drawn the glass wider), else the glass's.
+    func updateHeight(animated: Bool = false, fieldWidth: CGFloat? = nil) {
+        let fieldWidth = fieldWidth ?? (fieldGlass.bounds.width > 0 ? fieldGlass.bounds.width : bounds.width - 120)
+        let width = textWidth(forFieldWidth: fieldWidth)
         let textSize = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         measurement.didMeasure(textWidth: width)
         let leading = ConversationTheme.composerLineLeading
@@ -674,7 +720,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         var natural = ComposerFieldMeasurement.fieldHeight(lines: lines, oneLineHeight: ConversationTheme.composerMinHeight, lineHeight: ConversationTheme.lineHeight, leading: leading)
         if emojiPointSize != nil { natural = max(ConversationTheme.composerMinHeight, ceil(textSize.height)) }
         if !attachments.isEmpty { natural += attachmentBand }
-        natural += linkPreview.height(forFieldWidth: fieldGlass.bounds.width > 0 ? fieldGlass.bounds.width : bounds.width - 120)
+        natural += linkPreview.height(forFieldWidth: fieldWidth)
         natural += sendLaterHeight
         let height = min(natural, maximumFieldHeight)
         textView.isScrollEnabled = natural > maximumFieldHeight

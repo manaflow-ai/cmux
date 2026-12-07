@@ -52,7 +52,28 @@ export const PROJECTION_LIST_ENTRIES = 20_000;
 export type ProjectedEntry = { n: string; t: "f" | "d" | "l"; m: number; s: number; mt: number; l?: string };
 /** What the folder itself is: sent once, with the start. */
 /** `fold`: the computer's disk takes names without regard to case, so a name is also found by another spelling of its case. */
-export type FolderProjection = { v: 1; name: string; root: ProjectedEntry; fold?: boolean };
+/** `home`: where the folder is from the person's home directory (`folderHome`); the machine makes the chat's folder at that path from its own. */
+export type FolderProjection = { v: 1; name: string; root: ProjectedEntry; fold?: boolean; home?: string };
+
+/**
+ * Where `cwd` is from `home` ("manaflow/cmuxterm-hq"), when it is below it: a Cloud chat's folder is made at the same
+ * path from the machine's home, so its terminal, its prompt and its agent show the project where it is on the Mac
+ * (`~/manaflow/cmuxterm-hq`), not a folder of the machine's own (`~/chats/folders/<session>/<name>`).
+ */
+export function folderHome(cwd: string, home: string): string | undefined {
+  const h = home.replace(/\/+$/, "");
+  if (!h || !cwd.startsWith(`${h}/`)) return undefined;
+  const rel = cwd.slice(h.length + 1).replace(/\/+$/, "");
+  return folderHomeParts(rel) ? rel : undefined;
+}
+
+/** The names of a `home` path a machine may make: plain names, none hidden at the top (no `.ssh`, `.cloud-ts`); null for any other. */
+export function folderHomeParts(home: unknown): string[] | null {
+  if (typeof home !== "string" || !home || home.length > 1024) return null;
+  const parts = home.split("/");
+  if (parts.length > 32 || parts.some((p) => !p || p === "." || p === ".." || p.includes("\0") || /[\n\r]/.test(p))) return null;
+  return parts[0]!.startsWith(".") || parts[0] === "chats" ? null : parts;
+}
 
 /** The most paths one question names in `forgot`; a machine that dropped more says `[""]` (everything). */
 export const PROJECTION_FORGOT_PATHS = 2000;
@@ -70,7 +91,15 @@ export const PROJECTION_FORGOT_PATHS = 2000;
  */
 export type ProjectionWalk = "deep" | "wide";
 
+/** The most files one `bulk` question names, and the most bytes of each that come (a file bigger than this is read in pieces, by `read`). */
+export const PROJECTION_BULK_FILES = 4000;
+export const PROJECTION_BULK_FILE_BYTES = 256 * 1024;
+
 /**
+ * `bulk`: many small files in one question, by their paths from the folder (`path` is ""). A repository's loose
+ * refs, a tree's instruction files: thousands of files of a few bytes, each of which was a round trip of its own.
+ * A computer that does not know the question answers EIO, and the machine goes back to one `read` per file.
+ *
  * `only`: the asked directory's entries as they are now and nothing else: how the machine reads again a
  * directory it holds, after the computer said something changed in it.
  *
@@ -82,7 +111,14 @@ export type ProjectionWalk = "deep" | "wide";
 export type ProjectionFetch =
   | { op: "list"; path: string; forgot?: string[]; walk?: ProjectionWalk; only?: boolean }
   | { op: "read"; path: string; off: number; len: number }
+  | { op: "bulk"; path: ""; paths: string[] }
   | { op: "changes"; since: string };
+/**
+ * A `bulk` answer: each file's bytes (base64) by its path, whole or its first `PROJECTION_BULK_FILE_BYTES`. A path
+ * that is missing was not read (it is gone, hidden, not a file, or the answer was full at `PROJECTION_READ_BYTES`):
+ * the machine asks for it by itself when something reads it.
+ */
+export type ProjectionBulk = { files: Record<string, string> };
 /**
  * The computer also says when something changed, without being asked (Ext `changed`, ns "folder", body
  * `ProjectionChanged`, over its live socket): the control plane passes it to the folder's machine (Ext
@@ -124,6 +160,8 @@ export type FolderManifest = {
   v: 1;
   /** The folder's name; the machine's cwd has the same basename. */
   name: string;
+  /** Where the folder is from the person's home directory (`folderHome`). */
+  home?: string;
   kind: "git" | "files";
   /** A git pack (kind "git") or a tar.gz of the files (kind "files"). */
   payload: BlobRef;

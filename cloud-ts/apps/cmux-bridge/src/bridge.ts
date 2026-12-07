@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CloudClient, CloudError, type LiveSocket } from "@cloud-ts/client";
 import type {
@@ -20,12 +20,17 @@ import type {
   ToolContent,
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
-import { MODEL_LOGIN_EVENT } from "@cloud-ts/protocol/ext/model-route";
+import { GITHUB_NS, type GithubProxyRequest } from "@cloud-ts/protocol/ext/github";
+import {
+  MODEL_LOGIN_EVENT,
+  type AccountTokenUpdate,
+  MODEL_ROUTE_ACCOUNT_TOKEN,
+  MODEL_ROUTE_NS,
+} from "@cloud-ts/protocol/ext/model-route";
 import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
-import { SharedBrowser } from "./browser-shared.ts";
-import { BrowserProxy, type BrowserRoute, streamDial } from "./browser.ts";
-import { backendMissing } from "./config.ts";
+import { SharedBrowser, type ProxyOwner } from "./browser-shared.ts";
+import { BrowserProxy, type BrowserRoute, streamDial, egressAsk, type Egress } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
@@ -35,6 +40,8 @@ import { ModelLogins, type ModelLoginSource, commandLogin, daemonLogin, firstLog
 import { gateRefusal } from "./refusals.ts";
 import { type Json, RpcError, type RpcPeer } from "./rpc.ts";
 import { type SessionRecord, SessionStore } from "./state.ts";
+import { type Timing, timing } from "./timing.ts";
+import { keepHarnesses as keepRecentHarnesses, keptHarnesses as recentHarnesses } from "./harness-cache.ts";
 
 // The cmux side of Cloud v2: an ACP agent whose sessions are Cloud v2 threads.
 //
@@ -65,9 +72,11 @@ export type BridgeOptions = {
   /** With no `token`: the command that prints the cmux account's token (auth.ts). */
   tokenCommand?: string[];
   /** The Cloud browser's proxy as a process the computer's bridges share (browser-shared.ts): its state file and how it is started. None: this bridge's own. */
-  sharedBrowser?: { file: string; start: (file: string) => void };
+  sharedBrowser?: { file: string; start: (file: string) => void; owner?: ProxyOwner };
   /** The shell command that opens a thread's machine terminal, less its `--thread ID` (config.ts `terminalCommand`). */
   terminalCommand?: string;
+  /** The same as a program and its arguments (config.ts `terminalArgv`), for a host that runs it as the tab's program. */
+  terminalArgv?: string[];
   /** Harness a new chat runs on the machine unless the chat picks another. */
   agent: AgentKind;
   size: MachineSize;
@@ -124,6 +133,25 @@ export function keptHarnesses(statePath: string, baseUrl: string): HarnessInfo[]
   } catch {
     return [];
   }
+}
+
+/**
+ * `models` with the plan's included models of `agents` after them, each id `<agent>/<model>` and named as the offer
+ * names it; one already listed stays as it is. The app keeps one list of models for this bridge and refuses a pick
+ * that is not on it, so a chat can only move to an included model that the list names.
+ */
+export function withIncludedModels<M extends { id: string; name: string }>(
+  models: readonly M[],
+  offers: readonly { agent: string; model: string; name?: string }[],
+  agents: readonly string[],
+): (M | { id: string; name: string })[] {
+  const out: (M | { id: string; name: string })[] = [...models];
+  for (const offer of offers) {
+    const id = `${offer.agent}/${offer.model}`;
+    if (!agents.includes(offer.agent) || out.some((m) => m.id === id)) continue;
+    out.push({ id, name: offer.name ?? offer.model });
+  }
+  return out;
 }
 
 /** Keeps the harnesses that have pickers (id, name, installed, lists), for a start no machine is awake to answer. */
@@ -204,6 +232,11 @@ type Session = SessionRecord & {
   /** A `session/load` waiting for its snapshot. */
   loading?: { resolve: () => void; reject: (e: Error) => void; replay: boolean };
   subscribed: boolean;
+  /** When the thread's first event, and its first text, reached this bridge (timing only). */
+  firstEventAt?: number;
+  firstTextAt?: number;
+  /** The plan's answer for a start of `size`, asked when the chat opened so the start need not wait for it. */
+  admitAhead?: { size: MachineSize; at: number; asked: Promise<string | undefined> };
   thread?: ThreadInfo;
   /** While the thread starts: the stage its start is in. */
   stage?: string;
@@ -216,11 +249,16 @@ type Session = SessionRecord & {
 export class Bridge {
   private readonly client: CloudClient;
   private readonly auth: AccountAuth;
+  /** What every call signs in with; `team` follows the app's own (auth.ts reads it with each token). */
+  private readonly account: { team?: string };
   private live: LiveSocket | null = null;
   private readonly store: SessionStore;
   private readonly sessions = new Map<string, Session>();
   private readonly byThread = new Map<string, Session>();
   private harnessCache: { at: number; list: HarnessInfo[] } | null = null;
+  /** Where the harness list is kept between chats' bridges, and under which name (harness-cache.ts). */
+  private readonly harnessFile: string;
+  private readonly harnessKey: string;
   private readonly probed = new Set<string>();
   /** Whether cmux shows form questions (ACP `elicitation/create`). */
   private elicitation = false;
@@ -228,21 +266,36 @@ export class Bridge {
   private readonly extras: Extras;
   /** The Cloud browser's proxy on this computer (browser.ts), and its port once it listens. */
   private readonly browser: BrowserProxy | SharedBrowser;
+  /** Whether the Cloud browser's proxy carries every host of a tab to the machine (browser.ts `egressAsk`). */
+  private readonly egress: Egress;
+  private readonly egressYes = new Set<string>();
   private browserPort: number | undefined;
   private readonly browserAsked = new Set<string>();
+  /** The cmux account's latest token (sendAccountToken). */
+  private accountToken: string | undefined;
   /** The person's own model login, sent with a start and kept fresh (model-login.ts). */
   private readonly logins: ModelLogins;
+  /** Where a start's time goes, said on stderr with CMUX_CLOUD_V2_TIMING=1 (timing.ts). */
+  private readonly t: Timing;
 
   constructor(
     private readonly peer: RpcPeer,
     private readonly o: BridgeOptions,
   ) {
+    this.t = timing(o.env ?? process.env);
     const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
-    this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
+    this.account = opts;
+    this.auth = accountAuth(opts, o.tokenCommand, { log: o.log, onToken: (token) => this.sendAccountToken(token) });
     this.client = new CloudClient(opts);
-    const own = new BrowserProxy(streamDial(opts), (line) => this.log(line));
+    const dial = streamDial(opts);
+    this.egress = egressAsk(() => this.client.call("GET", "/v1/capabilities"), dial);
+    const own = new BrowserProxy(dial, (line) => this.log(line), undefined, this.egress);
     this.browser = o.sharedBrowser ? new SharedBrowser({ ...o.sharedBrowser, fallback: own, log: (line) => this.log(line) }) : own;
     this.store = new SessionStore(o.statePath);
+    this.harnessFile = join(dirname(o.statePath), "harnesses.json");
+    this.harnessKey = [o.baseUrl, o.space ?? "", o.team ?? ""].join("|");
+    // The sign-in is asked for as the process starts, not by the first call that needs it.
+    setTimeout(() => void this.t.span("warm.sign_in", () => this.auth.ready(0)).catch(() => {}), 0);
     this.logins = new ModelLogins({
       source:
         o.modelLogin ??
@@ -253,6 +306,7 @@ export class Bridge {
       put: (threadId, credentials) => this.client.call("PUT", `/v1/model-route/threads/${threadId}/credentials`, credentials),
       baseUrl: o.baseUrl,
       log: (line) => this.log(line),
+      included: (agent, model) => this.includedPick(agent, model),
     });
     // Folders too big to copy are served from this computer as their machines read them (folders.ts).
     resumeProjections(this.client, o.statePath, (line) => this.log(line));
@@ -273,6 +327,7 @@ export class Bridge {
         announce: (s) => this.announce(s as Session),
         // A moved chat's login is the local chat's own connection, read as a start reads it.
         login: (key, agent, model) => this.logins.forStart(key, agent, model),
+        registerGithubProxy: () => this.registerGithubProxies(),
       },
       o.env ?? process.env,
       o.localChats,
@@ -298,10 +353,27 @@ export class Bridge {
     this.o.log?.(line);
   }
 
+  /**
+   * Hands the cmux account's fresh token to the control plane's model route (`account.token`), so a Claude chat with no
+   * login of its own runs on the models the person's cmux plan includes. Only a token the bridge minted as the account
+   * (never a fixed API token); sent on each mint and before each thread start, never awaited: a control plane without
+   * the route answers nothing, and the token's next mint sends it again.
+   */
+  private sendAccountToken(token: string | undefined) {
+    if (!token || !this.auth?.byCommand) return;
+    this.accountToken = token;
+    this.connect();
+    void this.live!.ext(MODEL_ROUTE_NS, MODEL_ROUTE_ACCOUNT_TOKEN, { token } satisfies AccountTokenUpdate).catch(() => {});
+  }
+
   // ---------- ACP: requests from cmux ----------
 
   private async onRequest(method: string, p: Json): Promise<unknown> {
     this.log(`<- ${method} ${JSON.stringify(p).slice(0, 4000)}`);
+    return this.t.span(method, () => this.route(method, p));
+  }
+
+  private async route(method: string, p: Json): Promise<unknown> {
     switch (method) {
       case "initialize":
         this.elicitation = Boolean(((p.clientCapabilities ?? {}) as Json).elicitation);
@@ -367,13 +439,31 @@ export class Bridge {
   private async harnesses(agent: AgentKind): Promise<HarnessInfo[]> {
     const c = this.harnessCache;
     if (c && Date.now() - c.at < 3000) return c.list;
+    if (!c && !this.harnessesAsked) {
+      // This process's first look: the list another chat's bridge read a moment ago draws the pickers now, and
+      // the fresh one is asked for at once (harness-cache.ts). A list without this agent's settings is not used.
+      const recent = recentHarnesses(this.harnessFile, this.harnessKey);
+      if (recent?.find((h) => h.id === agent)?.options) {
+        this.harnessCache = { at: Date.now(), list: recent };
+        void this.readHarnesses(agent, recent);
+        return recent;
+      }
+    }
+    return this.readHarnesses(agent, c?.list);
+  }
+
+  private harnessesAsked = false;
+
+  /** `GET /v1/harnesses` now; `otherwise` (else what this computer last heard) when Cloud does not answer. */
+  private async readHarnesses(agent: AgentKind, otherwise: HarnessInfo[] | undefined): Promise<HarnessInfo[]> {
+    this.harnessesAsked = true;
     const kept = keptHarnesses(this.o.statePath, this.o.baseUrl);
     let live: HarnessInfo[];
     try {
-      live = await this.client.harnesses();
+      live = await this.t.span("harnesses", () => this.client.harnesses());
     } catch (e) {
       this.log(`harnesses: ${(e as Error).message}`);
-      return c?.list ?? kept;
+      return otherwise ?? kept;
     }
     const mine = live.find((h) => h.id === agent);
     if (mine?.available && !mine.options && !this.probed.has(agent)) {
@@ -385,6 +475,7 @@ export class Bridge {
     const list = withKept(live, kept);
     if (live.some((h) => h.options)) keepHarnesses(this.o.statePath, this.o.baseUrl, list);
     this.harnessCache = !mine || mine.options ? { at: Date.now(), list } : null;
+    if (mine?.options) keepRecentHarnesses(this.harnessFile, this.harnessKey, list);
     return list;
   }
 
@@ -424,7 +515,42 @@ export class Bridge {
     if (!moved) setTimeout(() => this.extras.announcePicker(s as ExtSession, cwd, () => this.announce(s)), 50);
     // The composer's machine list reads this the same way (extras.ts `announceMachines`).
     if (!moved) setTimeout(() => this.extras.announceMachines(s as ExtSession, cwd, () => this.announce(s)), 60);
+    if (!moved) setTimeout(() => this.warm(s), 0);
     return answer;
+  }
+
+  /**
+   * What a start waits for that does not depend on the prompt, begun when the chat opens: the sign-in, the
+   * plan's answer for the chat's size, and this computer's GitHub login and git identity. The start takes each
+   * when it is fresh and asks again when it is not (`admitFor`, github.ts `startFieldsSoon`); nothing is sent to
+   * a machine, no folder is read and no model login is asked for before the person sends.
+   */
+  private warm(s: Session) {
+    if (s.threadId || (this.o.env ?? process.env).CMUX_CLOUD_V2_WARM_START === "off") return;
+    this.extras.warmStart();
+    // Answered with the team it was asked in: the person may switch teams in the app before sending.
+    const asked = this.t.span("warm.admit", () => this.admit(s.size).then(() => this.account.team));
+    asked.catch(() => {});
+    s.admitAhead = { size: s.size, at: Date.now(), asked };
+  }
+
+  /**
+   * Whether the plan lets a start of the chat's size in. The answer asked when the chat opened stands for
+   * `ADMIT_FRESH_MS` when it was yes and the size and the team are the same; a refusal, an older answer, another
+   * size or another team is asked again now, so what the person is told is the plan as it is. The control plane decides again when it
+   * makes the machine, whatever was answered here.
+   */
+  private async admitFor(s: Session): Promise<void> {
+    const ahead = s.admitAhead;
+    s.admitAhead = undefined;
+    if (ahead && ahead.size === s.size && Date.now() - ahead.at < ADMIT_FRESH_MS) {
+      try {
+        if ((await ahead.asked) === this.account.team) return;
+      } catch {
+        // Asked again: the refusal said is today's.
+      }
+    }
+    await this.admit(s.size);
   }
 
   /**
@@ -517,6 +643,49 @@ export class Bridge {
     return s;
   }
 
+  private includedOffers?: { at: number; offers: { agent: string; model: string; name?: string; efforts?: string[]; defaultEffort?: string }[] };
+  /**
+   * Whether a picked model is one the plan includes (the control plane's offer). Included models are named by their
+   * provider (`particle-ai/particle-1`), so a harness's own model names are never asked about.
+   */
+  private async includedPick(agent: string, model: string): Promise<boolean> {
+    const name = model.startsWith(`${agent}/`) ? model.slice(agent.length + 1) : model;
+    if (!name.includes("/")) return false;
+    if (!this.includedOffers || Date.now() - this.includedOffers.at > 60_000) {
+      await this.readIncludedOffers();
+    }
+    return this.includedOffers!.offers.some((o) => o.agent === agent && o.model === name);
+  }
+
+  private async readIncludedOffers() {
+    const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown; name?: unknown; efforts?: unknown; default_effort?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
+    const offers = (Array.isArray(said?.offer) ? said.offer : []).flatMap((o) =>
+      typeof o.agent === "string" && typeof o.model === "string"
+        ? [
+            {
+              agent: o.agent,
+              model: o.model,
+              ...(typeof o.name === "string" && o.name ? { name: o.name } : {}),
+              ...(Array.isArray(o.efforts) && o.efforts.every((e) => typeof e === "string") && o.efforts.length ? { efforts: o.efforts as string[], defaultEffort: typeof o.default_effort === "string" ? o.default_effort : (o.efforts[0] as string) } : {}),
+            },
+          ]
+        : [],
+    );
+    this.includedOffers = { at: Date.now(), offers };
+  }
+
+  /**
+   * The reasoning levels of an included model (the control plane's offer), or undefined for any other model. The
+   * agent that runs it offers none for a model it does not know, so the Effort picker lists these; the pick is the
+   * thread's effort, which the model route names on every call.
+   */
+  private async includedEfforts(agent: string, model: string | undefined): Promise<{ efforts: string[]; defaultEffort: string } | undefined> {
+    if (!model || !model.includes("/")) return undefined;
+    if (!this.includedOffers || Date.now() - this.includedOffers.at > 60_000) await this.readIncludedOffers();
+    const hit = this.includedOffers!.offers.find((o) => o.agent === agent && o.model === model);
+    return hit?.efforts ? { efforts: hit.efforts, defaultEffort: hit.defaultEffort! } : undefined;
+  }
+
   /**
    * Modes, models and config options as cmux's pickers read them. Before the thread exists
    * they are the harness's defaults and lists as machines report them; once it runs, the
@@ -540,8 +709,13 @@ export class Bridge {
       if (infos.length) models.unshift(...of(s.agent, mine?.name ?? s.agent, mine?.options?.models));
       else models = (this.o.models ?? []).map((id) => ({ id, name: id }));
     }
-    const has = (id: string) => models.some((m) => m.id === id);
     const picked = (started ? o?.model : undefined) ?? s.model ?? o?.model ?? undefined;
+    // The plan's included models are listed with the agents that run them, before a chat starts and after: a chat
+    // on one of them can then move to another (the same route serves them all).
+    if (!this.includedOffers || Date.now() - this.includedOffers.at > 60_000) await this.readIncludedOffers();
+    const runs = started ? [s.agent] : [s.agent, ...infos.filter((h) => h.available).map((h) => h.id)];
+    models = withIncludedModels(models, this.includedOffers?.offers ?? [], runs);
+    const has = (id: string) => models.some((m) => m.id === id);
     // A configured list (no harness reported) has bare ids; every other id names its agent.
     const idOf = (m: string) => (has(m) && !has(`${s.agent}/${m}`) ? m : `${s.agent}/${m}`);
     let model = picked !== undefined ? idOf(picked) : has(`${s.agent}/default`) ? `${s.agent}/default` : models[0]?.id;
@@ -558,8 +732,14 @@ export class Bridge {
     // The chat's pick is a composer mode or the harness's own id; the picker shows the harness's.
     const mode = [started ? o?.mode : undefined, o?.modeAliases?.[s.mode], s.mode, o?.mode].find((id) => id && modes.some((m) => m.id === id)) ?? modes[0]!.id;
 
-    const efforts = o ? (o.efforts ?? []).map((e) => ({ value: e.id, name: e.name })) : EFFORTS.map((e) => ({ value: e, name: e }));
-    const effort = (started ? o?.effort : undefined) ?? s.effort ?? o?.effort ?? "medium";
+    // An included model's levels are its own (the offer's), named as levels are; its pick is the session's.
+    const own = await this.includedEfforts(s.agent, picked);
+    const efforts = own
+      ? own.efforts.map((e) => ({ value: e, name: e.charAt(0).toUpperCase() + e.slice(1) }))
+      : o
+        ? (o.efforts ?? []).map((e) => ({ value: e.id, name: e.name }))
+        : EFFORTS.map((e) => ({ value: e, name: e }));
+    const effort = own ? (s.effort && own.efforts.includes(s.effort) ? s.effort : own.defaultEffort) : ((started ? o?.effort : undefined) ?? s.effort ?? o?.effort ?? "medium");
     const select = (id: string, name: string, category: string, value: string, values: { value: string; name: string }[]) => ({
       id,
       name,
@@ -595,6 +775,9 @@ export class Bridge {
         // What kind of machine the chat is on: its size by name and in numbers, for the page's machine card.
         size: { id: s.size, ...SIZES[s.size] },
         terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}` : null,
+        // The same terminal as argv: a host that knows it runs it as the tab's program and types nothing.
+        // The machine is named too when known: the terminal then opens without asking which machine the chat is on.
+        terminalArgv: s.threadId && this.o.terminalArgv ? [...this.o.terminalArgv, "--thread", s.threadId, ...(s.thread?.machineId ? ["--machine", s.thread.machineId] : [])] : null,
         browser: this.browserRoute(s),
         // A start Cloud refused by a rule the page has a card for (sign in, a plan, a size, a limit): its code,
         // words and details, as the control plane said them (protocol ext/plan.ts).
@@ -615,12 +798,13 @@ export class Bridge {
     const machine = s.thread?.machineId;
     if (!machine) return null;
     const known = this.browser.known(machine, this.browserPort);
-    if (known) return { ...known, machine };
+    if (known) return { ...known, machine, ...(this.egressYes.has(machine) ? { egress: true as const } : {}) };
     if (!this.browserAsked.has(machine)) {
       this.browserAsked.add(machine);
-      void this.browser.route(machine).then(
-        (route) => {
+      void Promise.all([this.browser.route(machine), this.egress(machine)]).then(
+        ([route, egress]) => {
           this.browserPort = route.port;
+          if (egress) this.egressYes.add(machine);
           this.announce(s);
         },
         (e) => this.log(`browser: no proxy: ${(e as Error).message}`),
@@ -653,6 +837,9 @@ export class Bridge {
    */
   private refusalOf(e: unknown): Refusal | undefined {
     if (!(e instanceof CloudError)) return undefined;
+    // Cloud is off on the backend, or the API does not carry it: a start that failed and may pass later, in words
+    // of the bridge's own (the backend's name a switch and a route).
+    if (cloudOff(e)) return { code: "cloud_start_failed", message: CLOUD_OFF };
     const said = e.refusal ? gateRefusal({ code: e.refusal.code, message: e.message, ...(e.refusal.details ? { details: e.refusal.details } : {}) }) : undefined;
     if (said && said.code !== "not_signed_in") return said;
     if (said || e.status === 401) {
@@ -772,6 +959,11 @@ export class Bridge {
     s.thread = thread;
     s.agent = thread.agent;
     this.byThread.set(thread.id, s);
+    const repo = thread.repo ?? s.repo;
+    this.extras.github.bindThread(thread.id, {
+      sessionId: thread.sessionId,
+      repo: repo?.owner && repo?.name ? `${repo.owner}/${repo.name}` : null,
+    });
     this.persist(s);
   }
 
@@ -787,7 +979,7 @@ export class Bridge {
   }
 
   private persist(s: Session) {
-    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, configuring: _c, loading: _g, subscribed: _s, thread: _h, refusal: _r, admitted: _a, ...rec } = s;
+    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, configuring: _c, loading: _g, subscribed: _s, firstEventAt: _f, firstTextAt: _x, admitAhead: _d, thread: _h, refusal: _r, admitted: _a, ...rec } = s;
     this.store.put(id, rec);
   }
 
@@ -812,29 +1004,53 @@ export class Bridge {
     s.refusal = undefined;
     try {
       const { text, content } = promptParts(await this.rejoin(s, p.prompt));
-      await this.extras.beforePrompt(s as ExtSession);
+      await this.t.span("prompt.before", () => this.extras.beforePrompt(s as ExtSession, s.thread?.sessionId));
       if (!s.threadId) {
-        // Asked before anything is read or sent: a start the plan refuses brings no folder and makes no thread.
-        await this.admit(s.size);
+        // The start's reads run side by side: the plan's answer, this computer's GitHub login, the folder and
+        // the model login. A start the plan refuses still sends nothing and makes no thread: the folder it read
+        // meanwhile is dropped, and the login it read is forgotten.
+        const admitted = this.t.span("start.admit", () => this.admitFor(s));
+        admitted.catch(() => {});
+        const github = this.t.span("start.github", () => this.extras.githubFields());
+        github.catch(() => {});
+        // A chat picked onto a folder of one of the person's machines starts there: nothing of this computer is brought.
+        // A fork starts on its parent's machine, in its folder: it brings none either.
+        const brings = !s.repo && !s.forkOf && !s.start?.noFolder && !s.start?.machineCwd && bringsFolder(s.cwd, this.o.env ?? process.env);
+        const reading =
+          brings && s.cwd ? this.t.span("start.folder", () => folderStart(this.client, s.cwd!, (l) => this.log(l), { statePath: this.o.statePath, env: this.o.env })) : undefined;
+        reading?.catch(() => {});
+        // The person's own model login, as the first Cloud sends it with an agent's start (model-login.ts).
+        const login = this.t.span("start.login", () => this.logins.forStart(s.id, s.agent, s.model));
+        login.catch(() => {});
+        // The thread's events come over a socket: opened now, it is up by the time the thread exists.
+        void this.auth.ready(0).then((signedIn) => signedIn && s.turn === turn && this.connect());
+        try {
+          await admitted;
+        } catch (e) {
+          void reading?.then((f) => f.discard(), () => {});
+          this.logins.drop(s.id);
+          throw e;
+        }
         // Said at once: the page holds the start's answer until the chat is let in or refused (cloudV2.ts).
         s.admitted = true;
         this.announce(s);
-        const extra = await this.extras.startFields(s as ExtSession);
-        const forked = await this.forkContext(s);
-        // A chat picked onto a folder of one of the person's machines starts there: nothing of this computer is brought.
-        const brings = !s.repo && !s.forkOf && !s.start?.noFolder && !s.start?.machineCwd && bringsFolder(s.cwd, this.o.env ?? process.env);
-        // Reading the folder comes before the thread exists: the start card shows its folder step meanwhile.
+        // Reading the folder comes before the thread exists. It is not said as the start's `folder` stage: the card's
+        // steps only go forward, so the machine's whole wait (the stage the thread says next) was shown as the folder's.
         if (brings) {
-          s.stage = "folder";
+          s.stage = "prepare";
           this.announce(s);
         }
+        // A machine or a snapshot picked for the start is woken or booted only once the plan has let the start in.
+        const extra = await this.t.span("start.fields", async () => this.extras.startFields(s as ExtSession, await github));
+        const forked = await this.forkContext(s);
         let folder: Awaited<ReturnType<typeof folderStart>> | undefined;
         try {
-          folder = brings && s.cwd ? await folderStart(this.client, s.cwd, (l) => this.log(l), { statePath: this.o.statePath, env: this.o.env }) : undefined;
+          folder = await reading;
         } catch (e) {
           // A folder Cloud cannot bring (too big, unreadable) is the chat's answer in its own words, with what to
           // do next: as a failed request the pane drew only "ran into a problem" over them.
           if (!(e instanceof FolderError)) throw e;
+          this.logins.drop(s.id);
           s.stage = undefined;
           this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: e.message } });
           this.endTurn(s, "end_turn");
@@ -864,20 +1080,23 @@ export class Bridge {
           ...extra,
           ...(forked ? { context: forked } : {}),
         };
-        // The person's own model login, as the first Cloud sends it with an agent's start (model-login.ts).
-        const credentials = await this.logins.forStart(s.id, s.agent, s.model);
+        // The account's token reaches the model route before the thread's first model call.
+        this.sendAccountToken(this.accountToken);
+        const credentials = await login;
         if (stopped()) {
           s.stage = undefined;
           this.endTurn(s, "cancelled");
           return done;
         }
-        const thread = await this.client.createThread(credentials ? ({ ...req, credentials } as CreateThreadRequest) : req);
+        const thread = await this.t.span("start.create", () => this.client.createThread(credentials ? ({ ...req, credentials } as CreateThreadRequest) : req));
         this.logins.started(s.id, thread.id);
         void folder?.send();
-        this.extras.started(thread, extra);
+        this.extras.started(thread, extra, s.repo);
         s.threadId = thread.id;
         s.thread = thread;
         s.agent = thread.agent;
+        // The thread's own first stage, until its events say where it is.
+        if (s.stage === "prepare") s.stage = "machine";
         this.byThread.set(thread.id, s);
         this.persist(s);
         this.subscribe(s, 0);
@@ -885,9 +1104,13 @@ export class Bridge {
         if (turn.cancelled) void this.client.cancel(thread.id).catch(() => {});
       } else {
         // Events of earlier turns are already shown: only what follows this prompt is new.
-        if (!s.subscribed) this.subscribe(s, await this.within(this.lastSeq(s), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread"));
-        // A control plane that restarted since the start holds no login for this thread: it gets it again first.
-        await this.logins.deliver(s.id, s.threadId, s.agent, s.model);
+        const seen = s.subscribed ? undefined : this.t.span("prompt.last_seq", () => this.within(this.lastSeq(s), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread"));
+        seen?.catch(() => {});
+        // A control plane that restarted since the start holds no login for this thread: it gets it again first,
+        // while the thread's place in its log is read.
+        const delivered = this.t.span("prompt.login", () => this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
+        if (seen) this.subscribe(s, await seen);
+        await delivered;
         await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
       }
     } catch (e) {
@@ -1047,11 +1270,33 @@ export class Bridge {
 
   // ---------- control plane -> cmux ----------
 
+  /** Opens the socket the threads' events come over, once: a start opens it before its thread exists. */
+  private connect() {
+    if (!this.live) {
+      this.live = this.client.live(
+        (m) => this.onControl(m),
+        (state) => {
+          if (state === "open") this.registerGithubProxies();
+        },
+      );
+    }
+  }
+
+  /** Announces this bridge's live socket as the Mac reverse proxy for any threads opted into it. */
+  private registerGithubProxies() {
+    const regs = this.extras.github.proxyRegistrations();
+    if (!regs.length) return;
+    this.connect();
+    for (const body of regs) {
+      this.live!.send({ op: "ext", ns: GITHUB_NS, type: "proxy.register", body });
+    }
+  }
+
   private subscribe(s: Session, since: number) {
-    if (!this.live) this.live = this.client.live((m) => this.onControl(m));
+    this.connect();
     s.subscribed = true;
     if (since > s.lastSeq) s.lastSeq = since;
-    this.live.send({ op: "sub", threadId: s.threadId!, since });
+    this.live!.send({ op: "sub", threadId: s.threadId!, since });
   }
 
   private onControl(m: FromControl) {
@@ -1078,8 +1323,22 @@ export class Bridge {
         if (!s) return;
         const was = s.thread;
         s.thread = m.thread;
+        const repo = m.thread.repo ?? s.repo;
+        this.extras.github.bindThread(m.thread.id, {
+          sessionId: m.thread.sessionId,
+          repo: repo?.owner && repo?.name ? `${repo.owner}/${repo.name}` : null,
+        });
         if (was?.status !== m.thread.status || was?.machineId !== m.thread.machineId) this.announce(s);
         if (m.thread.status === "error" && s.turn) this.endTurn(s, "error");
+        return;
+      }
+      case "ext": {
+        if (m.ns === GITHUB_NS && m.type === "proxy.request") {
+          const req = m.body as GithubProxyRequest;
+          void this.extras.github.handleProxyRequest(req).then((res) => {
+            this.live?.send({ op: "ext", ns: GITHUB_NS, type: "proxy.response", id: m.id, body: res });
+          });
+        }
         return;
       }
       case "error": {
@@ -1107,6 +1366,14 @@ export class Bridge {
       return;
     }
     const live = how === "live";
+    if (live && !s.firstEventAt) {
+      s.firstEventAt = Date.now();
+      this.t.mark("relay.first_event");
+    }
+    if (live && ev.t === "text" && !s.firstTextAt) {
+      s.firstTextAt = Date.now();
+      this.t.mark("relay.first_text");
+    }
     switch (ev.t) {
       case "user":
         if (ev.steer && ev.id && live && s.turn) s.steers.add(ev.id);
@@ -1608,18 +1875,32 @@ function optionKind(id: string, label: string): string {
 const MACHINE_DELETED = "cloud_machine_deleted";
 /** Defaults of `loadWaitMs` and `wakeWaitMs`. The control plane gives a machine that must wake 60 s twice over. */
 const LOAD_WAIT_MS = 20_000;
+/** How long the plan's yes, asked when a chat opened, stands for its start (bridge.ts `admitFor`). */
+const ADMIT_FRESH_MS = 20_000;
 /** How long a chat being reopened waits for cmux's sign-in to be readable. */
 const SIGN_IN_WAIT_MS = 25_000;
 const WAKE_WAIT_MS = 150_000;
 
+const CLOUD_OFF = "Cloud is not available right now";
+
+/**
+ * Whether the backend is there and Cloud is not: switched off on it (404 `cloud_v2.off`), or an API that does not
+ * carry it yet (its own 404 for a route it lacks: `route.not_found`, or an error object where Cloud answers a string).
+ */
+function cloudOff(e: unknown): boolean {
+  return e instanceof CloudError && e.status === 404 && (e.refusal?.code === "cloud_v2.off" || e.refusal?.code === "route.not_found" || e.message === "[object Object]");
+}
+
 function cloudMessage(e: unknown, baseUrl: string, how: "token" | "account" | "signed-out" = "token"): string {
   if (e instanceof CloudError && e.status === 401) {
-    if (how === "signed-out") return "Sign in to cmux to use Cloud v2";
-    return how === "account" ? "Cloud v2 did not accept this cmux account" : "Cloud v2 refused the sign-in (check the token)";
+    if (how === "signed-out") return "Sign in to cmux to use Cloud";
+    return how === "account" ? "Cloud did not accept this cmux account" : "Cloud refused the sign-in (check the token)";
   }
+  if (cloudOff(e)) return CLOUD_OFF;
   if (e instanceof CloudError) return e.message;
   const m = e instanceof Error ? e.message : String(e);
-  if (!/connect|ECONNREFUSED|fetch/i.test(m)) return m;
-  // The placeholder production URL (config.ts PRODUCTION_URL): there is no hosted Cloud v2 yet.
-  return backendMissing(baseUrl) ? "Cloud is not available in this build yet" : `Cloud v2 is not reachable at ${baseUrl}`;
+  if (!/connect|ECONNREFUSED|ENOTFOUND|fetch/i.test(m)) return m;
+  // Nothing answered at the address. A control plane on this computer is a developer's: its address helps. Any
+  // other is said without an address or a version, which mean nothing to the person.
+  return /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(baseUrl) ? `Cloud is not reachable at ${baseUrl}` : CLOUD_OFF;
 }

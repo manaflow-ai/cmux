@@ -104,7 +104,7 @@ extension AgentPaneRequest {
              "chat.leftoverTaken", "pane.checkpointAvailability", "pane.composerFilled", "pane.commandAvailability",
              "pane.framePacing", "pane.setRemoteControl", "pane.noticeAction", "pane.clientReady", "pane.painted",
              "pane.renderFailed", "pane.inputEchoed", "pane.launchSettle", "pane.renderRate", "tab.typeAhead", "harness.update",
-             "acpmux.restart", "harness.restart", "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched",
+             "acpmux.restart", "harness.restart", "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched", "newTab.viewShown",
              "newTab.context", "newTab.cloudPick", "newTab.warm", "newTab.setTemplate", "tab.jump", "project.browse",
              "sandbox.state", "cloud.handoffTurn", "cloud.signInCancel", "cloud.signIn", "sandbox.run", "workspace.chooseFolder",
              "chat.folder.choose", "machine.share.self", "chat.attach.choose", "chat.attach.external", "workspace.useFolder",
@@ -224,7 +224,10 @@ extension AgentPaneRequest {
                     guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
                     open.machine = machine
                 }
-                if kind == .terminal { open.cloudTerminal = AgentPaneOpenTabMachine.terminalName(params: params) }
+                if kind == .terminal {
+                    open.cloudTerminal = AgentPaneOpenTabMachine.terminalName(params: params)
+                    open.cloudProgram = AgentPaneOpenTabMachine.terminalProgram(params: params)
+                }
                 self = .openTab(open)
             } else {
                 self = .unsupported(method)
@@ -274,6 +277,11 @@ extension AgentPaneRequest {
                 // A permission mode picked for a new chat (newChatMode.ts): kept past the launch.
                 var pick = AgentPaneRememberedPick(agent: "")
                 pick.newChatMode = mode
+                self = .rememberNewTab(pick)
+            } else if let repo = AgentPaneLastPicks.AddedRepo(params?["addedRepo"]) {
+                // A GitHub repository added as a project (addedRepos.ts): the folder menu lists it past the launch.
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.addedRepo = repo
                 self = .rememberNewTab(pick)
             } else if params?["harnessHint"] as? String == "dismissed" {
                 // Integrate a harness dismissed for good (a page choice like the agent pick).
@@ -331,6 +339,7 @@ extension AgentPaneRequest {
         case "cloud.startChat": self = AgentPaneCloudStart(params: params).map(Self.cloudStartChat) ?? .unsupported(method)
         case "cloud.repickChat": self = AgentPaneCloudRepick(params: params).map(Self.cloudRepickChat) ?? .unsupported(method)
         case "cloud.answerStart": self = AgentPaneCloudAnswer(params: params).map(Self.cloudAnswerStart) ?? .unsupported(method)
+        case "cloud.inference.consent": self = AgentPaneInferenceConsent(params: params).map(Self.cloudInferenceConsent) ?? .unsupported(method)
         case "share.op":
             // As `action.run`: a `session` that is there must be a usable id, never dropped.
             let session = params?["session"].map { $0 as? String }

@@ -39,6 +39,20 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         image.glyph = NSImage.icon(.computeruseClick, size: Self.side(star: star))
     }
 
+    /// From the pointer's plate to the star's in the bar's stack: Chrome's 2 pt between two location bar buttons,
+    /// half the stack's own spacing (Lucas 2026-12-05: "make the icons closer together"). The two plates never
+    /// overlap: both can show at once, the pointer's while Annotate Page is on and the star's under the pointer
+    /// ("they are literally inside each other").
+    static let starSpacing: CGFloat = 2
+    /// The room after `view` in the stack `stack` of the bar's trailing buttons.
+    static func spacing(after view: NSView, in stack: NSStackView) -> CGFloat {
+        (view is AnnotatePageButton || view is CloudEgressButton) ? starSpacing : stack.spacing
+    }
+    private func applySpacing() {
+        guard let stack = superview as? NSStackView, stack.arrangedSubviews.contains(self) else { return }
+        stack.setCustomSpacing(Self.starSpacing, after: self)
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -57,7 +71,10 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         setAccessibilityIdentifier("cmux.browser.annotatePage")
         toolTip = Strings.toolbarDesignMode
         hover = PointerHover(self) { [weak self] _ in self?.paintFill(animated: true) }
-        density.update { [weak self] in self?.applyImage(star: OmnibarStyle.starIconSize) }
+        density.update { [weak self] in
+            self?.applyImage(star: OmnibarStyle.starIconSize)
+            self?.applySpacing()
+        }
         density.start()
     }
 
@@ -99,6 +116,7 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        applySpacing()
         hover?.refresh()
         if window != nil { needsDisplay = true }
     }

@@ -188,10 +188,9 @@ class WorkflowShape(unittest.TestCase):
                         "'ubuntu-24.04' || "), runner)
                     self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runner)
                     self.assertNotIn("needs.", runner)
-                    # The one input a runner reads: pr-router.yml's overflow pick for the heavy jobs that never ask
-                    # the controller (scripts/ci/fast_gates_runner.py, tests/test_ci_fast_gates_runner.py), right
-                    # before the cmux-linux fallback; empty keeps cmux-linux.
-                    self.assertNotIn("inputs.", runner.replace("|| inputs.linux_runner || 'cmux-linux' }}", ""))
+                    # No runner reads an input: the overflow picker (fast_gates_runner.py) is gone (CI v2 R2, RFD 0106
+                    # step 8); the controller places every cmux-linux job.
+                    self.assertNotIn("inputs.", runner)
                     # #48644 (2026-11-23): every own-branch Linux job, the write-token ones too, takes the one
                     # cmux-linux label; only the fork branch reads a variable.
                     self.assertTrue(runner.endswith("|| 'cmux-linux' }}"), runner)
@@ -1055,6 +1054,13 @@ class WorkflowShape(unittest.TestCase):
         # The bound covers that 457 s reset after a first gap, inside the light jobs' 15 minutes.
         self.assertGreaterEqual(wait, 457 + 300)
         self.assertIn("CI_POOL_TOKEN_1", post["env"]["POOL_TOKENS"])
+        # 2026-11-25 to 11-27 the secrets were never set and POOL_TOKENS ran empty, unseen (job 140219559972): an empty
+        # pool says so on every run; a set one says nothing.
+        done, _ = run_post('[[ "$*" == *statuses/* ]] && exit 0; exit 1', POOL_TOKENS=" ")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("::warning title=CI pool tokens::POOL_TOKENS is empty", done.stdout)
+        done, _ = run_post('[[ "$*" == *statuses/* ]] && exit 0; exit 1', POOL_TOKENS="pool1 pool2")
+        self.assertNotIn("CI pool tokens", done.stdout)
 
     def test_web_tools_install_only_for_web_changes_or_the_webviews_checks(self):
         steps = job(workflow())["steps"]
@@ -2092,6 +2098,9 @@ class ScriptBehavior(unittest.TestCase):
 FAKE_BUN = textwrap.dedent("""\
     #!/bin/sh
     if [ "$1" = install ]; then [ -n "$BUN_LOG" ] && pwd -P >> "$BUN_LOG"; exit 0; fi
+    if [ "$2" = check:bundle-matrix ] && [ -n "$BUNDLE_LOG" ]; then
+        printf '%s\\n' "$*" >> "$BUNDLE_LOG"
+    fi
     f="findings/$2"
     [ -s "$f" ] || { echo "$2: ok"; exit 0; }
     echo "$2: found"; cat "$f"; exit 1
@@ -2136,6 +2145,10 @@ class PrTier(unittest.TestCase):
 
 
 class GateBudget(unittest.TestCase):
+    def setUp(self):
+        # A run_gate that fails to stop the gate would leave it and its child blocked on signal.pause() forever.
+        process_gone.tagged(self)
+
     def test_a_gate_past_the_budget_is_stopped_with_its_children(self):
         module = load(SCRIPT)
         with tempfile.TemporaryDirectory() as tmp:
@@ -2437,9 +2450,22 @@ class WebviewsChecksGate(unittest.TestCase):
         return commit(self.repo, files, message)
 
     def gate(self, base: str) -> subprocess.CompletedProcess:
-        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CMUX_HEAVY_POOL_DIR": str(self.tmp / "pool")}
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CMUX_HEAVY_POOL_DIR": str(self.tmp / "pool"),
+               "BUNDLE_LOG": str(self.tmp / "bundle.log")}
         return subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--base", base, "--repo", str(self.repo)],
                               capture_output=True, text=True, env=env)
+
+    def test_matrix_reuses_the_prepared_dependencies_on_both_trees(self):
+        red = {"check:bundle-matrix": "  src/a.ts: duplicate binding\n"}
+        self.findings(red, "red base")
+        # The runner needs the matrix script on the base to retry and attribute its finding.
+        base = commit(self.repo, {"scripts/ci/web-bundle-matrix.sh": ""}, "base with the matrix")
+        self.findings(red, "merge")
+        result = self.gate(base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("check:bundle-matrix fails on the base", result.stdout)
+        self.assertEqual((self.tmp / "bundle.log").read_text().splitlines(),
+                         ["run check:bundle-matrix --no-install"] * 2)
 
     def test_a_tool_killed_on_the_merge_and_the_base_is_an_infra_red_not_a_finding(self):
         # #68407's push, 2026-11-30: the cgroup's OOM killer stopped tsgolint on the merge and on the base; the two
@@ -3474,21 +3500,25 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
             self.assertIn(phase, ctrl[0]["run"])
             self.assertIn(opt_out, ctrl[0]["if"])
             self.assertIn("Actions fallback", ctrl[0]["run"])
+            if job_name == "compile-rust":
+                # The dispatch (landing verdict) reads the controller too, on the head and base resolve chose.
+                self.assertIn("github.event_name == 'workflow_dispatch'", ctrl[0]["if"])
+                self.assertIn("needs.resolve.outputs.head_sha", ctrl[0]["env"]["HEAD_SHA"])
+                self.assertIn("needs.resolve.outputs.base", ctrl[0]["env"]["BASE_SHA"])
+                self.assertIn("inputs.pr", ctrl[0]["env"]["PR"])
 
         guard_steps = [s for s in fg["jobs"]["static-checks"]["steps"]
                        if "fast_gate_static_checks.py" in s.get("run", "")]
         self.assertEqual(len(guard_steps), 1)
         self.assertIn("steps.controller.outputs.verdict != 'pass'", guard_steps[0]["if"])
 
+        # cmux-tui-spec.yml's clippy job reads no controller verdict: a controller pass skipped its clippy step, and
+        # with it the draw ratchet, frame work contracts, changed-module tests and host identity tests, which the
+        # controller's clippy-changed mode (scripts/ci/feat-parity-check.sh) does not run (job 145868679609).
+        # tests/test_ci_tui_clippy_skipped_stops_job.py keeps that step unconditional.
         tui_spec = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-spec.yml").read_text())
         ts_steps = tui_spec["jobs"]["clippy"]["steps"]
-        ctrl = [s for s in ts_steps if s.get("id") == "controller"]
-        self.assertEqual(len(ctrl), 1)
-        self.assertIn("fast-clippy-changed", ctrl[0]["run"])
-        self.assertIn("CI_TUI_SPEC_CLIPPY_CONTROLLER", ctrl[0]["if"])
-        clippy = [s for s in ts_steps if s.get("id") == "clippy"]
-        self.assertEqual(len(clippy), 1)
-        self.assertIn("steps.controller.outputs.verdict != 'pass'", clippy[0]["if"])
+        self.assertEqual([s for s in ts_steps if s.get("id") == "controller"], [])
 
     def test_feat_parity_check_declares_static_checks_and_compile_rust(self):
         text = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()

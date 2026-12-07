@@ -177,8 +177,9 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         while !done(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
     }
 
+    /// Lets every pending hop run, for checks that nothing changes.
     func drain() async {
-        for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(2)) }
+        for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(2)) } // test: a window for a hop that must not come; load only shortens it
     }
 
     /// The user's report: two Macs online, and only the one whose workspace was

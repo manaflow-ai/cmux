@@ -21,7 +21,7 @@ import { failedRowOf, failedRowTrustRetry } from "../failedRowTrustRetry";
 import { postNative, hasNativeHost } from "../native";
 import { resendToastAvoidance } from "../toastAvoidance";
 import { NativeError } from "../nativeError";
-import { errorMessage, isStartCancelled, knownRefusalText, startCancelled } from "../transportErrors";
+import { errorMessage, isStartCancelled, knownRefusalText, startCancelled, switchFailedText } from "../transportErrors";
 import { pageHostClient, startHostEvents } from "../pageHost";
 import { newTabHost, type NewTabHost } from "../newTabModel";
 import { setDeviceChats } from "../newtab/deviceChats";
@@ -31,6 +31,7 @@ import { setAttentionTabs } from "../needsYou/attentionTabs";
 import { openHarnessesPage } from "../harnesses/harnessesPage";
 import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab } from "../newtab/adoption";
 import { markMockPage, publishSessions } from "../newtab/chatStore";
+import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
@@ -56,6 +57,9 @@ import { paneContext } from "../paneContext";
 import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
 import { reloadModelCatalog } from "../modelCatalogHost";
 import { type HarnessSwitch, lastOfferedModel, type SwitchPort, type SwitchView } from "../harnessSwitch";
+import { harnessAccess } from "../harnessAccess";
+import type { NewChatModeBucket } from "../newChatMode";
+import { modeBucket } from "./modeBucket";
 import type { NewChatPrewarm } from "../newChatPrewarm";
 import type { CloudTypingPrewarm } from "../cloudTypingPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
@@ -468,6 +472,7 @@ export type PaneSnapshotArgs = {
   runPendingAdoption: React.RefObject<() => void>;
   freshRef: React.RefObject<boolean>;
   inheritedFolderRef: React.MutableRefObject<string | undefined>;
+  modeForRef?: React.RefObject<(bucket: NewChatModeBucket, harness: string | undefined) => string | undefined>;
   setHandedFolder: React.Dispatch<React.SetStateAction<string | undefined>>;
   automationPick: React.RefObject<((cwd: string) => void) | undefined>;
   automationCompose: React.RefObject<AutomationCompose | undefined>;
@@ -614,6 +619,7 @@ export function paneSnapshotEffect({
   runPendingAdoption,
   freshRef,
   inheritedFolderRef,
+  modeForRef,
   setHandedFolder,
   automationPick,
   automationCompose,
@@ -687,8 +693,9 @@ export function paneSnapshotEffect({
         if ((directClient.current?.selectedSession ?? "") !== cloudTool.sessionId) return;
         const rendered = paletteCommands.current;
         if (rendered.sessionId !== cloudTool.sessionId) return;
-        const open = rendered.commands[CLOUD_V2_TOOL_COMMANDS[cloudTool.tool]] as ((url?: string) => void) | undefined;
-        open?.(cloudTool.url);
+        // One argument: a browser's address, or the command a terminal runs first.
+        const open = rendered.commands[CLOUD_V2_TOOL_COMMANDS[cloudTool.tool]] as ((arg?: string) => void) | undefined;
+        open?.(cloudTool.tool === "terminal" ? cloudTool.run : cloudTool.url);
         return;
       }
       // Native palette rows carry the session id focused when queued. Handle them after the render
@@ -1760,10 +1767,11 @@ export function paneSnapshotEffect({
       });
       connectedAt = Date.now();
       // A mock session is not one the host can reopen.
-      const persistSession = (sessionId?: string) =>
-        sessionId && !mock
-          ? callNative("chat.persistSession", { sessionId }).catch(() => undefined)
-          : Promise.resolve();
+      const persistSession = (sessionId?: string) => {
+        if (!sessionId || mock) return Promise.resolve();
+        markDocumentBecameChat();
+        return callNative("chat.persistSession", { sessionId }).catch(() => undefined);
+      };
       // A chat this client adopts later (live-chat choice, adopt retried after Trust).
       client.onAdopted = (sessionId) => void persistSession(sessionId);
       /// Opens a chat this one made in its own tab (`chat.openTab`); false when the host opens none.
@@ -2266,7 +2274,7 @@ export function paneSnapshotEffect({
           }
           // Posted before the pick's own, with no wait: a later pick still persists last.
           leaving?.leave();
-          await persistSession(selected);
+          void persistSession(selected);
           return selected;
         },
         "chat.select": async ({ sessionId }) => {
@@ -2283,7 +2291,7 @@ export function paneSnapshotEffect({
           }
           // Posted before the pick's own, with no wait: a later pick still persists last.
           leaving?.leave();
-          await persistSession(selected);
+          void persistSession(selected);
           return selected;
         },
         // A pick of another harness is a switch: drawn now, started behind it.
@@ -2403,10 +2411,21 @@ export function paneSnapshotEffect({
                     ),
                   )
                 : {};
-            return harnessSwitch.switchTo(String(harness), chosen, {
+            // The mode last picked for this harness in this bucket (newChatMode.ts), validated against
+            // its own modes (harnessAccess.ts): restored only when switching from another harness.
+            const targetHarness = String(harness);
+            const bucket = snapshotRef.current ? modeBucket(snapshotRef.current) : undefined;
+            const rememberedMode =
+              bucket && modeForRef?.current
+                ? harnessAccess(targetHarness, catalogRef.current, harnessProfiles, {
+                    remembered: modeForRef.current(bucket, targetHarness),
+                  })?.current
+                : undefined;
+            return harnessSwitch.switchTo(targetHarness, chosen, {
               deferred: deferred === true,
               ...(picked ? { model: picked } : {}),
               ...(Object.keys(held).length > 0 ? { options: held } : {}),
+              ...(rememberedMode ? { rememberedMode } : {}),
             });
           }
           harnessSwitch.cancel();
@@ -2516,9 +2535,6 @@ export function paneSnapshotEffect({
           );
         },
         "chat.recap.dismiss": async ({ rowId, key }) => client.dismissRecap(String(rowId), String(key)),
-        // The prompt coach card's × (conversation/PromptCoachCard.tsx).
-        "chat.coach.dismiss": async ({ rowId, sessionId }) =>
-          client.dismissPromptCoach(String(rowId), String(sessionId)),
         // Accept or Dismiss on a memory offer's facts (conversation/MemoryOfferCard.tsx).
         "chat.memory.resolve": async ({ offerId, accept, dismiss }) =>
           client.resolveMemory(
@@ -2923,17 +2939,38 @@ export function paneSnapshotEffect({
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
         // question or tab. Resolves once acpmux took the message; rejects on fork or send failure so
         // the composer keeps the message.
-        "chat.switchModel": async ({ harness, model, effort, fast, text, attachments, gesture }) => {
+        "chat.switchModel": async ({ harness, model, effort, fast, mode, text, attachments, gesture }) => {
           harnessSwitch.cancel();
+          // The held mode (forkHold.ts `mode`: the access chip's pick for this harness, else its last
+          // one) takes its gesture ticket now, in the send's handler, as a held start mode does.
+          const heldMode = typeof mode === "string" && mode ? mode : undefined;
+          const modeTicket = heldMode
+            ? postNative<{ ticket?: string }>("transport.gesture", {
+                intent: { method: "session/set_mode", params: { modeId: heldMode } },
+              })
+                .then((reply) => reply?.ticket)
+                .catch(() => undefined)
+            : undefined;
           const forked = await client.forkTo({
             harness: String(harness),
             ...(typeof model === "string" && model ? { model } : {}),
           });
           // l10n-allow: the composer's promise only; it keeps the text and never shows this.
           if (client.selectedSession !== forked) throw new Error("the fork is not shown");
-          // Persist the tab's new session and apply held effort/Fast in parallel before the first message.
+          // Persist the tab's new session and apply held mode/effort/Fast in parallel before the first
+          // message. A refused mode is said in the chat; the message still goes.
+          const alreadyInHeldMode = !!heldMode && client.shownSession()?.modeId === heldMode;
           await Promise.all([
             persistSession(forked),
+            ...(heldMode && modeTicket && !alreadyInHeldMode
+              ? [
+                  modeTicket.then((ticket) =>
+                    setMode(heldMode, ticket).catch((error: unknown) =>
+                      client.notice(switchFailedText("mode", heldMode, error)),
+                    ),
+                  ),
+                ]
+              : []),
             ...(typeof effort === "string" && effort
               ? [client.setConfig(HELD_EFFORT_ID, effort).catch(() => undefined)]
               : []),

@@ -1,13 +1,34 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync, writeSync, rmSync } from "node:fs";
 import { totalmem, userInfo } from "node:os";
 import { join } from "node:path";
-import type { FolderProjection, FolderTransport, MachineFolderProjectRequest, MachineFolderRestoreResponse, ProjectedEntry, ProjectionChanges, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_MAX_BYTES, FOLDER_MAX_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import type {
+  FolderProjection,
+  FolderTransport,
+  MachineFolderProjectRequest,
+  MachineFolderRestoreResponse,
+  ProjectedEntry,
+  ProjectionFetch,
+  ProjectionListing,
+  ProjectionWalk,
+  ProjectionBulk,
+  ProjectionChanges,
+} from "@cloud-ts/protocol/ext/folder";
+import {
+  FOLDER_MAX_BYTES,
+  FOLDER_MAX_FILES,
+  PROJECTION_FETCH_MS,
+  PROJECTION_FORGOT_PATHS,
+  PROJECTION_READ_BYTES,
+  PROJECTION_BULK_FILE_BYTES,
+  PROJECTION_BULK_FILES,
+} from "@cloud-ts/protocol/ext/folder";
 import { watchResume } from "../boot.ts";
-import { controlIdentity } from "../identity.ts";
+import { controlHttpBase, controlIdentity } from "../identity.ts";
 import { ERRNO, P9Error, type P9Node, type P9Tree, serveP9 } from "./projection-9p.ts";
 import { serveNfs4 } from "./projection-nfs4.ts";
+import { startHydration } from "./projection-hydrate.ts";
+import { chatFolderPath } from "./home-path.ts";
 import type { MachineApi } from "./types.ts";
 
 // The machine's half of a projected folder (protocol/src/ext/folder.ts): a folder of the
@@ -92,6 +113,44 @@ const IDLE_MS = 60_000;
 const STALE_RETRY_MS = 5000;
 
 /**
+ * Files fetched before anything reads them, the moment a listing names them: what git and an agent read, one
+ * after another, the first time they look at a folder. A repository with thousands of branches keeps a file
+ * of 41 bytes for each; read one at a time through the person's computer they held a chat's first answer back
+ * for most of a minute. They come many to a question (`bulk`).
+ */
+// `.git` as a file: the pointer of a submodule or a linked worktree, which git reads for every one of them in a status.
+const EAGER_NAMES = new Set([".git", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", "SKILL.md", ".gitignore", ".gitattributes", ".gitmodules", ".ignore", ".rgignore", ".mcp.json"]);
+/** An agent's own directories in a folder: its settings, commands, rules and skills. */
+const EAGER_DIRS = new Set([".claude", ".codex", ".agents", ".cursor"]);
+/** In a git directory: everything small but these (objects are read by offset, logs and hooks are not read at all). */
+const GIT_NOT_EAGER = new Set(["objects", "logs", "lfs", "hooks", "rr-cache", "svn"]);
+/** Where no file is fetched ahead: dependency and build output, read only by what asks for it. */
+const EAGER_SKIP = new Set(["node_modules", "target", "dist", "build", "out", ".next", ".turbo", ".cache", "DerivedData", "Pods", ".build", ".venv", "venv", "__pycache__", ".gradle"]);
+const EAGER_GIT_FILE_BYTES = 64 * 1024;
+/** No more than this is fetched ahead for one folder, whatever it holds. */
+const EAGER_MAX_FILES = 40_000;
+const EAGER_MAX_BYTES = 96 * 1024 * 1024;
+/** One `bulk` question: this many files and about this many bytes at most (the answer is capped at `PROJECTION_READ_BYTES`). */
+const BULK_FILES = Math.min(1500, PROJECTION_BULK_FILES);
+const BULK_BYTES = Math.floor(PROJECTION_READ_BYTES * 0.7);
+/** `bulk` questions for files nothing asked for yet, in flight at once: the rest of the slots stay for what is being read. */
+const EAGER_PARALLEL = 3;
+
+/** Whether a file at `dir` (its parts from the folder) named `name` is one to fetch before it is read. */
+export function eagerFile(dir: readonly string[], name: string, size: number): boolean {
+  if (size <= 0 || size > PROJECTION_BULK_FILE_BYTES) return false;
+  const git = dir.indexOf(".git");
+  if (git >= 0) {
+    for (let i = git + 1; i < dir.length; i++) if (GIT_NOT_EAGER.has(dir[i]!)) return false;
+    return size <= EAGER_GIT_FILE_BYTES;
+  }
+  for (const d of dir) if (EAGER_SKIP.has(d)) return false;
+  if (EAGER_NAMES.has(name)) return true;
+  for (const d of dir) if (EAGER_DIRS.has(d)) return true;
+  return false;
+}
+
+/**
  * Entries of the folder held in memory at most (`CLOUD_TS_PROJECTION_NODES`; otherwise by the machine's
  * memory, about a twelfth of it), plus what the newest answer brought. A walk of a folder of millions of files (`find`, `du`) passes
  * every one of them through here: past this, the directories read longest ago are forgotten,
@@ -105,7 +164,7 @@ export const nodeCap = (env: Record<string, string | undefined> = process.env, m
  * `marks`: how often the computer said something changed in the directory; `seen`: the count its entries were last read at
  * (they are old while the two differ). `gen`: counts a file's versions (bytes fetched of an older one are dropped).
  */
-type Node = P9Node & { parent: Node | null; marks?: number; seen?: number; staleTried?: number; gen?: number; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean; batch?: number; known?: boolean; keptDirs?: Map<string, Node> };
+type Node = P9Node & { parent: Node | null; whole?: number; marks?: number; seen?: number; staleTried?: number; gen?: number; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean; batch?: number; known?: boolean; keptDirs?: Map<string, Node> };
 export type Fetcher = (ask: ProjectionFetch) => Promise<Response>;
 
 /**
@@ -126,14 +185,26 @@ export function unpacked(d: Uint8Array): Uint8Array {
 
 const errnoOf = (code: unknown) => (typeof code === "string" && code in ERRNO ? ERRNO[code as keyof typeof ERRNO] : ERRNO.EIO);
 
+/**
+ * A file git looks things up in by jumping about (a pack's index, the commit graph, the index of many packs): the
+ * first `git status` and `git log` in a big repository read forty pages of them, one after another.
+ */
+export function gitMap(path: string): boolean {
+  return /(^|\/)\.git\/(.+\/)?objects\/(pack\/(pack-[^/]+\.idx|multi-pack-index)|info\/(commit-graph|commit-graphs\/[^/]+\.graph))$/.test(path);
+}
+/** The biggest such file brought whole, and the most of them in all (past it they are read by the page, as before). */
+const WHOLE_BYTES = 64 * 1024 * 1024;
+const WHOLE_MAX_BYTES = 256 * 1024 * 1024;
+
 export class ProjectedTree implements P9Tree {
   readonly root: Node;
   private nextIno = 2;
+  private wholeBytes = 0;
   private listing = new Map<Node, Promise<Map<string, Node>>>();
   private fetching = new Map<string, Promise<void>>();
   private running = 0;
   private waiters: (() => void)[] = [];
-  readonly stats = { lists: 0, listMs: 0, reads: 0, bytes: 0, failed: 0, ahead: 0, nodes: 0, forgotten: 0, polls: 0, changed: 0, relists: 0 };
+  readonly stats = { lists: 0, listMs: 0, reads: 0, bytes: 0, failed: 0, ahead: 0, nodes: 0, forgotten: 0, bulks: 0, bulkFiles: 0, eager: 0, polls: 0, changed: 0, relists: 0, whole: 0 };
   /** Why the last question that failed did, in the control plane's words (for a start that fails, and the log). */
   lastFailure = "";
   /** Directories whose entries are held, the one used longest ago first. */
@@ -219,6 +290,7 @@ export class ProjectedTree implements P9Tree {
     }
     dir.kids = kids;
     dir.lower = undefined;
+    this.eager(dir, kids);
     dir.seen = dir.marks;
     dir.staleTried = undefined;
     this.stats.nodes += kids.size;
@@ -662,7 +734,117 @@ export class ProjectedTree implements P9Tree {
   }
 
   private block(n: Node, i: number): Promise<void> {
-    return n.blocks?.has(i) ? Promise.resolve() : (this.fetching.get(this.key(n, i)) ?? this.run(n, i, 1));
+    if (n.blocks?.has(i)) return Promise.resolve();
+    const coming = this.fetching.get(this.key(n, i));
+    if (!coming) return this.run(n, i, 1);
+    // A question for many files may come back without this one (it was full, or the file could not be read then): asked for by itself.
+    return coming.then(
+      () => (n.blocks?.has(i) ? undefined : this.run(n, i, 1)),
+      () => (n.blocks?.has(i) ? undefined : this.run(n, i, 1)),
+    );
+  }
+
+  /** The computer does not know `bulk` (an older one), or the control plane between does not pass it: one `read` per file, as before. */
+  private bulkOff = false;
+  private bulkRefused = 0;
+  private eagerQueue: Node[] = [];
+  private eagerTimer: ReturnType<typeof setTimeout> | null = null;
+  private eagerRunning = 0;
+  private eagerFiles = 0;
+  private eagerBytes = 0;
+
+  /** The files of a listing just taken in that are fetched before anything reads them (`eagerFile`). */
+  private eager(dir: Node, kids: Map<string, Node>) {
+    if (this.bulkOff || this.eagerFiles >= EAGER_MAX_FILES || this.eagerBytes >= EAGER_MAX_BYTES) return;
+    let parts: string[] | undefined;
+    for (const k of kids.values()) {
+      if (k.t !== "f" || k.blocks || !k.size || k.size > PROJECTION_BULK_FILE_BYTES) continue;
+      parts ??= this.pathOf(dir).split("/").filter(Boolean);
+      if (!eagerFile(parts, k.name, k.size)) continue;
+      if (this.eagerFiles >= EAGER_MAX_FILES || this.eagerBytes + k.size > EAGER_MAX_BYTES) break;
+      this.eagerFiles++;
+      this.eagerBytes += k.size;
+      this.eagerQueue.push(k);
+    }
+    // One answer brings many directories: they are all in before the questions go.
+    if (this.eagerQueue.length && !this.eagerTimer) this.eagerTimer = setTimeout(() => this.eagerFlush(), 2);
+  }
+
+  private eagerFlush() {
+    this.eagerTimer = null;
+    while (this.eagerQueue.length && this.eagerRunning < EAGER_PARALLEL && !this.bulkOff) {
+      const batch: Node[] = [];
+      let bytes = 0;
+      while (this.eagerQueue.length && batch.length < BULK_FILES) {
+        const n = this.eagerQueue[0]!;
+        if (batch.length && bytes + n.size > BULK_BYTES) break;
+        this.eagerQueue.shift();
+        if (n.blocks || this.fetching.has(this.key(n, 0))) continue;
+        batch.push(n);
+        bytes += n.size;
+      }
+      if (!batch.length) continue;
+      this.eagerRunning++;
+      this.stats.eager += batch.length;
+      this.bulk(batch)
+        .catch(() => {})
+        .finally(() => {
+          this.eagerRunning--;
+          this.eagerFlush();
+        });
+    }
+    if (this.bulkOff) this.eagerQueue = [];
+  }
+
+  /** Nothing is being fetched ahead any more (for tests, and a start that waits for what it prefetches). */
+  async settled(): Promise<void> {
+    while (this.eagerTimer || this.eagerRunning || this.eagerQueue.length) await new Promise((r) => setTimeout(r, 5));
+  }
+
+  /**
+   * `files` (each no bigger than a block, none held or on its way) in one question. Each is kept as its first
+   * block; what the answer leaves out stays unfetched. False: the computer does not answer such questions.
+   */
+  private bulk(files: Node[]): Promise<boolean> {
+    if (this.bulkOff || !files.length) return Promise.resolve(false);
+    const byPath = new Map<string, Node>();
+    for (const n of files) byPath.set(this.pathOf(n), n);
+    // Each file's version when asked: bytes of a file that changed on the computer meanwhile are not kept.
+    const gens = new Map<Node, number>();
+    for (const n of files) gens.set(n, n.gen ?? 0);
+    const p = (async () => {
+      let answer: ProjectionBulk;
+      try {
+        const r = await this.ask({ op: "bulk", path: "", paths: [...byPath.keys()] });
+        answer = JSON.parse(Buffer.from(unpacked(new Uint8Array(await r.arrayBuffer()))).toString("utf8")) as ProjectionBulk;
+        if (!answer || typeof answer.files !== "object" || answer.files === null) throw new Error("not a bulk answer");
+      } catch {
+        // Not known there (an older computer, or control plane): after a second refusal with no answer ever, each
+        // file is asked for by itself from here on. One that has answered before only lost this question.
+        if (!this.stats.bulks && ++this.bulkRefused >= 2) this.bulkOff = true;
+        return false;
+      }
+      this.stats.bulks++;
+      for (const [path, b64] of Object.entries(answer.files)) {
+        const n = byPath.get(path);
+        if (!n || n.blocks?.has(0) || typeof b64 !== "string" || (n.gen ?? 0) !== gens.get(n)) continue;
+        const data = Buffer.from(b64, "base64");
+        // A file that grew past a block since it was listed is not whole here: left to `read`.
+        if (n.size > BLOCK) continue;
+        this.withCache(n, (fd) => data.length && writeSync(fd, data, 0, Math.min(data.length, BLOCK), 0));
+        n.blocks!.add(0);
+        this.stats.bulkFiles++;
+        this.stats.bytes += data.length;
+      }
+      return true;
+    })();
+    const done = p.then(() => {});
+    for (const n of files) {
+      const key = this.key(n, 0);
+      this.fetching.set(key, done);
+      done.finally(() => this.fetching.get(key) === done && this.fetching.delete(key)).catch(() => {});
+    }
+    return p;
   }
 
   /** Blocks `i`..`i + count - 1` in one question to the computer. */
@@ -716,10 +898,21 @@ export class ProjectedTree implements P9Tree {
     if (dir.readHere < 2) return;
     dir.swept = true;
     let budget = AHEAD_DIR_BYTES;
+    const rest: Node[] = [];
     for (const k of dir.kids.values()) {
       if (k === n || k.t !== "f" || k.blocks || !k.size || k.size > AHEAD_FILE_BYTES || (budget -= k.size) < 0) continue;
+      if (this.fetching.has(this.key(k, 0))) continue;
       this.stats.ahead++;
-      this.block(k, 0).catch(() => {});
+      rest.push(k);
+    }
+    const each = (files: Node[]) => { for (const k of files) this.block(k, 0).catch(() => {}); }; // prettier-ignore
+    if (this.bulkOff || rest.length < 2) return each(rest);
+    // Many to a question; a computer that does not answer such questions is asked for each, as before.
+    for (let i = 0; i < rest.length; ) {
+      const batch: Node[] = [];
+      let bytes = 0;
+      while (i < rest.length && batch.length < BULK_FILES && (!batch.length || bytes + rest[i]!.size <= BULK_BYTES)) bytes += rest[i]!.size, batch.push(rest[i++]!);
+      void this.bulk(batch).then((ok) => { if (!ok) each(batch.filter((k) => !k.blocks?.has(0))); }); // prettier-ignore
     }
   }
 
@@ -740,6 +933,14 @@ export class ProjectedTree implements P9Tree {
     const first = Math.floor(off / BLOCK);
     const last = Math.floor((end - 1) / BLOCK);
     this.want(n, first, last);
+    // git's maps are read a page here and a page there, each of which was a question that waited for the one
+    // before it: all of such a file is asked for at its first read, a few questions side by side.
+    if (n.whole !== (n.gen ?? 0) && n.size > BLOCK && n.size <= WHOLE_BYTES && this.wholeBytes + n.size <= WHOLE_MAX_BYTES && gitMap(this.pathOf(n))) {
+      n.whole = n.gen ?? 0;
+      this.wholeBytes += n.size;
+      this.stats.whole++;
+      this.want(n, 0, Math.ceil(n.size / BLOCK) - 1);
+    }
     // A read that goes on where the last one ended is a file read through: more comes ahead of it,
     // twice as much each time. A read anywhere else (a pack's index, a database) brings only its own blocks.
     n.ahead = off === (n.next ?? 0) ? Math.min(Math.max(1, (n.ahead ?? 0) * 2), RUN) : 0;
@@ -760,6 +961,85 @@ export class ProjectedTree implements P9Tree {
     return out;
   }
 
+  // ---- what the hydrator asks (projection-hydrate.ts): the rest of the folder, fetched behind the chat ----
+
+  /** The computer did not answer the last time it was asked what changed. */
+  isAway(): boolean {
+    return this.away;
+  }
+
+  /** `node` is still part of the tree held here: not gone, and under no directory whose entries were forgotten. */
+  attached(node: P9Node): boolean {
+    for (let n = node as Node; n.parent; n = n.parent) if (n.gone || n.parent.kids?.get(n.name) !== n) return false;
+    return true;
+  }
+
+  /** `dir`'s entries are held: `children` answers without a question to the computer, unless something changed in it. */
+  listed(dir: P9Node): boolean {
+    return (dir as Node).kids !== undefined;
+  }
+
+  /** Bytes of `file` not kept on this machine yet, to the block. */
+  missing(file: P9Node): number {
+    const n = file as Node;
+    if (n.t !== "f" || n.gone || !n.size) return 0;
+    const blocks = Math.ceil(n.size / BLOCK);
+    const have = n.blocks?.size ?? 0;
+    return have >= blocks ? 0 : Math.min(n.size, (blocks - have) * BLOCK);
+  }
+
+  /**
+   * What is missing of `files` is fetched and kept, about `budget` bytes of it, one question at a time: files of
+   * a block or less many to a question (`bulk`), a bigger one run by run. Nothing a reader asked for is asked
+   * twice. A file that cannot be read on the computer is left as it is. False: the computer did not answer.
+   */
+  async fill(files: readonly P9Node[], budget: number): Promise<boolean> {
+    const lost = (e: unknown) => !(e instanceof P9Error) || e.errno === ERRNO.EIO;
+    const small: Node[] = [];
+    for (const f of files) {
+      const n = f as Node;
+      if (n.t !== "f" || n.gone || !n.size) continue;
+      if (n.size <= BLOCK && n.size <= PROJECTION_BULK_FILE_BYTES) {
+        if (!n.blocks?.has(0) && !this.fetching.has(this.key(n, 0))) small.push(n);
+        continue;
+      }
+      const blocks = Math.ceil(n.size / BLOCK);
+      const gen = n.gen ?? 0;
+      for (let i = 0; i < blocks && budget > 0 && !n.gone && (n.gen ?? 0) === gen; ) {
+        if (n.blocks?.has(i) || this.fetching.has(this.key(n, i))) {
+          i++;
+          continue;
+        }
+        let count = 1;
+        while (count < RUN && i + count < blocks && count * BLOCK < budget && !n.blocks?.has(i + count) && !this.fetching.has(this.key(n, i + count))) count++;
+        try {
+          await this.run(n, i, count);
+        } catch (e) {
+          if (lost(e)) return false;
+          break;
+        }
+        budget -= count * BLOCK;
+        i += count;
+      }
+    }
+    for (let i = 0; i < small.length && budget > 0; ) {
+      const batch: Node[] = [];
+      let bytes = 0;
+      while (i < small.length && batch.length < BULK_FILES && (!batch.length || bytes + small[i]!.size <= BULK_BYTES)) bytes += small[i]!.size, batch.push(small[i++]!);
+      budget -= bytes;
+      // A computer that does not know `bulk` is asked for each file; one that knows it and did not answer is away.
+      if (!(await this.bulk(batch)) && !this.bulkOff) return false;
+      for (const n of batch) {
+        if (n.blocks?.has(0) || n.gone || n.size > BLOCK) continue;
+        try {
+          await this.block(n, 0);
+        } catch (e) {
+          if (lost(e)) return false;
+        }
+      }
+    }
+    return true;
+  }
 }
 
 /** A mount or a setting never runs longer than this: a kernel that does not answer fails the start in words. */
@@ -795,8 +1075,7 @@ const safe = (s: string) => s.replace(/[^A-Za-z0-9._ -]/g, "-").replace(/^[.\s]+
 export function controlFetcher(id: string): Fetcher {
   return (ask) => {
     const me = controlIdentity();
-    const u = new URL(me.controlUrl);
-    const url = `${u.protocol === "wss:" ? "https:" : "http:"}//${u.host}/v1/folders/machine/${encodeURIComponent(id)}/fetch?machine=${encodeURIComponent(me.machineId)}&token=${encodeURIComponent(me.token)}`;
+    const url = `${controlHttpBase(me.controlUrl)}/v1/folders/machine/${encodeURIComponent(id)}/fetch?machine=${encodeURIComponent(me.machineId)}&token=${encodeURIComponent(me.token)}`;
     return fetch(url, { method: "POST", body: JSON.stringify(ask), signal: AbortSignal.timeout(PROJECTION_FETCH_MS + 5000) });
   };
 }
@@ -874,13 +1153,33 @@ export function projectionChanged(id: unknown): void {
 }
 
 /** Show the projected folder `b.id` as the session's folder; the path is the session's cwd. */
-export async function projectFolder(b: MachineFolderProjectRequest, api: MachineApi, fetcher: Fetcher = controlFetcher(b.id)): Promise<MachineFolderRestoreResponse> {
+
+/**
+ * Git's settings on a machine that shows a projected folder (`git config --system`, so every repository in it).
+ * - `core.checkStat` / `core.trustctime`: the index was written on the person's computer; only size and modified
+ *   time carry over, and with these git compares those and reads no file.
+ * - `core.untrackedCache false`: the cache trusts a directory's modified time to say nothing was added, and a
+ *   projected directory's does not move when the person's computer adds a file, so `git status` left out a file
+ *   made there that `ls` showed (2026-12-06; the machine image turns the cache on).
+ * - `gc.auto` / `maintenance.auto`: no repack after a commit.
+ */
+export const PROJECTED_GIT_CONFIG: readonly (readonly [string, string])[] = [
+  ["core.checkStat", "minimal"],
+  ["core.trustctime", "false"],
+  ["core.untrackedCache", "false"],
+  ["gc.auto", "0"],
+  ["maintenance.auto", "false"],
+];
+export async function projectFolder(b: MachineFolderProjectRequest, api: MachineApi, fetcher: Fetcher = controlFetcher(b.id), o: { again?: boolean } = {}): Promise<MachineFolderRestoreResponse> {
   const t0 = performance.now();
   if (process.platform !== "linux") throw new Error("a folder this big is shown from the person's computer as it is read, which needs a Linux machine");
   const id = safe(b.id);
   const base = join(api.home, ".cloud-ts", "projection", id);
   const [lower, upper, work, cache] = ["lower", "upper", "work", "cache"].map((d) => join(base, d)) as [string, string, string, string];
-  const dest = join(api.chatsDir, "folders", safe(b.sessionId), safe(b.projection.name));
+  // The chat's folder under ~/chats says the folder is this chat's (`showAgain`); the folder itself is shown at its path
+  // from home, as on the person's computer, when the machine has that path free (home-path.ts).
+  mkdirSync(join(api.chatsDir, "folders", safe(b.sessionId)), { recursive: true });
+  const dest = chatFolderPath({ home: api.home, chatsDir: api.chatsDir, sessionId: b.sessionId, name: b.projection.name, from: b.projection.home });
   for (const d of [lower, upper, work, cache, dest]) mkdirSync(d, { recursive: true });
   const transport = projectionTransport(await kernelFilesystems());
   // Said before anything is mounted or asked of the person's computer: the copy takes a folder up to its caps, and nothing here takes this one.
@@ -889,6 +1188,12 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
       `this machine cannot show a folder from the person's computer as it is read (its kernel mounts neither 9p nor NFSv4), and ${b.projection.name} is over what is copied to a machine (${FOLDER_MAX_BYTES / (1024 * 1024)} MB, ${FOLDER_MAX_FILES} files). Start the chat in a smaller folder, or on a repository cloned on the machine.`,
     );
   const me = userInfo();
+  // Shown again by an agent that started anew: what the one before left mounted has no file server behind it
+  // (every call on it waits, then fails), so it is let go of first. What the agent wrote (`upper`) is kept.
+  if (o.again) {
+    await root(["umount", "-l", dest]);
+    await root(["umount", "-l", lower]);
+  }
   const tree = new ProjectedTree(b.projection, fetcher, cache);
   const sock = join(base, "9p.sock");
   const ids = { uid: me.uid, gid: me.gid };
@@ -900,7 +1205,8 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     throw new Error(`${what} failed: ${out.trim().split("\n").slice(-2).join(" ") || "no output"}`);
   };
   // The folder itself is listed before anything is mounted: a computer that is not answering fails the start in words.
-  await tree.children(tree.root).catch(() => fail("reading the folder from the person's computer", `the computer did not answer${tree.lastFailure ? ` (${tree.lastFailure})` : ""}`));
+  // Shown again: the computer may be away now; the folder is mounted all the same and reads once it answers.
+  await tree.children(tree.root).catch(() => (o.again ? undefined : fail("reading the folder from the person's computer", `the computer did not answer${tree.lastFailure ? ` (${tree.lastFailure})` : ""}`)));
   const low = await root(lowerMount(transport, { sock, port: nfs?.port ?? 0 }, lower));
   if (low.code !== 0) await fail(`mounting the projected folder (${transport})`, low.out);
   const ov = await root(["mount", "-t", "overlay", "overlay", "-o", `lowerdir=${lower},upperdir=${upper},workdir=${work}`, dest]);
@@ -908,12 +1214,15 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   // A repository in the folder has an index written on the person's computer: its inode, device, owner and
   // change-time fields can never match here, and git would read every file's bytes to compare. With these two
   // settings it compares what does carry over (size and modified time), so `git status` reads no file.
-  await root(["git", "config", "--system", "core.checkStat", "minimal"]);
-  await root(["git", "config", "--system", "core.trustctime", "false"]);
   // A commit must not set off a repack: that reads every pack, gigabytes of them, through the person's computer.
-  await root(["git", "config", "--system", "gc.auto", "0"]);
-  await root(["git", "config", "--system", "maintenance.auto", "false"]);
+  for (const [key, value] of PROJECTED_GIT_CONFIG) await root(["git", "config", "--system", key, value]);
   mounted.set(b.id, { server, tree, dest, lower, transport });
+  // What it takes to show the folder again, for an agent of this machine that starts anew (`showAgain`).
+  try {
+    writeFileSync(join(base, RECORD), JSON.stringify({ sessionId: b.sessionId, id: b.id, projection: b.projection } satisfies MachineFolderProjectRequest));
+  } catch {}
+  // The rest of the folder comes down behind the chat, so it ends up here whole (projection-hydrate.ts).
+  const hydration = startHydration(tree, { cacheDir: cache, ops: () => server.count.ops });
   // What the kernel holds that the file server cannot reach is let go of once a change is known, a moment after
   // (`RELEASE_MS`): by then the kernel's NFS client asks about the changed directory again, so a name looked up in
   // between is not remembered as missing a second time.
@@ -953,6 +1262,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   stops.set(b.id, () => {
     clearInterval(ask);
     stopResume();
+    hydration.stop();
     if (pending) clearTimeout(pending);
   });
   // What the projection did, where a person looking into a slow folder can read it (`stats.json` beside the mounts).
@@ -975,7 +1285,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
       shrinks++;
       void root(["sysctl", "-q", "-w", "vm.drop_caches=2"]);
     }
-    const line = JSON.stringify({ transport, ops: server.count.ops, faults: server.count.faults, fids: server.count.fids, shrinks, ...tree.stats, walk: tree.walk() ?? null, lastFailure: tree.lastFailure || null, cap: tree.cap, stallMs: stall, rssMb: Math.round(process.memoryUsage.rss() / 1e6) });
+    const line = JSON.stringify({ transport, ops: server.count.ops, faults: server.count.faults, fids: server.count.fids, shrinks, ...tree.stats, walk: tree.walk() ?? null, lastFailure: tree.lastFailure || null, hydrate: hydration.stats(), cap: tree.cap, stallMs: stall, rssMb: Math.round(process.memoryUsage.rss() / 1e6) });
     if (line === last) return;
     last = line;
     try {
@@ -984,6 +1294,52 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   }, 5000);
   for (const t of [watch, report]) (t as { unref?: () => void }).unref?.();
   return { cwd: dest, ms: Math.round(performance.now() - t0), transport };
+}
+
+const RECORD = "request.json";
+/** No more folders than this are shown again when the agent starts (the newest ones). */
+const AGAIN_MAX = 16;
+
+/** The folders this machine showed, newest first: what each was asked to show (`request.json` beside its mounts). */
+export function projectionRecords(home: string): MachineFolderProjectRequest[] {
+  const dir = join(home, ".cloud-ts", "projection");
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const found: { at: number; b: MachineFolderProjectRequest }[] = [];
+  for (const name of names) {
+    const file = join(dir, name, RECORD);
+    try {
+      const b = JSON.parse(readFileSync(file, "utf8")) as MachineFolderProjectRequest;
+      if (typeof b?.id !== "string" || typeof b.sessionId !== "string" || typeof b.projection?.name !== "string" || safe(b.id) !== name) continue;
+      found.push({ at: statSync(file).mtimeMs, b });
+    } catch {}
+  }
+  return found.sort((x, y) => y.at - x.at).slice(0, AGAIN_MAX).map((f) => f.b);
+}
+
+/**
+ * The agent started anew (the machine woke and its agent was installed again, or it crashed): every folder it
+ * showed is a mount with nothing behind it now, where `ls` waits half a minute and fails, and the chat's harness,
+ * started there, never answers. Each is shown again where it was, with what the agent wrote in it. A folder whose
+ * chat folder is gone is left alone; one that cannot be shown again says so in the log and the others still are.
+ */
+export async function showAgain(api: MachineApi, project: (b: MachineFolderProjectRequest) => Promise<unknown> = (b) => projectFolder(b, api, undefined, { again: true }), log: (line: string) => void = console.error): Promise<number> {
+  let shown = 0;
+  for (const b of projectionRecords(api.home)) {
+    if (mounted.has(b.id)) continue;
+    if (!existsSync(join(api.chatsDir, "folders", safe(b.sessionId)))) continue;
+    try {
+      await project(b);
+      shown++;
+    } catch (e) {
+      log(`projection ${b.id}: not shown again: ${(e as Error).message}`);
+    }
+  }
+  return shown;
 }
 
 export async function unprojectAll() {
