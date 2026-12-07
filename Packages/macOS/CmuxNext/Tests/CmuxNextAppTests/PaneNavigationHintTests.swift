@@ -141,8 +141,10 @@ struct PaneNavigationHintTests {
     // MARK: Default keys (the shipped table with Ghostty's defaults)
 
     /// Ghostty's keybind defaults as the app loads them: cmux's lines first, no user files.
-    private static func loadShippedGhosttyDefaults(_ services: AppServices) {
+    private static func loadShippedGhosttyDefaults(_ services: AppServices) throws {
         let defaults = GhosttyRuntime.shared.defaultHostKeybinds
+        // Without Ghostty's table (no config in this process) both tests would pass on nothing.
+        try #require(!defaults.isEmpty, "Ghostty's default keybinds did not load")
         services.keyRouter.loadGhosttyKeybinds(defaults, defaults: defaults)
     }
 
@@ -163,7 +165,7 @@ struct PaneNavigationHintTests {
     @Test func everyDefaultPaneKeyMeansOneActionInEveryPaneFocus() async throws {
         let (services, controller, _) = try await Self.window()
         defer { controller.window?.close() }
-        Self.loadShippedGhosttyDefaults(services)
+        try Self.loadShippedGhosttyDefaults(services)
         let table = RegistryKeyBindings(services.registry).table
         let navigation = PaneNavigationHintPlan<String>.keepsHintsUp
         var conflicts: [String] = []
@@ -182,7 +184,7 @@ struct PaneNavigationHintTests {
     @Test func commandHoldShowsNoBracketChipsOnThePanes() async throws {
         let (services, controller, right) = try await Self.window()
         defer { controller.window?.close() }
-        Self.loadShippedGhosttyDefaults(services)
+        try Self.loadShippedGhosttyDefaults(services)
         let text = try Self.chip(on: right, controller, held: .command) ?? ""
         for key in ["[", "]"] {
             let bracket = Shortcut(key, modifiers: .command).displayString

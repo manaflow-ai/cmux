@@ -216,10 +216,14 @@ def shortcut_checks():
     for name, label in [("[", "Cmd-["), ("]", "Cmd-]")]:
         report, text = resolve("cmd+" + name)
         print(f"resolve {label}: {text}", flush=True)
+        before = (focused_pane() or {}).get("pane")
         reply = key(name, ["cmd"])
         taken = {reply.get("action"), reply.get("refused_action")} - {None}
-        row(f"terminal {label}", "no cmux or Ghostty default action", owner(reply), not taken)
-        time.sleep(1)  # test harness: a focus move settles
+        # Ghostty's goto_split runs inside the terminal surface and sets no action: the focused pane
+        # is what shows it. A move would show within the bound; none must come.
+        moved = wait(lambda: (focused_pane() or {}).get("pane") != before, 1, step=0.1)
+        row(f"terminal {label}", "no default action and no pane focus move", f"{owner(reply)}, moved={moved}",
+            not taken and not moved)
     # Owner listing (no assertion): what takes each terminal key today, for the audit table.
     for name, mods, label in [
         ("a", ["cmd"], "Cmd-A"), ("k", ["cmd", "shift"], "Cmd-Shift-K"),
