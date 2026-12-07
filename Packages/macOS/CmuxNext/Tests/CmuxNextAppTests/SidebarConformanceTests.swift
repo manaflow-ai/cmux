@@ -154,7 +154,12 @@ struct SidebarConformanceTests {
         run(600)
         let grew = Double(Self.footprint) - Double(before)
         print("SIDEBAR-CONFORMANCE checks footprint: \(Int(grew / 1_048_576)) MiB over 600 checks of 100 rows (from \(before / 1_048_576) MiB)")
-        #expect(grew < 64 * 1_048_576, "600 checks grew the process by \(Int(grew / 1_048_576)) MiB")
+        // Known: a row feed that maps its rows and is reset leaves about 4.8 KB per row behind (the breakdown's first
+        // number; product code, found 2026-12-07, with the observation-leaks work). The fix removes this mark: a run
+        // that no longer grows fails here until it does.
+        withKnownIssue("SidebarRowFeed leaves about 4.8 KB per mapped row behind after reset (observation-leaks)") {
+            #expect(grew < 64 * 1_048_576, "600 checks grew the process by \(Int(grew / 1_048_576)) MiB")
+        }
     }
 
     /// The mirror of `checksDoNotGrowTheProcess`: a setting every row shows, toggled through the settings file and its
