@@ -131,11 +131,13 @@ import {
   useStartMode,
 } from "./startMode";
 import { chipProbe } from "./chipProbe";
-import { useNewChatMode } from "./newChatMode";
+import { rememberNewChatMode, useNewChatModes } from "./newChatMode";
+import { modeBucket } from "./pane/modeBucket";
+import { harnessAccess, harnessModeRows } from "./harnessAccess";
 import type { PickerCatalog } from "./modelCatalogData";
 import { catalogProfiles } from "./pickerProfiles";
 import { switchTargets } from "./cmuxCommands";
-import { clearHeldFork, holdFork, useHeldFork } from "./forkHold";
+import { clearHeldFork, holdFork, holdForkMode, useHeldFork } from "./forkHold";
 import { useModelCatalogState } from "./modelCatalogHost";
 import { AnchoredCard } from "../../ui/Tooltip";
 import { HOVER_INTENT } from "../../ui/hoverIntent";
@@ -355,6 +357,16 @@ export function ComposerPickers({
   // conversation, in this pane. Only one that cannot fork opens a new Cloud chat on the pick (`cloudSwitch`).
   const v2Chat = isCloudV2Chat(summary);
   const forks = locked && fork === true && !!sessionId;
+  // The chat's held pick of another harness's model (forkHold.ts): its next message runs there.
+  const held = useHeldFork(forks ? sessionId : undefined);
+  // The harness that pick starts, when it is not this chat's own: the access chip lists and names its
+  // modes, never this session's (harnessAccess.ts).
+  // A Cloud chat's fork (`held.target`, cmux#76325) keeps the chat's own mode: its chip stays the chat's.
+  const forkTarget = held && !held.target && held.harness !== summary?.harness ? held.harness : undefined;
+  // The new-chat mode memory this chat's picks write (newChatMode.ts, pane/modeBucket.ts): one bucket
+  // read and written, per harness.
+  const modeBucketHere = modeBucket(snapshot);
+  const newChatModeFor = useNewChatModes();
   const onCloud = pickerOnCloud(snapshot);
   // Only a level the person picked (chip, menu row, model's level) writes the level a new chat draws (chipMemory.ts); session-reported levels never do (Leo 2026-11-28: "Backend option lists must not overwrite them."). Fast and other options use `sendOption` directly. `levelPlace` is this render's `chipHarness`/`chipPlace`.
   const levelPlace = useRef<{ harness?: string; place?: ChipPlace }>({});
@@ -709,7 +721,6 @@ export function ComposerPickers({
   // One set per target list, so the menus' lists are not rebuilt every render.
   const targetsKey = forkTargets.map((target) => target.id).join("\u0000");
   const targetSet = useMemo(() => new Set(targetsKey ? targetsKey.split("\u0000") : []), [targetsKey]);
-  const held = useHeldFork(forks ? sessionId : undefined);
   useEffect(() => {
     if (!forks || !sessionId) return;
     return () => clearHeldFork(sessionId);
@@ -727,10 +738,22 @@ export function ComposerPickers({
     // A shared-data included model asks first, as a new Cloud chat's pick of it does (pickIncludedCombo).
     const offer = v2Chat ? includedPick(includedAll, picked.harness, picked.model).offer : undefined;
     if (includedNeedsConsent(cloudInference.get(), offer)) void cloudInference.askConsent();
+    // The fork starts in the mode last picked for a new chat on that harness, as a new chat there
+    // does; a pick on the access chip while it is held replaces it (`pickForkMode`). Another harness's
+    // mode never carries: the pick's harness keeps one only if that harness lists it. A Cloud fork keeps its
+    // chat's own mode (the bridge's `forkSession`), never this Mac's for the agent.
+    const keptMode = target
+      ? undefined
+      : picked.harness === held?.harness
+        ? held.mode
+        : harnessAccess(picked.harness, snapshot.catalog, harnessProfiles, {
+            remembered: modeBucketHere ? newChatModeFor(modeBucketHere, picked.harness) : undefined,
+          })?.current;
     holdFork({
       sessionId,
       harness: picked.harness,
       ...(target ? { target } : {}),
+      ...(keptMode && picked.harness !== harness ? { mode: keptMode } : {}),
       ...(picked.model ? { model: picked.model } : {}),
       ...(picked.effort ? { effort: picked.effort } : {}),
       ...(picked.fast ? { fast: true } : {}),
@@ -1292,7 +1315,8 @@ export function ComposerPickers({
     chipCatalogEntry?.modeless !== true &&
     (chipCatalogEntry?.reportsModes === true || harnessFamilyMenu(chipFamily, chipHarness) !== undefined);
   const modesAwaited = modes.length === 0 && (awaiting || modesComing);
-  const asksStart = modesAwaited && local;
+  const modeMissing = modes.length > 0 && !mode && !planFace && awaiting;
+  const asksStart = (modesAwaited || modeMissing) && local;
   // The agent the Cloud machine starts (cloudStartAgent): the composer's own, except UniiChat (shown
   // by a Mac with no agent CLI), which the send omits so the machine starts Claude. An agent whose
   // Cloud modes are unknown keeps the generic label: the machine decides.
@@ -1316,7 +1340,38 @@ export function ComposerPickers({
     folder ?? summary?.cwd,
     asksStart || startsCloud || cloudAttached,
   );
-  const rememberedStartId = useNewChatMode(snapshot.cloudPicker === true ? "cloud" : "local", chipHarness);
+  const rememberedStartId = modeBucketHere ? newChatModeFor(modeBucketHere, chipHarness) : undefined;
+  // A held fork starts on this Mac's acpmux in its start mode (or its Cloud start mode on a Cloud
+  // chat) unless a mode is held with it or remembered for that harness (harnessAccess.ts).
+  const forkEntry = forkTarget ? snapshot.catalog.find((entry) => entry.id === forkTarget) : undefined;
+  const forkCloudAgent =
+    forkTarget && modeBucketHere === "cloud" ? cloudStartAgent(forkEntry?.family, forkTarget) : undefined;
+  const forkStart = useStartMode(
+    forkCloudAgent ? forkCloudAgent.harness : forkTarget,
+    folder ?? summary?.cwd,
+    forkTarget !== undefined && (modeBucketHere === "local" || modeBucketHere === "cloud"),
+  );
+  const forkCloudDefault =
+    forkCloudAgent && forkStart !== undefined
+      ? cloudStartMode(forkCloudAgent.family, forkCloudAgent.harness, forkStart)
+      : undefined;
+  const forkAccess = forkTarget
+    ? harnessAccess(forkTarget, snapshot.catalog, harnessProfiles, {
+        picked: held?.mode,
+        remembered: modeBucketHere ? newChatModeFor(modeBucketHere, forkTarget) : undefined,
+        start: forkCloudAgent
+          ? forkCloudDefault
+            ? { modeId: forkCloudDefault.id, name: forkCloudDefault.name }
+            : undefined
+          : forkStart,
+        fullAccessWarning: t(PICKER_LABELS.fullAccessWarning),
+      })
+    : undefined;
+  // A pick on that chip is held with the fork, and is the harness's last pick for a new chat.
+  const pickForkMode = (modeId: string) => {
+    if (!sessionId || !forkTarget || !holdForkMode(sessionId, forkTarget, modeId)) return;
+    if (modeBucketHere) rememberNewChatMode(modeBucketHere, forkTarget, modeId);
+  };
   // This Mac's start mode names only a chat this Mac starts; for a Cloud start it is the level.
   const startAnswer = startsCloud || cloudAttached ? undefined : levelAnswer;
   // A chat this Mac's acpmux runs, not a peer's, remote host's or cloud's. A peer's chat arrives over
@@ -1413,8 +1468,9 @@ export function ComposerPickers({
   // last pick for a new chat here, Cloud's for an Auto one. The chip names it from the first frame
   // (App.tsx and the first send apply it to the session).
   const rememberedRow = rememberedStartId
-    ? (harnessFamilyMenu(chipFamily, chipHarness)?.rows.find((row) => row.id === rememberedStartId) ??
-      (profileModes?.modes?.availableModes ?? reportedRows).find((row) => row.id === rememberedStartId))
+    ? harnessModeRows(chipHarness, snapshot.catalog, harnessProfiles, [rememberedStartId]).listed.find(
+        (row) => row.id === rememberedStartId,
+      )
     : undefined;
   const rememberedStart: KeptStartMode | undefined =
     rememberedRow && asksStart && !startsCloud && onThisMac
@@ -1500,18 +1556,13 @@ export function ComposerPickers({
     const facePick = startsChat && !summary?.sessionId && chipHarness !== undefined;
     if (!(holdsModePick || holdsStartMode || facePick) || !startMode || (namedStart && isPlan(namedStart.modeId)))
       return [];
-    const menu =
-      pendingMenu ??
-      harnessFamilyMenu(
-        summary?.family ?? snapshot.catalog.find((entry) => entry.id === chipHarness)?.family,
-        chipHarness,
-      );
-    // This pane's last session of the harness, else its harness row's `reported` modes.
-    const profileModes = cloudDefaultMenu
-      ? []
-      : (harnessProfiles.get(chipHarness)?.modes?.availableModes ?? reportedRows);
+    // The harness's own rows (harnessAccess.ts, as a held fork's chip lists them): this pane's last
+    // session of it, else its harness row's `reported` modes, else its family's menu. A Cloud start
+    // that runs the default agent lists that agent's menu.
+    const own = harnessModeRows(chipHarness, snapshot.catalog, harnessProfiles);
+    const menu = pendingMenu ?? own.menu ?? harnessFamilyMenu(summary?.family, chipHarness);
     const rows: readonly { id: string; name?: string; description?: string }[] =
-      profileModes.length > 0 ? profileModes : (menu?.rows ?? []);
+      !cloudDefaultMenu && own.reported.length > 0 ? own.reported : (menu?.rows ?? []);
     const known = shownModes(
       menu,
       rows
@@ -1902,36 +1953,59 @@ export function ComposerPickers({
           catalog fallback's, a harness acpmux does not have, so the row shows none of them. While
           acpmux has not listed its harnesses yet, `picksModel` holds and the placeholder keeps its
           place (#24517). */}
-      {picksModel && accessModes.length === 0 && startMode && startModeName && pendingAccessModes.length === 0 && (
-        <PendingMode
-          label={startModeName}
-          modeId={shownStart?.modeId}
-          icon={pendingMenu?.rows.find((row) => row.id === shownStart?.modeId)?.icon}
-        />
+      {forkTarget ? (
+        // A held pick of another harness's model: that harness's modes, at the mode its fork starts in.
+        forkAccess && (
+          <AccessMenu
+            label={t(PICKER_LABELS.mode)}
+            modes={forkAccess.modes}
+            current={forkAccess.current}
+            scope={`${sessionId ?? ""}\u0000${forkTarget}`}
+            warning={t(PICKER_LABELS.fullAccessWarning)}
+            managed={fullAccessManaged}
+            managedReason={t(PICKER_LABELS.fullAccessManaged)}
+            help={t(PICKER_LABELS.modeHelp)}
+            refusedReason={t(PICKER_LABELS.modeRefused)}
+            onMode={pickForkMode}
+            {...(forkAccess.menu
+              ? { heading: t(forkAccess.menu.heading ?? PICKER_LABELS.mode), numbered: forkAccess.menu.numbered }
+              : {})}
+          />
+        )
+      ) : (
+        <>
+          {picksModel && accessModes.length === 0 && startMode && startModeName && pendingAccessModes.length === 0 && (
+            <PendingMode
+              label={startModeName}
+              modeId={shownStart?.modeId}
+              icon={pendingMenu?.rows.find((row) => row.id === shownStart?.modeId)?.icon}
+            />
+          )}
+          {(accessModes.length > 0 || pendingAccessModes.length > 0) && (
+            <AccessMenu
+              label={t(PICKER_LABELS.mode)}
+              modes={accessModes.length > 0 ? accessModes : pendingAccessModes}
+              current={
+                (cloudAsking ? undefined : planFace ? planFace.id : mode?.id) ??
+                (pendingAccessModes.length > 0 || modeMissing ? shownStart?.modeId : undefined)
+              }
+              {...(planFace && !cloudAsking ? { offMenu: planFace } : {})}
+              scope={`${summary?.sessionId ?? ""}\u0000${chipHarness ?? ""}`}
+              warning={t(PICKER_LABELS.fullAccessWarning)}
+              managed={fullAccessManaged}
+              managedReason={t(PICKER_LABELS.fullAccessManaged)}
+              help={t(PICKER_LABELS.modeHelp)}
+              refusedReason={t(PICKER_LABELS.modeRefused)}
+              approvesAll={summary?.enforcement?.policy === "approve-all"}
+              onMode={(modeId) => onMode(modeId, chipHarness)}
+              {...(pendingMenu
+                ? { heading: t(pendingMenu.heading ?? PICKER_LABELS.mode), numbered: pendingMenu.numbered }
+                : {})}
+            />
+          )}
+        </>
       )}
-      {(accessModes.length > 0 || pendingAccessModes.length > 0) && (
-        <AccessMenu
-          label={t(PICKER_LABELS.mode)}
-          modes={accessModes.length > 0 ? accessModes : pendingAccessModes}
-          current={
-            (cloudAsking ? undefined : planFace ? planFace.id : mode?.id) ??
-            (pendingAccessModes.length > 0 ? shownStart?.modeId : undefined)
-          }
-          {...(planFace && !cloudAsking ? { offMenu: planFace } : {})}
-          sessionId={summary?.sessionId}
-          warning={t(PICKER_LABELS.fullAccessWarning)}
-          managed={fullAccessManaged}
-          managedReason={t(PICKER_LABELS.fullAccessManaged)}
-          help={t(PICKER_LABELS.modeHelp)}
-          refusedReason={t(PICKER_LABELS.modeRefused)}
-          approvesAll={summary?.enforcement?.policy === "approve-all"}
-          onMode={(modeId) => onMode(modeId, chipHarness)}
-          {...(pendingMenu
-            ? { heading: t(pendingMenu.heading ?? PICKER_LABELS.mode), numbered: pendingMenu.numbered }
-            : {})}
-        />
-      )}
-      {showPlan && plan && (
+      {!forkTarget && showPlan && plan && (
         // Its right-click menu names both modes; the current one is disabled (cx-2lm4).
         <ContextMenu
           className="acpmux-plan-menu"
@@ -2013,7 +2087,7 @@ function AccessMenu({
   label,
   modes,
   current,
-  sessionId,
+  scope,
   warning,
   managed,
   managedReason,
@@ -2031,7 +2105,9 @@ function AccessMenu({
   /// A mode the chat can run but the menu doesn't list (Plan, toggled by the + menu): the chip names
   /// it while `current` is its id; every listed mode is a pick that leaves it.
   offMenu?: ModeChoice;
-  sessionId?: string;
+  /// Whose modes the menu lists: the chat and the harness they belong to. A pick drawn ahead of its
+  /// answer, and the modes refused, hold only there, so another harness's never shows (harnessAccess.ts).
+  scope: string;
   warning: string;
   /// Full access is managed off for this chat (`useFullAccessManaged`, this Mac's chats only).
   managed: boolean;
@@ -2059,14 +2135,14 @@ function AccessMenu({
   // any other than the one the pick left (the agent mapped the pick to its own mode, or another window
   // changed it). Keeping the pick until the session reported exactly its id named a mode never run.
   const [optimistic, setOptimistic] = useState<{
-    sessionId?: string;
+    scope: string;
     modeId: string;
     from?: string;
     answered?: boolean;
   }>();
   const optimisticSettled =
     optimistic !== undefined &&
-    (optimistic.sessionId !== sessionId ||
+    (optimistic.scope !== scope ||
       optimistic.modeId === current ||
       (optimistic.answered === true && current !== optimistic.from));
   useEffect(() => {
@@ -2075,8 +2151,8 @@ function AccessMenu({
   const optimisticMode = optimistic && !optimisticSettled ? optimistic.modeId : undefined;
   // Modes the agent refused this session (e.g. a managed Mac's Claude Code settings disabling bypass):
   // the chip returns to the mode in force and their rows are disabled.
-  const [refused, setRefused] = useState<{ sessionId?: string; ids: readonly string[] }>({ ids: [] });
-  const refusedIds = refused.sessionId === sessionId ? refused.ids : [];
+  const [refused, setRefused] = useState<{ scope?: string; ids: readonly string[] }>({ ids: [] });
+  const refusedIds = refused.scope === scope ? refused.ids : [];
   // A set, so a row's check isn't a scan of the refused list.
   const refusedSet = new Set(refusedIds);
   // MDM or team policy keeps full access off (#23322, `managed`): its rows are disabled and say so.
@@ -2106,7 +2182,7 @@ function AccessMenu({
   );
   const pick = (next: string) => {
     if (blocked(next)) return;
-    const pick = { sessionId, modeId: next, from: current };
+    const pick = { scope, modeId: next, from: current };
     setOptimistic(pick);
     setOpen(false);
     void settle(() => onMode(next)).then((applied) => {
@@ -2116,8 +2192,8 @@ function AccessMenu({
       }
       setOptimistic((pending) => (pending?.modeId === next ? undefined : pending));
       setRefused((old) => ({
-        sessionId,
-        ids: [...(old.sessionId === sessionId ? old.ids : []), next],
+        scope,
+        ids: [...(old.scope === scope ? old.ids : []), next],
       }));
     });
   };
