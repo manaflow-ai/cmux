@@ -1617,6 +1617,11 @@ impl Hub {
         // The agent a Stop ended starts again on the same conversation now, while this turn's
         // lock is still held: the next queued turn finds it running (`cancel.rs`).
         self.respawn_stopped_agent(session, &turn_id, stops).await;
+        // A transcript past its bound continues on a fresh one once the chat is idle
+        // (`transcript_rollover.rs`).
+        if !detached {
+            self.rollover_after_turn(session);
+        }
         // The chat's route changed during the turn: move it before the next
         // one starts (route_switch.rs). A restart that fails leaves the
         // harness stopped; the next prompt's spawn reports why. A carried turn runs on: its

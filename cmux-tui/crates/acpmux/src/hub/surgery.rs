@@ -676,7 +676,13 @@ impl Hub {
 
     /// Moves `session`'s native id to `to`, keeping `from` out of its transcript history when it
     /// is a copy given up (a failed resume).
-    fn surgery_switch(&self, session: &Session, to: Option<String>, from: &str, family: &str) {
+    pub(super) fn surgery_switch(
+        &self,
+        session: &Session,
+        to: Option<String>,
+        from: &str,
+        family: &str,
+    ) {
         {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             let back = m.previous_agent_session_ids.iter().any(|id| Some(id) == to.as_ref());
