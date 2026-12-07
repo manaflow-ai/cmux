@@ -56,6 +56,23 @@ impl Mux {
         }
     }
 
+    pub(super) fn emit_committed_layout_change(
+        &self,
+        result: &Value,
+        transaction: Option<Arc<str>>,
+    ) {
+        if let Some(screen) = result
+            .get("screen")
+            .and_then(Value::as_str)
+            .and_then(|id| ScreenPublicId::parse(id.to_string()).ok())
+            .and_then(|id| {
+                self.with_state(|state| state.resource_indexes.screens.get(&id).copied())
+            })
+        {
+            self.emit_layout_changed(screen, transaction);
+        }
+    }
+
     /// Emit `layout-changed` for `screen` with its layout now
     /// (`layout-delta-v1`): one screen's split tree and columns, built under
     /// the state lock, so a frontend patches that screen instead of
