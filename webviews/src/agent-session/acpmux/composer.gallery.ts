@@ -1256,7 +1256,7 @@ export default agentPaneEntry({
       play: (ctx) => dropMixedKinds(ctx, "strip"),
     },
     "attachments-view-menu": {
-      note: "Right-click on the prompt: Attachments Inline (checked) and Attachments at Top, under the edit items. The same setting as Settings' Attachment View (agentPane.attachmentView).",
+      note: "Right-click on the prompt keeps Scroll to bottom when I send and omits Attachments Inline / Attachments at Top (which live in Settings > Chats).",
       ready: { draft: "Why does the sidebar flicker here? " },
       snapshot: chat(finished),
       native: MIXED_NATIVE,
@@ -1274,8 +1274,10 @@ export default agentPaneEntry({
         );
         await ctx.waitFor(() => ctx.document.querySelector('[role="menu"]'));
         const menu = ctx.document.querySelector('[role="menu"]')?.textContent ?? "";
-        if (!/Attachments Inline/.test(menu) || !/Attachments at Top/.test(menu))
-          throw new Error("the composer's right-click must offer Attachments Inline and Attachments at Top");
+        if (!/Scroll to bottom when I send/.test(menu))
+          throw new Error("the composer's right-click must keep Scroll to bottom when I send");
+        if (/Attachments Inline|Attachments at Top/.test(menu))
+          throw new Error("the composer's right-click must not offer Attachments Inline or Attachments at Top");
       },
     },
     // Keep as .txt in the inline card's right-click menu (review of #37516): beside Edit in Prompt.

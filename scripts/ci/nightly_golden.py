@@ -270,8 +270,12 @@ def move_golden(repo: str, sha: str) -> bool:
                 status = None
             if status in ("behind", "diverged", "identical"):
                 return True  # a late compile of an older commit: the ref stays
+            # force=true: the compare above already proved sha is ahead of the ref, and the workflow's concurrency
+            # group serializes the writers. With force=false GitHub re-walks the ancestry itself, and on this repo
+            # that walk outran its 10 s limit: every PATCH from 12-07 05:00Z to 13:00Z came back HTTP 504 (runs
+            # 47772783021, 47776475994, 47815836578, 47819207046) and the ref sat at 517fad3d for eight hours.
             wrote = status == "ahead" and gh_call(
-                f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=false")
+                f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=true")
         # The write's own answer is not trusted either way: the ref is read back.
         if _golden_at_or_past(repo, sha):
             return True

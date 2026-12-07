@@ -1,3 +1,4 @@
+import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
 import { cloudStartGoes } from "./cloudStartJustGo.experiment";
 import { useFold } from "./conversation/fold";
@@ -152,7 +153,12 @@ import {
 } from "./cloudV2Inference";
 import { InferenceConsentHost } from "./InferenceConsentHost";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
-import { CLOUD_V2_PREWARM_KEEP_MS, CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
+import {
+  CLOUD_V2_PREWARM_KEEP_MS,
+  CloudV2Prewarm,
+  cloudV2PrewarmValue,
+  type CloudV2PrewarmTarget,
+} from "./cloudV2Prewarm";
 import { CloudV2TypeWake } from "./cloudV2TypeWake";
 import { cloneFolderPickKept, githubFolder, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
@@ -5361,7 +5367,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudPicked && cloudOfferable && !cloudV2MachinePick()
       ? (() => {
           const { size } = cloudOptions.forSend();
-          const harness = heldPick(snapshot).harness ?? switchView.intent?.harness;
+          const harness = cloudAgentPicked?.harness ?? heldPick(snapshot).harness ?? switchView.intent?.harness;
           const agent = cloudV2Agent(
             cloudV2Model(
               harness,
@@ -5372,6 +5378,23 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           return { ...(size ? { size } : {}), ...(agent ? { agent } : {}) };
         })()
       : false;
+  // Opening or switching to a visible Cloud v2 draft (or changing its size/agent) warms a standby immediately,
+  // before the person starts typing (the server caps unused draft standbys so idle tabs never leak VMs).
+  // Hidden prewarmed spare tabs stay quiet until they become visible.
+  const cloudV2DraftKey =
+    cloudV2On(catalog) && cloudV2DraftTarget.current ? cloudV2PrewarmValue(cloudV2DraftTarget.current) : "";
+  useEffect(() => {
+    if (!cloudV2DraftKey || document.visibilityState !== "visible") return;
+    cloudV2Prewarm.opened(cloudV2DraftTarget.current);
+  }, [cloudV2DraftKey, cloudV2Prewarm, newTabGeneration, newTabAdoptions]);
+  useEffect(() => {
+    if (!cloudV2DraftKey) return;
+    const shown = () => {
+      if (document.visibilityState === "visible") cloudV2Prewarm.opened(cloudV2DraftTarget.current);
+    };
+    document.addEventListener("visibilitychange", shown);
+    return () => document.removeEventListener("visibilitychange", shown);
+  }, [cloudV2DraftKey, cloudV2Prewarm]);
   const cloudPickedNotOffered = cloudPicked && !cloudOffered;
   /// New Tab Run as rows (sandboxRun.ts newTabRunModeRows): Cloud stays this chat's pick once an agent pick opened
   /// its empty session (cmux#45774).
@@ -8551,6 +8574,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (chatAnswered) chatSnapshotAnswered();
   }, [chatAnswered]);
+  const paintCancels = useRef<Set<() => void>>(new Set());
+  useEffect(() => {
+    const cancels = paintCancels.current;
+    return () => {
+      for (const cancel of cancels) cancel();
+      cancels.clear();
+    };
+  }, []);
   useEffect(() => {
     if (!showsWhatItIs || (!paintReported.current && !heightsSettled())) return;
     const settledNow = settledSession !== undefined && settledReported.current !== settledSession;
@@ -8570,29 +8601,30 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (first && newTab === undefined) watchLaunchSettle(callNative);
     // The person's first key into the composer from the same paint (launchInputEcho.ts).
     if (first && newTab === undefined) watchLaunchInputEcho(callNative);
-    requestAnimationFrame(() =>
-      setTimeout(() => {
-        if (settledNow) document.documentElement.dataset.acpmuxSettledDrawn = "true";
-        if (first && newTabNow.current === undefined) acpmuxPerf.markLaunch("rowsDrawn");
-        if (settledNow) acpmuxPerf.markLaunch("settledDrawn");
-        // Told beside the report: the flicker log's first-load record counts what moved after it apart
-        // (firstLoadWatch.ts `seen`); what moved before was under the host's cover.
-        if (first) performance.mark?.(PANE_PAINTED_MARK);
-        // Ends the perf watch's page-load span, once per page (perfReporter.ts).
-        if (first) acpmuxPerf.markLaunch("painted");
-        void callNative("pane.painted", {
-          drewKeptTail,
-          ...(newTab !== undefined ? { newTabDrawn: newTabChunkDrawn || hostErrorSaid } : {}),
-          ...(settledNow ? { settled: true } : {}),
-          ...(liveNow ? { live: true } : {}),
-        }).catch(() => undefined);
-        if (!first) return;
-        void loadHighlightedCode();
-        void loadEditDiffHunks();
-        // New Tab's screens are their own chunk (newtab/lazyNewTab.tsx): ready before the next Cmd-T.
-        preloadNewTabWhenIdle();
-      }, 0),
-    );
+    const cancelPaint = afterNextPaint(() => {
+      paintCancels.current.delete(cancelPaint);
+      if (typeof window === "undefined" || typeof document === "undefined") return;
+      if (settledNow) document.documentElement.dataset.acpmuxSettledDrawn = "true";
+      if (first && newTabNow.current === undefined) acpmuxPerf.markLaunch("rowsDrawn");
+      if (settledNow) acpmuxPerf.markLaunch("settledDrawn");
+      // Told beside the report: the flicker log's first-load record counts what moved after it apart
+      // (firstLoadWatch.ts `seen`); what moved before was under the host's cover.
+      if (first) performance.mark?.(PANE_PAINTED_MARK);
+      // Ends the perf watch's page-load span, once per page (perfReporter.ts).
+      if (first) acpmuxPerf.markLaunch("painted");
+      void callNative("pane.painted", {
+        drewKeptTail,
+        ...(newTab !== undefined ? { newTabDrawn: newTabChunkDrawn || hostErrorSaid } : {}),
+        ...(settledNow ? { settled: true } : {}),
+        ...(liveNow ? { live: true } : {}),
+      }).catch(() => undefined);
+      if (!first) return;
+      void loadHighlightedCode();
+      void loadEditDiffHunks();
+      // New Tab's screens are their own chunk (newtab/lazyNewTab.tsx): ready before the next Cmd-T.
+      preloadNewTabWhenIdle();
+    });
+    paintCancels.current.add(cancelPaint);
   }, [
     showsWhatItIs,
     heightsSettled,
@@ -10943,7 +10975,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       bound: cloudIdentityBound.current ? cloudChatIdentity?.id : undefined,
       sleeping: cloudWakeSleeping,
     });
-  wakeOnComposerFocus.current = () => cloudWakeHint.signal(cloudWakeTarget.current(), "composerFocus");
+  wakeOnComposerFocus.current = () => {
+    cloudWakeHint.signal(cloudWakeTarget.current(), "composerFocus");
+    if (cloudV2DraftTarget.current) cloudV2Prewarm.focused(cloudV2DraftTarget.current);
+  };
   // Leo, c-0104192178: "when you press enter, the stuff should just start playing". Focus usually
   // precedes knowing the machine (a paused machine's chat never handshakes; the paused link arrives
   // after the open), so the focus hint named none. A machine becoming known while the chat is in

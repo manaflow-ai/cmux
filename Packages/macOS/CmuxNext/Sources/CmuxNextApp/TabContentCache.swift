@@ -168,7 +168,7 @@ final class TabContentCache {
         io.carry(heldInput)
         let session = makeSession(io: io, tab: tab, daemon: daemon, initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(identity, carrying: carried)
-        let entry = TerminalEntry(validity: validity, session: session, io: io, themeKey: TerminalThemeKey(machine: daemon.machineID, tab: tab),
+        let entry = TerminalEntry(validity: validity, session: session, io: io,
                                   store: daemon.store, surface: tab.surface, gate: gate)
         terminals[tab.id] = entry
         // The delegate builds a machine-aware link filter. Install it only
