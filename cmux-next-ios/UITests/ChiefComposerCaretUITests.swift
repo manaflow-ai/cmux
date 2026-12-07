@@ -165,6 +165,87 @@ final class ChiefComposerCaretUITests: XCTestCase {
         run.finish()
     }
 
+    /// His keyboard, frame by frame at both jumps (14.63 s and 28.58 s): no QuickType bar (318 pt tall,
+    /// its top 29 pt lower than a simulator's default) and a globe key (a second language keyboard).
+    /// The rest of what was on screen: two lines, the first ending at the field's edge, then the
+    /// trailing newline's empty line; the caret at the start; the field not scrolled; the keyboard
+    /// up and still for seconds; no send, paste, rotation or emoji keyboard just before. This test
+    /// turns QuickType off and adds a second keyboard in Settings, then puts the draft in that state
+    /// and around it each condition that could differ: the keyboard still moving, after a send,
+    /// after a paste, after a rotation, after the emoji keyboard, scrolled to the top and partway.
+    /// Each ends with short holds on the caret (0.3 to 0.9 s: his edit menu came 0.8 to 0.95 s
+    /// after the jump) and a sampled wait; the app's per-frame trace also gives the caret during
+    /// each hold (`T58 HOLD`). Run on the iPhone 17 Pro Max, the iPhone 16 Plus and the iPhone Duo.
+    @MainActor
+    func testCaretUnderHisKeyboardDark() {
+        let keyboards = SystemKeyboardSettings()
+        keyboards.setPredictive(false)
+        keyboards.addKeyboard(searching: "Arabic")
+        defer { keyboards.setPredictive(true) }
+        let run = Run(test: self, look: "dark-his-kb", appearance: .dark, size: "UICTContentSizeCategoryXL")
+        print("T58 NOTE dark-his-kb | settings: \(keyboards.log.joined(separator: "; "))")
+        run.focus()
+        run.hisDraft("his draft: a full line, a trailing newline, the caret at the start")
+        run.watch(3, "his state, untouched")
+        for seconds in [0.3, 0.5, 0.8, 0.95] {
+            run.holdOnCaret(seconds, "hold on the caret \(seconds) s")
+            run.watch(3, "after a \(seconds) s hold")
+        }
+        run.tapLineStart(1, "a tap on the caret (edit menu)")
+        run.watch(3, "after a tap on the caret")
+
+        run.dismissKeyboard("keyboard down")
+        run.holdWhileTheKeyboardComesUp("a tap at the start, then a hold while the keyboard is still moving")
+        run.watch(3, "after a hold while the keyboard moved")
+
+        let send = run.app.buttons["conversation.composer.send"]
+        if send.exists && send.isHittable {
+            send.tap()
+            run.check("sent")
+        } else {
+            print("T58 NOTE dark-his-kb | no send button to tap")
+        }
+        run.clear()
+        run.hisDraft("after a send: his draft again")
+        run.holdOnCaret(0.8, "after a send: hold on the caret")
+        run.watch(3, "after a send, after the hold")
+
+        run.copyAll("his draft copied")
+        run.clear()
+        run.paste("pasted")
+        run.tapLineStart(1, "after a paste: a tap at the start")
+        run.holdOnCaret(0.8, "after a paste: hold on the caret")
+        run.watch(3, "after a paste, after the hold")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        run.check("landscape")
+        XCUIDevice.shared.orientation = .portrait
+        run.check("portrait again")
+        if !run.keyboard.exists { run.field.tap() }
+        run.tapLineStart(1, "after a rotation: a tap at the start")
+        run.holdOnCaret(0.8, "after a rotation: hold on the caret")
+        run.watch(3, "after a rotation, after the hold")
+
+        run.emojiKeyboard("emoji keyboard")
+        run.letterKeyboard("letters again")
+        run.tapLineStart(1, "after the emoji keyboard: a tap at the start")
+        run.holdOnCaret(0.8, "after the emoji keyboard: hold on the caret")
+        run.watch(3, "after the emoji keyboard, after the hold")
+
+        run.clear()
+        run.type((1...22).map { "line \($0)" }.joined(separator: "\n") + "\n", "a scrolled draft, a trailing newline")
+        run.scrollField(toTop: true, "scrolled to the top")
+        run.tapLineStart(1, "scrolled to the top: a tap at the first line's start")
+        run.holdOnCaret(0.8, "scrolled to the top: hold on the caret")
+        run.watch(3, "scrolled to the top, after the hold")
+        run.scrollField(toTop: false, "scrolled partway")
+        run.tapLineStart(2, "scrolled partway: a tap at a line's start")
+        run.holdOnCaret(0.8, "scrolled partway: hold on the caret")
+        run.watch(3, "scrolled partway, after the hold")
+        run.clear()
+        run.finish()
+    }
+
     @MainActor
     private func azizSequence(appearance: XCUIDevice.Appearance, look: String, brim: Bool) {
         let run = Run(test: self, look: look, appearance: appearance, size: "UICTContentSizeCategoryXL")
@@ -398,10 +479,98 @@ private final class Run {
         check(name, menuWait: 1.0)
     }
 
+    /// His draft's state at both jumps: a line that ends at the field's edge, a trailing newline,
+    /// the caret at the start.
+    func hisDraft(_ name: String) {
+        fillLine("the states of several menus get ", then: "reset the menus once again", name + ": the full line")
+        type("\n", name + ": the trailing newline")
+        tapLineStart(1, name)
+    }
+
+    /// The keyboard down, a tap at the start of the field, then at once a 0.8 s hold where the
+    /// caret was: the hold lands while the keyboard (and the field on it) still moves.
+    func holdWhileTheKeyboardComesUp(_ name: String) {
+        let reading = stable(timeout: 3)
+        let pitch = (reading.lineHeight ?? 22) + (reading.leading ?? 0)
+        let top = reading.visible?.0 ?? field.frame.minY
+        let point = CGVector(dx: field.frame.minX + 3, dy: top + 10 + 0.5 * pitch)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let t0 = traceTime()
+        origin.withOffset(point).tap()
+        origin.withOffset(point).press(forDuration: 0.8)
+        let t1 = traceTime()
+        check(name, menuWait: 1.0)
+        reportHold(name, from: t0, to: t1)
+    }
+
+    /// Select All and Copy from the edit menu (the draft stays).
+    func copyAll(_ name: String) {
+        field.press(forDuration: 1.0)
+        let all = app.menuItems["Select All"]
+        if all.waitForExistence(timeout: 3) {
+            all.tap()
+            let copy = app.menuItems["Copy"]
+            if copy.waitForExistence(timeout: 3) { copy.tap() } else { print("T58 NOTE \(look) | no Copy item") }
+        } else {
+            print("T58 NOTE \(look) | no Select All item")
+        }
+        check(name)
+    }
+
+    /// A swipe inside the field: down to its top, or up a few lines.
+    func scrollField(toTop: Bool, _ name: String) {
+        let frame = field.frame
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let a = origin.withOffset(CGVector(dx: frame.midX - 40, dy: frame.minY + frame.height * 0.3))
+        let b = origin.withOffset(CGVector(dx: frame.midX - 40, dy: frame.minY + frame.height * 0.7))
+        if toTop {
+            for _ in 0..<3 { a.press(forDuration: 0.05, thenDragTo: b, withVelocity: .fast, thenHoldForDuration: 0.1) }
+        } else {
+            b.press(forDuration: 0.05, thenDragTo: a, withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        check(name)
+    }
+
+    /// The probe's trace clock (`t=`), to find a stretch of the per-frame trace.
+    func traceTime() -> Double { Double(read().values["t"] ?? "") ?? 0 }
+
+    /// The per-frame trace's lines from `t0` to `t1` (the file's last few MB).
+    func traceLines(from t0: Double, to t1: Double) -> [Reading] {
+        let value = probe.value as? String ?? ""
+        guard let file = value.split(separator: " ").first(where: { $0.hasPrefix("file=") })?.dropFirst(5),
+              let handle = FileHandle(forReadingAtPath: String(file).replacingOccurrences(of: "%20", with: " ")) else { return [] }
+        defer { try? handle.close() }
+        let end = (try? handle.seekToEnd()) ?? 0
+        try? handle.seek(toOffset: end > 4_000_000 ? end - 4_000_000 : 0)
+        let text = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self)
+        return text.split(separator: "\n").map { Reading(String($0)) }.filter { line in
+            guard let t = Double(line.values["t"] ?? "") else { return false }
+            return t >= t0 && t <= t1
+        }
+    }
+
+    /// The caret as drawn and UIKit's caret rect on every frame of a hold and the second after it:
+    /// whether the cursor lifted while the finger was down and whether it came back down.
+    func reportHold(_ name: String, from t0: Double, to t1: Double) {
+        let frames = traceLines(from: t0, to: t1 + 1.0)
+        let during = frames.filter { (Double($0.values["t"] ?? "") ?? 0) <= t1 }
+        let after = frames.filter { (Double($0.values["t"] ?? "") ?? 0) > t1 + 0.6 }
+        func span(_ rows: [Reading], _ pick: (Reading) -> CGFloat?) -> String {
+            let v = rows.compactMap(pick)
+            return v.isEmpty ? "-" : String(format: "%.2f-%.2f", v.min()!, v.max()!)
+        }
+        let line = "T58 HOLD \(look) | \(name) | frames=\(during.count) drawnTops=\(span(during) { $0.drawnCaret?.top }) "
+            + "rectTops=\(span(during) { $0.caretRect?.top }) visTop=\(span(during) { $0.visible?.0 }) "
+            + "| after: drawnTops=\(span(after) { $0.drawnCaret?.top }) rectTops=\(span(after) { $0.caretRect?.top })"
+        print(line)
+        steps.append(line)
+    }
+
     /// A finger held on the caret for `seconds` (where the probe draws it), then lifted; moved
     /// `dragBy` points along the line before lifting when given.
     func holdOnCaret(_ seconds: TimeInterval, _ name: String, dragBy: CGFloat = 0) {
         let reading = stable(timeout: 3)
+        let t0 = traceTime()
         let caret = reading.numbers("cr") ?? reading.numbers("crm")
         let x = caret.flatMap { $0.count >= 3 ? $0[2] : nil } ?? field.frame.minX + 3
         let y = caret.map { ($0[0] + $0[1]) / 2 } ?? field.frame.midY
@@ -413,7 +582,9 @@ private final class Run {
             from.press(forDuration: seconds, thenDragTo: origin.withOffset(CGVector(dx: x + 1 + dragBy, dy: y)),
                        withVelocity: .slow, thenHoldForDuration: 0.3)
         }
+        let t1 = traceTime()
         check(name, menuWait: 1.0)
+        reportHold(name, from: t0, to: t1)
     }
 
     /// The space bar held until the keyboard turns into a trackpad, then dragged `dx` points: the
@@ -770,6 +941,70 @@ private struct Reading {
         ["kb", "kbw", "kbh", "fy", "fb", "fr", "cr", "crn", "crk", "crp", "crm", "vis", "gl", "cv", "cc", "ct", "tvo", "tvc", "tvh",
          "tvs", "sel", "tl", "ln", "lp", "dg", "kg"]
             .map { "\($0)=\(values[$0] ?? "-")" }.joined(separator: " ")
+    }
+}
+
+/// The simulator's keyboard settings, changed in the Settings app (General > Keyboard), as on
+/// Aziz's phone: no QuickType bar and a second language keyboard (a globe key). Best effort: what
+/// happened is in `log`, printed by the test.
+@MainActor
+private final class SystemKeyboardSettings {
+    let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+    var log: [String] = []
+
+    private func openKeyboardPage() -> Bool {
+        settings.terminate()
+        settings.launch()
+        for (label, next) in [("General", "Keyboard"), ("Keyboard", "Keyboards")] {
+            let row = settings.staticTexts[label].firstMatch
+            var tries = 0
+            while !(row.exists && row.isHittable), tries < 4 { settings.swipeUp(); tries += 1 }
+            guard row.exists else { log.append("no \(label) row"); return false }
+            row.tap()
+            _ = settings.staticTexts[next].firstMatch.waitForExistence(timeout: 5)
+        }
+        return true
+    }
+
+    func setPredictive(_ on: Bool) {
+        guard openKeyboardPage() else { return }
+        let predictive = NSPredicate(format: "label CONTAINS[c] 'Predictive' AND NOT (label CONTAINS[c] 'Inline')")
+        let toggle = settings.switches.matching(predictive).firstMatch
+        var tries = 0
+        while !(toggle.exists && toggle.isHittable), tries < 5 { settings.swipeUp(); tries += 1 }
+        guard toggle.exists else {
+            log.append("no Predictive switch; switches: \(settings.switches.allElementsBoundByIndex.map(\.label))")
+            return
+        }
+        let isOn = (toggle.value as? String) == "1"
+        if isOn != on { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        log.append("\(toggle.label) \(isOn ? "on" : "off") -> \((toggle.value as? String) == "1" ? "on" : "off")")
+        settings.terminate()
+    }
+
+    func addKeyboard(searching language: String) {
+        guard openKeyboardPage() else { return }
+        settings.staticTexts["Keyboards"].firstMatch.tap()
+        let add = settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
+        guard add.waitForExistence(timeout: 5) else { log.append("no Add New Keyboard row"); return }
+        if settings.staticTexts[language].exists { log.append("\(language) keyboard already there"); settings.terminate(); return }
+        add.tap()
+        let search = settings.searchFields.firstMatch
+        if search.waitForExistence(timeout: 3) {
+            search.tap()
+            search.typeText(language)
+        }
+        let cell = settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch
+        guard cell.waitForExistence(timeout: 5) else { log.append("no \(language) keyboard to add"); settings.terminate(); return }
+        cell.tap()
+        // Some languages ask for a layout next; take the first.
+        let done = settings.buttons["Done"]
+        if done.waitForExistence(timeout: 3) {
+            if settings.cells.count > 0 { settings.cells.element(boundBy: 0).tap() }
+            done.tap()
+        }
+        log.append("added \(language): \(settings.staticTexts[language].exists || settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch.exists)")
+        settings.terminate()
     }
 }
 
