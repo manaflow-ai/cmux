@@ -1,8 +1,9 @@
 import { useContext, useState } from "react";
+import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { openCloudEnvironment } from "../cloudEnvironment";
-import { environmentForStart } from "../cloudEnvironmentChoice";
+import { AUTO_ENVIRONMENT, environmentForStart } from "../cloudEnvironmentChoice";
 import { cloudCatalogHost } from "../cloudV2Catalog";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
@@ -14,7 +15,7 @@ import { OnNewTab } from "../newTabComposer";
 import { cloudOptionsFace, cloudSizeCompact, type CloudSnapshotRow } from "./cloudOptionsModel";
 import { useDefaultCloudSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
-import { EnvQuickSection } from "./EnvQuickSection";
+import { quickEnvironment } from "./envQuick";
 import { SnapshotSection } from "./SnapshotSection";
 import { TeamSection } from "./TeamSection";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
@@ -92,6 +93,22 @@ export function CloudOptionsMenu({
     call("action.run", { id: "openSettings", section, ...(environment ? { environment } : {}) }).catch(() =>
       openAppLink(settingsLink(environment ? `${SETTINGS_PATHS[section]}/${environment}` : SETTINGS_PATHS[section])),
     );
+  };
+
+  // Opens Settings > Projects & Setup focused on the chat's environment (its pick, else the folder/repo match, else Default).
+  const openEnvironmentSetup = () => {
+    setOpen(false);
+    if (value.environment && value.environment !== AUTO_ENVIRONMENT) {
+      openSettings("projects", value.environment);
+      return;
+    }
+    void call("cloud.environment.list", {})
+      .then((list) => {
+        const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
+        const matched = quickEnvironment(environments, value.environment, cwd, repo);
+        openSettings("projects", matched?.id ?? environmentForStart(value.environment));
+      })
+      .catch(() => openSettings("projects", environmentForStart(value.environment)));
   };
 
   const upgrade = (planId: CloudPlanId) => {
@@ -196,20 +213,9 @@ export function CloudOptionsMenu({
               onOpenSettings={() => openSettings("cloud")}
             />
           </Submenu>
-          <Submenu
-            className="acpmux-cloud-options-sub"
-            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel acpmux-cloud-options-env-submenu"
-            align="center"
-            label={<SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />}
-          >
-            <EnvQuickSection
-              {...section}
-              cwd={cwd}
-              repo={repo}
-              call={call}
-              onOpenSetup={(environment) => openSettings("projects", environment)}
-            />
-          </Submenu>
+          <MenuItem data-value="cloudOptions.env" className="acpmux-cloud-options-sub" onSelect={openEnvironmentSetup}>
+            <SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />
+          </MenuItem>
         </MenuPopup>
       </Menu>
     </span>

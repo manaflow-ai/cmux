@@ -6,7 +6,7 @@
 .ui-popup.ui-menu.acpmux-cloud-options-env-submenu {
   padding: 0;
   width: min(clamp(380px, 38vw, 520px), calc(100vw - 32px));
-  height: min(clamp(260px, 48vh, 520px), calc(100vh - 32px));
+  block-size: min(clamp(260px, 48vh, 520px), calc(100vh - 32px));
   overflow: hidden;
 }
 
@@ -39,13 +39,13 @@
   flex: none;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px 6px;
+  padding: 12px 12px 8px;
 }
 
 .cloud-options-envq-header {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--grid-half-step);
 }
 
 .cloud-options-envq-head {
@@ -60,13 +60,13 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .cloud-options-envq-title-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -83,8 +83,8 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
-  height: 19px;
-  padding: 0 7px;
+  height: 20px;
+  padding: 0 8px;
   border-radius: 999px;
   background: var(--ds-color-hover, color-mix(in srgb, currentColor 7%, transparent));
   color: var(--cmux-text-secondary, var(--agent-muted));
@@ -110,7 +110,7 @@
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: var(--cmux-button-radius, var(--ds-radius-control, 7px));
+  border-radius: var(--cmux-button-radius, var(--ds-radius-control, 6px));
   color: var(--cmux-text-secondary, var(--agent-muted));
 }
 
@@ -150,8 +150,8 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 2px;
-  height: 26px;
+  gap: var(--grid-half-step);
+  height: 28px;
   color: var(--cmux-text-secondary, var(--agent-muted));
   transition:
     color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
@@ -174,7 +174,7 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  height: 26px;
+  height: 28px;
   border: 0;
   padding: 0;
   background: transparent;
@@ -184,10 +184,10 @@
 }
 
 .cloud-options-envq-dir-tab {
-  gap: 5px;
+  gap: 4px;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: var(--text-caption);
+  font-weight: 600;
   line-height: 1;
 }
 
@@ -220,7 +220,7 @@
   gap: 4px;
   min-width: 22px;
   color: var(--cmux-text-secondary, var(--agent-muted));
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   line-height: 1;
   transition: color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
 }
@@ -232,16 +232,16 @@
 .cloud-options-envq-dir-input.ui-input {
   flex: none;
   width: 120px;
-  height: 21px;
-  margin-bottom: 2px;
-  padding-inline: 7px;
+  height: 20px;
+  margin-bottom: var(--grid-half-step);
+  padding-inline: 8px;
   border: 0;
   border-radius: 6px;
   background: color-mix(in srgb, var(--ds-color-fg, currentColor) 8%, transparent);
   box-shadow: inset 0 0 0 var(--cmux-hairline, 1px)
     var(--ds-color-muted, color-mix(in srgb, var(--ds-color-fg, currentColor) 24%, transparent));
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11px;
+  font-size: var(--text-detail);
   line-height: 1;
 }
 
@@ -251,30 +251,30 @@
   display: grid;
   grid-template-columns: minmax(0, 4fr) minmax(0, 6fr) 24px;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .cloud-options-envq-cols {
   margin-bottom: -4px;
   color: var(--cmux-text-secondary, var(--agent-muted));
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--text-detail);
+  font-weight: 600;
   line-height: 1.3;
   letter-spacing: 0.01em;
 }
 
 .cloud-options-envq-cols > span {
-  padding-inline-start: 2px;
+  padding-inline-start: var(--grid-half-step);
 }
 
 .cloud-options-envq-rows {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   min-height: 0;
   margin: 0;
-  padding: 2px 12px 10px;
+  padding: var(--grid-half-step) 12px 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -298,7 +298,7 @@
   width: 100%;
   min-width: 0;
   height: 28px;
-  padding-inline: 9px;
+  padding-inline: 8px;
   box-sizing: border-box;
   border: 0;
   border-radius: var(--cmux-input-radius, var(--ds-radius-md, 8px));
@@ -314,7 +314,7 @@
 }
 
 .cloud-options-envq-input-key.ui-input {
-  font-weight: 500;
+  font-weight: 600;
   color: var(--ds-color-fg, var(--agent-text));
 }
 
@@ -350,7 +350,7 @@
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: var(--cmux-button-radius, var(--ds-radius-control, 7px));
+  border-radius: var(--cmux-button-radius, var(--ds-radius-control, 6px));
   color: var(--cmux-text-secondary, var(--agent-muted));
 }
 
@@ -381,14 +381,14 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--grid-half-step);
   padding: 0 12px 8px;
 }
 
 .cloud-options-envq-note {
   margin: 0;
   color: var(--cmux-text-secondary, var(--agent-muted));
-  font-size: 11px;
+  font-size: var(--text-detail);
   line-height: 1.3;
 }
 
@@ -399,10 +399,10 @@
 .cloud-options-envq-vault-note {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   margin: 0;
   color: var(--cmux-text-secondary, var(--agent-muted));
-  font-size: 11px;
+  font-size: var(--text-detail);
   line-height: 1.35;
   opacity: 0.78;
 }

@@ -7,6 +7,8 @@ export type CloudEnvironment = {
   team_name?: string;
   name: string;
   is_default: boolean;
+  repo?: string | null;
+  ref?: string | null;
   setup_script: string | null;
   env_vars: EnvironmentVariable[];
   secrets: EnvironmentSecret[];
@@ -37,7 +39,7 @@ export type VariableDraft = EnvironmentVariable & { id?: string };
 /** A secret row being edited. `hosts` is the field's text as typed; `header` absent means the default. */
 export type SecretDraft = VariableDraft & { hosts?: string; header?: SecretHeader };
 export type EnvironmentPatch = Partial<
-  Pick<CloudEnvironment, "name" | "setup_script" | "env_vars" | "files" | "network">
+  Pick<CloudEnvironment, "name" | "repo" | "ref" | "setup_script" | "env_vars" | "files" | "network">
 > & {
   set_secrets?: SecretWrite[];
   remove_secrets?: string[];
@@ -55,6 +57,8 @@ export type EnvironmentOpen = {
 };
 export type EnvironmentDraft = {
   name: string;
+  repo: string | null;
+  ref: string | null;
   script: string | null;
   variables: VariableDraft[];
   secrets: SecretDraft[];
@@ -180,6 +184,8 @@ export function withRowIds<Row extends { id?: string }>(next: Row[], previous: r
 export function environmentDraft(environment: CloudEnvironment): EnvironmentDraft {
   return {
     name: environment.name,
+    repo: environment.repo ?? null,
+    ref: environment.repo ? (environment.ref ?? null) : null,
     script: environment.setup_script,
     variables: environment.env_vars.map(({ name, value }) => ({ id: rowId(), name, value })),
     // Only names and delivery targets: a value is never read from the server, even one sent by mistake.
@@ -230,6 +236,12 @@ export function validateEnvironment(
 export function environmentPatch(original: CloudEnvironment, draft: EnvironmentDraft): EnvironmentPatch {
   const patch: EnvironmentPatch = {};
   if (!original.is_default && draft.name.trim() !== original.name) patch.name = draft.name.trim();
+  const nextRepo = draft.repo?.trim() || null;
+  const prevRepo = original.repo?.trim() || null;
+  if (nextRepo !== prevRepo) patch.repo = nextRepo;
+  const nextRef = nextRepo ? draft.ref?.trim() || null : null;
+  const prevRef = prevRepo ? original.ref?.trim() || null : null;
+  if (nextRef !== prevRef) patch.ref = nextRef;
   if (draft.script !== original.setup_script) patch.setup_script = draft.script;
   // Rows' ids are the editor's own: never compared, never sent.
   const variables = draft.variables.map(({ name, value }) => ({ name, value }));

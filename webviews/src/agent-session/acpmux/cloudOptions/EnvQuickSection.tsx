@@ -484,7 +484,7 @@ export function EnvQuickSection({
               {scopeLabel && (
                 <span className="cloud-options-envq-scope" title={scopeLabel}>
                   <span className="cloud-options-envq-scope-icon" aria-hidden="true">
-                    <Icon name={scopeIcon} size={11} />
+                    <Icon name={scopeIcon} size={12} />
                   </span>
                   <span className="cloud-options-envq-name">{scopeLabel}</span>
                 </span>
@@ -510,7 +510,7 @@ export function EnvQuickSection({
           </div>
           {(listing.state === "loading" || environment) && (
             <p className="cloud-options-envq-vault-note" data-envq-vault-note="">
-              <Icon name="security.lock" size={11} />
+              <Icon name="security.lock" size={12} />
               <span>{t("cloudOptions.envQuick.vaultPasteHint")}</span>
             </p>
           )}
@@ -602,7 +602,7 @@ export function EnvQuickSection({
                             onClick={() => switchDirectory(dir)}
                             onDoubleClick={() => startRenameDirectory(dir)}
                           >
-                            <Icon name="folder" size={11} />
+                            <Icon name="folder" size={12} />
                             <span className="cloud-options-envq-dir-tab-label">{dir || "/"}</span>
                           </button>
                           {!isRoot && !readOnly && (
@@ -613,7 +613,7 @@ export function EnvQuickSection({
                               data-envq-dir-remove={dir}
                               onClick={() => dirRemove(dir)}
                             >
-                              <Icon name="action.close" size={10} />
+                              <Icon name="action.close" size={12} />
                             </button>
                           )}
                         </>
@@ -671,7 +671,7 @@ export function EnvQuickSection({
                     data-envq-dir-add=""
                     onClick={() => setAddingDir(true)}
                   >
-                    <Icon name="action.add" size={11} />
+                    <Icon name="action.add" size={12} />
                     {directories.length === 1 && <span>{t("cloudOptions.envQuick.addDirectory")}</span>}
                   </button>
                 ))}
@@ -692,7 +692,7 @@ export function EnvQuickSection({
                 data-envq-toggle-all=""
                 onClick={() => setRevealAll((now) => !now)}
               >
-                <Icon name={revealAll ? "action.hide" : "action.show"} size={13} />
+                <Icon name={revealAll ? "action.hide" : "action.show"} size={14} />
               </Button>
             </div>
           </>

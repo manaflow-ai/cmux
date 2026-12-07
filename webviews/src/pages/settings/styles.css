@@ -3308,7 +3308,7 @@ button.menu-disclosure {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   overflow-x: auto;
   scrollbar-width: none;
   box-shadow: inset 0 calc(-1 * var(--cmux-hairline, 1px)) 0 var(--border);
@@ -3322,7 +3322,7 @@ button.menu-disclosure {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 2px;
+  gap: var(--grid-half-step);
   height: 28px;
   color: var(--cmux-text-secondary, var(--muted));
 }
@@ -3351,14 +3351,30 @@ button.menu-disclosure {
 }
 
 .project-setup-dir-tab {
+  gap: 4px;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 600;
+}
+
+.project-setup-dir-icon {
+  width: 14px;
+  height: 14px;
+  opacity: 0.72;
+}
+
+.project-setup-dir-tab-wrap[data-active] .project-setup-dir-icon {
+  opacity: 0.95;
 }
 
 .project-setup-dir-close {
   width: 18px;
-  opacity: 0.5;
+  opacity: 0.45;
+}
+
+.project-setup-dir-close svg {
+  width: 12px;
+  height: 12px;
 }
 
 .project-setup-dir-close:hover {
@@ -3371,18 +3387,146 @@ button.menu-disclosure {
   font-size: var(--text-caption);
 }
 
+.project-setup-dir-add svg {
+  width: 12px;
+  height: 12px;
+}
+
 .project-setup-dir-add:hover {
   color: inherit;
 }
 
 .project-setup-dir-input {
   inline-size: 132px !important;
-  min-height: 22px !important;
-  height: 22px;
-  margin-bottom: 2px;
+  min-height: 24px !important;
+  height: 24px;
+  margin-bottom: var(--grid-half-step);
   padding: 0 8px !important;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-caption);
+}
+
+.project-setup-mono-field {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+/* Unified 40% / 60% Key/Value table in Projects & Setup (root `/` and nested directories). */
+.project-setup-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.project-setup-kv-head,
+.project-setup-kv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 6fr) 28px;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-setup-kv-head {
+  color: var(--cmux-text-secondary, var(--muted));
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
+.project-setup-kv-head > span {
+  padding-inline-start: var(--grid-half-step);
+}
+
+.project-setup-kv-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.project-setup-kv-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.project-setup-section-body .project-setup-kv-input {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--cmux-input-radius, var(--ds-radius-md, 8px));
+  background: var(--ds-color-hover, color-mix(in srgb, currentColor 6%, transparent));
+  box-shadow: none;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-caption);
+  transition:
+    background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
+    box-shadow var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.project-setup-section-body .project-setup-kv-input-key {
+  font-weight: 600;
+}
+
+.project-setup-section-body .project-setup-kv-input-value[type="password"] {
+  color: var(--cmux-text-secondary, var(--muted));
+}
+
+.project-setup-section-body .project-setup-kv-input-value[type="password"]:focus,
+.project-setup-section-body .project-setup-kv-input-value[type="text"] {
+  color: inherit;
+}
+
+.project-setup-kv-item[data-project-setup-blank] .project-setup-kv-input {
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px) color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.project-setup-section-body .project-setup-kv-input:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px) color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.project-setup-section-body .project-setup-kv-input:focus {
+  outline: none;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px) color-mix(in srgb, currentColor 28%, transparent);
+}
+
+.project-setup-kv-eye,
+.project-setup-kv-action,
+.project-setup-kv-spacer {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--cmux-text-secondary, var(--muted));
+}
+
+.project-setup-kv-eye svg,
+.project-setup-kv-action svg {
+  width: 14px;
+  height: 14px;
+}
+
+.project-setup-kv-action {
+  opacity: 0.35;
+  transition: opacity var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.project-setup-kv-add {
+  opacity: 0.65;
+}
+
+.project-setup-kv-row:hover .project-setup-kv-action,
+.project-setup-kv-row:focus-within .project-setup-kv-action,
+.project-setup-kv-action:hover,
+.project-setup-kv-action:focus-visible {
+  opacity: 1;
+  color: inherit;
+}
+
+.project-setup-kv-secret-tip {
+  color: var(--cmux-text-secondary, var(--muted));
+  font-size: var(--text-detail);
+  padding-inline-start: var(--grid-half-step);
 }
 
 .settings [data-card="cloudEnvironments"] .row-help {

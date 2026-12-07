@@ -127,6 +127,43 @@ test("picking another environment from the dropdown switches all fields to it, a
       patch: { files: [{ path: "apps/web/.env", content: "PUBLIC_URL=https://web.local\n" }] },
     },
   });
+
+  // Repository field saves cleanly and reveals Branch.
+  const repoInput = document.querySelector<HTMLInputElement>('[data-project-setup-field="repo"] input')!;
+  await changeValue(repoInput, "manaflow-ai/cmux");
+  await act(async () => {
+    repoInput.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+  });
+  await settle();
+  expect(page.provider.cloudEnvironments.calls).toContainEqual({
+    method: "cloud.environment.update",
+    params: {
+      id: mockTeamEnvironment.id,
+      patch: { repo: "manaflow-ai/cmux" },
+    },
+  });
+  expect(document.querySelector('[data-project-setup-field="ref"] input')).not.toBeNull();
+
+  // Double-clicking a nested folder tab renames it and moves its .env file.
+  const webTab = document.querySelector<HTMLButtonElement>('[data-project-setup-dir="apps/web"]')!;
+  await act(async () => {
+    webTab.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
+  });
+  await settle();
+  const renameInput = document.querySelector<HTMLInputElement>('[data-project-setup-dir-rename="apps/web"]')!;
+  await changeValue(renameInput, "packages/web");
+  await act(async () => {
+    renameInput.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(document.querySelector('[data-project-setup-dir="packages/web"]')?.getAttribute("aria-selected")).toBe("true");
+  expect(page.provider.cloudEnvironments.calls).toContainEqual({
+    method: "cloud.environment.update",
+    params: {
+      id: mockTeamEnvironment.id,
+      patch: { files: [{ path: "packages/web/.env", content: "PUBLIC_URL=https://web.local\n" }] },
+    },
+  });
   page.unmount();
 });
 

@@ -308,25 +308,12 @@ const ENVIRONMENTS = [
   },
 ];
 
-test("Environment variables opens a KEY/VALUE panel of the start's variables with masked values and a global eye toggle", async () => {
-  await openMenu();
-  await openSubmenu(translate("cloudOptions.env.title"));
-  await settle();
-  const panel = document.querySelector<HTMLElement>("[data-cloud-options-section='envQuick']")!;
-  expect(panel).not.toBeNull();
-  expect(panel.getAttribute("data-envq-environment")).toBe("env_default");
-  expect(panel.querySelector("[data-envq-toggle-all]")).not.toBeNull();
-  const valInput = panel.querySelector<HTMLInputElement>("[data-envq-value='DATABASE_URL']")!;
-  expect(valInput.type).toBe("password");
-  expect(valInput.value).toBe("postgres://db.internal/app");
-});
-
-test("Open Projects & Setup asks the app to open Settings > Projects & Setup on the start's environment", async () => {
-  // The app's own openSettings (action.run, on the click's gesture) opens the page, not a script-clicked link.
+test("Environment variables opens Settings > Projects & Setup directly on the start's environment with no extra popover", async () => {
   const { calls } = await openMenu();
-  await openSubmenu(translate("cloudOptions.env.title"));
-  await settle();
-  const clicked = await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-envq-open-setup]")!);
+  const envRow = document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!;
+  expect(envRow).not.toBeNull();
+  expect(document.querySelector("[data-cloud-options-section='envQuick']")).toBeNull();
+  const clicked = await clickCapturingLinks(() => envRow);
   expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
     { id: "openSettings", section: "projects", environment: "env_default" },
   ]);
@@ -343,14 +330,14 @@ test("Snapshot > Open Settings asks the app to open Settings > Cloud", async () 
   ]);
 });
 
-test("with no app, Open Projects & Setup falls back to a Settings link in the build's own scheme", async () => {
+test("with no app, Environment variables falls back to a Settings link in the build's own scheme", async () => {
   // A dev build answers only cmux-dev-<tag>://; a cmux:// link opened another installed cmux, or nothing.
   setLinkScheme("cmux-dev-envmaster");
   try {
     await openMenu(undefined, undefined, undefined, { noApp: true });
-    await openSubmenu(translate("cloudOptions.env.title"));
-    await settle();
-    const clicked = await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-envq-open-setup]")!);
+    const clicked = await clickCapturingLinks(() =>
+      document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!,
+    );
     expect(clicked).toEqual(["cmux-dev-envmaster://settings/projects/env_default"]);
   } finally {
     setLinkScheme(undefined);

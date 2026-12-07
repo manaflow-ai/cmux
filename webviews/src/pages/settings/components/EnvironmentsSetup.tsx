@@ -30,7 +30,7 @@ import {
   type EnvironmentDraft,
   type VariableDraft,
 } from "../../cloud/environmentModel";
-import { DOTENV_LINE_BREAK, parseDotenv } from "../../shared/dotenv";
+import { DOTENV_LINE_BREAK, KEY_SHAPED, mergeDotenv, parseDotenv } from "../../shared/dotenv";
 import { EnvironmentStore } from "../../cloud/environmentStore";
 import { environmentErrorKeys, useEnvironmentReads } from "../../cloud/environmentView";
 import { L } from "../../cloud/strings";
@@ -409,26 +409,80 @@ function Environments({ title, focus }: { title: string; focus: string | null })
           </div>
         )}
         {draft && original && (
-          <div className="row" data-project-setup-part="overview">
-            <div className="row-main">
-              <div className="row-label">
-                <div className="row-title">{t(L.envName)}</div>
-                {original.is_default && <div className="row-help">{t(L.envDefaultLocked)}</div>}
-              </div>
-              <div className="row-control">
-                <Input
-                  className="field"
-                  aria-label={t(L.envName)}
-                  value={draft.name}
-                  readOnly={original.is_default}
-                  onBlur={() => {
-                    if (changed) void flushAutoSave(false);
-                  }}
-                  onChange={(event) => editor.edit({ name: event.target.value })}
-                />
+          <>
+            <div className="row" data-project-setup-part="overview">
+              <div className="row-main">
+                <div className="row-label">
+                  <div className="row-title">{t(L.envName)}</div>
+                  {original.is_default && <div className="row-help">{t(L.envDefaultLocked)}</div>}
+                </div>
+                <div className="row-control">
+                  <Input
+                    className="field"
+                    aria-label={t(L.envName)}
+                    value={draft.name}
+                    readOnly={original.is_default}
+                    onBlur={() => {
+                      if (changed) void flushAutoSave(false);
+                    }}
+                    onChange={(event) => editor.edit({ name: event.target.value })}
+                  />
+                </div>
               </div>
             </div>
-          </div>
+            <div className="row" data-project-setup-field="repo">
+              <div className="row-main">
+                <div className="row-label">
+                  <div className="row-title">{t("settingsWindow.tokens.github.repository")}</div>
+                  <div className="row-help">{t("settingsPage.cloudEnvironments.repo")}</div>
+                </div>
+                <div className="row-control">
+                  <Input
+                    className="field project-setup-mono-field"
+                    aria-label={t("settingsWindow.tokens.github.repository")}
+                    placeholder="owner/repo"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={draft.repo ?? ""}
+                    onBlur={() => {
+                      if (changed) void flushAutoSave(false);
+                    }}
+                    onChange={(event) => {
+                      const nextRepo = event.target.value;
+                      editor.edit({ repo: nextRepo || null, ...(nextRepo.trim() ? {} : { ref: null }) });
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+            {(draft.repo?.trim() || draft.ref?.trim()) && (
+              <div className="row" data-project-setup-field="ref">
+                <div className="row-main">
+                  <div className="row-label">
+                    <div className="row-title">{t("settingsWindow.tokens.github.branch")}</div>
+                  </div>
+                  <div className="row-control">
+                    <Input
+                      className="field project-setup-mono-field"
+                      aria-label={t("settingsWindow.tokens.github.branch")}
+                      placeholder="main"
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={draft.ref ?? ""}
+                      onBlur={() => {
+                        if (changed) void flushAutoSave(false);
+                      }}
+                      onChange={(event) => editor.edit({ ref: event.target.value || null })}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
       {shown && <EnvironmentEditor key={shown.id} editor={editor} onCommit={() => void flushAutoSave(false)} />}
@@ -509,7 +563,6 @@ function EnvironmentEditor({ editor, onCommit }: { editor: EnvironmentStore; onC
 function DirectoryEnvironmentValues({
   draft,
   store,
-  strings,
   onCommit,
 }: {
   draft: EnvironmentDraft;
@@ -523,22 +576,35 @@ function DirectoryEnvironmentValues({
   const [dirInput, setDirInput] = useState("");
   const [renamingDir, setRenamingDir] = useState<string | null>(null);
   const [renameInput, setRenameInput] = useState("");
-  const [nestedRows, setNestedRows] = useState<VariableDraft[]>([]);
+  const [revealAll, setRevealAll] = useState(false);
+  const focusRowIdRef = useRef<string | undefined>(undefined);
+
+  const ensureTrailingBlank = (list: VariableDraft[]): VariableDraft[] => {
+    const last = list.at(-1);
+    if (last && last.name === "" && last.value === "") return list;
+    return [...list, { id: rowId(), name: "", value: "" }];
+  };
+
+  const [rootRows, setRootRows] = useState<VariableDraft[]>(() => ensureTrailingBlank(draft.variables));
+  const [nestedRows, setNestedRows] = useState<VariableDraft[]>([{ id: rowId(), name: "", value: "" }]);
 
   const directories = useMemo(() => {
     const stored = nestedEnvDirectoriesFromFiles(draft.files);
     return [...new Set<string>([ROOT_DIRECTORY, ...stored, ...addedDirs])];
   }, [draft.files, addedDirs]);
 
+  const activeRows = directory === ROOT_DIRECTORY ? rootRows : nestedRows;
+
   const selectDirectory = (nextDir: string) => {
     if (nextDir === directory) return;
     setDirectory(nextDir);
-    if (nextDir !== ROOT_DIRECTORY) {
-      const vars = readDirectoryEnvVars(draft.files, nextDir);
-      setNestedRows([
-        ...vars.map((v) => ({ id: rowId(), name: v.name, value: v.value })),
-        { id: rowId(), name: "", value: "" },
-      ]);
+    if (nextDir === ROOT_DIRECTORY) {
+      setRootRows(ensureTrailingBlank(draft.variables));
+    } else {
+      const pairs = readDirectoryEnvVars(draft.files, nextDir);
+      setNestedRows(
+        ensureTrailingBlank(pairs.map((pair): VariableDraft => ({ id: rowId(), name: pair.name, value: pair.value }))),
+      );
     }
   };
 
@@ -558,6 +624,7 @@ function DirectoryEnvironmentValues({
     setAddedDirs((now) => now.filter((item) => item !== dir));
     store.edit({ files: writeDirectoryEnvVars(draft.files, dir, []) });
     if (directory === dir) setDirectory(ROOT_DIRECTORY);
+    onCommit();
   };
 
   const confirmRenameDirectory = () => {
@@ -577,44 +644,81 @@ function DirectoryEnvironmentValues({
     if (directory === oldDir) {
       setDirectory(nextDir);
       const nextPairs = readDirectoryEnvVars(nextFiles, nextDir);
-      setNestedRows([
-        ...nextPairs.map((pair): VariableDraft => ({ id: rowId(), name: pair.name, value: pair.value })),
-        { id: rowId(), name: "", value: "" },
-      ]);
+      setNestedRows(
+        ensureTrailingBlank(
+          nextPairs.map((pair): VariableDraft => ({ id: rowId(), name: pair.name, value: pair.value })),
+        ),
+      );
     }
     onCommit();
   };
 
-  const commitNestedRows = (nextList: VariableDraft[]) => {
-    const last = nextList.at(-1);
-    const withBlank =
-      last && last.name === "" && last.value === "" ? nextList : [...nextList, { id: rowId(), name: "", value: "" }];
-    setNestedRows(withBlank);
-    const pairs = withBlank
-      .filter((row) => row.name.trim() !== "")
-      .map((row) => ({ name: row.name.trim(), value: row.value }));
-    store.edit({ files: writeDirectoryEnvVars(draft.files, directory, pairs) });
+  const commitActiveRows = (nextList: VariableDraft[], immediate = false) => {
+    const withBlank = ensureTrailingBlank(nextList);
+    if (directory === ROOT_DIRECTORY) {
+      setRootRows(withBlank);
+      const vars = withBlank
+        .filter((row) => row.name !== "" || row.value !== "")
+        .map((row) => ({ id: row.id ?? rowId(), name: row.name, value: row.value }));
+      store.edit({ variables: vars });
+    } else {
+      setNestedRows(withBlank);
+      const pairs = withBlank
+        .filter((row) => row.name.trim() !== "")
+        .map((row) => ({ name: row.name.trim(), value: row.value }));
+      store.edit({ files: writeDirectoryEnvVars(draft.files, directory, pairs) });
+    }
+    if (immediate) onCommit();
   };
 
-  const updateNestedRow = (id: string | undefined, patch: Partial<Pick<VariableDraft, "name" | "value">>) => {
-    commitNestedRows(nestedRows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  const updateRow = (id: string | undefined, patch: Partial<Pick<VariableDraft, "name" | "value">>) => {
+    commitActiveRows(activeRows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
   };
 
-  const removeNestedRow = (id: string | undefined) => {
-    commitNestedRows(nestedRows.filter((row) => row.id !== id));
-    onCommit();
+  const removeRow = (id: string | undefined) => {
+    commitActiveRows(
+      activeRows.filter((row) => row.id !== id),
+      true,
+    );
   };
 
-  const pasteNested = (index: number, text: string): boolean => {
+  const addBlankRow = () => {
+    const fresh: VariableDraft = { id: rowId(), name: "", value: "" };
+    focusRowIdRef.current = fresh.id;
+    if (directory === ROOT_DIRECTORY) setRootRows((now) => [...now, fresh]);
+    else setNestedRows((now) => [...now, fresh]);
+  };
+
+  const pasteInto = (index: number, text: string): boolean => {
     const pairs = parseDotenv(text);
     if (!pairs) return false;
-    const before = nestedRows.slice(0, index);
-    const after = nestedRows.slice(index + 1).filter((row) => row.name !== "" || row.value !== "");
-    const inserted = pairs.map((pair): VariableDraft => ({ id: rowId(), name: pair.name, value: pair.value }));
-    commitNestedRows([...before, ...inserted, ...after]);
-    onCommit();
+    const merged = mergeDotenv(
+      activeRows,
+      index,
+      pairs,
+      (pair): VariableDraft => ({ id: rowId(), name: pair.name, value: pair.value }),
+      true,
+    ).filter((row) => row.name !== "" || row.value !== "");
+    commitActiveRows(merged, true);
     return true;
   };
+
+  const moveToSecrets = (row: VariableDraft) => {
+    const remaining = rootRows.filter((item) => item.id !== row.id);
+    setRootRows(ensureTrailingBlank(remaining));
+    store.edit({
+      variables: remaining
+        .filter((item) => item.name !== "" || item.value !== "")
+        .map((item) => ({ id: item.id ?? rowId(), name: item.name, value: item.value })),
+      secrets: [
+        ...draft.secrets.filter((item) => item.name !== row.name),
+        { id: rowId(), name: row.name, value: row.value },
+      ],
+    });
+    onCommit();
+  };
+
+  const firstBlankIndex = activeRows.findIndex((row) => row.name === "" && row.value === "");
 
   return (
     <div className="project-setup-dir-env" data-project-setup-directory={directory || "/"}>
@@ -658,6 +762,7 @@ function DirectoryEnvironmentValues({
                     role="tab"
                     className="project-setup-dir-tab"
                     aria-selected={active}
+                    title={dir || "/"}
                     data-project-setup-dir={dir || "/"}
                     onClick={() => selectDirectory(dir)}
                     onDoubleClick={() => {
@@ -667,7 +772,8 @@ function DirectoryEnvironmentValues({
                       setRenameInput(dir);
                     }}
                   >
-                    {dir || "/"}
+                    <Icon name="folder" className="project-setup-dir-icon" />
+                    <span>{dir || "/"}</span>
                   </button>
                   {!isRoot && (
                     <button
@@ -677,7 +783,7 @@ function DirectoryEnvironmentValues({
                       data-project-setup-dir-remove={dir}
                       onClick={() => removeDirectory(dir)}
                     >
-                      ×
+                      <Icon name="xmark" />
                     </button>
                   )}
                 </>
@@ -721,61 +827,145 @@ function DirectoryEnvironmentValues({
             onClick={() => setAddingDir(true)}
           >
             <Icon name="plus" />
-            <span>{t(L.envAdd)}</span>
+            {directories.length === 1 && <span>{t(L.envAdd)}</span>}
           </button>
         )}
       </div>
-      {directory === ROOT_DIRECTORY ? (
-        <EnvironmentValues draft={draft} store={store} strings={strings} secrets={false} />
-      ) : (
-        <div className="env-fields" data-project-setup-nested-rows="">
-          <div className="env-value-rows">
-            {nestedRows.map((row, index) => {
-              const isBlank = index === nestedRows.length - 1 && row.name === "" && row.value === "";
-              return (
-                <div className="env-value-row" key={row.id}>
+
+      <div className="project-setup-kv" data-project-setup-nested-rows={directory !== ROOT_DIRECTORY ? "" : undefined}>
+        <div className="project-setup-kv-head">
+          <span>{t(L.envKey)}</span>
+          <span>{t(L.envValue)}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            icon
+            className="project-setup-kv-eye"
+            aria-label={t(revealAll ? "settingsWindow.menus.hide" : "settingsWindow.menus.show")}
+            title={t(revealAll ? "settingsWindow.menus.hide" : "settingsWindow.menus.show")}
+            aria-pressed={revealAll}
+            data-project-setup-toggle-values=""
+            onClick={() => setRevealAll((now) => !now)}
+          >
+            <Icon name={revealAll ? "eye.slash" : "eye"} />
+          </Button>
+        </div>
+        <div className="project-setup-kv-rows">
+          {activeRows.map((row, index) => {
+            const isBlank = row.name === "" && row.value === "";
+            const isFirstBlank = isBlank && index === firstBlankIndex;
+            const isLastRow = index === activeRows.length - 1;
+            const looksSecret = directory === ROOT_DIRECTORY && KEY_SHAPED.test(row.name.trim());
+            const keyAttr = isFirstBlank ? "blank" : isBlank ? `blank-${index}` : row.name;
+            return (
+              <div
+                className="project-setup-kv-item"
+                key={row.id ?? index}
+                data-project-setup-blank={isBlank ? "" : undefined}
+              >
+                <div className="project-setup-kv-row">
                   <input
                     type="text"
+                    className="project-setup-kv-input project-setup-kv-input-key"
+                    ref={
+                      focusRowIdRef.current === row.id
+                        ? (node) => {
+                            if (!node) return;
+                            focusRowIdRef.current = undefined;
+                            node.focus();
+                          }
+                        : undefined
+                    }
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
                     placeholder={t(L.envKey)}
                     aria-label={t(L.envKey)}
-                    data-project-setup-nested-key={isBlank ? "blank" : row.name}
+                    data-project-setup-nested-key={directory !== ROOT_DIRECTORY ? keyAttr : undefined}
+                    data-project-setup-key={keyAttr}
                     value={row.name}
                     onPaste={(event) => {
-                      if (pasteNested(index, event.clipboardData.getData("text/plain"))) event.preventDefault();
+                      if (pasteInto(index, event.clipboardData.getData("text/plain"))) event.preventDefault();
                     }}
-                    onChange={(event) => updateNestedRow(row.id, { name: event.target.value })}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        onCommit();
+                      }
+                    }}
+                    onChange={(event) => updateRow(row.id, { name: event.target.value })}
                   />
                   <input
-                    type="text"
+                    type={revealAll ? "text" : "password"}
+                    className="project-setup-kv-input project-setup-kv-input-value"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
                     placeholder={t(L.envValue)}
                     aria-label={t(L.envValue)}
-                    data-project-setup-nested-value={isBlank ? "blank" : row.name}
+                    data-project-setup-nested-value={directory !== ROOT_DIRECTORY ? keyAttr : undefined}
+                    data-project-setup-value={keyAttr}
                     value={row.value}
                     onPaste={(event) => {
                       const text = event.clipboardData.getData("text/plain");
-                      if ((DOTENV_LINE_BREAK.test(text.trim()) || (isBlank && !row.name)) && pasteNested(index, text)) {
+                      if ((DOTENV_LINE_BREAK.test(text.trim()) || (isBlank && !row.name)) && pasteInto(index, text)) {
                         event.preventDefault();
                       }
                     }}
-                    onChange={(event) => updateNestedRow(row.id, { value: event.target.value })}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        onCommit();
+                      }
+                    }}
+                    onChange={(event) => updateRow(row.id, { value: event.target.value })}
                   />
-                  {!isBlank && (
+                  {!isBlank ? (
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="env-remove"
-                      onClick={() => removeNestedRow(row.id)}
+                      icon
+                      className="project-setup-kv-action"
+                      aria-label={`${t(L.envRemove)} ${row.name || t(L.envKey)}`}
+                      onClick={() => removeRow(row.id)}
                     >
-                      {t(L.envRemove)}
+                      <Icon name="xmark" />
                     </Button>
+                  ) : isLastRow ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      icon
+                      className="project-setup-kv-action project-setup-kv-add"
+                      aria-label={t(L.envAdd)}
+                      title={t(L.envAdd)}
+                      data-project-setup-add-row=""
+                      onClick={addBlankRow}
+                    >
+                      <Icon name="plus" />
+                    </Button>
+                  ) : (
+                    <span className="project-setup-kv-spacer" aria-hidden="true" />
                   )}
                 </div>
-              );
-            })}
-          </div>
+                {looksSecret && (
+                  <small className="project-setup-kv-secret-tip">
+                    {t(L.envLooksSecret)}{" "}
+                    <button type="button" className="env-link" onClick={() => moveToSecrets(row)}>
+                      {t(L.envMoveToSecrets)}
+                    </button>
+                  </small>
+                )}
+              </div>
+            );
+          })}
         </div>
-      )}
+      </div>
     </div>
   );
 }
