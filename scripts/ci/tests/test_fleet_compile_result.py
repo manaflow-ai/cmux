@@ -28,7 +28,7 @@ class Clock:
         self.t += s
 
 
-def run(answers, wait=1500, no_record=600, per_read=5):
+def run(answers, wait=1500, no_record=600, per_read=5, queued_max=0):
     """answers: list of (code, body[, Retry-After[, seconds the read takes]]), the last repeated."""
     clock = Clock()
     urls = []
@@ -39,7 +39,8 @@ def run(answers, wait=1500, no_record=600, per_read=5):
         clock.t += answer[3] if len(answer) > 3 else per_read
         return answer[:3]
 
-    word, why = f.read(SHA, REPO, "12", wait, no_record, fetch=fetch, now=clock.now, sleep=clock.sleep)
+    word, why = f.read(SHA, REPO, "12", wait, no_record, fetch=fetch, now=clock.now, sleep=clock.sleep,
+                       queued_max=queued_max)
     return word, why, urls, clock.t
 
 
@@ -70,6 +71,26 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(word, "pending")
         self.assertIn("no verdict in 1500", why)
         self.assertGreaterEqual(t, 1490)
+
+    def test_a_record_queued_past_queued_max_hands_back_to_the_compile(self):
+        word, why, _, t = run([(200, rec("queued"))], wait=1200, no_record=60, queued_max=180)
+        self.assertEqual(word, "none")
+        self.assertIn("stayed queued", why)
+        self.assertLess(t, 300)
+
+    def test_a_running_record_is_still_waited_for_with_queued_max(self):
+        word, _, _, t = run([(200, rec("queued")), (200, rec("running"))], wait=1200, no_record=60, queued_max=180)
+        self.assertEqual(word, "pending")
+        self.assertGreaterEqual(t, 1190)
+
+    def test_queued_then_running_then_pass_is_the_verdict(self):
+        word, _, _, _ = run([(200, rec("queued")), (200, rec("running")), (200, rec("pass"))], queued_max=180)
+        self.assertEqual(word, "pass")
+
+    def test_without_queued_max_a_queued_record_waits_all_of_wait(self):
+        word, _, _, t = run([(200, rec("queued"))], wait=1200, no_record=60)
+        self.assertEqual(word, "pending")
+        self.assertGreaterEqual(t, 1190)
 
     def test_a_deadline_after_a_lost_record_is_none_not_pending(self):
         # cmux#67148 read "none (... (tip check running))" at the deadline and went red: running is pending, but a
