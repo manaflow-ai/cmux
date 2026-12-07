@@ -18,7 +18,7 @@ import Testing
 /// - `WorkspaceLayoutRefs` resolves via `DaemonStore.workspace(resourceID:)` without scanning every workspace.
 /// - `ControlTabTitleCache` patches only stale/added/removed workspaces' keys in `merged` and evicts removed tabs.
 /// - `AppTabSearchSource` reuses its `ControlWorkspaceInfoCache` across reads.
-/// - `AgentPaneLinkPlaces` applies single-workspace updates via `ObservedItems`'s `changedItem:` without full-list scans.
+/// - `AgentPaneLinkPlaces` names again only the workspace a change marked stale, at the next read, with no walk of the list.
 /// - `ChromiumPageWindowVisibility` caches each parent `NSWindow`'s visibility state per parent window and refreshes it
 ///   once per occlusion or active-Space transition instead of once per embedded child page.
 @MainActor @Suite(.serialized)
@@ -404,16 +404,16 @@ struct ScalingHotspotsTests {
         counts.workspaces = 0
         counts.tabs = 0
         _ = store.apply(.titleChanged(surface: 417, title: "spinner-417"))
-        await Self.until { places.changedPlaces(["tab_417"])?.first?.title == "spinner-417" }
+        await ObservationWork.$current.withValue(work) { await Self.until { places.changedPlaces(["tab_417"])?.first?.title == "spinner-417" } }
 
-        #expect((work.byStep["ObservedItems.list"] ?? 0) == 0,
-                "single-workspace mutation scanned \(work.byStep["ObservedItems.list"] ?? 0) workspaces in ObservedItems.list")
-        #expect(work.byStep["ObservedItems.map"] == 1)
+        #expect((work.byStep["AgentPaneLinkPlaces.relist"] ?? 0) == 0,
+                "single-workspace mutation scanned \(work.byStep["AgentPaneLinkPlaces.relist"] ?? 0) workspaces in AgentPaneLinkPlaces.relist")
+        #expect(work.byStep["AgentPaneLinkPlaces.refresh"] == 1)
         #expect(counts.workspaces == 1)
         #expect(places.places.first { $0.id == "tab_417" }?.title == "spinner-417")
         #expect(places.places.count == Int(Self.workspaceCount) * 3)
 
-        // Adding a tab inside one workspace also updates via `changedItem:` with zero full-list scans.
+        // Adding a tab inside one workspace also names only that workspace again, with zero full-list scans.
         work.reset()
         counts.workspaces = 0
         let addedTab = TabSnapshot(surface: 99_417, tabResourceID: ResourceID(rawValue: "tab_added_417"), kind: .pty, title: "extra shell")
@@ -425,9 +425,9 @@ struct ScalingHotspotsTests {
             index: 1,
             entity: addedTab
         )))
-        await Self.until { places.places.count == Int(Self.workspaceCount) * 3 + 1 }
-        #expect((work.byStep["ObservedItems.list"] ?? 0) == 0)
-        #expect(work.byStep["ObservedItems.map"] == 1)
+        await ObservationWork.$current.withValue(work) { await Self.until { places.places.count == Int(Self.workspaceCount) * 3 + 1 } }
+        #expect((work.byStep["AgentPaneLinkPlaces.relist"] ?? 0) == 0)
+        #expect(work.byStep["AgentPaneLinkPlaces.refresh"] == 1)
         #expect(counts.workspaces == 1)
         #expect(places.places.contains { $0.id == "tab_added_417" && $0.title == "extra shell" })
     }
