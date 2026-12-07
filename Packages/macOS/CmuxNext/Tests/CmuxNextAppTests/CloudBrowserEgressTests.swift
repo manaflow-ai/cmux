@@ -72,6 +72,12 @@ nonisolated struct CloudBrowserEgressTests {
         #expect(!ProxyConnection.isAddressAllowed(.name("example.com", nil), loopback: false, privateNetworks: false))
         #expect(!ProxyConnection.isAddressAllowed(.name("example.com", nil), loopback: false, privateNetworks: true))
         #expect(!ProxyConnection.isAddressAllowed(.name("localhost", nil), loopback: true, privateNetworks: true))
+        // Loopback routes only allow actual loopback addresses, never 0.0.0.0 or private/metadata IPs.
+        #expect(ProxyConnection.isAddressAllowed(.ipv4(IPv4Address("127.0.0.1")!), loopback: true, privateNetworks: false))
+        #expect(ProxyConnection.isAddressAllowed(.ipv6(IPv6Address("::1")!), loopback: true, privateNetworks: false))
+        #expect(!ProxyConnection.isAddressAllowed(.ipv4(IPv4Address("0.0.0.0")!), loopback: true, privateNetworks: true))
+        #expect(!ProxyConnection.isAddressAllowed(.ipv4(IPv4Address("169.254.169.254")!), loopback: true, privateNetworks: true))
+        #expect(!ProxyConnection.isAddressAllowed(.ipv4(IPv4Address("192.168.1.1")!), loopback: true, privateNetworks: false))
         let opener = RecordingOpener()
         #expect(!CloudBrowserEgress.automatic.route(machineName: "m", opener: opener).reachesPrivateNetworks)
         // The person chose this Mac: its network is theirs to reach.
@@ -174,6 +180,12 @@ nonisolated struct CloudBrowserEgressTests {
         #expect(proxy.route(forListenerPort: port) == nil)
         let rest = try? await Harness.read(client)
         #expect(rest == nil || rest == "")
+    }
+
+    @Test func emptyHostResolvesToNoAddresses() async {
+        let resolver = DirectAddressResolver()
+        #expect(await resolver.resolve(host: "", port: 80).isEmpty)
+        #expect(await resolver.resolve(host: "[]", port: 80).isEmpty)
     }
 }
 

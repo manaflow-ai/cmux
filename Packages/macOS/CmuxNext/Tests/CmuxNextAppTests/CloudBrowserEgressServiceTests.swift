@@ -126,6 +126,7 @@ struct CloudBrowserEgressServiceTests {
 
     @Test func switchingStoresClosesOldStoreListener() async throws {
         let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        defer { service.proxy.stop() }
         let machine = RemoteLocalhostService.proxyMachinePrefix + "m_close"
         service.setProxyMachine(machine, name: "Cloud", port: 41_005, username: "v2-kl", password: Self.secret, everyHost: true)
         await service.setCloudBrowserEgress(.local, machine: machine)
@@ -138,7 +139,6 @@ struct CloudBrowserEgressServiceTests {
         #expect(await service.setCloudBrowserEgress(.cloud, machine: machine) == .recreate)
         #expect(service.proxy.machinePorts[localKey] == nil)
         #expect(service.proxy.route(forListenerPort: localPort) == nil)
-        service.proxy.stop()
     }
 
     @Test func restoredCloudBrowserTabFailsClosedBeforeProxyMachineRegisters() async throws {

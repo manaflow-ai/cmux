@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Darwin
 import Dispatch
 import Foundation
@@ -7,6 +8,13 @@ import Network
 /// before `ProxyConnection` opens a TCP socket, so refused local/private addresses never receive
 /// a TCP SYN (no port-scan oracle) and `CmuxEgress.allowNamed` is never polluted.
 final class DirectAddressResolver: Sendable {
+    private struct Gate: Sendable {
+        var active = 0
+        var waiters: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let maxConcurrentLookups = 8
+    private let gate = Mutex(Gate())
     private let queue = DispatchQueue(
         label: "com.cmuxterm.next.remote-localhost.dns",
         qos: .userInitiated,
@@ -15,8 +23,11 @@ final class DirectAddressResolver: Sendable {
 
     func resolve(host: String, port: UInt16) async -> [NWEndpoint.Host] {
         let bare = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+        guard !bare.isEmpty else { return [] }
         if let v4 = IPv4Address(bare) { return [.ipv4(v4)] }
         if let v6 = IPv6Address(bare) { return [.ipv6(v6)] }
+        await acquire()
+        defer { release() }
         let queue = queue
         return await withCheckedContinuation { continuation in
             queue.async {
@@ -55,5 +66,29 @@ final class DirectAddressResolver: Sendable {
                 continuation.resume(returning: hosts)
             }
         }
+    }
+
+    private func acquire() async {
+        let limit = maxConcurrentLookups
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let acquired = gate.withLock { state -> Bool in
+                if state.active < limit {
+                    state.active += 1
+                    return true
+                }
+                state.waiters.append(continuation)
+                return false
+            }
+            if acquired { continuation.resume() }
+        }
+    }
+
+    private func release() {
+        let next: CheckedContinuation<Void, Never>? = gate.withLock { state in
+            if !state.waiters.isEmpty { return state.waiters.removeFirst() }
+            state.active = max(0, state.active - 1)
+            return nil
+        }
+        next?.resume()
     }
 }

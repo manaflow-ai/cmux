@@ -98,7 +98,7 @@ extension IPv6Address {
     }
 
     /// `::1`, or an IPv4-mapped `127.0.0.0/8` address.
-    fileprivate var isLoopbackOrMappedLoopback: Bool {
+    var isLoopbackOrMappedLoopback: Bool {
         if isLoopback { return true }
         if let mapped = asIPv4 { return mapped.rawValue.first == 127 }
         return false

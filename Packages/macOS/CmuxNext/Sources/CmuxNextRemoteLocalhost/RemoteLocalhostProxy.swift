@@ -139,7 +139,7 @@ public final class RemoteLocalhostProxy: Sendable {
         self.init(secret: secret, directResolver: { await resolver.resolve(host: $0, port: $1) })
     }
 
-    init(secret: String = ProxyCredential.randomToken(bytes: 32), directHost: @escaping @Sendable (String) -> NWEndpoint.Host) {
+    convenience init(secret: String = ProxyCredential.randomToken(bytes: 32), directHost: @escaping @Sendable (String) -> NWEndpoint.Host) {
         let resolver = DirectAddressResolver()
         self.init(secret: secret, directResolver: { host, port in
             switch directHost(host) {

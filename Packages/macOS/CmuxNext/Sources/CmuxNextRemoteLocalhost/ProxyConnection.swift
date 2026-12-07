@@ -262,10 +262,10 @@ final class ProxyConnection: Sendable {
     static func isAddressAllowed(_ host: NWEndpoint.Host, loopback: Bool, privateNetworks: Bool) -> Bool {
         switch host {
         case .ipv4(let address):
-            if loopback { return true }
+            if loopback { return address.isLoopback }
             return !address.isLocalOnly && (privateNetworks || !address.isPrivateNetwork)
         case .ipv6(let address):
-            if loopback { return true }
+            if loopback { return address.isLoopbackOrMappedLoopback }
             return !address.isLocalOnly && (privateNetworks || !address.isPrivateNetwork)
         case .name:
             return false
