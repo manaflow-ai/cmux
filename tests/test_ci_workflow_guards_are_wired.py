@@ -180,10 +180,9 @@ UNWIRED: set[str] = {
     # its map or a covered workflow changes. Exit: as below.
     "tests/test_ci_receipt.py",
     "tests/test_same_tree_reuse.py",
-    # Both are lane = "manual" in tests/test-execution.toml, kept manual under the 2026-10-23 no-new-CI rule
-    # (lifted 2026-11-18). Each reads a workflow only as data (a fixture nightly.yml; cmux-next.yml for stamp
-    # readers). Exit: wire it here when its toml entry moves to a CI lane.
-    "tests/test_cmux_next_guardrails.py",
+    # lane = "manual" in tests/test-execution.toml, kept manual under the 2026-10-23 no-new-CI rule
+    # (lifted 2026-11-18). It reads a workflow only as data (cmux-next.yml for stamp readers). Exit: wire it
+    # here when its toml entry moves to a CI lane. (tests/test_cmux_next_guardrails.py is wired now.)
     "tests/test_settings_stamp_not_committed.py",
     # lane = "manual" for the same rule. It runs tree-preflight's inspect step with fakes and asserts
     # wall-clock bounds of its fallback owner election; run it by hand when that step changes.

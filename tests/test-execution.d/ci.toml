@@ -555,6 +555,11 @@ path = "tests/test_ci_ios_presence_claims.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_reliability_matrix.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 2c91e54c050f without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_ios_reliability_matrix.py"
+
+[[test]]
 path = "tests/test_ci_ios_sim_public_requeue.py"
 lane = "linux-guard"
 
@@ -632,6 +637,11 @@ lane = "linux-guard"
 path = "tests/test_ci_label_has_provider.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Every runs-on label, runners.json member and FLEET_LINUX / runner-label constant maps to a provider in tests/ci_label_providers.json, and no provider of ours runs on Blacksmith (the 2026-11-19 cmux-fleet-linux-x64 outage). Run python3 tests/test_ci_label_has_provider.py yourself after adding a runner label or moving a provider (about 7 s, no build)."
+
+[[test]]
+path = "tests/test_ci_land_gate_label.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 47d2e0cb7e93 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_land_gate_label.py"
 
 [[test]]
 path = "tests/test_ci_land_tier_status_post.py"
@@ -766,6 +776,11 @@ path = "tests/test_ci_nightly_interaction_latency.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_nightly_jobs_own_label.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 47d2e0cb7e93 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_nightly_jobs_own_label.py"
+
+[[test]]
 path = "tests/test_ci_nightly_labels_reserved.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow guard no workflow runs: no pull_request, pull_request_target or merge_group job (reusable calls included) routes to the reserved cmux-need-xl or cmux-need-secret-nightly labels; run python3 tests/test_ci_nightly_labels_reserved.py yourself after changing a PR-triggered or reusable workflow's runs-on, a runner input or env, or these labels (about 15 s, no build)."
@@ -838,6 +853,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_oops_isolate.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_overflow_holds_no_secret.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 47d2e0cb7e93 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_overflow_holds_no_secret.py"
 
 [[test]]
 path = "tests/test_ci_overflow_pick_reads_pool.py"
@@ -1153,6 +1173,11 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Checks scrip
 [[test]]
 path = "tests/test_ci_recovery_runs_after_a_timeout.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ref_writes_are_checked.py"
+lane = "manual"
+reason = "No workflow step runs it: added by f664f59e4bfb without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_ref_writes_are_checked.py"
 
 [[test]]
 path = "tests/test_ci_relay_deploy_plan.py"
@@ -1731,28 +1756,3 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_ios_reliability_matrix.py"
-lane = "manual"
-reason = "No workflow step runs it: added by 2c91e54c050f without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_ios_reliability_matrix.py"
-
-[[test]]
-path = "tests/test_ci_land_gate_label.py"
-lane = "manual"
-reason = "No workflow step runs it: added by 47d2e0cb7e93 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_land_gate_label.py"
-
-[[test]]
-path = "tests/test_ci_nightly_jobs_own_label.py"
-lane = "manual"
-reason = "No workflow step runs it: added by 47d2e0cb7e93 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_nightly_jobs_own_label.py"
-
-[[test]]
-path = "tests/test_ci_overflow_holds_no_secret.py"
-lane = "manual"
-reason = "No workflow step runs it: added by 47d2e0cb7e93 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_overflow_holds_no_secret.py"
-
-[[test]]
-path = "tests/test_ci_ref_writes_are_checked.py"
-lane = "manual"
-reason = "No workflow step runs it: added by f664f59e4bfb without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_ref_writes_are_checked.py"

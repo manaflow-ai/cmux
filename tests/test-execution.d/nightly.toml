@@ -102,6 +102,11 @@ path = "tests/test_nightly_git_token_env.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_golden.py"
+lane = "manual"
+reason = "No workflow step runs it: added by ed929e2c9577 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_nightly_golden.py"
+
+[[test]]
 path = "tests/test_nightly_guard_steps.py"
 lane = "linux-guard"
 
@@ -184,6 +189,11 @@ path = "tests/test_nightly_next_gates.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_next_github_feed_attempt.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 65d3d5117bc7 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_nightly_next_github_feed_attempt.py"
+
+[[test]]
 path = "tests/test_nightly_next_guard.py"
 lane = "linux-guard"
 
@@ -191,6 +201,11 @@ lane = "linux-guard"
 path = "tests/test_nightly_next_health.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks the health gate's verdicts (crash-free and hang thresholds against the previous build, pending, unknown on a partial Sentry read), that only the feed's newest build is pulled and never the last one, the Sentry query shape, the guard's health keys and the drill's health step; run python3 tests/test_nightly_next_health.py after changing nightly_next_health.py or nightly-next-health.yml (about 1 s, no Mac, no network)."
+
+[[test]]
+path = "tests/test_nightly_next_hedge_place.py"
+lane = "manual"
+reason = "Runs in manaflow-ai/cmux-infra's cmux-guards workflow (cmux/guards.txt) against feat-cmux-next on every cmux/ change there and hourly, not in a cmux workflow (CI moved out, Leo 2026-12-07). Run it here: python3 tests/test_nightly_next_hedge_place.py"
 
 [[test]]
 path = "tests/test_nightly_next_identity.py"
@@ -268,6 +283,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests. Checks that retry-nightly-next's third failure in a row comments on (or opens) the nightly-next-feed-stale issue with the head, failing step and error line, and that the job may write issues; run python3 tests/test_nightly_next_retry_exhausted.py yourself after changing retry-ask-push-group.sh, nightly_next_retry_exhausted.py or the job's permissions (under 1 s, no Mac)."
 
 [[test]]
+path = "tests/test_nightly_next_retry_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_next_ring.py"
 lane = "linux-guard"
 
@@ -275,10 +294,6 @@ lane = "linux-guard"
 path = "tests/test_nightly_next_rollback_drill.py"
 lane = "manual"
 reason = "Run by hand after changing nightly-next-rollback-drill.yml, nightly-next-rollback.yml's drill call or scripts/ci/nightly_next_rollback_drill.py: python3 tests/test_nightly_next_rollback_drill.py (no network, no secrets); kept manual under the 2026-10-23 no-new-CI rule, since lifted."
-
-[[test]]
-path = "tests/test_nightly_next_retry_guard.py"
-lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_rolling_dmg_identity.py"
@@ -401,6 +416,11 @@ path = "tests/test_nightly_resume_tracks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_reuse_both_ways.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 1c8c6043a6c9 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_nightly_reuse_both_ways.py"
+
+[[test]]
 path = "tests/test_nightly_runner_preflight.py"
 lane = "linux-guard"
 
@@ -492,23 +512,3 @@ reason = "Runs the warm nightly-next builder's checkout step from nightly.yml be
 [[test]]
 path = "tests/test_nightly_workflow_size.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_golden.py"
-lane = "manual"
-reason = "No workflow step runs it: added by ed929e2c9577 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_nightly_golden.py"
-
-[[test]]
-path = "tests/test_nightly_next_github_feed_attempt.py"
-lane = "manual"
-reason = "No workflow step runs it: added by 65d3d5117bc7 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_nightly_next_github_feed_attempt.py"
-
-[[test]]
-path = "tests/test_nightly_next_hedge_place.py"
-lane = "manual"
-reason = "Runs in manaflow-ai/cmux-infra's cmux-guards workflow (cmux/guards.txt) against feat-cmux-next on every cmux/ change there and hourly, not in a cmux workflow (CI moved out, Leo 2026-12-07). Run it here: python3 tests/test_nightly_next_hedge_place.py"
-
-[[test]]
-path = "tests/test_nightly_reuse_both_ways.py"
-lane = "manual"
-reason = "No workflow step runs it: added by 1c8c6043a6c9 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_nightly_reuse_both_ways.py"
