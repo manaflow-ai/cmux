@@ -127,6 +127,22 @@ struct ProvisionalTabSplitTests {
         #expect(store.mirrorViolations.isEmpty)
     }
 
+    /// A zoomed screen shows one pane: the move shows nothing there and waits for the daemon's layout.
+    @Test func aZoomedScreenShowsNoStandIn() throws {
+        let store = Self.store()
+        store.intend(.zoomPane(pane: Self.pane, zoomed: true), transaction: .generate())
+        try #require(try Self.screen(store).zoomedPane == Self.pane, "SETUP: the screen is not zoomed")
+        let transaction = ClientTransactionID.generate()
+        store.intend(.splitTab(surface: Self.second, pane: Self.pane, target: Self.pane, direction: .right, provisional: ProvisionalPane()),
+                     transaction: transaction)
+        #expect(try Self.screen(store).panes.map(\.handle) == [Self.pane], "a stand-in pane showed on a zoomed screen")
+        #expect(try Self.screen(store).layout == .leaf(Self.pane))
+        #expect(store.panesByHandle[Self.pane]?.tabs.map(\.surface) == [Self.first, Self.second])
+        store.rejectIntent(transaction)
+        #expect(store.panesByHandle[Self.pane]?.tabs.map(\.surface) == [Self.first, Self.second])
+        #expect(store.mirrorViolations.isEmpty)
+    }
+
     /// A pane's only tab is not split out (the daemon refuses that move without a respawn): the intent shows nothing,
     /// so no pane shows empty and nothing has to be taken back.
     @Test func aPanesOnlyTabShowsNoStandIn() throws {

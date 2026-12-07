@@ -37,13 +37,14 @@ public struct TabSplitCommand: Sendable {
     }
 
     /// The tab's pane when `daemon` shows this move first, else nil: the daemon takes the new pane's id and sizes the
-    /// split itself, the tab is in ``source`` beside another tab, and neither pane is a stand-in still opening.
+    /// split itself, the tab is in ``source`` beside another tab, neither pane is a stand-in still opening, and the
+    /// target's screen is not zoomed (it shows one pane; the daemon's layout says what the move leaves on screen).
     @MainActor public func shownSource(on daemon: DaemonService) -> PaneID? {
         guard let source, sizing != nil, daemon.connection != nil, daemon.supports(DaemonCapability.tabSplitClientPane.rawValue),
               daemon.supports(DaemonCapability.tabDrag.rawValue),
               !ProvisionalPane.isStandIn(source), !ProvisionalPane.isStandIn(target),
               let pane = daemon.store.pane(source), pane.tabs.count > 1, pane.tabs.contains(where: { $0.surface == surface }),
-              daemon.store.pane(target) != nil else { return nil }
+              daemon.store.pane(target) != nil, daemon.store.screen(containing: target)?.zoomedPane == nil else { return nil }
         return source
     }
 
