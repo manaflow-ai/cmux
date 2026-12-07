@@ -36,7 +36,7 @@ export function settingsLink(path = ""): string {
 /// Opens a cmux app link (`settingsLink(...)` and the like) through the host's link path, as a click on a drawn link
 /// does. The anchor is in the document while it is clicked: a Chromium chat hears link clicks only on `window`
 /// (PageChromiumDocumentScripts `navigationScript`), and a detached anchor's click never reaches it, so the link
-/// opened nothing there (Composer > Cloud options > Environment variables, 12-07). WebKit asks the host either way.
+/// opened nothing there (the environment picker's Cloud plan gate and the cloud-limit card's Settings buttons, 12-07). WebKit asks the host either way.
 export function openAppLink(href: string): void {
   const link = document.createElement("a");
   link.href = href;

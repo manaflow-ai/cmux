@@ -7,7 +7,7 @@ import { cloudCatalogHost } from "../cloudV2Catalog";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
-import { openAppLink, settingsLink } from "../links";
+import { settingsLink } from "../links";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
@@ -75,14 +75,18 @@ export function CloudOptionsMenu({
 
   const openSettings = (path: string) => {
     setOpen(false);
-    openAppLink(settingsLink(path));
+    const link = document.createElement("a");
+    link.href = settingsLink(path);
+    link.click();
   };
 
   // The MCP section's "Manage" row: Settings > Integrations > Connections, through the host's cmux link path.
   useEffect(() => {
     setMcpSettingsOpener(() => {
       setOpen(false);
-      openAppLink(settingsLink("connections"));
+      const link = document.createElement("a");
+      link.href = settingsLink("connections");
+      link.click();
     });
     return () => setMcpSettingsOpener(undefined);
   }, []);
