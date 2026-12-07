@@ -1400,9 +1400,14 @@ fn a_hundred_notifications_renames_and_moves_send_no_tree_change_in_any_session_
             let to = if round % 2 == 0 { 0 } else { 2 };
             assert!(mux.move_tab(second, pane, to), "round {round}: the tab did not move");
             let moved = count("move tab", &events);
+            // In a pane of two tabs a swap is one relocation read from either side: the delta
+            // names whichever of the two tabs the commit found to have moved.
             assert!(
-                moved.contains(&(TreeDeltaKind::TabChanged, Some(second))),
-                "round {round}: a tab move sent no tab-changed for the tab: {moved:?}"
+                moved.iter().any(|(kind, tab)| {
+                    *kind == TreeDeltaKind::TabChanged
+                        && [Some(surface), Some(second)].contains(tab)
+                }),
+                "round {round}: a tab move sent no tab-changed for a tab of the pane: {moved:?}"
             );
             let to = if round % 2 == 0 { 2 } else { 0 };
             assert!(mux.move_workspace(workspace, to), "round {round}: the workspace did not move");
