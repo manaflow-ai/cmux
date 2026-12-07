@@ -1,5 +1,6 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import AppKit
+public import CmuxNextSettings
 
 /// The list half of `debug.sidebar_conformance` (scripts/cmux-next/sidebar_conformance.py): what the list shows now
 /// against a full rebuild from the model it draws. The app half (`DebugSidebarConformance`) compares the model's rows
@@ -33,6 +34,31 @@ extension SidebarViewComponents {
         report["fresh_rows"] = model.freshRows
         report["groups"] = model.groups
         return report
+    }
+
+    /// The verbs of `debug.sidebar_conformance` that drive or read this window's list through its own methods:
+    /// `scroll` (0...1) and `scroll_to` (a workspace id) scroll first and fall through to the check (nil);
+    /// `drag {step, key, y}`, `drag_state`, `fold` (a fold row's key), `select {how, workspace}` and `viewport` answer.
+    public func debugConformanceCommand(_ params: [String: JSONValue]) -> [String: Any]? {
+        if let fraction = params["scroll"]?.doubleValue { _ = debugConformanceScroll(fraction: fraction) }
+        if let id = params["scroll_to"]?.stringValue, debugConformanceScroll(toWorkspace: id) == nil { return ["error": "no row"] }
+        if case let .object(drag)? = params["drag"] {
+            return debugConformanceDrag(step: drag["step"]?.stringValue ?? "", key: drag["key"]?.stringValue, y: drag["y"]?.doubleValue)
+        }
+        if params["drag_state"]?.boolValue == true { return debugConformanceDragState() }
+        if let key = params["fold"]?.stringValue { return ["toggled": debugConformanceToggleFold(key: key)] }
+        if case let .object(select)? = params["select"], let id = select["workspace"]?.stringValue {
+            return ["selection": debugConformanceSelect(select["how"]?.stringValue ?? "click", workspace: id)]
+        }
+        if params["viewport"]?.boolValue == true { return debugConformanceViewport() }
+        return nil
+    }
+
+    /// `rows: true`: the shown rows (`keys` [id or row key] keeps those, `row_limit` caps them, default 400).
+    public func debugConformanceShown(_ params: [String: JSONValue]) -> [[String: Any]]? {
+        guard params["rows"]?.boolValue == true else { return nil }
+        let keys = params["keys"]?.arrayValue.map { Set($0.compactMap(\.stringValue)) }
+        return debugConformanceRows(keys: keys, limit: params["row_limit"]?.intValue ?? 400)
     }
 
     /// The shown rows for a capability check: every row's key, kind, frame, tree position and content, the
@@ -104,8 +130,8 @@ extension SidebarViewComponents {
         if let drag = list.drag {
             state["hidden"] = drag.hiddenKeys.map { "\($0)" }.sorted()
             state["card"] = [Double(drag.lift.frame.minY), Double(drag.lift.frame.height)]
-            state["target"] = drag.probe?.target ?? NSNull()
-            state["refusal"] = drag.probe?.refusal ?? NSNull()
+            if let target = drag.probe?.target { state["target"] = target }
+            if let refusal = drag.probe?.refusal { state["refusal"] = refusal }
         }
         if let gap = list.displayed.gapY { state["gap"] = [Double(gap), Double(list.displayed.gapShift)] }
         return state
@@ -416,7 +442,7 @@ extension SidebarListViewComponents {
             guard out.count < limit else { break }
             var entry: [String: Any] = [
                 "index": index, "key": text, "kind": Self.kind(row.key), "id": id, "y": Double(row.y), "height": Double(row.height),
-                "section": row.section.rawValue, "group": row.group?.rawValue ?? NSNull(), "depth": row.depth, "collapsed": row.isCollapsed,
+                "section": row.section.rawValue, "group": (row.group?.rawValue as Any?) ?? NSNull(), "depth": row.depth, "collapsed": row.isCollapsed,
                 "child_count": row.childCount, "sibling_index": row.siblingIndex, "stands_for_group": row.standsForGroup,
             ]
             if let content = row.content { entry["content"] = sidebarConformanceFields(content) }
