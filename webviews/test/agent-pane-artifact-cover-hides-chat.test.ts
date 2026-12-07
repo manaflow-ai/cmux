@@ -35,11 +35,14 @@ await requireBrowserLane("agent-pane-artifact-cover-hides-chat.test.ts", async (
       console.warn(`agent-pane-artifact-cover-hides-chat: skipping ${engine[0]}`);
     }
   }
-  let browser: Browser | undefined;
+  // Both engines when they launch: WebKit is the app's, Chromium the browser pane's.
+  const browsers = new Map<string, Browser>();
+  let current: Browser | undefined;
   let pane: Awaited<ReturnType<typeof papercutPane>> | undefined;
   beforeAll(async () => {
-    browser = await engines[0]![1].launch({ headless: true });
-    pane = await papercutPane(() => browser!, {
+    for (const [name, type] of engines) browsers.set(name, await type.launch({ headless: true }));
+    current = browsers.values().next().value;
+    pane = await papercutPane(() => current!, {
       turns: 4,
       running: false,
       answer: (n) =>
@@ -49,7 +52,7 @@ await requireBrowserLane("agent-pane-artifact-cover-hides-chat.test.ts", async (
     });
   });
   afterAll(async () => {
-    await browser?.close();
+    for (const browser of browsers.values()) await browser.close();
     await pane?.close();
   });
 
@@ -103,55 +106,60 @@ await requireBrowserLane("agent-pane-artifact-cover-hides-chat.test.ts", async (
       return shown;
     });
 
-  for (const colorScheme of ["dark", "light"] as const) {
-    test(`${colorScheme}: a table opened in a narrow pane covers the chat, which does not read through it`, async () => {
-      const page = await pane!.open({ width: 560, height: 760, scale: 2, colorScheme });
+  for (const [engine] of engines) {
+    for (const colorScheme of ["dark", "light"] as const) {
+      test(`${engine} ${colorScheme}: a table opened in a narrow pane covers the chat, which does not read through`, async () => {
+        current = browsers.get(engine);
+        const page = await pane!.open({ width: 560, height: 760, scale: 2, colorScheme });
+        try {
+          await openTable(page);
+          // It covers the pane: the panel is the pane's width.
+          const widths = await page.evaluate(() => ({
+            panel: document.querySelector(".acpmux-artifact")!.getBoundingClientRect().width,
+            pane: document.querySelector(".acpmux-shell")!.getBoundingClientRect().width,
+          }));
+          expect(widths.panel).toBe(widths.pane);
+          // The page background is clear, as the app's is over a picture or glass.
+          expect(
+            await page.evaluate(() => getComputedStyle(document.querySelector(".acpmux-artifact")!).backgroundColor),
+          ).toBe("rgba(0, 0, 0, 0)");
+          await capture(page, `${engine}-narrow-${colorScheme}`);
+          expect(await chatUnderPanel(page)).toEqual([]);
+          // The panel names what it shows, and its own table opens nothing again.
+          expect(await page.locator(".acpmux-artifact-title").textContent()).toBe("Table");
+          const nestedOpen = page.locator(".acpmux-artifact .cv-table-tools button[aria-label='Open table']");
+          expect(await nestedOpen.count()).toBe(0);
+          // The Open button it hid had focus: focus is in the panel now, so its keys work.
+          expect(await page.evaluate(() => !!document.activeElement?.closest(".acpmux-artifact"))).toBe(true);
+          // Closed, the chat is back.
+          await page.keyboard.press("Escape");
+          await page.locator(".acpmux-artifact").waitFor({ state: "detached" });
+          expect(
+            await page.locator(".acpmux-main").evaluate((main) => main.checkVisibility({ visibilityProperty: true })),
+          ).toBe(true);
+        } finally {
+          await page.close();
+        }
+      });
+    }
+
+    test(`${engine}: beside a wide chat the panel hides nothing`, async () => {
+      current = browsers.get(engine);
+      const page = await pane!.open({ width: 1200, height: 760 });
       try {
         await openTable(page);
-        // It covers the pane: the panel is the pane's width.
-        const widths = await page.evaluate(() => ({
-          panel: document.querySelector(".acpmux-artifact")!.getBoundingClientRect().width,
-          pane: document.querySelector(".acpmux-shell")!.getBoundingClientRect().width,
-        }));
-        expect(widths.panel).toBe(widths.pane);
-        // The page background is clear, as the app's is over a picture or glass.
-        expect(
-          await page.evaluate(() => getComputedStyle(document.querySelector(".acpmux-artifact")!).backgroundColor),
-        ).toBe("rgba(0, 0, 0, 0)");
-        await capture(page, `narrow-${colorScheme}`);
-        expect(await chatUnderPanel(page)).toEqual([]);
-        // The panel names what it shows, and its own table opens nothing again.
-        expect(await page.locator(".acpmux-artifact-title").textContent()).toBe("Table");
-        expect(await page.locator(".acpmux-artifact .cv-table-tools button[aria-label='Open table']").count()).toBe(0);
-        // The Open button it hid had focus: focus is in the panel now, so its keys work.
-        expect(await page.evaluate(() => !!document.activeElement?.closest(".acpmux-artifact"))).toBe(true);
-        // Closed, the chat is back.
-        await page.keyboard.press("Escape");
-        await page.locator(".acpmux-artifact").waitFor({ state: "detached" });
         expect(
           await page.locator(".acpmux-main").evaluate((main) => main.checkVisibility({ visibilityProperty: true })),
         ).toBe(true);
+        // Side by side: no chat text under the panel either.
+        expect(await chatUnderPanel(page)).toEqual([]);
+        // The pane narrows under the open panel: it covers the chat now, hides it, and takes focus.
+        await page.setViewportSize({ width: 560, height: 760 });
+        await page.waitForFunction(() => !!document.activeElement?.closest(".acpmux-artifact"));
+        expect(await chatUnderPanel(page)).toEqual([]);
       } finally {
         await page.close();
       }
     });
   }
-
-  test("beside a wide chat the panel hides nothing", async () => {
-    const page = await pane!.open({ width: 1200, height: 760 });
-    try {
-      await openTable(page);
-      expect(
-        await page.locator(".acpmux-main").evaluate((main) => main.checkVisibility({ visibilityProperty: true })),
-      ).toBe(true);
-      // Side by side: no chat text under the panel either.
-      expect(await chatUnderPanel(page)).toEqual([]);
-      // The pane narrows under the open panel: it covers the chat now, hides it, and takes focus.
-      await page.setViewportSize({ width: 560, height: 760 });
-      await page.waitForFunction(() => !!document.activeElement?.closest(".acpmux-artifact"));
-      expect(await chatUnderPanel(page)).toEqual([]);
-    } finally {
-      await page.close();
-    }
-  });
 });

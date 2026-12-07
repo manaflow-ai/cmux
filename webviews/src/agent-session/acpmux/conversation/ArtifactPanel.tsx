@@ -132,11 +132,18 @@ export function ArtifactPanel({
   }, []);
   // Covering a narrow pane (opened there, or the pane narrowed under it), the panel hides the chat under
   // it (conversation.css) and whatever in it had focus: focus moves into the panel, so Escape and Tab
-  // reach it rather than a hidden control. Beside a wide chat the chat keeps focus.
+  // reach it rather than a hidden control. Focus on what stays in view (the Background tasks panel over
+  // it, the image viewer) stays put; beside a wide chat the chat keeps focus.
   const covers = useArtifactCoversPane();
   useEffect(() => {
     const element = panel.current;
-    if (covers && element && !element.contains(document.activeElement)) element.focus({ preventScroll: true });
+    const active = document.activeElement;
+    if (!covers || !element || element.contains(active)) return;
+    const lost =
+      !(active instanceof HTMLElement) ||
+      active === document.body ||
+      (typeof active.checkVisibility === "function" && !active.checkVisibility({ visibilityProperty: true }));
+    if (lost) element.focus({ preventScroll: true });
   }, [covers]);
   // The document's own name (its heading or <title>), else its file's, else what it is: a table, or
   // its language.

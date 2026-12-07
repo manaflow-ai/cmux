@@ -1043,15 +1043,16 @@ img.cv-user__image {
      draws over it and stays. Parts that set their own visibility (the composer's fit labels and mic,
      folds, step words) would draw through anyway, so every part under it is hidden, outranking them.
      The pane's toasts still draw over the panel, as before; in the offered tab row the panel starts
-     under the row and the header's tools stay in it. */
-  .acpmux-shell:has(> .acpmux-artifact) > :has(~ .acpmux-artifact) {
+     under the row and the header's tools stay in it. The shell's data-artifact-covers (PaneBody.tsx)
+     gates it, so a streaming chat's new nodes match nothing here while no panel covers the pane. */
+  .acpmux-shell[data-artifact-covers] > :not(.acpmux-artifact, .acpmux-artifact ~ *) {
     visibility: hidden;
   }
-  .acpmux-shell:not([data-tab-row]):has(> .acpmux-artifact)
-    > :has(~ .acpmux-artifact)
+  .acpmux-shell[data-artifact-covers]:not([data-tab-row])
+    > :not(.acpmux-artifact, .acpmux-artifact ~ *)
     :not(:is(.acpmux-toasts, .acpmux-toasts-top), :is(.acpmux-toasts, .acpmux-toasts-top) *),
-  .acpmux-shell[data-tab-row]:has(> .acpmux-artifact)
-    > :has(~ .acpmux-artifact)
+  .acpmux-shell[data-artifact-covers][data-tab-row]
+    > :not(.acpmux-artifact, .acpmux-artifact ~ *)
     :not(
       :is(.acpmux-toasts, .acpmux-toasts-top, .acpmux-header),
       :is(.acpmux-toasts, .acpmux-toasts-top, .acpmux-header) *
@@ -1059,8 +1060,8 @@ img.cv-user__image {
     visibility: hidden !important;
   }
   /* The kept parts' own state rules (the Inspector hides the header) still win: no specificity here. */
-  :where(.acpmux-shell:has(> .acpmux-artifact) :is(.acpmux-toasts, .acpmux-toasts-top)),
-  :where(.acpmux-shell[data-tab-row]:has(> .acpmux-artifact) .acpmux-header) {
+  :where(.acpmux-shell[data-artifact-covers] :is(.acpmux-toasts, .acpmux-toasts-top)),
+  :where(.acpmux-shell[data-artifact-covers][data-tab-row] .acpmux-header) {
     visibility: visible;
   }
   .acpmux-shell[data-tab-row]:has(> .acpmux-artifact) {
