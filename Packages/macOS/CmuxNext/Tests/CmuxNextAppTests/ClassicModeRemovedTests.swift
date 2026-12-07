@@ -27,14 +27,14 @@ import Testing
     }
 
     /// The rows the sidebar lays out for `snapshot`'s `sidebar.*` settings.
-    static func rows(_ snapshot: CmuxConfigSnapshot) -> [SidebarRow] {
+    static func rows(_ snapshot: CmuxConfigSnapshot) -> SidebarLayoutRows {
         let model = SidebarModel(sections: sections())
         model.applyListPreferences(snapshot.sidebarSections)
         return SidebarLayout.make(sections: model.sections, metrics: .standard, options: model.listOptions()).rows
     }
 
     /// The rows below the section header: one per workspace, nothing listed under them.
-    static func listed(_ rows: [SidebarRow]) -> [SidebarRowKey] {
+    static func listed(_ rows: SidebarLayoutRows) -> [SidebarRowKey] {
         rows.map(\.key).filter { if case .section = $0 { false } else { true } }
     }
 

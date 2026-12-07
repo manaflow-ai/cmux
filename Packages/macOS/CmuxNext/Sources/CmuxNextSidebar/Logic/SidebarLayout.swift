@@ -1,10 +1,10 @@
 public import CoreGraphics
-import Accelerate
 import Foundation
 
 /// Flattened sidebar: rows with frames, plus the live gap when dragging.
 public nonisolated struct SidebarLayout: Hashable, Sendable {
-    public private(set) var rows: [SidebarRow]
+    /// The rows, sorted by y; their positions are a prefix sum over chunks (`SidebarLayoutRows`).
+    public private(set) var rows: SidebarLayoutRows
     /// Key to row index, so lookups stay O(1) with 10,000 workspaces, and a fold's splice rehashes no row.
     private var index: SidebarLayoutKeyIndex
     public var totalHeight: CGFloat
@@ -26,12 +26,12 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     public var earlierChatsY: CGFloat?
 
     public init(rows: [SidebarRow], totalHeight: CGFloat, gapY: CGFloat?, gapHeight: CGFloat, gapShift: CGFloat) {
-        self.rows = rows
+        self.rows = SidebarLayoutRows(rows)
         self.totalHeight = totalHeight
         self.gapY = gapY
         self.gapHeight = gapHeight
         self.gapShift = gapShift
-        self.index = SidebarLayoutKeyIndex(rows: rows)
+        self.index = SidebarLayoutKeyIndex(rows: self.rows)
     }
 
     public static let empty = SidebarLayout(rows: [], totalHeight: 0, gapY: nil, gapHeight: 0, gapShift: 0)
@@ -42,58 +42,40 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     func position(of key: SidebarRowKey) -> Int? { index.position(of: key) }
 
     /// Replaces `rows[range]` with `new` and moves every row after them by `dy` (a group's fold,
-    /// `folding`): the cost is the replaced rows plus one move per later row; no key is hashed again.
+    /// `folding`): the cost is the replaced rows plus one prefix-sum update for the rows after them
+    /// (`SidebarLayoutRows.moveY`); no key is hashed again.
     mutating func replaceRows(_ range: Range<Int>, with new: [SidebarRow], shiftingFollowingBy dy: CGFloat) {
         rows.replaceSubrange(range, with: new)
         if dy != 0 {
-            Self.shiftY(of: &rows, from: range.lowerBound + new.count, by: dy)
+            rows.moveY(from: range.lowerBound + new.count, by: dy)
             totalHeight += dy
         }
         index.splice(start: range.lowerBound, removed: range.count, inserted: new.map(\.key), rows: rows)
     }
 
-    /// Moves the y of `rows[start...]` by `dy`: one strided vector add over the rows' `y` field (no row is
-    /// copied), so a fold at 10,000 workspaces moves the rows below it in microseconds; a plain loop without it.
-    private static func shiftY(of rows: inout [SidebarRow], from start: Int, by dy: CGFloat) {
-        let count = rows.count - start
-        guard count > 0 else { return }
-        let stride = MemoryLayout<SidebarRow>.stride
-        guard CGFloat.NativeType.self == Double.self, let offset = MemoryLayout<SidebarRow>.offset(of: \SidebarRow.y),
-              stride % MemoryLayout<Double>.stride == 0, offset % MemoryLayout<Double>.alignment == 0 else {
-            for i in start..<rows.count { rows[i].y += dy }
-            return
-        }
-        var add = Double(dy)
-        rows.withUnsafeMutableBytes { bytes in
-            // crash-allow: `y` is a stored CGFloat (Double) at `offset` in each row, rows are `stride` bytes apart,
-            // and the buffer holds `rows.count` rows; the add writes only those `count` doubles.
-            guard let base = bytes.baseAddress else { return }
-            let first = (base + start * stride + offset).assumingMemoryBound(to: Double.self)
-            vDSP_vsaddD(first, vDSP_Stride(stride / MemoryLayout<Double>.stride), &add, first,
-                        vDSP_Stride(stride / MemoryLayout<Double>.stride), vDSP_Length(count))
-        }
-    }
-
     /// Gives the workspace row at `position` new content of a new height (a row update that changed its height) and moves
-    /// every row after it by the difference: one vector add of their y, as a fold; no row is built again and no key is
-    /// hashed again, so the cost is the same at 100 rows as at 10,000.
+    /// every row after it by the difference: the rest of its chunk and one prefix-sum update (`SidebarLayoutRows`), so the
+    /// change, on a copy of the shown layout too, costs the same at 50 rows as at 11,000 (RFD 0226 section 5, item 1).
     mutating func resizeRow(at position: Int, to height: CGFloat, content: WorkspaceRowContent) {
-        let dy = height - rows[position].height
-        rows[position].height = height
-        rows[position].content = content
+        var dy: CGFloat = 0
+        rows.update(at: position) { row in
+            dy = height - row.height
+            row.height = height
+            row.content = content
+        }
         guard dy != 0 else { return }
-        Self.shiftY(of: &rows, from: position + 1, by: dy)
+        rows.moveY(from: position + 1, by: dy)
         totalHeight += dy
     }
 
     /// Replaces the row at `position` with `row` of the same key and frame (a header's fold flag).
     mutating func setRow(_ row: SidebarRow, at position: Int) {
-        rows[position] = row
+        rows.update(at: position) { $0 = row }
     }
 
-    /// Changes `rows[range]` in place, keys and frames kept (a splice's renumbering of the rows after it): no row is copied.
+    /// Changes `rows[range]` in place, keys and frames kept (a splice's renumbering of the rows after it).
     mutating func updateRows(_ range: Range<Int>, _ change: (inout SidebarRow) -> Void) {
-        for i in range { change(&rows[i]) }
+        for i in range { rows.update(at: i, change) }
     }
 
     // Equal layouts draw the same: the key index is how lookups are found, not what is drawn.
@@ -118,7 +100,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     /// (a row update whose height is unchanged, `SidebarListView.patchRows`).
     mutating func setContent(_ content: WorkspaceRowContent, for key: SidebarRowKey) {
         guard let i = index.position(of: key) else { return }
-        rows[i].content = content
+        rows.update(at: i) { $0.content = content }
     }
 
     /// Row whose hit area contains `y`, or nil in padding, a section or
