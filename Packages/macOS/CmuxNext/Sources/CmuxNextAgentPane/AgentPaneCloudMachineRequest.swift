@@ -6,7 +6,7 @@ public import Foundation
 /// state, and the person can resume or open it from there. Fixed param keys (any other is
 /// refused); a machine id is checked here and again by the App against the machines it loaded.
 ///
-/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines: [{id, name, stage, evictAt?, size?: {cpu?, memoryMb?, diskMb?}}], lastSeenAt?}`, read-only.
+/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines: [{id, name, stage, evictAt?, size?: {cpu?, memoryMb?, diskMb?}}], lastSeenAt?, defaultSize?}`, read-only.
 ///   `lastSeenAt` (epoch ms) marks a list kept from an earlier launch, shown before the first fresh one lands.
 ///   `cloudMachine.list {fresh: true}` (``freshList``) reads the Cloud plan again, past the kept read: a Send the plan
 ///   would hold, and the pricing card's re-read back from checkout, never act on a minute-old plan. On a cold start it
@@ -205,23 +205,8 @@ public final class AgentPaneCloudMachines {
         }
     }
 
-    /// A team as the page reads it (`team` and each of `teams` of a `cloudMachine.list` reply).
-    public struct Team: Equatable, Sendable {
-        public var id: String?
-        public var name: String
-        public var personal: Bool
-        public init(id: String? = nil, name: String, personal: Bool) {
-            (self.id, self.name, self.personal) = (id, name, personal)
-        }
-
-        var reply: [String: Any] {
-            var value: [String: Any] = ["name": name, "personal": personal]
-            if let id { value["id"] = id }
-            return value
-        }
-    }
-
     public var list: (@MainActor () async -> Inventory)?
+    public var defaultMachineSize: (@MainActor () -> String?)? // the list's `defaultSize`: `cloud.defaultMachineSize` (`auto`, `sm` … `2xl`), tagged Default in the size menu
     /// The list for `cloudMachine.list {fresh: true}`: on a cold start it waits for a fresh read instead
     /// of answering the kept list at once (``CloudLastSeenMachines``), so Retry and a pick of a kept row
     /// act on what the server says now. Nil: ``list``.
@@ -368,6 +353,7 @@ extension AgentPaneCloudMachineRequest {
             }
             var value: [String: Any] = ["signedIn": inventory.signedIn, "loaded": inventory.loaded, "machines": rows, "complete": inventory.complete && inventory.machines.count <= Self.maximumListed]
             if let account = inventory.account { value["account"] = account.map { $0 as Any? ?? NSNull() } }
+            if let size = machines?.defaultMachineSize?() { value["defaultSize"] = size }
             if inventory.signedIn, let team = inventory.team { value["team"] = team.reply }
             if inventory.signedIn, !inventory.teams.isEmpty { value["teams"] = inventory.teams.map(\.reply) }
             value["plan"] = (inventory.signedIn ? inventory.plan : .unknown).reply
