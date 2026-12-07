@@ -40,7 +40,8 @@ fi
 
 # `install-deps --dry-run` prints the apt-get command it would run; the packages follow --no-install-recommends.
 plan="$("${cli[@]}" install-deps --dry-run "$@" 2> /dev/null || true)"
-mapfile -t packages < <(printf '%s\n' "$plan" | tr ' "' '\n\n' | sed -n '/--no-install-recommends/,$p' | grep -E '^[a-z0-9][a-z0-9.+-]+$' | sort -u)
+packages=()
+while IFS= read -r package; do packages+=("$package"); done < <(printf '%s\n' "$plan" | tr ' "' '\n\n' | sed -n '/--no-install-recommends/,$p' | grep -E '^[a-z0-9][a-z0-9.+-]+$' | sort -u)
 if [ "${#packages[@]}" -eq 0 ]; then
   echo "playwright-install.sh: no package list from install-deps --dry-run; the libraries are not checked" >&2
   exit 0
