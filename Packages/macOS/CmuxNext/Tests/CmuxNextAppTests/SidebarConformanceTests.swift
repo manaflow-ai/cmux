@@ -112,6 +112,36 @@ struct SidebarConformanceTests {
         #expect((levels["rows"] ?? 0) > 0, "a row the sidebar never patched reads as conformant: \(Fixture.text(report))")
     }
 
+    /// This process's physical footprint, bytes (`task_info` `TASK_VM_INFO`).
+    static var footprint: UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return result == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
+    /// A check leaves nothing behind: its feed's observations are removed when it ends, so a run of checks does not
+    /// grow the process (the app lane runs thousands; the first one ended in an allocation trap inside
+    /// `ObservationRegistrar.registerTracking`, after about 3,000 checks).
+    @Test func checksDoNotGrowTheProcess() async throws {
+        let fixture = try await Fixture(total: 200)
+        defer { fixture.close() }
+        _ = await fixture.diffs()
+        func run(_ count: Int) {
+            for _ in 0..<count {
+                _ = DebugSidebarConformance.check(fixture.bench.controller.sidebar, window: fixture.bench.state, services: fixture.bench.services, limit: 4)
+            }
+        }
+        run(100) // caches and pools reach their size
+        let before = Self.footprint
+        run(600)
+        let grew = Double(Self.footprint) - Double(before)
+        print("SIDEBAR-CONFORMANCE checks footprint: \(Int(grew / 1_048_576)) MiB over 600 checks of 100 rows (from \(before / 1_048_576) MiB)")
+        #expect(grew < 64 * 1_048_576, "600 checks grew the process by \(Int(grew / 1_048_576)) MiB")
+    }
+
     @Test(arguments: Change.allCases)
     func afterAChangeTheSidebarEqualsItsRebuild(_ change: Change) async throws {
         let fixture = try await Fixture(total: 40)
