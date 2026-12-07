@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextDesign
+import CmuxNextTabs
 import Testing
 
 /// Lucas 2026-12-02: "the omnibar will go ontop of the tabs when navigating very fast or slow/loading". A page that
@@ -29,6 +30,22 @@ import Testing
         view.topBar.set(NSView()) { 34 }
         #expect(view.tabRowToolsWidth == nil, "the New Tab page laid over the tab row: its bar covered the tabs")
         #expect(!view.drawsInTabRow(room: 1000))
+    }
+
+    /// A New Tab page with its bar needs no room in the tab row either (Lawrence 2026-12-07: the tabs and the + moved
+    /// 3 pt on every switch to or from a New Tab page). It reported the chats' kept tools width, and its pane kept that
+    /// room at the row's end while any other tab showed (``PaneTrailingSlots``), so the strip ended at another place.
+    @Test func aNewTabPageWithItsBarNeedsNoTabRowRoom() throws {
+        let view = try Self.page(newTab: true)
+        view.topBar.set(NSView()) { 34 }
+        #expect(view.tabRowToolsNeed == nil, "the New Tab page kept room in the tab row for tools it never shows")
+        // As its pane records it: a tab with no pane buttons and no tools takes no room, so the strip ends at one place
+        // whichever tab is selected.
+        var slots = PaneTrailingSlots()
+        let tabs = [TabItem(id: TabID("ntp"), title: "New Tab"), TabItem(id: TabID("web"), title: "Web")]
+        slots.record(.init(intrinsic: 0, shared: 3, tools: view.tabRowToolsNeed), for: tabs[0].id, live: tabs)
+        slots.record(.init(intrinsic: 0), for: tabs[1].id, live: tabs)
+        #expect(slots.reserve(in: 1200, besides: tabs[1].id) == slots.reserve(in: 1200, besides: tabs[0].id))
     }
 
     @Test func aChatStillSharesTheTabRow() throws {
