@@ -5335,9 +5335,20 @@ export class AcpmuxDirectClient {
         (done) => {
           if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
             this.shownToAcpmux = { sessionId, visible, attending, cutoverSeq };
-            // A chat picked while hidden has no cursor until its attach: read it now, from the attach.
-            if (visible && attending)
-              this.takeReturn(sessionId, done?.lastReturn, stayed, readTo ?? this.readThrough(sessionId));
+            if (visible && attending) {
+              // A chat picked while hidden has no cursor until its attach: read it now, from the attach.
+              const read = readTo ?? this.readThrough(sessionId);
+              // The person read further on another client (their phone): this page's line, drawn from
+              // its own cursor, went over replies they had read there (review of cmux#75845).
+              const through = done?.readThrough;
+              const to = typeof through === "number" && (typeof read !== "number" || through > read) ? through : read;
+              if (to !== read && typeof to === "number" && to > (this.readThrough(sessionId) ?? -1)) {
+                this.cursor = { sessionId, seq: to };
+                // A pane that stayed on screen keeps its view (`attentionChanged`), as `takeReturn` does.
+                if (pageShown()) this.markSeen(sessionId, stayed);
+              }
+              this.takeReturn(sessionId, done?.lastReturn, stayed, to);
+            }
             // `_acpmux/lagged {reason: "hidden"}` is queued before this reply (server/view.rs), so
             // any missed events are already tracked by `gapReads` / `lagRead`.
             if (visible) {
@@ -17159,7 +17170,9 @@ export class AcpmuxDirectClient {
       }
     }
     if (latest && this.summary && this.actingSessionId === sessionId) {
-      this.summary = { ...this.summary, cloudV2: { ...this.summary.cloudV2, ...latest } };
+      // The bridge says its whole word each time (bridge.ts `meta`; a cleared start stage is null, so absent here):
+      // the latest replaces the kept one, as a live update does, else a start's stage outlived it and read Waking.
+      this.summary = { ...this.summary, cloudV2: latest };
       this.emit();
     }
     return latest;

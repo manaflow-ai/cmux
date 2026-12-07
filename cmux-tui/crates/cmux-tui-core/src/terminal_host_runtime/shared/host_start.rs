@@ -362,7 +362,15 @@ pub(crate) fn publish_pty_output(host: &HostShared, bytes: &[u8]) -> bool {
 // perf-hot: 1us terminal-host-output (every PTY read)
 fn publish_pty_frame(host: &HostShared, bytes: &[u8]) -> bool {
     let count = bytes.len();
-    let _source_order = host.source_order_lock.lock().recover_poison();
+    // A successor fence can land before this lock: wait without the lock so
+    // these bytes go to the next owner too.
+    host.smart.successor_hold.wait();
+    let mut _source_order = host.source_order_lock.lock().recover_poison();
+    while host.smart.successor_hold.is_held() {
+        drop(_source_order);
+        host.smart.successor_hold.wait();
+        _source_order = host.source_order_lock.lock().recover_poison();
+    }
     host.parser_budget.reserve(count);
     // Publication deliberately precedes parser enqueue. The bounded queue
     // limits memory while letting a fast renderer consume source bytes

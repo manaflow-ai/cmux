@@ -4642,7 +4642,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [registry],
   );
   const [newTab, setNewTab] = useState<NewTabHost | undefined>(injectedNewTabContext);
-  const [newTabFixError, setNewTabFixError] = useState<string>();
   /// The New Tab page a queued start left, until that start opens a chat or fails (then it returns with
   /// `newTabStartFailure`, not the chat view's empty-chat hero).
   const startLeftNewTab = useRef<NewTabHost | undefined>(undefined);
@@ -4737,8 +4736,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [adoptNewTab],
   );
   const newTabGeneration = useNewTabAdoption(adoptForTab, currentNewTab);
-  // A Fix from a link's failure is that New Tab visit's: the next visit starts without it.
-  useEffect(() => setNewTabFixError(undefined), [newTabGeneration]);
   // `tabs.newTabApp` (newtab/NewTabAppSlot.tsx): a visit (adoption) whose extension slot failed to show
   // leaves it empty; the next Cmd-T retries, also on a spare keeping its screen.
   const [newTabAppGone, setNewTabAppGone] = useState<number>();
@@ -5285,6 +5282,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const startHarness = autoPicked ? cloudModeHarness : snapshot.summary?.harness;
   const cloudLast = useCloudLastPick();
   const modeFor = useNewChatModes();
+  const modeForRef = useRef(modeFor);
+  modeForRef.current = modeFor;
   const rememberedMode = modeFor(startBucket ?? "local", startHarness);
   const rememberedModeApplied = useRef<string | undefined>(undefined);
   const emptySessionModes = emptyLocalChat ? snapshot.summary?.modes : undefined;
@@ -5316,7 +5315,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const client = directClient.current;
     if (!sessionlessStart || !client || client.startsOnSend) return;
     // The page names its agent only once it draws one; else the start's agent.
-    const mode = rememberedMode ?? modeFor(startBucket, client.startHarness);
+    const mode = startHarness ? rememberedMode : modeFor(startBucket, client.startHarness);
     if (mode) client.holdStartMode(mode);
   }, [
     startBucket,
@@ -9428,6 +9427,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       runPendingAdoption,
       freshRef,
       inheritedFolderRef,
+      modeForRef,
       setHandedFolder,
       automationPick,
       automationCompose,
@@ -12894,7 +12894,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     pendingCommands,
     readSessionCommands,
     extensionCommands,
-    newTabFixError,
     newTabStartFailure,
     leaveNewTabForStart,
     newTabKnownProjects,
@@ -12917,7 +12916,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     showAllChats,
     setProjectDraft,
     shellRuns,
-    setNewTabFixError,
     harnessesPage,
     contextOpen,
     contextPage,
