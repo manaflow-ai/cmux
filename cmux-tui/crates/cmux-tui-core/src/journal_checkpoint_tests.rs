@@ -10,6 +10,12 @@ thread_local! {
         std::cell::RefCell::new(None);
 }
 
+thread_local! {
+    /// A terminal limit for captures on this thread, in place of `MAX_CHECKPOINT_TERMINALS`.
+    pub(super) static MAX_TERMINALS: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
 fn terminal_replay_checkpoint() -> JournalCheckpoint {
     JournalCheckpoint {
         checkpoint_id: "checkpoint_terminal_replay".into(),
