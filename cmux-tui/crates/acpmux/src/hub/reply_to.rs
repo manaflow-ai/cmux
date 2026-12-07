@@ -54,6 +54,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "reply_to_tests.rs"]
 mod tests;

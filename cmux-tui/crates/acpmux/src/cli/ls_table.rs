@@ -476,7 +476,9 @@ pub fn render_counted(
             }];
             // Who answers for it (`reply_to.rs`): a short-lived session's stable one.
             if let Some(answerer) = crate::reply_to::of_row(row) {
-                cells[0] = format!("{} → {}", cells[0], short(answerer, 24));
+                if let Some(first) = cells.first_mut() {
+                    *first = format!("{first} → {}", short(answerer, 24));
+                }
             }
             if with_host {
                 cells.push(host(row).or(own.as_deref()).unwrap_or("-").to_owned());

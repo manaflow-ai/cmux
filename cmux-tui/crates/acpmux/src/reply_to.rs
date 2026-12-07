@@ -165,6 +165,6 @@ fn write(dir: &Path, names: &[(String, String)]) -> std::io::Result<()> {
     std::fs::rename(tmp, dir.join(FILE))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "reply_to_tests.rs"]
 mod tests;
