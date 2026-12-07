@@ -265,13 +265,8 @@ struct Session {
 
 func startCapture(pid: pid_t) -> Session? {
     guard let window = frontWindow(pid), let content = shareable() else { say("pid \(pid): no window or no content"); return nil }
-    var rect = window.1
+    let rect = window.1
     let center = CGPoint(x: rect.midX, y: rect.midY)
-    // KEYLAT_BOTTOM_PT=N watches only the window's bottom N points (the composer), so a transcript streaming above it
-    // (scripts/measure/beachball-long-chat.sh) is not taken for the typed glyph.
-    if let bottom = ProcessInfo.processInfo.environment["KEYLAT_BOTTOM_PT"].flatMap(Double.init), bottom > 16, bottom < rect.height {
-        rect = CGRect(x: rect.minX, y: rect.maxY - bottom, width: rect.width, height: bottom)
-    }
     guard let display = content.displays.first(where: { $0.frame.contains(center) }) ?? content.displays.first else { return nil }
     let source = rect.intersection(display.frame).offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
     let config = SCStreamConfiguration()

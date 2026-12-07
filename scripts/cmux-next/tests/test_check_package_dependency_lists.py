@@ -242,39 +242,6 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(self.problems('.target(name: "CmuxNextCompat"), "CmuxNextDaemon"',
                                        "import CmuxNextCompat\n@testable import CmuxNextDaemon\n"), [])
 
-    def product_problems(self, deps: str, source: str, daemon_deps: str = '"CmuxNextCompat"') -> list[str]:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for folder in ("Sources/CmuxNextCompat", "Sources/CmuxNextDaemon", "Tests/CmuxNextDaemonTests"):
-                (root / folder).mkdir(parents=True)
-            (root / "Tests/CmuxNextDaemonTests/RowsTests.swift").write_text(source, encoding="utf-8")
-            text = (self.PACKAGE.replace("DEPS", deps)
-                    .replace('dependencies: []', 'dependencies: [.product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows")]')
-                    .replace('dependencies: ["CmuxNextCompat"]', f"dependencies: [{daemon_deps}]"))
-            with unittest.mock.patch.object(lint, "IMPORT_BASELINE", frozenset()):
-                return lint.import_problems(text, root)
-
-    def test_an_imported_product_nothing_links_fails(self):
-        # pr-pipeline-mac on feat-cmux-next after #46277: CmuxNextAgentPaneTests imported CmuxVisibleRowsTesting
-        # without linking it, and the test bundle failed with "Undefined symbols".
-        source = "import CmuxVisibleRowsTesting\n@testable import CmuxNextDaemon\n"
-        problems = self.product_problems('"CmuxNextDaemon"', source, daemon_deps="")
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("CmuxNextDaemonTests: imports CmuxVisibleRowsTesting but nothing in its dependencies links it",
-                      problems[0])
-        self.assertIn('.product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows")', problems[0])
-
-    def test_a_product_linked_directly_or_through_a_local_target_passes(self):
-        source = "import CmuxVisibleRowsTesting\n@testable import CmuxNextDaemon\n"
-        direct = '"CmuxNextDaemon", .product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows")'
-        self.assertEqual(self.product_problems(direct, source, daemon_deps=""), [])
-        # CmuxNextDaemon depends on CmuxNextCompat, which links the product: the closure links it.
-        self.assertEqual(self.product_problems('"CmuxNextDaemon"', source), [])
-
-    def test_a_product_import_in_a_comment_is_no_import(self):
-        source = "// import CmuxVisibleRowsTesting\n@testable import CmuxNextDaemon\n"
-        self.assertEqual(self.product_problems('"CmuxNextDaemon"', source, daemon_deps=""), [])
-
     def test_a_baseline_line_that_is_fixed_must_go(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -198,6 +198,6 @@ impl Cancelled {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "request_cancel_tests.rs"]
 mod tests;

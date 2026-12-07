@@ -63,6 +63,6 @@ fn note(target: &mut Value, canonical: impl FnOnce() -> Option<String>) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "tool_paths_tests.rs"]
 mod tests;

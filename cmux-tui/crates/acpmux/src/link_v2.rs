@@ -605,10 +605,10 @@ impl Drop for ReaderEnd {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "link_v2_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "link_v2_gates.rs"]
 mod gates;

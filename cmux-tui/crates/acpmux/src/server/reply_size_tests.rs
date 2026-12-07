@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! Detector: no reply on a client path is larger than
 //! [`REPLY_PAGE_BYTES`](crate::rpc::REPLY_PAGE_BYTES) (1 MiB), with a realistic list: 2,000 chats
 //! of this daemon's own and 4,000 mirrored from two peers, about 30 MB in all

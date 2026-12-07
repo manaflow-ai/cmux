@@ -399,6 +399,6 @@ pub(crate) fn apply(target: &mut Value, patch: &Value) -> bool {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "session_patch_tests.rs"]
 mod tests;

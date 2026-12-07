@@ -29,14 +29,14 @@ pub mod host {
 #[cfg(unix)]
 pub mod custody;
 pub mod link;
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod persisted_format_tests;
 #[cfg(unix)]
 pub(crate) mod proc_table;
 pub mod program_wait;
 #[cfg(unix)]
 pub(crate) mod record_watch;
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod record_write_tests;
 pub(crate) mod scope;
 pub(crate) mod scope_kill;
@@ -445,7 +445,6 @@ impl SpawnSpec {
 /// The host's answer on the bootstrap pipe.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
-#[allow(clippy::large_enum_variant, reason = "one reply per host start, read once off its pipe")]
 pub enum BootstrapReply {
     Ready { record: HostRecord },
     SpawnFailed { message: String },

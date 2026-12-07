@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { gatewayModeAction, gatewayModeRestore, strandedGatewayMode } from "./cloud-journey";
+import { gatewayModeAction, strandedGatewayMode } from "./cloud-journey";
 
 describe("strandedGatewayMode", () => {
   test("gateway mode with no gateway online is stranded", () => {
@@ -34,25 +34,5 @@ describe("gatewayModeAction", () => {
     expect(gatewayModeAction({ gateway: { mode: "gateway", online: true } }, true)).toBe("keep");
     expect(gatewayModeAction({ gateway: { mode: "gateway", online: false } }, true)).toBe("offline");
     expect(gatewayModeAction(null, true)).toBe("keep");
-  });
-});
-
-describe("gatewayModeRestore", () => {
-  test("a run that set gateway mode itself puts back what it found, so the team rests off", () => {
-    expect(gatewayModeRestore({ gateway: { mode: "off", online: true } }, "gateway")).toBe("off");
-    expect(gatewayModeRestore({ gateway: { mode: "joined", online: true } }, "gateway")).toBe("joined");
-    expect(gatewayModeRestore(null, "gateway")).toBe("off");
-  });
-  test("a stub run that set a leftover gateway mode off leaves it off (runs 46444054979..46484461974: no spare claimed)", () => {
-    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: false } }, "off", true)).toBeNull();
-    expect(gatewayModeRestore({ gateway: { mode: "gateway" } }, "off", true)).toBeNull();
-  });
-  test("a stub run puts gateway back only while a gateway is online", () => {
-    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: true } }, "off", true)).toBe("gateway");
-  });
-  test("keep, offline and a login run's stranded heal restore nothing", () => {
-    expect(gatewayModeRestore({ gateway: { mode: "off" } }, "keep", true)).toBeNull();
-    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: false } }, "offline")).toBeNull();
-    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: false } }, "off")).toBeNull();
   });
 });

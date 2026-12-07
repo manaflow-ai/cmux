@@ -345,18 +345,5 @@ class KeptMarksTests(unittest.TestCase):
         self.assertTrue(value is None or value >= 0)
 
 
-
-class KeepHelpersTests(unittest.TestCase):
-    def test_every_measured_launch_keeps_the_dev_builds_helpers(self):
-        env = tti.keep_helpers({"HOME": "/h"})
-        self.assertEqual("1", env["CMUX_DEV_KEEP_HELPERS"])
-        launched = tti.launch_env(env, Path("/h/probe.csv"), "in_app")
-        self.assertEqual("1", launched["CMUX_DEV_KEEP_HELPERS"])
-
-    def test_the_variable_is_the_one_the_app_reads(self):
-        swift = (Path(__file__).resolve().parents[1] / "Packages" / "macOS" / "CmuxNext" / "Sources" / "CmuxNextDaemon"
-                 / "Launch" / "DevBuildReaper.swift").read_text()
-        self.assertIn(f'keepHelpersKey = "{tti.KEEP_HELPERS_VARIABLE}"', swift)
-
 if __name__ == "__main__":
     unittest.main()

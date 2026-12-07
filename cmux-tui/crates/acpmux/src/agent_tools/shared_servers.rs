@@ -387,6 +387,6 @@ pub fn codex_with(
     out
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "shared_servers_tests.rs"]
 mod tests;

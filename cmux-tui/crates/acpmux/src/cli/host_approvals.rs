@@ -492,6 +492,6 @@ impl PhonePlan {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "host_approvals_tests.rs"]
 mod tests;

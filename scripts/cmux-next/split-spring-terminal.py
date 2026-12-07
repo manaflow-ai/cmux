@@ -55,11 +55,6 @@ if "--suite=launch-check" in sys.argv:
 if "--suite=scale-fixture" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scale-fixture-bench.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=scale-fixture"])
-# `--suite=machine-churn`: 650 fixture machines whose links flip; the rows passes, their main-thread ms and the app's
-# CPU idle and under churn (scripts/cmux-next/machine-churn-bench.py, Leo's 649-machine lag of 2026-11-29). Fails open itself.
-if "--suite=machine-churn" in sys.argv:
-    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "machine-churn-bench.py")
-    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=machine-churn"])
 # Every other suite but pane-bench (package tests, no window) needs this account's GUI login session on the console:
 # without it the app never opens its socket (bench_launch.py). Say so at once instead of after a launch timeout (the
 # build in split-spring.sh has run by then). launch-check above reports it itself, in `check`'s own --json shape.

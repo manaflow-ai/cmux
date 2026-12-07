@@ -154,16 +154,6 @@ class GalleryHealthBaseReds(unittest.TestCase):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         self.assertLess(int(judge["timeout-minutes"]), int(workflow["jobs"]["health"]["timeout-minutes"]))
 
-    def test_a_shared_slot_render_gets_its_verdict_before_the_job_ends(self) -> None:
-        # Batch run 46515698998: 7 of 10 red shards on shared pool hosts (2 CPUs each) were cut at a 20-minute
-        # render step after ~4 min of build and ~16 of render, with no health.json and so no verdict.
-        render = step("Render the gallery and judge it")
-        judge = step("Judge the red states against the base")
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        self.assertGreaterEqual(int(render["timeout-minutes"]), 30)
-        self.assertLess(int(render["timeout-minutes"]) + int(judge["timeout-minutes"]),
-                        int(workflow["jobs"]["health"]["timeout-minutes"]))
-
     def test_the_shard_count_matches_the_matrix(self) -> None:
         # The plan job sizes the matrix; health.ts splits the cases over exactly the shards that started.
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))

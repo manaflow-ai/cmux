@@ -43,7 +43,6 @@ fn claude_name_args(
 }
 
 #[derive(Debug, thiserror::Error)]
-// retry-prompt-ok: only the person can sign in to GitHub Copilot again
 #[error("Reconnect GitHub Copilot in Settings > Models.")]
 pub(crate) struct CopilotReconnect;
 
@@ -508,7 +507,7 @@ fn build_harness_command(
                 let runtime = session_tmp::user_runtime_dir(uid);
                 let mac = cfg!(target_os = "macos");
                 let mut pins =
-                    session_tmp::env_for(&dir, agent, blank, mac, runtime.as_deref(), uid);
+                    session_tmp::env_for(&dir, &agent, blank, mac, runtime.as_deref(), uid);
                 if family_name == "claude" {
                     // Only the profile's own value wins: one the daemon
                     // inherited (started from a Claude) is another session's.
@@ -910,6 +909,6 @@ fn host_env_allowed(key: &str) -> bool {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "command_tests.rs"]
 mod tests;

@@ -27,20 +27,18 @@ struct AgentPaneSubagentStopRelayTests {
 
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 1, params: #"{"sessionId":"other","subagentSessionId":"a"}"#)]) != nil,
                 "a chat outside the pane's scope")
-        #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, params: #"{"sessionId":"s","subagentSessionId":"a","command":"ls"}"#)]) == nil,
-                "a param this app does not know is dropped, not refused (P0)")
-        _ = await inbox.frame(containing: #""id":2"#)
+        #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, params: #"{"sessionId":"s","subagentSessionId":"a","command":"ls"}"#)]) != nil,
+                "a param the pane never sends")
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 3, params: #"{"subagentSessionId":"a"}"#)]) != nil,
                 "no chat named")
-        #expect(sent().count == 1 && sent().allSatisfy { !$0.contains("command") },
-                "a refused frame or a dropped param reached acpmux: \(sent())")
+        #expect(sent().isEmpty, "a refused frame reached acpmux: \(sent())")
 
         // No gesture: a stop grants nothing.
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 4, params: #"{"sessionId":"s","subagentSessionId":"a"}"#)]) == nil)
         _ = await inbox.frame(containing: #""id":4"#)
         let frames = sent()
-        #expect(frames.count == 2, "\(frames)")
-        let object = try JSONSerialization.jsonObject(with: Data(try #require(frames.last).utf8)) as? [String: Any]
+        #expect(frames.count == 1, "\(frames)")
+        let object = try JSONSerialization.jsonObject(with: Data(try #require(frames.first).utf8)) as? [String: Any]
         let params = try #require(object?["params"] as? [String: Any])
         #expect(params["sessionId"] as? String == "s")
         #expect(params["subagentSessionId"] as? String == "a")

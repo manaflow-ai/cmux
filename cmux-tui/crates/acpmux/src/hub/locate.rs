@@ -779,6 +779,6 @@ fn link_of(s: &Value, host: Option<&str>) -> Value {
     link.web_url().map_or(Value::Null, Value::String)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "locate_tests.rs"]
 mod tests;

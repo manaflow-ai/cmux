@@ -188,18 +188,3 @@ fn a_deadline_fails_where_the_attempt_stood() {
     assert_eq!(mac_recovery_timed_out(attempt(S::Session)).result, Some(failed(S::Session)));
     assert_eq!(mac_recovery_timed_out(attempt(S::Service)).result, Some(failed(S::Service)));
 }
-
-#[test]
-fn tailscale_only_failure_says_why_until_the_link_is_back() {
-    use crate::TailnetFailure as T;
-    for problem in [T::PhoneOff, T::MacOff, T::Unreachable, T::NoAnswer, T::ServiceTooOld] {
-        let failure = Some(F::Tailscale { problem });
-        assert_eq!(resolve(true, None, Some(L::Failed), failure), K::Tailscale { problem });
-        assert_eq!(resolve(false, None, None, failure), K::Tailscale { problem });
-        assert_eq!(resolve(true, None, Some(L::Connected), failure), K::Connected);
-        assert_eq!(resolve(true, None, Some(L::Connecting), failure), K::Connecting);
-        assert_eq!(mac_reachability_action(K::Tailscale { problem }), Some(MacRecoveryActionKind::Retry));
-        let next = mac_recovery_advanced(attempt(S::Mac), O::Failed { failure: F::Tailscale { problem } });
-        assert_eq!(next, ended(S::Mac, failed(S::Mac)));
-    }
-}

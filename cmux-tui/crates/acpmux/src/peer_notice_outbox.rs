@@ -200,6 +200,6 @@ async fn drain(inner: Arc<Inner>) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_notice_outbox_tests.rs"]
 mod tests;

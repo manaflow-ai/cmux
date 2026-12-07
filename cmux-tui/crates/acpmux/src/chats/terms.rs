@@ -195,6 +195,6 @@ fn harness(value: &str) -> Option<AdapterKind> {
     starts.next().is_none().then_some(first)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "terms_tests.rs"]
 mod tests;

@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentLanes
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextBridge

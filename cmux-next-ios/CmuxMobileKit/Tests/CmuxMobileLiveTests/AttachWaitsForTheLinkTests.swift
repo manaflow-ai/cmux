@@ -27,7 +27,7 @@ import Testing
             let channels = channels
             let flag = link
             let mac = MockMacLink { service, line in daemon.respond(service, line) }
-            session = DaemonTerminalSession.patient(surface: 7) {
+            session = DaemonTerminalSession(surface: 7) {
                 guard flag.up else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
                 let channel = try await mac.openChannel(service: "daemon", args: [:])
                 channels.append(channel)
@@ -97,7 +97,7 @@ import Testing
         let flag = LinkFlag()
         flag.up = false
         let mac = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7) {
+        let session = DaemonTerminalSession(surface: 7) {
             let up = flag.up
             // The first open read the link (down) and is still on its way back.
             await gate.passFirst()

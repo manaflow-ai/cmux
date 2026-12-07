@@ -520,6 +520,6 @@ pub(crate) fn says_waiter_stands(ready: &str) -> bool {
         == Some(true)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "hung_holder_tests.rs"]
 mod tests;

@@ -366,6 +366,6 @@ impl State {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "orphan_tests.rs"]
 mod tests;

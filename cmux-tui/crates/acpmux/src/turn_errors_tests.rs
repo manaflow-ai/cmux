@@ -291,18 +291,3 @@ fn a_pool_exhausted_429_is_capacity_not_a_rate_limit() {
     let own = "API Error: Request rejected (429) \u{b7} This request would exceed your account's rate limit";
     assert_eq!(resume_cause(own, own), Some("rate_limit"));
 }
-
-#[test]
-fn a_route_account_needing_reauth_is_waited_out_as_transport_not_capacity_or_sign_in() {
-    // scw-1 2026-12-01: every "paused: capacity" chat was this 503 (detector `route_account_signed_out`).
-    let e = "unexpected status 503 Service Unavailable: refresh selected account: token refresh previously failed (401): refresh_token_invalidated: Your session has ended. Please log in again.: reauth required; recorded at 2026-10-29T02:06:19Z, url: http://100.89.225.106:31415/v1/responses";
-    assert!(is_route_account_signed_out(e));
-    assert_eq!(resume_cause(e, e), Some("transport"));
-    assert_eq!(transient_cause(e), Some("transport"));
-    // Not a 5xx: the chat's own sign-in, which this detector leaves to `auth_kind`.
-    assert!(!is_route_account_signed_out("401 Unauthorized: reauth required"));
-    // A plain pool 503 is still capacity.
-    let pool = "API Error: 503 no non-exhausted claude accounts available (retry after 60s)";
-    assert!(!is_route_account_signed_out(pool));
-    assert_eq!(resume_cause(pool, pool), Some("capacity"));
-}

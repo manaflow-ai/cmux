@@ -13,8 +13,8 @@ target, the stages read the rd target's key split (targets/rd.sh, the host's tim
 with the bench), each a p50 on the host's clock:
 
   Input       null: not split out of the key press's time
-  Screen      render (input injected -> the ScreenCaptureKit capture callback)
-  Capture     pickup + gate (capture callback -> encode start; a sum of medians)
+  Screen      render (input injected -> the display showed it)
+  Capture     sck + pickup + gate (display -> encode start; a sum of medians)
   Encode      the host timing log's encode
   Send + Network + Reassembly   transport (capture-to-decoded minus encode and decode): one
               number for the three stages, judged against the sum of their budgets
@@ -45,11 +45,11 @@ RESULTS_SCHEMA = "cmux.screen-stream-eval/1"
 # and the gate says so on its own line (fail open, loudly).
 FALLBACK_BUDGETS = {
     "Input": 3,
-    "Screen": 22,
-    "Capture": 1,
+    "Screen": 12,
+    "Capture": 8,
     "Encode": 8,
-    "Send": 6,
-    "Network": 1,
+    "Send": 8,
+    "Network": 2,
     "Reassembly": 1,
     "Decode": 5,
     "Present": 10,
@@ -160,7 +160,7 @@ def stages_from_results(results, target_name="rd"):
         return stages_from_budget(target["budget"])
     split = (target.get("split") or {}).get("key") or {}
     parts = split.get("input_to_capture_parts") or {}
-    capture = [_p50(parts.get(k)) for k in ("pickup_ms", "gate_ms")]
+    capture = [_p50(parts.get(k)) for k in ("sck_ms", "pickup_ms", "gate_ms")]
     encode = _p50(parts.get("encode_ms"))
     if encode is None:
         encode = _p50(split.get("encode_ms"))
@@ -169,7 +169,7 @@ def stages_from_results(results, target_name="rd"):
     return [
         (("Input",), not_split),
         (("Screen",), _screen_cell(parts)),
-        (("Capture",), _cell(sum(capture), "pickup + gate") if None not in capture else None),
+        (("Capture",), _cell(sum(capture), "sck + pickup + gate") if None not in capture else None),
         (("Encode",), _cell(encode, "encode")),
         (TRANSPORT, _cell(_p50(split.get("transport_ms")), "transport")),
         (("Decode",), _cell(_p50(split.get("decode_ms")), "decode")),

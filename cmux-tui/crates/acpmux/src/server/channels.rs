@@ -530,6 +530,6 @@ pub(crate) fn counts(hub: &Hub) -> (usize, usize) {
     (table.open.len(), table.listeners.len())
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "channels_tests.rs"]
 mod tests;

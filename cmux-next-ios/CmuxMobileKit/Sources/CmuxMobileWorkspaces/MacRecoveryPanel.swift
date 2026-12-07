@@ -10,7 +10,6 @@ private let theme = CmuxMobileTheme.standard
 /// answer, cmux not answering, signed out), when the service last heard from it, and Retry,
 /// whose steps show how far it got (cmux#52200).
 struct MacRecoveryPanel: View {
-    @Environment(\.openURL) private var openURL
     let macName: String
     let reach: MacReachability
     let attempt: MacRecoveryAttempt?
@@ -49,21 +48,6 @@ struct MacRecoveryPanel: View {
                 PrimaryCapsule("Sign In", action: signIn)
                     .padding(.top, 20)
                     .accessibilityIdentifier("mac.recovery.sign-in")
-            } else if reach.opensTailscale {
-                // Like other apps' "Open X" buttons: the fix is in the Tailscale app, so it leads;
-                // Retry follows for when the person comes back connected.
-                PrimaryCapsule("Open Tailscale", systemImage: "arrow.up.forward.app") {
-                    openURL(TailscaleStatus.appURL) { opened in
-                        if !opened { openURL(TailscaleStatus.appStoreURL) }
-                    }
-                }
-                .padding(.top, 20)
-                .accessibilityIdentifier("mac.recovery.open-tailscale")
-                if let retry {
-                    SecondaryCapsule("Retry", systemImage: "arrow.clockwise", action: retry)
-                        .padding(.top, 10)
-                        .accessibilityIdentifier("mac.recovery.retry")
-                }
             } else if reach.action == .retry || attempt?.action == .retry, let retry {
                 // While a Retry runs the button keeps its word and spins; the steps above say how far it got.
                 PrimaryCapsule("Retry", systemImage: "arrow.clockwise", isLoading: attempt?.isRunning == true,

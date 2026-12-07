@@ -794,7 +794,7 @@ impl Supervisor {
             return Err(ApiError::new("apps.origin", format!("{verb} an app needs a user action")));
         }
         let first_party = {
-            let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             inner
                 .catalog
                 .packages

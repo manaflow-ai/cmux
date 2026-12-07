@@ -21,14 +21,9 @@
 use std::path::{Path, PathBuf};
 
 /// The login files a harness writes in a home directory, relative to it: Claude Code's OAuth
-/// login, Codex's ChatGPT login, Gemini CLI's Google login, and Antigravity's Google login.
-pub const LOGIN_FILES: &[&str] = &[
-    ".claude/.credentials.json",
-    ".codex/auth.json",
-    ".gemini/oauth_creds.json",
-    ".gemini/antigravity-acp/acp_token.json",
-    ".gemini/antigravity-cli/antigravity-oauth-token",
-];
+/// login, Codex's ChatGPT login, Gemini CLI's Google login.
+pub const LOGIN_FILES: &[&str] =
+    &[".claude/.credentials.json", ".codex/auth.json", ".gemini/oauth_creds.json"];
 
 /// The variables a harness reads a subscription login from. None reaches a work VM: each is held
 /// back by [`super::run_vm_env::dropped`].
@@ -86,6 +81,6 @@ pub fn scrub() -> Result<Scrubbed, String> {
     scrub_paths(&paths)
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "work_vm_login_tests.rs"]
 mod tests;

@@ -70,9 +70,7 @@ const PREWARM_PATIENCE: Duration = Duration::from_secs(20);
 /// acpmux's trust answer checked: the start's harness, model, workspace and credential, as the
 /// start's own `session/new` names them (`start_and_bind`).
 fn prewarm_body(params: &StartParams, cwd: &str, workspace: Option<String>) -> Value {
-    // Committed Cloud start: skip acpmux's picker debounce so `agent-session-start` sees the
-    // warming entry instead of missing the pool and spawning a duplicate cold agent.
-    let mut body = json!({"cwd": cwd, "immediate": true});
+    let mut body = json!({"cwd": cwd});
     if let Some(harness) = &params.harness {
         body.insert("harness", json!(harness));
     }

@@ -1,6 +1,6 @@
 import {
-  hostedModelPoolBaseURL,
-} from "@/services/modelPool/constants";
+  hostedSubrouterBaseURL,
+} from "@/services/subrouter/constants";
 
 
 const DEFAULT_STACK_API_URL = "https://api.stack-auth.com/api/v1";
@@ -27,18 +27,18 @@ export function GET(request: Request): Response {
     return unavailableResponse();
   }
   const configuredHostedURL = process.env.SUBROUTER_HOSTED_URL?.trim();
-  let hostedModelPool:
+  let hostedSubrouter:
     | { readonly url: string; readonly exchangeUrl: string }
     | undefined;
   if (configuredHostedURL) {
-    let modelPoolUrl: string;
+    let subrouterUrl: string;
     try {
-      modelPoolUrl = hostedModelPoolBaseURL(configuredHostedURL);
+      subrouterUrl = hostedSubrouterBaseURL(configuredHostedURL);
     } catch {
       return unavailableResponse();
     }
-    hostedModelPool = {
-      url: modelPoolUrl,
+    hostedSubrouter = {
+      url: subrouterUrl,
       exchangeUrl: new URL(
         "/api/subrouter/tenant-exchange",
         request.url,
@@ -75,12 +75,9 @@ export function GET(request: Request): Response {
         ).toString(),
         openaiBaseUrl: new URL("/v1", request.url).toString(),
       },
-      // Hosted model pool gateway is opt-in. Do not advertise the retired default
+      // Hosted Subrouter is opt-in. Do not advertise the retired default
       // origin to released sr clients when the deployment has no hosted URL.
-      // New clients read `modelPool`.
-      ...(hostedModelPool ? { modelPool: hostedModelPool } : {}),
-      // fleet-only-ok: pre-existing response key kept for shipped CLIs; neutral key added alongside
-      ...(hostedModelPool ? { subrouter: hostedModelPool } : {}),
+      ...(hostedSubrouter ? { subrouter: hostedSubrouter } : {}),
     },
     {
       headers: {

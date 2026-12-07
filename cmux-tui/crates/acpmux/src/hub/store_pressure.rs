@@ -232,6 +232,6 @@ impl Drop for PressureRelease {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "store_pressure_tests.rs"]
 mod tests;

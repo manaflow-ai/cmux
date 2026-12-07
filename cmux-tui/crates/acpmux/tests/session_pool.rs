@@ -570,8 +570,7 @@ async fn an_unshaped_create_says_which_pool_rule_it_failed() {
     person.prove().await;
     let cold = person.call("session/new", create).await;
     assert_eq!(cold["_meta"]["acpmux"]["startPool"], "cold", "{cold}");
-    // A cold start names which way its claim missed: nothing was warmed for it.
-    assert_eq!(cold["_meta"]["acpmux"]["startPoolWhy"], "no_entry", "{cold}");
+    assert!(cold["_meta"]["acpmux"].get("startPoolWhy").is_none(), "{cold}");
 }
 
 /// A Cloud machine's cmux daemon relays the person's start over the unix socket, which proves no
@@ -588,7 +587,7 @@ async fn an_interactive_tagged_script_create_may_take_the_pool() {
         "_meta": {"acpmux": {"harness": "fakeb", "tags": {"priority": "interactive"}}}});
     let cold = script.call("session/new", tagged).await;
     assert_eq!(cold["_meta"]["acpmux"]["startPool"], "cold", "{cold}");
-    assert_eq!(cold["_meta"]["acpmux"]["startPoolWhy"], "no_entry", "{cold}");
+    assert!(cold["_meta"]["acpmux"].get("startPoolWhy").is_none(), "{cold}");
 
     let background = json!({"cwd": home, "mcpServers": [],
         "_meta": {"acpmux": {"harness": "fakeb", "tags": {"priority": "background"}}}});

@@ -366,13 +366,13 @@ pub(super) fn moving_begin_token(transfer_id: &str) -> Option<String> {
     is_begin_token(token).then(|| token.to_owned())
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "auto_startup_tests.rs"]
 mod auto_startup_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "move_out_unlist_tests.rs"]
 mod move_out_unlist_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "restore_freeze_tests.rs"]
 mod restore_freeze_tests;
 #[path = "transfer_history.rs"]
@@ -1278,10 +1278,10 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transfer_out_fencing_tests.rs"]
 mod fencing_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transfer_out_after_turn_wait_tests.rs"]
 mod after_turn_wait_tests;

@@ -455,6 +455,6 @@ async fn answer(hub: &Hub, flight: &Flight, id: &str, wait: bool) -> Result<Valu
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "workflow_dispatch_tests.rs"]
 mod tests;

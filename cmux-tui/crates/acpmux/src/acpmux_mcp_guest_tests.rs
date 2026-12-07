@@ -229,35 +229,21 @@ fn text_of(result: &Value) -> String {
     result["content"][0]["text"].as_str().unwrap_or_default().to_owned()
 }
 
-/// "`starting: true` with no sessionId is not a valid answer": a `new` whose start gave no id in
-/// time is a refusal that names why (lane-b, 2026-11-29: `{"name":
-/// "cmux-hosted-full-base-red","starting":true}` read as started, and two sends followed it).
-#[test]
-fn a_new_with_no_session_id_is_a_refusal_not_starting() {
-    let file = std::path::Path::new("/tmp/new-outcomes/cmux-hosted-full-base-red.json");
-    let late = no_session_id("cmux-hosted-full-base-red", file, Duration::from_secs(50));
-    assert_eq!(late["isError"], true);
-    assert!(late["structuredContent"].get("starting").is_none(), "{late}");
-    assert_eq!(late["structuredContent"]["reason"], "new.no_session_id");
-    let text = text_of(&late);
-    assert!(text.contains("was not started") && text.contains("50 s"), "{text}");
-}
-
 fn output_of(script: &str) -> std::io::Result<std::process::Output> {
     std::process::Command::new("/bin/sh").args(["-c", script]).output()
 }
 
 /// A named `new` whose hub start outlasts the tool's wait (fs-agent-lane-47: `{"name": ..,
 /// "starting": true}`, no session id, no session ever, sends dead-lettered) must say it is not
-/// judged yet and where its outcome lands, never read as a start that worked.
+/// confirmed and where its outcome lands, never read as a start that worked.
 #[test]
 fn a_new_past_the_wait_is_not_confirmed_and_names_where_its_outcome_lands() {
     let file = std::path::Path::new("/tmp/new-outcomes/cmux-hosted-full-base-red.json");
-    let result = no_session_id("cmux-hosted-full-base-red", file, Duration::from_secs(50));
+    let result = still_starting("cmux-hosted-full-base-red", file, Duration::from_secs(50));
     let text = text_of(&result);
-    assert!(text.contains("could not judge it yet"), "{text}");
+    assert!(text.contains("not confirmed started"), "{text}");
     assert!(text.contains(&file.display().to_string()), "{text}");
-    assert_eq!(result["structuredContent"]["sessionId"], Value::Null);
+    assert_eq!(result["structuredContent"]["confirmed"], json!(false));
     assert_eq!(result["structuredContent"]["outcome"], json!(file.display().to_string()));
 
     let started = late_outcome(&output_of(r#"printf '{"sessionId":"s-1","name":"n"}'"#));

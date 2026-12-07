@@ -117,6 +117,6 @@ pub async fn run(cmd: HandCmd, json_out: bool) -> anyhow::Result<()> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

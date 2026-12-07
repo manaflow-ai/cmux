@@ -84,6 +84,6 @@ pub(crate) fn request(params: &Value) -> Result<GoalRequest, RpcError> {
     })
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "goal_tests.rs"]
 mod tests;

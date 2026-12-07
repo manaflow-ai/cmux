@@ -57,7 +57,6 @@ extension MacScreenPaneModel {
         var state: [String: Any] = [
             "look": viewerLook.rawValue, "isLive": isLive, "hasFrame": hasFrame, "card": card?.rd ?? NSNull(),
             "stalled": session?.isStalled == true, "viewOnly": viewOnly, "capturesKeyboard": capturesKeyboard,
-            "reveal": topBarReveal.rawValue, "keptShown": keepsToolbarShown,
         ]
         state.merge(extra) { $1 }
         return state
@@ -77,11 +76,6 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
     private let toolbar: MacScreenToolbarView
     private let edge = CALayer()
     private let pill = MacScreenPictureMark()
-    /// The handle a hidden bar leaves at the top center (``MacScreenTopBarRules/handle``). It lives in the pane beside the
-    /// toolbar, not in this overlay: the overlay takes no clicks, and a glass inside it blanked the picture in captures.
-    private let handle = MacScreenTopBarHandle()
-    /// The keyboard went to the other Mac when last seen (a release brings the bar back, ``MacScreenTopBarRules/releaseReveals``).
-    private var wasCapturing = false
     /// The stats panel (``MacScreenQualityReadout/hud``), in the picture's bottom-left corner.
     private let statsPanel = MacScreenStatsPanel()
     private let hideTimer = DemandTimer(owner: "mac-screen.toolbar-hide")
@@ -109,20 +103,11 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
         addSubview(pill)
         statsPanel.isHidden = true
         addSubview(statsPanel)
-        handle.isHidden = true
-        handle.onReveal = { [weak self] in self?.reveal() }
         track()
     }
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    /// The handle or a keyboard release brings the bar back, and it fades again after the idle delay.
-    private func reveal() {
-        hideTimer.cancel()
-        showToolbar(true)
-        sync()
-    }
 
     /// The pane lays the overlay over itself: the picture's rect (for the marks) and the toolbar's (for its reveal band).
     func place(picture: CGRect, toolbar: CGRect, in bounds: CGRect) {
@@ -203,8 +188,6 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
                 _ = model.session?.stats
                 _ = model.session?.preferences.showStats
                 _ = model.session?.frameSize
-                _ = model.topBarReveal
-                _ = model.keepsToolbarShown
             }) {
                 guard let self else { return }
                 // The look may have turned auto-hide on or off; taking or giving up control moves the reveal band.
@@ -218,21 +201,9 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
     /// fades out after ``MacScreenLookA/idleDelay`` (armed only in the key window: nothing runs in a gallery or test).
     private func sync() {
         let style = model.viewerLook.style
-        let rules = model.topBarReveal.rules
-        // ⌃⌥⎋ (or any release of the keyboard) brings a faded bar back: the person is leaving the other Mac's screen.
-        let capturing = model.capturesKeyboard
-        if wasCapturing, !capturing, rules.releaseReveals, style.toolbarAutoHide, !toolbarShown {
-            wasCapturing = capturing
-            reveal()
-            return
-        }
-        wasCapturing = capturing
         let outage = model.outageOverPicture
         let pinned = RdUI.call("viewerLook.toolbarPinned", model.rdState(["outage": outage, "pointerAtTop": pointerAtTop])) as? Bool
-        // The reveal's own pins: a bar that never hides, or one the person kept shown (Rust's rule reads them too once
-        // the app FFI pin carries `viewerLook.topBar`; an older pin ignores the keys).
-        let revealPins = !rules.autoHide || (rules.pin && model.keepsToolbarShown)
-        if (pinned ?? true) || revealPins {
+        if pinned ?? true {
             hideTimer.cancel()
             showToolbar(true)
         } else if toolbarShown, !hideTimer.isScheduled, window?.isKeyWindow == true {
@@ -294,7 +265,6 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
 
     /// Fades the toolbar (alpha only, no layout change); a faded one is hidden so clicks reach the picture.
     private func showToolbar(_ shown: Bool) {
-        syncHandle(barShown: shown)
         guard shown != toolbarShown else { return }
         toolbarShown = shown
         let toolbar = toolbar
@@ -309,38 +279,6 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
         }
     }
 
-    /// The gallery draws the bar as the idle timer leaves it (faded, the handle up) without a key window.
-    func fadeForGallery() {
-        // The state the fade ends in, with no animation running (a capture mid-animation drew the pane blank).
-        hideTimer.cancel()
-        toolbarShown = false
-        syncHandle(barShown: false)
-        toolbar.autoHidden = true
-        toolbar.alphaValue = 0
-        needsLayout = true
-        layoutSubtreeIfNeeded()
-    }
-
-    /// Whether the top-center handle shows now (tests).
-    var handleShown: Bool { !handle.isHidden }
-
-    /// Puts the handle in the pane right above the toolbar (the overlay's frame is the pane's bounds, so one rect serves).
-    private func placeHandle() {
-        guard !handle.isHidden, let pane = toolbar.superview else { return }
-        if handle.superview !== pane { pane.addSubview(handle, positioned: .above, relativeTo: toolbar) }
-        let size = MacScreenTopBarHandle.size
-        handle.frame = CGRect(x: (paneBounds.width - size.width) / 2, y: Metrics.space1, width: size.width, height: size.height).integral
-        handle.resolveColors()
-    }
-
-    /// The handle shows while the bar is hidden over a live picture, where the reveal has one.
-    private func syncHandle(barShown: Bool) {
-        let hidden = barShown || !model.topBarReveal.rules.handle || !model.viewerLook.style.toolbarAutoHide || !model.isLive
-        guard handle.isHidden != hidden else { return }
-        handle.isHidden = hidden
-        if !hidden { placeHandle() }
-    }
-
     // MARK: Layout
 
     override func layout() {
@@ -353,7 +291,6 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
         edge.cornerCurve = .continuous
         edge.isHidden = mark != .controlling || picture.isEmpty
         CATransaction.commit()
-        placeHandle()
         if !statsPanel.isHidden, !picture.isEmpty {
             let size = statsPanel.fittingSize
             let inset = Metrics.space4

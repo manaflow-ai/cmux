@@ -148,6 +148,6 @@ fn project(rows: &[Value], now: u64) -> Value {
     })
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "board_tests.rs"]
 mod tests;

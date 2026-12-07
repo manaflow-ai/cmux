@@ -90,6 +90,6 @@ pub(super) fn not_taken(offered: &[String], moved: &serde_json::Value) -> Vec<St
         .collect()
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "session_move_secret_offer_tests.rs"]
 mod tests;

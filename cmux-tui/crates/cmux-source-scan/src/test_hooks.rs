@@ -45,8 +45,7 @@
 //! ```
 //!
 //! A marker that says `serialized by NAME` must name a `static NAME: Mutex<()>` (std or tokio) in
-//! the same file, or (in [`judge_tree`]) in a file module it declares at its top level, such as the
-//! `#[cfg(test)] #[path = "x_tests.rs"] mod tests;` that holds its tests. Any other marker states why the hook cannot race (one process per test, say), in
+//! the same file. Any other marker states why the hook cannot race (one process per test, say), in
 //! at least three words.
 
 use std::borrow::Cow;
@@ -197,71 +196,18 @@ pub fn judge_tree(crate_dir: &Path) -> Result<Vec<Finding>, ReadError> {
         files.push((rel, text, parsed, module));
     }
     let memo = Memo::default();
-    // Each file's serializers, by its path from `src/`, so a file can name one its tests module holds.
-    let mut serializers: HashMap<String, HashSet<String>> = HashMap::new();
-    for (rel, text, parsed, module) in &files {
-        let at = module.as_deref().map(|module| (&krate, module, &memo));
-        let own = serializers_of(text, parsed, at);
-        serializers.insert(rel_path(&src, &crate_dir.join(rel)), own);
-    }
     let mut found = Vec::new();
     for (rel, text, parsed, module) in &files {
         let at = module.as_deref().map(|module| (&krate, module, &memo));
-        let from_src = rel_path(&src, &crate_dir.join(rel));
-        let children: HashSet<String> = parsed
-            .as_ref()
-            .map(|file| child_files(&from_src, file))
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|child| serializers.get(child))
-            .flatten()
-            .cloned()
-            .collect();
-        found.extend(judge_parsed(&format!("{CRATE_REL}{rel}"), text, parsed, at, &children));
+        found.extend(judge_parsed(&format!("{CRATE_REL}{rel}"), text, parsed, at));
     }
     Ok(found)
-}
-
-/// The files (from `src/`) of the modules `rel`'s file declares without a body at its top level:
-/// `#[path = "p"]` relative to its directory, else `name.rs` or `name/mod.rs` beside a `mod.rs` or
-/// `lib.rs`, under `stem/` beside any other file.
-fn child_files(rel: &str, file: &syn::File) -> Vec<String> {
-    let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
-    let join = |dir: &str, tail: &str| {
-        if dir.is_empty() { tail.to_string() } else { format!("{dir}/{tail}") }
-    };
-    let owns_dir = matches!(name, "mod.rs" | "lib.rs" | "main.rs");
-    let child_dir =
-        if owns_dir { dir.to_string() } else { join(dir, name.trim_end_matches(".rs")) };
-    let mut out = Vec::new();
-    for item in &file.items {
-        let Item::Mod(m) = item else { continue };
-        if m.content.is_some() {
-            continue;
-        }
-        let path = m.attrs.iter().find_map(|a| match &a.meta {
-            syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
-                syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(s.value()),
-                _ => None,
-            },
-            _ => None,
-        });
-        match path {
-            Some(path) => out.push(join(dir, &path)),
-            None => {
-                let ident = m.ident.to_string();
-                out.push(join(&child_dir, &format!("{ident}.rs")));
-                out.push(join(&child_dir, &format!("{ident}/mod.rs")));
-            }
-        }
-    }
-    out
 }
 
 /// The findings of one file, `rel` its path from the repository root. A name from another file
 /// of the crate is `unresolved` here; [`judge_tree`] follows it.
 pub fn judge_source(rel: &str, text: &str) -> Vec<Finding> {
-    judge_parsed(rel, text, &syn::parse_file(text), None, &HashSet::new())
+    judge_parsed(rel, text, &syn::parse_file(text), None)
 }
 
 /// The crate's files by module path (`crate::a::b`), for following a path of the crate into the
@@ -300,42 +246,11 @@ fn names_of(file: &syn::File) -> Names {
     names
 }
 
-/// The names of the `static NAME: Mutex<()>` serializers a file defines, at any depth.
-fn serializers_of(
-    text: &str,
-    parsed: &syn::Result<syn::File>,
-    krate: Option<(&Crate, &[String], &Memo)>,
-) -> HashSet<String> {
-    let Ok(file) = parsed else { return HashSet::new() };
-    let names = names_of(file);
-    let mut sites = Sites { out: Vec::new(), test_depth: 0, test_file: false, scope: Vec::new() };
-    sites.visit_file(file);
-    let lines: Vec<&str> = text.lines().collect();
-    let one_file = Memo::default();
-    let file_module = krate.map(|(_, module, _)| module.to_vec()).unwrap_or_default();
-    let resolver = Resolver {
-        names: &names,
-        lines: &lines,
-        krate: krate.map(|(krate, _, _)| krate),
-        file: file_module.clone(),
-        module: file_module,
-        at: Vec::new(),
-        memo: krate.map_or(&one_file, |(_, _, memo)| memo),
-    };
-    sites
-        .out
-        .iter()
-        .filter(|s| resolver.within(&s.scope).is_serializer(&s.ty, 0))
-        .map(|s| s.name.clone())
-        .collect()
-}
-
 fn judge_parsed(
     rel: &str,
     text: &str,
     parsed: &syn::Result<syn::File>,
     krate: Option<(&Crate, &[String], &Memo)>,
-    child_serializers: &HashSet<String>,
 ) -> Vec<Finding> {
     let file = match parsed {
         Ok(file) => file,
@@ -369,7 +284,6 @@ fn judge_parsed(
         .iter()
         .filter(|s| resolver.within(&s.scope).is_serializer(&s.ty, 0))
         .map(|s| s.name.as_str())
-        .chain(child_serializers.iter().map(String::as_str))
         .collect();
     let mut found = Vec::new();
     for site in &sites.out {
@@ -397,8 +311,7 @@ fn judge_parsed(
             ))),
             Some(reason) => match serialized_by(&reason) {
                 Some(lock) if !serializers.contains(lock.as_str()) => found.push(finding(format!(
-                    "its test-hook-allow names {lock}, which is no `static {lock}: Mutex<()>` in this file \
-                     or a file module it declares"
+                    "its test-hook-allow names {lock}, which is no `static {lock}: Mutex<()>` in this file"
                 ))),
                 Some(_) => {}
                 None if reason.split_whitespace().count() < 3 => found.push(finding(

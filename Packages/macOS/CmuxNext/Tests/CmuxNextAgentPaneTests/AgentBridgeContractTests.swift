@@ -63,7 +63,8 @@ import Testing
         }
         #expect(decoded.count > 100, "found only \(decoded.count) decoder cases; did the decoder move?")
         let methods = Set(AgentPageOps.methods.values)
-        // ``AgentPaneModel/placeActions`` are `action.run` ids (the chat place controls, #52230), never bridge methods.
+        // `areSessionTargets` switches on `action.run`'s action id (the chat place controls, #52230), not on a
+        // bridge method: those `case` literals are ids of ``AgentPaneModel/placeActions``.
         let stray = decoded.subtracting(methods).subtracting(legacy).subtracting(AgentPaneModel.placeActions)
         #expect(stray.isEmpty, "the old bridge decodes these, but the page host has no op for them; add them to AgentPageOps (and the contract), or list them in legacyOnly: \(stray.sorted())")
         #expect(legacy.isDisjoint(with: methods), "legacyOnly lists methods the page host serves: \(legacy.intersection(methods).sorted())")

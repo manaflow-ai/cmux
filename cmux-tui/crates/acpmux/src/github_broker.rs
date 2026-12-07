@@ -712,6 +712,6 @@ fn with_source(mut e: RpcError, source: Option<&str>) -> RpcError {
     e
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "github_broker_tests.rs"]
 mod tests;

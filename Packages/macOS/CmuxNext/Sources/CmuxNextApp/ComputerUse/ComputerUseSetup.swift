@@ -356,11 +356,11 @@ final class ComputerUseSetup {
 
     /// The running host, else this build's signed Computer Use host.
     @concurrent nonisolated static func embeddedHelper(_ running: URL?) async -> URL? {
-        running ?? ComputerUseRemoteBundle.embedded()?.appURL ?? MacScreenHelper.computerUse()?.app
+        running ?? ComputerUseRemoteBundle.embedded()?.appURL ?? MacScreenHelper.bundled()?.app
     }
 
     @concurrent nonisolated private static func screenSharingRead(_ status: CmuxNextDaemon.JSONValue?) async -> Read {
-        guard let helper = MacScreenHelper.computerUse() else { return .hostPhase(.unavailable) }
+        guard let helper = MacScreenHelper.bundled() else { return .hostPhase(.unavailable) }
         guard let host = status?["computer_use"] else { return .noAnswer }
         if host["mode"]?.stringValue == "off" { return .hostPhase(.off) }
         switch host["state"]?.stringValue {

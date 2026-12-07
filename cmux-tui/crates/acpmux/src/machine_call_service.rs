@@ -305,6 +305,6 @@ impl MachineCallGate for ConfiguredGate {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "machine_call_service_tests.rs"]
 mod tests;

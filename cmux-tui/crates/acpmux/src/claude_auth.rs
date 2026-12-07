@@ -646,6 +646,6 @@ fn compose(
     out
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "claude_auth_tests.rs"]
 mod tests;

@@ -46,34 +46,3 @@ fn a_chat_the_cloud_has_not_answered_for_is_not_moved_and_can_be_asked_again() {
     assert_eq!(retryable, Some(&json!(true)));
     assert!(!error.message.contains("Set it to Auto or Cloud"), "{}", error.message);
 }
-
-/// A move this computer could not send for want of a cmux sign-in says so, and can be asked
-/// again once signed in: not "the Cloud did not answer" (chat-move readback pass 5, run
-/// 46331554035, read `auto.unreachable` for a copy that had not signed in yet).
-#[test]
-fn a_move_with_no_sign_in_says_sign_in_and_can_be_asked_again() {
-    let unsigned = AutoCloudError::signed_out("cmux is not signed in");
-    let error = move_error(&unsigned, MoveTo::Cloud);
-    assert_eq!(reason(&error), Some("auto.signed_out"));
-    assert!(error.message.contains("not signed in"), "{}", error.message);
-    assert!(!error.message.contains("did not answer"), "{}", error.message);
-    let retryable = error.data.as_ref().and_then(|data| data.get("retryable"));
-    assert_eq!(retryable, Some(&json!(true)));
-    let request = super::super::tasks::cloud_error(&unsigned);
-    assert_eq!(reason(&request), Some("auto.signed_out"));
-    // No answer at all is still the Cloud's silence.
-    let silent = move_error(&AutoCloudError::transport("no network"), MoveTo::Cloud);
-    assert_eq!(reason(&silent), Some("auto.unreachable"));
-}
-
-#[test]
-fn a_cloud_that_did_not_answer_says_why_when_it_knows() {
-    let error =
-        move_error(&AutoCloudError::transport("connection reset by the network"), MoveTo::Cloud);
-    assert!(
-        error.message.contains("did not answer (connection reset by the network); try again"),
-        "{}",
-        error.message
-    );
-    assert_eq!(reason(&error), Some("auto.unreachable"));
-}

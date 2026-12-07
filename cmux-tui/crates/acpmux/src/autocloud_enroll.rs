@@ -283,6 +283,6 @@ pub fn caps_now() -> Vec<String> {
     caps
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "autocloud_enroll/tests.rs"]
 mod tests;

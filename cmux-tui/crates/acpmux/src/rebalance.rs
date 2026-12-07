@@ -541,6 +541,6 @@ pub fn moved_to(out: &Value) -> Result<(String, String), String> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "rebalance_tests.rs"]
 mod tests;

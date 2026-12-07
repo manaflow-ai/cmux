@@ -323,6 +323,6 @@ pub(super) fn call(args: &Value) -> Value {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_wrap_up_tests.rs"]
 mod tests;

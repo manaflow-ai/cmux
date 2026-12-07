@@ -231,6 +231,6 @@ pub(crate) fn render_list_replies(list: &Value, top: usize) -> String {
     out
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "daemon_stats_tests.rs"]
 mod tests;

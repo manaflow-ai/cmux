@@ -216,6 +216,6 @@ pub(super) enum Kept {
     Stub(Value),
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "log_deferral_tests.rs"]
 mod tests;

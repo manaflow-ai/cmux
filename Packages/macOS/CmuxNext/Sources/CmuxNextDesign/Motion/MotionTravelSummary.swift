@@ -4,7 +4,7 @@ public import QuartzCore
 /// How one animator's `MotionTrace` travel sample (`tabs.travel`: the points its springs have
 /// left to move) ran after a time. Pixel shares cannot judge a moving tab (a cell sliding over
 /// its neighbours is not monotonic in pixels); its own travel is: a spring only ever closes it.
-public nonisolated struct MotionTravelSummary: Sendable, Equatable, Encodable {
+public nonisolated struct MotionTravelSummary: Sendable, Equatable {
     /// Frames with travel left (more than half a point).
     public var movingFrames = 0
     /// Frames where the travel grew after it had started to fall: a second motion inside the

@@ -36,17 +36,6 @@ CUA_DRIVER = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
 ANSWER_SECONDS = 30.0
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 def driver_env(environ=None):
     """cua-driver's environment: the account's real HOME, never the step's.
 
@@ -211,7 +200,7 @@ class Marker:
             raise CaptureError(f"marker: the app (pid {pid}) has no on-screen window: {self.ready}")
 
     def reply(self, timeout):
-        ready, _, _ = (_readable([self.process.stdout], timeout), [], [])
+        ready, _, _ = select.select([self.process.stdout], [], [], timeout)
         if not ready:
             return None
         line = self.process.stdout.readline()
@@ -262,10 +251,8 @@ class Capture:
     """Blocks of recording. `begin()`, then `flip(name)` before each action, then `end()` returns the block: its frames
     [(seconds, gray)] cropped to the app's window and each flip's time on the frames' clock."""
 
-    def __init__(self, tools, pid, width, folder, retain=False):
+    def __init__(self, tools, pid, width, folder):
         self.tools, self.width, self.folder = tools, width, folder
-        self.retain = retain
-        self.retained = []
         self.session = CuaSession()
         self.permissions = self.session.open()
         self.marker = Marker(tools, pid)
@@ -305,12 +292,7 @@ class Capture:
         if len(flips) != len(self.names):
             raise CaptureError(f"block {self.blocks}: {len(self.names)} flips sent, {len(flips)} seen in the video "
                                f"({decoded.get('frames')} frames at {decoded.get('fps')} fps)")
-        if self.retain:
-            self.retained.append({"video": video, "frames": frames_path, "flips": dict(zip(self.names, flips))})
-            with open(os.path.join(self.block_dir, "capture.json"), "w") as handle:
-                json.dump(self.retained[-1], handle, indent=2)
-        else:
-            shutil.rmtree(self.block_dir, ignore_errors=True)
+        shutil.rmtree(self.block_dir, ignore_errors=True)
         return frames, dict(zip(self.names, flips))
 
     def decode(self, video, out):

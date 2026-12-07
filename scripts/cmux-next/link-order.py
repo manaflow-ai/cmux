@@ -76,10 +76,6 @@ def self_test():
     assert order(calls, "CmuxNextApp", base, symbols) == ["_c", "_a", "_b"]
     base, symbols = parse_nm("0000000100000000 T __mh_execute_header\n0000000100000400 T _main\n")
     assert order("/x/stub\t400\n", "stub", base, symbols) == ["_main"]
-    odd = b"0000000000001000 t _$s4Cmux\xc0yT_\n".decode("utf-8", "surrogateescape")
-    base, symbols = parse_nm(odd)
-    assert symbols == [(0x1000, "_$s4Cmux\udcc0yT_")], symbols
-    assert symbols[0][1].encode("utf-8", "surrogateescape").endswith(b"\xc0yT_")
     print("link-order self-test ok")
 
 
@@ -95,9 +91,7 @@ def main(argv):
         return 0
     if not (args.calls and args.binary and args.out):
         parser.error("--calls, --binary and --out are required")
-    # Swift mangled names can hold bytes that are not UTF-8 (a probe build hit 0xc0 in one); surrogateescape
-    # carries each byte through unchanged, so the order file names the exact symbol the linker knows.
-    nm = subprocess.run(["nm", "-n", args.binary], check=True, capture_output=True).stdout.decode("utf-8", "surrogateescape")
+    nm = subprocess.run(["nm", "-n", args.binary], check=True, capture_output=True, text=True).stdout
     base, symbols = parse_nm(nm)
     with open(args.calls, encoding="utf-8", errors="replace") as handle:
         names = order(handle.read(), os.path.basename(args.binary), base, symbols)
@@ -105,7 +99,7 @@ def main(argv):
         print(f"link-order: no first call landed in {args.binary}", file=sys.stderr)
         return 1
     folder = os.path.dirname(os.path.abspath(args.out))
-    with tempfile.NamedTemporaryFile("w", dir=folder, delete=False, encoding="utf-8", errors="surrogateescape") as handle:
+    with tempfile.NamedTemporaryFile("w", dir=folder, delete=False, encoding="utf-8") as handle:
         handle.write(HEADER + "".join(name + "\n" for name in names))
     os.replace(handle.name, args.out)
     print(f"link-order: {len(names)} symbols of {len(symbols)} -> {args.out}")

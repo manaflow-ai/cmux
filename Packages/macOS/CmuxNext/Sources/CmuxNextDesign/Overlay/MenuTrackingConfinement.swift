@@ -50,30 +50,6 @@ nonisolated struct WireRect: Codable, Sendable {
     var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
-/// A size as cmux-design-core's ops spell it (`width`, `height`).
-nonisolated struct WireSize: Codable, Sendable {
-    let width: Double
-    let height: Double
-
-    init(_ size: CGSize) {
-        width = size.width
-        height = size.height
-    }
-}
-
-/// A point as cmux-design-core's ops spell it (`x`, `y`).
-nonisolated struct WirePoint: Codable, Sendable {
-    let x: Double
-    let y: Double
-
-    init(_ point: CGPoint) {
-        x = point.x
-        y = point.y
-    }
-
-    var point: CGPoint { CGPoint(x: x, y: y) }
-}
-
 private nonisolated struct ConfineRequest: Encodable {
     let bounds: WireRect
     let previous: WireRect?

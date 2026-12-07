@@ -1406,13 +1406,10 @@ impl State {
             tr.inbound(&raw).await
         })
         .await;
-        // A hook run's report is counted (claude_stdio/hook_bytes.rs), not logged.
-        if !crate::claude_stdio::hook_line_unlogged(&raw) {
-            self.push(Entry::Tap {
-                dir: TapDir::In,
-                msg: crate::claude_stdio::logged_line_owned(raw).into_value(),
-            });
-        }
+        self.push(Entry::Tap {
+            dir: TapDir::In,
+            msg: crate::claude_stdio::logged_line_owned(raw).into_value(),
+        });
         let translated = match translated {
             Ok(translated) => translated,
             Err(why) => {
@@ -1910,10 +1907,10 @@ fn can_enter(dir: &std::path::Path) -> bool {
     unsafe { libc::access(c.as_ptr(), libc::X_OK) == 0 }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "host_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "host_launch_key_redaction_tests.rs"]
 mod launch_key_redaction_tests;

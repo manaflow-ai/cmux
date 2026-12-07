@@ -1012,7 +1012,7 @@ impl Hub {
 #[path = "purged_spend.rs"]
 mod purged_spend;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "usage_view_tests.rs"]
 mod tests;
 

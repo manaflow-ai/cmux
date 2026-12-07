@@ -159,6 +159,6 @@ async fn read_packed(root: &Path, relative: &str, kind: &'static str) -> Respons
     ("200 OK", body, kind)
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "app_assets_tests.rs"]
 mod tests;

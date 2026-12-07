@@ -63,6 +63,6 @@ where
     }))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "persist_retry_tests.rs"]
 mod tests;

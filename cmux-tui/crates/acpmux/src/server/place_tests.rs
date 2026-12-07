@@ -208,49 +208,6 @@ fn a_machine_that_refused_this_start_is_out_for_the_rest_of_it() {
     assert!(none.is_empty());
 }
 
-/// A lane is never placed on a machine where its harness cannot sign in: the roomiest peer,
-/// whose Codex refresh token was refused, is out of a Codex lane's pick with why, and the lane
-/// goes to the next; a Claude lane, whose sign-in there is fine, still goes to it. Evidence the
-/// peer's reading carried ages with the reading.
-#[test]
-fn placement_skips_a_machine_whose_sign_in_for_the_harness_is_broken() {
-    let now = 10_000_000_000;
-    let mut roomy = health(60, 0);
-    roomy["signIn"] = json!({"codex": {"state": "expired", "ageMs": 60_000,
-        "detail": "401 refresh_token_invalidated"}});
-    let mut roomy = named("roomy", false, roomy);
-    roomy.health_at = Some(now - 60_000);
-    let peers = || vec![roomy.clone(), named("lean", false, health(20, 0))];
-    let names = |c: &[Candidate]| c.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
-
-    let mut down = Vec::new();
-    let kept = signed_out(peers(), Some("codex"), now, &mut down);
-    assert_eq!(names(&kept), ["lean"]);
-    assert_eq!(
-        down,
-        [(
-            "roomy".to_owned(),
-            "codex has an expired sign-in here (seen 2 min ago: 401 refresh_token_invalidated)"
-                .to_owned()
-        )]
-    );
-    let v = crate::placement::with_down(crate::placement::place(&kept, None, Work::Agent), &down);
-    assert_eq!(v["pick"], "lean");
-    let row = v["hosts"].as_array().unwrap().iter().find(|h| h["name"] == "roomy").unwrap();
-    assert!(row["refused"].as_str().unwrap().contains("refresh_token_invalidated"));
-
-    let mut down = Vec::new();
-    let kept = signed_out(peers(), Some("claude"), now, &mut down);
-    assert_eq!(names(&kept), ["roomy", "lean"]);
-    assert!(down.is_empty());
-    assert_eq!(crate::placement::place(&kept, None, Work::Agent)["pick"], "roomy");
-
-    // A reading old enough that its evidence is past `FRESH_MS` keeps the machine in.
-    let mut down = Vec::new();
-    let later = now + crate::placement::sign_in::FRESH_MS;
-    assert_eq!(names(&signed_out(peers(), Some("codex"), later, &mut down)), ["roomy", "lean"]);
-}
-
 /// A command-line `new` on a machine a person works at weighs only the others: this one and
 /// every interactive peer drop out, the fleet hosts stay.
 #[test]

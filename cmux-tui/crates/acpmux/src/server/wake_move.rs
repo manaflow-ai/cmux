@@ -110,6 +110,6 @@ async fn run(hub: &Arc<Hub>, plan: MovePlan) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "wake_move_tests.rs"]
 mod tests;

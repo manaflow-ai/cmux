@@ -1036,46 +1036,6 @@ fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci), 'CNX_REVIEW_BUILD
                 self.assertIn('--build', args)
                 self.assertEqual((state / 'mac-ref').read_text().strip(), ref)
 
-    def test_a_saved_mac_job_the_fleet_ended_is_submitted_again(self):
-        # gcp-default-1121, 2026-11-30: a run stopped while its Mac job queued wrote no terminal receipt; the
-        # fleet cancelled the job ("expired unread"), and the next run resumed it and waited on a dead job.
-        for state_name, resubmit in (('cancelled', True), ('failed', True), ('queued', False), ('running', False)):
-            with self.subTest(state=state_name), tempfile.TemporaryDirectory() as temp:
-                ci = Path(temp) / 'cmux-ci'
-                ci.write_text('#!/bin/sh\n'
-                              'if [ "$1" = status ]; then echo \'{"id": "old123", "state": "%s"}\'; exit 0; fi\n'
-                              'for a in "$@"; do echo "$a"; done > "%s/args"\necho \'{"id": "new456"}\'\n' % (state_name, temp))
-                ci.chmod(0o755)
-                state = Path(temp) / 'state'
-                state.mkdir()
-                (state / 'mac-ref').write_text(SHA + '\n')
-                (state / 'cmux-job').write_text('old123\n')
-                r = bash(f'''source "{REVIEW}"; SLUG={TAG} SHA={SHA} STATE="{state}" WORKSPACE=w CMUX_CI="{ci}"
-fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci)})
-                if resubmit:
-                    self.assertIn('JOB=new456', r.stdout, r.stderr)
-                    self.assertIn('fleet job old123 ended without a build; submitting it again', r.stdout)
-                    self.assertEqual((state / 'cmux-job').read_text().strip(), 'new456')
-                    self.assertTrue((state / 'cmux-job.old123.failed').exists())
-                else:
-                    self.assertIn('JOB=old123', r.stdout, r.stderr)
-                    self.assertIn('resuming fleet job old123', r.stdout)
-                    self.assertFalse((Path(temp) / 'args').exists())
-
-    def test_a_saved_mac_job_whose_receipt_says_it_passed_is_not_asked_again(self):
-        with tempfile.TemporaryDirectory() as temp:
-            ci = Path(temp) / 'cmux-ci'
-            ci.write_text('#!/bin/sh\necho "$1" >> "%s/calls"\necho \'{"id": "x", "state": "cancelled"}\'\n' % temp)
-            ci.chmod(0o755)
-            state = Path(temp) / 'state'
-            state.mkdir()
-            (state / 'cmux-job').write_text('old123\n')
-            (state / 'cmux-terminal.json').write_text('{"state": "succeeded"}\n')
-            r = bash(f'''source "{REVIEW}"; SLUG={TAG} SHA={SHA} STATE="{state}" WORKSPACE=w CMUX_CI="{ci}"
-fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci)})
-            self.assertIn('JOB=old123', r.stdout, r.stderr)
-            self.assertFalse((Path(temp) / 'calls').exists())
-
     def test_a_build_the_fleet_does_not_queue_says_what_the_client_said(self):
         # Before: `KeyError: 'id'` on stderr and "printed no job id"; the client's reason was lost.
         with tempfile.TemporaryDirectory() as temp:

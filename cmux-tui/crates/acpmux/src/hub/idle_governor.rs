@@ -97,6 +97,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "idle_governor_tests.rs"]
 mod tests;

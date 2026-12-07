@@ -144,6 +144,6 @@ fn running(pid: u32) -> bool {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "dead_temps_tests.rs"]
 mod tests;

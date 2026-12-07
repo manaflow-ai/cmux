@@ -702,7 +702,7 @@ fn rolled_back(
     error: anyhow::Error,
 ) -> anyhow::Error {
     if let Err(left) = transaction.roll_back() {
-        let _ = staging.keep();
+        staging.keep();
         return error.context(format!(
             "cmux could not put back {}; what it moved aside is in {}",
             left.join(", "),

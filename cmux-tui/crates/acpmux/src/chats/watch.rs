@@ -651,10 +651,10 @@ fn run(
     });
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "watch_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_rest, target_os = "macos"))]
+#[cfg(all(test, target_os = "macos"))]
 #[path = "watch_bench_tests.rs"]
 mod bench;

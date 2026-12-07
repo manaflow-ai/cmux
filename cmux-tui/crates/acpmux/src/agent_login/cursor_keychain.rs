@@ -56,6 +56,6 @@ fn probe_status(command: &mut Command, limit: Duration) -> bool {
     false
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "cursor_keychain_tests.rs"]
 mod tests;

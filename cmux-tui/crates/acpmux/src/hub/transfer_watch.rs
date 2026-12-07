@@ -683,11 +683,11 @@ mod test_seam {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transfer_watch_tests.rs"]
 mod deleted_target_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod tests {
     use super::{marker_is_uncommitted, takeover_allowed};
 

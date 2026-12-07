@@ -390,12 +390,12 @@ public final class HomeChiefSettingsView: NSView {
     /// transcript or typing change (`setName`), so the kept name arriving meanwhile is no newer name.
     @discardableResult
     func commitName() -> Task<Void, Never>? {
+        let name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         // A blank name, or a text the person never changed, renames nothing: the field shows the
-        // name the Chief keeps now. A new name shows as it is saved, without the spaces around it
-        // (Rust's `chief_settings.nameCommit`).
-        let commit = HomeChiefCardRules.nameCommit(nameField.stringValue, fieldName: fieldName, shownName: shownName)
-        show(commit.show)
-        guard let name = commit.rename else { return nil }
+        // name the Chief keeps now. A new name shows as it is saved, without the spaces around it.
+        let untouched = name == fieldName.trimmingCharacters(in: .whitespacesAndNewlines)
+        show(name.isEmpty || untouched ? shownName : name)
+        guard !name.isEmpty, !untouched, name != shownName else { return nil }
         let kept = shownName
         shownName = name
         // task-owner: one rename; ends with the owner's answer

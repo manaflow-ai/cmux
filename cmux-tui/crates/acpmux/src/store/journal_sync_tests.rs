@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 //! The journal store's rule for a failed sync (R-DURABILITY; #35905): a failed sync of a file or
 //! folder under the store's home freezes the store, as a failed log sync does. A later sync of
 //! the same file or folder may report success for what the failed one dropped, so no checkpoint

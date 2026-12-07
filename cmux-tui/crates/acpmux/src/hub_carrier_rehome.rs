@@ -107,6 +107,6 @@ impl Homes {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "hub_carrier_rehome_tests.rs"]
 mod tests;

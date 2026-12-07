@@ -2,9 +2,9 @@ import { Effect } from "effect";
 
 import type { AuthedUser } from "../vms/auth";
 import {
-  authorizedModelPoolTeams,
-  type AuthorizedModelPoolTeam,
-} from "../modelPool/routeHelpers";
+  authorizedSubrouterTeams,
+  type AuthorizedSubrouterTeam,
+} from "../subrouter/routeHelpers";
 import {
   teamBillingRoleOrMember,
   type TeamBillingAccessUser,
@@ -19,12 +19,12 @@ export type TeamCatalogBilling = {
   readonly canManageBilling: boolean;
 };
 
-export type BillingCatalogTeam = AuthorizedModelPoolTeam & TeamCatalogBilling;
+export type BillingCatalogTeam = AuthorizedSubrouterTeam & TeamCatalogBilling;
 
 type LoadStackUser = (userId: string) => Promise<TeamBillingAccessUser | null>;
 
 /**
- * The model pool gateway team catalog plus plan, seats and billing role per team. The
+ * The subrouter team catalog plus plan, seats and billing role per team. The
  * personal entry is always the user's own admin scope with the personal plan.
  * Roles come from Stack `team_admin`; if Stack cannot answer, a team reads as
  * "member" so a read-only listing never fails and never over-grants. Every
@@ -34,7 +34,7 @@ export async function billingCatalogTeams(
   user: AuthedUser,
   loadStackUser: LoadStackUser,
 ): Promise<readonly BillingCatalogTeam[]> {
-  const teams = authorizedModelPoolTeams(user);
+  const teams = authorizedSubrouterTeams(user);
   const teamIds = teams.filter((team) => !team.personal).map((team) => team.teamId);
   const adminTeamIds = teamIds.length > 0
     ? await adminTeamIdsWithinBudget(user.id, teamIds, loadStackUser)
@@ -56,7 +56,7 @@ export async function billingCatalogTeams(
 }
 
 /**
- * Stays well inside the model pool gateway authorization deadline that wraps the
+ * Stays well inside the subrouter authorization deadline that wraps the
  * catalog request, so a slow Stack answer degrades roles instead of 503ing.
  */
 const ROLE_LOOKUP_BUDGET = "3 seconds";

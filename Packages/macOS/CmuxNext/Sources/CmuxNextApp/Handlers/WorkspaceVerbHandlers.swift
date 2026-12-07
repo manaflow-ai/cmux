@@ -160,7 +160,7 @@ enum WorkspaceVerbHandlers {
     static func newWorkspace(on daemon: DaemonService, _ invocation: ActionInvocation, _ context: AppActionContext) {
         let services = context.services, windows = services.windows
         let target = windows.targetWindow(preferring: context.activeWindow?.state.id)
-        let command = invocation["command"]?.stringValue, spawn = WorkspaceSpawn(name: invocation["name"]?.stringValue, command: command, keep: command != nil, newTabPage: command == nil && invocation.origin == .user) // `command`: Screen Sharing's Run Command runs it and keeps its output
+        let spawn = WorkspaceSpawn(newTabPage: invocation.origin == .user)
         services.registry.track(result: Task {
             do {
                 let id = try await windows.createWorkspace(spawn, on: daemon, into: target)

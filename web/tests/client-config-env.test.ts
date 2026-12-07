@@ -37,8 +37,8 @@ const requiredCoderouterProductionEnv = {
   CMUX_CODEROUTER_PUBLIC_ORIGIN: "https://cmux.example.com",
 };
 
-const requiredModelPoolDeploymentEnv = {
-  SUBROUTER_ADMIN_TOKEN: "test-legacy-model-pool-admin",
+const requiredSubrouterDeploymentEnv = {
+  SUBROUTER_ADMIN_TOKEN: "test-legacy-subrouter-admin",
   SUBROUTER_STACK_TENANT_DELETE_TOKEN: "0123456789abcdef0123456789abcdef",
 };
 
@@ -54,14 +54,14 @@ describe("client config env validation", () => {
     expect(result.stderr).not.toContain("CMUX_CLIENT_CONFIG_RATE_LIMIT_ID is required");
   });
 
-  test("production needs no model pool gateway or coderouter access-gate variables", async () => {
+  test("production needs no subrouter or coderouter access-gate variables", async () => {
     // Access is team membership only. A deploy that still carries the retired
     // gate keys must also start, since the runtime ignores them.
     const without = await importEnv({
       ...requiredEnv,
       VERCEL: "1",
       VERCEL_ENV: "production",
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
       ...requiredIrohProductionEnv,
       ...requiredRelayProductionEnv,
       ...requiredCoderouterProductionEnv,
@@ -75,7 +75,7 @@ describe("client config env validation", () => {
       ...requiredEnv,
       VERCEL: "1",
       VERCEL_ENV: "production",
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
       ...requiredIrohProductionEnv,
       ...requiredRelayProductionEnv,
       ...requiredCoderouterProductionEnv,
@@ -132,7 +132,7 @@ describe("client config env validation", () => {
       ...baseEnv,
       VERCEL: "1",
       VERCEL_ENV: "production",
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
       ...requiredIrohProductionEnv,
       ...relayEnv,
       ...requiredCoderouterProductionEnv,
@@ -149,7 +149,7 @@ describe("client config env validation", () => {
       VERCEL_ENV: "production",
       CMUX_CLIENT_CONFIG_RATE_LIMIT_ID: "client-config-rule",
       CMUX_ANALYTICS_RATE_LIMIT_ID: "analytics-rule",
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
       ...requiredIrohProductionEnv,
       ...requiredRelayProductionEnv,
     };
@@ -167,7 +167,7 @@ describe("client config env validation", () => {
       VERCEL_ENV: "production",
       CMUX_CLIENT_CONFIG_RATE_LIMIT_ID: "client-config-rule",
       CMUX_ANALYTICS_RATE_LIMIT_ID: "analytics-rule",
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
       ...requiredIrohProductionEnv,
       ...requiredRelayProductionEnv,
       ...requiredCoderouterProductionEnv,
@@ -177,13 +177,13 @@ describe("client config env validation", () => {
   });
 
   test("allows hosted-only production after the temporary legacy admin token is retired", async () => {
-    const { SUBROUTER_ADMIN_TOKEN: _legacyToken, ...hostedModelPoolEnv } =
-      requiredModelPoolDeploymentEnv;
+    const { SUBROUTER_ADMIN_TOKEN: _legacyToken, ...hostedSubrouterEnv } =
+      requiredSubrouterDeploymentEnv;
     const result = await importEnv({
       ...requiredEnv,
       VERCEL: "1",
       VERCEL_ENV: "production",
-      ...hostedModelPoolEnv,
+      ...hostedSubrouterEnv,
       ...requiredIrohProductionEnv,
       ...requiredRelayProductionEnv,
       ...requiredCoderouterProductionEnv,
@@ -211,7 +211,7 @@ describe("client config env validation", () => {
       VERCEL: "1",
       VERCEL_ENV: "production",
       CMUX_CLIENT_CONFIG_RATE_LIMIT_ID: "client-config-rule",
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
       ...requiredIrohProductionEnv,
       ...requiredRelayProductionEnv,
       ...requiredCoderouterProductionEnv,
@@ -227,7 +227,7 @@ describe("client config env validation", () => {
       VERCEL: "1",
       VERCEL_ENV: "development",
       CMUX_CLIENT_CONFIG_RATE_LIMIT_ID: "client-config-rule",
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
       ...requiredIrohProductionEnv,
       ...requiredRelayProductionEnv,
       ...requiredCoderouterProductionEnv,
@@ -248,7 +248,7 @@ describe("client config env validation", () => {
       CMUX_IROH_GRANT_SIGNING_KID: requiredIrohProductionEnv.CMUX_IROH_GRANT_SIGNING_KID,
       CMUX_IROH_GRANT_VERIFICATION_KEYS_JSON:
         requiredIrohProductionEnv.CMUX_IROH_GRANT_VERIFICATION_KEYS_JSON,
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
       ...requiredRelayProductionEnv,
       ...requiredCoderouterProductionEnv,
     });
@@ -266,7 +266,7 @@ describe("client config env validation", () => {
       VERCEL_ENV: "production",
       CMUX_CLIENT_CONFIG_RATE_LIMIT_ID: "client-config-rule",
       CMUX_ANALYTICS_RATE_LIMIT_ID: "analytics-rule",
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
     });
 
     expect(result.status).toBe(0);
@@ -281,7 +281,7 @@ describe("client config env validation", () => {
       CMUX_CLIENT_CONFIG_RATE_LIMIT_ID: "client-config-rule",
       CMUX_ANALYTICS_RATE_LIMIT_ID: "analytics-rule",
       CMUX_IROH_RATE_LIMIT_ID: "iroh-rule",
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
     });
 
     expectRejected(result);
@@ -297,7 +297,7 @@ describe("client config env validation", () => {
       VERCEL_ENV: "production",
       CMUX_CLIENT_CONFIG_RATE_LIMIT_ID: "client-config-rule",
       CMUX_ANALYTICS_RATE_LIMIT_ID: "analytics-rule",
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
     });
 
     expectRejected(result);
@@ -363,7 +363,7 @@ describe("client config env validation", () => {
       VERCEL_ENV: "production",
       CMUX_CLIENT_CONFIG_RATE_LIMIT_ID: "client-config-rule",
       CMUX_ANALYTICS_RATE_LIMIT_ID: "analytics-rule",
-      ...requiredModelPoolDeploymentEnv,
+      ...requiredSubrouterDeploymentEnv,
       ...requiredRelayProductionEnv,
       ...requiredCoderouterProductionEnv,
       CMUX_IROH_DEV_ALLOW_INSECURE_LOOPBACK_MINTER: "1",

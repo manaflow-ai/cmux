@@ -199,6 +199,6 @@ pub(super) fn say_fallback(e: &mut RpcError) {
     );
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fallback_start_tests.rs"]
 mod tests;

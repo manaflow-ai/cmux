@@ -358,6 +358,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "compaction_outline_tests.rs"]
 mod tests;

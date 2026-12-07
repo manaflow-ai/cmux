@@ -26,7 +26,7 @@ mod message_phases;
 mod provider;
 pub use background::{END_WAKES, OUTPUT_TAIL, TERMINATE};
 mod usage_limits;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod usage_limits_tests;
 pub use usage_limits::{is_plan_snapshot, read_usage_limits, usage_limits};
 
@@ -668,6 +668,6 @@ pub fn line(v: &Value) -> String {
     s
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "codex_app_server_tests.rs"]
 mod tests;

@@ -204,17 +204,13 @@ class Host {
   readonly wrote: { sessionId: string; events: number; bytes: number; historyExhausted: boolean }[] = [];
   /// Answers this instead of a kept tail, for a host that serves something else.
   answers?: () => unknown;
-  /// The host answers a tail read this late (ms): a copy it reads over the network.
-  answerAfter = 0;
 
   install(): void {
     (
       dom.window as unknown as { cmuxAcpmuxActions: Record<string, (params: any) => Promise<unknown>> }
     ).cmuxAcpmuxActions = {
-      "chat.tail.get": async (params: any) => {
-        if (this.answerAfter > 0) await new Promise((resolve) => setTimeout(resolve, this.answerAfter));
-        return this.answers ? this.answers() : (this.tails.get(String(params.sessionId)) ?? null);
-      },
+      "chat.tail.get": async (params: any) =>
+        this.answers ? this.answers() : (this.tails.get(String(params.sessionId)) ?? null),
       "chat.tail": async (params: any) => {
         const sessionId = String(params.sessionId);
         const tail = params.tail;
@@ -374,28 +370,6 @@ test("a chat the host kept draws while the page's socket is still connecting", a
   expect(shown).toContain("Tests added.");
   expect(shown.split("Retry added.").length - 1).toBe(1);
   expect(tab.last()!.canLoadOlder).toBe(false);
-});
-
-/// cmux#66354: a paused Cloud machine's chat opened cold draws from cmux Cloud's own copy, which the
-/// host reads over the network (AgentTabRemoteHost `savedChat`), so it answers past the page's 250 ms
-/// wait for a kept tail. Its socket never opens while the machine is paused: the late answer still
-/// draws the chat, rather than the pane resting on "Machine is paused" with no rows.
-test("a host copy that answers late still draws the chat while its socket connects", async () => {
-  const chat = new Fixture("paused-copy");
-  chat.pages.set(chat.a, { events: [prompt("Look at the retry path"), reply(chat.a, "Retry added.")] });
-  chat.pages.set(chat.b, { events: [prompt("Docs"), reply(chat.b, "Docs updated.")] });
-  await chat.readInATab();
-  chat.host.answerAfter = 400;
-
-  const tab = chat.tab(chat.a, { holdConnect: true });
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  await flush();
-  expect(text(tab.last())).not.toContain("Retry added.");
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  await flush();
-  expect(tab.daemon.asked_).toEqual([]);
-  expect(text(tab.last())).toContain("Retry added.");
-  expect(tab.last()!.drewKeptTail).toBe(true);
 });
 
 /// hq#7289: a chat in front at relaunch drew nothing until acpmux answered `initialize` and the

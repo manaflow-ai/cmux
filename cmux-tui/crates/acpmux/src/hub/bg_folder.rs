@@ -224,7 +224,7 @@ impl BgFolders {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

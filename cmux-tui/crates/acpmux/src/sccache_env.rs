@@ -163,6 +163,6 @@ fn apply_at(cmd: &mut tokio::process::Command, env: &[(String, String)], cloud: 
     cmd.envs(add);
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "sccache_env_tests.rs"]
 mod tests;

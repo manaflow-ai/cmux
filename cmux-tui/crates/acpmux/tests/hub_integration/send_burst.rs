@@ -64,32 +64,22 @@ async fn answer(rx: &mut mpsc::Receiver<String>, want: i64) -> Result<Value, Str
 }
 
 /// The receiver `id` once it has settled: no turn, nothing queued, nothing waiting in its inbox,
-/// no turn coming (`Hub::work_coming`, the rule `wait` reads), ready. A sender is answered once
-/// its message is delivered to the inbox (#62138), before the notice that carries it runs, so a
-/// receiver between two notices is not settled yet: a notice in flight marks its messages
-/// noticed before its prompt is written, and only `work_coming` sees it. Panics past 30 s.
+/// ready. A sender is answered once its message is delivered to the inbox (#62138), before the
+/// notice that carries it runs, so a receiver between two notices is not settled yet. Panics past
+/// 30 s.
 async fn settled(hub: &Arc<Hub>, id: &str) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         let session = hub.resolve(id).unwrap();
         let summary = hub.session_summary(&session);
-        let threads = hub.inbox_threads(&session);
-        let unnoticed = threads["threads"]
-            .as_array()
-            .is_some_and(|t| t.iter().any(|t| t["new"].as_u64().is_some_and(|n| n > 0)));
         let idle = session.turn().is_none()
             && summary["status"] == "ready"
             && summary["inboxDueAt"].is_null()
-            && !unnoticed
-            && !hub.work_coming(&session.id)
             && summary["queue"].as_array().is_none_or(|q| q.is_empty());
         if idle {
             return summary;
         }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the receiver stays busy: {summary}\ninbox: {threads}"
-        );
+        assert!(tokio::time::Instant::now() < deadline, "the receiver stays busy: {summary}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
@@ -210,39 +200,17 @@ async fn burst(hub: &Arc<Hub>, receiver: &str, senders: &[String], inbox: bool, 
     {
         wrong.push(format!("{pid} was never sent"));
     }
-    assert!(
-        wrong.is_empty(),
-        "{wrong:#?}\n{}\nreceiver: {summary}\ninbox: {}",
-        trail(&events, &expected, &delivered),
-        hub.inbox_threads(&hub.resolve(receiver).unwrap())
-    );
+    assert!(wrong.is_empty(), "{wrong:#?}\n{}\nreceiver: {summary}", trail(&events, &delivered));
 }
 
-/// The log's lines that name a prompt of `expected` delivered other than once (none at all
-/// included), or the notice or turn that carried one, and every notice or turn of the round: what
-/// a failure needs to tell a double delivery from a double record, or a lost message from a
-/// notice the check did not read.
-fn trail(
-    events: &[acpmux::store::EventRecord],
-    expected: &BTreeMap<String, String>,
-    delivered: &BTreeMap<String, usize>,
-) -> String {
-    let odd: BTreeSet<&str> = expected
-        .keys()
-        .filter(|p| delivered.get(p.as_str()).copied().unwrap_or(0) != 1)
-        .map(String::as_str)
-        .collect();
+/// The log's lines that name a prompt delivered other than once, or the notice or turn that
+/// carried one: what a failure needs to tell a double delivery from a double record.
+fn trail(events: &[acpmux::store::EventRecord], delivered: &BTreeMap<String, usize>) -> String {
+    let odd: BTreeSet<&str> =
+        delivered.iter().filter(|(_, n)| **n != 1).map(|(p, _)| p.as_str()).collect();
     let names = |e: &acpmux::store::EventRecord| {
         let pid = e.msg["promptId"].as_str().unwrap_or("");
-        let listed = |key: &str| {
-            e.msg[key]
-                .as_array()
-                .is_some_and(|ids| ids.iter().filter_map(Value::as_str).any(|id| odd.contains(id)))
-        };
-        odd.contains(pid)
-            || carried(&e.msg).iter().any(|c| odd.contains(c.as_str()))
-            || listed("promptIds")
-            || (e.kind == "user_message" && !odd.is_empty())
+        odd.contains(pid) || carried(&e.msg).iter().any(|c| odd.contains(c.as_str()))
     };
     let carriers: BTreeSet<String> = events
         .iter()

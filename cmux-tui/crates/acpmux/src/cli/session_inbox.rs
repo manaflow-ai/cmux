@@ -208,6 +208,6 @@ pub fn describe(reply: &Value) -> String {
     format!("Sent into thread {} (promptId {}).", s(&reply["threadId"]), s(&reply["promptId"]))
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "session_inbox_tests.rs"]
 mod tests;

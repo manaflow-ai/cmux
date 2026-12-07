@@ -11,10 +11,10 @@
 //! their own; writes still go through a new temp file and a rename, and reads refuse a symlink
 //! or any other reparse point (a junction planted in place of the file).
 
-use crate::Res;
 use crate::b64;
+use crate::Res;
 use ring::rand::{SecureRandom, SystemRandom};
-use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
+use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};

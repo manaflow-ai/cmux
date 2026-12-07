@@ -59,9 +59,6 @@ export function sendRetriesItself(
   if (cause !== "other") return false;
   const code = text(fields?.code);
   const reason = text(fields?.reason);
-  // acpmux ran out of its answer bound while it prepared the prompt (rpc.rs `deadline_exceeded`,
-  // `retryable`): the same prompt goes on the next try (Leo, 2026-11-30: "and this doesnt disappear").
-  if (reason === "deadline_exceeded") return true;
   if (code === "timeout" || code === "transport.closed" || code?.startsWith("native.")) return true;
   if (peerLinkFailure({ reason, message: text(fields?.error) ?? "" })) return true;
   if ([code, reason].some((value) => value !== undefined && BUSY_CODE.test(value))) return true;

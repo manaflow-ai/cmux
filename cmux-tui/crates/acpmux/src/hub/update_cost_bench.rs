@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! What one small update costs as the sessions grow (Leo 2026-11-04: "never ... acceptable ...
 //! linear time growth degradation"): the hub's per-event paths at 100, 1,000 and 3,000 sessions.
 //! Manual: `cargo test -p acpmux --lib update_cost -- --ignored --nocapture --test-threads=1`.

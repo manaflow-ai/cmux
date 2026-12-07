@@ -136,7 +136,7 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::super::former_names::tests::{chat, hub};
     use super::*;

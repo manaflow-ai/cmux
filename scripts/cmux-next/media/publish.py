@@ -330,28 +330,11 @@ def render(sha: str, sections: list[str], run_url: str | None, note: str | None,
     return "\n".join(lines) + "\n"
 
 
-class GitHubQuota(RuntimeError):
-    """GitHub refused a call for quota: the app installation's 5,000/h or a secondary limit."""
-
-
-# 2026-11-24 run 45302736252: head_moved's `gh api pulls/52904` hit "API rate limit exceeded for installation" and
-# the whole media workflow went red on feat-cmux-next, though the tour comment is advisory. Quota refusals skip the
-# comment with a warning; every other error still fails the job.
-QUOTA_MARKERS = ("rate limit exceeded", "secondary rate limit", "abuse detection", "HTTP 429")
-
-
 def gh(args: list[str], stdin: str | None = None) -> str:
     done = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True)
     if done.returncode != 0:
-        message = f"gh {' '.join(args[:3])}: {done.stderr.strip()}"
-        if any(m.lower() in done.stderr.lower() for m in QUOTA_MARKERS):
-            raise GitHubQuota(message)
-        raise RuntimeError(message)
+        raise RuntimeError(f"gh {' '.join(args[:3])}: {done.stderr.strip()}")
     return done.stdout
-
-
-def is_quota(error: BaseException) -> bool:
-    return isinstance(error, GitHubQuota) or any(m.lower() in str(error).lower() for m in QUOTA_MARKERS)
 
 
 def upsert_comment(repo: str, pr: int, body: str) -> None:
@@ -361,16 +344,6 @@ def upsert_comment(repo: str, pr: int, body: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    try:
-        return post(argv)
-    except Exception as error:  # noqa: BLE001 - only quota refusals are swallowed; the rest re-raise
-        if not is_quota(error):
-            raise
-        print(f"::warning::GitHub quota refused the tour media post; no comment this run: {str(error)[:300]}")
-        return 0
-
-
-def post(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--media", type=Path, required=True)
     parser.add_argument("--pr", type=int, required=True)

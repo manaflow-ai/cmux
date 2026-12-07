@@ -249,6 +249,6 @@ pub fn wanted(
         && crate::codex_repo_gate::supported(program, cwd, probe_env)
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "codex_dedupe_tests.rs"]
 mod tests;

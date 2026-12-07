@@ -234,7 +234,6 @@ impl Hub {
                 report: false,
                 waited: false,
                 gather: false,
-                supersede: None,
                 watch_due: false,
                 at: now_ms(),
                 within: None,
@@ -304,6 +303,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "inbox_deadline_tests.rs"]
 mod tests;

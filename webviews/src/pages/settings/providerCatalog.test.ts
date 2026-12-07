@@ -53,36 +53,29 @@ test("subscription families resolve to their Cloud provider", () => {
   expect(cloudProviderForFamily("claude")).toBe("claude");
   expect(cloudProviderForFamily("grok")).toBe("xai");
   expect(cloudProviderForFamily("github-copilot")).toBeUndefined();
-  // Capy.ai's providers launch in Cloud (#69330): Kimi Code is its own Cloud provider.
-  expect(cloudProviderForFamily("kimi-code")).toBe("kimi-code");
+  expect(cloudProviderForFamily("kimi-code")).toBeUndefined();
   expect(cloudProviderForFamily("cursor")).toBeUndefined();
   expect(cloudProviderForFamily("cursor-agent")).toBeUndefined();
 });
 
 test("Cloud Connect only offers launchable keys and plans", () => {
   const offers = (id: string, cloud: boolean) => canAddProvider(providerById(id)!, cloud);
-  // Capy.ai's model providers launch in Cloud too (#69330); a custom endpoint and a local server stay on this Mac.
-  for (const id of ["endpoint", "ollama"]) {
-    expect(offers(id, false)).toBe(true);
-    expect(offers(id, true)).toBe(false);
-  }
   for (const id of [
-    "chatgpt",
-    "claude",
-    "anthropic",
-    "openai",
-    "google",
-    "vertex-express",
-    "xai",
     "grok",
     "copilot",
     "kimi-code",
+    "endpoint",
     "deepseek",
     "moonshot",
     "opencode-go",
     "openrouter",
     "bedrock",
   ]) {
+    expect(offers(id, false)).toBe(true);
+    expect(offers(id, true)).toBe(false);
+  }
+  expect(offers("ollama", true)).toBe(false);
+  for (const id of ["chatgpt", "claude", "anthropic", "openai", "google", "vertex-express", "xai"]) {
     expect(offers(id, true)).toBe(true);
   }
 });

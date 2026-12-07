@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A closed session's exit record reaches the session that started it once (`exit_notify.rs`).
 
 use super::*;

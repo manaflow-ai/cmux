@@ -48,7 +48,7 @@ import Testing
         daemon.failNextAttaches = 1
         let gate = Gate()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7) {
+        let session = DaemonTerminalSession(surface: 7) {
             await gate.pass()
             return DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
@@ -74,7 +74,7 @@ import Testing
         daemon.afterAttach = nil
         daemon.failNextAttaches = 1
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7) {
+        let session = DaemonTerminalSession(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         session.reattachBackoff = []

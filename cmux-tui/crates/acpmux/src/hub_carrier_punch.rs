@@ -468,8 +468,7 @@ impl Punches {
         hold
     }
 
-    /// The hold on `daemon` now, if any (tests).
-    #[cfg(test)]
+    /// The hold on `daemon` now, if any (tests and `_acpmux/carrier`).
     pub(crate) fn hold(&self, daemon: &str) -> Option<PunchHold> {
         self.held.lock().unwrap_or_else(|e| e.into_inner()).get(daemon).copied()
     }
@@ -953,6 +952,6 @@ pub fn punch_listener(port: u16) -> std::io::Result<tokio::net::TcpListener> {
         .or_else(|_| listen(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port)))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "hub_carrier_punch_tests.rs"]
 mod tests;

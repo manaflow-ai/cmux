@@ -155,24 +155,6 @@ export function loginsAllSpent(detail: string | undefined): boolean {
   return /: infra: claude login spent \(all \d+ slots\); no machine was created$/.test(detail ?? "");
 }
 
-/**
- * Why a run that must copy its own Claude login (the preclaim burst, the ensure bench) has none to copy, as a reason
- * code the summary names first (the way p7 named start failures), then the rotation's answers. Null when the login
- * is usable. Never includes a token. Run 46283913220 failed "preclaim burst" in 2 ms on the generic "needs a valid
- * login" words while the real cause, every pool slot spent, sat only in an earlier skip.
- */
-export function ownLoginRefusal(pick: LoginPick | null, candidates: number, login: string, valid: (login: string) => boolean): string | null {
-  if (login && valid(login)) return null;
-  if (candidates === 0) return "login.none: no CLAUDE_CODE_OAUTH_TOKEN or pool slot in this environment";
-  if (pick && pick.login === null) {
-    const refused = pick.rotation.filter((r) => r.status === "invalid").length;
-    const code = refused === pick.candidates ? "login.all_refused" : refused ? "login.spent_or_refused" : "login.all_spent";
-    const words = resetWords(pick.resetAt);
-    return `${code}: ${rotationLine(pick)}${words ? `; soonest reset ${words} (UTC)` : ""}; team mode has no login to copy onto a spare`;
-  }
-  return "login.malformed: the chosen login is not a `claude setup-token` (sk-ant-oat01-...)";
-}
-
 /** The summary line for the login rotation: slot and answers, no token. */
 export function rotationLine(pick: LoginPick): string {
   const answers = pick.rotation.map((r) => `slot ${r.slot} ${r.status} (${r.reason})`).join("; ");

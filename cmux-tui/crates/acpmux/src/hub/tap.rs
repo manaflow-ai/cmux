@@ -710,10 +710,10 @@ fn note_live_tool(session: &Session, update: Option<&Value>) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "tap_bodies_tests.rs"]
 mod bodies_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "tap_unread_tests.rs"]
 mod unread_tests;

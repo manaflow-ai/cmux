@@ -15,14 +15,6 @@
 //! so even a first dial to a new peer asks nothing ([`TicketCache::seed`]). A refusal is never
 //! kept. A relay that refuses a kept ticket's authentication gets a fresh ask
 //! ([`TicketCache::fresh`]), as before.
-//!
-//! A failed ask holds that machine's asks for a while ([`REFUSAL_HOLD_FIRST`], doubling to
-//! [`REFUSAL_HOLD_MAX`]): every dial and relay re-authentication meanwhile gets the same answer
-//! without asking the platform again, and the first ticket that comes ends the hold. A refusal
-//! that is the platform's, not the machine's (a 5xx, a 429, no answer), holds every machine's
-//! asks the same way ([`hub_wide`]). On
-//! 2026-11-30 a platform answering 503 mesh.authority_unavailable was asked up to ~4 times a
-//! second per Mac, each refusal at once followed by the next ask.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -68,36 +60,7 @@ impl Kept {
 struct Slot {
     kept: Option<Kept>,
     renewing: bool,
-    /// The last refusal and until when it answers for the platform.
-    refused: Option<(String, Instant)>,
-    /// The hold the next refusal gets (zero: none yet).
-    hold: Duration,
 }
-
-impl Slot {
-    fn refuse(&mut self, why: &str) {
-        self.hold = (self.hold * 2).clamp(REFUSAL_HOLD_FIRST, REFUSAL_HOLD_MAX);
-        self.refused = Some((why.to_owned(), Instant::now() + self.hold));
-    }
-
-    fn keep(&mut self, kept: Option<Kept>) {
-        self.kept = kept;
-        self.refused = None;
-        self.hold = Duration::ZERO;
-    }
-
-    fn held(&self) -> Option<&str> {
-        self.refused
-            .as_ref()
-            .filter(|(_, until)| Instant::now() < *until)
-            .map(|(why, _)| why.as_str())
-    }
-}
-
-/// The first hold after a refused ask; each refusal after it doubles it, up to [`REFUSAL_HOLD_MAX`].
-pub(crate) const REFUSAL_HOLD_FIRST: Duration = Duration::from_secs(1);
-/// The longest hold: how long a platform that answers again can go unasked by a machine's dials.
-pub(crate) const REFUSAL_HOLD_MAX: Duration = Duration::from_secs(16);
 
 /// Counters a test or the bench reads: how many dials took a kept ticket, and how many asked.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -105,8 +68,6 @@ pub struct TicketCacheStats {
     pub hits: u64,
     pub asks: u64,
     pub seeded: u64,
-    /// Dials a held refusal answered without an ask.
-    pub held: u64,
 }
 
 /// One Connect ticket per far machine, renewed before it runs out. See the module doc.
@@ -117,17 +78,6 @@ pub struct TicketCache {
     /// `(key, join name, hostname)` of each machine the last pre-mint named
     /// ([`CarrierAnswer::peer_name`]): how [`Self::named`] reaches a machine by name.
     names: Mutex<Vec<(String, String, String)>>,
-    /// The platform's own refusal ([`hub_wide`]), held for every machine as a slot holds its own.
-    hub: Mutex<Slot>,
-}
-
-/// Whether a refused ask is the platform's state, the same for any machine asked: a 5xx or 429
-/// answer, or no answer at all (`the hub: error sending request`, `operation timed out`).
-pub(crate) fn hub_wide(why: &str) -> bool {
-    match why.strip_prefix("the hub answered ") {
-        Some(rest) => rest.starts_with('5') || rest.starts_with("429"),
-        None => why.starts_with("the hub: "),
-    }
 }
 
 /// The owner of the cache's background work: renewals and the pre-mint loop.
@@ -147,7 +97,6 @@ impl TicketCache {
             slots: Mutex::default(),
             stats: Mutex::default(),
             names: Mutex::default(),
-            hub: Mutex::default(),
         })
     }
 
@@ -202,33 +151,10 @@ impl TicketCache {
     }
 
     async fn ask(&self, peer: &str, held: &mut Slot) -> Result<CarrierAnswer, String> {
-        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner()).held().map(str::to_owned);
-        if let Some(why) = held.held().map(str::to_owned).or(hub) {
-            self.count(|s| s.held += 1);
-            return Err(why);
-        }
         self.count(|s| s.asks += 1);
-        let answer = self.inner.connect(peer).await;
-        self.answered(held, answer.as_ref().map(|_| ()).map_err(String::as_str));
-        if let Ok(answer) = &answer {
-            held.keep(Kept::new(answer.clone(), now_unix()));
-        }
-        answer
-    }
-
-    /// Record an ask's outcome: a refusal holds `held` (and every machine, when [`hub_wide`]);
-    /// any answer ends the platform's hold.
-    fn answered(&self, held: &mut Slot, outcome: Result<(), &str>) {
-        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        match outcome {
-            Ok(()) => hub.keep(None),
-            Err(why) => {
-                held.refuse(why);
-                if hub_wide(why) {
-                    hub.refuse(why);
-                }
-            }
-        }
+        let answer = self.inner.connect(peer).await?;
+        held.kept = Kept::new(answer.clone(), now_unix());
+        Ok(answer)
     }
 
     async fn renew(&self, peer: &str, slot: &tokio::sync::Mutex<Slot>) {
@@ -236,14 +162,11 @@ impl TicketCache {
         self.count(|s| s.asks += 1);
         let mut held = slot.lock().await;
         held.renewing = false;
-        // A refused renewal leaves the kept ticket to run out (the next dial past its margin asks,
-        // after the hold).
-        let outcome = answer.as_ref().map(|_| ()).map_err(String::as_str);
-        self.answered(&mut held, outcome);
+        // A refused renewal leaves the kept ticket to run out: the next dial past its margin asks.
         if let Ok(answer) = answer
             && let Some(kept) = Kept::new(answer, now_unix())
         {
-            held.keep(Some(kept));
+            held.kept = Some(kept);
         }
     }
 
@@ -381,6 +304,6 @@ impl Tickets for CachedTickets {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "hub_carrier_tickets_tests.rs"]
 mod tests;

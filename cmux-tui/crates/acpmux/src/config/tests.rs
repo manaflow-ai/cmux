@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 use super::*;
 use crate::test_exec::write_executable;
 

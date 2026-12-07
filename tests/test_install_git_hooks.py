@@ -2291,14 +2291,7 @@ mkdir -p node_modules/.bin
         # Each source a stamp reads is an input post-merge refuses to trust when it differs from the trusted branch.
         self.git("update-ref", "refs/remotes/origin/main", newer)
         for entry in [self.COPY_INPUTS, *self.copy_sources()]:
-            path = self.repo / entry
-            if entry.endswith("/"):
-                # A folder entry is dirtied through one of its files (the gate for scripts/cmux-next/); a folder the
-                # fixture has no file in (classic-ids-baseline.d/, #68900) has nothing to dirty.
-                files = sorted(p for p in path.glob("*") if p.is_file())
-                if not files:
-                    continue
-                path = path / "prepush-gate.py" if (path / "prepush-gate.py").is_file() else files[0]
+            path = self.repo / (entry + "prepush-gate.py" if entry.endswith("/") else entry)
             reviewed = path.read_bytes()
             try:
                 path.write_bytes(reviewed + b"\n# dirty candidate\n")

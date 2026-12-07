@@ -33,17 +33,6 @@ class Args(unittest.TestCase):
         self.assertTrue(args.tag.startswith("ccj-"))
         self.assertEqual(args.parallel, 1)
 
-    def test_sets_every_field_matrix_reads(self):
-        # Matrix (cloud-chat-matrix.py) is the composer's base class: a field it reads that the composer's
-        # parse_args never sets fails the whole journey at launch (run 46487330322, `cache_claude_login`).
-        import re
-        source = (ROOT / "scripts/cmux-next/cloud-chat-matrix.py").read_text()
-        body = source[source.index("class Matrix"):]
-        body = body[:body.index("\ndef ", body.index("class Matrix")) if "\ndef " in body else len(body)]
-        read = set(re.findall(r"\bargs\.([a-z_]+)", body))
-        args = journey.parse_args(["--cli", "/bin/true", "--out", "/tmp/ccj-test"])
-        self.assertEqual(sorted(name for name in read if not hasattr(args, name)), [])
-
     def test_app_needs_its_backend(self):
         with self.assertRaises(SystemExit):
             journey.parse_args(["--app", "/x.app", "--out", "/tmp/ccj-test"])

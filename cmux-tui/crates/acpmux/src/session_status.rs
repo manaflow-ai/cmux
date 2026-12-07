@@ -243,6 +243,6 @@ fn read(
     StatusFacts { auth_source, route, settings, plan_limits }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "session_status_tests.rs"]
 mod tests;

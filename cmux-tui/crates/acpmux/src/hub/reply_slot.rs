@@ -335,10 +335,10 @@ impl super::Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "reply_slot_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "reply_slot_bench_tests.rs"]
 mod bench_tests;

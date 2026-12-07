@@ -22,7 +22,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { PREVIEW_LINES } from "./blockPartsModel";
 import { useT } from "../i18n";
-import { intl } from "../../../ui/intl";
 
 /// Lines mounted and dropped together: one box of them.
 export const WINDOW_CHUNK = PREVIEW_LINES;
@@ -244,7 +243,7 @@ export function useLineWindow(
         "aria-label": t("block.linesLabel", {
           label: name,
           n: lines,
-          count: intl.NumberFormat(scroller.ownerDocument.documentElement.lang || undefined).format(lines),
+          count: new Intl.NumberFormat(scroller.ownerDocument.documentElement.lang || undefined).format(lines),
         }),
       }),
       ...(host && host !== scroller ? exposeAttributes(host, { role: "list" }) : []),

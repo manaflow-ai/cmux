@@ -16,9 +16,7 @@ the same answer. Past the last step the last step repeats. A step is one of:
   {"shell": "echo hi"}               one shell tool call, sent as the shell tool the client offered: Claude Code's
                                      Bash, or Codex's exec_command, shell or local_shell;
   {"tool": {"name": N, "input": {...}}}  one call to a named tool, verbatim (for OpenAI, "arguments" may stand in
-                                     for "input"); "name_match": REGEX in place of "name" calls the first tool the
-                                     client offered whose name matches (an MCP tool is mcp__SERVER__TOOL in Claude Code
-                                     and named its own way in Codex: "this_folder$" finds it in both);
+                                     for "input");
   {"error": {"status": 429, "type": "rate_limit_error", "message": "...", "retry_after": 2}}
                                      an HTTP error in the protocol's own error shape (Anthropic {"type": "error",
                                      "error": {...}}, OpenAI {"error": {"type", "code", "message"}}), with Retry-After.
@@ -73,7 +71,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 # Bump on any change a script or a test could notice (wire shapes, template grammar, log fields).
-STUB_VERSION = 6  # 2: {{prompt}} templates; 3: per-turn scripts ("turns"); 4: a step's "pause"; 5: error steps, delay_ms, /__stub/faults; 6: a tool step's "name_match"
+STUB_VERSION = 5  # 2: {{prompt}} templates; 3: per-turn scripts ("turns"); 4: a step's "pause"; 5: error steps, delay_ms, /__stub/faults
 
 DEFAULT_SCRIPT: dict[str, Any] = {"version": 1, "steps": [{"text": "Stub reply {{nonce}}."}]}
 # Codex's exec_command result starts with a header (Chunk ID, Wall time, exit code, token count) before "Output:";
@@ -157,11 +155,8 @@ def check_steps(path: str, steps: list[Any]) -> None:
             check_error(step["error"], f"{path}: step {i}")
         if "delay_ms" in step:
             check_delay(step["delay_ms"], f"{path}: step {i}")
-        if "tool" in step and not (isinstance(step["tool"], dict) and len({"name", "name_match"} & step["tool"].keys()) == 1
-                                   and all(isinstance(step["tool"][k], str) for k in {"name", "name_match"} & step["tool"].keys())):
-            raise ValueError(f"{path}: step {i}: a tool step is {{\"tool\": {{\"name\" or \"name_match\": ..., \"input\": {{...}}}}}}")
-        if "tool" in step and "name_match" in step["tool"]:
-            re.compile(step["tool"]["name_match"])
+        if "tool" in step and not (isinstance(step["tool"], dict) and isinstance(step["tool"].get("name"), str)):
+            raise ValueError(f"{path}: step {i}: a tool step is {{\"tool\": {{\"name\": ..., \"input\": {{...}}}}}}")
         if ("text" in step and not isinstance(step["text"], str)) or ("shell" in step and not isinstance(step["shell"], str)):
             raise ValueError(f"{path}: step {i}: text and shell are strings")
         pause = step.get("pause", 0)
@@ -276,21 +271,10 @@ def credential_sha256(headers: Any) -> str:
     return hashlib.sha256(cred.encode()).hexdigest() if cred else ""
 
 
-def tool_name(t: dict[str, Any], offered: list[str]) -> str:
-    """A tool step's tool: its "name", or the first offered tool whose name matches its "name_match"."""
-    if "name" in t:
-        return t["name"]
-    for name in offered:
-        if re.search(t["name_match"], name):
-            return name
-    raise ValueError(f"a tool step for /{t['name_match']}/, but the client offered no such tool "
-                     f"(offered: {', '.join(offered) or 'none'})")
-
-
 def anthropic_tool_call(step: dict[str, Any], offered: list[str], nonce: str, results: list[str]) -> dict[str, Any]:
     if "tool" in step:
         t = step["tool"]
-        return {"name": tool_name(t, offered), "input": render_value(t.get("input", t.get("arguments", {})), nonce, results)}
+        return {"name": t["name"], "input": render_value(t.get("input", t.get("arguments", {})), nonce, results)}
     return {"name": "Bash", "input": {"command": render(step["shell"], nonce, results), "description": "model stub step"}}
 
 
@@ -299,7 +283,7 @@ def openai_tool_call(step: dict[str, Any], offered: list[str], nonce: str, resul
     if "tool" in step:
         t = step["tool"]
         args = render_value(t.get("arguments", t.get("input", {})), nonce, results)
-        return {"kind": "function_call", "name": tool_name(t, offered), "arguments": json.dumps(args)}
+        return {"kind": "function_call", "name": t["name"], "arguments": json.dumps(args)}
     cmd = render(step["shell"], nonce, results)
     if "exec_command" in offered:
         return {"kind": "function_call", "name": "exec_command", "arguments": json.dumps({"cmd": cmd})}

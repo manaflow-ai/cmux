@@ -435,6 +435,6 @@ pub fn global() -> &'static CallerStats {
     &GLOBAL
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "caller_stats_tests.rs"]
 mod tests;

@@ -16,7 +16,7 @@ extension CloudHandlers {
     static func bindCreation(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let cloud = context.services.cloud
         bindMachineCreation(into: registry, context: context, reason: reason)
-        bind("newCloudWorkspace", registry, context, reason: { reason() ?? (cloud.isSignedIn ? nil : CloudStrings.signInFirst) }) { invocation in
+        bind("newCloudWorkspace", registry, reason: { reason() ?? (cloud.isSignedIn ? nil : CloudStrings.signInFirst) }) { invocation in
             let target = try workspaceMachine(invocation, context)
             // A machine pausing or resuming is waited out, never "This machine is pausing" (ask-259986a6c4, Leo 2026-11-25:
             // "whoa what happened here"); `CMUX_CLOUD_SETTLE=0` refuses at once, as before.
@@ -236,17 +236,17 @@ extension CloudHandlers {
 
     static func bindAccount(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let cloud = context.services.cloud
-        bind("palette.auth.signIn", registry, context, reason: reason) { _ in
+        bind("palette.auth.signIn", registry, reason: reason) { _ in
             guard !cloud.isSignedIn else { throw ActionFailure(message: CloudStrings.alreadySignedIn) }
             run("sign in", context) { _ = await cloud.auth.signIn() }
         }
-        bind("palette.auth.signOut", registry, context, reason: { cloud.isSignedIn ? nil : CloudStrings.signInFirst }) { _ in
+        bind("palette.auth.signOut", registry, reason: { cloud.isSignedIn ? nil : CloudStrings.signInFirst }) { _ in
             run("sign out", context) { await cloud.signOut() }
         }
         // Switch Active Team lists the teams as a Cmd-Shift-P step, the current one marked (its `team`
         // argument); the shortcut opens that step too. The switch goes through ActiveTeam, like
         // every other surface (Settings > Accounts has its own team menu).
-        bind("openTeamPicker", registry, context, reason: { cloud.isSignedIn ? nil : CloudStrings.signInFirst }) { invocation in
+        bind("openTeamPicker", registry, reason: { cloud.isSignedIn ? nil : CloudStrings.signInFirst }) { invocation in
             let active = cloud.auth.activeTeam
             let facts: [String: Any] = ["teams": active.teams.map { ["id": $0.id, "name": $0.displayName] }, "active": active.id as Any,
                                         "team": invocation["team"]?.stringValue as Any]
@@ -262,7 +262,7 @@ extension CloudHandlers {
         registry.choiceState = { action, target in
             action == "openTeamPicker" ? cloud.auth.teamID : otherState?(action, target)
         }
-        bind("cloudDiagnostics", registry, context, reason: { nil }) { invocation in
+        bind("cloudDiagnostics", registry, reason: { nil }) { invocation in
             // A person sees one readable line with the report behind Copy
             // details; a CLI or MCP caller gets both as the run's result and
             // nothing shows in the window.

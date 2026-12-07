@@ -1001,6 +1001,6 @@ fn child_session_env(
     env
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "workflow_activity_tests.rs"]
 mod tests;

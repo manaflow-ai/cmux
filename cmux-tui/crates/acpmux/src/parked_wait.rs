@@ -311,6 +311,6 @@ pub fn main(args: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "parked_wait_tests.rs"]
 mod tests;

@@ -77,6 +77,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "urgent_steer_tests.rs"]
 mod tests;

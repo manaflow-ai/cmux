@@ -190,6 +190,6 @@ mod imp {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "oom_rank_tests.rs"]
 mod tests;

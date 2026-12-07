@@ -276,6 +276,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "auto_background_tests.rs"]
 mod tests;

@@ -53,8 +53,6 @@ fn every_host_an_install_dials_is_listed_in_the_privacy_doc() {
     use cmux_egress::{Verdict, verdict};
     for host in [
         CLAUDE_INSTALLER,
-        // Antigravity's installer script (200, no redirect; 2026-11-30)
-        ANTIGRAVITY_INSTALLER,
         // where `https://claude.ai/install.sh` answers 302 (measured 2026-11-29)
         "https://downloads.claude.ai/claude-code-releases/bootstrap.sh",
         // managed Codex's pinned archives

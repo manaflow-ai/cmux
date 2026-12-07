@@ -555,6 +555,6 @@ fn after_cold_commit(hub: &Hub, session: &Session) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "cold_archive_tests.rs"]
 mod tests;

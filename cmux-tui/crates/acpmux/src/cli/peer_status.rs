@@ -227,6 +227,6 @@ pub fn vm_host_line(name: Option<&str>, v: &Value) -> String {
     format!("{who}: vmHost {state} ({why})")
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "peer_status_tests.rs"]
 mod tests;

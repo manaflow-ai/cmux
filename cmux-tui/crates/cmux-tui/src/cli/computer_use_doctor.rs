@@ -336,17 +336,10 @@ pub(super) fn helper(body: &Value, marker: &dyn Fn(&str) -> Marker) -> Check {
             ),
             RESTAGE_FIX,
         ),
-        // Not under the fixed folder by name (a relocated or symlinked HOME: the worker reports
-        // its resolved path), but its folder's `.verified` marker holds its own digest: it is
-        // the copy the stager verified (cmux#65759). Never one nested in another app: macOS
-        // would check that app's grants.
-        (_, Marker::Matches) if exe.matches(".app/").count() == 1 => {
-            pass("helper", format!("{exe} (staged, verified copy: its folder's {MARKER} matches)"))
-        }
         _ if os == "macos" => fail(
             "helper",
             format!(
-                "{exe} is not under ~{STAGED_SEGMENT}<bundle id>/ and its folder has no {MARKER} marker matching it, so it is not the staged, verified copy: macOS checks the grants of the app it runs inside"
+                "{exe} is not the staged, verified copy (~{STAGED_SEGMENT}<bundle id>/): macOS checks the grants of the app it runs inside"
             ),
             RESTAGE_FIX,
         ),

@@ -93,9 +93,6 @@ EXEMPT = {
     ("stable-next.yml", "smoke-26"): "launches the signed cmux NEXT Stable DMG; builds nothing, no Xcode",
     ("cmux-tui-team-signed.yml", "sign"):
         "codesigns published tree binaries with the OS's /usr/bin/codesign; compiles nothing, no Xcode",
-    ("cmux-tui-team-signed.yml", "sign-helper"):
-        "codesigns the prebuilt Screen Sharing helper with the OS's /usr/bin/codesign on hosted macos-26, "
-        "whose image has no pool-pinned Xcode; compiles nothing, no Xcode",
     ("nightly.yml", "decide"):
         "control job: attempt 1 of a nightly-next push takes the owned nightly slot "
         "(CI_NIGHTLY_NEXT_BUILD_RUNNER); git, github-script and Python only, no Xcode",
@@ -140,11 +137,9 @@ EXEMPT = {
 # (workflow, job, step name) allowed to set CMUX_CI_XCODE_ALLOW_BELOW_FLOOR.
 BELOW_FLOOR_STEPS = {("ci-macos.yml", "swift-package-tests", "Select helper Xcode")}
 
-# A step that reaches the Xcode toolchain directly or through a repo script. A `.swift` file name (a
-# sparse-checkout path such as scripts/measure/screen-share-ax-walk.swift) names a source, not the tool;
-# `swift x.swift` and `/usr/bin/swiftc` still match.
+# A step that reaches the Xcode toolchain directly or through a repo script.
 TOOLCHAIN = re.compile(
-    r"\bxcodebuild\b|\bxcrun\b|(?<!\.)\bswiftc?\b|\bclang\b|\bcodesign\b|\blipo\b"
+    r"\bxcodebuild\b|\bxcrun\b|\bswiftc?\b|\bclang\b|\bcodesign\b|\blipo\b"
     r"|reload[a-z0-9]*\.sh|scripts/ci/workloads/|compile-app-host-test-product"
     r"|tests/run_[A-Za-z0-9_-]+\.sh|scripts/build-[A-Za-z0-9_-]+\.sh"
 )
@@ -421,23 +416,6 @@ def check_detects_regressions() -> list[str]:
                 "          # Why: 2026-11-24-swift-test-1.md\n          fetch-depth: 2\n      - name: Select Xcode\n",
             ),
             [],
-        ),
-        "a sparse .swift path is not the toolchain": (
-            base.replace(
-                "      - name: Select Xcode\n",
-                "      - name: Checkout scripts\n        uses: actions/checkout@v6\n        with:\n"
-                "          sparse-checkout: |\n            scripts/measure/screen-share-ax-walk.swift\n"
-                "      - name: Select Xcode\n",
-            ),
-            [],
-        ),
-        "swift running a .swift file is still the toolchain": (
-            base.replace(
-                "      - name: Select Xcode\n",
-                "      - name: Walk\n        run: swift scripts/measure/screen-share-ax-walk.swift\n"
-                "      - name: Select Xcode\n",
-            ),
-            ["before scripts/select-ci-xcode.sh runs"],
         ),
         "selector through a step alias": (
             base.replace("      - name: Select Xcode\n", "      - &select-xcode\n        name: Select Xcode\n")

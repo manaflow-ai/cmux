@@ -81,27 +81,6 @@ pub fn enabled_in(var: impl Fn(&str) -> Option<String>) -> bool {
     var(ENV).is_some_and(|value| value.trim().eq_ignore_ascii_case("on"))
 }
 
-/// Where the feed publishes instead of the account API: `LINK_RELAY_CACHE_URL`, a cache server
-/// that speaks the Worker's `/v1/relay-cache` routes (one of our hosts near the person). Unset,
-/// empty or not `https://` (or `http://` to a loopback address, for tests): the account API.
-pub const URL_ENV: &str = "LINK_RELAY_CACHE_URL";
-
-/// The base URL the feed publishes to: [`URL_ENV`] when it is usable, else `default`.
-pub fn cache_base_url(default: &str) -> String {
-    cache_base_url_in(default, |name| std::env::var(name).ok())
-}
-
-/// [`cache_base_url`] over `var` (an environment lookup).
-pub fn cache_base_url_in(default: &str, var: impl Fn(&str) -> Option<String>) -> String {
-    let Some(raw) = var(URL_ENV) else { return default.to_owned() };
-    let url = raw.trim().trim_end_matches('/');
-    let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|prefix| {
-        url.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
-    });
-    let https = url.strip_prefix("https://").is_some_and(|host| !host.is_empty());
-    if https || loopback { url.to_owned() } else { default.to_owned() }
-}
-
 /// Whether the relay takes `surface` with its `/first` and `/delta` streams.
 fn valid_surface(surface: &str) -> bool {
     let longest = first_screen_stream(surface).len().max(delta_stream(surface).len());

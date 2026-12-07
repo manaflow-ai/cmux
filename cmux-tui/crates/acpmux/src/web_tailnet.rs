@@ -71,6 +71,6 @@ pub fn link(fqdn: &str, app_token: &str) -> String {
     format!("https://{fqdn}/app/#token={app_token}")
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "web_tailnet_tests.rs"]
 mod tests;

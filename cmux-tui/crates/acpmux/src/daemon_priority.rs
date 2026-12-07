@@ -124,7 +124,6 @@ const UNIT: &str = "acpmux.service";
 /// `CPUWeight=` and `IOWeight=` in `cli/hosts.rs`'s `SYSTEMD_UNIT`.
 pub const UNIT_WEIGHT: u32 = 1000;
 /// How long the daemon's start waits on the user manager for [`UNIT_WEIGHT`].
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const SET_PROPERTY_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Whether the daemon asks the user manager for [`UNIT_WEIGHT`] at start: it runs in
@@ -316,6 +315,6 @@ mod imp {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "daemon_priority_tests.rs"]
 mod tests;

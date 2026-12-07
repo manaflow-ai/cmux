@@ -465,6 +465,6 @@ impl Drop for ProjectionRepairGuard {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "message_events_message_recovery_tests.rs"]
 mod message_recovery_tests;

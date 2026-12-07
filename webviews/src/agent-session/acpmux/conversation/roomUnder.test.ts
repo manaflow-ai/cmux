@@ -99,7 +99,7 @@ describe("roomUnder", () => {
 
   test("trayHold: a hat line that comes and goes on its own moves no row after it first came (issue 66758)", () => {
     // The hat (one 30 px line) is in the stack and the room took it: the stack is 230, its room 250.
-    const withHat = { dockTray: 30, dockSpace: 230, dockRoom: 250, running: true };
+    const withHat = { dockTray: 30, dockSpace: 230, dockRoom: 250 };
     const shown = roomUnder(
       pass({ ...withHat, lineLast: true, bases: { tray: 30, trayToggled: false, card: 100, cardRest: 0, notice: 0 } }),
     );
@@ -111,7 +111,6 @@ describe("roomUnder", () => {
         dockSpace: 200,
         dockRoom: 220,
         lineLast: true,
-        running: true,
         bases: { ...shown.next.bases, trayToggled: false, cardRest: 0 },
       }),
     );
@@ -132,7 +131,6 @@ describe("roomUnder", () => {
         dockRoom: 220,
         rowsGrew: 12,
         rowsHeight: 1012,
-        running: true,
         bases: { ...went.next.bases, trayToggled: false, cardRest: 0 },
       }),
     );
@@ -142,11 +140,6 @@ describe("roomUnder", () => {
     const leftBases = { ...shown.next.bases, trayToggled: false, cardRest: 0 };
     expect(roomUnder(pass({ dockTray: 0, following: false, bases: leftBases })).trayHold).toBe(0);
     expect(roomUnder(pass({ dockTray: 0, sessionSwitched: true, bases: leftBases })).trayHold).toBe(0);
-    // The turn ended: the tray's lines go with its end fold, and the rows take that room at once
-    // rather than hold it a frame and let it go (chat-flow-shift-budget background, "turn ends").
-    expect(
-      roomUnder(pass({ dockTray: 0, dockSpace: 200, dockRoom: 220, running: false, bases: leftBases })).trayHold,
-    ).toBe(0);
   });
 
   test("trayHold: never over the running turn's live line past half its rest gap", () => {

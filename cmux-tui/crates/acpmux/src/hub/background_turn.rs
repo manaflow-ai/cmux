@@ -407,9 +407,6 @@ impl Hub {
         open: bool,
     ) -> AdoptedTurn<'a> {
         session.background_turns.lock().unwrap_or_else(|e| e.into_inner()).adopted_turn = open;
-        // An earlier daemon started its host: whether its model answered is not in this one's
-        // counters (`FloorState::adopted_host`).
-        session.floor.adopted_host.store(true, Ordering::SeqCst);
         AdoptedTurn(session)
     }
 
@@ -470,6 +467,6 @@ impl Drop for AdoptedTurn<'_> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "background_turn_tests.rs"]
 mod tests;

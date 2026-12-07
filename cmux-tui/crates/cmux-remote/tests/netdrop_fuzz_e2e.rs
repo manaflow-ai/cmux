@@ -528,7 +528,6 @@ impl OutputChecker {
             ProcessEvent::Exit { .. } => {
                 self.sequence(now, event.sequence);
             }
-            ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
         }
     }
 

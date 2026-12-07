@@ -49,6 +49,6 @@ impl Settled {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "permission_settled_tests.rs"]
 mod tests;

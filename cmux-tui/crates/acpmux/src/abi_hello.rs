@@ -143,6 +143,6 @@ pub fn status() -> Value {
     json!({"abi": crate::protocol::ABI, "peers": peers, "omitted": omitted})
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "abi_hello_tests.rs"]
 mod tests;

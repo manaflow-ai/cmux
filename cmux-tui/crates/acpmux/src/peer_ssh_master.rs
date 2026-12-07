@@ -219,6 +219,6 @@ impl MasterLogin {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_ssh_master_tests.rs"]
 mod tests;

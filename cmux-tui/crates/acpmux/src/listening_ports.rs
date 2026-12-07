@@ -66,6 +66,6 @@ pub async fn run_here() -> Result<Value, RpcError> {
     answer(ports)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "listening_ports_tests.rs"]
 mod tests;

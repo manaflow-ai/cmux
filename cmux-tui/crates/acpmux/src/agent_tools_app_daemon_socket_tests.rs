@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 use cmux_agent_pane_policy::build_identity::BuildIdentity;
 
 use super::app_daemon_socket_for;

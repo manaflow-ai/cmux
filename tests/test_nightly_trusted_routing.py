@@ -636,13 +636,9 @@ class NightlyTrustedRouting(unittest.TestCase):
                                    'needs.decide.outputs.track': 'nightly-next',
                                    'github.ref': 'refs/heads/nightly-next',
                                    'vars.CI_CLOUD_OVERFLOW_SAVED': '{"probe":"x"}',
-                                   'needs.prepare-nightly-variant-primary.result': primary,
-                                   # #69145 keeps republish-nightly-deltas off the signer unless this is on; the
-                                   # default (JIT) route is test_nightly_next_republish_off_signer.py's.
-                                   'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on'}
+                                   'needs.prepare-nightly-variant-primary.result': primary}
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
-                                   else OUR_LABELS - {HOSTED} | {JIT_LABEL} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
                             self.assertIn(evaluate(parse_expression(source), context), allowed)
@@ -815,9 +811,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         self.assertEqual(resolver['steps'][last]['id'], 'superseded')
         for step in resolver['steps'][last + 1:]:
             self.assertTrue(step['if'].startswith('always()'), step['name'])
-            # It drops .git only when it borrowed the mirror's objects, and writes no output.
-            self.assertIn('rm -rf -- "$d/.git"', step['run'], step['name'])
-            self.assertNotIn('GITHUB_OUTPUT', step['run'], step['name'])
+            self.assertEqual(step['run'], 'rm -rf "$GITHUB_WORKSPACE/.git"', step['name'])
         run = resolver['steps'][last]['run']
         script = Path(__file__).resolve().parents[1] / run.split('bash ', 1)[1].strip() if run.startswith('bash scripts/') else None
         self.assertIn('git/ref/heads/nightly-next', script.read_text() if script else run)

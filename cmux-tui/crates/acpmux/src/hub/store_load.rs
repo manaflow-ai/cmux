@@ -95,9 +95,6 @@ impl Hub {
         let result = tokio::task::spawn_blocking(move || {
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: store load");
             hub.load_from_store(true);
-            // Lanes started before this daemon report to their starters again
-            // (`lane_links_file.rs`), before any of their turns can end here.
-            hub.lane_links_restore();
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: store installed");
             // Before spawns are released, after the index is complete. This sweep must never
             // mistake the initially empty in-memory session map for an empty store.

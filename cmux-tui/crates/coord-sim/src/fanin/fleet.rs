@@ -202,13 +202,6 @@ pub fn spawn(s: Spawn) -> Result<Daemon, String> {
         .stderr(log)
         .process_group(0);
     env_for(&mut cmd, s.home, s.socket, s.agent_hosts);
-    // FANIN_HOST_WORKERS: each host daemon's runtime workers (tokio's own default is one per CPU,
-    // so 10 hosts on one box run 10x the box's CPUs in workers; real hosts are each their own box).
-    if s.role == "host"
-        && let Ok(workers) = std::env::var("FANIN_HOST_WORKERS")
-    {
-        cmd.env("TOKIO_WORKER_THREADS", workers);
-    }
     let started = Instant::now();
     let child = cmd.spawn().map_err(|e| format!("{}: {e}", s.bin.display()))?;
     let pid = child.id();

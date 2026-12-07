@@ -23,10 +23,10 @@
 mod bundle;
 mod copy;
 mod folder;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod folder_tests;
 mod mirror;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod mirror_tests;
 mod reconcile;
 

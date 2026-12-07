@@ -1128,6 +1128,6 @@ impl Inner {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "meta_shape_tests.rs"]
 mod shape_tests;

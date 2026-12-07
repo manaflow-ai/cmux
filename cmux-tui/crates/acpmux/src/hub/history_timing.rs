@@ -289,6 +289,6 @@ impl Timing {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "history_timing_tests.rs"]
 mod tests;

@@ -65,6 +65,6 @@ pub fn own() -> Vec<&'static str> {
     ids
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "client_features_tests.rs"]
 mod tests;

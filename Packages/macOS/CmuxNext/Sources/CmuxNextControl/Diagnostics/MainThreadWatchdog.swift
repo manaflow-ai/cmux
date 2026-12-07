@@ -144,7 +144,7 @@ public final class MainThreadWatchdog: Sendable {
     private let beatNanos = Atomic<UInt64>(0)
     let beatSequence = Atomic<UInt64>(0)
     /// Main-thread CPU time at the last heartbeat (CLOCK_THREAD_CPUTIME_ID).
-    let beatCPUNanos = Atomic<UInt64>(0)
+    private let beatCPUNanos = Atomic<UInt64>(0)
     /// Main-thread work gaps longer than one 60 Hz frame (16.7 ms) but not
     /// necessarily stalls: they drop frames. Counted, not sampled.
     private let longFrames = Atomic<UInt64>(0)
@@ -174,11 +174,8 @@ public final class MainThreadWatchdog: Sendable {
     /// thread is still suspended (so a stall that ends right after the
     /// sample still finds it): the beat it belongs to, and its frame count
     /// in the sampler's buffer. Count first, then beat (release).
-    let publishedSampleBeat = Atomic<UInt64>(.max)
-    let publishedSampleCount = Atomic<Int>(0)
-    /// The beat whose stall the main thread is ending, set before its log work: the watchdog never samples that work
-    /// as the stall (hang files of f25371c1bd held only `heartbeat` -> `endStall` frames, cmuxterm-hq#8670).
-    let endingBeat = Atomic<UInt64>(.max)
+    private let publishedSampleBeat = Atomic<UInt64>(.max)
+    private let publishedSampleCount = Atomic<Int>(0)
     /// The scheduler task that was running in that sample (``MainTaskBoard/runningPacked``), so the
     /// stall record names the culprit: packed identity, start and budget. Written while the main
     /// thread is suspended (atomics only).
@@ -210,9 +207,6 @@ public final class MainThreadWatchdog: Sendable {
     /// thread past the end of a stall. Debug builds only: release builds
     /// carry no test seam.
     let afterSampleForTesting = Mutex<(@Sendable () -> Void)?>(nil)
-    /// Tests: runs on the main thread as a stall ends, after ``endingBeat`` is set and before its log work, so the
-    /// watchdog thread can look at the stall while it is ending.
-    let whileEndingStallForTesting = Mutex<(@Sendable () -> Void)?>(nil)
     /// Tests: runs on the watchdog thread right before each wait (its limit in ns, nil for none),
     /// so a test can make a wake land between the thread's read of the board and its wait.
     let beforeWaitForTesting = Mutex<(@Sendable (UInt64?) -> Void)?>(nil)
@@ -383,10 +377,6 @@ public final class MainThreadWatchdog: Sendable {
         // (https://github.com/manaflow-ai/cmux/issues/50992).
         var stall: EndedStall?
         if !wasAsleep, now > previous, now - previous >= thresholdNanos {
-            endingBeat.store(beat, ordering: .releasing)
-            #if DEBUG
-            whileEndingStallForTesting.load()?()
-            #endif
             let previousCPU = beatCPUNanos.load(ordering: .acquiring)
             stall = endStall(start: previous, nanos: now - previous, cpuNanos: cpu > previousCPU ? cpu - previousCPU : 0, beat: beat)
         }
@@ -509,9 +499,8 @@ public final class MainThreadWatchdog: Sendable {
                 waitForAlarm(nanos: due - now)
                 continue
             }
-            // The heartbeat is old enough that the main thread may be stalling (and is not already ending the stall).
-            if beat == beatSequence.load(ordering: .acquiring), !mainAsleep.load(ordering: .acquiring), beat != sampledBeat,
-               endingBeat.load(ordering: .acquiring) != beat {
+            // The heartbeat is old enough that the main thread may be stalling.
+            if beat == beatSequence.load(ordering: .acquiring), !mainAsleep.load(ordering: .acquiring), beat != sampledBeat {
                 sampledBeat = beat
                 // A few syscalls per sampled stall: the base of a hang's page-in count and memory line.
                 stallEvents.withLock { $0 = (beat, TaskEventCounts.current(), HostMemory.current(), HostLoad.current()) }
@@ -595,6 +584,20 @@ public final class MainThreadWatchdog: Sendable {
             #endif
         }
     }
+
+    /// Main-thread CPU used since heartbeat `beat` began the stall (its
+    /// `beatCPUNanos` stamp); nil when the reading failed or `beat` ended.
+    func mainThreadCPU(sinceBeat beat: UInt64) -> UInt64? {
+        let start = beatCPUNanos.load(ordering: .acquiring)
+        guard beatSequence.load(ordering: .acquiring) == beat, let now = busy.mainThreadCPUNanos() else { return nil }
+        return now > start ? now - start : 0
+    }
+
+    static func nanos(_ duration: Duration) -> UInt64 {
+        UInt64(clamping: max(duration.wholeMilliseconds, 1)).saturatingMultiplication(1_000_000)
+    }
+
+    static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
 
     private static func raise(_ value: borrowing Atomic<UInt64>, to candidate: UInt64) {
         var current = value.load(ordering: .relaxed)

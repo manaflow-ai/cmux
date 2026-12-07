@@ -757,8 +757,6 @@ class InstalledHelperRegression(unittest.TestCase):
             "risk evidence",
         ):
             for status, conclusion in (("completed", "failure"), ("in_progress", "")):
-                if name == "risk evidence" and status != "completed":
-                    continue  # never waited for: test_risk_evidence_unfinished_or_missing_does_not_hold_the_merge
                 with self.subTest(name=name, status=status), tempfile.TemporaryDirectory() as directory:
                     marker = Path(directory) / "merged"
                     events = Path(directory) / "events"
@@ -776,22 +774,71 @@ class InstalledHelperRegression(unittest.TestCase):
                     self.assertIn(name, result.stderr)
                     self.assertIn("--override cannot bypass", result.stderr)
 
-    def test_risk_evidence_unfinished_or_missing_does_not_hold_the_merge(self):
-        """risk evidence only warns since cmux#69412, so a queued, running or absent one is no verdict to wait for."""
-        for extra in ([("risk evidence", "queued", "")], [("risk evidence", "in_progress", "")], []):
-            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
-                marker = Path(directory) / "merged"
-                result = self.run_helper(directory, marker, extra_checks=extra)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertTrue(marker.exists())
+    RISK_TIER_WORKFLOW = """name: risk tier
+jobs:
+  evidence:
+    steps:
+      - name: Require the tier's evidence
+        env:
+          ENFORCE_FROM: "2026-10-24T00:00:00Z"
+"""
 
-    def test_a_finished_red_risk_evidence_still_refuses(self):
+    def run_risk_case(self, directory, marker, *, now, completed_at=None, started_at=None, workflow=None):
+        extra = [] if completed_at is None else [("risk evidence", "completed", "success", started_at or completed_at, completed_at)]
+        return self.run_helper(directory, marker, extra_checks=extra,
+                               risk_tier_workflow=self.RISK_TIER_WORKFLOW if workflow is None else workflow, now=now)
+
+    def test_risk_evidence_started_while_advisory_refuses_even_if_it_finished_after(self):
+        # The evidence step decides advisory-or-not while the job runs, so a job that started
+        # before the cutover may have graded as advisory and still finished after it.
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "merged"
-            result = self.run_helper(directory, marker, extra_checks=[("risk evidence", "completed", "failure")])
+            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z",
+                                        started_at="2026-10-23T23:58:00Z", completed_at="2026-10-24T00:01:00Z")
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("advisory", result.stderr)
+
+    def test_a_risk_tier_workflow_without_a_readable_enforce_from_refuses(self):
+        workflow = self.RISK_TIER_WORKFLOW.replace('ENFORCE_FROM: "2026-10-24T00:00:00Z"', 'ENFORCE_FROM: "2026-10-24"')
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z",
+                                        completed_at="2026-10-24T00:30:00Z", workflow=workflow)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("ENFORCE_FROM", result.stderr)
+
+    def test_risk_evidence_graded_while_advisory_refuses_after_the_cutover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z", completed_at="2026-10-23T12:00:00Z")
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("advisory", result.stderr)
+
+    def test_risk_evidence_missing_refuses_after_the_cutover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z")
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
             self.assertIn("risk evidence", result.stderr)
+
+    def test_risk_evidence_graded_after_the_cutover_merges(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z", completed_at="2026-10-24T00:30:00Z")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+
+    def test_risk_evidence_advisory_verdict_still_merges_before_the_cutover(self):
+        for completed_at in ("2026-10-22T12:00:00Z", None):
+            with self.subTest(completed_at=completed_at), tempfile.TemporaryDirectory() as directory:
+                marker = Path(directory) / "merged"
+                result = self.run_risk_case(directory, marker, now="2026-10-23T01:00:00Z", completed_at=completed_at)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(marker.exists())
 
     def test_red_lint_check_refuses_without_override(self):
         name = "cmux-next checks (god files, concurrency, crash safety, l10n)"

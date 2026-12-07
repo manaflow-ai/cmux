@@ -23,12 +23,10 @@ class MachineRollRequest(unittest.TestCase):
         for name in NOT_CONSUMED:
             self.assertNotIn(name, needs)
 
-    def test_it_dispatches_the_roll_for_the_commit_it_pointed(self):
-        # TWIN_NO_WAITER: point-linux may point a newer twin of this commit; the roll follows it, else this commit.
+    def test_it_dispatches_the_roll_for_this_commit(self):
         text = yaml.safe_dump(self.jobs["request-image-roll"])
         self.assertIn("cloud-vm-image-roll.yml", text)
-        self.assertIn('commit="$COMMIT"', text)
-        self.assertIn("COMMIT: ${{ needs.point-linux.outputs.commit || github.sha }}", text)
+        self.assertIn('commit="$GITHUB_SHA"', text)
 
     def test_the_image_lock_pins_only_the_x86_64_musl_programs(self):
         pin = (ROOT / "images/cmux-vm/pin-cmux-tui.ts").read_text()

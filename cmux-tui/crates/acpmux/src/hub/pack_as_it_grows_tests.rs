@@ -438,12 +438,9 @@ fn duress_whole_pack_of_a_real_chat() {
     let sessions = root.path().join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     // The store refuses a group-writable ancestor; the temp folder takes the umask.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for d in [root.path(), sessions.as_path()] {
-            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
+    use std::os::unix::fs::PermissionsExt;
+    for d in [root.path(), sessions.as_path()] {
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let segment: u64 = std::env::var("ACPMUX_DURESS_SEGMENT_MB")
         .map_or(LOG_SEGMENT, |v| v.parse::<u64>().unwrap() << 20);

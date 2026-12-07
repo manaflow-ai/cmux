@@ -420,6 +420,6 @@ pub(crate) fn moves() -> bool {
     false
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "scope_tests.rs"]
 mod tests;

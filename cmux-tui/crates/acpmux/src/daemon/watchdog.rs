@@ -528,6 +528,6 @@ fn notify_line(notify: &str, line: &str) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "watchdog_tests.rs"]
 mod tests;

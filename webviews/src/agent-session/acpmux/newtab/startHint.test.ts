@@ -82,13 +82,14 @@ test("an adopt that differs only in its start keeps the screen mounted", () => {
   expect(sameNewTabScreen(prepared, adopted)).toBe(true);
 });
 
-// A split's page (NewTabPage.split) shares its source pane's Cmd-T context: the spare prepared
-// with that context keeps its screen instead of remounting.
-test("a split's inputToken keeps the prepared screen; a draft or another folder remounts it", () => {
+// A split's page (NewTabPage.split) is its source pane's Cmd-T context plus an Open Tabs list: the spare prepared
+// with that context keeps its screen and takes the list in place, so the split's first frame draws it.
+test("a split's Open Tabs list keeps the prepared screen; a draft or another folder remounts it", () => {
   const prepared = newTabHost({ newTab: { kind: "agent", cwd: PROJECT } })!;
   const split = newTabHost({
-    newTab: { kind: "agent", cwd: PROJECT, inputToken: "t" },
+    newTab: { kind: "agent", cwd: PROJECT, inputToken: "t", openTabs: [{ id: "a", kind: "browser", title: "A" }] },
   })!;
+  expect(split.openTabs?.length).toBe(1);
   expect(sameNewTabScreen(prepared, split)).toBe(true);
   expect(sameNewTabScreen(split, prepared)).toBe(true);
   expect(sameNewTabScreen(prepared, newTabHost({ newTab: { kind: "agent", cwd: "/elsewhere" } })!)).toBe(false);

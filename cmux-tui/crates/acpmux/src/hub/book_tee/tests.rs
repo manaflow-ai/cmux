@@ -125,7 +125,6 @@ fn cursor(book: &Path) -> Option<u64> {
         .and_then(|checkpoint| checkpoint.cursors.first().map(|cursor| cursor.place))
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn v2_makes_a_registry_only_with_books_and_a_store_on_disk() {
     let handle = |surfaces: &[&str], mode| {
@@ -143,7 +142,6 @@ fn v2_makes_a_registry_only_with_books_and_a_store_on_disk() {
     assert!(handle(&["books"], Memory).unwrap().registry().is_none(), "a store in memory");
 }
 
-#[cfg(acpmux_tests_hub)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn with_books_off_the_hook_does_nothing_and_no_book_is_written() {
     let home = home(&[(chat(0), 40, 64 << 10)], false).await;
@@ -157,7 +155,6 @@ async fn with_books_off_the_hook_does_nothing_and_no_book_is_written() {
     assert!(books_under(&home.dir).is_empty());
 }
 
-#[cfg(acpmux_tests_hub)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_line_v1_appends_marks_its_chat_and_reaches_the_book_through_the_drain() {
     let home = home(&[(chat(0), 40, 64 << 10)], true).await;
@@ -185,7 +182,6 @@ async fn a_line_v1_appends_marks_its_chat_and_reaches_the_book_through_the_drain
 
 /// The poll is a 5 s backstop (`HINT_POLL`): a caught-up actor reads each v1 line because the
 /// tee told it, well inside that, and its poll never is what woke it.
-#[cfg(acpmux_tests_hub)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_caught_up_chat_reads_each_line_on_the_tee_s_notice_not_the_backstop_poll() {
     let home = home(&[(chat(0), 40, 64 << 10)], true).await;
@@ -257,7 +253,6 @@ impl RawSource for Gate {
     }
 }
 
-#[cfg(acpmux_tests_hub)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_notice_to_a_full_mailbox_or_a_failed_chat_is_dropped_and_loses_nothing() {
     let home = home(&[(chat(0), 40, 64 << 10), (chat(1), 40, 64 << 10)], true).await;
@@ -311,7 +306,6 @@ async fn a_notice_to_a_full_mailbox_or_a_failed_chat_is_dropped_and_loses_nothin
     assert!(tee.registry().evict(&chat(1)));
 }
 
-#[cfg(acpmux_tests_hub)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_long_catch_ups_hold_two_permits_and_a_live_line_reaches_its_book_meanwhile() {
     let long = 12 << 20;
@@ -355,7 +349,6 @@ async fn three_long_catch_ups_hold_two_permits_and_a_live_line_reaches_its_book_
     }
 }
 
-#[cfg(acpmux_tests_hub)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_pass_catches_up_a_hundred_chats_two_at_a_time_and_passes_over_a_cold_one() {
     let chats: Vec<_> = (0..101).map(|n| (chat(n), 8, 8 << 10)).collect();
@@ -382,7 +375,6 @@ async fn the_pass_catches_up_a_hundred_chats_two_at_a_time_and_passes_over_a_col
     assert!(!home.book(&cold).exists());
 }
 
-#[cfg(acpmux_tests_hub)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chat_purged_while_its_actor_runs_leaves_no_book_and_no_actor() {
     let home = home(&[(chat(0), 800, 12 << 20)], true).await;
@@ -404,7 +396,6 @@ async fn a_chat_purged_while_its_actor_runs_leaves_no_book_and_no_actor() {
 
 /// cmux#43078: an import whose bundle has a line that does not parse is rolled back
 /// (`transfer.rs` `drop_failed_import`), and the tee never began a book or an actor for it.
-#[cfg(acpmux_tests_hub)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_import_leaves_no_book_and_no_actor() {
     let home = home(&[(chat(0), 40, 64 << 10)], true).await;
@@ -443,7 +434,6 @@ async fn a_failed_import_leaves_no_book_and_no_actor() {
 
 /// The daemon's catch-up of one long chat in a child process, killed at a point of the parent's
 /// choosing: it prints `CATCHING_UP` once its actor is reading.
-#[cfg(acpmux_tests_hub)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "subprocess helper, driven by the kill test"]
 async fn book_tee_kill_worker() {
@@ -508,7 +498,6 @@ fn p95(values: &mut [u64]) -> u64 {
     values.get((values.len() * 95).div_ceil(100).saturating_sub(1)).copied().unwrap_or(0)
 }
 
-#[cfg(acpmux_tests_hub)]
 #[test]
 fn fifty_daemon_kills_during_a_catch_up_give_the_book_made_with_no_kill() {
     let temp = tempfile::tempdir().unwrap();

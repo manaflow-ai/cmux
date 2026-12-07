@@ -19,27 +19,39 @@ public nonisolated enum AttentionHighlightLook: String, Sendable, CaseIterable, 
     /// The ring flashes, then hides; the tab and the row keep the unread mark.
     case flash
 
-    public var tunableTitle: String { look.title }
+    public var tunableTitle: String {
+        switch self {
+        case .subtle: "Subtle (faint after the flash)"
+        case .strong: "Strong (full ring)"
+        case .flash: "Flash only"
+        }
+    }
 
     /// The ring's opacity once its animation ends, while it persists.
-    public var restingOpacity: Float { look.opacities.resting }
+    public var restingOpacity: Float {
+        switch self {
+        case .subtle: 0.4
+        case .strong: 1
+        case .flash: 0
+        }
+    }
 
     /// The steady ring's opacity (the default style): clearly visible,
     /// since it has no blink to catch the eye (Leo, 2026-10-14).
-    public var steadyOpacity: Float { look.opacities.steady }
-
-    /// The ring's opacity at the peak of a blink or pulse.
-    public var peakOpacity: Float { look.opacities.peak }
-
-    /// cmux-design-core `theme.attention_look` (`theme/colors/looks.rs`): the look's title and opacities.
-    private var look: Look {
-        ThemeColorsRequest(stored: rawValue).run("attention_look", else: Look(title: rawValue, opacities: .init(resting: 1, steady: 1, peak: 1)))
+    public var steadyOpacity: Float {
+        switch self {
+        case .subtle: 0.75
+        case .strong: 1
+        case .flash: 0
+        }
     }
 
-    private struct Look: Decodable {
-        struct Opacities: Decodable { let resting, steady, peak: Float }
-        let title: String
-        let opacities: Opacities
+    /// The ring's opacity at the peak of a blink or pulse.
+    public var peakOpacity: Float {
+        switch self {
+        case .subtle, .flash: 0.85
+        case .strong: 1
+        }
     }
 
     /// The ring color when neither the source nor `notifications.attention.color` sets one: the

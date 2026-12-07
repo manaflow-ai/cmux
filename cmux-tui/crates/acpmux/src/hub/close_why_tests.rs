@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! Every close records who closed the chat, why, and how its work ended (`close_why.rs`): one
 //! `mux/closed` record in its log, `close` on its meta and its closed row. One test per path.
 

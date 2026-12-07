@@ -63,8 +63,6 @@ pub(super) struct CacheClock {
     ran_with: StdMutex<Option<(String, String)>>,
     /// A compaction since the last call.
     compacted_since: AtomicBool,
-    /// A compaction the context ring has not shown yet (`result_ring_window`).
-    ring_due: AtomicBool,
     /// This turn's misses, for RFD 0158 §1's alarm (`take_turn_misses`).
     turn_misses: StdMutex<TurnMisses>,
     /// Every main-loop call's cache fault class so far (RFD 0182 B6, `cache_faults.rs`).
@@ -263,37 +261,10 @@ impl CacheClock {
     pub(super) fn compacted(&self) {
         self.expires_at_ms.store(0, Ordering::SeqCst);
         self.compacted_since.store(true, Ordering::SeqCst);
-        self.ring_due.store(true, Ordering::SeqCst);
     }
 }
 
 impl Translator {
-    /// The window the context ring reads a result's count against (cx-ncc.79), kept for the
-    /// next calls. A /compact's result names none (no model turn, so no `modelUsage`): the main
-    /// loop's first result after a boundary reads the last window, so the ring drops at once
-    /// rather than wait for the next message. Once per boundary; None before any window.
-    pub(super) async fn result_ring_window(&self, line: &Value, main: bool) -> Option<u64> {
-        let compacted = main && self.cache.ring_due.swap(false, Ordering::SeqCst);
-        if let Some(window) = self.result_context_window(line).await {
-            self.context_window.store(window, Ordering::SeqCst);
-            return Some(window);
-        }
-        compacted.then(|| self.context_window.load(Ordering::SeqCst)).filter(|w| *w > 0)
-    }
-
-    /// A result's context window for the chat's model (`modelUsage`, keyed by
-    /// model id and cumulative over the session): the entry of the model the
-    /// main loop last ran, else of the configured one. None keeps the last
-    /// window: another entry may be a subagent's or an earlier model's.
-    async fn result_context_window(&self, line: &Value) -> Option<u64> {
-        let usage = line.get("modelUsage")?.as_object()?;
-        let window =
-            |entry: &Value| entry.get("contextWindow").and_then(Value::as_u64).filter(|w| *w > 0);
-        let looped = self.loop_model.lock().await.clone();
-        let configured = self.model.lock().await.clone();
-        usage.get(&looped).and_then(window).or_else(|| usage.get(&configured).and_then(window))
-    }
-
     /// A main-loop call started (its `message_start`, on `model`): the cache it read or wrote
     /// lives from now.
     pub(super) async fn call_started(&self, usage: Option<&Value>, model: Option<&str>) {
@@ -375,6 +346,6 @@ pub fn with_expiry(mut update: Value, expires_at_ms: Option<u64>) -> Value {
     update
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "prompt_cache_tests.rs"]
 mod tests;

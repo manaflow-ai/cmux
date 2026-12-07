@@ -133,6 +133,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fork_own_process_tests.rs"]
 mod tests;

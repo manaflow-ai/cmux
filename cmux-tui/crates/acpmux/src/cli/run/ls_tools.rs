@@ -58,6 +58,6 @@ where
     failed
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "ls_tools_tests.rs"]
 mod tests;

@@ -182,6 +182,6 @@ impl SubagentTree {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "subagents_listed_tests.rs"]
 mod tests;

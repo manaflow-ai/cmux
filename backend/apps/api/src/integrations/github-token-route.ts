@@ -35,7 +35,7 @@ type Fail = { status: number; code: string; message: string; retry_after?: numbe
 // git and gh read them (cmux-host github.rs reply_for).
 // `next` (github-next.ts): the one line that says what to do, and `next_action`, the cmux action that does it.
 const failed = (f: Fail) => Response.json({ error: { code: f.code, message: f.message, ...(f.configure_url === undefined ? {} : { configure_url: f.configure_url }), ...(f.reason === undefined ? {} : { reason: f.reason }), ...githubNext(f.code, f.reason) }, ...(f.retry_after === undefined ? {} : { retry_after: f.retry_after }) }, { status: f.status, headers: f.retry_after === undefined ? NO_STORE : { ...NO_STORE, "retry-after": String(f.retry_after) } })
-const no = (status: number, code: string, message: string, reason?: string): Fail => ({ status, code, message, ...(reason === undefined ? {} : { reason }) })
+const no = (status: number, code: string, message: string): Fail => ({ status, code, message })
 const unreachable = (what: string) => no(503, "integration.unavailable", `${what} could not be checked; retry`)
 
 const connections = (env: Env, team: string) => env.CONNECTION_DO.get(env.CONNECTION_DO.idFromName(team))
@@ -76,23 +76,23 @@ const caller = async (request: Request, env: Env, team: string | undefined): Pro
   const authorization = request.headers.get("authorization") ?? ""
   const token = await authenticate(env, /^Bearer (.+)$/.exec(authorization)?.[1])
   if (!token?.user || !token.team) return no(401, "auth.required", "a cmux bearer token is required")
-  if (token.agent !== undefined) return no(403, "auth.forbidden", "a chief token cannot get GitHub tokens", "chief_token")
+  if (token.agent !== undefined) return no(403, "auth.forbidden", "a chief token cannot get GitHub tokens")
   const vm = token.kind === "install" && token.install_kind === "vm"
-  if (vm && team !== undefined && team !== token.team) return no(403, "auth.forbidden", "a VM install acts only in its machine's team", "vm_other_team")
+  if (vm && team !== undefined && team !== token.team) return no(403, "auth.forbidden", "a VM install acts only in its machine's team")
   if (!vm && team === undefined) return no(400, "request.invalid", "team is required")
   const selected = await selectTeam(env, { ...token, user: token.user, team: token.team }, vm ? undefined : team)
-  if (!selected.ok) return selected.code === "owner.unreachable" ? unreachable("team membership") : no(403, "auth.forbidden", selected.message, "team_not_selected")
+  if (!selected.ok) return selected.code === "owner.unreachable" ? unreachable("team membership") : no(403, "auth.forbidden", selected.message)
   // Team policy (P17-4): the team's SSO rules, as the /v1 API applies them to every request.
   const gate = await ssoGate(env, selected.principal).catch(() => null)
   if (!gate) return unreachable("the sign-in policy")
-  if (gate.refusal) return no(403, "auth.forbidden", gate.refusal.message, "sso_refused")
+  if (gate.refusal) return no(403, "auth.forbidden", gate.refusal.message)
   const { stack_session: _session, email_domain: _domain, ...authed } = gate.principal
   const granted = await principalForOwner(env, "cloud:ConnectionDO", authed).catch(() => null)
   if (granted === null) return unreachable("the install's grant")
   if (granted === undefined) return no(401, "auth.required", "install revoked or grant invalid")
-  if ("refused" in granted) return no(403, "auth.forbidden", granted.refused, "grant_refused")
+  if ("refused" in granted) return no(403, "auth.forbidden", granted.refused)
   const p: Principal = granted
-  if (p.kind !== "session" && !(p.kind === "install" && TOKEN_INSTALL_KINDS.has(p.install_kind ?? ""))) return no(403, "auth.forbidden", `a ${p.install_kind ?? p.kind} install cannot get GitHub tokens`, "install_kind")
+  if (p.kind !== "session" && !(p.kind === "install" && TOKEN_INSTALL_KINDS.has(p.install_kind ?? ""))) return no(403, "auth.forbidden", `a ${p.install_kind ?? p.kind} install cannot get GitHub tokens`)
   if (p.install_kind !== "vm") return { p, team: p.team! }
   // vmGate (cloud-vm.ts): its own bound machine, still naming this install, not deleting or failed.
   // This live-machine ownership check gates the VM's existing vm-self read and write access. The platform reads it
@@ -102,7 +102,7 @@ const caller = async (request: Request, env: Env, team: string | undefined): Pro
   // says so on this same read; then only the platform egress's own bearer (claim `edge`) mints, never the guest's.
   const platformEdge = self.ok && (self.value as { platform_edge?: unknown } | null)?.platform_edge === true
   const edgeOnly = platformEdge && p.edge !== true
-  return self.ok ? { p, team: p.team!, machine: p.bound_machine!, ...(edgeOnly ? { edgeOnly: true as const } : {}), ...(platformEdge ? { platformEdge: true as const } : {}) } : self.retryable ? unreachable("the VM's machine") : no(403, "auth.forbidden", "a VM install speaks only for its own live machine", "vm_not_live")
+  return self.ok ? { p, team: p.team!, machine: p.bound_machine!, ...(edgeOnly ? { edgeOnly: true as const } : {}), ...(platformEdge ? { platformEdge: true as const } : {}) } : self.retryable ? unreachable("the VM's machine") : no(403, "auth.forbidden", "a VM install speaks only for its own live machine")
 }
 
 const decode = <A>(schema: Schema.Codec<A, unknown>, body: unknown): A | Fail => {
@@ -204,18 +204,18 @@ export const handleGithubToken = async (request: Request, env: Env, sub: string,
     if (who.edgeOnly) return failed(no(403, "github.edge_only", "this machine's git reaches GitHub through its platform edge; the machine may not ask for a GitHub token"))
     // The platform's service mint (edgeGithubToken) serves only a machine its edge carries, as that machine's own install.
     if (call.edgeService && (!who.platformEdge || sub !== "token" || who.p.kind !== "install" || who.p.install_kind !== "vm" || who.p.edge !== true)) {
-      return failed(no(403, "auth.forbidden", "the platform's edge mint serves only a machine its platform edge carries", "edge_mint_scope"))
+      return failed(no(403, "auth.forbidden", "the platform's edge mint serves only a machine its platform edge carries"))
     }
-    if (sub === "machine-token" && (who.p.kind !== "install" || who.p.install_kind !== "vm" || !who.machine)) return failed(no(403, "auth.forbidden", "a machine install is required", "machine_install_required"))
+    if (sub === "machine-token" && (who.p.kind !== "install" || who.p.install_kind !== "vm" || !who.machine)) return failed(no(403, "auth.forbidden", "a machine install is required"))
     if (who.p.kind === "install" && who.p.install_kind !== "vm" && !who.p.grant_classes?.includes("read")) {
-      return failed(no(403, "auth.forbidden", "this install's grant does not cover read", "grant_no_read"))
+      return failed(no(403, "auth.forbidden", "this install's grant does not cover read"))
     }
     // A person's install writes only with mutate-own. On /token a vm install's vm-self grant covers its
     // own machine's git (the existing Cloud machine contract); the machine-token seam stays read-only for it.
     const writes = Object.values(body.permissions).some((access) => access === "write")
     const vmSelf = sub === "token" && who.p.kind === "install" && who.p.install_kind === "vm"
     if (writes && who.p.kind === "install" && !vmSelf && !who.p.grant_classes?.includes("mutate-own")) {
-      return failed(no(403, "auth.forbidden", "this install's grant does not cover write access", "grant_no_write"))
+      return failed(no(403, "auth.forbidden", "this install's grant does not cover write access"))
     }
     const ttlSec = sub === "machine-token" ? (body as typeof GitHubMachineTokenRequest.Type).ttlSec : undefined
     const ask: TokenAsk = { repo: body.repo, permissions: body.permissions as Record<string, "read" | "write">, ...(body.connection ? { connection: body.connection } : {}), ...(body.label ? { label: body.label } : {}), ...(ttlSec === undefined ? {} : { ttlSec }), ...(who.machine ? { machine: who.machine } : {}) }
@@ -310,16 +310,16 @@ const reply = async (res: Response): Promise<EdgeGithubTokenReply> => {
  * minted. The guest's own bearer never gets here and never carries `edge` (machine-edge-signin.ts strips it).
  */
 export const edgeGithubToken = async (env: Env, input: EdgeGithubTokenRequest): Promise<EdgeGithubTokenReply> => {
-  const refuse = (f: Fail): EdgeGithubTokenReply => ({ status: f.status, body: { error: { code: f.code, message: f.message, ...(f.reason === undefined ? {} : { reason: f.reason }), ...githubNext(f.code, f.reason) } } })
+  const refuse = (f: Fail): EdgeGithubTokenReply => ({ status: f.status, body: { error: { code: f.code, message: f.message, ...githubNext(f.code, f.reason) } } })
   if (!input || typeof input !== "object" || !EDGE_TEAM.test(input.team ?? "") || ![input.machine, input.install, input.grant, input.creator].every((v) => typeof v === "string" && EDGE_ID.test(v))) {
     return refuse(no(400, "request.invalid", "invalid edge token request"))
   }
   if (input.sso_team !== undefined && input.sso_team !== null && (typeof input.sso_team !== "string" || !EDGE_ID.test(input.sso_team))) return refuse(no(400, "request.invalid", "invalid edge token request"))
   const r = await env.USER_DO.get(env.USER_DO.idFromName(input.creator)).edgeRedeem(input.creator, input.install, input.grant, input.team, input.machine).catch(() => null)
   if (!r) return refuse(unreachable("the machine's install"))
-  if (!r.ok) return refuse(no(403, "auth.forbidden", r.message, "edge_redeem_refused"))
+  if (!r.ok) return refuse(no(403, "auth.forbidden", r.message))
   // The install's own SSO team decides; a platform copy naming another team is refused rather than trusted.
-  if (r.sso_team && (input.sso_team ?? null) !== r.sso_team) return refuse(no(403, "auth.forbidden", "the machine's SSO team does not match its install", "edge_sso_mismatch"))
+  if (r.sso_team && (input.sso_team ?? null) !== r.sso_team) return refuse(no(403, "auth.forbidden", "the machine's SSO team does not match its install"))
   const { token } = await mintAccessToken(env, { user: r.user, team: r.team, install: r.install, grant: r.grant, ...(r.sso_team ? { sso_team: r.sso_team } : {}), ...(r.email_domain ? { email_domain: r.email_domain } : {}), vm: true, edge: true })
   const request = new Request("https://cmux-api.internal/v1/integrations/github/token", {
     method: "POST",

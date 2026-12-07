@@ -7,36 +7,14 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import * as bake from "../scripts/cmux-vm-image/bake";
-import {
-  DEFAULT_VM_EDGE_ALIAS_DOMAIN,
-  renderVmGuestModelPlaneEnvFile,
-  VM_PLACEHOLDER_API_KEY,
-  vmGuestModelPlaneEnv,
-} from "../services/coderouter/vmGuestEnv";
+import { VM_PLACEHOLDER_API_KEY } from "../services/coderouter/vmGuestEnv";
 import { runChild } from "./helpers/run-child";
 
 const ORIGIN = "https://coderouter.cmux.internal";
 const CREDENTIAL = /sk-ant-|sk-proj-|crt_|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.|CLAUDE_CODE_OAUTH_TOKEN|refresh_token|access_token/;
 
 describe("cmux VM image model route", () => {
-  // acpmux's claude_cloud_auth_tests.rs (the_cmux_vm_images_own_managed_route_is_a_team_start) runs the team
-  // start gate on these copies; #54956's gate refused the image's own route for 20+ h of production probes
-  // while each side's tests passed. A bake change here updates both copies, so the gate sees it before an image ships.
-  // The model plane copy is its route lines, not the whole rendered file: a generated file stays out of git
-  // (scripts/ci/generated_files_guard.py), and these lines are what the gate reads.
-  test("acpmux's copies of the image's managed settings and model plane route are what the bake writes", () => {
-    const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../cmux-tui/crates/acpmux/src/testdata/cmux_vm_image");
-    const claude = bake.agentModelRouteFiles(DEFAULT_VM_EDGE_ALIAS_DOMAIN).find((f) => f.target === "/etc/claude-code/managed-settings.json");
-    expect(readFileSync(path.join(dir, "managed-settings.json"), "utf8")).toBe(claude!.text);
-    const rendered = renderVmGuestModelPlaneEnvFile(vmGuestModelPlaneEnv(DEFAULT_VM_EDGE_ALIAS_DOMAIN)).split("\n");
-    const route = readFileSync(path.join(dir, "model-plane-route.env"), "utf8").split("\n").filter(Boolean);
-    expect(route.length).toBeGreaterThan(0);
-    for (const line of route) expect(rendered).toContain(line);
-    expect(rendered.filter((l) => l.startsWith("export "))).toEqual(route);
-  });
-
   test("Claude Code's managed settings send every request to the edge with the placeholder key", async () => {
     const files = bake.agentModelRouteFiles();
     const claude = files.find((f) => f.target === "/etc/claude-code/managed-settings.json");

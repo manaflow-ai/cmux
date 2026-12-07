@@ -312,13 +312,13 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "group.gate" => {
             let r: group::GateRequest = parse(request)?;
-            let input = group::GateInput {
-                text: r.text.as_deref(),
-                person: r.person.as_deref(),
-                people: r.people.as_deref(),
-                waiting: r.waiting,
-            };
-            reply(&group::gate(&r.book, r.change, &r.conversation, input))
+            reply(&group::gate(
+                &r.book,
+                r.change,
+                &r.conversation,
+                r.text.as_deref(),
+                r.person.as_deref(),
+            ))
         }
         "group.settle" => {
             let r: group::SettleRequest = parse(request)?;

@@ -385,6 +385,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "successor_tests.rs"]
 mod tests;

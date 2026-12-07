@@ -30,7 +30,7 @@ test("new report verdicts count findings without cutting P1/P2 text", () => {
   );
   expect(result?.preview).toBe("BLOCK at 1cb6e9091234 · 1 P1, 1 P2");
   expect(result?.body).toContain("Keep this entire sentence, including its conclusion.");
-  expect(result?.details).toContain("Session: s");
+  expect(result?.details).toContain('"session": "s"');
 });
 
 test("ordinary SHIP prose is not a report without a report marker or turn tail", () => {

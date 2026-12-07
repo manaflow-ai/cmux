@@ -48,17 +48,6 @@ def expand_step_aliases(source: str) -> str:
 
 
 text = expand_step_aliases(text)
-
-
-def expand_uses_aliases(source: str) -> str:
-    """Inline `uses: *name` with its `uses: &name action@sha` anchor, so a step that reuses the anchored
-    checkout action (nightly.yml's `*a-checkout`) is read as an actions/checkout step."""
-    anchors = dict(re.findall(r"^\s+(?:- )?uses: &([A-Za-z0-9_-]+) (\S+)", source, re.MULTILINE))
-    return re.sub(r"^(\s+(?:- )?uses: )\*([A-Za-z0-9_-]+)\s*$",
-                  lambda m: m.group(1) + anchors.get(m.group(2), "*" + m.group(2)), source, flags=re.MULTILINE)
-
-
-text = expand_uses_aliases(text)
 # The job block: from its key to the next job key (two-space indent), no YAML module needed.
 match = re.search(r"^  resolve-nightly-cmux-tui-client:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)", text, re.MULTILINE | re.DOTALL)
 job = match.group(1) if match else ""
@@ -146,9 +135,7 @@ def tooling_checkout(body: str) -> "tuple[int, int] | None":
     """The publication-tooling checkout of a job: `ref: github.sha` into .publish-tooling whose
     whole sparse-checkout value names only paths under scripts/, nothing else (a `/*` line would
     be the whole tree at the workflow's commit). Its span, the one stretch to drop before the build-ref check."""
-    # `sparse:` is the mirror-checkout action's input (.github/actions/mirror-checkout): the same
-    # scripts-only tree from the host's git mirror, tried before its actions/checkout fallback.
-    match = re.search(r"^( +)ref: \$\{\{ github\.sha \}\}\n\1path: \.publish-tooling\n\1sparse(?:-checkout)?: (.*)\n", body, re.MULTILINE)
+    match = re.search(r"^( +)ref: \$\{\{ github\.sha \}\}\n\1path: \.publish-tooling\n\1sparse-checkout: (.*)\n", body, re.MULTILINE)
     if not match:
         return None
     indent, value = match.group(1), match.group(2).strip()
@@ -196,9 +183,6 @@ twice = safe + "      - uses: actions/checkout@v4\n        with:\n" + safe + "  
 start, end = tooling_checkout(twice)
 check("${{ github.sha }}" in twice[:start] + twice[end:],
       "dropping the tooling checkout must leave a second checkout that shares its text but adds `/*`")
-check(tooling_checkout("          ref: ${{ github.sha }}\n          path: .publish-tooling\n          sparse: |\n"
-                       "            scripts/ci/x.py\n            /*\n") is None,
-      "a mirror-checkout `sparse:` list with `/*` must not be exempt")
 check(tooling_checkout("          ref: ${{ github.sha }}\n          path: .publish-tooling\n          sparse-checkout: scripts\n") is not None,
       "publish-nightly's `sparse-checkout: scripts` is the tooling checkout")
 
@@ -242,10 +226,8 @@ for name in shipping:
     # sparse checkout of scripts into .publish-tooling, never the build tree.
     if name == "publish-nightly":
         check(tooling is not None, "publish-nightly must check out its publication tooling at github.sha into .publish-tooling")
-    # A mirror-first job has two (the mirror step, then its gated fallback): drop each one.
-    while tooling:
+    if tooling:
         body = body[:tooling[0]] + body[tooling[1]:]
-        tooling = tooling_checkout(body)
     if name in {"build-nightly-app", "build-sign-notarize-nightly"}:
         # Unsigned recovery restores bytes instead of compiling them, using
         # this workflow's controls. Its separate source checkout stays pinned.
@@ -289,10 +271,9 @@ for name in shipping:
 published_build_needs = re.search(r"^    needs: (.*)$", blocks.get(PUBLISHED_BUILD, ""), re.MULTILINE)
 check(bool(published_build_needs) and RESOLVE in published_build_needs.group(1),
       f"{PUBLISHED_BUILD} must need {RESOLVE}: it carries the resolved build commit to the jobs after the feed")
-# published-in exists, checks out source, and pins one ref: the checked record's build commit. The host's
-# git mirror tries it first and actions/checkout is the fallback, so both name that same commit.
+# published-in exists, checks out source, and pins exactly one ref: the checked record's build commit.
 published_refs = re.findall(r"^\s+ref: (.*)$", blocks.get("published-in", ""), re.MULTILINE)
-check(bool(published_refs) and {ref.strip() for ref in published_refs} == {TAIL_BUILD_SHA},
+check([ref.strip() for ref in published_refs] == [TAIL_BUILD_SHA],
       f"published-in must check out exactly the published build commit, not {published_refs}")
 check("published-in" in shipping, "published-in must check out the source (guard setup)")
 check(not re.search(r"^    if: .*build_only", blocks.get(RESOLVE, ""), re.MULTILINE),

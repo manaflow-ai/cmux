@@ -130,6 +130,6 @@ impl super::remote_rows::RemoteRows {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "former_names_tests.rs"]
 pub(super) mod tests;

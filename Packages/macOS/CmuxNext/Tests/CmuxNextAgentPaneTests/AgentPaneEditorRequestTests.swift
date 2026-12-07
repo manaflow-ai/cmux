@@ -31,9 +31,9 @@ struct AgentPaneEditorRequestTests {
         for value in bad {
             #expect(Self.run(["id": "agentPane.openCwdInApp", "app": value]) == .unsupported("action.run"), "\(value)")
         }
-        for app in ["intellij", "a-1", String(repeating: "a", count: 32)] {
-            #expect(Self.run(["id": "agentPane.openCwdInApp", "app": app]) == .runAction("agentPane.openCwdInApp", app: app), "\(app)")
-        }
+        #expect(AgentPaneRequest.isEditorID("intellij"))
+        #expect(AgentPaneRequest.isEditorID("a-1"))
+        #expect(AgentPaneRequest.isEditorID(String(repeating: "a", count: 32)))
     }
 
     @Test func aFolderActionRunsOnAGestureWithItsApp() async {

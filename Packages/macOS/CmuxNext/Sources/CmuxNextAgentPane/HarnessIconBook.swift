@@ -25,10 +25,8 @@ public final class HarnessIconBook {
     @ObservationIgnored private var loop: Task<Void, Never>?
 
     /// The app's resolver runs on the blocking file lane, including executable and signature checks.
-    /// `kept`: the last launch's icons (``seed(_:)``), drawn until acpmux answers.
-    public convenience init(work: BackgroundWork, build: BuildIdentity?, mock: Bool, kept: HarnessIcons = .none) {
+    public convenience init(work: BackgroundWork, build: BuildIdentity?, mock: Bool) {
         self.init(work: work, environment: { AcpmuxEnvironment.app(build: build, mock: mock) })
-        seed(kept)
     }
 
     /// - Parameters:
@@ -56,21 +54,8 @@ public final class HarnessIconBook {
     /// Takes the icons of one `_acpmux/harnesses` reply; observers hear only a change.
     /// - Parameter next: The reply's icons, decoded off the main actor (``decode(_:using:)``).
     public func apply(_ next: HarnessIcons) {
-        answered = true
         if next != icons { icons = next }
     }
-
-    /// The icons the last launch's chat tabs drew (`KeptChatFaces.harnessIcons`), laid in before acpmux's first
-    /// reply so a relaunch draws each chat's harness icon in its first frame. A reply already read wins; the
-    /// first reply replaces these, and observers hear it only when it differs.
-    /// - Parameter kept: The kept icons.
-    public func seed(_ kept: HarnessIcons) {
-        guard icons == .none, kept != .none, !answered else { return }
-        icons = kept
-    }
-
-    /// Whether an acpmux reply has been applied: a kept seed never covers it.
-    @ObservationIgnored private var answered = false
 
     func resolveEnvironment() async -> AcpmuxEnvironment? {
         try? await work.run(.userVisible, mayBlock: .files, environment)

@@ -400,6 +400,6 @@ pub fn answered_by(device: Option<Value>, author: Option<&Author>) -> Option<Val
     Some(by)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "author_tests.rs"]
 mod tests;

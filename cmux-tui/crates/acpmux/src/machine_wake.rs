@@ -114,6 +114,6 @@ pub(crate) fn run_peer_wake(argv: &[String], limit: std::time::Duration) -> Resu
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "machine_wake_tests.rs"]
 mod tests;

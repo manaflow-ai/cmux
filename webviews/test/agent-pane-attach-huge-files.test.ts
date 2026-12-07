@@ -3,30 +3,36 @@
 // Leo, 2026-10-25: "are the fixes for all the composer attachment/image big size things fixed? like
 // arbitarrily large file sizes the composer should never ever freeze and prevent new things from
 // happening/from cancelling the thing". And: "also why dont we have previews of videos we should ...
-// oh attaching a video froze the composer..." (a macOS screen recording that never reached the agent).
+// oh attaching a video froze the composer..." (a macOS screen recording; it never reached the agent).
 //
-// Each file is attached while its upload still runs, and the composer must stay usable:
-// - tile shows at once, keys land within a frame, the main thread never stalls;
-// - the + menu opens and closes; a send during upload waits and goes with the file
-//   (Leo, 2026-11-01: "oh i guess mp4 couldnt get sent"); one with nothing attached goes at once;
-// - the tile's × stops the upload (no chunk after it, `chat.upload.cancel` sent) and memory falls
-//   back; no whole big file is ever held in the page heap;
+// Each file below is attached to a chat's composer, one after another, while its upload is still
+// running, and the composer must stay usable:
+// - its tile shows at once, typed keys land within a frame, and the main thread never stalls;
+// - the + menu opens and closes; a message sent while the file uploads waits for it and goes with it
+//   (Leo, 2026-11-01: "oh i guess mp4 couldnt get sent"), and one with nothing attached goes at once;
+// - the tile's × takes it away, stops its upload (no chunk after it, `chat.upload.cancel` sent),
+//   and the page's memory falls back; nothing ever holds a whole big file in the page's heap;
 // - a screen recording reaches the agent (the prompt's blocks name it).
-// Files: a 300 MB .mov dropped, pasted and chosen via + > Attach files, in a local chat (host knows
-// the path) and a remote one (streams via `chat.upload.*`); then a 2 GB file, 500 MB video,
-// 200-megapixel PNG and 100 MB text paste, pasted and dropped in a remote chat. Big files are sparse
-// disk-backed Files; the text is one string built in the page.
-// The page is the pane's dev entry with the in-page mock daemon; its stand-in native host delays each
-// upload chunk (CMUX_BIGTEST_CHUNK_MS, default 25) so uploads outlast the test's actions. A remote
-// chat is the mock chat whose host knows no paths (`chat.attach.dropped` names none). Prints a
-// table per file.
-// Three more failure modes (Codex review of #25191/#25192):
-// - held send: Enter while a pasted recording is still read (host takes 1 s to name its path) waits
-//   for the upload and carries its link, or the tile's × sends without it;
-// - a pasted screenshot's preview chip: its × stops the original's upload (`chat.upload.cancel`);
-// - a 12000 x 9000 JPEG with APP segments past 64 KiB before its frame header is never decoded
-//   (createImageBitmap spied in page and image worker) and goes as a file.
-// The host tracks each upload's stage (begin opens, finish or cancel closes): none may stay open.
+// Files: a 300 MB screen recording (.mov) dropped, pasted and chosen through + > Attach files, in a
+// chat on this Mac (the host knows its path) and in a remote one (it streams through
+// `chat.upload.*`); then a 2 GB file, a 500 MB video, a 200-megapixel PNG and a 100 MB paste of
+// text, pasted and dropped in a remote chat. The big files are sparse files on disk given to the page
+// as disk-backed Files (never built in page memory); the text is one string built in the page.
+// The page is the pane's dev entry with the in-page mock daemon; its native host is a stand-in that
+// takes uploads with a delay per chunk (CMUX_BIGTEST_CHUNK_MS, default 25), so each upload is still
+// running while the test acts. A remote chat is the worked mock chat whose host does not know where
+// the files are (`chat.attach.dropped` names none), as the app's host answers for a chat not on
+// this Mac. Prints a table of the numbers per file.
+// Then three ways a file can still go wrong (Codex review of #25191/#25192):
+// - a held send: Enter pressed while a pasted recording is still being read (the host takes 1 s to
+//   say where it is) never goes without the file the moment its upload starts; it waits for the
+//   upload and carries its link, or the tile's × sends it without the file;
+// - a pasted screenshot is its preview chip while its original still streams: that chip's × stops
+//   the original's upload (no chunk after it, `chat.upload.cancel` for its token);
+// - a JPEG whose APP segments run past 64 KiB before its frame header (12000 x 9000) is never
+//   decoded (createImageBitmap is spied in the page and in the image worker) and goes as a file.
+// The stand-in host keeps each upload's stage (begin opens it, finish or cancel closes it): no case
+// may end with one open.
 //
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
 import { attachmentWithoutCwd } from "./support/attachmentWithoutCwd";
@@ -51,7 +57,7 @@ import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 import { COMPOSER_EDITOR, PLUS_PICKER } from "../src/agent-session/acpmux/composerSelectors";
 
-/// `none`: baseline, nothing attached.
+/// `none`: the baseline, the composer with nothing attached.
 type Way = "paste" | "drop" | "menu" | "none";
 type Mode = "local" | "remote";
 type BigFile = {
@@ -59,12 +65,12 @@ type BigFile = {
   type: string;
   size?: number;
   header?: number[];
-  /// A real PNG this size: one colour, a noise row every `noise` rows.
+  /// A real PNG this size, one colour with a row of noise every `noise` rows.
   png?: { width: number; height: number; noise: number };
   /// A JPEG this size whose APP segments take `app` bytes before its frame header.
   jpeg?: { width: number; height: number; app: number };
 };
-/// A case with its own steps (the three late-found failure modes), not the usual ones.
+/// A case with steps of its own (the three ways a file still went wrong), instead of the usual ones.
 type Scenario = "held-wait" | "held-x" | "staged-x" | "jpeg-app" | "drop-timing";
 type Case = {
   id: string;
@@ -75,11 +81,11 @@ type Case = {
   heapBudget: number;
   finish?: boolean;
   scenario?: Scenario;
-  /// The stand-in host's delay per chunk (default CHUNK_MS).
+  /// The stand-in host's delay per chunk for this case (CHUNK_MS otherwise).
   chunkMs?: number;
   /// How long the host takes to answer `chat.attach.dropped`.
   droppedMs?: number;
-  /// The host pushes the drop's paths with it (`cmux-files-dropped`, composer/dropPush.ts).
+  /// The host pushes the drop's paths with the drop (`cmux-files-dropped`, composer/dropPush.ts).
   push?: boolean;
   noCwd?: boolean;
 };
@@ -101,14 +107,14 @@ type Row = {
   rss?: { base: number; peak: number; after: number };
   send?: string;
   sentBlocks?: Block[];
-  /// The prompt sent after the meanwhile-uploading file finished.
+  /// The prompt sent after the file that was uploading meanwhile finished.
   nextBlocks?: Block[];
   videoBlocks?: Block[];
-  /// Upload stages the host still held open at the end.
+  /// Upload stages the host still held open at the case's end.
   stagesLeft?: string[];
   note?: string;
-  /// Drop timing (case 8), from the drop: settled chip (send goes at once), the file on a remote
-  /// chat's machine, and chunks that crossed the page bridge.
+  /// Drop timing (case 8), each from the drop: the settled chip (a send goes at once with it), and
+  /// for a remote chat, the file on its machine; and how many chunks crossed the page bridge.
   timing?: { tileMs?: number; sendableMs?: number; deliveredMs?: number; bridgeChunks: number };
   problems: string[];
 };
@@ -120,11 +126,11 @@ type BigState = {
   begins: { at: number; name: string; size: number; token: string }[];
   cancels: { at: number; token: string }[];
   finishes: number;
-  /// The host's open upload stages by token: begin opens, finish or cancel closes.
+  /// The host's open upload stages, by token: begin opens one, finish or cancel closes it.
   stages: Record<string, string>;
   /// When each upload's finish was answered, by token.
   finishedAt: Record<string, number>;
-  /// Each createImageBitmap call (page or image worker) by source size.
+  /// Each createImageBitmap call, on the page or in the image worker, by its source's size.
   decodes: { where: string; size: number; type: string }[];
   droppedMs: number;
   sends: { at: number; text: number; attachments: { kind: string; name: string; size: number; path?: string }[] }[];
@@ -153,35 +159,37 @@ type BigWindow = Window & {
 
 await requireBrowserLane("agent-pane-attach-huge-files.test.ts", async () => {
   const MB = 1024 * 1024;
-  /// Stand-in host time per 512 KiB chunk: 300 MB takes about 15 s.
+  /// How long the stand-in host takes over each 512 KiB chunk: a 300 MB upload takes about 15 s.
   const CHUNK_MS = Number(process.env.CMUX_BIGTEST_CHUNK_MS) || 25;
-  /// Stand-in host time per 512 KiB to the chat's machine in drop timing cases (8): 300 MB takes
-  /// about 3 s, via bridge or put from its path.
+  /// The stand-in host's time per 512 KiB to the chat's machine in the drop timing cases (8): a 300 MB
+  /// file takes about 3 s, through the bridge or put from its path alike.
   const DROP_CHUNK_MS = 5;
-  /// A step (gesture, typing, click) not done in this long means the composer froze.
+  /// Any one step (a gesture, the typing, a click) not done in this long: the composer froze.
   const STEP_MS = 30_000;
-  /// A typed key lands and its work finishes within a frame (p95), never far past. The baseline row's
-  /// typing (dev React, nothing attached) is the floor; attaching may add at most KEY_ADDED_MS.
+  /// A typed key is in the prompt, and its work done, within a frame (p95) and never far past one. The
+  /// dev page's own typing (development React, nothing attached: the baseline row) is the floor: a
+  /// file attaching may add at most KEY_ADDED_MS to its p95.
   const KEY_P95_MS = 16;
   const KEY_ADDED_MS = 8;
   const KEY_MAX_MS = 50;
-  /// Longest main-thread stall while attaching (agent-pane-paste-large-screenshots), or the baseline
-  /// row's stall plus STALL_ADDED_MS.
+  /// The longest the main thread may stall while a file attaches (agent-pane-paste-large-screenshots),
+  /// or the baseline row's own stall (the same steps with nothing attached) and STALL_ADDED_MS.
   const MAX_STALL_MS = 120; // motion-allow: a stall budget, not motion
   const STALL_ADDED_MS = 50;
-  /// The tile appears this soon after paste, drop or choice.
+  /// The tile is there this soon after the paste, drop or choice.
   const TILE_MS = 100;
-  /// The + menu opens this soon after its click (round trip included).
+  /// The + menu is open this soon after its click (the click's own round trip included).
   const MENU_MS = 300;
-  /// Another message goes out this soon after Enter while the file loads.
+  /// Another message goes out this soon after Enter while the file is still loading.
   const SEND_MS = 5_000;
-  /// After the ×, the heap (after GC) is back within this of its start.
+  /// After the ×, the page's heap (after a GC) is back within this of where it started.
   const HEAP_BACK = 64 * MB;
-  /// Sixty keys so p95 is a real percentile: with twenty it is the slowest key, and one delayed key
-  /// failed the row at 25.9 ms vs a 26 ms limit (run 43386568736). KEY_MAX_MS still bounds the
-  /// slowest key.
+  /// Sixty keys, so the typing p95 is a percentile: with twenty, `quantile(keys, 0.95)` is the
+  /// slowest key, and one key a loaded runner delayed (a GC, another process) failed the row at 25.9
+  /// ms against a 26 ms limit, alone on the runner (run 43386568736). KEY_MAX_MS still bounds the
+  /// slowest key, so a real freeze fails either way.
   const TYPED = "hello while loading! every key lands while the file attaches";
-  // The editor itself, not an attachment atom (contenteditable="false").
+  // The editor itself, not an attachment atom placed in it (contenteditable="false").
   const PROMPT = COMPOSER_EDITOR;
   setDefaultTimeout(900_000);
   try {
@@ -193,7 +201,7 @@ await requireBrowserLane("agent-pane-attach-huge-files.test.ts", async () => {
   }
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
-  // Own folder per run (parallel runs must not share fixtures), removed at the end.
+  // Each run its own folder (two runs at once must not share fixtures), removed when the file ends.
   const dir = mkdtempSync(path.join(os.tmpdir(), "composer-bigtest-files-"));
 
   const MOV: BigFile = {
@@ -216,20 +224,20 @@ await requireBrowserLane("agent-pane-attach-huge-files.test.ts", async () => {
     type: "image/png",
     png: { width: 14142, height: 14142, noise: 97 },
   };
-  /// A multi-megabyte Retina screenshot that decodes: its preview is made at once.
+  /// A Retina screenshot of a few megabytes that decodes: its preview is made at once.
   const SHOT: BigFile = {
     name: "Screenshot 2026-10-26 at 09.12.44.png",
     type: "image/png",
     png: { width: 1800, height: 1200, noise: 2 },
   };
-  /// A phone photo with 72 KiB of Exif and ICC before its 12000 x 9000 frame header.
+  /// A phone photo whose Exif and ICC segments (72 KiB) come before its 12000 x 9000 frame header.
   const JPEG: BigFile = {
     name: "IMG_4032.jpg",
     type: "image/jpeg",
     jpeg: { width: 12000, height: 9000, app: 72 * 1024 },
   };
-  /// A 30 s macOS screen recording: `ftyp`, `mdat`, then `moov` at the end with the picture size,
-  /// so reading its shape needs reads at both ends.
+  /// A 30 s screen recording as macOS writes one: `ftyp`, the media (`mdat`), then `moov` at its end
+  /// with its track's picture size, so reading its shape takes reads at both ends of the file.
   const REC30: BigFile = {
     name: "Screen Recording 2026-11-18 at 09.30.12.mov",
     type: "video/quicktime",
@@ -274,7 +282,7 @@ await requireBrowserLane("agent-pane-attach-huge-files.test.ts", async () => {
         heapBudget: 300 * MB,
       })),
     ),
-    // The page holds the 100 MB text and the paste's copy; nothing more.
+    // The page holds the text itself (100 MB) and the paste's own copy; nothing more.
     ...(["paste", "drop"] as const).map((way): Case => ({
       id: `4 text 100 MB ${way} remote`,
       text: TEXT_BYTES,
@@ -314,9 +322,10 @@ await requireBrowserLane("agent-pane-attach-huge-files.test.ts", async () => {
       scenario: "jpeg-app",
     },
     // 8. Drop timing (Leo, 2026-11-18: "you can just send it instantly. Like, stop blocking."): the
-    // same 300 MB drop, without the host's push (`ask`: page asks `chat.attach.dropped`, remote streams
-    // via the bridge) and with it (`push`: paths come with the drop, remote host puts the file from its
-    // path). Same DROP_CHUNK_MS either way, so only the page's work differs.
+    // same 300 MB drop, without the host's push (`ask`: the page asks `chat.attach.dropped`, and a
+    // remote chat streams the bytes through the bridge) and with it (`push`: the paths come with the
+    // drop; a remote chat has the host put the file from its path). The stand-in host takes the same
+    // time per 512 KiB either way (DROP_CHUNK_MS), so only the page's own work differs.
     ...(["local", "remote"] as const).flatMap((mode) =>
       (["ask", "push"] as const).map((how): Case => ({
         id: `8 drop timing .mov 300 MB ${mode} ${how}`,
@@ -344,8 +353,8 @@ await requireBrowserLane("agent-pane-attach-huge-files.test.ts", async () => {
     }
   }
 
-  /// A sparse QuickTime movie: `ftyp`, `mdat` over the media, `moov` at the end whose `tkhd`
-  /// (version 0) says 2940 x 1912, like a Retina recording.
+  /// A sparse QuickTime movie of `file.size` bytes: `ftyp`, an `mdat` over the media, and a `moov` at
+  /// the end whose track header (`tkhd`, version 0) says 2940 x 1912, as a Retina screen recording.
   function recording(file: BigFile) {
     const at = path.join(dir, file.name);
     if (existsSync(at) && statSync(at).size === file.size) return;
@@ -357,7 +366,7 @@ await requireBrowserLane("agent-pane-attach-huge-files.test.ts", async () => {
     };
     const ftyp = box("ftyp", Buffer.from("qt  \0\0\0\0qt  ", "latin1"));
     const tkhd = Buffer.alloc(84);
-    // Identity matrix (16.16 a and d, 2.30 w), then width and height (16.16).
+    // The identity matrix (16.16 a and d, 2.30 w), then the width and height (16.16).
     tkhd.writeInt32BE(0x10000, 40);
     tkhd.writeInt32BE(0x10000, 56);
     tkhd.writeInt32BE(0x40000000, 72);
@@ -379,8 +388,8 @@ await requireBrowserLane("agent-pane-attach-huge-files.test.ts", async () => {
     }
   }
 
-  /// A real RGB PNG: one colour with noise rows, written row by row with zlib so no process holds
-  /// its pixels.
+  /// A real PNG (RGB): one colour with rows of noise, written row by row with zlib, so neither this
+  /// process nor the page ever holds its pixels.
   function png(file: BigFile) {
     const at = path.join(dir, file.name);
     if (existsSync(at) && statSync(at).size > 1024 * 1024) return;
@@ -415,8 +424,9 @@ os.replace(path + ".part", path)
     if (made.status !== 0) throw new Error(`could not write ${file.name}: ${made.stderr}`);
   }
 
-  /// A JPEG with APP1 (Exif) and APP2 (ICC) taking `app` bytes before the baseline SOF0 header of
-  /// `width` x `height`, then a zero scan: the size is only past 64 KiB; the body need not decode.
+  /// A JPEG whose APP1 (Exif) and APP2 (ICC) segments take `app` bytes before its baseline frame
+  /// header (SOF0) of `width` x `height`, then a scan of zeros: its size is only in the header past
+  /// the first 64 KiB, and its body need not decode.
   function jpeg(file: BigFile) {
     const { width, height, app } = file.jpeg!;
     const parts: Buffer[] = [Buffer.from([0xff, 0xd8])];
@@ -425,7 +435,7 @@ os.replace(path + ".part", path)
       head.writeUInt16BE(payload.length + 2, 2);
       parts.push(head, payload);
     };
-    // A segment holds at most 65533 bytes: Exif fills APP1, ICC the rest.
+    // One segment holds at most 65533 bytes: Exif fills APP1, ICC profiles take the rest.
     let left = app;
     for (const [marker, tag] of [
       [0xe1, "Exif\0\0"],
@@ -453,7 +463,7 @@ os.replace(path + ".part", path)
   const launch = () =>
     chromium.launch({ headless: true, args: ["--enable-precise-memory-info", "--js-flags=--max-old-space-size=4096"] });
   const rows: Row[] = [];
-  /// The baseline row: the floor for other rows' typing and stalls.
+  /// The baseline row, the floor the other rows' typing and stalls are held to.
   let baseline: Row | undefined;
   beforeAll(async () => {
     for (const file of [MOV, BIN, MP4, GB1]) sparse(file);
@@ -480,12 +490,12 @@ os.replace(path + ".part", path)
       await browser?.close();
       await vite?.close();
     } finally {
-      // Also after partial setup failure: fixtures are about 3 GB apparent.
+      // Also when setup failed part way: the sparse and generated fixtures are about 3 GB apparent.
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  /// The page's native host and in-page probes, installed before its scripts run.
+  /// The page's native host and in-page probes, before the page's own scripts run.
   function hostStub(config: {
     mode: Mode;
     known: string[];
@@ -496,7 +506,7 @@ os.replace(path + ".part", path)
     choose: string;
     workerSpy: string;
   }) {
-    /// Pushed puts the test cancelled (`chat.upload.cancel` with a put's token).
+    /// Pushed puts the test cancelled (`chat.upload.cancel` naming a put's token).
     const stopped = new Set<string>();
     const page = window as unknown as BigWindow;
     const big: BigState = {
@@ -526,21 +536,21 @@ os.replace(path + ".part", path)
       watchKeys() {},
     };
     page.__big = big;
-    // The mock daemon logs each request here (mock.ts), including session/prompt blocks.
+    // The mock daemon lists each request it takes here (mock.ts), session/prompt's blocks included.
     page.cmuxGalleryLog = [];
     // Each entry with when the daemon took it.
     page.cmuxGalleryLog.push = function (...entries) {
       for (const entry of entries) entry.at = performance.now();
       return Array.prototype.push.apply(this, entries);
     };
-    // A page decode; the image worker's go to /__bigtest/decode (decodeSpy).
+    // A decode on the page; the image worker's are reported to /__bigtest/decode (decodeSpy).
     const decode = window.createImageBitmap.bind(window);
     window.createImageBitmap = ((source: ImageBitmapSource, ...rest: unknown[]) => {
       const blob = source instanceof Blob ? source : undefined;
       big.decodes.push({ where: "page", size: blob?.size ?? -1, type: blob?.type ?? "" });
       return (decode as (...args: unknown[]) => Promise<ImageBitmap>)(source, ...rest);
     }) as typeof createImageBitmap;
-    // The image worker starts as test/support/imageWorkerSpy.ts, which reports its decodes.
+    // The image worker starts as test/support/imageWorkerSpy.ts, which reports its decodes here.
     const Started = window.Worker;
     window.Worker = class extends Started {
       constructor(url: string | URL, options?: WorkerOptions) {
@@ -559,9 +569,9 @@ os.replace(path + ".part", path)
       switch (method) {
         case "chat.attach.dropped": {
           if (big.droppedMs > 0)
-            // fixed-wait: the host's slow answer keeps a pasted file in its read phase.
+            // fixed-wait: the stand-in host's slow answer, which keeps a pasted file in its read phase.
             await new Promise((resolve) => setTimeout(resolve, big.droppedMs));
-          // Local chat: the host knows the person's files. Remote: none.
+          // A chat on this Mac: the host knows where the person's own files are. A remote one: none.
           const asked = Array.isArray(params.names) ? (params.names as string[]) : [];
           const known = config.mode === "local" ? asked.filter((name) => config.known.includes(name)) : [];
           return ok({
@@ -575,8 +585,8 @@ os.replace(path + ".part", path)
           return ok({ items: [{ path: config.choose, folder: false }] });
         case "chat.upload.begin": {
           if (typeof params.batchToken === "string" && params.batchToken.startsWith("drop-")) {
-            // A pushed drop's file is put on the chat's machine from its path: the host streams it at the
-            // same per-512 KiB time as a page chunk; no byte crosses the bridge.
+            // A pushed drop's file put on the chat's machine from its path: the host streams it, the
+            // same time per 512 KiB as a chunk the page sends, and no byte crosses the bridge.
             const put = params.batchToken;
             const name = String(params.name);
             big.begins.push({ at: performance.now(), name, size: Number(params.size), token: put });
@@ -587,7 +597,7 @@ os.replace(path + ".part", path)
                 return { ok: false, error: { code: "cancelled", message: "cancelled" } };
               }
               if (big.chunkMs > 0)
-                // fixed-wait: per-512 KiB latency to the machine, as for a chunk.
+                // fixed-wait: the stand-in host's per-512 KiB latency to the machine, as for a chunk.
                 await new Promise((resolve) => setTimeout(resolve, big.chunkMs));
             }
             big.finishes += 1;
@@ -602,13 +612,13 @@ os.replace(path + ".part", path)
           return ok({ token, size: params.size, chunkSize: 512 * 1024 });
         }
         case "chat.upload.chunk": {
-          // Counted from the base64 length; decoding would load the page being timed.
+          // Counted from the base64's length: decoding it here would load the page this test times.
           const data = typeof params.data === "string" ? params.data : "";
           const length = (data.length / 4) * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
           big.chunks.push(performance.now());
           big.bytes += length;
           if (big.chunkMs > 0)
-            // fixed-wait: per-chunk latency keeps the upload running while the test acts.
+            // fixed-wait: the stand-in host's per-chunk latency, which keeps an upload running while the test acts.
             await new Promise((resolve) => setTimeout(resolve, big.chunkMs));
           return ok({ offset: Number(params.offset) + length });
         }
@@ -697,8 +707,8 @@ os.replace(path + ".part", path)
       });
       observer.observe(document.body, { childList: true, subtree: true });
     };
-    // A typed key: keydown to text in the prompt (`landed`), to the next task (`settled`: editor and
-    // React done), and to the next frame.
+    // A typed key: from its keydown's time to its text in the prompt (`landed`), to the task after
+    // that (`settled`: the editor's and React's work for it done), and to the next frame.
     let typed: BigState["keys"][number] | undefined;
     document.addEventListener(
       "keydown",
@@ -744,7 +754,7 @@ os.replace(path + ".part", path)
   }
 
   class Frozen extends Error {}
-  /// `work`, or a Frozen failure named `label` after `ms` without it.
+  /// `work`, or a Frozen failure named `label` once `ms` pass without it.
   const step = <T>(label: string, work: Promise<T>, ms = STEP_MS): Promise<T> =>
     Promise.race([
       work,
@@ -888,7 +898,7 @@ os.replace(path + ".part", path)
         if (way === "paste")
           field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
         else {
-          // Over the prompt (text lands where dropped) or the composer (files).
+          // Over the prompt (a text drop lands where it is dropped) or the composer (files).
           const target = text ? field : document.querySelector(".acpmux-composer-box")!;
           const box = target.getBoundingClientRect();
           const init = {
@@ -937,7 +947,7 @@ os.replace(path + ".part", path)
     try {
       await step("closing the page", context.close(), 20_000);
     } catch {
-      // Renderer never answered: fresh browser for the next case.
+      // A renderer that never answers: a fresh browser for the next case.
       const stuck = browser;
       browser = await launch();
       void stuck?.close().catch(() => undefined);
@@ -945,22 +955,6 @@ os.replace(path + ".part", path)
   }
 
   const PENDING = ".acpmux-composer .acpmux-attachment-pending";
-  const USER_ROW = ".acpmux-row.acpmux-user";
-  /// Whether a sent-prompt bubble past the first `count` showed within `ms`.
-  const bubbleAfter = (page: Page, count: number, ms: number) =>
-    page
-      .waitForFunction(
-        ({ row, count }) => document.querySelectorAll(row).length > count,
-        { row: USER_ROW, count },
-        {
-          polling: 20,
-          timeout: ms,
-        },
-      )
-      .then(
-        () => true,
-        () => false,
-      );
   /// When `session/prompt` number `count` went (the page's clock), or undefined after `ms`.
   const promptAfter = (page: Page, count: number, ms: number) =>
     page
@@ -1061,8 +1055,8 @@ os.replace(path + ".part", path)
         }),
       );
     if (c.scenario === "held-wait" || c.scenario === "held-x") {
-      // 5. Enter while the pasted recording is still read (host takes `droppedMs` to name its path): the
-      // prompt waits and never goes without it once its upload starts.
+      // 5. Enter while the pasted recording is still being read (the host takes `droppedMs` to say
+      // where it is): the prompt waits for it, never going without it the moment its upload starts.
       await page.keyboard.type("what is in this recording");
       const before = await sentPrompts(page);
       await page.evaluate(() => (window as unknown as BigWindow).__big.watchTile());
@@ -1116,19 +1110,7 @@ os.replace(path + ".part", path)
       }
       const loading = page.locator(PENDING).first();
       if (!(await loading.count())) {
-        // The file went with the prompt at Enter (composer/sendBehind.ts): no tile to remove. The prompt
-        // shows as sent and reaches the agent with the file's link once the upload ends; the stage closes.
-        row.cancel = "the file went with the prompt at Enter";
-        if (!(await page.locator(USER_ROW).count())) problem("the prompt did not show as sent");
-        await page.evaluate(() => ((window as unknown as BigWindow).__big.chunkMs = 0));
-        const went = await promptAfter(page, before, 240_000);
-        if (went === undefined) problem("the prompt never went once its file was in");
-        else {
-          row.sentBlocks = await promptBlocks(page, before);
-          row.send = `shown at once; went with the file after ${((went - enter) / 1000).toFixed(1)} s`;
-          if (!uploadedLink(row.sentBlocks, name))
-            problem(`the prompt carried no link to its file: ${blocksText(row.sentBlocks)}`);
-        }
+        problem("no loading tile left to take away");
         return;
       }
       await step("the tile's ×", loading.locator(".acpmux-attachment-remove").click());
@@ -1149,8 +1131,8 @@ os.replace(path + ".part", path)
       return;
     }
     if (c.scenario === "drop-timing") {
-      // 8. From the drop: the tile, the settled chip (send goes at once) and, for remote, the file on
-      // its machine; then the prompt carries it.
+      // 8. From the drop: the tile, the settled chip (a send goes at once with it) and, for a remote
+      // chat, the file on its machine; then the prompt carries it.
       const name = c.file!.name;
       await page.evaluate(() => (window as unknown as BigWindow).__big.watchTile());
       const at = await step("the drop", gesture(page, c));
@@ -1193,8 +1175,8 @@ os.replace(path + ".part", path)
       return;
     }
     if (c.scenario === "staged-x") {
-      // 6. A pasted screenshot is its preview chip while the original streams to the session's machine:
-      // that chip's × stops the original's upload.
+      // 6. A pasted screenshot is its preview chip while its original streams to the session's
+      // machine: that chip's × stops the original's upload.
       await step("the paste", gesture(page, c));
       const staged = page.locator(
         ".acpmux-composer .acpmux-attachment-image:not(.acpmux-attachment-pending):not(.acpmux-attachment-failed)",
@@ -1461,23 +1443,16 @@ os.replace(path + ".part", path)
       }
       await step("the prompt before Enter", prompt.click());
       const before = await sentPrompts(page);
-      // Read before Enter: a file still loading leaves the strip with the prompt at Enter (it goes
-      // behind the send, composer/sendBehind.ts), so after Enter no loading tile is left to count.
-      const stillLoading = attaching && (await page.locator(PENDING).count()) > 0;
-      const bubbles = await page.locator(USER_ROW).count();
       const pressed = Date.now();
       await step("pressing Enter", page.keyboard.press("Enter"));
-      // The prompt shows as sent at once, whether its file is in yet or not (Leo, 2026-11-17: "JUST
-      // MAKE IT LOOK LIKE IT'S SENT OR JUST SEND IT"); it reaches the agent once its file is.
-      if (!(await bubbleAfter(page, bubbles, SEND_MS)))
-        problem(`the prompt did not show as sent within ${SEND_MS / 1000} s of Enter`);
+      const stillLoading = attaching && (await page.locator(PENDING).count()) > 0;
       const early = await promptAfter(page, before, stillLoading ? 1_500 : SEND_MS);
       if (!stillLoading) {
         if (early !== undefined) row.send = `sent in ${Date.now() - pressed} ms`;
         else problem(`a message with nothing loading waited: nothing went within ${SEND_MS / 1000} s of Enter`);
         if ((await sentPrompts(page)) > before) row.sentBlocks = await promptBlocks(page, before);
       } else if (early !== undefined) {
-        // Sent within the hold: right only if the file was in by then (fast upload), never without it.
+        // It went within the hold: right only when its file was in by then (a fast upload), never without it.
         row.sentBlocks = await promptBlocks(page, before);
         const second = (await probes(page)).begun.slice(beginsBefore);
         if (second.length && uploadedLink(row.sentBlocks, second[0]!.name))
@@ -1487,7 +1462,7 @@ os.replace(path + ".part", path)
           problem(`the message went without waiting for its file: ${blocksText(row.sentBlocks)}`);
         }
       } else {
-        // Held: the upload finishes (host answers at once), then the message goes with it.
+        // Held: the upload finishes (the host answers at once from here), then the message goes with it.
         await page.evaluate(() => ((window as unknown as BigWindow).__big.chunkMs = 0));
         const went = await promptAfter(page, before, 300_000);
         const second = (await probes(page)).begun.slice(beginsBefore);
@@ -1637,9 +1612,6 @@ os.replace(path + ".part", path)
     chip: number[];
     press: number[];
     sent: number[];
-    /// From Send to its bubble in the transcript, and to the composer empty of it (the sent mark is both).
-    bubble: number[];
-    cleared: number[];
     delivered?: string;
     problems: string[];
   };
@@ -1705,14 +1677,7 @@ os.replace(path + ".part", path)
       const before = await sentPrompts(page);
       const timed = await page.evaluate(
         ({ folder, type, editor, token }) =>
-          new Promise<{
-            chip?: number;
-            press?: number;
-            sent?: number;
-            bubble?: number;
-            cleared?: number;
-            failed?: string;
-          }>((resolve) => {
+          new Promise<{ chip?: number; press?: number; sent?: number; failed?: string }>((resolve) => {
             const data = new DataTransfer();
             if (folder) data.items.add(new File([], folder, { type: "" }));
             else {
@@ -1729,16 +1694,10 @@ os.replace(path + ".part", path)
                   getComputedStyle(chip).visibility !== "hidden" &&
                   chip.getBoundingClientRect().width > 0,
               );
-            const bubbled = () =>
-              [...document.querySelectorAll(".acpmux-row.acpmux-user")].some((row) => row.textContent?.includes(token));
-            const emptied = () => !document.querySelector(editor)?.textContent?.includes(token);
-            let bubble = 0;
-            let cleared = 0;
-            const sentRow = () => {
-              if (!bubble && bubbled()) bubble = performance.now();
-              if (!cleared && emptied()) cleared = performance.now();
-              return Boolean(bubble && cleared);
-            };
+            const sentRow = () =>
+              [...document.querySelectorAll(".acpmux-row.acpmux-user")].some((row) =>
+                row.textContent?.includes(token),
+              ) && !document.querySelector(editor)?.textContent?.includes(token);
             let at = 0;
             let chip = 0;
             let press = 0;
@@ -1748,8 +1707,6 @@ os.replace(path + ".part", path)
               resolve({
                 ...(chip ? { chip: chip - at } : {}),
                 ...(press ? { press: press - at } : {}),
-                ...(press && bubble ? { bubble: bubble - press } : {}),
-                ...(press && cleared ? { cleared: cleared - press } : {}),
                 ...(failed ? { failed } : { sent: performance.now() - at }),
               });
             };
@@ -1789,8 +1746,6 @@ os.replace(path + ".part", path)
       if (timed.chip !== undefined) row.chip.push(timed.chip);
       if (timed.press !== undefined) row.press.push(timed.press);
       if (timed.sent !== undefined) row.sent.push(timed.sent);
-      if (timed.bubble !== undefined) row.bubble.push(timed.bubble);
-      if (timed.cleared !== undefined) row.cleared.push(timed.cleared);
       // A chat on this Mac: the prompt reaches the agent with the file where it is, never without it.
       if (c.mode === "local" && run === 0) {
         const went = await promptAfter(page, before, 30_000);
@@ -1810,15 +1765,7 @@ os.replace(path + ".part", path)
 
   for (const c of DROP_CASES)
     test(`drop-instant: ${c.kind} ${c.mode}`, async () => {
-      const row: DropRow = {
-        id: `${c.kind} ${c.mode}`,
-        chip: [],
-        press: [],
-        sent: [],
-        bubble: [],
-        cleared: [],
-        problems: [],
-      };
+      const row: DropRow = { id: `${c.kind} ${c.mode}`, chip: [], press: [], sent: [], problems: [] };
       dropRows.push(row);
       for (let run = 0; run < DROP_RUNS; run += 1) await dropOnce(c, run, row);
       const chip = median(row.chip);
@@ -1827,8 +1774,7 @@ os.replace(path + ".part", path)
       console.log(
         `DROP-INSTANT ${row.id}: drop→chip ms ${row.chip.map((ms) => ms.toFixed(1)).join("/")} (median ${chip.toFixed(1)}); ` +
           `drop→Send ${row.press.map((ms) => ms.toFixed(1)).join("/")}; drop→sent ${row.sent.map((ms) => ms.toFixed(1)).join("/")} ` +
-          `(median ${sent.toFixed(1)}); Send→bubble ${row.bubble.map((ms) => ms.toFixed(1)).join("/")}; ` +
-          `Send→composer empty ${row.cleared.map((ms) => ms.toFixed(1)).join("/")}; delivered ${row.delivered ?? "-"}`,
+          `(median ${sent.toFixed(1)}); delivered ${row.delivered ?? "-"}`,
       );
       if (!(chip < DROP_FRAME_MS)) row.problems.push(`its chip showed ${chip.toFixed(1)} ms after the drop`);
       if (!(median(row.press) < DROP_FRAME_MS))

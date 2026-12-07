@@ -609,10 +609,10 @@ impl WindowState {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "window_scale_tests.rs"]
 mod scale_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "window_tests.rs"]
 mod tests;

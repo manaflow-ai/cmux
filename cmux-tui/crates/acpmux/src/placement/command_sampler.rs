@@ -609,7 +609,6 @@ fn boot_ticks_now() -> Option<u64> {
 
 /// One `/proc/<pid>/stat` line read: the fields after the command name (which may hold spaces
 /// and parentheses, so the last `)` ends it).
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn parse_stat(text: &str, page: u64) -> Option<Proc> {
     let rest = text.get(text.rfind(')')? + 1..)?;
     let f: Vec<&str> = rest.split_whitespace().collect();
@@ -620,7 +619,6 @@ pub fn parse_stat(text: &str, page: u64) -> Option<Proc> {
 }
 
 /// Listening TCP sockets in a `/proc/net/tcp` or `tcp6` table: inode to local port.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn parse_listening(text: &str, into: &mut HashMap<u64, u16>) {
     for line in text.lines().skip(1) {
         let f: Vec<&str> = line.split_whitespace().collect();
@@ -687,7 +685,6 @@ fn read_procs(roots: &[u32]) -> Option<Procs> {
 /// than Linux. What a move would interrupt reads it (`hub/move_interrupts.rs`, RFD 0063 item 6).
 pub fn listening_under(roots: &[u32]) -> Option<Vec<(u16, u32)>> {
     let procs = read_procs(roots)?;
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut out = Vec::new();
     #[cfg(target_os = "linux")]
     if !procs.listening.is_empty() {
@@ -730,7 +727,6 @@ impl Shadow {
                 let owned = inner.flights.values().flat_map(|f| f.procs.keys().copied());
                 agents.chain(owned).collect::<BTreeSet<_>>().into_iter().collect()
             };
-            #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
             let mut procs = read_procs(&roots)?;
             #[cfg(target_os = "linux")]
             if !procs.listening.is_empty() {
@@ -750,6 +746,6 @@ impl Shadow {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "command_sampler_tests.rs"]
 mod tests;

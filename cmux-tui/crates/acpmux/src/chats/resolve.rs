@@ -189,6 +189,6 @@ pub fn find_on_disk(
     None
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "resolve_tests.rs"]
 mod tests;

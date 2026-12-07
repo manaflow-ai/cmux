@@ -364,6 +364,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "stream_reply_segment_tests.rs"]
 mod reply_segment_tests;

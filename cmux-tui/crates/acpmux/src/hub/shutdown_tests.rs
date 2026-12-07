@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A restart hands a running turn to the next daemon (`shutdown.rs`): the old daemon writes no end
 //! of its own for it, whether the shutdown took the turn or its end was already under way, so the
 //! next daemon finds the turn cut and continues it (`restart_resume.rs`).

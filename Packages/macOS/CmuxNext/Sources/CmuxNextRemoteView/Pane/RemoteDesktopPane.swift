@@ -106,11 +106,7 @@ public final class RemoteDesktopPane {
         view.video.install(self.presenter)
         view.video.scaling = scaling
         view.capture.controller.sink = inputSink
-        view.capture.controller.onReleaseKeyboard = { [weak view] in
-            view?.capture.releaseKeyboard()
-            // ⌃⌥⎋ hands the keyboard back: the person is leaving the desktop, so a faded bar comes back.
-            view?.revealToolbarAfterRelease()
-        }
+        view.capture.controller.onReleaseKeyboard = { [weak view] in view?.capture.releaseKeyboard() }
         view.capture.controller.onInput = { [weak self] in self?.handlers.personInput() }
         self.presenter.onFrameSize = { [weak self] size in
             self?.view.video.setFramePixels(size)

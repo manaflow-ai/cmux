@@ -17,13 +17,6 @@
 //!   the user manager keeps no unit per finished session.
 //! - `acpmuxhosts.slice` gets its total as a runtime drop-in (`session_scope::limit_slice`) when
 //!   the watcher starts.
-//! - A session's background task scopes (`acpmux-agent-host-*.scope`) join one more slice inside
-//!   it, `acpmuxsessions-<id>-tasks.slice` ([`tasks_slice_name`]), at the session's total less
-//!   `HARNESS_RESERVE`, less the share Claude Code's tool cgroup beside them gets
-//!   (`session_budget::tasks_room`, [`tasks_total`]). Each task scope had that ceiling on its own before, so
-//!   two of them filled the session slice together and the kernel ended processes across it (p4's
-//!   census, 2026-11-29: 68 kills at a session slice's cap in 10 h on 23 slots, vm-75b809b6 4 of 4
-//!   by two task scopes). Now the tasks share the ceiling and the harness keeps its reserve.
 //! - Off: all three session total knobs 0 (no per-session slice); `ACPMUX_HOSTS_*` 0 each.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
@@ -44,21 +37,6 @@ pub(crate) const MAX_SLICES: usize = 4096;
 pub(crate) fn slice_name(session: &str) -> Option<String> {
     let key: String = session.chars().filter(char::is_ascii_alphanumeric).take(64).collect();
     (!key.is_empty()).then(|| format!("{PREFIX}{key}.slice"))
-}
-
-/// The slice inside `session`'s slice that all its background task scopes join ([`tasks_total`]).
-pub(crate) fn tasks_slice_name(session: &str) -> Option<String> {
-    slice_name(session).map(|s| s.replace(".slice", "-tasks.slice"))
-}
-
-/// The ceiling all of a session's task scopes share, from the session's `total`: the room left
-/// after `HARNESS_RESERVE` (at most half) and Claude Code's tool cgroup
-/// (`session_budget::tasks_room`), so tasks and tools together never take the room the harness
-/// runs in. CPU and task counts stay the session slice's. Off (no group) when the total has no
-/// memory.
-pub(crate) fn tasks_total(total: &Total) -> Total {
-    let memory_max = crate::session_budget::tasks_room(total.memory_max);
-    Total { memory_max, tasks_max: None, cpu_quota: 0 }
 }
 
 /// The `busctl` arguments that make the transient `slice` with `total`.
@@ -140,36 +118,14 @@ fn exists(slice: &str) -> bool {
         })
 }
 
-/// The slice a background task of `session` joins: its tasks slice ([`tasks_slice_name`]) inside
-/// its session slice, both made here, with the daemon's limits and no profile env, each bounded by
-/// `wait`. The session slice alone when the tasks slice is off or not made; None when neither is.
+/// [`ensure_blocking`] for an async caller (a background task's placement), with the daemon's
+/// limits and no profile env, bounded by `wait`.
 #[cfg(target_os = "linux")]
 pub(crate) async fn ensure(session: &str, wait: Duration) -> Option<String> {
     let total = session_total(&BTreeMap::new(), crate::session_scope::daemon_limits());
     let slice = slice_name(session).filter(|_| total.on())?;
-    if !start(&slice, &total, wait).await {
-        tracing::warn!("could not make {slice}: the task shares no total");
-        return None;
-    }
-    let tasks = tasks_total(&total);
-    match tasks_slice_name(session).filter(|_| tasks.on()) {
-        Some(group) if start(&group, &tasks, wait).await => Some(group),
-        Some(group) => {
-            tracing::warn!("could not make {group}: the task's ceiling is its own only");
-            Some(slice)
-        }
-        None => Some(slice),
-    }
-}
-
-/// Makes the transient `slice` with `total` (or finds it made), bounded by `wait`.
-#[cfg(target_os = "linux")]
-async fn start(slice: &str, total: &Total, wait: Duration) -> bool {
-    let Some(busctl) =
-        crate::agent_host::scope::BUSCTL.iter().find(|p| std::path::Path::new(p).is_file())
-    else {
-        return false;
-    };
+    let busctl =
+        crate::agent_host::scope::BUSCTL.iter().find(|p| std::path::Path::new(p).is_file())?;
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
     let env = crate::agent_host::scope::busctl_env(
@@ -180,7 +136,7 @@ async fn start(slice: &str, total: &Total, wait: Duration) -> bool {
     let output = tokio::time::timeout(
         wait,
         tokio::process::Command::new(busctl)
-            .args(busctl_args(slice, total))
+            .args(busctl_args(&slice, &total))
             .env_clear()
             .envs(env)
             .stdin(std::process::Stdio::null())
@@ -189,14 +145,15 @@ async fn start(slice: &str, total: &Total, wait: Duration) -> bool {
             .kill_on_drop(true)
             .output(),
     )
-    .await;
-    let Ok(Ok(output)) = output else { return false };
+    .await
+    .ok()?
+    .ok()?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     if output.status.success() || already_exists(&stderr) {
-        return true;
+        return Some(slice);
     }
-    tracing::warn!("could not make {slice}: {}", stderr.trim());
-    false
+    tracing::warn!("could not make {slice} ({}): the task shares no total", stderr.trim());
+    None
 }
 
 /// No session slices off Linux.
@@ -254,8 +211,7 @@ impl Sweep {
     }
 }
 
-/// Each session slice under `manager` (`session_disk::manager_dir`) and whether it holds a scope,
-/// itself or in its tasks slice.
+/// Each session slice under `manager` (`session_disk::manager_dir`) and whether it holds a scope.
 pub(crate) fn session_slices(manager: &str) -> Vec<(String, bool)> {
     let dir = format!("{manager}/{}", crate::session_scope::SESSIONS_SLICE);
     let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
@@ -265,22 +221,12 @@ pub(crate) fn session_slices(manager: &str) -> Vec<(String, bool)> {
         .filter(|n| n.starts_with(PREFIX) && n.ends_with(".slice"))
         .take(MAX_SLICES)
         .map(|n| {
-            let busy = holds_scope(&format!("{dir}/{n}"), 1);
+            let busy = std::fs::read_dir(format!("{dir}/{n}")).is_ok_and(|mut d| {
+                d.any(|e| e.is_ok_and(|e| e.file_name().to_string_lossy().ends_with(".scope")))
+            });
             (n, busy)
         })
         .collect()
-}
-
-/// Whether the cgroup directory `dir` holds a scope, or a slice `depth` levels down does.
-fn holds_scope(dir: &str, depth: u8) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else { return false };
-    entries.flatten().any(|e| {
-        let name = e.file_name().to_string_lossy().into_owned();
-        name.ends_with(".scope")
-            || (depth > 0
-                && name.ends_with(".slice")
-                && holds_scope(&format!("{dir}/{name}"), depth - 1))
-    })
 }
 
 /// Stops the session slice `slice` (`StopUnit`), bounded. Blocking.
@@ -328,6 +274,6 @@ pub(crate) fn limit_hosts_slice(total: &Total) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "session_total_tests.rs"]
 mod tests;

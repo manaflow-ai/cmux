@@ -19,7 +19,7 @@
 //!
 //! Reads never wake (RFD 0144, "A read never wakes a VM"): when the shell says it serves the chat
 //! without the machine (`readsWithoutWake`: the daemon's copy of a peer chat, `_acpmux/peer_snapshot`,
-//! behind the hidden `cloud.openWithoutWake`, default on since cmux#66354), opening or unlocking onto that chat is
+//! behind the hidden `cloud.openWithoutWake`, default off), opening or unlocking onto that chat is
 //! a glance, not a wake. A terminal still wakes (it needs a process), and so does the composer's
 //! first keystroke (the typing prewarm), which is where work starts.
 //!
@@ -51,8 +51,6 @@ pub const IDLE_BOUND_MS: u64 = 30_000;
 pub enum Signal {
     /// The app or the machine's chat became key / visible.
     Focus,
-    /// The person clicked or focused the chat composer.
-    ComposerFocus,
     /// A terminal on that machine opened.
     Terminal,
     /// The phone unlocked with that machine's chat in front.

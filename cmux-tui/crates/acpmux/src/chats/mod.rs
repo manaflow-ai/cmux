@@ -702,16 +702,16 @@ pub fn change_value(numbered: &SeqChange) -> Value {
 }
 
 // What one activity change costs a chat window at 100, 1,000 and 3,000 chats (manual).
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 
 // What one appended transcript line costs the chats page's text, god chat and small (manual;
 // it reads Linux's `/proc/self/io`).
-#[cfg(all(test, acpmux_tests_rest, target_os = "linux"))]
+#[cfg(all(test, target_os = "linux"))]
 #[path = "follow_bench.rs"]
 mod follow_bench;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "parse_key_tests.rs"]
 mod parse_key_tests;

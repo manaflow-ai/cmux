@@ -1,7 +1,6 @@
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextSettings
-import CmuxNextTabs
 import CmuxNextWorkspaceNaming
 
 /// The app's sources for workspace auto-naming (hq#1957, CmuxNextWorkspaceNaming).

@@ -308,7 +308,6 @@ pub async fn connect_local_inner(
             &request,
             connected,
             Some(socket),
-            None,
             timeline,
             observer,
         )

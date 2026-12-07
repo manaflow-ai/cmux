@@ -196,44 +196,6 @@ import Testing
         #expect(readiness.isKeyed("vm_spare", scope: ["user_a", "team_a"], instance: "run-1"))
     }
 
-    /// cloudchat ccs 46309451110: the warm's answer primes a spare before its daemon is up, so that key ahead misses, and the
-    /// platform's `cloud.spare.ready` a few seconds later used to fall inside ``CloudSpareReadiness/keyRetry``: the spare was
-    /// claimed unkeyed and its start paid approvals.key 3.5 s. A ready prime tries again at once.
-    @Test func theSparesReadyEventKeysAtOnceAfterAMiss() async {
-        let world = World(), readiness = CloudSpareReadiness(world.dependencies())
-        let clock = ContinuousClock.now
-        readiness.now = { clock }
-        world.answer = nil
-        readiness.prime("vm_spare", team: "team_a", dials: true)
-        await readiness.settled("vm_spare")
-        world.answer = "run-1"
-        readiness.prime("vm_spare", ready: true)
-        await readiness.settled("vm_spare")
-        #expect(world.keys == ["vm_spare", "vm_spare"])
-        #expect(readiness.isKeyed("vm_spare", scope: ["user_a", "team_a"], instance: "run-1"))
-    }
-
-    /// A ready event while the warm's prime still keys (and misses) primes once more when it ends.
-    @Test func aReadyEventDuringAPrimePrimesAgainAfterIt() async {
-        let world = World(), readiness = CloudSpareReadiness(world.dependencies())
-        let clock = ContinuousClock.now
-        readiness.now = { clock }
-        let (gate, open) = AsyncStream.makeStream(of: Void.self)
-        world.keyGate = gate
-        world.during = { world.answer = world.keys.count >= 2 ? "run-1" : nil } // the first key misses, the second keys
-        readiness.prime("vm_spare", team: "team_a", dials: true)
-        var begun = world.keysBegun.makeAsyncIterator()
-        _ = await begun.next()
-        readiness.prime("vm_spare", ready: true)
-        world.keyGate = nil
-        open.yield(); open.finish()
-        await readiness.settled("vm_spare")
-        _ = await begun.next()
-        await readiness.settled("vm_spare")
-        #expect(world.keys == ["vm_spare", "vm_spare"])
-        #expect(readiness.isKeyed("vm_spare", scope: ["user_a", "team_a"], instance: "run-1"))
-    }
-
     @Test func aResetForgetsAMissedKeySoTheNextAccountIsKeyedAtOnce() async {
         let world = World(), readiness = CloudSpareReadiness(world.dependencies())
         world.answer = nil

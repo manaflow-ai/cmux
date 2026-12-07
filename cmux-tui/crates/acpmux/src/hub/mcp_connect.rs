@@ -32,8 +32,6 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
-mod mcp_listed;
-
 pub(super) const ASK_TTL: Duration = Duration::from_secs(15 * 60);
 const MAX_REASON_CHARS: usize = 300;
 const MAX_INPUT_CHARS: usize = 2048;
@@ -450,7 +448,7 @@ fn write_file(path: &std::path::Path, bytes: &[u8], mode: u32) -> std::io::Resul
     crate::home_fs::rename(&tmp, path)
 }
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::{Hub, write_file};
     use crate::agent_tools::write_private;
