@@ -303,7 +303,8 @@
               "ui.animations.cursor",
               "ui.animations.indicators",
               "ui.animations.feedback",
-              "ui.animations.web"
+              "ui.animations.web",
+              "ui.haptics.dragReorder"
             ],
             "title" : {
               "key" : "settings.group.motion",
@@ -1924,6 +1925,7 @@
               "cloud.newWorkspacesInCloud",
               "cloud.newWorkspaceFolder",
               "cloud.useMyGitHubLogin",
+              "cloud.githubAuthMode",
               "cloud.defaultImage",
               "cloud.defaultMachineSize",
               "cloud.agentsStartWithoutAsking",
@@ -19446,7 +19448,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.cloudWorkspaces",
@@ -19454,7 +19456,7 @@
       },
       "help" : {
         "key" : "settings.cloud.useMyGitHubLogin.help",
-        "text" : "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine."
+        "text" : "Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine."
       },
       "kept_on_reset_all" : false,
       "key" : "cloud.useMyGitHubLogin",
@@ -19571,6 +19573,173 @@
       "title" : {
         "key" : "settings.cloud.useMyGitHubLogin",
         "text" : "Use My GitHub Login on Cloud Machines"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "unset",
+        "app",
+        "local",
+        "none"
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.cloudGithubAuthModeUnset",
+            "text" : "Not Set"
+          },
+          "value" : "unset"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.cloudGithubAuthModeApp",
+            "text" : "cmux GitHub App"
+          },
+          "value" : "app"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.cloudGithubAuthModeLocal",
+            "text" : "Local GitHub Login (Fallback)"
+          },
+          "value" : "local"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.cloudGithubAuthModeNone",
+            "text" : "None"
+          },
+          "value" : "none"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "unset",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.cloudWorkspaces",
+        "text" : "Cloud Workspaces"
+      },
+      "help" : {
+        "key" : "settings.cloud.githubAuthMode.help",
+        "text" : "How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "cloud.githubAuthMode",
+      "keywords" : [
+        "cloud",
+        "github",
+        "auth",
+        "login",
+        "app",
+        "local",
+        "mode",
+        "onboarding"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "cloud",
+        "githubAuthMode"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "machines",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:cloud.githubAuthMode"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.cloud.githubAuthMode",
+        "text" : "Cloud GitHub Auth Mode"
       },
       "validation" : "portable"
     },
@@ -24327,7 +24496,7 @@
       },
       "help" : {
         "key" : "settings.mobile.allowIPhoneConnections.help",
-        "text" : "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once."
+        "text" : "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once."
       },
       "kept_on_reset_all" : false,
       "key" : "mobile.allowIPhoneConnections",
@@ -24454,7 +24623,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : false,
+      "default" : true,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.mobile",
@@ -24866,7 +25035,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : false,
+      "default" : true,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.mobile",
@@ -61029,6 +61198,147 @@
       "title" : {
         "key" : "settings.ui.animations.web",
         "text" : "Animate cmux Web Pages"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.motion",
+        "text" : "Motion"
+      },
+      "help" : {
+        "key" : "settings.ui.haptics.dragReorder.help",
+        "text" : "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "ui.haptics.dragReorder",
+      "keywords" : [
+        "haptic",
+        "haptics",
+        "trackpad",
+        "tick",
+        "tactile",
+        "feedback",
+        "drag",
+        "reorder",
+        "sidebar",
+        "tabs",
+        "model picker"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "ui",
+        "haptics",
+        "dragReorder"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "appearance",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:ui.haptics.dragReorder"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.ui.haptics.dragReorder",
+        "text" : "Drag-to-Reorder Haptics"
       },
       "validation" : "portable"
     },

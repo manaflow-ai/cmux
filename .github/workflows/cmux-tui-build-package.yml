@@ -70,10 +70,10 @@ on:
         default: true
         type: boolean
       # The nightly tree's caller (cmux-tui-artifacts.yml) sets it: plan-build and package take the nightly's
-      # reserved cmux-gcp-nightly-x64 on attempt 1, so no pull request job queues ahead of them (RFD 0021,
-      # route by need). Every other caller leaves it false and keeps cmux-linux.
+      # reserved cmux-need-xl (or vars.CMUX_TUI_NIGHTLY_RUNNER) on every attempt, so no pull request job
+      # queues ahead of them (RFD 0021, route by need). Every other caller leaves it false and keeps cmux-linux.
       nightly_runner:
-        description: "Run plan-build and package on the nightly's reserved Linux label (attempt 1)"
+        description: "Run plan-build and package on the nightly's reserved Linux label"
         required: false
         default: false
         type: boolean
@@ -126,7 +126,7 @@ on:
         default: ""
         type: string
       linux_fat_runner:
-        description: "Optional label for the legs that take LINUX_FAT_RUNNER (default cmux-gcp-build-jit-x64)"
+        description: "Optional label for the legs that take LINUX_FAT_RUNNER (default cmux-need-build-l)"
         required: false
         default: ""
         type: string
@@ -242,7 +242,7 @@ jobs:
     # Skipped when the caller passes targets_matrix: cmux-machine-channel.yml's plan job computes it with the same
     # script, so this 6-second job's pool-queue wait (p50 3.2 min, max 10.7, 2026-11-29) is off the channel's path.
     if: inputs.targets_matrix == ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
@@ -281,15 +281,15 @@ jobs:
           # giant crates compile at once (cmux-machine-channel.yml build-x86_64).
           # 2026-12-01: the thin and fat legs take cmux-owned-build-x64, a slot on our own boxes whose slot memory is 24G or
           # more (cmuxterm-hq pool.sh registers it from cmux-runner-pool-slot-mem-max).
-          # The tree legs had waited about 40 min for one of the 4 cmux-gcp-build-jit-x64 VMs (cmux-tui-artifacts run
+          # The tree legs had waited about 40 min for one of the 4 cmux-need-build-l VMs (cmux-tui-artifacts run
           # 46557752975, queued 02:01Z, started 02:40-02:46Z) while the nightly's signer waited on that tree. Leo: "STOP
           # constanly routing to GCP". vars.CMUX_TUI_FAT_RUNNER overrides the label without a pull request.
-          # Before: the thin legs took cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
-          # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
+          # Before: the thin legs took cmux-need-build-l (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
+          # one-shot. On cmux-need-secret-nightly the runner pool ran them as one-shots beside a busy pool VM's slots when no
           # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
           # Cloud machine channel fell 64 min behind (goal fix-running-cloud-channel, bound 60).
           # The fat legs (both musl targets and the macOS cross legs, on the nightly path) take it too, for the same
-          # reason: as one-shots on cmux-gcp-nightly-jit-x64 cmux-tui-artifacts run 46250330728 (nightly-next 6e5f123e,
+          # reason: as one-shots on cmux-need-secret-nightly cmux-tui-artifacts run 46250330728 (nightly-next 6e5f123e,
           # 2026-11-29) built x86_64 musl's cargo group 1 in 2329 s on cmux-oneshot-w1c-0232 against 1503 s for
           # aarch64 musl on its own nj VM, and the aarch64-apple-darwin cross leg was still building 70 min in on
           # cmux-oneshot-c1a-0179. The NIGHTLY signer waits for that tree: nightly-next trees took 77-117 min
@@ -1405,28 +1405,8 @@ jobs:
             cp "cmux-tui/target/${{ matrix.target }}/release/cmux-agent-screen-detection${{ matrix.ext }}" \
               "dist/cmux-agent-screen-detection-${{ matrix.target }}${{ matrix.ext }}"
           fi
-          if [[ -n "${{ matrix.compatibility_target }}" ]]; then
-            cp "$binary" "dist/cmux-tui-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$hook_binary" "dist/cmux-tui-hook-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$acpmux_binary" "dist/cmux-tui-acpmux-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$app_host_binary" "dist/cmux-tui-app-host-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            if [[ -n "$cloud_server_binary" ]]; then
-              cp "$cloud_server_binary" "dist/cmux-tui-cloud-server-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$browser_host_binary" ]]; then
-              cp "$browser_host_binary" "dist/cmux-tui-browser-host-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$terminal_host_binary" ]]; then
-              cp "$terminal_host_binary" "dist/cmux-tui-host-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$holder_binary" ]]; then
-              cp "$holder_binary" "dist/cmux-tui-holder-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$agent_detector_binary" ]]; then
-              cp "$agent_detector_binary" "dist/cmux-tui-agent-screen-detection-${{ matrix.compatibility_target }}"
-            fi
-            cp "$relay_binary" "dist/cmux-relay-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-          fi
+          # The -unknown-linux-gnu names are the same bytes as the musl ones: the artifact carries each
+          # binary once and every publisher recreates the gnu copies (scripts/ci/restore-linux-gnu-copies.sh).
           ls -la dist
 
       # Prune and record the warm target only after "Stage binary" has copied every binary out
@@ -1681,7 +1661,7 @@ jobs:
     # Only trusted NEXT pushes receive this bucket's write credentials.
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && 'next-cache-writer' || '' }}
     continue-on-error: ${{ inputs.windows_optional }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 60
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -2063,7 +2043,7 @@ jobs:
     continue-on-error: true
     # Only trusted NEXT pushes receive this bucket's write credentials.
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && 'next-cache-writer' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 60
     env:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
@@ -2162,7 +2142,7 @@ jobs:
         needs.build.result == 'success' &&
         (!inputs.include_windows || needs.build-windows.result == 'success')
       }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read

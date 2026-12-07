@@ -6027,7 +6027,7 @@
     },
     "mobile.allowIPhoneConnections" : {
       "default" : true,
-      "description" : "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once.",
+      "description" : "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once.",
       "title" : "Allow iPhone Connections",
       "type" : "boolean"
     },
@@ -6044,13 +6044,13 @@
       "type" : "boolean"
     },
     "mobile.siteDataHandoff" : {
-      "default" : false,
+      "default" : true,
       "description" : "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.",
       "title" : "Share Cookies and Site Data on iPhone",
       "type" : "boolean"
     },
     "mobile.startFromPhone" : {
-      "default" : false,
+      "default" : true,
       "description" : "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep.",
       "title" : "Let Your Phone Start cmux",
       "type" : "boolean"
@@ -8561,6 +8561,12 @@
       ],
       "title" : "Calm Mode",
       "type" : "string"
+    },
+    "ui.haptics.dragReorder" : {
+      "default" : true,
+      "description" : "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad.",
+      "title" : "Drag-to-Reorder Haptics",
+      "type" : "boolean"
     },
     "ui.paneAnimations" : {
       "default" : true,

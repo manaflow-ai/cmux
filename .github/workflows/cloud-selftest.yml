@@ -15,6 +15,14 @@ name: Cloud self-test (stub accounts on staging)
 # The model is the shared stub on each machine's loopback (no provider login). Production is refused by the script.
 
 on:
+  # GitHub dispatches a workflow only once it is registered: from the default branch (main), or by a run of it.
+  # This file is only on feat-cmux-next, so `gh workflow run cloud-selftest.yml` answered HTTP 404 (GET
+  # /actions/workflows/cloud-selftest.yml: Not Found, 2026-12-06). A push of this file registers it; the job skips on
+  # push (tests/test_ci_workflows_registered.py; cloud-move-matrix.yml registers the same way).
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/cloud-selftest.yml
   workflow_dispatch:
     inputs:
       scenarios:
@@ -33,11 +41,15 @@ concurrency:
   group: cloud-selftest-${{ github.ref }}
   cancel-in-progress: false
 
+# Every job loads the API call log (tests/test_ci_api_call_log_bootstrap.py); the value is ci.yml's.
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   selftest:
     # The dev project's server key goes only to feat-cmux-next's own reviewed code.
-    if: github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux'
-    runs-on: cmux-linux
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux'
+    runs-on: cmux-linux # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment: cloud-vm-staging
     timeout-minutes: 60
     steps:

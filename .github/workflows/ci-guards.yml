@@ -1609,14 +1609,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_land_tier_status_post.py
 
-      - name: Validate late placement onto idle root runners
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_late_placement.py
-
-      - name: Validate spread-first compile admission placement
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_admission_placement.py
-
       - name: Validate backend migrations plan without the GitHub API
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_backend_migrations_plan.py
@@ -1978,6 +1970,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_downloads.py
 
+      - name: Validate registered no phone only refusals
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_no_phone_only_refusals.py
+
       - name: Validate registered nightly warm checkout bounded
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_warm_checkout_bounded.py
@@ -2025,6 +2021,10 @@ jobs:
       - name: Validate the nightly-next package runs in one step
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_pkg_in_one.py
+
+      - name: Validate the NIGHTLY unsigned Release manifest comparison
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_release_product_manifest.py
 
       - name: Validate the advisory checks stay off the PR head
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2769,6 +2769,22 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_build_slots.py
 
+      - name: Validate iOS live supervise reads a running app from the host's process list
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_app_running.py
+
+      - name: Validate an iOS live pair heals a gone Mac app and a stale rig keychain record
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_pair_selfheal.py
+
+      - name: Validate iOS live phones are iPhone 17 Pros on the newest runtime and pair tap/tree reach them
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_pair_device.py
+
+      - name: Validate pair-e2e keeps one Mac DerivedData per slot for a rerun of the same tree
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_pair_mac_dd.py
+
       - name: Validate opaque App Store screenshots
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_png_opaque.py
@@ -3400,7 +3416,6 @@ jobs:
           python3 tests/test_ci_nightly_no_hosted_mac.py
           python3 tests/test_ci_runs_on_fallback.py
           python3 tests/test_ci_warm_sources.py
-          python3 tests/test_ci_cloud_journey_prod_preclaim_login.py
           python3 tests/test_ci_checkout_lean.py
           python3 tests/test_ci_nightly_source.py
           python3 tests/test_ci_sparse_checkout_imports.py

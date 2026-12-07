@@ -27,11 +27,11 @@ extension LiveCoordinator {
             guard let self, let session, !session.macID.isEmpty else { return }
             switch signal {
             case .phase(let phase):
-                self.incidents.link(macID: session.macID, name: session.name, Self.incidentState(phase))
+                self.incidents.link(macID: session.macID, name: session.name, Self.incidentState(phase), path: Self.ledgerPath(phase))
             case .dropped(let reason):
                 self.incidents.dropped(macID: session.macID, reason: reason)
-            case .dialFailed(let reason):
-                self.incidents.dialFailed(macID: session.macID, reason: reason)
+            case .dialFailed(let reason, let code):
+                self.incidents.dialFailed(macID: session.macID, reason: reason, code: code)
             case .kept:
                 self.linkKept(session)
             }
@@ -169,6 +169,12 @@ extension LiveCoordinator {
             ])
         }
         session.workspaces.onNotification = { [weak session] post in session?.terminalFeed.notificationPosted(post) }
+        // The Mac closed a tab or workspace: noted before the list without it, so a screen on it
+        // lands at once and says so (`ClosedLedger`), where a list merely missing it is held.
+        session.workspaces.onClosed = { [weak self, weak session] closes, exited in
+            guard let self, let session, self.sessions[session.macID] === session else { return }
+            self.store.noteClosed(macID: session.macID, tabs: closes.tabs, workspaces: closes.workspaces, exited: exited)
+        }
         // cmux on the Mac is still starting (the cold Mac app, T16): the list says so and waits.
         session.workspaces.onMacStarting = { [weak self, weak session] starting in
             guard let self, let session else { return }
@@ -341,6 +347,7 @@ extension LiveCoordinator {
         guard session.currentLink === link, sessions[macID] === session else { return }
         // Served: allowed, also by a Mac that predates pairing or a phone without keys.
         if macAccess[macID] != .allowed { macAccess[macID] = .allowed }
+        PhoneSurfaceLatency.linkServed(link)  // samples of the feature surfaces are tagged with how this link travels
         for relay in session.cloudChats.values { relay.bind(link) }
         #if DEBUG
         UploadProbe.start(on: link, macName: session.name)  // the pair-e2e rig's upload leg; inert without its launch argument
@@ -1759,6 +1766,12 @@ extension LiveCoordinator {
         case .waiting(let transport, _, let reason, _): .trying(transport: transport.rawValue, reason: reason, newDial: false)
         case .connected(let transport, _, _): .connected(transport: transport.rawValue)
         }
+    }
+
+    /// A connected link's path as the connection ledger reads it (`LinkPathKind`'s raw value).
+    nonisolated static func ledgerPath(_ phase: LinkMachine.Phase) -> String? {
+        if case .connected(_, let path, _) = phase { return path.rawValue }
+        return nil
     }
 
     /// The kind of network a path description names (`en0,pdp_ip0 via …`): its preferred interface.
