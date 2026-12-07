@@ -31,8 +31,10 @@ fn as_an_older_build_left_it(registry: &WorkspaceRegistry) {
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    let tx = db.unchecked_transaction().unwrap();
-    for (segment_id, bytes, codec, content) in packs {
+    for (index, (segment_id, bytes, codec, content)) in packs.into_iter().enumerate() {
+        // A transaction for each segment, and the syncer's checkpoint now and then: one transaction of
+        // gigabytes would be gigabytes of write-ahead log.
+        let tx = db.unchecked_transaction().unwrap();
         let json =
             segment_codec::decode(&codec, &content, usize::try_from(bytes).unwrap()).unwrap();
         let records =
@@ -46,9 +48,16 @@ fn as_an_older_build_left_it(registry: &WorkspaceRegistry) {
             )
             .unwrap();
         }
+        tx.execute(
+            "DELETE FROM journal_segment_reducer_packs WHERE segment_id = ?1",
+            [&segment_id],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        if index % 16 == 0 {
+            registry.connection.request_flush();
+        }
     }
-    tx.execute("DELETE FROM journal_segment_reducer_packs", []).unwrap();
-    tx.commit().unwrap();
 }
 
 /// What the move did.
@@ -161,6 +170,39 @@ fn rows_of_an_older_build_move_into_packs_and_the_reads_stay_the_same() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// Free space the large test leaves on its disk: it stops before it takes more.
+const LARGE_TEST_FREE_GIB: u64 = 40;
+
+/// Whole GiB free on the disk of `path`.
+#[cfg(unix)]
+fn free_gib(path: &Path) -> u64 {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: statvfs fills the zeroed struct it is given for a NUL-terminated path.
+    let stat = unsafe {
+        let mut stat: libc::statvfs = std::mem::zeroed();
+        assert_eq!(libc::statvfs(path.as_ptr(), &mut stat), 0, "statvfs failed");
+        stat
+    };
+    (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64) >> 30
+}
+
+#[cfg(not(unix))]
+fn free_gib(_path: &Path) -> u64 {
+    u64::MAX
+}
+
+/// Stop the large test while the disk still has [`LARGE_TEST_FREE_GIB`].
+fn keep_the_disk(root: &Path, at: &str) {
+    let free = free_gib(root);
+    if free < LARGE_TEST_FREE_GIB {
+        let _ = fs::remove_dir_all(root);
+        panic!(
+            "{at}: {free} GiB free, under {LARGE_TEST_FREE_GIB}: the test stops and removes its data"
+        );
+    }
+}
+
 /// Copy the whole write-ahead log into the registry file, so the file's size is the registry's.
 fn checkpoint_all(registry: &WorkspaceRegistry) {
     let copied =
@@ -230,6 +272,8 @@ fn a_multi_gigabyte_table_of_legacy_rows_moves_into_packs_in_short_steps() {
         .unwrap_or(2_048);
     let records = mib * 1024 * 1024 / (RECORD_TEXT_BYTES + 400);
     let root = std::env::temp_dir().join(format!("cmux-reducer-packs-large-{}", new_uuid_v4()));
+    fs::create_dir_all(&root).unwrap();
+    keep_the_disk(&root, "before the start");
     let mut registry = WorkspaceRegistry::open(&root, "reducer-packs").unwrap();
     let path = registry.session_journal_database_path().unwrap();
     let file_bytes = || fs::metadata(&path).unwrap().len();
@@ -248,6 +292,7 @@ fn a_multi_gigabyte_table_of_legacy_rows_moves_into_packs_in_short_steps() {
         // syncer checkpoint (no answered request does it in this test).
         while registry.incremental_journal_vacuum(16_384).unwrap() {}
         registry.connection.request_flush();
+        keep_the_disk(&root, "while building");
     }
     let packed_file = file_bytes();
     let packed_bytes =
@@ -266,11 +311,13 @@ fn a_multi_gigabyte_table_of_legacy_rows_moves_into_packs_in_short_steps() {
         built.elapsed()
     );
 
+    keep_the_disk(&root, "before the move");
     let wal_before = registry.connection.wal_frame_bytes();
     let started = Instant::now();
     // A stop in the middle: the move goes on from the oldest row left.
     let mut moved = move_into_packs(&registry, 500);
     drop(registry);
+    keep_the_disk(&root, "in the middle of the move");
     let registry = WorkspaceRegistry::open(&root, "reducer-packs").unwrap();
     let wal_before_reopen = registry.connection.wal_frame_bytes();
     let rest = move_into_packs(&registry, usize::MAX);
@@ -302,7 +349,7 @@ fn a_multi_gigabyte_table_of_legacy_rows_moves_into_packs_in_short_steps() {
          wal_frame_bytes_after_the_restart={wal_bytes} (before it: {wal_before} at its start) \
          pack_bytes={} free_pages_after={free_pages} ({} bytes) registry_file_bytes={moved_file}; \
          vacuum: {vacuum_steps} steps in {:?}, longest {longest_vacuum:?}, \
-         registry_file_bytes={}",
+         registry_file_bytes={} wal_file_high_water_bytes={}",
         moved.holds,
         moved.longest_hold,
         moved.packs,
@@ -312,6 +359,7 @@ fn a_multi_gigabyte_table_of_legacy_rows_moves_into_packs_in_short_steps() {
         free_pages * page_bytes,
         vacuum_started.elapsed(),
         file_bytes(),
+        registry.connection.wal_file_bytes().1,
     );
     assert_eq!(number(&registry, LEGACY_ROWS), 0);
     assert_eq!(number(&registry, PACKED_RECORDS), legacy_rows);
