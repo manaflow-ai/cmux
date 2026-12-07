@@ -375,3 +375,28 @@ fn a_multi_gigabyte_table_of_legacy_rows_moves_into_packs_in_short_steps() {
     drop(registry);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Writes a registry whose kept reducer records went through the whole move
+/// (rows of an older build, packed, the rows deleted, the freed pages given
+/// back) into `CMUX_TEST_DOWNGRADE_FIXTURE`, with the sequences of its agent
+/// records, for `downgrade_read_tests.rs` to read with another build.
+#[test]
+#[ignore = "writes a registry for another build to read; run it by name"]
+fn write_a_moved_registry_for_another_build_to_read() {
+    let root = PathBuf::from(
+        std::env::var("CMUX_TEST_DOWNGRADE_FIXTURE").expect("CMUX_TEST_DOWNGRADE_FIXTURE"),
+    );
+    let _ = fs::remove_dir_all(&root);
+    let registry = sealed_registry(&root);
+    as_an_older_build_left_it(&registry);
+    let moved = move_into_packs(&registry, usize::MAX);
+    assert!(moved.packs >= 2 && number(&registry, LEGACY_ROWS) == 0);
+    while registry.incremental_journal_vacuum(0).unwrap() {}
+    let agents: Vec<u64> =
+        read_agent_records(&registry).iter().map(|record| record.sequence).collect();
+    assert_eq!(agents.len(), kind_read_tests::SEALED_AGENT_RECORDS);
+    drop(registry);
+    let expected =
+        serde_json::json!({ "session": "reducer-packs", "agent_sequences": agents, "rounds": 0 });
+    fs::write(root.join("expected.json"), serde_json::to_vec_pretty(&expected).unwrap()).unwrap();
+}

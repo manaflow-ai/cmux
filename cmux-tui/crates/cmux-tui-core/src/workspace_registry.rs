@@ -2525,6 +2525,8 @@ mod open_cost_tests;
 mod open_invariants_tests;
 
 #[cfg(test)]
+mod downgrade_read_tests;
+#[cfg(test)]
 mod temp_store_tests;
 
 #[cfg(test)]
