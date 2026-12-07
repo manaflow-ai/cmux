@@ -1203,7 +1203,7 @@ impl ChatText {
         // The current texts file, when it is still as the last save left it.
         let current = lock(&self.data).filter(|&(_, end)| {
             !anew
-                && std::fs::symlink_metadata(&data_path)
+                && crate::home_fs::symlink_metadata(&data_path)
                     .is_ok_and(|m| m.len() == map::DATA_HEADER as u64 + end)
         });
         let mut placed: Vec<(u64, u32)> = Vec::with_capacity(held.len());
