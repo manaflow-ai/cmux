@@ -206,7 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if environment.immersiveOnboarding {
             let curtain = immersiveLaunchCurtain; immersiveLaunchCurtain = nil
             await ImmersiveLaunchCurtain.handoff(curtain) { savedOptions in
-                services.onboarding.showImmersiveOnboardingAtCurtain(showDevBar: environment.immersiveOnboardingDevBar, savedPresentationOptions: savedOptions)
+                services.onboarding.showImmersiveOnboarding(showDevBar: environment.immersiveOnboardingDevBar, savedPresentationOptions: savedOptions, forLaunch: true)
             }
         }
         launchSettle.install(daemon: services.daemon); launchHold.install(settled: launchSettle.whenSettled, firstFrame: firstFrame)
