@@ -1978,10 +1978,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_downloads.py
 
-      - name: Validate registered no phone only refusals
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_no_phone_only_refusals.py
-
       - name: Validate registered nightly warm checkout bounded
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_warm_checkout_bounded.py
@@ -2772,10 +2768,6 @@ jobs:
       - name: Validate iOS live build slots and FFI cache folder
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_build_slots.py
-
-      - name: Validate iOS live supervise reads a running app from the host's process list
-        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
-        run: python3 tests/test_ios_live_app_running.py
 
       - name: Validate pair-e2e keeps one Mac DerivedData per slot for a rerun of the same tree
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}

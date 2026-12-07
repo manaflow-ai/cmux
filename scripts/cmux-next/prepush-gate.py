@@ -1008,11 +1008,10 @@ def ensure_tool(lock: Path, tool: str) -> Path:
 # ---------------------------------------------------------------- trees
 
 def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True) -> None:
-    """Write {path: rev} blobs into dest and, for scanners that use Git, index the same blobs."""
+    """Write {path: rev} blobs into dest (one `git cat-file --batch`), then (INDEX) index them for ls-files."""
     paths = sorted(files)
-    object_ids: dict[str, str] = {}
     try:
-        blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in paths], ids=object_ids if index else None)
+        blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in paths])
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
     for path in paths:
@@ -1029,33 +1028,10 @@ def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True
     if not index:
         return
     # A hook runs with GIT_DIR (and maybe GIT_INDEX_FILE, GIT_WORK_TREE) of the pushing checkout:
-    # without them stripped, Git would modify the pushing checkout instead of the temp tree.
+    # without them stripped, init and add would rewrite that repository instead of the temp tree.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    object_format, object_dir = git(repo, "rev-parse", "--show-object-format", "--git-path", "objects").split(b"\n", 1)
-    objects = (repo / os.fsdecode(object_dir.rstrip(b"\n"))).resolve()
-    subprocess.run(["git", "init", "-q", f"--object-format={object_format.decode()}", str(dest)],
-                   check=True, env=env, capture_output=True)
-    (dest / ".git/objects/info/alternates").write_bytes(os.fsencode(objects) + b"\n")
-
-    # Keep git add's ignore rules and the modes of the materialized files. Use the IDs returned by cat-file
-    # so Git does not reread, hash and compress every file into the scratch repository.
-    present = [path for path in paths if f"{files[path]}:{path}" in object_ids]
-    ignored = git_batch.run(dest, ["check-ignore", "-z", "--stdin"],
-                            b"".join(os.fsencode(path) + b"\0" for path in present), env=env)
-    if ignored.returncode not in (0, 1):
-        raise CannotDecide(f"prepush-gate: git check-ignore failed: {ignored.stderr.decode(errors='replace').strip()}")
-    excluded = set(ignored.stdout.split(b"\0"))
-    entries = []
-    for path in present:
-        name = os.fsencode(path)
-        if name in excluded:
-            continue
-        mode = "100755" if path.endswith(".sh") else "100644"
-        oid = object_ids[f"{files[path]}:{path}"]
-        entries.append(f"{mode} {oid}\t".encode() + name + b"\0")
-    result = git_batch.run(dest, ["update-index", "-z", "--index-info"], b"".join(entries), env=env)
-    if result.returncode != 0:
-        raise CannotDecide(f"prepush-gate: git update-index failed: {result.stderr.decode(errors='replace').strip()}")
+    subprocess.run(["git", "init", "-q", str(dest)], check=True, env=env, capture_output=True)
+    subprocess.run(["git", "-C", str(dest), "add", "-A"], check=True, capture_output=True, env=env)
 
 
 def ls_tree(repo: Path, rev: str, prefix: str) -> list[str]:

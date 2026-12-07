@@ -62,9 +62,9 @@ leave() {
   yielded_to="$(newer_run_url "$1")"
   {
     echo "### Yielded, built nothing"
-    echo "- this run's commit \`$TIP_SHA\` yielded to \`$1\` (${yielded_to:-the run of the newer push}); nothing from this run is published."
+    echo "- this run's commit \`$TIP_SHA\` yielded to \`$1\` (${yielded_to:-the newer push's run}); nothing from this run is published."
   } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to ${yielded_to:-the run of the newer push}"
+  echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to ${yielded_to:-the newer push's run}"
   exit 0
 }
 current="$(next_head)"

@@ -1,7 +1,4 @@
 name: cmux-tui tree request
-# The title names the commit (or PR), so a caller can see its own earlier request in the run list
-# (scripts/cmux-next/ask-golden-tree.sh).
-run-name: cmux-tui tree request ${{ inputs.commit || inputs.pr && format('pr {0}', inputs.pr) || github.event_name }}
 
 # Starts the publish of one feat-cmux-next commit's cmux-tui tree on demand
 # (cx-73f2). The app's SSH installer needs

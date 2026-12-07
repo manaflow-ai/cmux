@@ -274,7 +274,7 @@
     },
     "ios-link-ffi-cache-seed.yml": {
       "kind": "publish",
-      "why": "publishes the base's CmuxMobileLinkFFI.xcframework cache entry and runs its seed job to publish hosted verdict DerivedData; the kit's bindings drift check runs on the pull request (cmux-next-ios-kit.yml kit-tests)"
+      "why": "publishes the base's CmuxMobileLinkFFI.xcframework cache entry and calls ios-fast-verdict-seed.yml to publish hosted verdict DerivedData; the kit's bindings drift check runs on the pull request (cmux-next-ios-kit.yml kit-tests)"
     },
     "ios-internal-nightly-trigger.yml": {
       "kind": "publish",

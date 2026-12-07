@@ -585,19 +585,7 @@ jobs:
         run: bun run test:node
       - name: Self-hosted chat server (cloud owners on the local runtime, Tailscale admission)
         working-directory: backend/apps/home-server
-        # Why: every test here writes its data dir (SQLite files, the attachment bucket, 32 MiB uploads) under
-        # TMPDIR. On a pool VM whose disk other jobs are flushing, those writes and fsyncs wait on writeback, and
-        # the disk-bound tests ran 6 to 27 times slower than usual and timed out at Bun's 5 s (run 47332794014).
-        # A RAM-backed TMPDIR takes the shared disk out of the tests; without /dev/shm room, the default stays.
-        run: |
-          free_kb=$(df -Pk /dev/shm 2>/dev/null | awk 'NR==2 {print $4}')
-          if [ -w /dev/shm ] && [ "${free_kb:-0}" -gt 1048576 ]; then
-            TMPDIR=$(mktemp -d /dev/shm/home-server-test.XXXXXX)
-            export TMPDIR
-            trap 'rm -rf "$TMPDIR"' EXIT
-            echo "TMPDIR=$TMPDIR (RAM-backed, $((free_kb / 1024)) MiB free)"
-          fi
-          bun run test
+        run: bun run test
       - name: Dashboard build
         working-directory: backend/apps/dashboard
         run: bun run build
