@@ -30,6 +30,20 @@ mod usage_limits;
 mod usage_limits_tests;
 pub use usage_limits::{is_plan_snapshot, read_usage_limits, usage_limits};
 
+/// Why the bridge says the app-server stopped when its process ended (its output closed).
+pub const EXITED: &str = "it exited";
+
+/// Whether `message` is the bridge's answer to a request its app-server's exit left open
+/// ("codex app-server stopped: it exited", with the hub's stderr line after it or not): the
+/// Codex form of `agent::AGENT_CLOSED`. A request the bridge fails for another reason (its
+/// broker, a sign-in) says "stopped" with that reason and is not this.
+pub fn says_server_exited(message: &str) -> bool {
+    message
+        .strip_prefix("codex app-server stopped: ")
+        .and_then(|why| why.strip_prefix(EXITED))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
+}
+
 /// The cmux-codex-acp translator, with Codex's background terminals beside
 /// it (`background.rs`).
 pub struct Translator {

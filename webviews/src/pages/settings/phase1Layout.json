@@ -1620,8 +1620,8 @@
             },
             {
               "key": "cloud.useMyGitHubLogin",
-              "title": "Share GitHub login",
-              "summary": "Reuse this Mac's GitHub CLI credentials on Cloud machines for git and gh."
+              "title": "Proxy GitHub login from this Mac",
+              "summary": "Proxy each Cloud chat's repo via this Mac's gh login; your token stays local."
             },
             {
               "key": "cloud.defaultImage",

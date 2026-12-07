@@ -652,17 +652,17 @@
         {
           "key": "cloud.useMyGitHubLogin",
           "name": "useMyGitHubLogin",
-          "note": "On by default (cmux#66109): a Cloud start carries this Mac's GitHub login (the GitHub CLI's, else the GitHub token git saved for github.com, once GitHub accepts it; cmux#73991) to the person's own machine, so git push and gh pr create there work as on this Mac; the cmux GitHub App stays the fallback and the repository picker's source. Only the person's own settings file turns it off or on; an administrator may only turn it off.",
+          "note": "Off by default (opt-in): when turned on, a Cloud start carries this Mac's GitHub CLI (gh) login to the person's own machine as a fallback when the cmux GitHub App does not cover a repository; the cmux GitHub App is always tried first. Only the person's own settings file turns it on or off; an administrator may only turn it off.",
           "title": {
             "key": "settings.cloud.useMyGitHubLogin",
             "text": "Use My GitHub Login on Cloud Machines"
           },
           "help": {
             "key": "settings.cloud.useMyGitHubLogin.help",
-            "text": "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine."
+            "text": "Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "cloud",
             "github",
@@ -676,6 +676,68 @@
             "sign in",
             "account"
           ]
+        },
+        {
+          "key": "cloud.githubAuthMode",
+          "name": "githubAuthMode",
+          "note": "How the person chose to authenticate GitHub on Cloud machines during first-time setup or in Settings: unset (not chosen yet), app (cmux GitHub App only), local (also carry this Mac's gh login as a fallback), or none (no GitHub auth).",
+          "title": {
+            "key": "settings.cloud.githubAuthMode",
+            "text": "Cloud GitHub Auth Mode"
+          },
+          "help": {
+            "key": "settings.cloud.githubAuthMode.help",
+            "text": "How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "unset",
+              "title": {
+                "key": "settings.choice.cloudGithubAuthModeUnset",
+                "text": "Not Set"
+              },
+              "note": "No GitHub authentication mode chosen yet."
+            },
+            {
+              "value": "app",
+              "title": {
+                "key": "settings.choice.cloudGithubAuthModeApp",
+                "text": "cmux GitHub App"
+              },
+              "note": "Use only the cmux GitHub App."
+            },
+            {
+              "value": "local",
+              "title": {
+                "key": "settings.choice.cloudGithubAuthModeLocal",
+                "text": "Local GitHub Login (Fallback)"
+              },
+              "note": "Use the cmux GitHub App first, and carry this Mac's gh login as a fallback."
+            },
+            {
+              "value": "none",
+              "title": {
+                "key": "settings.choice.cloudGithubAuthModeNone",
+                "text": "None"
+              },
+              "note": "Do not connect GitHub to Cloud machines."
+            }
+          ],
+          "default": "unset",
+          "keywords": [
+            "cloud",
+            "github",
+            "auth",
+            "login",
+            "app",
+            "local",
+            "mode",
+            "onboarding"
+          ],
+          "swift_enum": {
+            "name": "CloudGitHubAuthMode"
+          }
         },
         {
           "key": "cloud.defaultImage",
