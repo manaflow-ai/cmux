@@ -196,5 +196,9 @@ print("check-crash-safety: ok")
 PY
 python3 -I "$here/check-raw-kvc.py" "$root"
 python3 -I "$here/check-appkit-init-traps.py" --root "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}
-python3 -I "$here/check-appkit-nil-arguments.py" --root "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}
+nil_python=python3
+if [[ -S "${CMUX_CI_LAND_GATES_APPKIT_SOCKET:-}" && -x /usr/bin/python3 ]]; then
+  nil_python=/usr/bin/python3
+fi
+"$nil_python" -ISB "$here/check-appkit-nil-arguments.py" --root "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}
 python3 "$here/crash_ratchet.py" --repo "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}

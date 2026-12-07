@@ -23,16 +23,27 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import importlib.util
+import json
+import os
 import re
+import socket
+import stat
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("appkit_init_traps", HERE / "check-appkit-init-traps.py")
+_traps_path = HERE / "check-appkit-init-traps.py"
+_spec = importlib.util.spec_from_file_location("appkit_init_traps", _traps_path)
 traps = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = traps
-_spec.loader.exec_module(traps)
+# Compile the source that the request verifies. Python's -B only disables writing bytecode.
+_traps_source = _traps_path.read_bytes()
+exec(compile(_traps_source, str(_traps_path), "exec"), vars(traps))
 
 # The method's Swift name, and the parameter type macOS sends nil for.
 NIL_FROM_APPKIT = {
@@ -44,6 +55,15 @@ OVERRIDE = re.compile(
     r"\boverride\s+" + _MODIFIERS + r"func\s+(" + "|".join(NIL_FROM_APPKIT) + r")\s*\(\s*_\s+\w+\s*:\s*([\w.]+)\s*([?!]?)"
 )
 ALLOW = re.compile(r"//\s*crash-allow:\s*\S")
+WORKER_SOCKET_ENV = "CMUX_CI_LAND_GATES_APPKIT_SOCKET"
+REQUEST_LIMIT = 2 * 1024 * 1024
+SOCKET_TIMEOUT = 5.0
+PASS_REPLY = b"pass\n"
+TRAPS_INPUT = "scripts/cmux-next/check-appkit-init-traps.py"
+SCANNER_INPUTS = {
+    "scripts/cmux-next/check-appkit-nil-arguments.py",
+    TRAPS_INPUT,
+}
 
 
 def hits_in_source(text: str, rel: str) -> list[str]:
@@ -62,11 +82,126 @@ def hits_in_source(text: str, rel: str) -> list[str]:
     return hits
 
 
+def read_regular_file(root: Path, path: str, limit: int) -> bytes | None:
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(root, directory_flags)
+    try:
+        for part in parts[:-1]:
+            child = os.open(part, directory_flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        os.close(directory)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as source:
+            data = source.read(limit + 1)
+        return data if len(data) <= limit else None
+    finally:
+        os.close(fd)
+
+
+def projection_request(root: Path, changed: set[str], selected: set[str]) -> bytes | None:
+    # The regular scan tolerates undecodable Git paths. They cannot be sent as a verified input.
+    if any("\ufffd" in path for path in changed):
+        return None
+    candidates = SCANNER_INPUTS | changed
+    staged = subprocess.run(
+        ["git", "--literal-pathspecs", "-C", str(root), "ls-files", "--stage", "-z", "--", *sorted(candidates)],
+        capture_output=True, check=True, timeout=5,
+    ).stdout.decode("utf-8")
+    entries = {}
+    for row in staged.split("\0"):
+        if not row:
+            continue
+        metadata, path = row.split("\t", 1)
+        mode, oid, stage = metadata.split()
+        if (
+            path not in candidates or path in entries or stage != "0"
+            or mode not in ("100644", "100755") or not re.fullmatch(r"[0-9a-f]{40}", oid)
+        ):
+            return None
+        entries[path] = (mode, oid)
+    # A removed path is absent from both sets. A missing tracked file is only absent from the scan.
+    if entries.keys() != SCANNER_INPUTS | selected:
+        return None
+
+    request = bytearray(b'{"inputs":[')
+    for path, (mode, oid) in sorted(entries.items()):
+        available = REQUEST_LIMIT - len(request) - len(b"]}")
+        data = read_regular_file(root, path, available * 3 // 4)
+        if data is None or hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest() != oid:
+            return None
+        if path == TRAPS_INPUT and data != _traps_source:
+            return None
+        entry = json.dumps(
+            {"path": path, "mode": mode, "oid": oid, "data": base64.b64encode(data).decode("ascii")},
+            ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")
+        separator = b"," if request[-1] != ord("[") else b""
+        if len(separator) + len(entry) > available:
+            return None
+        request.extend(separator)
+        request.extend(entry)
+    request.extend(b"]}")
+    return bytes(request)
+
+
+def worker_pass(root: Path, changed: set[str], selected: set[str]) -> bool:
+    address = os.environ.get(WORKER_SOCKET_ENV)
+    if not address or not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
+        return False
+    try:
+        if not Path(address).is_socket():
+            return False
+        system_python = Path("/usr/bin/python3")
+        if sys.platform == "darwin":
+            # macOS's system shim launches the developer tools interpreter selected by xcrun.
+            system_python = Path(subprocess.run(
+                ["/usr/bin/xcrun", "--find", "python3"], capture_output=True, check=True, text=True, timeout=5,
+            ).stdout.strip())
+        python = Path(getattr(sys, "_base_executable", "") or sys.executable)
+        if python.resolve(strict=True) != system_python.resolve(strict=True):
+            return False
+        root = root.resolve(strict=True)
+        if HERE != root / "scripts" / "cmux-next":
+            return False
+        request = projection_request(root, changed, selected)
+        if request is None:
+            return False
+        deadline = time.monotonic() + SOCKET_TIMEOUT
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(SOCKET_TIMEOUT)
+            client.connect(address)
+            client.settimeout(max(0, deadline - time.monotonic()))
+            client.sendall(request)
+            client.shutdown(socket.SHUT_WR)
+            reply = b""
+            while PASS_REPLY.startswith(reply):
+                client.settimeout(max(0, deadline - time.monotonic()))
+                chunk = client.recv(len(PASS_REPLY) + 1 - len(reply))
+                if not chunk:
+                    return reply == PASS_REPLY
+                reply += chunk
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        # An unavailable worker or proof leaves the ordinary check responsible for the result.
+        return False
+    return False
+
+
 def check_root(root: Path, files: list[str], changed_range: str = "") -> list[str]:
     listed = traps.swift_files(root, files)
     if changed_range:
         changed = traps.changed_files_in_range(root, changed_range)
         listed = [(path, rel) for path, rel in listed if rel in changed]
+        if not files and worker_pass(root, changed, {rel for _, rel in listed}):
+            return []
     findings = []
     for path, rel in listed:
         if path.is_file():
