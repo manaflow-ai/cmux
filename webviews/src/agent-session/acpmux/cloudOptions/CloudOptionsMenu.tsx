@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
-import { useCloudPlan, useCloudTeams } from "../cloudMachines";
+import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { environmentForStart } from "../cloudEnvironmentChoice";
 import { cloudCatalogHost } from "../cloudV2Catalog";
@@ -12,6 +12,7 @@ import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
 import { cloudOptionsFace, cloudSizeCompact, type CloudSnapshotRow } from "./cloudOptionsModel";
+import { useDefaultCloudSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
 import { McpSection } from "./McpSection";
 import { setMcpSettingsOpener } from "./mcpSettingsOpener";
@@ -68,7 +69,9 @@ export function CloudOptionsMenu({
   const currentTeam =
     (value.team ? teams.find((team) => team.id === value.team)?.name : undefined) ??
     teams.find((team) => team.active)?.name;
-  const sizeValue = isCloudSize(value.size) ? cloudSizeCompact(value.size) : t("cloudOptions.sizeDefault");
+  // The size the chat starts with when it picks none (Settings > Machines > Default Machine Size).
+  const defaultSize = useDefaultCloudSize();
+  const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
 
   const openSettings = (path: string) => {
     setOpen(false);
@@ -100,7 +103,18 @@ export function CloudOptionsMenu({
       data-fit-title-unit="cloudOptions"
       data-plan-locked={locked || undefined}
     >
-      <Menu open={open} onOpenChange={setOpen}>
+      <Menu
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          // The plan not read yet (or its read failed): read it now, so the size rows lock as the plan says while the
+          // menu is open rather than at the next background read (https://github.com/manaflow-ai/cmux/issues/76080).
+          if (next && plan.state === "unknown")
+            void refreshCloudMachines(
+              call === postNative ? cloudMachinesHost : (method, params) => call(method, params ?? {}),
+            );
+        }}
+      >
         <MenuButton
           className="acpmux-picker-button acpmux-cloud-options-trigger"
           label={name}
@@ -154,6 +168,7 @@ export function CloudOptionsMenu({
               disabled={disabled}
               plan={plan}
               onUpgrade={upgrade}
+              onChangeDefault={() => openSettings("machines/cloud.defaultMachineSize")}
             />
           </Submenu>
           <MenuSeparator />
