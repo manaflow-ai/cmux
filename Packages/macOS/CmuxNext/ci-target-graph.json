@@ -273,6 +273,7 @@
       "reads": [
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneBridge.swift",
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift",
+        "Resources/markdown-viewer/*.min.js",
         "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/environment.json",
         "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/handshake_reply.json",
         "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/path_policy.json",
@@ -281,7 +282,12 @@
         "schemas/agent-pane/attach-params.json",
         "schemas/agent-pane/initialize-params.json",
         "schemas/agent-pane/methods.json",
-        "schemas/agent-pane/session-new-params.json"
+        "schemas/agent-pane/session-new-params.json",
+        "scripts/cmux-next/pack-markdown-libraries.py",
+        "scripts/cmux-next/pin-cmux-tui.sh",
+        "webviews/src/agent-session/acpmux/flickerLog.ts",
+        "webviews/test/fixtures/chat-sim/replay-lane-session.ndjson",
+        "webviews/test/fixtures/mermaid-front-door.mmd"
       ]
     },
     "CmuxNextAgentPermissions": {
@@ -622,10 +628,17 @@
         "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/",
         "Packages/macOS/CmuxNext/Tests/Fixtures/default-render/native.txt",
+        "Resources/bin/",
+        "Resources/cmux-themes/",
+        "Resources/ghostty/themes/",
+        "Resources/markdown-viewer/ondine.min.js",
+        "Resources/sidebar-looks/",
+        "Resources/theme-files/",
         "cmux-tui/crates/acpmux/tests/fake_agent.py",
         "cmux-tui/crates/cmux-layout-reducer/tests/data/shown_resize_corpus.txt",
         "cmux-tui/crates/cmux-tui/",
         "cmux-tui/spec/",
+        "design/cmux-icon-chevron.png",
         "plans/cmux-next/",
         "schemas/agent-cursor-visibility/vectors.json",
         "schemas/agent-pane/wake-state.json",
@@ -634,8 +647,13 @@
         "schemas/pane-focus-neighbor/vectors.json",
         "schemas/sidebar-region-layout/vectors.json",
         "schemas/theme/chrome-layer-colors.json",
+        "scripts/cmux-next/bundle-ghostty-resources.sh",
+        "scripts/cmux-next/pin-cmux-tui.sh",
+        "scripts/cmux-next/web-bundle-key.py",
         "tests/fixtures/classic-to-next/",
-        "web/scripts/cloud-vm/cmux-tui-upgrade.sh"
+        "web/scripts/cloud-vm/cmux-tui-upgrade.sh",
+        "webviews/src/gallery/golden/looks.json",
+        "webviews/test/fixtures/new-tab-intents.json"
       ]
     },
     "CmuxNextAppTry": {
@@ -689,7 +707,9 @@
       "packages": [
         "CmuxHomeRender"
       ],
-      "reads": []
+      "reads": [
+        "samples/apps/"
+      ]
     },
     "CmuxNextBookmarks": {
       "kind": "regular",
@@ -861,7 +881,9 @@
         "CmuxNextCLIInstall"
       ],
       "packages": [],
-      "reads": []
+      "reads": [
+        "Resources/bin/"
+      ]
     },
     "CmuxNextChecklist": {
       "kind": "regular",
@@ -961,7 +983,9 @@
         "CmuxNextChromiumRuntime"
       ],
       "packages": [],
-      "reads": []
+      "reads": [
+        "scripts/cmux-next/malloc-zone-race/run.sh"
+      ]
     },
     "CmuxNextChromiumWarmup": {
       "kind": "regular",
@@ -1273,7 +1297,8 @@
       "reads": [
         "cmux-tui/spec/gui-capabilities.json",
         "cmux-tui/spec/resource-operations-v2.json",
-        "plans/cmux-next/daemon-capabilities.json"
+        "plans/cmux-next/daemon-capabilities.json",
+        "scripts/cmux-next/pin-cmux-tui.sh"
       ]
     },
     "CmuxNextDesign": {
@@ -1315,11 +1340,14 @@
         "Packages/Shared/CmuxScreenKit/Sources/**/*.swift",
         "Packages/iOS/CmuxConversation/Sources/CmuxConversationMacUI/**/*.swift",
         "Packages/macOS/CmuxNext/Sources/**/*.swift",
+        "Resources/cmux-themes/",
+        "Resources/ghostty/themes/",
         "cmux-tui/Cargo.toml",
         "cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json",
         "plans/cmux-next/spec-proposals/visuals/design-tokens.json",
         "schemas/theme/orange-accent-allowlist.json",
-        "schemas/theme/theme-ink-vectors.json"
+        "schemas/theme/theme-ink-vectors.json",
+        "webviews/src/agent-session/acpmux/icons/computerUseTile.png"
       ]
     },
     "CmuxNextDesignTokens": {
@@ -2128,7 +2156,9 @@
         "CmuxNextWakeupsTestSupport"
       ],
       "packages": [],
-      "reads": []
+      "reads": [
+        "webviews/src/pages/*/main.tsx"
+      ]
     },
     "CmuxNextPalette": {
       "kind": "regular",
@@ -2455,6 +2485,7 @@
       "packages": [],
       "reads": [
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/",
+        "Resources/theme-files/",
         "cmux-tui/crates/cmux-computer-use/src/policy.rs",
         "cmux-tui/crates/cmux-customize-recipes/recipes/",
         "cmux-tui/crates/cmux-tui-core/tests/fixtures/browser_site_engines.json",

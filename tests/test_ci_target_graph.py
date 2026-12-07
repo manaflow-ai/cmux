@@ -177,7 +177,7 @@ class GlobReadsCase(unittest.TestCase):
 
 
 class DroppedTargetCase(unittest.TestCase):
-    """A dump that lacks a target the manifest still declares writes nothing (exit 2).
+    """A dump that lacks a target the manifest still declares writes nothing (exit 3).
 
     The base autofix at 22c399fcf71e (0355502c4020) wrote a graph from a dump of another manifest:
     CmuxNextFeedbackTests left the graph while Package.swift kept it, and no check ran its tests.
@@ -231,8 +231,8 @@ class DroppedTargetCase(unittest.TestCase):
     def test_a_dump_without_a_declared_target_writes_nothing(self):
         stale = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]))
         with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
-            self.assertEqual(self.graph.main(["--dump", str(stale)]), 2)
-            self.assertEqual(self.graph.main(["--check", "--dump", str(stale)]), 2)
+            self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--check", "--dump", str(stale)]), self.graph.REFUSED)
         self.assertIn("FeedbackTests", err.getvalue())
         self.assertNotIn("Removed", err.getvalue())
         self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
@@ -249,7 +249,20 @@ class DroppedTargetCase(unittest.TestCase):
             '.executableTarget(name: "D") .binaryTarget(name: "E", path: "e") .systemLibrary(name: "F")\n'
             'let appleOnly: Set<String> = ["G"]\n'
         )
-        self.assertEqual(sorted(self.graph.DECLARED_TARGET.findall(text)), ["A", "B", "C", "D", "E", "F"])
+        self.assertEqual(self.graph.dropped_declared({"targets": dict.fromkeys("ABCDEFG")}, {"targets": {}}, text),
+                         ["A", "B", "C", "D", "E", "F"])
+
+    def test_a_commented_out_target_is_not_declared(self):
+        text = (
+            '// .testTarget(name: "Line"),\n'
+            '/* .target(\n    name: "Block") */\n'
+            '.target(name: "Kept", url: "https://example.com/x") // .target(name: "Trailing")\n'
+        )
+        previous = {"targets": dict.fromkeys(["Line", "Block", "Kept", "Trailing"])}
+        self.assertEqual(self.graph.dropped_declared(previous, {"targets": {}}, text), ["Kept"])
+
+    def test_the_refusal_is_not_argparse_usage_status(self):
+        self.assertNotEqual(self.graph.REFUSED, 2)
 
 
 if __name__ == "__main__":
