@@ -1600,6 +1600,11 @@
           "title": "Cloud Workspaces",
           "rows": [
             {
+              "key": "cloud.defaultMachineSize",
+              "title": "Default machine size",
+              "summary": "Default CPU and memory for new Cloud machines and pre-warmed spares."
+            },
+            {
               "key": "cloud.newWorkspacesInCloud",
               "title": "Run new workspaces in Cloud",
               "summary": "Give each new workspace its own Cloud machine where its chats run."
