@@ -221,6 +221,22 @@ struct ChatRowView: View {
                             prompt: PromptMenuButtons(turn: turn, isLast: isLast, context: context)) {
                 store.retry(turn)
             }
+        case .ratingPrompt(let prompt):
+            AppRatingPromptCard(
+                prompt: prompt,
+                onRate: {
+                    store.ratingPromptStore.userRequestedReview(sessionID: prompt.sessionID, turnID: prompt.turnID)
+                },
+                onNotNow: {
+                    store.ratingPromptStore.userDismissed(sessionID: prompt.sessionID, turnID: prompt.turnID)
+                },
+                onAlreadyRated: {
+                    store.ratingPromptStore.userConfirmedAlreadyRated(sessionID: prompt.sessionID, turnID: prompt.turnID)
+                },
+                onDismissThanked: {
+                    store.ratingPromptStore.clearThankedPrompt(sessionID: prompt.sessionID, turnID: prompt.turnID)
+                }
+            )
         }
     }
 

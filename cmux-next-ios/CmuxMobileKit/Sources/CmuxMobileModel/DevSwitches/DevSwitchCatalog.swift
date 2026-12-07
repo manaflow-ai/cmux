@@ -57,5 +57,6 @@ extension DevSwitches {
         .paletteStyle,
         .tabsPageMenu,
         .debugCaretTrace,
+        .ratingPrompt,
     ]
 }

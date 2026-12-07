@@ -1190,6 +1190,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             _ = store.hasEarlierHistory
             _ = store.newerOnDisk
             _ = store.startLabels
+            _ = store.ratingPromptStore.activePrompt
             _ = DiffViewedStore.shared.isViewed(Self.viewedProbe)
         } onChange: { [weak self, weak store, weak surface] in
             // Called before the change lands: rebuild once it has, later in this turn.
@@ -1272,11 +1273,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.
         let endsEarly = source.pagesHistory && store.newerOnDisk > 0
         let buildStart = CACurrentMediaTime()
+        let ratingPrompt: AppRatingPromptRow? = (!endsEarly && source.frame() == nil)
+            ? store.ratingPromptStore.activePrompt(forSession: store.summary.id).map(AppRatingPromptRow.init)
+            : nil
         var built = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
                                   askOpen: !endsEarly && (store.pendingPermission != nil || store.pendingQuestion != nil),
                                   permissionBarHidden: surface.permissionBarHidden,
                                   earlierHistory: source.pagesHistory && store.hasEarlierHistory,
                                   startLabels: store.startLabels,
+                                  ratingPrompt: ratingPrompt,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
         ChatPerfSignal.count("chat.rowsMs", (CACurrentMediaTime() - buildStart) * 1000)
         // A subagent transcript: its parent's pill first, its state last (each its own "turn",
@@ -2375,7 +2380,7 @@ extension ChatRow {
 
     static let hostedReuseKeys = ["prompt", "chiefContext", "incoming", "block", "thought", "worked", "tool", "toolGroup", "edit", "plan", "permission", "question",
                                   "subagents", "working", "editedFiles", "stopped", "failed", "actions", "nextStep", "whoElse", "other",
-                                  "subagentOf", "subagentFooter", "backgroundLine"]
+                                  "subagentOf", "subagentFooter", "backgroundLine", "ratingPrompt"]
 
     /// The SwiftUI reuse pool: one per kind, so a reused cell keeps its view structure.
     var hostedReuseKey: String {
@@ -2405,6 +2410,7 @@ extension ChatRow {
         case .backgroundLine: "backgroundLine"
         case .subagentOf: "subagentOf"
         case .subagentFooter: "subagentFooter"
+        case .ratingPrompt: "ratingPrompt"
         }
     }
 
@@ -2412,7 +2418,7 @@ extension ChatRow {
     /// failure's disclosure or an incoming stack's open lines).
     var keepsViewState: Bool {
         switch kind {
-        case .question, .failed, .block, .nextStep, .incoming: true
+        case .question, .failed, .block, .nextStep, .incoming, .ratingPrompt: true
         default: false
         }
     }
@@ -2491,6 +2497,8 @@ extension ChatRow {
         case .whoElse(_, let call):
             let rows = min(call.answer?.sessions.count ?? 0, WhoElseCall.rowsShown)
             return 32 + CGFloat(rows) * 48 + (call.hiddenCount(shown: rows) > 0 ? 32 : 0) + (call.unreachedNote == nil ? 0 : 20)
+        case .ratingPrompt(let prompt):
+            return prompt.phase == .thanked ? 56 : 124
         }
     }
 }

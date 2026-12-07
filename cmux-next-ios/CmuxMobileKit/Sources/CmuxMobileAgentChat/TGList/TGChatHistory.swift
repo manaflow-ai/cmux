@@ -419,6 +419,7 @@ final class TGChatHistory {
             _ = surface.find?.currentBlock
             _ = store.hasEarlierHistory
             _ = store.startLabels
+            _ = store.ratingPromptStore.activePrompt
             _ = DiffViewedStore.shared.isViewed(Self.viewedProbe)
         } onChange: { [weak self, weak store, weak surface] in
             Task { @MainActor [weak self, weak store, weak surface] in
@@ -450,11 +451,15 @@ final class TGChatHistory {
             relayout = true
         }
         let turns = source.turns()
+        let ratingPrompt: AppRatingPromptRow? = source.frame() == nil
+            ? store.ratingPromptStore.activePrompt(forSession: store.summary.id).map(AppRatingPromptRow.init)
+            : nil
         var built = builder.build(turns: turns, pendingPermission: store.pendingPermission,
                                   askOpen: store.pendingPermission != nil || store.pendingQuestion != nil,
                                   permissionBarHidden: surface.permissionBarHidden,
                                   earlierHistory: source.pagesHistory && store.hasEarlierHistory,
                                   startLabels: store.startLabels,
+                                  ratingPrompt: ratingPrompt,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
         if let frame = source.frame() {
             if let parent = frame.parent {

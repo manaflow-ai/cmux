@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxConnectivityTelemetry
 import CmuxMobileDesign
+import CmuxMobileModel
 import CmuxTelemetryUplink
 import SwiftUI
 import UIKit
@@ -30,6 +31,7 @@ struct HelpPage: View {
         }
     }
 
+    @Environment(\.openURL) private var openURL
     @State private var shares = TelemetryPreference.appStoreShares()
     @State private var codeCopied = false
 
@@ -46,6 +48,19 @@ struct HelpPage: View {
                 // version, a Mac chip and an install method, none of which an iPhone report has.
                 LinkRow("Send feedback", symbol: "envelope", url: "https://github.com/manaflow-ai/cmux/issues/new")
                     .accessibilityIdentifier("settings.sendFeedback")
+                Button {
+                    AppRatingPromptStore.shared.markRatedFromSettings()
+                    openURL(AppRatingPromptStore.writeReviewURL)
+                } label: {
+                    HStack {
+                        SettingsLabel("Rate cmux on the App Store", symbol: "star")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(theme.colors.label3)
+                    }
+                }
+                .accessibilityIdentifier("settings.rateApp")
             }
             Section {
                 switch sharing {

@@ -406,6 +406,11 @@ public final class AgentChatStore {
     /// The chat's edit diffs, computed once each off the main thread (the transcript, its
     /// grid card and the subagent screens share them).
     @ObservationIgnored public let diffs = ChatDiffCache()
+    /// Shared (or injected for tests/gallery) inline App Store rating prompt controller.
+    @ObservationIgnored public let ratingPromptStore: AppRatingPromptStore
+    /// True while replaying historical turns (`init` held events or `.batch`): replayed completions
+    /// never trigger or count toward the inline rating prompt.
+    @ObservationIgnored private var isApplyingReplay = false
 
     /// Says when a catching-up chat, or a dropped one with nothing to tap, may show its line: the
     /// shared quiet bound (``QuietStatusGate/threshold``, 10 s). Its rows stay on screen the whole time.
@@ -439,19 +444,23 @@ public final class AgentChatStore {
     }
 
     public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate(),
-                linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
+                linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay),
+                ratingPromptStore: AppRatingPromptStore = .shared) {
         self.source = source
         self.summary = source.summary
         self.isLoadingHistory = source.loadsHistory
         self.isStarting = source.isStarting
         self.quietStatus = quietStatus
         self.linkGrace = linkGrace
+        self.ratingPromptStore = ratingPromptStore
         quietStatus.update(down: source.summary.status == .disconnected || source.loadsHistory)
         linkGrace.update(down: source.summary.status == .disconnected)
         let (held, stream) = source.openEvents()
         // What the source holds now (a reopened chat's kept turns) is applied here, so the
         // chat's first frame draws it: read from the stream, it came a main-queue turn later.
+        isApplyingReplay = true
         for event in held { receive(event) }
+        isApplyingReplay = false
         task = Task { [weak self] in
             for await event in stream {
                 guard let self else { return }
@@ -1141,6 +1150,9 @@ public final class AgentChatStore {
                     }
                 }
                 turns.append(turn)
+                if !isApplyingReplay {
+                    ratingPromptStore.clearActivePromptIfSuperseded(sessionID: summary.id, latestTurnID: turnId)
+                }
             }
             // The turn holds them now.
             sentAttachments[promptId] = nil
@@ -1172,6 +1184,9 @@ public final class AgentChatStore {
             mutateTurn(turnId) {
                 $0.startedAt = at
                 $0.status = .running
+            }
+            if !isApplyingReplay {
+                ratingPromptStore.clearActivePromptIfSuperseded(sessionID: summary.id, latestTurnID: turnId)
             }
             summary.status = .running
         case .retrying(let attempt, let maxAttempts, let status, let busy):
@@ -1213,6 +1228,7 @@ public final class AgentChatStore {
             queuePaused = paused
             queuePauseReason = paused ? reason : nil
         case .turnResult(let turnId, let status, let errorText, let at):
+            let previousStatus = turns.last(where: { $0.id == turnId })?.status
             mutateTurn(turnId) { turn in
                 turn.retry = nil
                 turn.status = status
@@ -1246,6 +1262,9 @@ public final class AgentChatStore {
             }
             currentMessageID = nil
             summary.status = .idle
+            if !isApplyingReplay, previousStatus == .running, status == .completed, errorText == nil {
+                noteCompletedTurnForRating(turnID: turnId)
+            }
         case .update(let update):
             // The model answered: the retry is over.
             switch update {
@@ -1387,7 +1406,10 @@ public final class AgentChatStore {
         case .subagent(let change):
             applySubagent(change)
         case .batch(let events):
+            let wasReplay = isApplyingReplay
+            isApplyingReplay = true
             for event in events { applyEvent(event) }
+            isApplyingReplay = wasReplay
             inSpilledTurn = false
             markReplayed()
             lastChangeWasReplay = true
@@ -1409,6 +1431,31 @@ public final class AgentChatStore {
                 subagentNextTrim[id] = trimSubagentWindow(id) > 0 ? nil : count + SubagentWindow.pageRows
             }
         }
+    }
+
+    /// Evaluates whether a live completed GUI response qualifies for counting and/or showing
+    /// the inline App Store rating prompt at the end of this turn.
+    private func noteCompletedTurnForRating(turnID: String) {
+        guard !source.isReadOnly, !isLoadingHistory,
+              let turn = turns.last, turn.id == turnID,
+              turn.status == .completed, turn.errorText == nil,
+              turn.backgroundEnd == nil, turn.incoming == nil,
+              !turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        let answer = turn.lastAnswerMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let ranTools = turn.items.contains { if case .tool = $0 { true } else { false } }
+        guard !answer.isEmpty, answer.count >= 20 || ranTools else { return }
+
+        let visible = !boundsOffScreen || isShown
+        let calm = pendingPermission == nil && pendingQuestion == nil && queue.isEmpty
+        let noNextStep = NextStepAsk.lastWrapUp(turn.rows) == nil && NextStepAsk.parse(answer) == nil
+        let canShowInline = visible && calm && noNextStep
+        ratingPromptStore.recordQualifyingResponse(
+            sessionID: summary.id,
+            turnID: turn.id,
+            canShowInline: canShowInline
+        )
     }
 
     public func subagent(_ id: String) -> AgentSubagent? { subagents.first { $0.id == id } }

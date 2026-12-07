@@ -117,8 +117,9 @@ struct AgentChatGalleryHost: View {
         self.scenario = scenario
         self.pushed = pushed
         let session = GallerySession(scenario: scenario)
+        let ratingStore = AppRatingPromptStore(url: nil, mode: { scenario.ratingPromptMode })
         // The quiet line shows at once (it waits 3.5 s in a real chat), so the capture holds it.
-        _store = State(initialValue: AgentChatStore(source: session, quietStatus: QuietStatusGate(delay: .zero)))
+        _store = State(initialValue: AgentChatStore(source: session, quietStatus: QuietStatusGate(delay: .zero), ratingPromptStore: ratingStore))
     }
 
     var body: some View {
@@ -385,6 +386,8 @@ struct AgentChatGalleryScenario: Identifiable {
     var holdsAnswers = false
     /// The running turn a Stop ends.
     var runningTurn: String?
+    /// Isolated rating prompt mode for this gallery scenario (default `.off` so existing scenarios never change).
+    var ratingPromptMode: AppRatingPromptMode = .off
     var after: (@MainActor (AgentChatStore) -> Void)?
 
     var expectsTurns: Bool { (!events.isEmpty || load != nil || !records.isEmpty) && !loadsHistory }

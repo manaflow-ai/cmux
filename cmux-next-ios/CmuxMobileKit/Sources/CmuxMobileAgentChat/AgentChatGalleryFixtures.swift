@@ -391,6 +391,22 @@ enum AgentChatGalleryFixtures {
         }
         return [
             one("answer-short", "Short finished answer (with the action row)", "Is the relay still on?", "Yes. The relay is on and is the last resort after WebRTC and WireGuard."),
+            .init(id: "rating-prompt", group: g, title: "Inline App Store rating prompt at the end of a response",
+                  events: turn("t1", "Fix the reconnect delay when switching from Wi-Fi to cellular.", [
+                      call(read("r1", MockScript.dialerPath)),
+                      call(exec("x1", "cargo test -p cmux-mobile-link", output: MockScript.cargoOutput)),
+                      say("Updated the path monitor to redial immediately on interface change and added jitter to the shared backoff. All 31 link tests pass and Wi-Fi to LTE handoff drops from 9.8 s to 1.4 s.", "t1-m"),
+                  ]),
+                  after: { store in
+                      store.ratingPromptStore.setPreviewPrompt(sessionID: store.summary.id, turnID: "t1", phase: .asking)
+                  }),
+            .init(id: "rating-prompt-thanked", group: g, title: "Inline App Store rating prompt (thanked confirmation)",
+                  events: turn("t1", "Fix the reconnect delay when switching from Wi-Fi to cellular.", [
+                      say("Updated the path monitor to redial immediately on interface change and added jitter to the shared backoff. All 31 link tests pass and Wi-Fi to LTE handoff drops from 9.8 s to 1.4 s.", "t1-m"),
+                  ]),
+                  after: { store in
+                      store.ratingPromptStore.setPreviewPrompt(sessionID: store.summary.id, turnID: "t1", phase: .thanked)
+                  }),
             one("answer-long", "Long answer: headings, paragraphs, a table", "Why does the reconnect take so long?", longAnswer),
             one("answer-code", "Code blocks: Swift, bash, diff, a long block", "Show me the change.", codeAnswer),
             one("answer-table", "Tables: a narrow one and a wide one", "Compare the transports.", tableAnswer),
@@ -931,6 +947,15 @@ enum AgentChatGalleryFixtures {
             .init(id: "motion-streaming", group: g, title: "Streaming an answer, start to finish", status: .running,
                   events: prompt("t1", "Why does the reconnect take so long?"),
                   live: [.stream(streamedAnswer, messageID: "t1-m", chunk: 6, every: 45), .event(end("t1", at: 1))], liveDelay: 1200, runningTurn: "t1"),
+            .init(id: "motion-rating-prompt", group: g, title: "Live response finishes and reveals the inline App Store rating prompt", status: .running,
+                  events: prompt("t1", "Fix the reconnect delay when switching from Wi-Fi to cellular."),
+                  live: [
+                      .event(call(read("r1", dial, status: .inProgress))), .wait(450),
+                      .event(.update(.toolCallUpdate(ACPToolCallUpdate(toolCallId: "r1", status: .completed, content: [.content(.text(MockScript.readSnippet))])))),
+                      .stream("Updated the path monitor to redial immediately on interface change and added jitter to the shared backoff. All 31 link tests pass and Wi-Fi to LTE handoff drops from 9.8 s to 1.4 s.", messageID: "t1-m", chunk: 8, every: 35),
+                      .wait(300),
+                      .event(end("t1", at: 1)),
+                  ], liveDelay: 900, runningTurn: "t1", ratingPromptMode: .always),
             .init(id: "motion-tools", group: g, title: "Thinking, tools running and finishing, an edit landing", status: .running,
                   events: prompt("t1", "Add jitter to the retry."), live: run, liveDelay: 1200, runningTurn: "t1"),
             .init(id: "motion-disclosure", group: g, title: "Expand and collapse: thought, group, command, diff",

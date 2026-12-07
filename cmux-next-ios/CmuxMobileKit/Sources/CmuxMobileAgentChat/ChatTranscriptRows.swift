@@ -1,7 +1,35 @@
 import CmuxAgentQuestion
 import CmuxMobileDiff
 import CmuxMobileMarkdown
+import CmuxMobileModel
 import Foundation
+
+/// Value projection of an active inline App Store rating prompt attached to one completed turn.
+public struct AppRatingPromptRow: Equatable, Sendable {
+    public enum Phase: Equatable, Sendable {
+        case asking
+        case thanked
+    }
+
+    public var sessionID: String
+    public var turnID: String
+    public var phase: Phase
+
+    public init(sessionID: String, turnID: String, phase: Phase) {
+        self.sessionID = sessionID
+        self.turnID = turnID
+        self.phase = phase
+    }
+
+    public init(_ active: AppRatingPromptStore.ActivePrompt) {
+        self.sessionID = active.sessionID
+        self.turnID = active.turnID
+        self.phase = switch active.phase {
+        case .asking: .asking
+        case .thanked: .thanked
+        }
+    }
+}
 
 /// One cell of the agent chat transcript: the session line, a prompt bubble, one block
 /// of an answer, a tool row, a card, or a turn's footer. A long answer is one row per
@@ -63,6 +91,8 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         case subagentOf(String)
         /// A subagent transcript's last row: its state, or the Mac being offline.
         case subagentFooter(SubagentFooter)
+        /// A quiet inline App Store rating prompt attached at the end of a completed GUI response.
+        case ratingPrompt(AppRatingPromptRow)
     }
 
     /// The session line's text: "Session started …", or "Showing messages since …" when
@@ -117,6 +147,8 @@ struct ChatTurnContext: Equatable, Sendable {
     var recovered = false
     /// The phone is starting the chat for this turn: its working row's words (``AgentChatStore/startLabels``).
     var startLabel: String?
+    /// An active inline App Store rating prompt attached to this turn (only on the last completed turn).
+    var ratingPrompt: AppRatingPromptRow?
 }
 
 /// A turn's rows, built once per change to the turn.
@@ -190,6 +222,7 @@ final class ChatTranscriptBuilder {
 
     func build(turns: [AgentTurn], pendingPermission: PermissionRecord?, askOpen: Bool, permissionBarHidden: Bool,
                earlierHistory: Bool = false, startLabels: [String: String] = [:],
+               ratingPrompt: AppRatingPromptRow? = nil,
                folds: (String) -> Bool? = { _ in nil }) -> [ChatTurnRows] {
         var out: [ChatTurnRows] = []
         out.reserveCapacity(turns.count)
@@ -208,12 +241,14 @@ final class ChatTranscriptBuilder {
                 let key = ChatRow.BackgroundLine.key(turnID: turn.id)
                 turnFolds[key] = folds(key)
             }
+            let turnRatingPrompt: AppRatingPromptRow? = (mode == .chat && isLast && ratingPrompt?.turnID == turn.id) ? ratingPrompt : nil
             let context = ChatTurnContext(isFirst: index == 0, isLast: isLast, earlierHistory: index == 0 && earlierHistory,
                                           followsActions: followsActions, askOpen: isLast && askOpen,
                                           choicesFor: isLast ? choicesFor : nil,
                                           nextPrompt: isLast ? nil : Self.reply(turns[index + 1].prompt),
                                           senderTones: turnTones(turn), folds: turnFolds, recovered: index < lastCompleted,
-                                          startLabel: startLabels[turn.id])
+                                          startLabel: startLabels[turn.id],
+                                          ratingPrompt: turnRatingPrompt)
             let rows: ChatTurnRows
             if let memo = memos[turn.id], memo.context == context, memo.turn == turn,
                !memo.waitsForDiff || memo.diffVersion == diffs.version {
@@ -509,6 +544,9 @@ final class ChatTranscriptBuilder {
             }
         case .completed:
             if said || ran { add("a-\(turnID)", .actions(turn, isLast: context.isLast), gap: actionsGap) }
+            if let rating = context.ratingPrompt, said || ran {
+                add("rating-\(turnID)", .ratingPrompt(rating), gap: 12)
+            }
         case .running:
             break
         }
