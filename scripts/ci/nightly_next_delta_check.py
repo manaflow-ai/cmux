@@ -168,6 +168,14 @@ def published(xml: bytes, build: int) -> tuple[int, str]:
         return 0, f"the live feed's newest build is {build}, the build this run published"
     if str(build) in versions and newest is not None and newest > build:
         return 0, f"notice: build {build} is on the live feed under the newer build {newest}, which already published"
+    # The feed keeps only its newest items, so builds that published after ours can push ours off it before this
+    # read-back runs (run 47727630581: 4772763058101 published, then 4773688632401 and 4774391154401 did by 04:28Z,
+    # and the check read the feed at 04:35Z). A build older than every item the feed lists was superseded, not
+    # refused; one missing between listed builds still fails.
+    numbers = [int(v) for v in versions if v.isdigit()]
+    if numbers and min(numbers) > build:
+        return 0, (f"notice: build {build} is off the live feed, which now lists only newer builds "
+                   f"({min(numbers)}..{newest}) that published after it")
     return 1, (f"error: this run says it published build {build}, but the live feed's newest build is "
                f"{newest if newest is not None else 'none'} and build {build} is not on it: the feed did not move")
 

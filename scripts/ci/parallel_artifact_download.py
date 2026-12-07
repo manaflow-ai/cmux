@@ -38,6 +38,7 @@ from urllib.parse import urlsplit
 # on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+import github_refusal  # noqa: E402
 
 API = "https://api.github.com"
 MAX_BYTES = 8 * 1024**3
@@ -95,6 +96,47 @@ def _token(token=None):
     return token
 
 
+class Tokens:
+    """The job's token first, then GH_TOKEN_SPARES (CI pool App tokens, each its own hourly REST bucket).
+
+    The artifact's metadata and its ZIP redirect are REST calls. On github.token they draw on the repository
+    installation's shared bucket, which runs dry when CI is busiest: HTTP 403, "API rate limit exceeded for
+    installation", with `actions: read` granted (cmuxterm-hq docs/handbook/own-run-state-read-over-the-shared-rest-
+    bucket.md). sign-live-code-variant missed that way in under a second in runs 47653087497 and 47727630581, and the
+    single-stream actions/download-artifact it fell back to stalled and failed the nightly. A refused call moves to
+    the next token at once and names GitHub's reason; a caller with no spares keeps the job token alone.
+    """
+
+    def __init__(self, token=None, spares=None):
+        spares = os.environ.get("GH_TOKEN_SPARES", "") if spares is None else spares
+        self.tokens = list(dict.fromkeys([_token(token), *spares.split()]))
+        self.index = 0
+        self.lock = threading.Lock()
+
+    def call(self, request):
+        while True:
+            with self.lock:
+                index = self.index
+            try:
+                return request(self.tokens[index])
+            except urllib.error.HTTPError as error:
+                # The job token: only a spent bucket or a secondary limit (403, 429) moves on; a spare that cannot
+                # read this repository's artifacts (401, 404) moves on too.
+                passable = error.code in (403, 429) or (index > 0 and error.code in (401, 404))
+                if not passable or index + 1 >= len(self.tokens):
+                    raise
+                print(f"artifact REST call refused on token {index + 1} of {len(self.tokens)}: "
+                      f"{github_refusal.describe(error)}; trying the next token", file=sys.stderr)
+                error.close()
+                with self.lock:
+                    if self.index == index:
+                        self.index = index + 1
+
+
+def _tokens(token):
+    return token if isinstance(token, Tokens) else Tokens(token)
+
+
 def _api_request(path, token):
     request = urllib.request.Request(f"{API}/{path}")
     # Unredirected: the token must never follow a redirect to the blob host.
@@ -122,7 +164,9 @@ def blob_url(repository, artifact_id, token=None):
         with opener.open(_api_request(path, _token(token)), timeout=30):
             raise TransportError("artifact download did not redirect")
     except urllib.error.HTTPError as error:
-        location = error.headers.get("Location", "") if error.code in (301, 302, 303, 307, 308) else ""
+        if error.code not in (301, 302, 303, 307, 308):
+            raise  # A refusal (403, 429) reaches Tokens.call, which tries the next token.
+        location = error.headers.get("Location", "")
         error.close()
         if not location:
             raise TransportError(f"artifact redirect unavailable (HTTP {error.code})") from None
@@ -235,8 +279,9 @@ def download_ranges(url_factory, target, size, *, connections=CONNECTIONS,
 
 def download_zip(repository, artifact_id, target, size, token=None, **options):
     """Download one GitHub artifact ZIP; callers verify its provider digest."""
-    token = _token(token)
-    download_ranges(lambda: blob_url(repository, artifact_id, token), Path(target), size, **options)
+    tokens = _tokens(token)
+    download_ranges(lambda: tokens.call(lambda value: blob_url(repository, artifact_id, value)),
+                    Path(target), size, **options)
 
 
 def sha256_file(path):
@@ -306,7 +351,8 @@ def restore_aggregate(repository, artifact_id, run_id, expected_digest, destinat
     expected = str(expected_digest).removeprefix("sha256:").lower()
     if not re.fullmatch(r"[a-f0-9]{64}", expected):
         raise TransportError("expected provider digest is missing")
-    info = metadata(repository, artifact_id, token)
+    tokens = _tokens(token)
+    info = tokens.call(lambda value: metadata(repository, artifact_id, value))
     size = info.get("size_in_bytes")
     producer = info.get("workflow_run") or {}
     if (info.get("id") != artifact_id or info.get("expired") is not False
@@ -319,7 +365,7 @@ def restore_aggregate(repository, artifact_id, run_id, expected_digest, destinat
     with tempfile.TemporaryDirectory(prefix="cmux-parallel-artifact-", dir=destination.parent) as work:
         staging = Path(work)
         zip_path = staging / "artifact.zip"
-        fetch_zip(repository, artifact_id, zip_path, size, token)
+        fetch_zip(repository, artifact_id, zip_path, size, tokens)
         transfer_seconds = time.monotonic() - started
         if zip_path.stat().st_size != size or sha256_file(zip_path) != expected:
             raise TransportError("provider ZIP digest mismatch")
@@ -363,7 +409,8 @@ def main() -> int:
     except (TransportError, OSError, ValueError, TypeError, urllib.error.URLError,
             zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError,
             NotImplementedError, concurrent.futures.CancelledError) as error:
-        print(f"::warning::Parallel artifact download missed ({type(error).__name__}: {error}); "
+        print(f"::warning::Parallel artifact download missed ({type(error).__name__}: "
+              f"{github_refusal.describe(error)}); "
               "using actions/download-artifact.")
         return 0
     record.update({"run_id": os.environ.get("GITHUB_RUN_ID"), "job": os.environ.get("GITHUB_JOB"),
