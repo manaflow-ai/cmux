@@ -813,9 +813,15 @@ if ! awk '
 fi
 
 if ! awk '
+  # nightly.yml shares step conditions as YAML anchors (#73944): an `if: *name` counts when that anchor's value
+  # starts with the should_publish condition.
+  match($0, /if: &[A-Za-z0-9_-]+ needs\.decide\.outputs\.should_publish == '\''true'\''/) {
+    a = substr($0, RSTART + 5); publish_anchor[substr(a, 1, index(a, " ") - 1)] = 1
+  }
   /^      - name: Move channel release tag to built commit/ { in_move=1; next }
   in_move && /^      - name:/ { in_move=0 }
   in_move && /if: needs\.decide\.outputs\.should_publish == '\''true'\''/ { saw_move_if=1 }
+  in_move && match($0, /if: \*[A-Za-z0-9_-]+[ \t]*$/) && (substr($0, RSTART + 5) in publish_anchor) { saw_move_if=1 }
   in_move && /id: move-channel-release-tag/ { saw_move_id=1 }
   in_move && /continue-on-error: true/ { saw_move_best_effort=1 }
   in_move && /GH_TOKEN: \$\{\{ steps\.release-tag-token\.outputs\.token \}\}/ { saw_app_token=1 }
