@@ -15,14 +15,14 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
 @MainActor
 @Observable
 public final class NativeBrowserTabs {
-    public static let shared = NativeBrowserTabs()
+    public static let shared = NativeBrowserTabs(disk: .file(NativeBrowserTabsDisk.standardURL, olderIn: .standard))
 
     /// What is kept per tab: where the phone's page is, and whether the person
     /// browsed there (typed an address, followed a link, went back or forward).
     /// Going back to the mirror carries the phone's address only then: a redirect
     /// the phone's page took by itself (a mobile site, a sign-in page for a phone
     /// with no session) must never move the Mac's signed-in page.
-    struct Entry: Codable, Equatable {
+    struct Entry: Codable, Equatable, Sendable {
         var url: String?
         var browsed = false
         /// Put here by Automatic (Settings → Browser → Open New Pages), not by the person,
@@ -43,8 +43,8 @@ public final class NativeBrowserTabs {
     /// The `localhost` ports each tab opened: they stay forwarded until the tab
     /// mirrors or closes (a sign-in round trip through another site comes back).
     @ObservationIgnored private var tabPorts: [String: Set<UInt16>] = [:]
-    @ObservationIgnored private let defaults: UserDefaults
-    static let defaultsKey = "cmuxMobile.browser.nativeTabs"
+    /// Where they are kept between launches, with the placed tabs and the Macs listed.
+    @ObservationIgnored private let disk: NativeBrowserTabsDisk
     /// Forwards a tab's `localhost:<port>` page to its Mac's loopback (nil: those
     /// pages stay on the Mac).
     @ObservationIgnored public var forwarder: LocalhostForwarder?
@@ -90,44 +90,58 @@ public final class NativeBrowserTabs {
     }
 
     /// Tabs whose first placement was decided (or that were already open when this iPhone
-    /// first saw their Mac): the rule never moves them again. Oldest first, capped.
-    @ObservationIgnored private var placed: [String]
-    @ObservationIgnored private var placedSet: Set<String>
+    /// first saw their Mac): the rule never moves them again. Each with the turn it was last
+    /// listed or decided in: past `placedCap`, the ones not seen for longest go.
+    ///
+    /// They went oldest first at 2,000, which is 1,000 tabs (a tab is kept under its tab id and
+    /// under its resource id). A Mac with more open browser tabs than that had tabs dropped that
+    /// were still open, and each was placed again the next time it was listed, which dropped
+    /// another: no end to it, and a write of the whole list each time (`NativeBrowserTabsDisk`).
+    /// A tab a Mac still lists is seen at each list, so it is the last to go.
+    @ObservationIgnored private var placedSeen: [String: UInt64]
+    @ObservationIgnored private var placedTurn: UInt64
     /// Macs this iPhone has listed tabs of; their tabs open before that stay as they were.
     @ObservationIgnored private var seededMacs: Set<String>
     /// A Mac's first lists can come in pieces: tabs listed this soon after its first list
     /// were open before too.
     @ObservationIgnored private var seedingUntil: [String: ContinuousClock.Instant] = [:]
-    static let placedKey = "cmuxMobile.browser.placedTabs"
-    static let seededKey = "cmuxMobile.browser.placedMacs"
-    static let placedCap = 2000
+    /// 10,000 tabs: about 1.2 MB of the file and 2 MB of memory when full, a few KB for a Mac
+    /// with a few dozen tabs.
+    static let placedCap = 20_000
+    @ObservationIgnored private let placedCap: Int
     @ObservationIgnored public var seedWindow: Duration = .seconds(10)
     /// The last placement the rule made per tab key (the tab's notice, the DEBUG receipt).
     @ObservationIgnored public private(set) var lastPlacement: [String: BrowserPagePlacement] = [:]
 
-    public init(defaults: UserDefaults = .standard, signIns: MacSignIns = .shared) {
-        self.defaults = defaults
+    /// Kept in `defaults`, each change written at once (tests, demos). The app's is ``shared``.
+    public convenience init(defaults: UserDefaults = .standard, signIns: MacSignIns = .shared) {
+        self.init(disk: .defaults(defaults), signIns: signIns)
+    }
+
+    init(disk: NativeBrowserTabsDisk, signIns: MacSignIns = .shared, placedCap: Int = NativeBrowserTabs.placedCap) {
+        self.disk = disk
         self.signIns = signIns
-        if let data = defaults.data(forKey: Self.defaultsKey),
-           let saved = try? JSONDecoder().decode([String: Entry].self, from: data) {
-            entries = saved
-        } else {
-            entries = [:]
-        }
+        self.placedCap = placedCap
+        let loaded = disk.load()
+        entries = loaded.saved.entries
         nativeKeys = Set(entries.keys)
-        placed = defaults.stringArray(forKey: Self.placedKey) ?? []
-        placedSet = Set(placed)
-        seededMacs = Set(defaults.stringArray(forKey: Self.seededKey) ?? [])
+        var seen: [String: UInt64] = [:]
+        seen.reserveCapacity(loaded.saved.placed.count)
+        for (turn, key) in loaded.saved.placed.enumerated() { seen[key] = UInt64(turn) + 1 }
+        placedSeen = seen
+        placedTurn = UInt64(loaded.saved.placed.count)
+        seededMacs = Set(loaded.saved.seededMacs)
         // A Mac's choice changed (another page's alert, Settings): its pages waiting on the alert
         // go on with it.
         signIns.onChoiceChanged { [weak self] macID, choice in self?.signInChoiceChanged(macID: macID, choice: choice) }
+        if loaded.unsaved { setNeedsSave() }
     }
 
     // MARK: Placement of new pages (Settings → Browser → Open New Pages)
 
     /// Whether the tab's first placement was already decided.
     func isPlaced(tab: String, macID: String?) -> Bool {
-        placedSet.contains(Self.key(tab: tab, macID: macID))
+        placedSeen[Self.key(tab: tab, macID: macID)] != nil
     }
 
     /// The rule's answer for a page of the Mac `macID` (nothing changes).
@@ -146,9 +160,9 @@ public final class NativeBrowserTabs {
     @discardableResult
     public func place(tab: String, macID: String?, url: URL?, load: Bool = false) -> BrowserPagePlacement? {
         let key = Self.key(tab: tab, macID: macID)
-        guard !placedSet.contains(key) else { return nil }
+        guard placedSeen[key] == nil else { return nil }
         markPlaced(key)
-        savePlaced()
+        setNeedsSave()
         let decision = placement(for: url, macID: macID)
         lastPlacement[key] = decision
         guard decision.target == .phone, !nativeKeys.contains(key) else { return decision }
@@ -157,7 +171,7 @@ public final class NativeBrowserTabs {
         let start = url.flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
         entries[key] = Entry(url: start?.absoluteString, byRule: byRule, handOff: start == nil ? nil : true)
         nativeKeys.insert(key)
-        save()
+        setNeedsSave()
         if load { open(tab: tab, macID: macID, at: url, byRule: byRule, trigger: .allowedOnIPhone) }
         return decision
     }
@@ -165,9 +179,9 @@ public final class NativeBrowserTabs {
     /// A tab the person sent where it is on purpose: the rule leaves it there.
     public func keepWhereItIs(tab: String, macID: String?) {
         let key = Self.key(tab: tab, macID: macID)
-        guard !placedSet.contains(key) else { return }
+        guard placedSeen[key] == nil else { return }
         markPlaced(key)
-        savePlaced()
+        setNeedsSave()
     }
 
     /// One Mac's browser tabs as it lists them now. The first list of a Mac this iPhone
@@ -186,24 +200,24 @@ public final class NativeBrowserTabs {
         if first {
             seededMacs.insert(macID)
             seedingUntil[macID] = now.advanced(by: seedWindow)
-            defaults.set(seededMacs.sorted(), forKey: Self.seededKey)
         }
         let seeding = first || seedingUntil[macID].map { now < $0 } ?? false
         var onPhone: [String] = []
-        var changed = false
+        // A Mac listed for the first time is kept too, whatever it lists.
+        var changed = first
         for tab in browserTabs {
             let key = Self.key(tab: tab.id, macID: macID)
             let resource = resources[tab.id].flatMap { $0.isEmpty ? nil : Self.key(tab: Self.resourcePrefix + $0, macID: macID) }
-            if placedSet.contains(key) {
+            if stillPlaced(key) {
                 // Placed before its resource id was known (an older Mac, or before this was kept).
-                if let resource, !placedSet.contains(resource) {
+                if let resource, !stillPlaced(resource) {
                     markPlaced(resource)
                     changed = true
                 }
                 continue
             }
             // The same tab under a new surface id: the Mac restarted and restored it.
-            if let resource, placedSet.contains(resource) {
+            if let resource, stillPlaced(resource) {
                 markPlaced(key)
                 changed = true
                 continue
@@ -219,22 +233,25 @@ public final class NativeBrowserTabs {
             }
             if place(tab: tab.id, macID: macID, url: tab.url)?.target == .phone { onPhone.append(tab.id) }
         }
-        if changed { savePlaced() }
+        if changed { setNeedsSave() }
         return onPhone
     }
 
     private func markPlaced(_ key: String) {
-        placed.append(key)
-        placedSet.insert(key)
-        if placed.count > Self.placedCap {
-            let gone = placed.prefix(placed.count - Self.placedCap)
-            placedSet.subtract(gone)
-            placed.removeFirst(gone.count)
-        }
+        placedTurn += 1
+        placedSeen[key] = placedTurn
+        guard placedSeen.count > placedCap else { return }
+        // A tenth at a time, so a full list is sorted once per that many new tabs.
+        let gone = placedSeen.sorted { $0.value < $1.value }.prefix(placedSeen.count - placedCap + placedCap / 10)
+        for (key, _) in gone { placedSeen[key] = nil }
     }
 
-    private func savePlaced() {
-        defaults.set(placed, forKey: Self.placedKey)
+    /// Whether `key` was placed, noting that a Mac lists it now: it is not the one to go.
+    private func stillPlaced(_ key: String) -> Bool {
+        guard placedSeen[key] != nil else { return false }
+        placedTurn += 1
+        placedSeen[key] = placedTurn
+        return true
     }
 
     /// A tab's resource id in the placed list (never a tab id: those are `s<N>` or `pending-…`).
@@ -332,7 +349,7 @@ public final class NativeBrowserTabs {
         let start = url.flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
         entries[key] = Entry(url: start?.absoluteString, byRule: byRule, handOff: start == nil ? nil : true)
         nativeKeys.insert(key)
-        save()
+        setNeedsSave()
         if let model = models[key] {
             // Back on the phone after mirroring: the page follows the Mac, keeping
             // the phone's own history behind it.
@@ -440,7 +457,7 @@ public final class NativeBrowserTabs {
     private func settleHandOff(_ key: String) {
         guard entries[key]?.handOff != nil else { return }
         entries[key]?.handOff = nil
-        save()
+        setNeedsSave()
     }
 
     /// A Mac's choice changed elsewhere: its pages waiting on the alert go on with it.
@@ -458,7 +475,7 @@ public final class NativeBrowserTabs {
         let key = Self.key(tab: tab, macID: macID)
         guard let entry = entries.removeValue(forKey: key) else { return nil }
         nativeKeys.remove(key)
-        save()
+        setNeedsSave()
         let model = models[key]
         // Read before pausing: stopping a load puts the web view back on the last page.
         let now = model?.problem?.url ?? model?.url ?? entry.url.flatMap(URL.init(string:))
@@ -493,20 +510,17 @@ public final class NativeBrowserTabs {
             nativeKeys.insert(next)
             if let model = models[next] { observe(model, key: next) }
         }
-        for (index, key) in placed.enumerated() where Self.tab(ofKey: key) == old {
-            let next = key.replacingOccurrences(of: old, with: new, options: [.anchored, .backwards])
-            placed[index] = next
-            placedSet.remove(key)
-            placedSet.insert(next)
+        for (key, turn) in placedSeen.filter({ Self.tab(ofKey: $0.key) == old }) {
+            placedSeen[key] = nil
+            placedSeen[key.replacingOccurrences(of: old, with: new, options: [.anchored, .backwards])] = turn
         }
-        savePlaced()
-        save()
+        setNeedsSave()
     }
 
     private func forget(_ key: String) {
         models.removeValue(forKey: key)?.pause()
         nativeKeys.remove(key)
-        if entries.removeValue(forKey: key) != nil { save() }
+        if entries.removeValue(forKey: key) != nil { setNeedsSave() }
         retainPorts()
     }
 
@@ -552,7 +566,7 @@ public final class NativeBrowserTabs {
         guard var entry = entries[key], entry.url != url.absoluteString else { return }
         entry.url = url.absoluteString
         entries[key] = entry
-        save()
+        setNeedsSave()
         retainPorts()
     }
 
@@ -570,7 +584,7 @@ public final class NativeBrowserTabs {
             log.info("browser placement \(Self.tab(ofKey: key), privacy: .public): the page can't load on the phone, mirrored")
             self.entries.removeValue(forKey: key)
             self.nativeKeys.remove(key)
-            self.save()
+            self.setNeedsSave()
             // It never showed a page here: no history or scroll to keep for a later Open on iPhone.
             self.models.removeValue(forKey: key)?.pause()
             self.lastPlacement[key] = BrowserPagePlacement(.stream, self.lastPlacement[key]?.reason ?? .publicPage)
@@ -583,22 +597,75 @@ public final class NativeBrowserTabs {
     private func noteShown(_ key: String) {
         guard entries[key]?.byRule != nil else { return }
         entries[key]?.byRule = nil
-        save()
+        setNeedsSave()
     }
 
     private func noteBrowsed(_ key: String) {
         guard var entry = entries[key], !entry.browsed else { return }
         entry.browsed = true
         entries[key] = entry
-        save()
+        setNeedsSave()
     }
 
-    private func save() {
-        if entries.isEmpty {
-            defaults.removeObject(forKey: Self.defaultsKey)
-        } else if let data = try? JSONEncoder().encode(entries) {
-            defaults.set(data, forKey: Self.defaultsKey)
+    // MARK: Saving
+
+    /// A write is under way or the pace after one runs.
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    /// Something changed since the last write began.
+    @ObservationIgnored private var unsaved = false
+    /// The wait between two writes: ``saveSoon()`` ends it.
+    @ObservationIgnored private var paceWait: Task<Void, Never>?
+    @ObservationIgnored private var hurry = false
+    /// Writes begun (tests: a list that changes nothing writes nothing).
+    @ObservationIgnored private(set) var writes = 0
+
+    /// Something kept between launches changed. With a pace, the first change is written at
+    /// once, off the main thread, and the changes of the next `pace` in one write after it: a
+    /// scroll through a Mac's workspaces that lists hundreds of tabs new to this iPhone is a
+    /// write every `pace`, not one per tab.
+    private func setNeedsSave() {
+        guard let pace = disk.pace else {
+            writes += 1
+            _ = disk.save(snapshot.saved)
+            return
         }
+        unsaved = true
+        guard saving == nil else { return }
+        // task-owner: the one writer, so an earlier write never lands over a later one. It ends
+        // when a pace passes with nothing new.
+        saving = Task { @MainActor [weak self] in
+            while let self, self.unsaved {
+                self.unsaved = false
+                self.writes += 1
+                let now = self.snapshot
+                let save = self.disk.save
+                await Task.detached(priority: .utility) { _ = save(now.saved) }.value
+                guard !self.hurry else { continue }
+                let wait = Task { _ = try? await Task.sleep(for: pace) }
+                self.paceWait = wait
+                await wait.value
+                self.paceWait = nil
+            }
+            self?.saving = nil
+            self?.hurry = false
+        }
+    }
+
+    private var snapshot: NativeBrowserTabsDisk.Snapshot {
+        NativeBrowserTabsDisk.Snapshot(entries: entries, placedSeen: placedSeen, seededMacs: seededMacs)
+    }
+
+    /// The app goes to the background: what is not written yet is written now, not after the pace.
+    public func saveSoon() {
+        guard saving != nil else { return }
+        hurry = true
+        paceWait?.cancel()
+    }
+
+    /// Returns when the file holds every change made so far (tests).
+    func saved() async {
+        saveSoon()
+        await saving?.value
     }
 }
 
