@@ -248,9 +248,8 @@ final class AppServices {
     private(set) lazy var palette: PaletteController = {
         let palette = PaletteController(registry: registry, sources: PaletteSourcesBridge.make(services: self),
                                         usage: paletteUsage)
-        palette.hiddenActionIDs = {
-            AgentPaneTunables.pointerInspector.value ? [] : ["agentPane.togglePointerInspector"]
-        }
+        // The agent pane's Debug rows: Pointer Inspector hidden while off, "Unread Bar: <name>" (DEV and NIGHTLY).
+        AgentPanePaletteRows().install(into: palette)
         // Restart to Update while a downloaded update waits, in place of Check for Updates… (Lawrence 2026-11-16).
         RestartToUpdatePaletteRows(staged: { [weak self] in self?.updater.restartableUpdate.map { ($0.title, $0.version) } }).install(into: palette, registry: registry)
         return palette

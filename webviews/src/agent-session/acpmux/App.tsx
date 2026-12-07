@@ -4,6 +4,7 @@ import { cloudStartGoes } from "./cloudStartJustGo.experiment";
 import { useFold } from "./conversation/fold";
 import { setSessionRefResolver } from "./conversation/sessionRefs";
 import { readUnread, subscribeUnread } from "./conversation/unreadState";
+import { opensAtBar, useUnreadBar } from "./conversation/unreadBar";
 import { useHeightsSettledFor } from "./conversation/unsettledHeights";
 import { PANE_PAINTED_MARK } from "./firstLoadWatch";
 import { useStopThroughReconnect } from "./stopThroughReconnect";
@@ -7006,7 +7007,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     () => false,
   );
-  const sinceLands = snapshot.sinceLands === true && bannerMode === "off" && sinceHasNews;
+  // The unread-bar arm decides it while one is picked (conversation/unreadBar.ts): an arm with the
+  // banner opens at the latest message.
+  const unreadBar = useUnreadBar();
+  const sinceLands = snapshot.sinceLands === true && opensAtBar(unreadBar, bannerMode) && sinceHasNews;
   useEffect(() => {
     if (sinceKey === undefined || !sinceLands || landedSince.current === sinceKey) return;
     landedSince.current = sinceKey;

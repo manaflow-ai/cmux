@@ -95,6 +95,24 @@
   letter-spacing: var(--text-control--letter-spacing);
   white-space: nowrap;
 }
+/* Messages that arrived below while the reader is up in the history (unreadBar.ts `arrivals`): any
+   look becomes the labeled pill, the arrow and "3 new messages", so the count is read at a glance and
+   the button still sits where it always does. */
+.acpmux-jump-latest[data-arrivals] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  width: auto;
+  padding: 0 var(--ds-space-3) 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-popup);
+  font-family: var(--font-ui);
+  font-size: var(--text-control);
+  font-weight: var(--weight-regular);
+  letter-spacing: var(--text-control--letter-spacing);
+  white-space: nowrap;
+  /* The count changes while it shows: tabular figures, so its digits never shift. */
+  font-variant-numeric: tabular-nums;
+}
 .acpmux-jump-latest[data-look="stacked"] {
   border-radius: var(--ds-radius-popup);
 }
