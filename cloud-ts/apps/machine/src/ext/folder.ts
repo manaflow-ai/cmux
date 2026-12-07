@@ -11,7 +11,7 @@ import { type BlobIO, git, sha256 } from "../../../../packages/client/src/move-g
 /** Where a move keeps the state both sides agree on (move-git.ts). */
 const MOVE_REF = "refs/cmux/move";
 import { controlBlobs } from "./move.ts";
-import { projectFolder, projectionChanged, unprojectAll } from "./projection.ts";
+import { projectFolder, projectionChanged, showAgain, unprojectAll } from "./projection.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 // The machine's half of a folder start (protocol/src/ext/folder.ts): fetch the folder's chunks
@@ -99,8 +99,16 @@ async function restore(b: MachineFolderRestoreRequest, api: MachineApi): Promise
   return { cwd: dest, ms: Math.round(performance.now() - t0) };
 }
 
+/** The folders shown from the person's computer being shown again after the agent started anew (projection.ts `showAgain`). */
+let again: Promise<unknown> = Promise.resolve();
+
 export const folder: MachineExt = {
   ns: FOLDER_NS,
+  init(api) {
+    if (process.platform === "linux") again = showAgain(api).catch(() => {});
+  },
+  // A session whose folder is one of those starts in it only once it is there again.
+  ready: () => again.then(() => {}),
   async handle(msg: Ext, api: MachineApi) {
     if (msg.type === "restore") return api.reply(msg, await restore(msg.body as MachineFolderRestoreRequest, api));
     // A folder too big to copy: shown from the person's computer as it is read (projection.ts).

@@ -7,7 +7,6 @@
 .github/actions/runner-cargo-home/**
 .github/actions/setup-cmux-tui-rust/**
 Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/**
-Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json
 ci/steps.d/ios-matrix-protocol.reads
 cmux-next-ios/backend/src/placement.ts

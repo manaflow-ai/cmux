@@ -650,7 +650,8 @@ def main():
                # by name, and this one sorts first, so the Devices captures show its row on top
                # (step 423a0bae's showed only other Macs) and name no host.
                CMUX_NEXT_MOBILE_DEVICE_NAME=RIG_MAC_NAME,
-               CMUX_NEXT_SOCKET_MODE="automation")
+               CMUX_NEXT_SOCKET_MODE="automation",
+               CMUX_NEXT_ACPMUX_ROOT=app_acpmux_root())
     # The theme-file leg's folder: `themes/` beside the rig's cmux-next.json (ThemeFileSetting).
     themes_dir = os.path.join(rig, "themes")
 
@@ -2866,6 +2867,15 @@ class RigKeychain:
         if not now or now[0] != self.path or now_default != self.path:
             raise SystemExit("security took the rig's keychain but does not list it as first and default "
                              f"(HOME {os.path.expanduser('~')}); the app would ask to create a login keychain")
+        # The app's own view (no -d: its Security session's domain). A process in the root Security session, as a
+        # Tailscale SSH login is, reads the system domain whatever the user list says: the app's every Keychain write
+        # then goes to System.keychain and gets errSecWrPerm (-61), and no paired phone is saved (cmux28, 2026-12-06).
+        code, out, _ = self._security("default-keychain")
+        seen = self._lines(out)
+        if code == 0 and seen and seen[0] != self.path:
+            raise SystemExit(f"this run's Security session reads another default keychain ({seen[0]}), not the rig's: "
+                             "it is the root session (a Tailscale SSH login?), so the Mac app could not save a paired "
+                             "phone; start the run in the user's GUI session (ios-live host.sh test_gui_job)")
         return (f"the rig's own (first of {len(search) + 1} in the search list, the default; the account's "
                 f"default was {'unset' if default is None else 'set'})")
 
@@ -3034,6 +3044,22 @@ def scanner(udid, shot):
             return f"camera off, {shot('phone-scanner-camera-off')}"
         nodes.extend(node.get("children") or [])
     return "no \"Scan QR on your Mac\" row (settings.scanMacCode) on this build"
+
+
+def app_acpmux_root(environ=None):
+    """The `~/.acpmux` the rig's Mac app uses (CMUX_NEXT_ACPMUX_ROOT, read by a Debug app): this run's HOME's.
+
+    The app reads `~/.acpmux` from the account's home (FileManager.homeDirectoryForCurrentUser), and the
+    daemon it starts reads it from HOME, which is the run's own. Left to that, a run had two acpmux daemons
+    for one build: the app's (with hostd and the phone on it) under the account's home, and the daemon's
+    under the run's, where every agent chat the Mac starts is made. hostd's side query for such a chat asked
+    the app's daemon, which has no such chat, and refused each phone request naming it ("Session exposure
+    could not be resolved"): the phone never attached and its first prompt was never sent (#74771's runs 9
+    to 16, 2026-12-06). One root makes them one daemon, as on a person's Mac, where HOME is the account's.
+    """
+    environ = os.environ if environ is None else environ
+    home = environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+    return os.path.join(home, ".acpmux")
 
 
 def collect(support, out, note):

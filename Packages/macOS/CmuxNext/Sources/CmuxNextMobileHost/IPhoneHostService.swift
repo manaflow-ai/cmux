@@ -140,9 +140,6 @@ public final class IPhoneHostService {
     private(set) var state = MobileHostState()
     /// The account's phones on the mobile service (Settings > Mobile's list with Remove).
     private(set) var knownPhones: [MobileHostKnownPhone] = []
-    /// Which phones may hold an acpmux credential is known: ``knownPhones`` is the signed-in
-    /// account's list, read since it signed in, or iPhone connections are off (none may).
-    @ObservationIgnored private(set) var phonesKnown = false
     /// The setting has been read once (``allowed`` false before that is not "off").
     @ObservationIgnored private(set) var allowedRead = false
     /// Why the last list read or removal failed, shown under the list; nil when it worked.
@@ -340,12 +337,14 @@ public final class IPhoneHostService {
         listing?.cancel()
         guard allowed, account != nil, let dependencies else {
             knownPhones = []
-            // Connections turned off: no phone holds a credential and their records end. Before the
-            // setting or the account is read, which phones may is not known yet.
-            phonesKnown = allowedRead && !allowed && account != nil
+            // Connections turned off: no phone holds a credential and their records end
+            // (`pushListedPhones`).
             phonesError = nil
             return pushListedPhones()
         }
+        // Every paired phone's credential goes now, not after the list below: a failed or slow
+        // read must not leave a phone a stranger to acpmux (T45).
+        pushListedPhones()
         let directory = MobileHostDeviceDirectory(baseURL: dependencies.baseURL, buildSpace: dependencies.buildSpace)
         // task-owner: stored in `listing`; a newer read cancels it
         listing = Task { [weak self] in
@@ -353,7 +352,6 @@ public final class IPhoneHostService {
                 let phones = try await directory.phones(token: dependencies.accessToken(false))
                 guard !Task.isCancelled else { return }
                 self?.knownPhones = phones
-                self?.phonesKnown = true
                 self?.phonesError = nil
                 self?.pushListedPhones()
             } catch {
@@ -400,7 +398,6 @@ public final class IPhoneHostService {
             clearRemoval()
         }
         self.account = account
-        phonesKnown = false
         loadPaired(signedOut: signedOut)
         reconcile()
         refreshPhones()

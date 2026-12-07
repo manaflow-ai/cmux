@@ -635,8 +635,6 @@
     "param:_acpmux/process/tail#maxBytes",
     "param:_acpmux/process/tail#processId",
     "param:_acpmux/process/tail#sessionId",
-    "param:_acpmux/prompt_coach#coachId",
-    "param:_acpmux/prompt_coach#sessionId",
     "param:_acpmux/prompts_delete#name",
     "param:_acpmux/prompts_save#name",
     "param:_acpmux/prompts_save#text",
@@ -1200,9 +1198,6 @@
       "method:_acpmux/process/list",
       "method:_acpmux/process/tail",
       "notify:_acpmux/process_update"
-    ],
-    "prompt-coach-v1": [
-      "method:_acpmux/prompt_coach"
     ],
     "prompt-library-v1": [
       "method:_acpmux/prompts_delete",

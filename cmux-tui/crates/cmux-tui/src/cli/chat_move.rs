@@ -3,10 +3,10 @@
 //! autocloud and such").
 //!
 //! It runs `acpmux session place SESSION --on PLACE --json` (acpmux `chat_place.rs`), which makes
-//! the move one Auto `set`: the store's fenced handoff. From the person's terminal any move goes;
-//! from an agent's shell only its own chat: off the Mac while AutoCloud is on, and home to the
-//! Mac, also from the Cloud machine it runs on; any other move is asked of the person in cmux
-//! ("asked; approve in cmux (ask ID)"; `--wait` waits for their answer). An agent in a chat has the same move as its `move_chat` tool.
+//! the move one Auto `set`: the store's fenced handoff. Any move goes, from the person's terminal
+//! or any agent's shell, for any chat (Leo, 2026-12-05: drop the agent chat-move refusal; agents
+//! should just run the move); the daemon logs who moved it and `--reason`. An agent in a chat has
+//! the same move as its `move_chat` tool. `--wait` is accepted and ignored.
 
 use std::time::Duration;
 
@@ -19,16 +19,15 @@ use super::{UsageError, chat_start::joined, cloud_start_chat, wire};
 //   usage: ... --on local|cloud|auto ...
 //   auto    AutoCloud: here while the Mac is up, in the Cloud while it sleeps
 pub(super) const USAGE: &str = "\
-usage: cmux chat move [SESSION] --on local|cloud [--reason TEXT] [--wait] [--json]
+usage: cmux chat move [SESSION] --on local|cloud [--reason TEXT] [--json]
 
 Moves the chat SESSION (with none, the chat this runs in) to where it should run:
 
   local   this Mac; the Cloud's changes come back into the folder
   cloud   cmux Cloud, staying there when the Mac comes back
 
-From an agent's shell only its own chat moves: back to local, also from the Cloud machine it
-runs on; any other move is asked of the person in cmux: the answer is
-\"asked; approve in cmux (ask ID)\", and with --wait the move's own answer once they chose.
+Anyone may move any chat, from the person's terminal or an agent's shell; the move's log
+names who moved it and the --reason.
 
   cmux chat move --on cloud          # from an agent: its own chat
   cmux chat move s-1 --on cloud
@@ -195,13 +194,6 @@ pub(super) fn run_place(
         };
     }
     match result {
-        // An ask says one line a person reads: where to approve it.
-        Ok(value)
-            if value["status"] == "asked" && matches!(global.output, super::OutputMode::Human) =>
-        {
-            println!("{}", value["message"].as_str().unwrap_or("asked; approve in cmux"));
-            0
-        }
         Ok(value) => wire::print_local_success(&value, global.output),
         Err(error) => wire::print_local_error(&error, global.output, 1),
     }

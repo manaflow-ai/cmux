@@ -125,7 +125,7 @@ public struct ConnectionBanner: View {
         .padding(.horizontal, 16)
         .accessibilityElement(children: action != nil ? .contain : .combine)
         .accessibilityAddTraits(.updatesFrequently)
-        .modifier(BannerIdentifier(id: state.elementID))
+        .modifier(BannerIdentifier(id: state.elementID ?? "connection.banner"))
     }
 
     private var action: (() -> Void)? { state.offersRetry ? retry : nil }
@@ -189,7 +189,8 @@ public struct ConnectionBanner: View {
     }
 }
 
-/// A page's line keeps its own accessibility identifier; a connection banner has none.
+/// A page's line keeps its own accessibility identifier; a connection banner is `connection.banner`
+/// (WorkspacesLargeTypeUITests measures it against the list under it).
 private struct BannerIdentifier: ViewModifier {
     let id: String?
 
