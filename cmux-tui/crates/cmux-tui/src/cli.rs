@@ -142,6 +142,8 @@ mod cloud_start_chat;
 #[cfg(unix)]
 mod cloud_team_keys;
 #[cfg(unix)]
+mod cloud_watch;
+#[cfg(unix)]
 mod cloud_web_session;
 #[cfg(unix)]
 mod cloud_wire_watch;
@@ -1254,8 +1256,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_hands::run_if_requested(args))
         .or_else(|| cloud_apps_relay::run_if_requested(args))
         .or_else(|| cloud_automation_relay::run_if_requested(args))
-        .or_else(|| cloud_pair_invite_watch::run_if_requested(args))
-        .or_else(|| cloud_wire_watch::run_if_requested(args))
+        .or_else(|| cloud_watch::run_if_requested(args))
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
         .or_else(|| cloud_install_post::run_if_requested(args))
         .or_else(|| cloud_web_session::run_if_requested(args))
