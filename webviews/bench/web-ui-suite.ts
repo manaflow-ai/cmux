@@ -209,7 +209,7 @@ export const BENCHES: readonly Bench[] = [
     name: "chat-100k-flat",
     file: "chat-100k-flat.bench.ts",
     args: ["100000", "20"],
-    env: { CASES: "main" },
+    env: { CASES: "running", PROFILE: "/tmp/chat-100k-flat-diag-profiles" },
     // Seven launches, each about a minute of CPU settle and then its windows: still in long_x20 at 1200 s on an
     // 8-vCPU runner (Actions run 45422305557). Each ratio's paired windows (#67792: a fresh partner launch, two warm
     // rounds a side and 21 windows) then took the one-chat cases alone to about 2350 s: still in empty_x20 at 2400 s

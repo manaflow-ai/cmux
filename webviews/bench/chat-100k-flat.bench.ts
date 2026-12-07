@@ -239,6 +239,34 @@ function entryTimes(
   }
   return out;
 }
+/// DIAG: inclusive time per site (each site once per sample stack).
+function inclusiveTimes(
+  cpu: CpuProfile,
+  sources?: (file: string, line: number, column: number) => string,
+): Map<string, number> {
+  const nodes = cpu.nodes as (CpuProfile["nodes"][number] & { children?: number[] })[];
+  const parent = new Map<number, number>();
+  for (const node of nodes) for (const child of node.children ?? []) parent.set(child, node.id);
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const out = new Map<string, number>();
+  const samples = cpu.samples ?? [];
+  const deltas = cpu.timeDeltas ?? [];
+  for (let i = 0; i < samples.length; i++) {
+    const seen = new Set<string>();
+    for (let id: number | undefined = samples[i]!; id !== undefined; id = parent.get(id)) {
+      const frame = byId.get(id)?.callFrame;
+      if (!frame) continue;
+      const file = frame.url.split("/").pop() ?? "";
+      const where =
+        frame.url && sources ? sources(file, frame.lineNumber, frame.columnNumber) : `${file}:${frame.lineNumber + 1}`;
+      const site = `${frame.functionName || "(anonymous)"} ${frame.url ? where : ""}`.trim();
+      if (seen.has(site)) continue;
+      seen.add(site);
+      out.set(site, (out.get(site) ?? 0) + (deltas[i + 1] ?? 0) / 1000);
+    }
+  }
+  return out;
+}
 const printTop = (title: string, sites: Map<string, number>, limit: number) => {
   console.log(title);
   for (const [site, ms] of [...sites].sort((a, b) => b[1] - a[1]).slice(0, limit))
@@ -1370,6 +1398,10 @@ try {
           const file = path.join(profile!, `${name}-streaming.cpuprofile`);
           fs.writeFileSync(file, JSON.stringify(cpu));
           console.log(`chat-100k-flat: CPU profile of ${name} streaming: ${file}`);
+          const prof = cpu as CpuProfile;
+          printTop(`  DIAG ${name} streaming round ${rounds}, self ms:`, selfTimes(prof, sources), 40);
+          printTop(`  DIAG ${name} streaming round ${rounds}, inclusive ms:`, inclusiveTimes(prof, sources), 80);
+          printTop(`  DIAG ${name} streaming round ${rounds}, ms by entry:`, entryTimes(prof, sources), 15);
         }
         if (runGrow === 0) {
           emit(shown, "mux", "turn_result", { status: "completed" });
@@ -1386,7 +1418,7 @@ try {
           `  ${name}: warm-up streaming ${warm.map((w) => `${w.pct.toFixed(2)} % (${w.msPerChunk.toFixed(2)} ms/chunk)`).join(", ")} (unmeasured)`,
         );
       for (let round = 0; round < REPEAT; round++) {
-        const w = await streamRound(!!profile && round === 0);
+        const w = await streamRound(!!profile && (round === 0 || round === REPEAT - 1));
         streamWindows.push(w.pct);
         streamMsPerChunk.push(w.msPerChunk);
       }
@@ -1788,7 +1820,7 @@ try {
     await big.close?.();
   };
   if (CASES !== "grown-many" && CASES !== "long-many") {
-    const emptyOne = await runLaunch("empty_x1", small, 1);
+    const emptyOne = await runLaunch("empty_x1", small, 1, { profile: PROFILE });
     if (CASES !== "running") {
       const longOne = await runLaunch("long_x1", long, 1, {
         profile: PROFILE,
