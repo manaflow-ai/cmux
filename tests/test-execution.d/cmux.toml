@@ -529,9 +529,9 @@ path = "tests/test_cmux_tui_fallback_lost_leg.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_tui_feat_latest_wins.py"
+path = "tests/test_cmux_tui_feat_run_to_completion.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_cmux_tui_feat_latest_wins.py yourself after changing tree-preflight's concurrency group, supersede-feat-runs or scripts/ci/cmux_tui_feat_supersede.py."
+reason = "No new CI tests (Lawrence 2026-10-23). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_cmux_tui_feat_run_to_completion.py yourself after changing tree-preflight's concurrency group, the coalesce calls, base-coalesce.yml's queue_dispatch or next-feat-build."
 
 [[test]]
 path = "tests/test_cmux_tui_feat_publish_order.py"

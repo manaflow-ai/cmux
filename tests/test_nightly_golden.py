@@ -68,6 +68,88 @@ class RecordTest(unittest.TestCase):
         self.assertIn("state=pending", calls[0])
         alert.assert_not_called()
 
+    def test_a_lost_status_write_fails_the_step(self):
+        # 12-06: aeeaaea978's green verdict hit the rate limit and the step exited 0; the promote never saw it.
+        with mock.patch.object(golden, "gh_call", return_value=False), \
+                mock.patch.object(golden, "move_golden"), mock.patch.object(golden, "alert", return_value=0):
+            self.assertEqual(golden.record("o/r", "a" * 40, "success", "", "https://run"), 1)
+            self.assertEqual(golden.record("o/r", "a" * 40, "failure", NOISE, "https://run"), 1)
+
+
+class MoveGoldenTest(unittest.TestCase):
+    """12-06: the write to refs/golden/compile returned HTTP 504, the caller dropped it, the ref stayed behind."""
+    A, B = "a" * 40, "b" * 40
+
+    def run_move(self, reads, write_ok, compare="ahead"):
+        reads = list(reads)
+        writes = []
+
+        def gh_call(*a, **k):
+            writes.append(a)
+            return write_ok
+        with mock.patch.object(golden, "read_golden", side_effect=lambda r: reads.pop(0)), \
+                mock.patch.object(golden, "gh_call", side_effect=gh_call), \
+                mock.patch.object(golden, "gh_json", side_effect=lambda path: {
+                    "status": compare if f"/compare/{self.A}...{self.B}" in path else "behind"}):
+            return golden.move_golden("o/r", self.B), writes
+
+    def test_a_write_that_moved_the_ref_is_ok(self):
+        ok, writes = self.run_move([("ok", self.A), ("ok", self.B)], True)
+        self.assertTrue(ok)
+        self.assertEqual(len(writes), 1)
+
+    def test_a_failed_write_gets_one_reattempt_then_fails(self):
+        ok, writes = self.run_move([("ok", self.A)] * 4, False)
+        self.assertFalse(ok)
+        self.assertEqual(len(writes), 2)
+
+    def test_a_504_whose_write_landed_is_not_rewritten(self):
+        ok, writes = self.run_move([("ok", self.A), ("ok", self.B)], False)
+        self.assertTrue(ok)
+        self.assertEqual(len(writes), 1)
+
+    def test_an_older_commit_leaves_the_ref(self):
+        ok, writes = self.run_move([("ok", self.A)], True, compare="behind")
+        self.assertTrue(ok)
+        self.assertEqual(writes, [])
+
+    def test_an_unreadable_ref_is_never_guessed_at(self):
+        ok, writes = self.run_move([("error", "")] * 4, True)
+        self.assertFalse(ok)
+        self.assertEqual(writes, [])
+
+    def test_a_lost_ref_move_fails_the_step(self):
+        with mock.patch.object(golden, "gh_call", return_value=True), \
+                mock.patch.object(golden, "move_golden", return_value=False), \
+                mock.patch.object(golden, "alert", return_value=0):
+            self.assertEqual(golden.record("o/r", self.B, "success", "", "https://run"), 1)
+
+
+class GhCallTest(unittest.TestCase):
+    def proc(self, rc, err=""):
+        return mock.Mock(returncode=rc, stdout="", stderr=err)
+
+    def test_a_rate_limited_write_waits_and_tries_again(self):
+        runs = [self.proc(1, "gh: API rate limit exceeded for installation ID 1. (HTTP 403)"), self.proc(0)]
+        with mock.patch.object(golden.subprocess, "run", side_effect=runs), \
+                mock.patch.object(golden, "rate_reset_in", return_value=7), \
+                mock.patch.object(golden.time, "sleep") as nap:
+            self.assertTrue(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
+        nap.assert_called_once_with(7)
+
+    def test_another_failure_is_not_retried(self):
+        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "HTTP 422 Validation Failed")) as run, \
+                mock.patch.object(golden.time, "sleep") as nap:
+            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
+        self.assertEqual(run.call_count, 1)
+        nap.assert_not_called()
+
+    def test_the_wait_is_bounded(self):
+        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")), \
+                mock.patch.object(golden, "rate_reset_in", return_value=3600), \
+                mock.patch.object(golden.time, "sleep"):
+            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=0))
+
 
 class AlertTest(unittest.TestCase):
     def test_alert_names_the_error_and_the_likeliest_pr(self):
@@ -115,6 +197,28 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertIn("branches: [feat-cmux-next]", workflow)
         self.assertIn("statuses: write", workflow)
 
+    def test_the_green_golden_commit_asks_for_its_own_tree(self):
+        # 2026-12-06: the tree build and this compile each kept one run and one pending, so they settled on
+        # different commits and the tick, which needs both on one commit, promoted nothing for 8 h.
+        import yaml  # noqa: PLC0415
+
+        workflow = yaml.safe_load((ROOT / ".github/workflows/nightly-golden-compile.yml").read_text())
+        job = workflow["jobs"]["compile"]
+        self.assertEqual(job["permissions"].get("actions"), "write")
+        names = [step.get("name", "") for step in job["steps"]]
+        asks = [i for i, step in enumerate(job["steps"]) if "cmux-tui-tree-request.yml" in step.get("run", "")]
+        self.assertEqual(len(asks), 1, names)
+        self.assertGreater(asks[0], names.index("Release compile (the nightly's Xcode, defines and settings)"))
+        step = job["steps"][asks[0]]
+        self.assertIn('-f commit="$BUILD_SHA"', step["run"])
+        self.assertIn("--ref feat-cmux-next", step["run"])
+        self.assertIn("steps.compile.outcome == 'success'", step["if"])
+        self.assertIn("refs/heads/feat-cmux-next", step["if"])  # never from a PR branch's proof dispatch
+        self.assertTrue(step.get("continue-on-error"))  # a refused request never reds the compile
+        request = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-tree-request.yml").read_text())
+        # One group per commit that never cancels the running request: a later ask waits behind it.
+        self.assertIn("inputs.commit", request["concurrency"]["group"])
+        self.assertIs(request["concurrency"]["cancel-in-progress"], False)
 
 if __name__ == "__main__":
     unittest.main()

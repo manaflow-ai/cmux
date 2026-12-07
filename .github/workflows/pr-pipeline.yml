@@ -101,6 +101,7 @@ env:
 
 jobs:
   linux:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: linux
     # The land tier (#54886's condition, tests/test_head_tier.py land_tier_condition): a ready head into feat-cmux-next
     # runs this job only once it is handed to land (`ready-to-land` or `full-ci`), not on every push; then the label guard.
@@ -570,6 +571,7 @@ jobs:
   # charge this run's simulator while it holds one, as cmux-next-ios-kit.yml's and ios-reliability-matrix.yml's
   # pickers do. Not a job of ci/steps.toml: it runs no step, only places the ios job, and only when that runs.
   ios-runner:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: ios runner
     # Exactly the `ios` job's condition: a pull request never builds the iPhone app (#72470), so it never picks a Mac
     # for it either. A push or a dispatch keeps the land tier (#54886's condition, tests/test_head_tier.py
@@ -872,6 +874,7 @@ jobs:
   # push of a ready-to-land pull request skips this, and only the `labeled` event adding ready-to-land or full-ci runs
   # it, as CI_PR_LINUX_AT_LAND does for linux (pr_router.py ios_fast_at_land).
   ios-fast-runner:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: ios fast verdict runner
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-27-ios-fast-unset-switch.md
     # A pull request does not build the iPhone app. Nightly, iOS INTERNAL, and a push of feat-cmux-next do.
@@ -1084,7 +1087,7 @@ jobs:
       # A hosted Mac starts empty, and fetching the whole tree took 47 of the step's 54 s (run 46185444100,
       # 2026-11-28; 54-59 s on every hosted run that day). cmux-next-ios/verify/ is a third of the tree's bytes
       # (about 490 of 1,451 MB, PNG and MP4 proof media) and no build input reads it: ios_fast_verdict.py plans
-      # nothing for a verify/ change. So a hosted Mac fetches blobless and leaves it out; ios-fast-verdict-seed.yml
+      # nothing for a verify/ change. So a hosted Mac fetches blobless and leaves it out; ios-link-ffi-cache-seed.yml's seed
       # checks out the same way, so the seed's recorded directory listings match. An owned Mac reuses one
       # workspace across every job, so it keeps the full checkout. CI_IOS_FAST_SPARSE_CHECKOUT=0 turns this off.
       # Kit tests read verify/agent-cli-hybrid/ from disk (AgentCLIHybridProofTests, 1.6 MB), so it stays in: without
@@ -1170,7 +1173,7 @@ jobs:
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           key: ${{ steps.xcf-key.outputs.fleet_key }}
       # With the FFI cached, a hosted Mac still built the kit (144 s) and the app (215 s) from empty DerivedData on
-      # cmux#61812. ios-fast-verdict-seed.yml saves one warm build of both, at this pool's workspace path, on the
+      # cmux#61812. ios-link-ffi-cache-seed.yml's seed saves one warm build of both, at this pool's workspace path, on the
       # feat-cmux-next push; this restores the newest seed of this Xcode and package graph, replays its input times
       # (scripts/ci/e2e_warm_derived_data.py), and gives the seed's FFI time to the restored framework when it is
       # the seed's, so the build step rebuilds only what differs. An owned Mac keeps its slot and skips this. A miss

@@ -62,7 +62,8 @@ fn gesture_required(response: &Value) {
 #[test]
 fn the_persons_page_renames_a_chief_and_sets_its_picture_but_cannot_plant_or_delete_one() {
     let config = json!({"server": {"ws": "127.0.0.1:0", "ws_token": TOKEN}}).to_string();
-    let server = HeadlessServer::start_with_config("ws-chief-profiles", Some(&config));
+    let server =
+        HeadlessServer::start_with_config_and_multiple_chiefs("ws-chief-profiles", Some(&config));
     let mut page = Ws::open(&ws_addr(&server));
     let identity = page.request("identify", json!({}));
     let capabilities = identity["capabilities"].as_array().unwrap();
