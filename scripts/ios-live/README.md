@@ -47,7 +47,8 @@ scripts/ios-live/ios-live pair release         # free it; it goes back to the ti
 - Every slot's and pair's phone is an iPhone 17 Pro on the newest iOS runtime that has one (host.sh `device_pick`;
   with none, the newest runtime's last one-screen iPhone, said in the log). An agent slot's build (`up`, `swap`) and
   `pair up` (also the keeper's rebuild at the tip) make a phone of another model or runtime again, and delete the set's
-  devices whose runtime is gone; the pair then pairs its new phone at the hold's start. `pair swap`, `shot`, `tap` and
+  devices whose runtime is gone. `pair up` does it after the Mac build, as the hold restarts and pairs the new phone,
+  so the running pair keeps its phone through the build. `pair swap`, `shot`, `tap` and
   `tree` take the phone as it is. A person's phone and the host's default device are never made again.
 - `tap`, `type` and `tree` drive the phone in its own device set through AXe with `devset.dylib` inserted (host.sh
   `axe_set`; plain AXe reads only the default set and found no slot's or pair's phone). The host builds it at the first

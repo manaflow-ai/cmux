@@ -81,7 +81,15 @@ fn hold_attach_filter(params: &Value) -> Result<crate::hub::EventFilter, RpcErro
             "hold attach kinds must contain at most 16 non-empty exact kinds",
         ));
     }
-    for name in ["limit", "afterSeq", "beforeSeq", "maxBytes", "toolOutputMaxBytes", "settled"] {
+    for name in [
+        "limit",
+        "afterSeq",
+        "beforeSeq",
+        "maxBytes",
+        "toolOutputMaxBytes",
+        "joinChunks",
+        "settled",
+    ] {
         if params.get(name).is_some() {
             return Err(RpcError::invalid_params(format!("hold attach does not accept {name}")));
         }
@@ -1840,9 +1848,7 @@ async fn dispatch_method(
                 }
                 // The VM provisioning exec (root) gives an unsigned daemon its key
                 // (`daemon/provision.rs`); an agent, the daemon's own user, never can.
-                (false, _)
-                    if matches!(conn.transport, Transport::LocalStream { provisioner: true }) =>
-                {
+                (false, _) if conn.transport.provisioner() => {
                     return hub.person.provision(key);
                 }
                 (false, _) => false,
@@ -3030,19 +3036,6 @@ async fn dispatch_method(
                 .await
                 .map_err(|e| RpcError::internal(format!("session search stopped: {e}")))?
         }
-        // What a chat said and did is its person's (C5): the local socket and the app only.
-        method::MUX_REVIEW_BRIEF => {
-            if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
-                return Err(RpcError::method_not_found(method::MUX_REVIEW_BRIEF));
-            }
-            let s = hub.resolve(session_key(&params)?)?;
-            let root = params.get("root").and_then(Value::as_str).map(str::to_owned);
-            // A chat's first brief reads its log: off the runtime.
-            let hub = Arc::clone(hub);
-            tokio::task::spawn_blocking(move || hub.review_brief(&s, root.as_deref()))
-                .await
-                .map_err(|e| RpcError::internal(format!("review brief stopped: {e}")))?
-        }
         // Only the person writes the library: an agent's or a remote client's save could
         // replace a prompt the person types, or shadow one from `agentPane.savedPrompts`.
         method::MUX_PROMPTS_SAVE | method::MUX_PROMPTS_DELETE if !conn.is_person() => {
@@ -3620,7 +3613,8 @@ async fn dispatch_method(
             // `hub/tool_output_cut.rs`); live records always go whole.
             let page_filter = filter
                 .omitting_superseded(params.get("maxBytes").is_some_and(|b| !b.is_null()))
-                .cutting_tool_output(events::tool_output_max(&params));
+                .cutting_tool_output(events::tool_output_max(&params))
+                .joining_chunks(events::joins_chunks(&params));
             let read = || {
                 hub.events_page(
                     &s.id,
@@ -4149,10 +4143,7 @@ async fn dispatch_method(
                 (Some(side), Origin::Local, crate::sender_harness::SocketPeer::Pid(asker)) => {
                     let side = std::path::PathBuf::from(side);
                     let home = crate::config::home();
-                    let conns = params
-                        .get(crate::daemon::listener_handover::PARAM_CONNS)
-                        .and_then(Value::as_bool)
-                        == Some(true);
+                    let conns = crate::daemon::listener_handover::asked_conns(&params);
                     match tokio::task::spawn_blocking(move || {
                         crate::daemon::listener_handover::hand(&home, &side, asker, conns)
                     })
