@@ -315,9 +315,13 @@ pub fn agent_hook_journal_ingress(
     // Read the structured reason before redaction replaces free-form strings.
     let resumable_interruption = is_resumable_opencode_interruption(source, native_event, &native);
     let active_work_stop = is_antigravity_stop_with_active_work(source, native_event, &native);
+    let end_reason = session_end_reason(native_event, &native);
     let native = redact_agent_native(native_event, native);
     let mut normalized = normalized_fields(&native);
     normalized.extend(tool_target);
+    if let Some(reason) = end_reason {
+        normalized.insert("end_reason".into(), Value::String(reason));
+    }
     add_agent_topology(source, native_event, terminal_id.as_ref(), &mut normalized);
     let kind = if resumable_interruption || active_work_stop {
         // OpenCode keeps a shutdown-interrupted execution and resumes it, and
@@ -718,6 +722,32 @@ fn semantic_kind(
         }
         _ => "agent.state.changed",
     }
+}
+
+/// The longest session end reason kept (`prompt_input_exit` is 17 bytes).
+const MAX_END_REASON_BYTES: usize = 32;
+
+/// The reason a session end hook gives (Claude Code's `SessionEnd`
+/// `reason`: `prompt_input_exit`, `logout`, `clear`, `other`), kept as a
+/// token before redaction: only `[a-z_]` words, so no free text gets
+/// through. `None` for any other event or a reason that is not a token.
+fn session_end_reason(native_event: &str, native: &Value) -> Option<String> {
+    if !matches!(semantic_key(native_event).as_str(), "sessionend" | "onsessionend") {
+        return None;
+    }
+    let reason = native.get("reason").and_then(Value::as_str)?;
+    (!reason.is_empty()
+        && reason.len() <= MAX_END_REASON_BYTES
+        && reason.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_'))
+    .then(|| reason.to_owned())
+}
+
+/// Whether a session end with `reason` is the person ending the session
+/// (`/exit`, Ctrl-D, logout): the same list the session ledger's hook uses
+/// (`cmux-tui-hook/session_ledger.rs`). Any other end (`other`: the CLI
+/// lost its terminal, a kill, a crash) leaves the session resumable.
+pub(crate) fn session_end_is_person_exit(reason: Option<&str>) -> bool {
+    matches!(reason, Some("prompt_input_exit" | "logout" | "exit" | "user_exit" | "quit"))
 }
 
 fn is_resumable_opencode_interruption(source: &str, native_event: &str, native: &Value) -> bool {
