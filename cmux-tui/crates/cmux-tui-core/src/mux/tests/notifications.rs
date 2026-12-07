@@ -1356,13 +1356,18 @@ fn a_hundred_notifications_renames_and_moves_send_no_tree_change_in_any_session_
         let events = mux.subscribe();
         let (mut tree_changes, mut all) = (Vec::new(), 0usize);
         // Drained after each action: the mailbox merges a `tree-changed` next to an unread one.
+        // Returns the keyed deltas the action sent, so a move can show it moved something.
         let mut count = |action: &str, events: &MuxEventReceiver| {
+            let mut deltas = Vec::new();
             for event in events.try_iter() {
                 all += 1;
-                if matches!(event, MuxEvent::TreeChanged) {
-                    tree_changes.push(action.to_string());
+                match event {
+                    MuxEvent::TreeChanged => tree_changes.push(action.to_string()),
+                    MuxEvent::TreeDelta(delta) => deltas.push((delta.kind, delta.surface)),
+                    _ => {}
                 }
             }
+            deltas
         };
         for round in 0..100 {
             mux.post_notification("done".into(), "".into(), NotificationLevel::Info, Some(surface))
@@ -1389,11 +1394,23 @@ fn a_hundred_notifications_renames_and_moves_send_no_tree_change_in_any_session_
             count("rename tab", &events);
             assert!(mux.rename_workspace(workspace, format!("workspace {round}")));
             count("rename workspace", &events);
-            // Whether a move changed the order is the mover's answer; what it sends is counted.
-            let _ = mux.move_tab(second, pane, round % 2);
-            count("move tab", &events);
-            let _ = mux.move_workspace(workspace, (round + 1) % 2);
-            count("move workspace", &events);
+            // Real moves. An index names the place before which the item goes, so from the first
+            // place the target is 2 (the second place) and back it is 0: a target of 1 from the
+            // first place moves nothing, and a move that moves nothing proves nothing.
+            let to = if round % 2 == 0 { 0 } else { 2 };
+            assert!(mux.move_tab(second, pane, to), "round {round}: the tab did not move");
+            let moved = count("move tab", &events);
+            assert!(
+                moved.contains(&(TreeDeltaKind::TabChanged, Some(second))),
+                "round {round}: a tab move sent no tab-changed for the tab: {moved:?}"
+            );
+            let to = if round % 2 == 0 { 2 } else { 0 };
+            assert!(mux.move_workspace(workspace, to), "round {round}: the workspace did not move");
+            let moved = count("move workspace", &events);
+            assert!(
+                moved.iter().any(|(kind, _)| *kind == TreeDeltaKind::WorkspaceMoved),
+                "round {round}: a workspace move sent no workspace-moved: {moved:?}"
+            );
         }
         tree_changes.sort();
         tree_changes.dedup();
