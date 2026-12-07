@@ -2,7 +2,8 @@ import AppKit
 import CmuxNextIcons
 
 /// Shared menu item tag identifying the ActionRegistry-built Snooze presets submenu.
-public enum SidebarPrioritySnoozeMenuTag {
+public struct SidebarPrioritySnoozeMenuTag {
+    public init() {}
     public static let submenu = 0x534E5A01
 }
 
