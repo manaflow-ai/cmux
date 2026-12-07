@@ -20,7 +20,7 @@ struct ScreenSharingPaletteOnlyTests {
     /// Every item of an `NSMenu` that runs an action, its submenus included.
     private static func actionItems(_ menu: NSMenu) -> [(id: ActionID, item: NSMenuItem)] {
         menu.items.flatMap { item -> [(id: ActionID, item: NSMenuItem)] in
-            (ActionRegistry.menuRun(of: item).map { [($0.id, item)] } ?? []) + (item.submenu.map(actionItems) ?? [])
+            (ActionRegistry.menuRun(of: item).map { [(id: $0.id, item: item)] } ?? []) + (item.submenu.map(actionItems) ?? [])
         }
     }
 
