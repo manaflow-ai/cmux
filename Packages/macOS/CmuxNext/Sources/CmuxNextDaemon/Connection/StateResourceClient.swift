@@ -127,6 +127,51 @@ extension StateResourceClient {
                                                       "record": record])
     }
 
+    /// Applies one patch to this install's record of window `windowID` (`window_record.put {patch}`,
+    /// `window-record-patch-v1`) and answers the record's new revision. `expectedRevision`: the revision
+    /// the patch was made against ("0": no record); a mismatch throws `revision.conflict`.
+    public func patchWindowRecord(installID: String, windowID: String, patch: JSONValue,
+                                  expectedRevision: String?) async throws -> String {
+        var params: [String: JSONValue] = ["install_id": .string(installID), "window_id": .string(windowID), "patch": patch]
+        if let expectedRevision { params["expected_revision"] = .string(expectedRevision) }
+        let snapshot = try await stateMutation("window_record.put", params)
+        guard let revision = snapshot["revision"]?.stringValue else {
+            throw DaemonError.malformedResponse("window_record.put answered no revision")
+        }
+        return revision
+    }
+
+    /// This install's stored record of window `windowID` with its revision, its lists read a page at a
+    /// time (`window_record.list {part}`); nil when the daemon has none.
+    public func windowRecordImage(installID: String, windowID: String) async throws -> (image: WindowRecordImage, revision: String)? {
+        let list = try await connection.resourceRequest({ id in
+            ResourceRequestEnvelope(id: id, operation: "window_record.list", params: [:], idempotencyKey: nil)
+        }, as: JSONValue.self)
+        guard let snapshot = (list.arrayValue ?? []).first(where: {
+            $0["install_id"]?.stringValue == installID && $0["window_id"]?.stringValue == windowID
+        }), let revision = snapshot["revision"]?.stringValue, case .object(var head)? = snapshot["record"] else { return nil }
+        for field in ["workspace_keys", "selected_tabs", "parts", "parts_omitted"] { head[field] = nil }
+        var image = WindowRecordImage(head: head)
+        for part in ["workspace_keys", "selected_tabs"] {
+            var after: String?
+            repeat {
+                var params: [String: JSONValue] = ["install_id": .string(installID), "window_id": .string(windowID),
+                                                   "part": .string(part)]
+                if let after { params["after"] = .string(after) }
+                let page = try await connection.resourceRequest({ id in
+                    ResourceRequestEnvelope(id: id, operation: "window_record.list", params: params, idempotencyKey: nil)
+                }, as: JSONValue.self)
+                let record = page.arrayValue?.first?["record"]
+                if case .array(let keys)? = record?[part] { image.workspaceKeys += keys.compactMap(\.stringValue) }
+                if case .object(let tabs)? = record?[part] {
+                    for (pane, tab) in tabs { image.selectedTabs[pane] = tab.stringValue }
+                }
+                after = record?["parts_next"]?.stringValue
+            } while after != nil
+        }
+        return (image, revision)
+    }
+
     /// Deletes this install's record of window `windowID` (`window_record.delete`).
     public func deleteWindowRecord(installID: String, windowID: String) async throws {
         try await stateMutation("window_record.delete", ["install_id": .string(installID), "window_id": .string(windowID)])

@@ -696,7 +696,56 @@ pub(crate) fn dispatch(
         // Window records (personal, one writer per record)
         Op::WindowRecordList => {
             ensure_session(mux, selectors)?;
+            // With `part`: one page of that list of one record.
+            if let Some(part) = string(fields, "part") {
+                let install_id = string(fields, "install_id").unwrap_or_default();
+                let window_id = string(fields, "window_id").unwrap_or_default();
+                let after = string(fields, "after");
+                let limit = fields
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .and_then(|limit| usize::try_from(limit).ok())
+                    .unwrap_or(crate::state::window_record_parts::MAX_PAGE_ENTRIES);
+                return read(mux, |connection| {
+                    let Some(stored) =
+                        window_record_store::record(connection, &install_id, &window_id)?
+                    else {
+                        return Ok(Value::Array(Vec::new()));
+                    };
+                    let mut snapshot = stored.snapshot;
+                    snapshot["record"] = crate::state::window_record_parts::record_page(
+                        connection,
+                        &install_id,
+                        &window_id,
+                        &snapshot["record"],
+                        &part,
+                        after.as_deref(),
+                        limit,
+                    )?;
+                    Ok(Value::Array(vec![snapshot]))
+                });
+            }
             read(mux, window_record_store::record_snapshots).map(Value::Array)
+        }
+        Op::WindowRecordPut if fields.get("patch").is_some() => {
+            ensure_session(mux, selectors)?;
+            if fields.get("record").is_some() {
+                return Err(ResourceError::validation_invalid(
+                    None,
+                    "a put takes record or patch, not both",
+                ));
+            }
+            let commit = mux
+                .state_window_record_patch(
+                    &mutation(&request)?,
+                    &operation_name(operation),
+                    &string(fields, "install_id").unwrap_or_default(),
+                    &string(fields, "window_id").unwrap_or_default(),
+                    expected_revision(fields)?,
+                    &fields["patch"],
+                )
+                .map_err(state_error)?;
+            state_result(mux, commit)
         }
         Op::WindowRecordPut | Op::WindowRecordDelete => {
             ensure_session(mux, selectors)?;

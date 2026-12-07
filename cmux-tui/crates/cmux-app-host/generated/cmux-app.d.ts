@@ -596,7 +596,7 @@ declare namespace Cmux {
   type WorkspacePlacementSnapshot = { workspace: Cmux.WorkspaceRef; index: number; group_id: Cmux.StateId | null; room_id: Cmux.StateId | null }
   type WorkspaceProgress = { value: number | null; label: string | null; updated_at_ms: string }
   type WorkspaceRef = { session_id: string; workspace_ref: string; workspace_id: string /* workspace_… */ | null }
-  type WorkspaceSnapshot = { id: string /* workspace_… */; session_id: string /* session_… */; name: string; index: number; focused: boolean; extra?: Record<string, Cmux.JsonValue> }
+  type WorkspaceSnapshot = { id: string /* workspace_… */; session_id: string /* session_… */; name: string; index: number; focused: boolean; pinned?: boolean; group_id?: string | null; group_name?: string | null; sidebar_position?: number | null; extra?: Record<string, Cmux.JsonValue> }
   type WorkspaceStatusEntry = { key: string; text: string; icon: string | null; color: string | null; updated_at_ms: string; state?: Cmux.WorkspaceStatusState; progress?: number | null; style?: Cmux.WorkspaceStatusStyle | null; expires_at_ms?: string | null; owner?: Cmux.WorkspaceStatusOwner | null; target_terminal?: string /* terminal_… */ | null; exit_code?: number | null; duration_ms?: string | null }
   type WorkspaceStatusOwner = { pid?: number; machine?: string; terminal?: string /* terminal_… */; agent_session?: string }
   type WorkspaceStatusSnapshot = { workspace_id: string /* workspace_… */; entries: Array<Cmux.WorkspaceStatusEntry>; progress: Cmux.WorkspaceProgress | null; log_count: number; last_log: Cmux.WorkspaceLogLine | null }
@@ -1947,9 +1947,9 @@ interface CmuxGlobal {
     /** `window_record.delete` (mutation, scope `window_record:write`) */
     delete: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordDeleteResult>>
     /** `window_record.list` (read, scope `window_record:read`) */
-    list: CmuxOp<{ machine?: string; session?: string }, Array<Cmux.WindowRecordSnapshot>>
+    list: CmuxOp<{ machine?: string; session?: string; part?: string; install_id?: string; window_id?: string; after?: string; limit?: number }, Array<Cmux.WindowRecordSnapshot>>
     /** `window_record.put` (mutation, scope `window_record:write`) */
-    put: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; record: Cmux.JsonValue; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordSnapshot>>
+    put: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; record?: Cmux.JsonValue; patch?: Cmux.JsonValue; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordSnapshot>>
   }
   workspace: {
     /** `workspace.create` (mutation, scope `workspace:write`) */
@@ -1967,7 +1967,7 @@ interface CmuxGlobal {
       apply: CmuxOp<{ machine?: string; session?: string; workspace: string; layout: Cmux.LayoutDocument; expected_revision?: string }, Cmux.MutationResult<Cmux.WorkspaceSnapshot>>
     }
     /** `workspace.list` (read, scope `workspace:read`) */
-    list: CmuxOp<{ machine?: string; session?: string; order?: "session" | "personal" }, Array<Cmux.WorkspaceSnapshot>>
+    list: CmuxOp<{ machine?: string; session?: string; order?: "session" | "personal"; pinned?: boolean }, Array<Cmux.WorkspaceSnapshot>>
     /** `workspace.move` (mutation, scope `workspace:write`) */
     move: CmuxOp<{ machine?: string; session?: string; workspace: string; index: number; expected_revision?: string }, Cmux.MutationResult<Cmux.WorkspaceSnapshot>>
     /** `workspace.place` (mutation, scope `workspace:write`) */
@@ -1981,7 +1981,7 @@ interface CmuxGlobal {
     /** `workspace.run` (mutation, scope `workspace:execute`) */
     run: CmuxOp<{ machine?: string; session?: string; workspace: string; correlation_key?: string; argv?: Array<string>; shell?: string; cwd?: string; name?: string; on_exit?: "close" | "keep" | "shell"; cols?: number; rows?: number; expected_revision?: string }, Cmux.MutationResult<Cmux.CreatedTerminalPath>>
     /** `workspace.update` (mutation, scope `workspace:write`) */
-    update: CmuxOp<{ machine?: string; session?: string; workspace: string; title?: string | null; color?: string | null; icon?: string | null; description?: string | null; task_status?: "todo" | "working" | "needs-attention" | "review" | "done" | null; expected_revision?: string }, Cmux.MutationResult<Cmux.WorkspaceSnapshot>>
+    update: CmuxOp<{ machine?: string; session?: string; workspace: string; title?: string | null; color?: string | null; icon?: string | null; description?: string | null; task_status?: "todo" | "working" | "needs-attention" | "review" | "done" | null; pinned?: boolean; expected_revision?: string }, Cmux.MutationResult<Cmux.WorkspaceSnapshot>>
   }
   workspace_checklist: {
     /** `workspace_checklist.add` (mutation, scope `workspace_checklist:write`) */
