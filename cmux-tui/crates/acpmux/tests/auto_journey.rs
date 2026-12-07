@@ -27,7 +27,9 @@
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+// AutoCloud is behind the `labs.autoCloud` flag (off by default); these tests drive it.
+const HERMETIC: daemon_env::Process =
+    daemon_env::Process::stand_in().with_env(&[("CMUX_LABS_AUTOCLOUD", "1")]);
 
 #[path = "auto_journey/asked.rs"]
 mod asked;

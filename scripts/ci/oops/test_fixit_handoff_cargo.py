@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fixit_handoff.py check=cargo: a Rust compile red on feat-cmux-next gets a fixer.
 
-Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge". #67401 left
+Leo, 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". #67401 left
 `error[E0365]: ChatName is private` on feat-cmux-next for 3 h 2 min with no fixer (webviews and web were the only
 checks). Here: what counts as a cargo red (a compiler error, not a build script or a missing zig), the machine patch
 tried on the tip before any revert, land committing that patch, and an E0365 private re-export history in a real

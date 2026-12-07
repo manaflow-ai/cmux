@@ -6,6 +6,7 @@ import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
 import { chatMachine, chatPlace } from "./chatMachine";
+import { cloudV2On, isCloudV2Chat } from "./cloudV2";
 import { MachineChip } from "./machine/MachineChip";
 import React, {
   useCallback,
@@ -37,7 +38,7 @@ import {
   type KnownPaths,
   inlineTokenSpans,
 } from "./attachments";
-import { useReleasedPicks } from "./designSelection";
+import { annotationShots, useReleasedPicks } from "./designSelection";
 import type { SendGesture } from "./heldPrompt";
 import { canResumeFromComposer } from "./composer/resumeControl";
 import { useTranscriptReadOnly } from "./conversation/readOnly";
@@ -94,6 +95,7 @@ import {
   type CmuxCommand,
   type CmuxCommandResult,
 } from "./cmuxCommands";
+import { appTryMessage } from "./appTryCommand";
 import { customizeMessage } from "./customizeCommand";
 import {
   applyCommand,
@@ -146,6 +148,7 @@ import { useT } from "./i18n";
 import { sendsHeldForHost } from "./sendWhenReady";
 import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
+import { useAutoCloudLab } from "./chatDisplay";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
 import { followUpSteers, returnQueues } from "./followUpMode";
@@ -209,6 +212,17 @@ import { attachmentViewMenu } from "./composer/attachmentViewMenu";
 import { focusRoute } from "../../ui/focusRoute";
 import { outcomeAsk } from "./outcomeAsk.experiment";
 import { withOutcomeAsk } from "./outcomeAsk";
+import {
+  annotationDraft as readAnnotationDraft,
+  clearAnnotations,
+  parseAnnotatedPrompt,
+  restoreAnnotations,
+  setAnnotationComposer,
+  useAnnotationDraft,
+  withAnnotations,
+  type ResponseAnnotation,
+} from "./annotations/annotationModel";
+import { AnnotationChip } from "./annotations/AnnotationChip";
 import type { ComposerEditCommand } from "./composerEditCommand";
 import { ComposerCustomizer } from "./ComposerCustomizer";
 
@@ -1131,6 +1145,10 @@ function ComposerFrame({
   const resumeInFlight = useRef<{ sessionId?: string } | undefined>(undefined);
   const [resumePending, setResumePending] = useState<{ sessionId?: string } | undefined>(undefined);
   const readOnly = useTranscriptReadOnly();
+  /// The chat's response annotations (annotations/annotationModel.ts): they go before the words.
+  const annotationDraft = useAnnotationDraft(sessionId);
+  /// The draft's annotations now (a handler bound before the last draw reads the store, not a render's copy).
+  const annotationsNow = () => readAnnotationDraft(sessionId).annotations;
   /// Newest submit, for the handle's `send` (rendered after the trust answer lands).
   const submitNow = useRef<(force: boolean, steer?: boolean, gesture?: SendGesture, route?: "side") => boolean>(
     () => false,
@@ -1327,6 +1345,13 @@ function ComposerFrame({
     return own?.kind !== "cmux" || own.command.action === "side" || own.command.action === "btw";
   };
   const restoreDraft = (restoredText: string, restoredAttachments: ComposerAttachment[], behind = false) => {
+    // A prompt that went with response annotations comes back as its words, its annotations back on
+    // the chip: the block is never editable text, and the next send never wraps it twice.
+    const annotated = parseAnnotatedPrompt(restoredText);
+    if (annotated) {
+      if (sessionId) restoreAnnotations(sessionId, annotated.annotations);
+      restoredText = annotated.request;
+    }
     // A prompt coming back (refused, taken back, queue-edited) that went with a Codex skill as `/$name` is typed `/name`; send restores the `$`. Its skills are the draft's picks; with nothing typed they replace the old ones.
     const picks = pickedSkillsOf(restoredText, commandsNow.current);
     if (!(field.current?.value() ?? "").trim()) pickedSkills.current = picks;
@@ -1680,7 +1705,7 @@ function ComposerFrame({
   // Re-read whenever the native action map is installed or replaced (a reconnect), via a
   // subscription, not a render: a drop and reconnect ("Waiting for the agent service") redrew
   // the composer only to run this (Leo, 2026-11-22: "idk if the waiting for agent service
-  // bullshit has anything to do with it").
+  // nonsense has anything to do with it").
   useEffect(() => {
     // A counter object, not a captured `let`: the React Compiler cannot lower `++` on a captured
     // variable and skipped the whole component.
@@ -2237,7 +2262,7 @@ function ComposerFrame({
       return true;
     }
     // A file still attaching (path asked of the host, bytes streaming to the chat's machine) never holds the send: the prompt goes now with a stand-in and reaches the agent once the file is its chip (composer/sendBehind.ts;
-    // Leo, 2026-11-17: "I CAN'T EVEN FUCKING SEND A MESSAGE WHILE THE FUCKING THING LOADS").
+    // Leo, 2026-11-17: "I can't even send a message while the thing loads").
     let wentAhead = false;
     if (pending.length > 0 && !isCommand && onBindSendAhead) {
       const gesture = kept ?? onBindSendAhead();
@@ -2270,7 +2295,9 @@ function ComposerFrame({
       setAttachError(t(command.key, { command: command.name }));
       return false;
     }
-    if (!prompt.trim() && placed.attachments.length === 0) {
+    // Annotations go with a command's words never: they wait for the next prompt.
+    const sentAnnotations = isCommand ? [] : annotationsNow();
+    if (!prompt.trim() && placed.attachments.length === 0 && sentAnnotations.length === 0) {
       plusDraft.current = undefined;
       return false;
     }
@@ -2283,7 +2310,8 @@ function ComposerFrame({
     const marked = isCommand ? placed : markPastes(placed, box.current?.pastes() ?? []);
     const sentDoneWhen = outcomeAskEnabled && !isCommand ? doneWhen : undefined;
     if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
-    const sent = marked.attachments;
+    // A browser pick's crop goes after the words as an image (designSelection.ts annotationShots).
+    const sent = [...marked.attachments, ...annotationShots(sentAnnotations)];
     // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
     noteSendOrigins(sent, composerBox.current);
     // Sent away from the transcript's latest row, it waterfalls over the composer and tucks behind it.
@@ -2294,8 +2322,13 @@ function ComposerFrame({
     });
     // Its copy is the prompt as sent: a later send clears a composer that may hold the next draft.
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
-    // `/customize …` goes as the ask it stands for (customizeCommand.ts).
-    const taken = onSend(customizeMessage(marked.text) ?? marked.text, sent, steer, kept);
+    // `/customize …` and `/try …` go as the ask they stand for (customizeCommand.ts, appTryCommand.ts).
+    const taken = onSend(
+      withAnnotations(customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text, sentAnnotations),
+      sent,
+      steer,
+      kept,
+    );
     if (taken === false || taken instanceof Promise) keepSendOrigins();
     if (taken === false) return false;
     const written = field.current?.value() ?? "";
@@ -2304,6 +2337,8 @@ function ComposerFrame({
       const went = new Set(sent.map((attachment) => attachment.id));
       box.current?.sent(went);
       setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));
+      if (sentAnnotations.length && sessionId)
+        clearAnnotations(sessionId, new Set(sentAnnotations.map((item) => item.id)));
       setAttachError(undefined);
       plusDraft.current = undefined;
       if (field.current && rest) field.current.type(rest);
@@ -2322,6 +2357,7 @@ function ComposerFrame({
     if (wentAhead) {
       clear();
       taken.catch(() => {
+        if (sentAnnotations.length && sessionId) restoreAnnotations(sessionId, sentAnnotations);
         if (!(field.current?.value() ?? "")) edit(written, written.length);
         setAttachError(t("composer.stillSending"));
       });
@@ -2498,7 +2534,7 @@ function ComposerFrame({
   const running = !shell && (snapshot.isWorking || holding || handingOver);
   // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust model's copy). A turn shorter than the dwell draws none, an end keeps it a moment, and no frame shows or hides it for less than the hold.
   // Only drawing reads it; Esc, resume and labels read `running`. SendSlot owns it, so timer wakes draw the slot alone and a turn's start and end draw the composer once each (#51225).
-  const hasDraft = Boolean(!facts.empty || attachments.length || pending.length);
+  const hasDraft = Boolean(!facts.empty || attachments.length || pending.length || annotationDraft.annotations.length);
   // What a move from the machine chip carries, read at the pick (place/usePlace.ts PlaceClaims).
   const claimsNow = useRef({ queued: 0, hasDraft: false });
   useEffect(() => {
@@ -2521,7 +2557,8 @@ function ComposerFrame({
     queues &&
     snapshot.summary?.steering === true &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
-  const returnSteers = steers && (!facts.empty || attachments.length > 0);
+  // Annotations alone are a prompt too (annotations/annotationModel.ts): they steer as words do.
+  const returnSteers = steers && (!facts.empty || attachments.length > 0 || annotationDraft.annotations.length > 0);
   // Queueing off (ChatGPT's and Codex's "Turn off queueing", queueing.ts): ⌘Return and Send steer too. An agent that cannot steer still runs it after the turn.
   const steersAlways = steers && !queueing;
   // Before the pane hears a turn runs (another agent's message, a trigger or automatic retry), a send still goes as a steer to an agent that steers: acpmux steers into a running turn or starts one, so Return never waits behind an unseen turn (Leo, 2026-11-05: "hey what the is my thing auto queuing rn?").
@@ -2532,6 +2569,34 @@ function ComposerFrame({
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
   // Settings' Follow-Up Messages (agentPane.followUpMode, followUpMode.ts): "queue" swaps the keys, so Return and Send hold for after the turn and ⌘Return steers.
   const followUp = { returnSteers, steersAlways, steersUnseen };
+  // The annotation editor's ⌘Return sends one annotation alone, as its own turn, and leaves the
+  // draft as it is; closing the editor puts focus back in the prompt (annotations/AnnotationLayer.tsx).
+  const annotationSend = useRef<(annotations: readonly ResponseAnnotation[], taken: () => void) => boolean>(
+    () => false,
+  );
+  useInsertionEffect(() => {
+    annotationSend.current = (annotations, onTaken) => {
+      if (!remote.canSend || sending.current) return false;
+      const taken = onSend(
+        withAnnotations("", annotations),
+        annotationShots(annotations),
+        followUpSteers("return", followUpMode, followUp),
+      );
+      if (taken === false) return false;
+      // A host that may still refuse it (a View Only chat's takeover): the annotation stays until it took it.
+      if (taken instanceof Promise) taken.then(onTaken, () => undefined);
+      else onTaken();
+      return true;
+    };
+  });
+  useEffect(
+    () =>
+      setAnnotationComposer(sessionId, {
+        send: (annotations, taken) => annotationSend.current(annotations, taken),
+        focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
+      }),
+    [sessionId],
+  );
   const returnHolds = returnQueues(followUpMode, followUp);
   // Mid-turn an agent that steers keeps Claude desktop's "Type / for commands" (Leo 2026-11-03: "well the enter/cmd enter used to be claude code's placeholder... now they have this"); the Send tooltip names ↵ steer and ⌘↵ queue. In the Quick Composer ⌘Return opens the window, so it says Return steers; an agent that cannot steer says it queues.
   // While the double press is armed it says to press Esc again; once Stop is sent, that the turn is stopping.
@@ -2570,6 +2635,8 @@ function ComposerFrame({
   );
   // A new chat before its first send (locationRow.ts) gets the location strip and suggested prompt; an existing chat opening or loading rows has neither.
   const locationVisible = showsLocationRow(snapshot, chatKnown);
+  // AutoCloud's feature flag (`labs.autoCloud`, default off): off, the machine chip below is not drawn.
+  const autoCloudLab = useAutoCloudLab();
   const suggestion = useMemo<PromptSuggestion | undefined>(
     () =>
       locationVisible &&
@@ -2828,6 +2895,7 @@ function ComposerFrame({
       {...(snapshot.peerLinks ? { peerLinks: snapshot.peerLinks } : {})}
       {...(onRefreshMachines ? { onRefreshMachines } : {})}
       {...(runMode ? { runMode } : {})}
+      cloudV2={cloudV2On(snapshot.catalog)}
       environments={environments}
       {...(onComputer ? { onComputer } : {})}
       {...(onRepick ? { onRepick } : {})}
@@ -2999,7 +3067,8 @@ function ComposerFrame({
     // During a turn ⌘Return queues the prompt, Return steers; Follow-Up Messages = Queue swaps them. Nothing sent from the composer stops the turn: only Stop and Esc (Leo 2026-10-20). Quick Composer keeps its own ⌘Return and Esc, below.
     const quick = Boolean(onOpenInWindow);
     const commandReturn = sendChoiceForKey(event) === "queue" && !quick;
-    if (commandReturn && queues && (text.trim() || attachments.length > 0)) {
+    const annotated = annotationsNow().length > 0;
+    if (commandReturn && queues && (text.trim() || attachments.length > 0 || annotated)) {
       event.preventDefault();
       send(false, followUpSteers("commandReturn", followUpMode, followUp));
       return;
@@ -3012,7 +3081,8 @@ function ComposerFrame({
       remote.canSend &&
       !snapshot.isWorking &&
       !text.trim() &&
-      attachments.length === 0
+      attachments.length === 0 &&
+      !annotated
     ) {
       event.preventDefault();
       onEmptyCommandReturn();
@@ -3220,7 +3290,7 @@ function ComposerFrame({
       <SendSlotGlyph glyph="play" state="queued" memory={morphMemory} scope={sessionId} />
     </button>
   ) : remote.canSend && (!emptyQuietSlot || buttonsVisible) ? (
-    // One send control in both looks (Leo 2026-10-31: "THE F***ING TWO SEND
+    // One send control in both looks (Leo 2026-10-31: "The two send
     // BUTTONS"): mid-turn the empty prompt's slot is Stop, the first letter makes it Send (does what Return does: steers if the agent steers, else queues).
     // Quiet footer hides Send at rest unless Always Show Composer Buttons is on; its slot sits before the mic (Claude desktop's ↵), so the mic keeps the right edge. Codex's look always draws ↑ after the mic (quietActions off).
     // Right-click or long press opens its menu (composer/SendMenu.tsx).
@@ -3509,6 +3579,11 @@ function ComposerFrame({
         attachmentsRef={attachmentsRef}
         // A held send says so under the prompt (Leo, 2026-11-30, the composer status dot removed).
         attachError={attachError ?? (heldForHost ? t("composer.sendingWhenReady") : undefined)}
+        trailingChips={
+          annotationDraft.annotations.length && sessionId ? (
+            <AnnotationChip annotations={annotationDraft.annotations} sessionId={sessionId} />
+          ) : undefined
+        }
         codex={snapshot.summary?.family === "codex" || snapshot.summary?.harness === "codex"}
         onRemoveAttachment={(id) => {
           setAttachments((current) => current.filter((item) => item.id !== id));
@@ -3694,7 +3769,10 @@ function ComposerFrame({
         footCenter={
           <>
             {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
-            {!shell && !locationVisible && snapshot.sessionId ? (
+            {/* The machine chip is gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until
+                launch: off, a started chat's composer has no machine picker. A Cloud v2 chat runs on its own
+                machine and does not move from this chip: no chip for it either way. */}
+            {autoCloudLab && !shell && !locationVisible && snapshot.sessionId && !isCloudV2Chat(snapshot.summary) ? (
               <span className="acpmux-machine-chip-slot" data-place="center">
                 <MachineChip
                   session={snapshot.sessionId}
@@ -3704,6 +3782,9 @@ function ComposerFrame({
                   ramFreeGB={chipReading?.ramFreeGB}
                   load1={chipReading?.load1}
                   cores={chipReading?.cores}
+                  connected={chipPeer ? snapshot.peerConnected?.[chipPeer] : undefined}
+                  summaryKnown={Boolean(snapshot.summary || route.origin === "remote" || route.origin === "peer")}
+                  onRefresh={onRefreshMachines}
                   offloads={offloads}
                   offloadReasons={offloadReasons}
                   onOffload={onOffload}

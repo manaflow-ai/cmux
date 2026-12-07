@@ -61,6 +61,13 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
     // takes it, to select and copy the address.
     override var acceptsFirstResponder: Bool { super.acceptsFirstResponder || (isEnabled && isSelectable) }
 
+    /// A new width while the field edits (a window or divider resize) moves the fade over a long address's hidden
+    /// ends (`OmnibarFieldEditor.updateOverflowFade`).
+    override func layout() {
+        super.layout()
+        editor?.updateOverflowFade()
+    }
+
     override func textDidChange(_ notification: Notification) {
         super.textDidChange(notification)
         // The cell draws the placeholder under the editor: show or hide it with the text.
@@ -210,6 +217,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
             layout.ensureLayout(for: layout.documentRange)
         }
         editor.needsDisplay = true
+        (editor as? OmnibarFieldEditor)?.settleLine() // the line has a new width: its fade and the caret's room follow
     }
 
     // theme-scoped: called only inside performWithTheme

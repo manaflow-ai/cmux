@@ -14,11 +14,13 @@ final class ChiefCallScopeUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_CALL_DEMO"] = "hold"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo]
+        // Calls are hidden for v1 (UnfinishedFeature.chiefCalls): this suite runs them with the switch on.
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo, "-devswitch.features.chiefCalls", "on"]
         app.launch()
         // The microphone prompt the call asks for: allow it so the scripted call runs.
         addUIInterruptionMonitor(withDescription: "Microphone") { alert in
-            let allow = alert.buttons["Allow"]
+            // The prompt nests its buttons: two elements answer to "Allow".
+            let allow = alert.buttons["Allow"].firstMatch
             guard allow.exists else { return false }
             allow.tap()
             return true
@@ -60,19 +62,21 @@ final class ChiefCallScopeUITests: XCTestCase {
         XCTAssertTrue(named, "the call is to the Mac Chief\n\(app.debugDescription)")
     }
 
+    /// The Chief tab's root is the main Chief (here the Cloud Chief, Atlas); Call on its info page
+    /// calls Atlas. (Home's Cloud Chief tile, whose menu had Call, went with Home, 2026-12-06.)
     @MainActor
-    func testCallFromTheCloudChiefsTileCallsTheCloudChief() {
+    func testCallFromTheChiefTabsInfoCallsTheMainChief() {
         let app = launch("call-scope-home")
         defer { app.terminate() }
-        let tile = app.descendants(matching: .any)["home.chief"].firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 30), "Home shows the Cloud Chief\n\(app.debugDescription)")
-        shot(app, "call-scope-3-home")
-        tile.press(forDuration: 1.2)
-        let call = app.buttons["home.chief.call"].firstMatch
-        XCTAssertTrue(call.waitForExistence(timeout: 10), "the tile's menu has Call Chief\n\(app.debugDescription)")
+        let name = app.descendants(matching: .any)["conversation.header.name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 30), "the Chief tab shows the main Chief's conversation\n\(app.debugDescription)")
+        shot(app, "call-scope-3-chief-tab")
+        name.tap()
+        let call = app.buttons["chief.settings.call"].firstMatch
+        XCTAssertTrue(call.waitForExistence(timeout: 10), "the main Chief's info page has Call\n\(app.debugDescription)")
         call.tap()
         let named = callNames(app, "Atlas")
         shot(app, "call-scope-4-cloud-chief-call")
-        XCTAssertTrue(named, "the call is to the Cloud Chief, Atlas\n\(app.debugDescription)")
+        XCTAssertTrue(named, "the call is to the main Chief, Atlas\n\(app.debugDescription)")
     }
 }
