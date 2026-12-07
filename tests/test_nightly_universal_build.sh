@@ -8,6 +8,17 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # nightly.yml with its scripts/ci/nightly-steps/ step scripts inline (tests/nightly_workflow_text.py).
 WORKFLOW_FILE="$(mktemp "${TMPDIR:-/tmp}/nightly-expanded.XXXXXX")"
 python3 "$ROOT_DIR/tests/nightly_workflow_text.py" > "$WORKFLOW_FILE"
+# nightly.yml shares step conditions as YAML anchors (#73944: `if: &shared-if-4 COND`, then `if: *shared-if-4`).
+# Each alias reads as its condition here, so the checks below see the condition every step really runs under.
+python3 -c '
+import re, sys
+p = sys.argv[1]
+text = open(p).read()
+conds = dict(re.findall(r"^ *if: &([A-Za-z0-9_-]+) (.*)$", text, flags=re.M))
+text = re.sub(r"^( *if: )&[A-Za-z0-9_-]+ ", r"\1", text, flags=re.M)
+text = re.sub(r"^( *if: )\*([A-Za-z0-9_-]+)[ \t]*$", lambda m: m.group(1) + conds[m.group(2)], text, flags=re.M)
+open(p, "w").write(text)
+' "$WORKFLOW_FILE"
 # The compilation-cache refreshers nightly.yml calls (its refresh-compilation-caches job), read the same way.
 CACHE_FILE="$(mktemp "${TMPDIR:-/tmp}/nightly-cache-expanded.XXXXXX")"
 python3 "$ROOT_DIR/tests/nightly_workflow_text.py" nightly-compilation-cache.yml > "$CACHE_FILE"
@@ -813,15 +824,9 @@ if ! awk '
 fi
 
 if ! awk '
-  # nightly.yml shares step conditions as YAML anchors (#73944): an if: *name alias counts when the value of that anchor
-  # starts with the should_publish condition.
-  match($0, /if: &[A-Za-z0-9_-]+ needs\.decide\.outputs\.should_publish == '\''true'\''/) {
-    a = substr($0, RSTART + 5); publish_anchor[substr(a, 1, index(a, " ") - 1)] = 1
-  }
   /^      - name: Move channel release tag to built commit/ { in_move=1; next }
   in_move && /^      - name:/ { in_move=0 }
   in_move && /if: needs\.decide\.outputs\.should_publish == '\''true'\''/ { saw_move_if=1 }
-  in_move && match($0, /if: \*[A-Za-z0-9_-]+[ \t]*$/) && (substr($0, RSTART + 5) in publish_anchor) { saw_move_if=1 }
   in_move && /id: move-channel-release-tag/ { saw_move_id=1 }
   in_move && /continue-on-error: true/ { saw_move_best_effort=1 }
   in_move && /GH_TOKEN: \$\{\{ steps\.release-tag-token\.outputs\.token \}\}/ { saw_app_token=1 }
