@@ -460,11 +460,35 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
             Scene(id: "banner-offline", args: Self.list, faults: "live=on,net=offline", expect: "Offline", timeout: 25),
             Scene(id: "banner-connection-failed", args: Self.list, faults: "live=on,link=fail", expect: "Offline", timeout: 30),
             Scene(id: "banner-mac-offline", args: Self.list, faults: "live=on,link=fail,macs=offline", expect: "Offline", timeout: 30),
-            Scene(id: "banner-connected", args: Self.list, faults: "live=on,link=flap",
-                  reach: { app in C.wait(C.label(app, contains: "Reconnecting"), "Reconnecting first", timeout: 60) },
-                  expect: "Connected", timeout: 60, hold: 0.2),
+            // The Connected pill lives about 1.5 s: keep the last screenshots around the moment Reconnecting goes.
+            Scene(id: "banner-connected", args: Self.list, faults: "live=on,link=flap", reach: { [unowned self] app in
+                C.steps([
+                    { C.wait(C.label(app, contains: "Reconnecting"), "Reconnecting first", timeout: 60) },
+                    {
+                        let reconnecting = C.label(app, contains: "Reconnecting")
+                        var ring: [XCUIScreenshot] = []
+                        let deadline = Date().addingTimeInterval(45)
+                        var gone = 0
+                        var n = 0
+                        while Date() < deadline, gone < 8 {
+                            ring.append(XCUIScreen.main.screenshot())
+                            if ring.count > 10 { ring.removeFirst() }
+                            n += 1
+                            if gone > 0 { gone += 1 } else if n % 3 == 0, !reconnecting.exists { gone = 1 }
+                        }
+                        let look = XCUIDevice.shared.appearance == .dark ? "dark" : "light"
+                        for (i, shot) in ring.enumerated() {
+                            let a = XCTAttachment(screenshot: shot)
+                            a.lifetime = .keepAlways
+                            a.name = "inaction~~banner-connected+t-\(i + 1)~~\(look)"
+                            self.add(a)
+                        }
+                        return gone > 0 ? nil : "Reconnecting never went"
+                    },
+                ])
+            }, hold: 0),
             Scene(id: "banner-signed-out", args: Self.list, faults: "live=on,link=unauthorized", expect: "signed out", timeout: 30),
-            Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't", timeout: 90),
+            Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't refresh", timeout: 60),
             Scene(id: "banner-failed-generic", args: Self.list, faults: "live=on,pair=denied", expect: "did not allow", timeout: 25),
             Scene(id: "banner-waiting-pairing", args: Self.list, faults: "live=on,pair=pending", expect: "Approve this iPhone", timeout: 60),
             Scene(id: "banner-waiting-pairing-reset", args: Self.list, faults: "live=on,pair=reset", expect: "again on", timeout: 60),
