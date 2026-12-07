@@ -288,17 +288,24 @@ class Scenario:
         code, ans, text = self.cli(["chat", "send", self.session, "--on", on, "--wait", "--timeout", f"{SEND_S}s",
                                     "--json", prompt], SEND_S + 60, f"send-{'cloud' if on != 'here' else 'here'}")
         ms = round((time.monotonic() - t0) * 1000)
+        failure = why(ans, text) if code != 0 else ""
         if code != 0:
             err = ans.get("error") if isinstance(ans.get("error"), dict) else error_of(text)
             if (err or {}).get("code") == "chat.turn_failed" and isinstance(err.get("details"), dict):
-                ans = err["details"]  # the turn ran and failed: its words are the reply (a refused login, a limit)
-                code = 0
+                ans = err["details"]  # keep failed-turn evidence, but never turn the failure into a passing reply
         turn_ms = ans.get("turn_ms") if isinstance(ans.get("turn_ms"), dict) else {}
         first = turn_ms.get("first_output")
         reply = ans.get("reply") if isinstance(ans.get("reply"), str) else ""
-        ok = code == 0 and isinstance(first, int)
+        if code == 0:
+            if not isinstance(first, int):
+                failure = "no turn_ms.first_output"
+            elif not reply.strip():
+                failure = "no reply text"
+            elif prompt == PROMPT and reply.strip() != "ok":
+                failure = f"expected reply 'ok', got {reply[:160]!r}"
+        ok = code == 0 and not failure
         self.step(label or f"first reply {'on cloud' if on != 'here' else 'here'}", ok, ms, first_output_ms=first,
-                  reply=reply[:160], **({} if ok else {"why": why(ans, text) or "no turn_ms.first_output"}))
+                  reply=reply[:160], **({} if ok else {"why": failure}))
         return {"ok": ok, "reply": reply}
 
     def send_nowait(self, prompt: str) -> None:
