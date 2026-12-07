@@ -34,12 +34,18 @@ if [[ -z "$remote" ]]; then
 fi
 fetch() { git fetch --no-recurse-submodules --quiet --no-tags "$@" "$remote" || true; }
 have() { git cat-file -e "$1^{commit}" 2>/dev/null; }
-have "$base" || fetch --depth=200 "$base"
-have "$base" || fetch --depth=1000 refs/heads/feat-cmux-next
+# --depth/--deepen only bound a checkout that is already shallow; on a full clone they would make it
+# shallow (tests/test_ci_no_shallow_dev_fetch.py), so a full clone fetches with no depth.
+shallow=false
+[[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && shallow=true
+depth() { [[ "$shallow" == true ]] && printf -- '--depth=%s\n' "$1" || printf -- '--no-tags\n'; }
+have "$base" || fetch "$(depth 200)" "$base"
+have "$base" || fetch "$(depth 1000)" refs/heads/feat-cmux-next
 have "$base" || { echo "pr-route-shadow: cannot fetch base $base" >&2; exit 3; }
 # merge-tree needs the merge base: deepen both sides until they meet.
 for depth in 200 1000 full; do
   git merge-base "$base" "$head" >/dev/null 2>&1 && break
+  [[ "$shallow" == true ]] || break
   if [[ "$depth" == full ]]; then
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] && fetch --unshallow "$head" "$base"
   else
