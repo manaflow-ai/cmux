@@ -28,7 +28,10 @@ afterAll(async () => {
   await teardownDom(saved, { scope });
 });
 
-const { installMessageMenuReporter } = await import("../src/agent-session/acpmux/conversation/messageMenu");
+const { installMessageMenuReporter, setMessageMenuSource } =
+  await import("../src/agent-session/acpmux/conversation/messageMenu");
+// r1 is a reply, as in the transcript: its Copy Message stands for the row's text (no Copy Text part).
+setMessageMenuSource((rowId) => (rowId === "r1" ? { text: "See 50a4e17d and /tmp/a.txt here." } : undefined));
 
 const doc = dom.window.document;
 const href = "https://github.com/manaflow-ai/cmux/commit/50a4e17d";

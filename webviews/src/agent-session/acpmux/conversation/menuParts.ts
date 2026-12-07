@@ -12,7 +12,10 @@
 // 2026-11-05: "right clicking on a deeplink/link to another session/name of another session/rendering
 // of it shuold give thes options"). An agent link that opens a chat is both: its link rows stay.
 
-export type MenuPart = {
+import type { CopyBlock } from "./copyBlock";
+
+/// The block copies (copyBlock.ts) join the part: Copy Table, Copy Error, Copy Text.
+export type MenuPart = CopyBlock & {
   code?: string;
   /** Fence language, kept when a selection copies a complete code card. */
   codeLanguage?: string;
@@ -28,7 +31,10 @@ export type MenuPart = {
 
 /// The attributes that make an element a `session` part: the chat `sessionId` its click opens, and
 /// `sender` for a message's sender.
-export type OpenSessionAttributes = { "data-open-session": string; "data-open-session-sender"?: string };
+export type OpenSessionAttributes = {
+  "data-open-session": string;
+  "data-open-session-sender"?: string;
+};
 export const openSessionAttributes = (sessionId: string, sender = false): OpenSessionAttributes =>
   sender ? { "data-open-session": sessionId, "data-open-session-sender": "" } : { "data-open-session": sessionId };
 
