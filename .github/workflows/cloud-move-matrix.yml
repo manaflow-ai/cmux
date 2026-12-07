@@ -6,9 +6,7 @@ name: Cloud move matrix (signed in)
 # from cmux16 refused with "no agent account on this Mac". As in cloud-mvp-nightly-readback.yml, the client reads
 # the production agent Stack pair from this job's environment (cmux-next-cloud-journey, limited to feat-cmux-next by
 # GitHub's branch policy), signs in on this runner, seals the session to the leasing worker's key and revokes it when
-# the step ends. Nothing secret is printed or uploaded. The script runs at script_at, else build_at, else this
-# workflow's own commit, so an unmerged script fix is measured at once with no merge to wait for. That grants
-# nothing new: an app built at build_at already runs in the same signed-in step.
+# the step ends. Nothing secret is printed or uploaded.
 # Leo, 2026-12-06: "but why run a script FROM THERE / A SCRIPT IS A SCRIPT".
 # Leo, 2026-12-05: "can we test thru cli and whatnot? to keep testing out various scenarios without needing to wait
 # for nightly/build?" and "SO? WHERE'S MOVE TO CLOUD AND BACK".

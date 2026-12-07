@@ -388,6 +388,10 @@ def sc_laps(s): laps(s, LAPS)
 
 
 def sc_agent_tree(s):
+    if s.harness == "codex" and CODEX_STUBBED:
+        s.step("the agent runs the moves", False, skipped=True,
+               why="the Codex stub runs no shell command; run this row with a real model")
+        return
     # Leo, on the refusal chat_move.not_own_chat: "this feels too restrictive", and he OK'd cmux#75424, which deletes
     # it. The chat's own agent runs `cmux chat move` from its own shell, as an agent session: its own chat and another
     # chat it did not make both move, and nothing answers chat_move.not_own_chat or "Refused by the cmux host".
@@ -425,12 +429,12 @@ def sc_mid_turn_refused(s):
 
 
 def sc_mid_turn_after(s):
+    # The app's move stops a running turn and continues it where the chat lands, so there is no --after-turn: the
+    # CLI refuses it by name (move.option_unsupported) and names the plain move as the way. mid-turn-interrupt
+    # covers the move itself.
     s.send_nowait(LONG_PROMPT)
     time.sleep(8)
-    went = s.move(s.machine, "--after-turn", label="move --after-turn during a turn")
-    if went["ok"]:
-        s.send(f"vm:{went['machine'] or s.machine}")
-        s.move("here")
+    s.move(s.machine, "--after-turn", expect_ok=False, label="move --after-turn is refused (the move continues the turn)")
 
 
 def sc_mid_turn_interrupt(s):
@@ -523,6 +527,9 @@ def sc_mac_off(s):
     s.step("send with the Mac's link gone", False, skipped=True,
            why="not automated: needs the Mac's link cut (see README: Mac off)")
     s.move("here")
+
+
+CODEX_STUBBED = False  # set in main when the Codex stub stands in for the model
 
 
 SCENARIOS = {
@@ -630,6 +637,7 @@ def timings(rows: list) -> str:
 
 
 def main() -> int:
+    global CODEX_STUBBED
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--app", default="", help="a running side copy (cmux-next side-instance.sh, `cmux app try`) whose CLI "
                     "drives the moves; a person's installed app is refused")
@@ -695,6 +703,7 @@ def main() -> int:
             receipt["new_machine_ms"] = round((time.monotonic() - t0) * 1000)
             print(f"CMM machine {made} made in {receipt['new_machine_ms']} ms", flush=True)
         if args.codex_stub and "codex" in args.harness.split(","):
+            CODEX_STUBBED = True
             receipt["codex_stub"] = codex_stub_remote(cli, machine) if made else \
                 "not set up: --machine names a machine the rig did not make"
             print(f"CMM codex stub on {machine}: {receipt['codex_stub']}", flush=True)
