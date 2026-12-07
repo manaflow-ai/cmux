@@ -32,6 +32,18 @@ fn machine_fields_name_the_target_over_extra() {
     );
 }
 
+/// Lifecycle R4: a kill whose delete returned inside its wait says the machine is gone, with no
+/// `pending` that would send a script polling for a delete that already finished.
+#[test]
+fn a_finished_kill_says_deleted_not_pending() {
+    let fields = deleted("vm-1");
+    assert_eq!(
+        Value::Object(fields.clone()),
+        json!({"machine_id": "vm-1", "target": "machine:vm-1", "deleted": true, "status": "deleted"})
+    );
+    assert!(!fields.contains_key("pending"));
+}
+
 #[test]
 fn a_paused_terminal_pending_says_it_resumes() {
     assert_eq!(
