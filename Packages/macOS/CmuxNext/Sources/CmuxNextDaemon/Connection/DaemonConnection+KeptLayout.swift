@@ -39,10 +39,13 @@ struct KeptTabsOfFirstTree {
     /// The connection attempt whose relaunch ran.
     private var relaunched: UInt64?
 
+    /// Keeps the kept tabs of connection attempt `serial`'s first tree until its relaunch takes them. Also when the
+    /// relaunch asked first and waits for this very fetch (``Source/firstTree``): it takes them when the fetch ends
+    /// (``takeAfterFetch(serial:)``). Dropping them then made that relaunch read the whole tree a second time.
     mutating func noteFirstTree(_ tree: DaemonTree, serial: UInt64) {
         guard fetched != serial else { return }
         fetched = serial
-        steps = relaunched == serial ? nil : KeptTabRelaunch.steps(tree: tree)
+        steps = KeptTabRelaunch.steps(tree: tree)
     }
 
     /// What connection attempt `serial`'s relaunch does for its tabs.
