@@ -23,8 +23,8 @@ public nonisolated struct SafeBrowsingConfiguration: Hashable, Sendable {
 
         var defaultEndpoint: URL {
             switch self {
-            case .safeBrowsingV5: URL(string: "https://safebrowsing.googleapis.com")!
-            case .webRisk: URL(string: "https://webrisk.googleapis.com")!
+            case .safeBrowsingV5: URL(string: "https://safebrowsing.googleapis.com") ?? URL(filePath: "/")
+            case .webRisk: URL(string: "https://webrisk.googleapis.com") ?? URL(filePath: "/")
             }
         }
     }
@@ -106,7 +106,9 @@ public nonisolated struct SafeBrowsingHTTPBackend: SafeBrowsingBackend {
     }
 
     private func get(path: String, items: [URLQueryItem]) async throws -> Data {
-        guard var components = URLComponents(url: configuration.endpoint.appending(path: path), resolvingAgainstBaseURL: false)
+        guard let scheme = configuration.endpoint.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              var components = URLComponents(url: configuration.endpoint.appending(path: path), resolvingAgainstBaseURL: false)
         else { throw URLError(.badURL) }
         var query = items
         if let key = configuration.apiKey { query.append(URLQueryItem(name: "key", value: key)) }
