@@ -48,6 +48,7 @@ ci/appcast_carry_description.py
 ci/appcast_keep_pubdates.py
 ci/appcast_minimum_system_version.py
 ci/check-screen-share-identity.sh
+ci/check_profile_cert_match.py
 ci/dev_app_linux.py
 ci/drop-previous-nightlies-with-other-sparkle-key.sh
 ci/fetch-previous-nightly-dmgs.py
