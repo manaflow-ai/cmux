@@ -512,6 +512,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const olderRoomRef = useRef(olderRoomPx);
   const newerRoomRef = useRef(newerRoomPx);
   const holdOffsetRef = useRef(0);
+  const prependAnchorRafRef = useRef(0);
   const draggingThumbRef = useRef(false);
   const resizingUntilRef = useRef(0);
   const resizeRestorePendingRef = useRef(false);
@@ -999,18 +1000,37 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // on that prepend commit, after the new row measurements are available. Streaming updates keep
   // the same first row and therefore do not re-run this path.
   const previousAnchorFirstIdRef = useRef<string | undefined>(undefined);
+  const firstRowId = rows[0]?.id;
   useLayoutEffect(() => {
-    const firstId = rows[0]?.id;
     const previousFirstId = previousAnchorFirstIdRef.current;
-    previousAnchorFirstIdRef.current = firstId;
-    if (previousFirstId === undefined || previousFirstId === firstId) return;
+    previousAnchorFirstIdRef.current = firstRowId;
+    if (previousFirstId === undefined || previousFirstId === firstRowId) return;
     if (released || pendingScroll || followingRef.current || rows.length === 0) return;
     const anchor = readingAnchorRef.current;
     if (!anchor || anchor.sessionId !== sessionId) return;
     const el = scroller.current;
     if (!el || el.clientHeight <= 0 || draggingThumbRef.current || userScrollIntent(el).isScrollbarDragging()) return;
-    restoreReadingAnchor(el);
-  }, [rows, released, pendingScroll, sessionId, restoreReadingAnchor]);
+    cancelAnimationFrame(prependAnchorRafRef.current);
+    prependAnchorRafRef.current = requestAnimationFrame(() => {
+      prependAnchorRafRef.current = 0;
+      const node = scroller.current;
+      if (
+        !node ||
+        releasedRef.current ||
+        pendingScrollRef.current ||
+        followingRef.current ||
+        rowsRef.current.length === 0 ||
+        draggingThumbRef.current ||
+        userScrollIntent(node).isScrollbarDragging()
+      )
+        return;
+      restoreReadingAnchor(node);
+    });
+    return () => {
+      cancelAnimationFrame(prependAnchorRafRef.current);
+      prependAnchorRafRef.current = 0;
+    };
+  }, [firstRowId, rows.length, released, pendingScroll, sessionId, restoreReadingAnchor]);
 
   // When a new row appends after the previous last row, that previous row now has a `gapBelow > 0`.
   // Re-measure its mounted element so TanStack Virtual includes the new gap immediately.
