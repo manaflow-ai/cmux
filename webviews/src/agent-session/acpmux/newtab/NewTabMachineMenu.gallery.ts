@@ -79,6 +79,18 @@ const lastSeenVariant = (look: "dimmed-header" | "row-note" | "banner", note: st
 });
 const signedOut = { "cloudMachine.list": { signedIn: false, loaded: true, machines: [] } };
 
+const CLOUD_OPTIONS = ".nt-location .acpmux-cloud-options-trigger";
+
+/// Cloud picked in Where, then its Cloud options chip clicked: the menu opens down over the composer card
+/// (cmux#76077; test/newtab-cloud-options-glass-browser.test.ts reads its glass over a picture).
+const openCloudOptions = async (ctx: PlayContext) => {
+  await openWhere(ctx);
+  await ctx.click({ role: "option", name: /^Cloud/ });
+  await ctx.waitFor(() => ctx.document.querySelector(CLOUD_OPTIONS));
+  await ctx.click({ selector: CLOUD_OPTIONS });
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cloud-options-menu"));
+};
+
 export default agentPaneEntry({
   id: "agent-pane.new-tab-machine-menu",
   title: "New Tab machine menu",
@@ -139,6 +151,13 @@ export default agentPaneEntry({
       "banner",
       "Machines… on a cold start before the fresh Cloud list: rows unchanged, a Can't reach cmux Cloud notice with Retry over them.",
     ),
+    "cloud-options": {
+      note: "Cloud picked, Cloud options open: the menu opens down over the composer card and reads as one glass, the card's placeholder hidden under its rows.",
+      ready: newTab(),
+      snapshot: noChat([], { listedSessions: true }),
+      native: signedIn,
+      play: openCloudOptions,
+    },
     permissions: {
       note: "The permission button under the box, clicked: its mode menu opens.",
       ready: newTab(),
