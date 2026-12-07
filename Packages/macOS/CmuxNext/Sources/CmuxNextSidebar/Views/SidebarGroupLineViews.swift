@@ -95,45 +95,6 @@ final class SidebarGroupLineViews {
         return (changes, leaving.map(\.0), [], [])
     }
 
-    /// Resizes shown group blocks and rails directly after a list width change, with no animation proxies.
-    func resize(to new: [SidebarGroupLine], in list: NSView, above decorations: NSView) {
-        lines = new
-        var gone = views
-        for line in new {
-            gone[line.group] = nil
-            let view = views[line.group] ?? {
-                let view = GroupLineView()
-                view.isBlock = line.isBlock
-                Self.place(view, in: list, decorations)
-                views[line.group] = view
-                view.alphaValue = 1
-                return view
-            }()
-            if view.isBlock != line.isBlock {
-                view.isBlock = line.isBlock
-                Self.place(view, in: list, decorations)
-            }
-            if view.layer?.animationKeys()?.isEmpty == false { SidebarDragSpring.stop([view]) }
-            view.clearFoldClip()
-            view.rail = line.localRail
-            view.color = line.color
-            view.background = line.background
-            view.strength = SidebarGroupLine.opacity(level: line.level)
-            if view.frame != line.frame { view.frame = line.frame }
-            if view.alphaValue != 1 { view.alphaValue = 1 }
-        }
-        for (group, view) in gone {
-            views[group] = nil
-            if view.layer?.animationKeys()?.isEmpty == false { SidebarDragSpring.stop([view]) }
-            view.removeFromSuperview()
-        }
-        for view in leavingViews {
-            if view.layer?.animationKeys()?.isEmpty == false { SidebarDragSpring.stop([view]) }
-            view.removeFromSuperview()
-        }
-        leavingViews.removeAll()
-    }
-
     /// Group `group`'s shown line (a fold clips it with its members, `clipFold`).
     func view(for group: GroupID) -> NSView? { views[group] }
 
@@ -178,6 +139,45 @@ final class SidebarGroupLineViews {
     func land() {
         for line in lines { views[line.group]?.frame = line.frame }
         views.values.forEach { $0.clearFoldClip() } // an open's clip (`clipFold`) ends with the last move
+    }
+
+    /// Resizes shown group blocks and rails directly after a list width change, with no animation proxies.
+    func resize(to new: [SidebarGroupLine], in list: NSView, above decorations: NSView) {
+        lines = new
+        var gone = views
+        for line in new {
+            gone[line.group] = nil
+            let view = views[line.group] ?? {
+                let view = GroupLineView()
+                view.isBlock = line.isBlock
+                Self.place(view, in: list, decorations)
+                views[line.group] = view
+                view.alphaValue = 1
+                return view
+            }()
+            if view.isBlock != line.isBlock {
+                view.isBlock = line.isBlock
+                Self.place(view, in: list, decorations)
+            }
+            if view.layer?.animationKeys()?.isEmpty == false { SidebarDragSpring.stop([view]) }
+            view.clearFoldClip()
+            view.rail = line.localRail
+            view.color = line.color
+            view.background = line.background
+            view.strength = SidebarGroupLine.opacity(level: line.level)
+            if view.frame != line.frame { view.frame = line.frame }
+            if view.alphaValue != 1 { view.alphaValue = 1 }
+        }
+        for (group, view) in gone {
+            views[group] = nil
+            if view.layer?.animationKeys()?.isEmpty == false { SidebarDragSpring.stop([view]) }
+            view.removeFromSuperview()
+        }
+        for view in leavingViews {
+            if view.layer?.animationKeys()?.isEmpty == false { SidebarDragSpring.stop([view]) }
+            view.removeFromSuperview()
+        }
+        leavingViews.removeAll()
     }
 
     /// A rail sits among the rows, left of their fills. A block goes under every row, below `decorations` (the list's
