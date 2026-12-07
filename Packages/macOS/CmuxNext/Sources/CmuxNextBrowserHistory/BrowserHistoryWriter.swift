@@ -49,9 +49,9 @@ public final class BrowserHistoryWriter {
     private var shown: Bool
     /// The page was on screen since the last leave's flush: its scroll position may have moved.
     private var shownSinceLeave: Bool
-    /// History changes seen (one per page change with an address), and the count the last finished write covered:
-    /// a change not written yet makes the next leave flush the page.
-    private var changes = 0, written = 0
+    /// History changes seen (one per page change with an address, and the page as it was handed over), and the
+    /// count the last finished write covered: a change not written yet makes the next leave flush the page.
+    private var changes = 1, written = 0
     private var cancelled = false
 
     /// Starts writing `page`'s history after each change, waiting `delay`; `recorded` is what the daemon holds.
