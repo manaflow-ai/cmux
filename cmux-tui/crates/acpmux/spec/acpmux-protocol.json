@@ -1213,6 +1213,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/running_replica",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/lifecycle",
       "params": true,
       "result": true

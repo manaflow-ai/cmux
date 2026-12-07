@@ -404,6 +404,7 @@ mod route_switch;
 pub(crate) mod row_log;
 mod rows_source;
 pub mod rules;
+mod running_replica;
 mod secrets;
 mod seen;
 #[cfg(test)]
@@ -545,7 +546,6 @@ mod unattended_ask;
 pub(crate) mod unattended_presets;
 mod unread_steer;
 #[cfg(test)]
-#[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 mod update_repeats;
 mod usage_answer;
