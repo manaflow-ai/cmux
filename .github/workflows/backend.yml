@@ -398,6 +398,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
+          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/verify/
       - name: Select, then compare with the full run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -436,7 +440,9 @@ jobs:
         image: postgres:17@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3
         env:
           POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
+        # A random host port (the container's 5432 on whatever the host frees): two jobs on one runner host
+        # collided on a fixed 5432 ("Bind for 0.0.0.0:5432 failed: port is already allocated", 2026-12-06).
+        ports: ["5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
       # PlanetScale MySQL (Vitess) projection during the Postgres to MySQL move (state-placement.md 4.4).
       mysql:
@@ -444,7 +450,7 @@ jobs:
         env:
           MYSQL_ROOT_PASSWORD: scratch
           MYSQL_DATABASE: cmux_next
-        ports: ["3306:3306"]
+        ports: ["3306"]
         options: --health-cmd "mysqladmin ping -h 127.0.0.1 -pscratch" --health-interval 5s --health-timeout 5s --health-retries 20
     defaults:
       run:
@@ -554,12 +560,12 @@ jobs:
       - name: Migrations apply from zero (scratch Postgres)
         working-directory: backend/db
         env:
-          SCRATCH_URL: postgres://postgres:postgres@localhost:5432/postgres
+          SCRATCH_URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres
         run: bun migrate.ts --url-env SCRATCH_URL && bun migrate.ts --url-env SCRATCH_URL --verify
       - name: Projection queries and the Drizzle schema on the migrated scratch Postgres
         working-directory: backend/db
         env:
-          SCRATCH_URL: postgres://postgres:postgres@localhost:5432/postgres
+          SCRATCH_URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres
         run: bun test test-pg
       - name: MySQL migration lint (Vitess rules)
         working-directory: backend/db
@@ -567,8 +573,8 @@ jobs:
       - name: MySQL migrations apply from zero, projection, search and Postgres/MySQL parity
         working-directory: backend/db
         env:
-          SCRATCH_URL: postgres://postgres:postgres@localhost:5432/postgres
-          MYSQL_URL: mysql://root:scratch@127.0.0.1:3306/cmux_next
+          SCRATCH_URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres
+          MYSQL_URL: mysql://root:scratch@127.0.0.1:${{ job.services.mysql.ports['3306'] }}/cmux_next
         run: bun migrate-mysql.ts --url-env MYSQL_URL && bun migrate-mysql.ts --url-env MYSQL_URL --verify && bun test test-mysql
       - name: Ownership redaction (secrets never leave in rows)
         working-directory: backend/packages/ownership
@@ -581,7 +587,19 @@ jobs:
         run: bun run test:node
       - name: Self-hosted chat server (cloud owners on the local runtime, Tailscale admission)
         working-directory: backend/apps/home-server
-        run: bun run test
+        # Why: every test here writes its data dir (SQLite files, the attachment bucket, 32 MiB uploads) under
+        # TMPDIR. On a pool VM whose disk other jobs are flushing, those writes and fsyncs wait on writeback, and
+        # the disk-bound tests ran 6 to 27 times slower than usual and timed out at Bun's 5 s (run 47332794014).
+        # A RAM-backed TMPDIR takes the shared disk out of the tests; without /dev/shm room, the default stays.
+        run: |
+          free_kb=$(df -Pk /dev/shm 2>/dev/null | awk 'NR==2 {print $4}')
+          if [ -w /dev/shm ] && [ "${free_kb:-0}" -gt 1048576 ]; then
+            TMPDIR=$(mktemp -d /dev/shm/home-server-test.XXXXXX)
+            export TMPDIR
+            trap 'rm -rf "$TMPDIR"' EXIT
+            echo "TMPDIR=$TMPDIR (RAM-backed, $((free_kb / 1024)) MiB free)"
+          fi
+          bun run test
       - name: Dashboard build
         working-directory: backend/apps/dashboard
         run: bun run build

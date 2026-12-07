@@ -243,7 +243,7 @@ html[data-cmux-page="files"] body {
   gap: 10px;
   text-align: left;
   cursor: default;
-  transition: background-color 80ms ease-out;
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-home-row:hover {
@@ -321,7 +321,7 @@ html[data-cmux-page="files"] body {
   text-overflow: ellipsis;
 }
 
-/* Sidebar header actions: invisible until sidebar hover (or focus-within) */
+/* Sidebar header actions: invisible until sidebar hover (or focus-within, or a popup one of them opened) */
 .fv-sb-actions {
   flex: none;
   display: inline-flex;
@@ -332,6 +332,7 @@ html[data-cmux-page="files"] body {
   transition: opacity 110ms ease-out;
 }
 .fv-sidebar:hover .fv-sb-actions,
+.fv-sidebar:has([data-popup-open]) .fv-sb-actions,
 .fv-sidebar:focus-within .fv-sb-actions {
   opacity: 1;
   pointer-events: auto;
@@ -349,7 +350,7 @@ html[data-cmux-page="files"] body {
   justify-content: center;
   padding: 0;
   cursor: default;
-  transition: background-color 80ms ease-out, color 80ms ease-out;
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out), color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-sb-btn:hover {
@@ -422,15 +423,18 @@ html[data-cmux-page="files"] body {
   position: relative;
 }
 
-/* Folder hover morph: folder icon -> chevron, plus inline New File / New Folder buttons */
+/* Folder hover morph: folder icon -> chevron, plus inline New File / New Folder buttons; a popup opened
+   from the row keeps it, as hover would, while the pointer is over the popup */
 .fv-tree-row.is-dir .fv-ico-hover {
   display: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .fv-tree-row.is-dir:hover .fv-ico-default {
+  .fv-tree-row.is-dir:hover .fv-ico-default,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-ico-default {
     display: none;
   }
-  .fv-tree-row.is-dir:hover .fv-ico-hover {
+  .fv-tree-row.is-dir:hover .fv-ico-hover,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-ico-hover {
     display: inline-flex;
   }
 }
@@ -457,6 +461,7 @@ html[data-cmux-page="files"] body {
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-tree-row.is-dir:hover .fv-row-actions,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-row-actions,
   .fv-tree-row.is-dir:focus-within .fv-row-actions {
     display: inline-flex;
   }
@@ -577,7 +582,7 @@ html[data-cmux-page="files"] body {
   background: transparent;
   cursor: default;
   pointer-events: auto;
-  transition: opacity 80ms linear 80ms;
+  transition: opacity var(--cmux-motion-quick, 80ms) linear var(--cmux-motion-quick, 80ms);
 }
 .fv-outline[data-open="hover"] .fv-outline-rail {
   opacity: 0;
@@ -633,8 +638,8 @@ html[data-cmux-page="files"] body {
   pointer-events: none;
   transition:
     transform var(--fv-outline-spring-duration) var(--fv-outline-spring),
-    opacity 80ms linear,
-    visibility 0s linear 80ms;
+    opacity var(--cmux-motion-quick, 80ms) linear,
+    visibility 0s linear var(--cmux-motion-quick, 80ms);
 }
 .fv-outline[data-open] .fv-outline-panel {
   transform: none;
@@ -728,7 +733,7 @@ html[data-cmux-page="files"] body {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  transition: transform 120ms ease-out;
+  transition: transform var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }
 .fv-image-pill {
   position: absolute;

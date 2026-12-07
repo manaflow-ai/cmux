@@ -245,6 +245,6 @@
 .acpmux-machine-choices .ui-menu-check {
   flex: none;
   width: 14px;
-  height: var(--text-control--line-height, 18px);
+  height: var(--text-control--line-height);
   margin: 0;
 }
