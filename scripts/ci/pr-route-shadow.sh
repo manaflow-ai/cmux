@@ -32,25 +32,26 @@ if [[ -z "$remote" ]]; then
   remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
   [[ "$remote" == */cmux || "$remote" == */cmux.git ]] || remote="${remote%/}/manaflow-ai/cmux.git"
 fi
-fetch() { git fetch --no-recurse-submodules --quiet --no-tags "$@" "$remote" || true; }
+fetch() { git fetch --no-recurse-submodules --quiet --no-tags "$@" || true; }
 have() { git cat-file -e "$1^{commit}" 2>/dev/null; }
 is_shallow="$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)"
 if [[ "$is_shallow" == true ]]; then
-  have "$base" || fetch --depth=200 "$base"
-  have "$base" || fetch --depth=1000 refs/heads/feat-cmux-next
+  have "$base" || fetch --depth=200 "$remote" "$base"
+  have "$base" || fetch --depth=1000 "$remote" refs/heads/feat-cmux-next
 else
-  have "$base" || fetch "$base"
-  have "$base" || fetch refs/heads/feat-cmux-next
+  have "$base" || fetch "$remote" "$base"
+  have "$base" || fetch "$remote" refs/heads/feat-cmux-next
 fi
 have "$base" || { echo "pr-route-shadow: cannot fetch base $base" >&2; exit 3; }
 # merge-tree needs the merge base: deepen both sides until they meet (shallow clones only).
 if [[ "$is_shallow" == true ]]; then
   for depth in 200 1000 full; do
     git merge-base "$base" "$head" >/dev/null 2>&1 && break
+    [[ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" == true ]] || break
     if [[ "$depth" == full ]]; then
-      [[ "$(git rev-parse --is-shallow-repository)" == true ]] && fetch --unshallow "$head" "$base"
+      fetch --unshallow "$remote" "$head" "$base"
     else
-      fetch "--deepen=$depth" "$head" "$base"
+      fetch "--deepen=$depth" "$remote" "$head" "$base"
     fi
   done
 fi
