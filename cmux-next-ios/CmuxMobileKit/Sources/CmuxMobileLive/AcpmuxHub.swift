@@ -76,6 +76,8 @@ public final class AcpmuxHub {
     /// How long a read may go unanswered before the channel counts as stalled and is replaced.
     @ObservationIgnored var stallAfter: Duration = AcpmuxHub.defaultStallAfter
     @ObservationIgnored var steadyClock: any Clock<Duration> = ContinuousClock()
+    /// The order chats attach in on a connection: the ones on screen first (`AcpmuxAttachLane`).
+    @ObservationIgnored let attachLane = AcpmuxAttachLane()
     /// Callers of `waitUntilReady` (a Feed answer whose Mac's link is opening).
     @ObservationIgnored private var readyWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     @ObservationIgnored private var pumpTask: Task<Void, Never>?
@@ -301,7 +303,8 @@ public final class AcpmuxHub {
                 "full_access": .flag(initialized["_meta"]?["acpmux"]?["fullAccess"] == .bool(true)),
                 "capabilities": .number(Double(capabilities.count)),
             ], detail: capabilities.sorted().joined(separator: ","))
-            for source in liveSources { source.linkUp() }
+            // The chats on screen first: their attaches go out ahead of the rest (`AcpmuxAttachLane`).
+            for source in liveSources.sorted(by: { $0.isShown && !$1.isShown }) { source.linkUp() }
             onWatchEvent?(.sessionsLoaded(Array(next.values)))
             if let cursor = first.cursor {
                 readingRest = true
@@ -945,6 +948,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 return ([], stream)
             }
             let source = hub.source(sessionID: sessionID, summary: summary)
+            source.observeShown { [weak self] in self?.isShown ?? false }
             let opened = holdingFirst ? source.openEvents() : (held: [], later: source.events())
             let upstream = opened.later
             let task = Task {
@@ -2051,11 +2055,55 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         // The task holds the source only between its requests, never across one: a chat
         // nobody keeps goes away while a page is read, and its deinit cancels the read.
         attachTask = Task { [weak self] in
+            // A chat on screen goes at once; the others wait their turn (`AcpmuxAttachLane`).
+            let lane = hub.attachLane
+            guard let ticket = await lane.enter(isShown: { [weak self] in self?.isShown ?? false }) else { return }
+            defer { lane.leave(ticket) }
             while let read = self?.nextRead(generation) {
                 let pages = await Self.readPages(hub, read) { [weak self] in self?.generation == generation }
                 guard self?.caughtUp(pages, read, generation) == true else { return }
             }
         }
+    }
+
+    /// Each reading store's own answer to whether a transcript shows it (``observeShown(_:)``).
+    private var shownChecks: [@MainActor () -> Bool] = []
+
+    /// A transcript shows this chat now: its attach goes ahead of the chats nobody looks at. A
+    /// source no chat store reads (a test's, a one-off read) is treated as shown: it waits for
+    /// nothing, as every attach did before.
+    var isShown: Bool { shownChecks.isEmpty || shownChecks.contains { $0() } }
+
+    public func observeShown(_ isShown: @escaping @MainActor () -> Bool) {
+        shownChecks.append(isShown)
+        // A store that went away answers false for good; the newest stores are the ones read.
+        if shownChecks.count > 8 { shownChecks.removeFirst(shownChecks.count - 8) }
+    }
+
+    /// A transcript started or stopped showing this chat (``AgentSessionSource/shownChanged()``):
+    /// a waiting attach goes now if it is on screen, as does one waiting out a retry's backoff.
+    public func shownChanged() {
+        hub?.attachLane.shownChanged()
+        if isShown, retryTask != nil, !attaching {
+            retryTask?.cancel()
+            retryTask = nil
+            linkUp()
+        }
+    }
+
+    /// A chat still loading past the quiet bound reads again (its loading state's automatic retry): an attach that
+    /// waits out a backoff goes now; a hub with no ready channel asks its coordinator for one.
+    public func retryLoading() {
+        guard let hub else { return }
+        guard hub.isReady else {
+            hub.recoverChannel()
+            return
+        }
+        guard !attaching else { return }
+        retryTask?.cancel()
+        retryTask = nil
+        failures = 0
+        linkUp()
     }
 
     isolated deinit {

@@ -402,7 +402,33 @@ extension LiveCoordinator {
         } catch {
             log.error("acpmux channel: \(String(describing: error), privacy: .public)")
         }
+        // Not awaited: `connect` shows the failed bind now (chatsError) and starts the Chief; each
+        // later try sets chatsError itself (`rebindAcpmux`).
+        guard !session.acpmux.isReady else { return }
+        Task { [weak self, weak session] in
+            guard let self, let session else { return }
+            await self.rebindChatsUntilReady(session, link, passed: passed)
+        }
     }
+
+    /// The chats' channel failed to open or bind (a `watch` that timed out on a Mac at full load)
+    /// while the link stayed up: nothing else binds again until the link changes, and every chat
+    /// with nothing kept on the phone said "Connecting to <Mac>…" for as long (cmux#74478). Tried
+    /// again a few times, waiting longer each time (2, 4, 8, 16 s), while the link is this one.
+    private func rebindChatsUntilReady(_ session: MacSession, _ link: any MacLink, passed: Task<Bool, Never>) async {
+        // Once the channel is ready this is done for good: a channel that ends later is the stall
+        // recovery's and the Feed's Retry's to replace, not this loop's.
+        for delay in Self.chatsRebindDelays {
+            guard !session.acpmux.isReady, session.currentLink === link, await passed.value else { return }
+            log.info("acpmux not ready on a live link: binding again in \(String(describing: delay), privacy: .public)")
+            if await session.acpmux.waitUntilReady(timeout: delay, clock: ContinuousClock()) { return }
+            guard !Task.isCancelled, session.currentLink === link, sessions[session.macID] === session else { return }
+            await recoverAcpmuxChannel(macID: session.macID)
+        }
+    }
+
+    /// The waits before each new try of a chats channel that did not bind (``rebindChatsUntilReady``).
+    static let chatsRebindDelays: [Duration] = [.seconds(2), .seconds(4), .seconds(8), .seconds(16)]
 
     /// `session`'s link once its pairing passed, for channels that may overtake
     /// `auth` (the input lane rides another stream).

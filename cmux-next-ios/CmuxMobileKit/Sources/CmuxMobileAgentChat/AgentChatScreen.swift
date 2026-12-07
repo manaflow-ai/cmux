@@ -808,21 +808,56 @@ struct AgentChatEmptyState: View {
 
 /// An existing chat's history is on its way and none is kept on this phone yet: a spinner
 /// with what it waits for (the Mac's link, or its reply), in the empty state's place.
+///
+/// Never a spinner without end (cmux#74478: "Connecting to <Mac>…" for minutes): past
+/// ``slowAfter`` (the shared quiet bound) one quiet line says the chat is slow, and while the view
+/// is shown the chat is read again on its own (``AgentChatStore/retryLoading()``: an attach waiting
+/// out a backoff goes now, or a fresh channel is asked for when none is ready) at
+/// ``retryDelay(after:jitter:)``. No Try Again: its only answer is yes, so the app does it.
 struct AgentChatLoadingState: View {
     let store: AgentChatStore
+    @State private var slow = false
+
+    /// How long the chat loads before the quiet line shows and the first automatic retry goes.
+    static let slowAfter: Duration = QuietStatusGate.threshold
+
+    /// The wait before automatic retry `attempt + 1` (0 first): 10, 20, 40, then 60 s, each
+    /// scaled by `jitter` (0.8 to 1.2) so chats loading together do not retry in step.
+    static func retryDelay(after attempt: Int, jitter: Double) -> Duration {
+        let seconds = min(60, 10 << min(max(attempt, 0), 3))
+        return .milliseconds(Int(Double(seconds * 1000) * min(1.2, max(0.8, jitter))))
+    }
 
     static func text(_ store: AgentChatStore) -> String { store.loadingText }
 
     var body: some View {
         VStack(spacing: 12) {
-            CmuxSpinner(role: .page)
+            CmuxSpinner()
             Text(Self.text(store))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            if slow {
+                Text("This is taking longer than usual.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("agentChat.loadingHistory.slow")
+            }
         }
         .multilineTextAlignment(.center)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("agentChat.loadingHistory")
+        // Bound to the view: the retries stop when the history arrives or the chat leaves the screen.
+        .task {
+            try? await Task.sleep(for: Self.slowAfter)
+            guard !Task.isCancelled else { return }
+            slow = true
+            var attempt = 0
+            while !Task.isCancelled {
+                store.retryLoading()
+                try? await Task.sleep(for: Self.retryDelay(after: attempt, jitter: .random(in: 0.8...1.2)))
+                attempt += 1
+            }
+        }
     }
 }
 

@@ -380,6 +380,18 @@ struct DemoDriver {
             }
             shell.tab = .chief
             shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+        case "stuck-history-chat":
+            // An existing chat whose first read is never answered, as on a loaded Mac whose channel
+            // was replaced under it (cmux#74478): it answers only once the chat reads again
+            // (`retryLoading`). The loading state retries on its own past the quiet bound
+            // (AgentChatLoadingRetryUITests); without that it spun on "Connecting to <Mac>…".
+            AgentSessionDirectory.shared.makeSource = { summary in
+                var summary = summary
+                summary.status = .idle
+                return StuckHistorySource(inner: MockAgentSession(summary: summary, richFirstTurn: false, history: true))
+            }
+            shell.tab = .chief
+            shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "start-on-send":
             // An agent tab no one sent a message in (I28): the phone's first message starts its
             // chat on a scripted Mac (`CMUX_MOBILE_START_SCRIPT`: bound, home, above-home, offline, fail,
@@ -1735,6 +1747,44 @@ final class DelayedHistorySource: AgentSessionSource {
         }
         return stream
     }
+
+    func send(_ intent: AgentClientIntent) { inner.send(intent) }
+}
+
+/// A demo chat whose first read is lost: its history comes only after the chat reads again
+/// (``retryLoading()``), as on a loaded Mac whose channel was replaced under the read (cmux#74478).
+@MainActor
+final class StuckHistorySource: AgentSessionSource {
+    let inner: MockAgentSession
+    private let (readAgain, readAgainContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+
+    init(inner: MockAgentSession) {
+        self.inner = inner
+    }
+
+    var summary: AgentSessionSummary { inner.summary }
+    var loadsHistory: Bool { true }
+
+    func events() -> AsyncStream<AgentSessionEvent> {
+        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
+        let inner = inner, readAgain = readAgain
+        Task { @MainActor in
+            // Demo only: nothing comes until the chat reads again.
+            for await _ in readAgain { break }
+            var first = true
+            for await event in inner.events() {
+                continuation.yield(event)
+                if first {
+                    first = false
+                    continuation.yield(.historyLoading(false))
+                }
+            }
+            continuation.finish()
+        }
+        return stream
+    }
+
+    func retryLoading() { readAgainContinuation.yield() }
 
     func send(_ intent: AgentClientIntent) { inner.send(intent) }
 }

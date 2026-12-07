@@ -67,16 +67,22 @@ extension AcpmuxHub {
         }
         let first = try await liveConnection()
         guard Self.steadyMethods.contains(method) else { return try await body(first) }
+        let heardAtStart = await first.inboundFrames
         let watch: Task<Void, Never>? = stallWatch && onStall != nil ? Task { @MainActor [weak self] in
             guard let self else { return }
-            try? await self.steadyClock.sleep(for: self.stallAfter)
-            guard !Task.isCancelled else { return }
+            guard await Self.goesQuiet(first, for: self.stallAfter, clock: self.steadyClock) else { return }
             await self.recover(from: first, why: "stalled", method: method)
         } : nil
         defer { watch?.cancel() }
         do {
             return try await body(first)
         } catch where Self.isChannelFailure(error) && !Task.isCancelled {
+            // A read that ran out its deadline while the Mac kept sending on the channel waited on
+            // a slow Mac, not a dead channel: a fresh channel would only ask everything again.
+            if ["timeout", "reply_timeout"].contains((error as? LinkError)?.code ?? ""), await first.inboundFrames != heardAtStart, connection === first {
+                log.info("acpmux read \(method, privacy: .public) timed out on a live channel: not recovering")
+                throw error
+            }
             await recover(from: first, why: (error as? LinkError)?.code ?? "other", method: method)
             // Not replaced (its link is down and comes back on its own, or nothing recovers this
             // hub): asking the same channel again would only wait again.
@@ -123,8 +129,45 @@ extension AcpmuxHub {
         if recovering == task { recovering = nil }
     }
 
-    /// Whether `channel` still answers: a cheap idempotent read (the harness list), bounded.
+    /// A loading chat's automatic retry with no ready channel (its bind failed or never came on a link that is up):
+    /// the coordinator opens a fresh channel once, shared with any recovery under way. A bind in
+    /// flight (a slow first bind, `AgentsChannelKeeper`'s reopen) is never cut short: it ends ready,
+    /// or down, which the keeper picks up; retrying every few seconds must not replace it.
+    func recoverChannel() {
+        guard recovering == nil, connection == nil, let onStall else { return }
+        log.info("acpmux channel not ready: recovering for a loading chat's retry")
+        let task = Task { @MainActor in await onStall() }
+        recovering = task
+        Task { @MainActor [weak self] in
+            await task.value
+            if self?.recovering == task { self?.recovering = nil }
+        }
+    }
+
+    /// Whether `channel` still answers: a cheap idempotent read (the harness list), bounded, or
+    /// anything else the Mac sent on it meanwhile (the probe's own answer may wait behind the
+    /// megabytes of replies queued before it on a loaded Mac or a slow link).
     static func answers(_ channel: AcpmuxConnection, within bound: Duration) async -> Bool {
-        (try? await channel.request("_acpmux/harnesses", .object([:]), timeout: bound)) != nil
+        let heard = await channel.inboundFrames
+        if (try? await channel.request("_acpmux/harnesses", .object([:]), timeout: bound)) != nil { return true }
+        return await channel.inboundFrames != heard
+    }
+
+    /// Waits until `channel` sends nothing for a whole `quiet` (true: stalled), or the waiting task
+    /// is cancelled (false: the read was answered). Each window in which a frame came starts the
+    /// wait again: a chat's attach queued behind a long list page, other chats' attaches and the
+    /// frames of a large reply, on a Mac at full load or a link with a 1.3 s round trip, took
+    /// longer than the bound while the channel never went quiet; the old fixed bound replaced the
+    /// channel, every chat attached again on the new one and stalled again, and a chat with
+    /// nothing kept on the phone said "Connecting to <Mac>…" for minutes (cmux#74478).
+    static func goesQuiet(_ channel: AcpmuxConnection, for quiet: Duration, clock: any Clock<Duration>) async -> Bool {
+        var heard = await channel.inboundFrames
+        while true {
+            do { try await clock.sleep(for: quiet) } catch { return false }
+            guard !Task.isCancelled else { return false }
+            let now = await channel.inboundFrames
+            if now == heard { return true }
+            heard = now
+        }
     }
 }

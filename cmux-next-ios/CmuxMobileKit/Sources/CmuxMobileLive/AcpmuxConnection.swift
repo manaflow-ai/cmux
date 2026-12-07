@@ -303,6 +303,7 @@ public actor AcpmuxConnection {
     /// as one JSON value: a transcript record carrying an image arrives whole.
     func route(_ data: Data) {
         guard cutOff == nil else { return }
+        inboundFrames &+= 1
         var joiner = frames
         // Before the check every message, plain or compressed, grows to at most what is left of
         // the budget while it arrives, unless its first bytes answer one of this phone's own
@@ -325,6 +326,10 @@ public actor AcpmuxConnection {
     }
 
     private var frames = MessageJoiner()
+    /// Frames the Mac sent on this channel so far (any reply, notice or part of one). A read
+    /// waiting while this moves is waiting behind other traffic on a live channel, not on a dead
+    /// one (`AcpmuxHub+Steady.swift`), as the Mac's agent pane judges its socket by its last frame.
+    private(set) var inboundFrames = 0
     /// Requests whose answer already took its allowance before the check (one message each).
     private var claimedReplies: Set<Int> = []
 
