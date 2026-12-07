@@ -1518,7 +1518,9 @@ device_app_xcodebuild() {
   local settings=() setting
   if [[ "${CMUX_IOS_DEVICE_COMPILATION_CACHE:-1}" != 0 ]]; then
     settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
-    while IFS= read -r setting; do settings+=("$setting"); done < <(bash scripts/ci/fleet-compilation-cache.sh)
+    # DerivedData's own root maps too, so a hit holds across checkouts and DerivedData slots.
+    while IFS= read -r setting; do settings+=("$setting"); done < <(
+      CMUX_FLEET_CAS_DERIVED_DATA="$dd_root/dd-device" bash scripts/ci/fleet-compilation-cache.sh)
     [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] ||
       settings+=(COMPILATION_CACHE_CAS_PATH="$root/.build/compilation-cache")
   fi

@@ -109,6 +109,18 @@ elif tool == "xcrun" and args[0] == "simctl":
         print("ui-profile-test-simulator")
     elif args[1] in ("boot", "bootstatus", "shutdown", "delete"):
         pass
+    elif args[1] == "ui" and args[3] == "appearance":
+        # sim_boot_appearance's prime: what the device shows, kept per run; light until changed.
+        look = pathlib.Path(os.environ["NOTICES"]) / "appearance"
+        if len(args) > 4:
+            look.write_text(args[4])
+        else:
+            print(look.read_text() if look.exists() else "light")
+    elif args[1] == "spawn" and args[3:5] == ["defaults", "write"]:
+        (pathlib.Path(os.environ["NOTICES"]) / "keyboard-intro").write_text("1")
+    elif args[1] == "spawn" and args[3:5] == ["defaults", "read"]:
+        intro = pathlib.Path(os.environ["NOTICES"]) / "keyboard-intro"
+        print(intro.read_text() if intro.exists() else "0")
     elif args[1] == "io" and args[3] == "recordVideo":
         signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
         pathlib.Path(args[-1]).write_bytes(b"mp4")
@@ -166,9 +178,15 @@ class ProfileRouteTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         out, work, binaries, notices = root / "artifacts", root / "work", root / "bin", root / "notices"
-        for path in (out, work, binaries, notices, root / "scripts/ci"):
+        for path in (out, work, binaries, notices):
             path.mkdir(parents=True)
-        (root / "scripts/ci/ios_sim_time_profile.py").write_text(SUMMARIZER.read_text())
+        # The checkout's own scripts (the time profile summary, the filter and launch checks the block runs after
+        # the tests, the stale-module retry), read in place: a helper the block gains needs no copy here.
+        (root / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
+        # The libs the boot helpers source, from beside route.sh as the script sources them from beside itself.
+        (root / "lib").mkdir()
+        for lib in SCRIPT.parent.glob("lib/ios-sim-*.sh"):
+            (root / "lib" / lib.name).write_text(lib.read_text())
         for name in ("xcodebuild", "xcrun", "notifyutil", "ditto"):
             tool = binaries / name
             tool.write_text(FAKE_TOOL)
@@ -183,10 +201,28 @@ class ProfileRouteTests(unittest.TestCase):
             'set -euo pipefail\n'
             'mode=test; work="$WORK"; out="$OUT"; summary="$out/SUMMARY.md"\n'
             'device_type="test-device"; runtime="test-runtime"\n'
+            # What the script sets before this block on a local run: no reducemotion=1, no ux-parity base, an
+            # iPhone (no iPad family override), no UI prebuild beside a Demo build and no products from another host.
+            'reduce_motion=0; parity_base=""; base_app=""; family_settings=(); ui_prebuild_status=""; ui_xctestrun=""\n'
+            'dd_root="$WORK/dd"; bundle_id="dev.cmux.test"; root="$PWD"\n'
             'note() { printf "%s\\n" "$*" | tee -a "$summary"; }\n'
-            'keep_test_logs() { :; }\n'
-            # The script's own sim_create (stock here: no worker helper in the env).
-            + script[script.index("# sim_create NAME"):script.index("# --- end sim_create")]
+            # keep_test_logs BASE BUNDLE NAME: the tests tree a run that passed leaves, one case per -only-testing item,
+            # as xcresulttool writes it, for the filter check after the run (ios_sim_test_filter.py).
+            'keep_test_logs() {\n'
+            '  [[ -d "$2" ]] || return 0\n'
+            '  python3 -I -c \'import json, sys\n'
+            'suites = [s.split("/")[-1] for s in sys.argv[2:]]\n'
+            'kids = [{"nodeType": "Test Suite", "name": s, "children": [{"nodeType": "Test Case", "name": "test()", "result": "Passed"}]} for s in suites]\n'
+            'json.dump({"testNodes": [{"nodeType": "UI test bundle", "name": "CmuxMobileAppUITests", "children": kids}]}, open(sys.argv[1], "w"))\n'
+            '\' "$out/$3-tests.json" ${ui_suites[@]+"${ui_suites[@]}"}\n'
+            '}\n'
+            # The script's own sim_create (stock here: no worker helper in the env) and the boot helpers after it
+            # (sim_boot_and_wait, sim_boot_reduce_motion, sim_boot_appearance and the libs they source): the UI
+            # block calls them, and without them every run here ended "sim_boot_appearance: command not found"
+            # from #74404 (2026-12-04) on.
+            + script[script.index("# sim_create NAME"):script.index("\n# xcodegen: a pinned release")] + "\n"
+            # The UI build helper (stale-module retry) and the step log's compile group, which the block calls.
+            + script[script.index("ui_build_for_testing() {"):script.index("\n", script.index("compile_close() {")) + 1]
             + parse + script[start:end]
             + 'if [[ "${ui_status:-0}" -ne 0 ]]; then exit "$ui_status"; fi\n'
             + script[script.index('if [[ "${profile_status:-0}"'):].split("\n", 1)[0] + "\n"
@@ -196,7 +232,7 @@ class ProfileRouteTests(unittest.TestCase):
             ["bash", str(harness), "test", *args], cwd=root, text=True, capture_output=True, timeout=timeout,
             env={**os.environ, "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}", "CALLS": str(calls),
                  "NOTICES": str(notices), "TABLE": TABLE, "WORK": str(work), "OUT": str(out),
-                 "CMUX_CI_STEP_KEY": "route-test", **env},
+                 "CMUX_CI_STEP_KEY": "route-test", "CMUX_IOS_SIM_BOOT_LOCK_DIR": str(root / "boot.d"), **env},
         )
         recorded = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
         return process, recorded, out, work
@@ -214,6 +250,9 @@ class ProfileRouteTests(unittest.TestCase):
         # Built before the recording starts, so the profile holds the tests and not the compiler.
         self.assertEqual([action for _, action in builds], ["build-for-testing", "test-without-building"])
         self.assertLess(boot, record)
+        # The device is booted and primed (appearance, keyboard intro) before the recording, by the script's helper.
+        prime = [i for i, c in enumerate(calls) if c["tool"] == "xcrun" and c["args"][:2] == ["simctl", "ui"]]
+        self.assertTrue(prime and boot < prime[0] and prime[-1] < record, calls)
         self.assertLess(builds[0][0], record)
         self.assertLess(record, builds[1][0])
         [args] = self.records(calls)
@@ -237,6 +276,8 @@ class ProfileRouteTests(unittest.TestCase):
         self.assertIn("5 samples", text)
         self.assertIn("CmuxMobileApp: main thread 4.0 ms", text)
         self.assertIn("ui-profile.trace.zip", text)
+        self.assertIn("- appearance (UI test simulator): primed for XCUIDevice.appearance, simctl reads light", text)
+        self.assertIn("- keyboard (UI test simulator): slide-to-type intro marked shown", text)
         self.assertNotIn("FAILED", text)
         self.assertFalse((work / "ui-profile.trace").exists())
         self.assertIn(["simctl", "delete", SIMULATOR], [c["args"] for c in calls if c["tool"] == "xcrun"])
