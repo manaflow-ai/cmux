@@ -18,7 +18,7 @@ extension BrowserHostProvider {
     func observeTabs() {
         observation += 1
         let pass = observation
-        let (tabs, access) = withObservationTracking {
+        let ((tabs, access), registration) = CancellableTracking.track {
             readTabs()
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -30,6 +30,7 @@ extension BrowserHostProvider {
                 self.observeTabs()
             }
         }
+        tabsTracking = registration.held
         latestTabs = tabs
         latestIndex = Dictionary(tabs.enumerated().map { ($0.element.targetID, $0.offset) }, uniquingKeysWith: { first, _ in first })
         latestAccess = access

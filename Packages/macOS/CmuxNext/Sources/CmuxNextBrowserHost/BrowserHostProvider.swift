@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextBrowser
 public import CmuxNextBrowserAutomation
+import CmuxNextCompat
 public import CmuxNextWakeups
 import Foundation
 public import Observation
@@ -88,6 +89,9 @@ public final class BrowserHostProvider {
     /// Popups reported before the child's announce left, in report order (`reportTabCreated`).
     @ObservationIgnored var createdWaiting: [(child: String, opener: String)] = []
     @ObservationIgnored var observation = 0
+    /// The armed tracking of the newest pass (`observeTabs`): a newer pass cancels the one before it, which otherwise
+    /// stayed on every tab it read until one of them changed; cancelled when the provider is released.
+    @ObservationIgnored var tabsTracking: CancellableTracking.Held?
     @ObservationIgnored var calledTargets: Set<String> = []
     // CDP relays of the current connection (`+Relay`).
     @ObservationIgnored var relays: [String: RelaySession] = [:]
