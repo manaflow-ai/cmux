@@ -168,6 +168,12 @@ def published(xml: bytes, build: int) -> tuple[int, str]:
         return 0, f"the live feed's newest build is {build}, the build this run published"
     if str(build) in versions and newest is not None and newest > build:
         return 0, f"notice: build {build} is on the live feed under the newer build {newest}, which already published"
+    builds = [int(v) for v in versions if v.isdigit()]
+    if builds and build < min(builds):
+        # The feed keeps its newest few builds; newer publications already pruned this one (run 47727630581: two
+        # nightlies published while its macOS matrix leg waited, and the read-back called the feed unmoved).
+        return 0, (f"notice: build {build} is older than every build on the live feed (newest {newest}): newer "
+                   f"publications already replaced it")
     return 1, (f"error: this run says it published build {build}, but the live feed's newest build is "
                f"{newest if newest is not None else 'none'} and build {build} is not on it: the feed did not move")
 
