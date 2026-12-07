@@ -526,6 +526,117 @@ ensure_axe() {
   fi
   export PATH="$d:$PATH"
 }
+# AXe reads only CoreSimulator's default device set, and every slot's and pair's phone lives in its own set (sims):
+# `axe tap --udid` answered "No simulator with UDID" for every one of them, so `ios-live pair tap|tree|type` reached no
+# pair (2026-12-06, ovn-75989). devset.dylib, inserted into an ad-hoc signed copy of the pinned axe (no hardened
+# runtime, so dyld honours the insert), answers CoreSimulator's -[SimServiceContext defaultDeviceSetWithError:] with the
+# set AXE_DEVICE_SET names. Taps, typing and the accessibility tree are AXe's own: HID events to the simulator, no
+# window, no focus. Built on the host at first use (clang, a few seconds), kept per source and AXe version.
+axe_devset_m() {
+  cat <<'DEVSET_M'
+// axe-devset (scripts/ios-live/host.sh): AXe against a simulator in a custom device set (AXE_DEVICE_SET=DIR).
+#import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+#include <dlfcn.h>
+#include <stdio.h>
+
+static IMP origDefault, origWithPath;
+
+static NSString *wanted(void) {
+  NSString *p = NSProcessInfo.processInfo.environment[@"AXE_DEVICE_SET"];
+  return p.length ? p : nil;
+}
+
+static id devsetDefault(id self, SEL _cmd, NSError **err) {
+  NSString *p = wanted();
+  if (p) return ((id (*)(id, SEL, NSString *, NSError **))origWithPath)(self, @selector(deviceSetWithPath:error:), p, err);
+  return ((id (*)(id, SEL, NSError **))origDefault)(self, _cmd, err);
+}
+
+static id devsetWithPath(id self, SEL _cmd, NSString *path, NSError **err) {
+  NSString *p = wanted();
+  if (p && [path.stringByStandardizingPath hasSuffix:@"Library/Developer/CoreSimulator/Devices"]) path = p;
+  return ((id (*)(id, SEL, NSString *, NSError **))origWithPath)(self, _cmd, path, err);
+}
+
+__attribute__((constructor)) static void axe_devset_init(void) {
+  if (!wanted()) return;
+  dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW | RTLD_GLOBAL);
+  Class c = NSClassFromString(@"SimServiceContext");
+  if (!c) { fprintf(stderr, "axe-devset: no SimServiceContext\n"); return; }
+  Method a = class_getInstanceMethod(c, @selector(defaultDeviceSetWithError:));
+  Method b = class_getInstanceMethod(c, @selector(deviceSetWithPath:error:));
+  if (!a || !b) { fprintf(stderr, "axe-devset: CoreSimulator lacks the device set methods\n"); return; }
+  origWithPath = method_setImplementation(b, (IMP)devsetWithPath);
+  origDefault = method_setImplementation(a, (IMP)devsetDefault);
+}
+DEVSET_M
+}
+# ensure_axe_set: axe_set_dir = the device-set AXe (devset.dylib beside a signed copy of the pinned axe), built when absent.
+axe_set_dir=""
+ensure_axe_set() {
+  local pinned="$tools_root/axe-$axe_version" key tmp
+  key="$(axe_devset_m | shasum -a 256 | cut -c1-12)"
+  axe_set_dir="$tools_root/axe-devset-$axe_version-$key"
+  [[ -x "$axe_set_dir/axe" && -s "$axe_set_dir/devset.dylib" ]] && return 0
+  [[ ! -e "$axe_set_dir" ]] || rm -rf "$axe_set_dir"  # a half-made copy: every axe_set would fail in dyld on it
+  # The pinned release, not a host's own axe on PATH: the copy is re-signed, and its Frameworks are linked from beside it.
+  if [[ ! -x "$pinned/axe" ]]; then (PATH="/usr/bin:/bin:/usr/sbin:/sbin"; ensure_axe) || die "no pinned AXe $axe_version"; fi
+  pick_xcode
+  tmp="$(mktemp -d "$tools_root/.axe-devset.XXXXXX")"
+  axe_devset_m >"$tmp/devset.m"
+  if xcrun clang -arch arm64 -arch x86_64 -dynamiclib -fobjc-arc -framework Foundation -o "$tmp/devset.dylib" "$tmp/devset.m" >"$tmp/build.log" 2>&1 \
+    && codesign --force --sign - "$tmp/devset.dylib" >>"$tmp/build.log" 2>&1 \
+    && cp "$pinned/axe" "$tmp/axe" && codesign --force --sign - "$tmp/axe" >>"$tmp/build.log" 2>&1 \
+    && ln -s "$pinned/Frameworks" "$tmp/Frameworks" && ln -s "$pinned/AXe_AXe.bundle" "$tmp/AXe_AXe.bundle"; then
+    # rename(2): fails on a finished copy a concurrent build put there first (the same), where mv would nest this one in it
+    python3 -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$tmp" "$axe_set_dir" 2>/dev/null || rm -rf "$tmp"
+  else
+    cat "$tmp/build.log" >&2; rm -rf "$tmp"; die "building the device-set AXe (devset.dylib) failed (above)"
+  fi
+  [[ -x "$axe_set_dir/axe" ]] || die "no device-set AXe at $axe_set_dir"
+}
+# keep_pair_runtimes: glaeda-disk's pressure pass, on a mini no CI simulator job reaches (every pair host), deletes each
+# simulator runtime no booted simulator uses (its pressure_sim_runtimes rule), and it reads only the default device set:
+# a pair's phone, booted in the pair's own set, does not count. It deleted the runtime under running pairs, an hour
+# after each phone booted (cmux29 2026-12-06: iOS 27.2 at 22:16Z, 27.0 at 00:41Z; cmux27 three times on 12-06; cmux25
+# four runtimes on 12-04). This turns the rule off in the host's disk policy; its other rules still run.
+keep_pair_runtimes() {
+  local policy="$HOME/.config/glaeda/disk-policy.json"
+  [[ -f "$policy" || -x "$HOME/.local/bin/glaeda-disk" || -x "$HOME/.local/bin/cmux-disk" ]] || return 0
+  python3 -I - "$policy" <<'PY'
+import json, os, stat, sys, tempfile
+p = sys.argv[1]
+mode = 0o600
+try:
+    with open(p) as f:
+        doc = json.load(f)
+    mode = stat.S_IMODE(os.stat(p).st_mode)
+except FileNotFoundError:
+    doc = {}
+except ValueError:
+    sys.exit("ios-live: %s is not JSON; pressure_sim_runtimes left as is" % p)
+if not isinstance(doc, dict):
+    sys.exit("ios-live: %s is not a JSON object; pressure_sim_runtimes left as is" % p)
+if doc.get("pressure_sim_runtimes") is False:
+    sys.exit(0)
+doc["pressure_sim_runtimes"] = False
+os.makedirs(os.path.dirname(p), exist_ok=True)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), prefix=".disk-policy.ios-live.")
+with os.fdopen(fd, "w") as f:
+    json.dump(doc, f, indent=2)
+    f.write("\n")
+os.chmod(tmp, mode)
+os.replace(tmp, p)
+print("ios-live: %s: pressure_sim_runtimes false (glaeda-disk keeps a pair phone's runtime under pressure)" % p,
+      file=sys.stderr)
+PY
+}
+# axe_set AXE_ARGS...: AXe against this slot's or pair's phone (its own set), as `axe` takes them (tap, type, describe-ui).
+axe_set() {
+  ensure_axe_set
+  AXE_DEVICE_SET="$sims" DYLD_INSERT_LIBRARIES="$axe_set_dir/devset.dylib" "$axe_set_dir/axe" "$@"
+}
 ensure_xcodegen() {
   local d="$tools_root/xcodegen-$xcodegen_version"
   xcodegen="$d/xcodegen/bin/xcodegen"
@@ -1087,7 +1198,7 @@ app_cache_install() {
   app="$root/app/$(basename "$a")"; build_kind=plain
   bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
   t4=$(now_ms)
-  ensure_device 7>&-; install_and_launch 7>&-; t5=$(now_ms)
+  ensure_device ${slot:+--model} 7>&-; install_and_launch 7>&-; t5=$(now_ms)
   rm -f "$root/current.patch"; rm -rf "$root/live-patches"
   state_set base="$sha" patch=none owner="$owner" udid="$udid" bundle_id="$bundle_id" app="$app" \
     build_kind=plain last_kind="$kind" ffi_how="app cache" gen_how="app cache" app_cache="hit $(basename "$d")" \
@@ -1103,7 +1214,7 @@ app_cache_install() {
 # a pattern also matches any other process whose arguments name the service (the fleet rule lint).
 sim_create() {
   local err out
-  err="$(mktemp -t sim-create)"
+  err="$(mktemp "${TMPDIR:-/tmp}/sim-create.XXXXXX")"  # X's: GNU mktemp (the tests' Linux runner) needs them
   if out="$(simctl create "$@" 2>"$err")"; then rm -f "$err"; printf '%s\n' "$out"; return 0; fi
   cat "$err" >&2
   if ! grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim >/dev/null; then
@@ -1115,24 +1226,84 @@ sim_create() {
   sleep 2
   simctl create "$@"
 }
+# The model of a slot's or pair's phone: iPhone 17 Pro, the phone Aziz's proofs run on (~/.cmux/ios-next/VERIFY-RULES.md),
+# on the newest iOS runtime that has it. Before, the device type was the last iPhone "Pro" (not Max) in simctl's list,
+# which was an iPhone 11 Pro on every pair host (2026-12-06: cmux25, 27, 28, 29, 12s and 13s).
+device_model="iPhone 17 Pro"
+# device_pick: "RUNTIME_ID<TAB>DEVICE_TYPE_ID<TAB>WHAT" for a new device: device_model on the newest available iOS runtime
+# that supports it; when none does, the newest runtime's last one-screen iPhone, said on stderr. Fails (rc 3) with no iOS
+# runtime. WHAT reads "iPhone 17 Pro, iOS 27.2 (24B8117)".
+device_pick() {
+  pick_xcode
+  bounded 60 xcrun simctl list -j runtimes | python3 -I -c '
+import json, sys
+want = sys.argv[1]
+TWO_DISPLAY = ("iPhone Duo",)  # never a pair phone: its screenshots and layout are their own leg
+def version(r): return [int(x) if x.isdigit() else 0 for x in str(r.get("version", "0")).split(".")]
+def types(r): return [t for t in r.get("supportedDeviceTypes", []) if t.get("name") and t.get("identifier")]
+def what(r, t): return "%s, %s (%s)" % (t["name"], r.get("name", r["identifier"]), r.get("buildversion", "?"))
+ios = sorted((r for r in json.load(sys.stdin).get("runtimes", []) if r.get("platform") == "iOS" and r.get("isAvailable")), key=version)
+if not ios: sys.exit(3)
+for r in reversed(ios):
+    t = next((t for t in types(r) if t["name"] == want), None)
+    if t:
+        if r is not ios[-1]:
+            print("ios-live: the newest iOS runtime, %s, has no %s; it is made on %s" % (ios[-1].get("name"), want, r.get("name")), file=sys.stderr)
+        print("%s\t%s\t%s" % (r["identifier"], t["identifier"], what(r, t))); sys.exit(0)
+r = ios[-1]
+phones = [t for t in types(r) if t["name"].startswith("iPhone")]
+phones = [t for t in phones if t["name"] not in TWO_DISPLAY] or phones
+if not phones: sys.exit(3)
+print("ios-live: no iOS runtime here has %s; falling back to %s" % (want, what(r, phones[-1])), file=sys.stderr)
+print("%s\t%s\t%s" % (r["identifier"], phones[-1]["identifier"], what(r, phones[-1])))' "$device_model"
+}
+# ensure_device [--model]: udid = this slot's or pair's device (by name, in its own set), made when there is none, booted.
+# --model (an agent slot's rebuild and app cache, and pair-up, which pairs the new phone): first the set's
+# devices whose runtime is gone are deleted (cmux29 pair 1's CE16510A after the host lost iOS 27.2, 2026-12-06), and a
+# device of another model or runtime than device_pick's (or a second one of the same name) is deleted and made again, so
+# every phone moves to the iPhone 17 Pro on the newest runtime at its next build (a pair pairs its new phone again at the
+# hold's start). The other commands (shot, tap, tree, video, the hold, pair swap) take the device as it is, a booted one
+# first. A person's phone (their sign-in and their Macs' approvals live in it) and the host's default device are never
+# made again, whoever asks: --model is ignored there.
 ensure_device() {
-  udid="$(simctl list devices -j | python3 -c '
+  local model="" pick="" runtime="" dtype="" what="" u rt ty st keep="" mine=() rows
+  [[ "${1:-}" != --model ]] || model=1
+  if [[ -n "$person" || -z "$slot$pair" ]]; then model=""; fi
+  if [[ -n "$model" ]]; then
+    simctl delete unavailable >/dev/null 2>&1 || true  # this set only (simctl is --set "$sims")
+    pick="$(device_pick)" || die "no iOS simulator runtime on this host (xcodebuild -downloadPlatform iOS)"
+    IFS=$'\t' read -r runtime dtype what <<<"$pick"
+  fi
+  # Every available device of this name, booted first: a runtime that comes back brings its old phone back beside the
+  # one made while it was gone (cmux29 pair 1, 2026-12-07: CE16510A on iOS 27.2 again next to 1D4DD6FB on 27.0).
+  # A listing that fails stops here: read as "no phone", it would make and boot a second phone of the name.
+  rows="$(simctl list devices -j | python3 -I -c '
 import json, sys
-for devs in json.load(sys.stdin)["devices"].values():
-    for d in devs:
-        if d["name"] == sys.argv[1] and d.get("isAvailable", True): print(d["udid"]); raise SystemExit' "$device_name")"
+found = [(d.get("state") != "Booted", rt, d) for rt, devs in json.load(sys.stdin)["devices"].items() for d in devs
+         if d["name"] == sys.argv[1] and d.get("isAvailable", True)]
+for _, rt, d in sorted(found, key=lambda f: f[0]):
+    print("\x1f".join([d["udid"], rt, d.get("deviceTypeIdentifier", ""), d.get("state", "")]))' "$device_name")" \
+    || die "simctl list devices failed; $device_name left as it is"
+  while IFS=$'\x1f' read -r u rt ty st; do [[ -n "$u" ]] && mine+=("$u"$'\t'"$rt"$'\t'"$ty"); done <<<"$rows"
+  udid=""
+  if [[ -z "$model" ]]; then
+    [[ ${#mine[@]} -eq 0 ]] || udid="${mine[0]%%$'\t'*}"
+  else
+    # The first that is device_pick's model on its runtime stays; every other of this name goes.
+    for u in ${mine[@]+"${mine[@]}"}; do
+      if [[ -z "$keep" && "${u#*$'\t'}" == "$runtime"$'\t'"$dtype" ]]; then keep="${u%%$'\t'*}"; continue; fi
+      IFS=$'\t' read -r u rt ty <<<"$u"
+      echo "ios-live: $device_name ($u) is ${ty##*.} on ${rt##*.}; deleting it for $what" >&2
+      simctl shutdown "$u" >/dev/null 2>&1 || true
+      simctl delete "$u" || die "could not delete $device_name ($u)"
+    done
+    udid="$keep"
+  fi
   if [[ -z "$udid" ]]; then
-    local runtime dtype
-    runtime="$(xcrun simctl list -j runtimes | python3 -c '
-import json, sys
-r = [x for x in json.load(sys.stdin)["runtimes"] if x["platform"] == "iOS" and x["isAvailable"]]
-print(r[-1]["identifier"] if r else "")')"
-    [[ -n "$runtime" ]] || die "no iOS simulator runtime on this host (xcodebuild -downloadPlatform iOS)"
-    dtype="$(xcrun simctl list -j devicetypes | python3 -c '
-import json, sys
-t = [x["identifier"] for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPhone") and "Pro" in x["name"] and "Max" not in x["name"]]
-print(t[-1])')"
+    [[ -n "$pick" ]] || { pick="$(device_pick)" || die "no iOS simulator runtime on this host (xcodebuild -downloadPlatform iOS)"; }
+    IFS=$'\t' read -r runtime dtype what <<<"$pick"
     udid="$(sim_create "$device_name" "$dtype" "$runtime")"
+    echo "ios-live: made $device_name ($udid): $what" >&2
     [[ -z "$pooled" ]] || slim_device
   fi
   if ! simctl list devices | grep -F "$udid" | grep -q Booted; then
@@ -1238,7 +1409,7 @@ rebuild() {
   fi
   [[ -z "$cache_sha" ]] || app_cache_unlock
   rm -rf "$root/app"  # a cached app this slot ran before: it runs its own build now
-  ensure_device 7>&-; install_and_launch 7>&-; t5=$(now_ms)
+  ensure_device ${slot:+--model} 7>&-; install_and_launch 7>&-; t5=$(now_ms)
   [[ -n "$patch" && -s "$patch" ]] && cp "$patch" "$root/current.patch" || rm -f "$root/current.patch"
   rm -rf "$root/live-patches"  # the new build has none of the live patches in it
   # dd_base: the commit the slot's own DerivedData was last built at (a take prefers a slot whose dd_base is its base).
@@ -2355,11 +2526,14 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     f="$HOME/$f"; test -s "$f" || die "no file at $f"
     tail -c "+$((off + 1))" "$f" | head -c 190000 | base64 | tr -d '\n'; echo; wc -c <"$f" | tr -d ' ' ;;
 
-  tree)  # the accessibility tree (read-only; needs AXe)
-    ensure_device; ensure_axe
-    axe describe-ui --udid "$udid" ;;
-  tap) ensure_device; ensure_axe; axe tap --udid "$udid" -x "${2:?}" -y "${3:?}" ;;
-  type) ensure_device; ensure_axe; axe type "${2:?}" --udid "$udid" ;;
+  tree)  # the accessibility tree (read-only), from the phone in this slot's or pair's own set
+    ensure_device; axe_set describe-ui --udid "$udid" ;;
+  tap)  # tap OWNER X Y | tap OWNER --label TEXT | tap OWNER --id ID [AXE TAP ARGS...]: HID to the phone, no window, no focus
+    owner="${1:?tap OWNER X Y | --label TEXT | --id ID}"; shift
+    if [[ "${1:-}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then set -- -x "$1" -y "${2:?tap OWNER X Y}" "${@:3}"; fi
+    [[ $# -gt 0 ]] || die "tap OWNER X Y | --label TEXT | --id ID"
+    ensure_device; axe_set tap --udid "$udid" "$@" ;;
+  type) ensure_device; axe_set type "${2:?}" --udid "$udid" ;;
 
   window)  # open the Simulator app on this device, in the background (for a person at the host).
     # Xcode 27 ships no Simulator.app: its Device Hub (com.apple.dt.Devices) shows simulators instead.
@@ -2439,8 +2613,9 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     [[ -z "$holder" || "$holder" == "$owner" ]] || die "pair $pair is held by $holder"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$drive_lock" ]]; then with_lock wait "$drive_lock" bash "$self" pair-up "$@"; fi
     t0=$(now_ms); tag="$(pair_tag "$pair")"
-    base="$(checkout "$ref" "$patch")"; pick_xcode; ensure_xcodegen
+    base="$(checkout "$ref" "$patch")"; pick_xcode; ensure_xcodegen; keep_pair_runtimes || true
     build_ffi; gen_project; build_app; ensure_device; t1=$(now_ms)
+    (ensure_axe_set) || echo "ios-live: the device-set AXe is missing; pair tap/tree/type build it at first use" >&2
     state_set base="$base" patch="${patch:+$(shasum -a 256 "$patch" | cut -c1-12)}" owner="$owner" udid="$udid" \
       bundle_id="$bundle_id" app="$app" build_kind=plain last_kind=pair-up phone_build_ms=$((t1-t0)) >/dev/null
     # A warm mac-dd from another tip can fail on its own stale modules ("cannot find 'AccountsModel' in scope" on
@@ -2466,6 +2641,10 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     fi
     state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= heal_base= \
       mac_build_ms=$(( $(now_ms) - t1 )) total_ms=$(( $(now_ms) - t0 )) >/dev/null
+    # The phone of another model or runtime is made again only here, as the hold restarts and pairs it. Made before
+    # the Mac build, it left the running hold paired to a deleted phone, the new one without the app, and `pair list`
+    # saying up, for the whole build (cmux25/1, 2026-12-07 01:44Z-02:3xZ).
+    ensure_device --model; state_set udid="$udid" >/dev/null
     bash "$self" pair-install
     cat "$root/state.json" ;;
   _pair-mac-build)  # _pair-mac-build TAG: the tagged DEBUG Mac app into mac-dd/ (incremental after the first)
@@ -2585,7 +2764,7 @@ sys.exit(3)' "$root/reserved.json" "$owner" "$base_root/leases.jsonl" "pair/$pai
     # start it at the tip whatever it runs now (`ios-live pair setup`). Both detached (pair-up ios-live-pair-keeper): a
     # cold pair-up (both apps, the cmux-tui client) runs past reach's 1800 s command bound (2026-12-01, three hosts).
     [[ -n "$pair" ]] || die "$cmd needs IOS_LIVE_PAIR"
-    [[ "$cmd" == pair-start ]] && ensure_axe  # setup leaves the host with every tool a pair's commands use
+    [[ "$cmd" == pair-start ]] && { ensure_axe_set; keep_pair_runtimes || true; }  # setup leaves the host with every tool a pair's commands use
     [[ "$cmd" == pair-reset ]] && [[ "$(state_get patch)" == "" || "$(state_get patch)" == none ]] && [[ "$(state_get base)" == "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]] \
       && { echo "pair $pair: already at the tip"; exit 0; }
     mkdir -p "$root/logs"
