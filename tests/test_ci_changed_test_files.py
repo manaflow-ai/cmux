@@ -327,6 +327,20 @@ class CmuxRoutes(unittest.TestCase):
         p = next(f for f in files if f.startswith("webviews/test/") and ctf.kind_of(f) == "js")
         self.assertIn(p, self.route(p)["routed"])
 
+    def test_a_remote_daemon_go_test_is_routed_to_the_pr_pipeline(self):
+        import tomllib
+
+        path = "daemon/remote/cmd/cmuxd-remote/tmux_corpus_behavior_test.go"
+        result = self.route(path)
+        self.assertIn("remote-daemon-behavior", result["routed"][path])
+
+        table = tomllib.loads((ctf.ROOT / "ci/steps.toml").read_text())
+        step = table["step"]["remote-daemon-behavior"]
+        self.assertEqual(step["job"], "linux")
+        self.assertNotEqual(step.get("tier"), "push")
+        self.assertTrue(ctf.admits(step["inputs"], path))
+        self.assertIn("go -C daemon/remote test", step["run"])
+
     def test_each_other_kind_routes_or_fails_loudly_never_drops(self):
         files = ctf.tracked(ctf.ROOT)
         for kind in ("swift", "rust", "go", "js"):
