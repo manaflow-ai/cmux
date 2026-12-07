@@ -74,14 +74,14 @@ fn note_for_subagent(request: &mut Value, label: &str) {
         "[for the subagent that signed as \"{label}\"; it is a helper of this session, which reads it if that subagent has ended]\n\n"
     );
     let Some(blocks) = request.get_mut("prompt").and_then(Value::as_array_mut) else { return };
-    if let Some(text) = blocks
+    let text = blocks
         .iter_mut()
         .find(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-        .and_then(|b| b.get_mut("text"))
+        .and_then(|b| b.get_mut("text"));
+    if let Some(text) = text
+        && let Some(old) = text.as_str()
     {
-        if let Some(old) = text.as_str() {
-            *text = json!(format!("{note}{old}"));
-        }
+        *text = json!(format!("{note}{old}"));
     }
 }
 
