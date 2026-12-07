@@ -176,6 +176,9 @@ mod history_timing;
 mod host_level;
 #[cfg(test)]
 mod host_notice_tests;
+mod host_view;
+#[cfg(all(test, unix))]
+pub(crate) use host_view::FakeHosts;
 mod hosts;
 pub(crate) mod transcript_offload;
 // Row 3b's first PR: the source, driven by tests. Its second PR (the tee at v1's append and the
@@ -3727,6 +3730,7 @@ impl Hub {
                 self.subsession_status(&session.id, link, was, status);
             }
             session.mark_waiting(status == SessionStatus::Waiting);
+            self.hosts_follow_status(session, was, status);
             self.append(session, "mux", "status", json!({"status": status.to_string()}));
             self.save_meta(session);
             self.care_status(status);
