@@ -1689,8 +1689,9 @@ fn google_auth_source(family: &str) -> Option<String> {
         "gemini" => Agent::Gemini,
         _ => return None,
     };
-    let store = Cli::default().store(agent);
-    let account = google_account::read(agent, &store);
+    let cli = Cli::default();
+    let store = cli.store(agent);
+    let account = google_account::read(&cli, agent, &store);
     let email = account.email?;
     Some(match account.others.len() {
         0 => format!("{email} (Google account)"),

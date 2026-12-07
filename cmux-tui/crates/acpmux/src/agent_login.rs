@@ -1092,7 +1092,7 @@ pub(crate) fn google_oauth_status(
             dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
         });
     // Which Google account it runs as, and the others this machine remembers (never a token).
-    let account = google_account::read(agent, &store);
+    let account = google_account::read(cli, agent, &store);
     Ok(serde_json::json!({
         "signedIn": signed_in,
         "apiKey": api_key,

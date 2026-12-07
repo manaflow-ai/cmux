@@ -1,8 +1,9 @@
 //! Which Google account Gemini CLI or Antigravity runs as on this machine (Leo, 2026-11-30:
 //! "i have a couple google accounts so idk which one this is supposed to be").
 //!
-//! Read only, never a token: Antigravity's own token file's id token `email` claim (or an
-//! `email` field), else `~/.gemini/google_accounts.json`'s `active` (the Gemini CLI login,
+//! Read only, never a token: Antigravity's own token files (`antigravity_token_paths`: the ACP
+//! token and the `agy` CLI's `antigravity-cli/antigravity-oauth-token`, whose `id_token_email`
+//! names the account), their `email` field or id token `email` claim, else `~/.gemini/google_accounts.json`'s `active` (the Gemini CLI login,
 //! which Antigravity shares when it has none of its own). `others` are the accounts that file
 //! remembers besides the active one (`old`), so a client can say there are several.
 
@@ -11,7 +12,8 @@ use std::path::Path;
 use base64::Engine as _;
 use serde_json::Value;
 
-use super::Agent;
+use super::antigravity::antigravity_token_paths;
+use super::{Agent, Cli};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct GoogleAccount {
@@ -20,14 +22,16 @@ pub(crate) struct GoogleAccount {
 }
 
 /// The account for `agent` with its store at `store` (`~/.gemini` or `$GEMINI_HOME`).
-pub(crate) fn read(agent: Agent, store: &Path) -> GoogleAccount {
+pub(crate) fn read(cli: &Cli, agent: Agent, store: &Path) -> GoogleAccount {
     let listed = std::fs::read_to_string(store.join("google_accounts.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .unwrap_or(Value::Null);
     let active = text(listed.get("active"));
     let own = match agent {
-        Agent::Antigravity => token_email(&store.join("antigravity-acp/acp_token.json")),
+        Agent::Antigravity => {
+            antigravity_token_paths(cli, store).iter().find_map(|f| token_email(f))
+        }
         _ => token_email(&store.join("oauth_creds.json")),
     };
     let email = own.or_else(|| active.clone());
@@ -49,7 +53,8 @@ fn text(v: Option<&Value>) -> Option<String> {
 /// (decoded without verifying: a label, not a credential).
 fn token_email(file: &Path) -> Option<String> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-    if let Some(email) = text(v.get("email")) {
+    // `agy`'s own token file keeps the account as `id_token_email`.
+    if let Some(email) = text(v.get("email")).or_else(|| text(v.get("id_token_email"))) {
         return Some(email);
     }
     let jwt = v.get("id_token").or_else(|| v.pointer("/token/id_token"))?.as_str()?;
@@ -63,6 +68,13 @@ fn token_email(file: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A CLI whose home is `home`, so the machine's own `~/.gemini` never answers a test.
+    fn cli_at(home: &Path) -> Cli {
+        let mut cli = Cli::default();
+        cli.env.insert("HOME".into(), home.display().to_string());
+        cli
+    }
 
     fn jwt(claims: &str) -> String {
         let enc = base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -78,7 +90,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            read(Agent::Antigravity, d.path()),
+            read(&cli_at(d.path()), Agent::Antigravity, d.path()),
             GoogleAccount {
                 email: Some("home@gmail.com".into()),
                 others: vec!["work@corp.com".into()]
@@ -90,15 +102,36 @@ mod tests {
             format!(r#"{{"id_token":"{}"}}"#, jwt(r#"{"email":"work@corp.com"}"#)),
         )
         .unwrap();
-        let got = read(Agent::Antigravity, d.path());
+        let got = read(&cli_at(d.path()), Agent::Antigravity, d.path());
         assert_eq!(got.email.as_deref(), Some("work@corp.com"));
         // The shared file's accounts other than the one Antigravity runs as.
         assert_eq!(got.others, vec!["home@gmail.com".to_string()]);
     }
 
     #[test]
+    fn antigravity_reads_the_agy_cli_token_email() {
+        // What `agy` writes on a real Mac: `antigravity-cli/antigravity-oauth-token` with the
+        // account in `id_token_email` beside the token (no ACP token file).
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(
+            d.path().join("google_accounts.json"),
+            r#"{"active":"home@gmail.com","old":[]}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(d.path().join("antigravity-cli")).unwrap();
+        std::fs::write(
+            d.path().join("antigravity-cli/antigravity-oauth-token"),
+            r#"{"token":{"access_token":"x"},"auth_method":"oauth","id_token_email":"work@corp.com"}"#,
+        )
+        .unwrap();
+        let got = read(&cli_at(d.path()), Agent::Antigravity, d.path());
+        assert_eq!(got.email.as_deref(), Some("work@corp.com"));
+        assert_eq!(got.others, vec!["home@gmail.com".to_string()]);
+    }
+
+    #[test]
     fn nothing_signed_in_names_no_account() {
         let d = tempfile::tempdir().unwrap();
-        assert_eq!(read(Agent::Gemini, d.path()), GoogleAccount::default());
+        assert_eq!(read(&cli_at(d.path()), Agent::Gemini, d.path()), GoogleAccount::default());
     }
 }
