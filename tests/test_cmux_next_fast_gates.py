@@ -562,6 +562,33 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn("format('-label-{0}', github.run_id)", concurrency["group"])
         self.assertIs(concurrency["cancel-in-progress"], True)
 
+    def test_a_pull_request_run_never_cancels_the_landing_dispatch(self):
+        """cmux#75859, 2026-12-07: the landing dispatch (run 47730963766, 01:44Z) waited 16 min for a runner, and at
+        02:01Z pr router's callee for the same head took the group fast-gates-75859 and cancelled it ("a higher
+        priority waiting request"). GitHub delivered that push's pull_request event 16 min late (02:00:36Z), and on
+        the land tier that run skips the gates, so the merge lost its only verdict. A dispatch keys a group of its
+        own: a newer dispatch still replaces it, and pull request events still replace each other."""
+        sys.path.insert(0, str(ROOT / "tests"))
+        import cmux_next_expr  # noqa: PLC0415
+
+        group = workflow()["concurrency"]["group"]
+
+        def dispatch(pr: str) -> str:
+            return cmux_next_expr.evaluate(group, {"github.event_name": "workflow_dispatch", "inputs.pr": pr})
+
+        def pull_request(action: str, sha: str = "a" * 40) -> str:
+            return cmux_next_expr.evaluate(group, {
+                "github.event_name": "pull_request", "github.event.action": action,
+                "github.event.pull_request.number": 75859, "github.event.pull_request.base.ref": "feat-cmux-next",
+                "github.event.pull_request.head.sha": sha, "github.event.pull_request.labels.*.name": []})
+
+        self.assertEqual(dispatch("75859"), dispatch("75859"), "a newer dispatch replaces the older one")
+        self.assertNotEqual(dispatch("75859"), dispatch("75860"))
+        self.assertEqual(pull_request("synchronize"), pull_request("synchronize", "b" * 40),
+                         "a newer push replaces the older push's run")
+        for action in ("synchronize", "opened", "reopened", "edited"):
+            self.assertNotEqual(pull_request(action), dispatch("75859"), action)
+
     def test_permissions_are_minimal(self):
         doc = workflow()
         self.assertEqual(doc["permissions"], {"contents": "read"})
