@@ -193,7 +193,7 @@ PR_CONTROL_JIT_LINE = re.compile(
 # literal (OWNED_EPHEMERAL_LABELS, checked where it is used), and no variable.
 LITERAL_EPHEMERAL_LINE = re.compile(
     r"^\s*runs-on:\s*" + re.escape("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ")
-    + r"'(blacksmith-\d+vcpu-ubuntu-2404|cmux-linux-\d+vcpu|cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*)' \}\}\s*(?:#.*)?$")
+    + r"'(blacksmith-\d+vcpu-ubuntu-2404|cmux-linux-\d+vcpu|cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*|cmux-gcp-gate-jit-x64)' \}\}\s*(?:#.*)?$")
 # Merge-gating checks: a ruleset requires them, so they must not depend on one runner provider.
 TRUSTED_RUNNER_JOBS = (
     ("backend-migrations.yml", "plan"),
@@ -290,6 +290,9 @@ OWNED_EPHEMERAL_LABELS = frozenset({
     # The required merge gates' label (GATE_JIT_LABEL): the same one-job JIT VMs, which backend-migrations' trusted
     # jobs now name as a literal.
     "cmux-need-gate",
+    # The same gate carriers under the gate's old name: cla.yml and cla-policy-guard.yml keep it until a reviewed CLA
+    # policy PR moves them (scripts/ci/validate-cla-policy.rb pins both files byte for byte from base).
+    "cmux-gcp-gate-jit-x64",
     # The size-tier labels (RFD 0106): one owned one-job runner per job, 4 GiB per vCPU.
     "cmux-linux-2vcpu", "cmux-linux-4vcpu", "cmux-linux-8vcpu", "cmux-linux-16vcpu", "cmux-linux-32vcpu",
 })

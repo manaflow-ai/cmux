@@ -41,6 +41,12 @@ GATE_LABEL = "cmux-need-gate"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 GATE_OPERAND = "vars.CI_GATE_SKIP_FLEET != '1' && '" + GATE_LABEL + "' || "
 GATE_VALUE = FORK_BRANCH + "'" + GATE_LABEL + "' }}"
+# The two CLA jobs keep the gate's old name: scripts/ci/validate-cla-policy.rb runs from base and pins cla.yml and
+# cla-policy-guard.yml byte for byte, so their label moves only in a reviewed CLA policy PR (a successor pin on main,
+# then a trusted exact-head review). The owned pool serves this name too (owned_elastic_runners served_labels()).
+CLA_GATE_LABEL = "cmux-gcp-gate-jit-x64"
+CLA_PINNED = {("cla.yml", "CLAAssistant"), ("cla-policy-guard.yml", "validate")}
+CLA_GATE_VALUE = FORK_BRANCH + "'" + CLA_GATE_LABEL + "' }}"
 # (workflow file, job) -> the required check it reports, or the required check it gates (a job the reporting
 # job needs: the check cannot start before it ends).
 GATE_JOBS = {
@@ -138,7 +144,8 @@ class RequiredGateLabelTest(unittest.TestCase):
                 continue
             with self.subTest(workflow=name, job=job_id, check=check):
                 value = runs_on(load(name)["jobs"][job_id])
-                self.assertEqual(value, POOL_VALUE if (name, job_id) in POOL_JOBS else GATE_VALUE)
+                self.assertEqual(value, POOL_VALUE if (name, job_id) in POOL_JOBS else
+                                 CLA_GATE_VALUE if (name, job_id) in CLA_PINNED else GATE_VALUE)
 
     def test_a_staged_job_keeps_the_admitted_selector_until_its_step(self) -> None:
         for (name, job_id), step in sorted(STAGED.items()):
@@ -150,7 +157,7 @@ class RequiredGateLabelTest(unittest.TestCase):
     def test_the_cla_validator_admits_the_gate_selector_and_guard(self) -> None:
         # The staged moves can land only once the base validator admits them.
         validator = (ROOT / "scripts" / "ci" / "validate-cla-policy.rb").read_text(encoding="utf-8")
-        gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND, 1)
+        gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND.replace(GATE_LABEL, CLA_GATE_LABEL), 1)
         self.assertIn(gate_selector.replace('"', '\\"'), validator)
         self.assertIn("CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION].freeze",
                       validator)
@@ -167,7 +174,7 @@ class RequiredGateLabelTest(unittest.TestCase):
         # The exact label, not a prefix: cmux-need-gate-control and -queue are their own classes.
         found = {(name, job_id) for name, job_id, job in all_jobs()
                  if re.search(r"(?<![\w-])" + re.escape(GATE_LABEL) + r"(?![\w-])", runs_on(job))}
-        self.assertEqual(found, set(GATE_JOBS) - set(STAGED) - POOL_JOBS)
+        self.assertEqual(found, set(GATE_JOBS) - set(STAGED) - POOL_JOBS - CLA_PINNED)
 
     def test_no_gate_job_reads_a_variable_for_its_runner(self) -> None:
         # A gate job's runner is a literal: a variable in front of it could move a required check back behind the
