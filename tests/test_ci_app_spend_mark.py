@@ -147,6 +147,7 @@ class Workflows(unittest.TestCase):
         ("ci-owned-pool-rescue.yml", "rescue", "scripts/ci/app_spend_mark.py", None),
         ("ci-queue-janitor.yml", "sweep", "scripts/ci/app_spend_mark.py", None),
         ("cmux-next-pair-e2e-reconnect-nightly.yml", "reconnect", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("cmux-next-ios-verify-auto.yml", "resume", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("nightly.yml", "promote-nightly-next", "scripts/ci/app_spend_mark.py", None),
     ]
 

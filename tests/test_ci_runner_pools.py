@@ -21,6 +21,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import runner_label_policy  # noqa: E402
 import runner_pools  # noqa: E402
 
 # The queue janitor's macos-pool-load snapshot as main's janitor wrote it at 22:53Z on 2026-10-28
@@ -1873,6 +1874,80 @@ class FleetGates(unittest.TestCase):
         self.assertIn(RUNG, value["_dead"])
         members = runner_pools.load_pools()["linux"]["members"]
         self.assertEqual(value["linux"], members[members.index(RUNG) + 1])
+
+
+DEAD_SLOT = "glaeda-nightly-std-xcode-27.2"
+LIVE_SLOT = "glaeda-nightly-std-xcode-26.6"
+
+
+def slot_gates(as_of, rows):
+    reading = gates(as_of, {RUNG: (0, 0)})
+    reading["labels"] = {label: dict({"listening": 0, "busy": 0, "down": 0, "queued": 0, "oldest_queued_s": 0}, **row)
+                         for label, row in rows.items()}
+    return reading
+
+
+class NightlySlot(unittest.TestCase):
+    """CI_NIGHTLY_NEXT_BUILD_RUNNER leaves a nightly slot label with no live runner for a live one of its class."""
+
+    NAME = "CI_NIGHTLY_NEXT_BUILD_RUNNER"
+    # 2026-12-06: the 27.2 label's one runner was offline and 9 jobs had waited up to 22 h; 26.6 had 3 online.
+    ROWS = {DEAD_SLOT: {"down": 1, "queued": 9, "oldest_queued_s": 22 * 3600},
+            LIVE_SLOT: {"listening": 2, "busy": 1},
+            "glaeda-nightly-xl-xcode-27.2": {"listening": 9},
+            "glaeda-std-xcode-26.6": {"listening": 30},
+            "mac-nightly": {"listening": 5}}
+
+    def move(self, rows=None, *, current=DEAD_SLOT, as_of=NOW, owned=frozenset()):
+        return runner_pools.nightly_slot_move({self.NAME: current}, slot_gates(as_of, rows or self.ROWS), now=NOW,
+                                              owned=owned)
+
+    def test_the_2026_12_06_slot_moves_to_the_live_label_of_its_class(self) -> None:
+        name, target, was, why = self.move()
+        self.assertEqual((name, target, was), (self.NAME, LIVE_SLOT, DEAD_SLOT))
+        self.assertIn("9 jobs queued", why)
+        # Only a nightly slot label of the same class: never the shared pool, another class, or a version-free name.
+        self.assertIsNone(runner_label_policy.nightly_slot_reason(target))
+
+    def test_it_stays_without_evidence(self) -> None:
+        cases = {
+            "a runner listening": dict(self.ROWS, **{DEAD_SLOT: {"listening": 1, "queued": 9, "oldest_queued_s": 9999}}),
+            "a runner busy": dict(self.ROWS, **{DEAD_SLOT: {"busy": 1, "queued": 9, "oldest_queued_s": 9999}}),
+            "nothing queued": dict(self.ROWS, **{DEAD_SLOT: {"down": 1}}),
+            "a short wait": dict(self.ROWS, **{DEAD_SLOT: {"queued": 2, "oldest_queued_s": 29 * 60}}),
+            "no row": {LIVE_SLOT: {"listening": 2}},
+            "no live label of its class": dict(self.ROWS, **{LIVE_SLOT: {"down": 3}}),
+        }
+        for case, rows in cases.items():
+            with self.subTest(case=case), contextlib.redirect_stdout(io.StringIO()):
+                self.assertIsNone(self.move(rows))
+        with self.subTest(case="a stale reading"):
+            self.assertIsNone(self.move(as_of=NOW - runner_pools.FLEET_GATES_MAX_AGE - dt.timedelta(seconds=1)))
+        with self.subTest(case="the overflow switch owns it"):
+            self.assertIsNone(self.move(owned=frozenset({self.NAME})))
+        for current in ("", "cmux-gcp-nightly-jit-x64", "mac-nightly", "glaeda-std-xcode-27.2"):
+            with self.subTest(current=current):
+                rows = dict(self.ROWS, **{current: {"queued": 9, "oldest_queued_s": 9999}})
+                self.assertIsNone(self.move(rows, current=current))
+
+    def test_the_most_idle_then_the_newest_label_wins(self) -> None:
+        rows = dict(self.ROWS, **{"glaeda-nightly-std-xcode-26.4": {"listening": 3}})
+        self.assertEqual(self.move(rows)[1], "glaeda-nightly-std-xcode-26.4")
+        rows = dict(self.ROWS, **{"glaeda-nightly-std-xcode-26.4": {"listening": 2, "busy": 1}})
+        self.assertEqual(self.move(rows)[1], LIVE_SLOT)
+
+    def test_main_writes_the_move(self) -> None:
+        switch = Main.Switch({self.NAME: DEAD_SLOT,
+                              runner_pools.FLEET_GATES_VARIABLE: json.dumps(slot_gates(NOW, self.ROWS))})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(runner_pools.main([], {}, api=Main.Api(None), switch=switch, now=NOW), 0)
+        self.assertIn((self.NAME, LIVE_SLOT), switch.writes)
+        self.assertIn(f"{DEAD_SLOT} -> {LIVE_SLOT}", out.getvalue())
+        # The next pass reads the live label and leaves it.
+        again = Main.Switch(switch.variables)
+        with contextlib.redirect_stdout(io.StringIO()):
+            runner_pools.main([], {}, api=Main.Api(None), switch=again, now=NOW)
+        self.assertNotIn(self.NAME, dict(again.writes))
 
 
 def cut_gates(as_of, finished, cancelled, *, queued=(0, 0)):
