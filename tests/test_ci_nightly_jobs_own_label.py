@@ -12,7 +12,7 @@ Its jobs take cmux-need-secret-nightly instead, which only the NIGHTLY's jobs na
 This evaluates every job's runs-on in the NIGHTLY's runs (the scaler's nightly_run:
 nightly.yml, the nightly-next tick and feed watch, the workflows that run on nightly-next, cmux-tui
 artifacts and the machine channel on feat-cmux-next) under push, schedule and
-dispatch, attempts 1-3. None may come out as cmux-linux (with cmux-has-netem at most).
+dispatch, attempts 1-3. None may use a generic Linux or Docker-only runner selector.
 """
 from __future__ import annotations
 
@@ -26,7 +26,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 from test_ci_nightly_labels_reserved import (  # noqa: E402
     LIVE_VARS, Unevaluable, _document, _labels, _runs_on_cells, evaluate, triggers)
 
-BULK = {"cmux-linux", "cmux-has-netem", "self-hosted", "linux", "x64"}
+BULK = {"cmux-linux", "cmux-has-docker", "cmux-has-netem", "self-hosted", "linux", "x64"}
+BULK_SELECTORS = {"cmux-linux", "cmux-has-docker"}
 # (workflow, refs its NIGHTLY runs are on)
 NIGHTLY_RUNS = {
     "nightly.yml": ("refs/heads/main", "refs/heads/nightly-next"),
@@ -77,7 +78,7 @@ def findings() -> list[str]:
                         labels = {x for item in cell for x in _labels(evaluate(item, context)) if x}
                     except Unevaluable:
                         continue
-                    if labels and labels <= BULK and "cmux-linux" in labels:
+                    if labels <= BULK and labels & BULK_SELECTORS:
                         out.append(f"{workflow} jobs.{name} on {ref} ({context['github.event_name']}, attempt "
                                    f"{context['github.run_attempt']}) -> {sorted(labels)}")
     return out
@@ -89,11 +90,12 @@ def test_nightly_jobs_take_their_own_label() -> None:
 
 
 def test_detector_sees_a_bulk_nightly_job() -> None:
-    job = {"runs-on": "${{ github.run_attempt == 1 && 'cmux-need-xl' || 'cmux-linux' }}"}
     ctx = next(contexts("nightly.yml", "refs/heads/main"))
     ctx["github.run_attempt"] = 2
-    labels = {x for item in _runs_on_cells(job) for x in item for x in _labels(evaluate(x, ctx))}
-    assert labels == {"cmux-linux"}
+    for selector in ("cmux-linux", "cmux-has-docker"):
+        job = {"runs-on": "${{ github.run_attempt == 1 && 'cmux-need-xl' || '" + selector + "' }}"}
+        labels = {x for item in _runs_on_cells(job) for x in item for x in _labels(evaluate(x, ctx))}
+        assert labels == {selector}
 
 
 if __name__ == "__main__":

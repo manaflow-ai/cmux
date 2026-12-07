@@ -43,6 +43,7 @@ self-hosted-runner:
     # The one owned Linux label (runners.json `owned`, scripts/ci/one_linux_label.py). Most jobs reach it
     # inside an expression, which actionlint does not check; base-only jobs name it bare (#55036 and after).
     - cmux-linux
+    - cmux-has-docker
     # The nightly GCP Linux pool's label, named bare by cmux-machine-channel-thin.yml's profiles job.
     - cmux-need-xl
     # One-job JIT VMs that cmuxterm-hq gha-runners makes for CI repair jobs only
