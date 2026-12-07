@@ -544,9 +544,9 @@ try:
         seen["login_shown"] = bool(wait(lambda: ax("has", "Email"), 30))
         dump("1-login")
         # The region picker ("bitwarden.com"), then Self-hosted, then the server URL.
-        tap("", "bitwarden.com", "region")
-        wait(lambda: ax("has", "Self-hosted"), 10)
-        tap("", "Self-hosted", "self_hosted")
+        tap("Accessing", "bitwarden.com", "region")
+        seen["region_menu"] = bool(wait(lambda: ax("has", "Self-hosted"), 10))
+        tap("Accessing", "Self-hosted", "self_hosted")
         wait(lambda: ax("has", "Server URL"), 10)
         dump("2-server")
         enter("", "Server URL", opts.bitwarden_server, "server_url")
@@ -558,10 +558,10 @@ try:
         seen["password_shown"] = bool(wait(lambda: ax("has", "Master password"), 30))
         dump("4-password")
         enter("", "Master password", account["password"], "password")
-        tap("Master password", "Log in with master password", "submit")
+        tap("Master password", "Log in", "submit")
         # Signed in: the master password field is gone (the vault, or a page after it, shows).
         seen["signed_in"] = seen["login_shown"] and seen["password_shown"] and bool(
-            wait(lambda: not ax("has", "Master password") and not ax("has", "Log in with master password"), 60))
+            wait(lambda: not ax("has", "masterPassword"), 60))
         dump("5-after")
         return seen
 

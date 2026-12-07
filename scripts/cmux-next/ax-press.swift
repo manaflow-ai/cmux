@@ -121,6 +121,11 @@ case "frame" where args.count >= 5:
         guard let v = attr(e, "AXSize"), CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
         var s = CGSize.zero; return AXValueGetValue(v as! AXValue, .cgSize, &s) ? s : nil
     }
+    // An element below the page's fold (Bitwarden's region picker at the foot of its login page) is scrolled into view first.
+    if let target = hit, actions(target).contains("AXScrollToVisible") {
+        AXUIElementPerformAction(target, "AXScrollToVisible" as CFString)
+        usleep(300_000)
+    }
     guard let target = hit, let at = point(target, "AXPosition"), let sz = size(target),
           let win = attr(target, "AXWindow"), CFGetTypeID(win) == AXUIElementGetTypeID(),
           let origin = point(win as! AXUIElement, "AXPosition")
