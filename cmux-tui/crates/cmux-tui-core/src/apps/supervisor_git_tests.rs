@@ -390,3 +390,35 @@ fn the_update_check_offers_a_newer_release_and_apps_update_installs_it() {
     let list = call(&f, "cmux.apps.updates.list", json!({}), Origin::Cli).unwrap();
     assert_eq!(list["updates"], json!([]), "the moved install drops the offer");
 }
+
+/// An update that installs a git app again (it was turned off with a plain `apps set
+/// installed=false`, so its source stays) showed no consent card: it gets the tier defaults,
+/// read scopes and sandboxed, never the scopes only a card grants (review of the digest rule:
+/// the update path sent the commit's card digest without a card).
+#[test]
+fn an_update_that_installs_a_git_app_again_without_a_card_gets_read_scopes_only() {
+    let f = fixture();
+    let git = with_git(&f);
+    let scopes = json!({"workspace:read": "r", "net:api.example.com": "n"});
+    let v1 = app_tarball("octo/hello", "1.0.0", scopes);
+    git.serve("octo", "hello", A, &[("refs/heads/main", A)], &[(A, v1)]);
+    let installed = install(&f, "github.com/octo/hello", "k1").unwrap();
+    let grants = |app: &Value| app["grants"].clone();
+    assert_eq!(
+        grants(&installed["app"]),
+        json!(["net:api.example.com", "workspace:read"]),
+        "the card grants its scopes: {installed}"
+    );
+    f.set("off", "octo/hello", Origin::User, |o| o.installed = Some(false)).unwrap();
+    call(
+        &f,
+        "cmux.apps.update",
+        json!({"app": "octo/hello", "idempotency_key": "u1"}),
+        Origin::User,
+    )
+    .unwrap();
+    let again = app_entry(&f.supervisor.list(), "octo/hello");
+    assert_eq!(again["installed"], true, "{again}");
+    assert_eq!(again["grants"], json!(["workspace:read"]), "no card: read scopes only: {again}");
+    assert_eq!(again["sandboxed"], true, "{again}");
+}
