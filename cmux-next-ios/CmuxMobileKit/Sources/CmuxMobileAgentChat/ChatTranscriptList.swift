@@ -894,6 +894,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private(set) var rowsWeighed = 0
     /// Rows offered to the warm-up (tests: once each, not every row on every reload).
     private(set) var warmUpOffers = 0
+    /// Reloads that found nothing changed and left the list as it was (tests).
+    private(set) var reloadsSame = 0
+    /// Changes that made no reload: a token far from a moving reader (tests).
+    private(set) var reloadsDeferred = 0
     /// Snapshot applies by `reload` (tests: a token whose rows keep their ids applies none).
     private(set) var snapshotApplies = 0
     /// Native layouts made on the main thread (tests: none for a streaming row off screen).
@@ -935,6 +939,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             guard let self, !self.surface.holdsTranscript else { return }
             if self.defersStreamChange() {
                 self.streamDeferred = true
+                self.reloadsDeferred += 1
                 ChatPerfSignal.count("chat.reloadsDeferred")
                 return
             }
@@ -1383,6 +1388,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 self.appliedHeldRefresh = surface.heldRefresh
                 if self.defersStreamChange() {
                     self.streamDeferred = true
+                    self.reloadsDeferred += 1
                     ChatPerfSignal.count("chat.reloadsDeferred")
                     return
                 }
@@ -1497,6 +1503,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
            layout.trailingGap == CGFloat(ChatTranscriptBuilder.trailingGap(after: built.last?.rows.last)),
            built.allSatisfy({ shownTurns[$0.turnID]?.generation == $0.generation }) {
             ChatPerfSignal.count("chat.reloadsSame")
+            reloadsSame += 1
             applies += 1
             lastReconfigured = 0
             spillIfResting()
@@ -1996,18 +2003,19 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // above: the reader is on their way to them. The chat's own newest turn is live and goes
         // in at once, as does everything for a reader following the newest row.
         var end = staged.count
-        // A wait that ran out puts in the one turn next to the list as it is, each side: it used
-        // to put in every waiting turn (153 rows at their estimates at once, 86 pt of them resized
-        // on screen), for one row that could not be measured.
-        var forcesBelow = Self.mergesReloads ? 1 : Int.max
-        var forcesAbove = Self.mergesReloads ? 1 : Int.max
+        // A wait that ran out puts in the turns next to the list as they are, a screen or so of
+        // unmeasured rows each side (`steadyPrimeRows`): it used to put in every waiting turn (153
+        // rows at their estimates at once, 86 pt of them resized on screen), for one row that
+        // could not be measured.
+        var forcesBelow = Self.mergesReloads ? Self.steadyPrimeRows : Int.max
+        var forcesAbove = Self.mergesReloads ? Self.steadyPrimeRows : Int.max
         if let lastCommitted = staged.lastIndex(where: { committedTurns.contains($0) }), !surface.following {
             end = lastCommitted + 1
             while end < staged.count {
                 if let turn = shownTurns[staged[end]] {
                     let live = end == staged.count - 1 && !endsBeforeNewest
                     guard turn.unready.isEmpty || (steadyForcesWaiting && forcesBelow > 0) || live else { break }
-                    if !turn.unready.isEmpty, !live { forcesBelow -= 1 }
+                    if !turn.unready.isEmpty, !live { forcesBelow -= min(forcesBelow, turn.unready.count) }
                 }
                 end += 1
             }
@@ -2041,7 +2049,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             if !shownBefore {
                 let primes = opens && (rowsIn < Self.steadyPrimeRows || heightIn < screen * 2)
                 guard primes || turn.unready.isEmpty || (steadyForcesWaiting && forcesAbove > 0) else { break }
-                if !primes, !turn.unready.isEmpty { forcesAbove -= 1 }
+                if !primes, !turn.unready.isEmpty { forcesAbove -= min(forcesAbove, turn.unready.count) }
                 if Self.mergesReloads, !opens, !steadyUnboundedAbove, loaded {
                     guard aboveNow + aboveAdded < screen * Self.steadyAboveScreens else {
                         boundedAbove = true
