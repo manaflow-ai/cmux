@@ -269,7 +269,9 @@ import WebKit
         #expect(NativeBrowserPage.signInTitle(macName: "Studio") == "Use your sign-in from “Studio”?")
         let message = NativeBrowserPage.signInMessage(site: "github.com")
         #expect(message.hasPrefix("github.com opens signed in"))
-        #expect(message.contains("24 hours") && message.contains("Always Allow") && message.contains("Don't Allow"))
+        // T45: the cookies keep the Mac's expiry (no 24-hour cap), and the message says so.
+        #expect(message.contains("until they expire") && !message.contains("24 hours"))
+        #expect(message.contains("Always Allow") && message.contains("Don't Allow"))
     }
 
     // MARK: A waiting page moves on
@@ -391,7 +393,7 @@ import WebKit
 }
 
 /// A Mac's `site-data` frame for a page's site: one HttpOnly sign-in cookie (30 days on the Mac,
-/// 24 hours here), a cookie of another site the phone must drop, and one storage item.
+/// and here), a cookie of another site the phone must drop, and one storage item.
 enum SiteDataFrames {
     static func signedIn(_ url: String) -> Data? {
         guard let host = URL(string: url)?.host() else { return nil }

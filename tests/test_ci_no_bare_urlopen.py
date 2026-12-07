@@ -51,8 +51,6 @@ LEGACY = {
     "ci_health_report.py": 1,
     "ci_steps.py": 3,
     "ci_timing_readout.py": 1,
-    "cleanup-stale-runs.py": 1,
-    "cloud_overflow_switch.py": 1,
     "cmux_binaries_prune.py": 1,
     "cmux_machine_channel_latency.py": 1,
     "cmux_machine_channel_pr_head.py": 1,

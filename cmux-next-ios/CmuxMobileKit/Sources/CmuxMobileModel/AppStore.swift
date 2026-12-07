@@ -170,6 +170,19 @@ public final class AppStore {
     public private(set) var groupFoldsRevision = 0
     /// The clock group edits are confirmed against (tests set it).
     @ObservationIgnored public var now: () -> Date = Date.init
+    /// What each Mac said it closed, and why (`ClosedLedger`): a screen showing it lands at once.
+    @ObservationIgnored public internal(set) var closedOnMac: [String: ClosedLedger] = [:]
+    /// The workspace whose page is on screen (its id), set by that page: a close of it keeps its
+    /// row until the page has gone, so the list shows the row leave (`releaseClosedRow`).
+    @ObservationIgnored public var workspaceOnScreen: String?
+    /// Closed workspaces whose rows stay until their page has left the screen.
+    @ObservationIgnored public internal(set) var heldClosedRows: Set<String> = []
+    /// Bumped by each close a Mac says (`noteClosed`): a page on what closed reads it to leave at
+    /// once, even when the list it sees has not changed (its own row is held, `heldClosedRows`).
+    public internal(set) var closedRevision = 0
+    /// The line for the screen the person was moved to after what they used closed, outside a
+    /// workspace page (the Workspaces list, a chat pushed from Home): shown once, then cleared.
+    public var closeNotice: CloseNotice?
 
     /// Forgets the group edits not yet shown back (sign-out, another account).
     public func resetGroupEdits() {
@@ -297,7 +310,8 @@ public final class AppStore {
         var next = next
         groupEdits.apply(to: &next, now: now())
         groupFolds.apply(to: &next)
-        let merged = Self.reconciled(workspaces, macID: macID, with: next, keeping: pendingWorkspaceIDs)
+        if !heldClosedRows.isEmpty { heldClosedRows.subtract(next.map(\.id)) }
+        let merged = Self.reconciled(workspaces, macID: macID, with: next, keeping: pendingWorkspaceIDs.union(heldClosedRows))
         if merged != workspaces { workspaces = merged }
     }
 
