@@ -1104,7 +1104,11 @@ class Arm:
         except (OSError, ValueError):
             out = {"exit": driver.returncode}
         # Every run of turns, by its name: what "no agent died" is read from (a turn that failed or was cut).
-        self.report.setdefault("turn_runs", []).append(dict(out, run=os.path.basename(log.name)[len("stress-mock-run-"):-len(".log")]))
+        run = os.path.basename(log.name)[len("stress-mock-run-"):-len(".log")]
+        self.report.setdefault("turn_runs", []).append(dict(out, run=run))
+        # `agents.died`: one entry per agent that died, which is a turn that failed or was cut (never an ended process).
+        self.report["agents"].setdefault("died", []).extend(
+            [f"{run}: a turn failed"] * int(out.get("failed") or 0) + [f"{run}: a turn was cut"] * int(out.get("cut") or 0))
         return out
 
     def kinds(self):
