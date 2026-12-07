@@ -427,6 +427,8 @@ impl Hub {
         }
         session.detaching.store(false, Ordering::SeqCst);
         drop(slot);
+        // Its host was told to end (`host_view.rs`).
+        self.hosts_changed(Some(&session.id));
         // Its next start runs the profile as it is now (`profile_respawn.rs`).
         self.settle_profile_respawn(session);
         session.clear_turn();

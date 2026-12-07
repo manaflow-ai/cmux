@@ -147,7 +147,7 @@ struct KeyBarCustomizeKey: View {
                 .foregroundStyle(Color.primary.opacity(0.78))
         }
         .buttonStyle(KeyCapStyle(width: TerminalDockMetrics.minKeyWidth))
-        .keyGlass(armed: false)
+        .keyGlass()
         .accessibilityLabel(Text("Customize Keys"))
         .accessibilityIdentifier("terminal.key.customize")
     }
@@ -198,7 +198,7 @@ struct KeyboardToggleKey: View {
                 .animation(.easeInOut(duration: 0.2).unlessReduceMotion, value: shown)
         }
         .buttonStyle(KeyCapStyle(width: TerminalDockMetrics.keyRowHeight + 12))
-        .keyGlass(armed: false)
+        .keyGlass()
         .accessibilityLabel(shown ? "Hide Keyboard" : "Show Keyboard")
         .accessibilityIdentifier("terminal.key.keyboard")
     }
@@ -240,7 +240,7 @@ struct KeyCap: View {
         }
         .buttonStyle(KeyCapStyle(locked: locked, armed: armed,
                                  width: key.isGlyph ? TerminalDockMetrics.minKeyWidth : nil))
-        .keyGlass(armed: locked || armed)
+        .keyGlass()
         .buttonRepeatBehavior(key.repeats ? .enabled : .disabled)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: taps)
         .accessibilityLabel(key.accessibilityLabel)
@@ -263,6 +263,13 @@ enum KeyClick {
 /// A key cap's shape and size: 28 pt tall, hugging its label (a glyph key is
 /// 32 pt wide), radius 8 (cmux NEXT draws no capsules). The glass is
 /// `keyGlass`; pressed, the label dims a little under the glass's own lift.
+///
+/// An armed or locked modifier is the accent filling the key, over its glass (classic's `.prominentGlass()`
+/// look), not an accent-tinted glass: the keys share one `GlassEffectContainer`, which draws their glass
+/// together, and a tinted key's glass lit the facing rim of each key beside it (Aziz, 2026-12-06: "when a
+/// glass shortcut item is highlighted the nearby glass buttons have a reflection of it"; up to 106 of 255
+/// luma on his iPhone 17 Pro Max). A fill is the key's own content, drawn above the shared glass, so no other
+/// key's glass takes it up (`TerminalKeyGlassSpillUITests`).
 struct KeyCapStyle: ButtonStyle {
     var locked = false
     var armed = false
@@ -275,20 +282,19 @@ struct KeyCapStyle: ButtonStyle {
             .frame(minWidth: width ?? TerminalDockMetrics.minKeyWidth, maxWidth: width,
                    minHeight: TerminalDockMetrics.keyRowHeight, maxHeight: TerminalDockMetrics.keyRowHeight)
             .overlay(alignment: .bottom) {
-                // Locked: a 2 pt underline under the armed tint (SPEC M1).
+                // Locked: a 2 pt underline on the accent fill (SPEC M1).
                 if locked {
                     Capsule().fill(Color.cmuxMobileOnAccent).frame(height: 2).padding(.horizontal, 7).padding(.bottom, 2)
                 }
             }
-            .cmuxMobilePressFill(configuration.isPressed,
+            .cmuxMobilePressFill(configuration.isPressed, rest: locked || armed ? AnyShapeStyle(Color.cmuxMobileAccent) : nil,
                                  in: RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
             .contentShape(.rect(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
     }
 }
 
-/// The key row's Liquid Glass (classic: `UIButton.Configuration.glass()`,
-/// `.prominentGlass()` with the accent when a modifier is armed or locked;
-/// the monochrome accent, never blue: design/ios.md).
+/// The key row's Liquid Glass (classic: `UIButton.Configuration.glass()`; an armed or locked modifier adds
+/// the accent as a fill over it, `KeyCapStyle`: the monochrome accent, never blue: design/ios.md).
 enum KeyRowGlass {
     static let cornerRadius: CGFloat = 8
     /// Space the scroller leaves above and below its keys for the glass's lift on touch.
@@ -296,9 +302,9 @@ enum KeyRowGlass {
 }
 
 extension View {
-    func keyGlass(armed: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous)
-        return glassEffect(armed ? .regular.tint(Color.cmuxMobileAccent).interactive() : .regular.interactive(), in: shape)
+    /// Every key's glass is the same, armed or not: a tint on one key's glass shows on its neighbors'.
+    func keyGlass() -> some View {
+        glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
     }
 }
 #endif
