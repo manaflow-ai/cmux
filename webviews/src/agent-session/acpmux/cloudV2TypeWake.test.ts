@@ -59,15 +59,14 @@ test("an ask that fails, throws or cannot be made is silent and does not ask on 
   expect(() => none.wake.typed("a", "s1")).not.toThrow();
 });
 
-test("the chat coming in front asks before any key, and the keys that follow share its window", () => {
-  const { asks, clock, wake } = fixture();
-  wake.shown("s1");
-  wake.typed("h", "s1");
-  wake.shown("s1");
+test("an unavailable port does not poison the cooldown before an ask is sent", () => {
+  let ready = false;
+  const { asks, wake } = fixture(() => (ready ? Promise.resolve() : undefined));
+  wake.typed("a", "s1");
   expect(asks).toEqual(["s1"]);
-  clock.at += CLOUD_V2_TYPE_WAKE_EVERY_MS;
-  wake.shown("s1");
+  ready = true;
+  wake.typed("ab", "s1");
   expect(asks).toEqual(["s1", "s1"]);
-  wake.shown(undefined);
+  wake.typed("abc", "s1");
   expect(asks).toEqual(["s1", "s1"]);
 });

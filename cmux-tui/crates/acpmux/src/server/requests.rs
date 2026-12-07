@@ -97,6 +97,9 @@ fn hold_attach_filter(params: &Value) -> Result<crate::hub::EventFilter, RpcErro
 /// tail lanes every few minutes woke 11 idle Chief sub-sessions and about 20 other chats each
 /// pass, a Claude process each for two minutes. `acpmux attach` says `visible: true`.
 fn attach_shows(conn: &Conn, params: &Value) -> bool {
+    if params.get("attending").and_then(Value::as_bool) == Some(false) {
+        return false;
+    }
     match params.get("visible") {
         Some(Value::Bool(visible)) => *visible,
         _ => conn.declared().is_none(),
@@ -3666,8 +3669,10 @@ async fn dispatch_method(
             let done = view::view(hub, conn, &params)?;
             // Showing a hibernated chat wakes its agent, unless an earlier daemon hibernated it
             // (`hub/idle.rs` `wake_for`).
-            // The person's own view only: an authored one is a collaborator's presence.
+            // The person's own attending view only: an authored one is a collaborator's presence,
+            // and `attending: false` is the window losing focus or going idle.
             if params.get("visible").and_then(Value::as_bool) == Some(true)
+                && params.get("attending").and_then(Value::as_bool) != Some(false)
                 && crate::author::author(&params).ok().flatten().is_none()
                 && let Ok(session) = hub.resolve(session_key(&params)?)
             {

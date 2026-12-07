@@ -1,16 +1,12 @@
 /// Cloud v2: the person writes the next prompt of a chat whose machine may sleep (paused when idle, by us or by
 /// its provider). The first key asks the bridge to wake it (`cloud_wake`, cloud-ts/apps/cmux-bridge/src/extras.ts),
-/// so the machine is up by the time the prompt is sent. A sent prompt wakes it too; this only starts sooner.
+/// so the machine is up by the time the prompt is sent. Focusing or showing the chat wakes it earlier through acpmux
+/// (`_acpmux/attach` / `_acpmux/view` -> `hub/idle.rs` `wake_cloud_v2`); a sent prompt wakes it too.
 ///
 /// A hint: nothing waits for it, nothing is shown for it (the chat's machine line already says what the machine
 /// does), and a failure is silent: the backend may not know the ask yet, and the prompt wakes the machine anyway.
 /// One ask a chat at most every CLOUD_V2_TYPE_WAKE_EVERY_MS: an awake machine costs the backend nothing, and a
 /// machine that went back to sleep under a long draft is woken again.
-///
-/// The chat coming in front (its workspace focused, its tab shown, the window focused) asks too, through the same
-/// window (`shown`): the machine starts waking before the first key, so the prompt does not wait for it (cmux#76271).
-/// Asking for an awake machine whose link is quiet has the backend check it, which is also how a stale link is found
-/// before the prompt meets it.
 
 export const CLOUD_V2_TYPE_WAKE_EVERY_MS = 30_000;
 
@@ -29,25 +25,21 @@ export class CloudV2TypeWake {
 
   /// The person typed `text` in the composer of Cloud v2 chat `sessionId`.
   typed(text: string, sessionId: string | undefined): void {
-    if (!text.trim()) return;
-    this.ask(sessionId);
-  }
-
-  /// Cloud v2 chat `sessionId` is in front of the person: its workspace was focused or its tab shown.
-  shown(sessionId: string | undefined): void {
-    this.ask(sessionId);
-  }
-
-  private ask(sessionId: string | undefined): void {
-    if (!sessionId) return;
+    if (!sessionId || !text.trim()) return;
     const at = this.now();
     const last = this.asked.get(sessionId);
     if (last !== undefined && at - last < CLOUD_V2_TYPE_WAKE_EVERY_MS) return;
-    this.asked.set(sessionId, at);
+    let pending: Promise<unknown> | undefined;
     try {
-      void this.port.ask(sessionId)?.then(undefined, () => {});
+      pending = this.port.ask(sessionId);
     } catch {
-      // Never the composer's to hear of.
+      // Never the composer's to hear of; still back off for the window.
+      this.asked.set(sessionId, at);
+      return;
     }
+    // No client connected yet: do not poison the cooldown before an ask was sent.
+    if (!pending) return;
+    this.asked.set(sessionId, at);
+    void pending.then(undefined, () => {});
   }
 }
