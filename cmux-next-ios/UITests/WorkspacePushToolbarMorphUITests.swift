@@ -72,28 +72,28 @@ final class WorkspacePushToolbarMorphUITests: XCTestCase {
             XCTAssertLessThanOrEqual(kitBacks.count, 1, "\(step): a second Back under the bar's")
             attach(app, "\(step)-3-page")
 
-            // The strip under the bar still takes a touch: a tap on a neighbour chip, by its point on
-            // screen (a raw touch, which the navigation bar over it would swallow), makes it the tab.
-            let chips = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
-            let bar = app.navigationBars.firstMatch
+            // The strip under the bar still takes a touch: its New Tab chip, tapped by its point on
+            // screen (a raw touch, which the navigation bar over it would swallow), takes the tap: it
+            // becomes the strip's chip or opens its menu. The readings go in the frame's name (the
+            // run keeps attachments, not the test's prints).
             let marker = app.descendants(matching: .any)["workspace.navPassThrough"]
-            print("CMUX_PUSH_MORPH \(step) bar=\(bar.exists ? "\(bar.frame)" : "none") chips=\(chips.map { "\($0.identifier)@\($0.frame) sel=\($0.isSelected)" })")
-            let active = chips.first { $0.isSelected }
-            let neighbour = chips.first { !$0.isSelected && $0.frame.minX > (active?.frame.maxX ?? 0) && $0.frame.maxX < app.frame.maxX - 60 }
-            XCTAssertNotNil(active, "\(step): no active strip chip\n\(app.debugDescription)")
-            if let neighbour {
-                let id = neighbour.identifier
-                let frame = neighbour.frame
+            let plus = app.descendants(matching: .any)["tabs.strip.new"]
+            XCTAssertTrue(plus.waitForExistence(timeout: 5), "\(step): no New Tab chip in the strip\n\(app.debugDescription)")
+            if plus.exists {
+                let frame = plus.frame
+                let before = marker.exists ? (marker.value as? String ?? "?") : "no-marker"
                 app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
-                let chosen = app.descendants(matching: .any)[id]
-                let moved = NSPredicate(format: "isSelected == true")
-                let reached = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: moved, object: chosen)], timeout: 5) == .completed
-                print("CMUX_PUSH_MORPH \(step) strip tap \(id) at \(frame): \(reached ? "selected" : "NOT SELECTED") pass-through \(marker.exists ? (marker.value as? String ?? "?") : "no marker")")
-                attach(app, "\(step)-4-strip-tap")
-                XCTAssertTrue(reached, "\(step): a tap on the strip under the bar did not reach it (\(marker.value as? String ?? "no marker"))")
-            } else {
-                print("CMUX_PUSH_MORPH \(step) strip: no neighbour chip on screen")
+                let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
+                let selected = NSPredicate(format: "isSelected == true")
+                let reached = menu.waitForExistence(timeout: 4)
+                    || XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: selected, object: plus)], timeout: 2) == .completed
+                let after = marker.exists ? (marker.value as? String ?? "?") : "no-marker"
+                let reading = "\(reached ? "REACHED" : "SWALLOWED") at \(Int(frame.midX)),\(Int(frame.midY)) before[\(before)] after[\(after)]"
+                attach(app, "\(step)-4-strip-tap \(reading)")
+                XCTAssertTrue(reached, "\(step): a tap on the strip under the bar did not reach it: \(reading)")
+                // Back to the tab it was on: the menu closes with a tap away from it.
+                if menu.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap() }
+                _ = menu.waitForNonExistence(timeout: 4)
             }
 
             // Tabs opens the grid; the bar keeps Back, with the workspace as its title.
