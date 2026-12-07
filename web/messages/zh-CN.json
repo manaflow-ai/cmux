@@ -3646,8 +3646,8 @@
           "alt": "可横向滚动的条带中排列着多列 Ghostty 终端，侧边栏中显示带颜色的工作区分组"
         },
         "browser": {
-          "caption": "带扩展的 Chromium 标签页，就在终端旁边。",
-          "alt": "打开了扩展菜单的 Chromium 浏览器标签页，旁边是终端"
+          "caption": "终端旁的 Chromium 标签页，工具栏里有扩展按钮。",
+          "alt": "一列 Ghostty 终端，旁边是一列 Chromium 浏览器，显示着 Ghostty 文档，浏览器工具栏里有扩展按钮和配置文件标记"
         },
         "screens": {
           "caption": "一个工作区中的多个屏幕，显示在屏幕栏里。",

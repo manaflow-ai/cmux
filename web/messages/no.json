@@ -3643,8 +3643,8 @@
           "alt": "Ghostty-terminalkolonner i en stripe som ruller sidelengs, med fargede arbeidsområdegrupper i sidefeltet"
         },
         "browser": {
-          "caption": "En Chromium-fane med utvidelsene sine, ved siden av terminalen.",
-          "alt": "En Chromium-nettleserfane med utvidelsesmenyen åpen ved siden av en terminal"
+          "caption": "En Chromium-fane ved siden av en terminal, med utvidelsesknappen i verktøylinjen.",
+          "alt": "En kolonne med en Ghostty-terminal ved siden av en kolonne med Chromium-nettleser som viser Ghostty-dokumentasjonen, med utvidelsesknappen og profilmerket i nettleserens verktøylinje"
         },
         "screens": {
           "caption": "Flere skjermer i ett arbeidsområde, i skjermlinjen.",

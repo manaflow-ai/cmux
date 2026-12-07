@@ -3646,8 +3646,8 @@
           "alt": "Colonne di terminale Ghostty in una fascia che scorre in orizzontale, con gruppi di workspace colorati nella barra laterale"
         },
         "browser": {
-          "caption": "Una scheda Chromium con le sue estensioni, accanto al terminale.",
-          "alt": "Una scheda browser Chromium con il menu delle estensioni aperto accanto a un terminale"
+          "caption": "Una scheda Chromium accanto a un terminale, con il pulsante delle estensioni nella barra degli strumenti.",
+          "alt": "Una colonna con un terminale Ghostty accanto a una colonna con il browser Chromium che mostra la documentazione di Ghostty, con il pulsante delle estensioni e il badge del profilo nella barra degli strumenti del browser"
         },
         "screens": {
           "caption": "Più schermate in uno spazio di lavoro, nella barra delle schermate.",

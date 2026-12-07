@@ -86,6 +86,7 @@ const MORE = [
 // Each demo is a real capture of cmux NEXT NIGHTLY (light and dark) from the
 // fleet capture rig; `shot` is the file stem under /public/next.
 const DEMOS = [
+  { key: "browser", shot: "browser" },
   { key: "screens", shot: "screens" },
   { key: "groups", shot: "groups" },
   { key: "spaces", shot: "spaces" },
