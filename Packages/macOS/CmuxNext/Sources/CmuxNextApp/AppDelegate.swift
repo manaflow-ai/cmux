@@ -165,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                    heldKeyReplay: { event, _, _ in NSApp.sendEvent(event) }, memoryPressureSource: KernelMemoryPressureSource.app(), work: launchReads.work, mainWork: mainWork,
                                    launchImages: launchReads.images, relaunchWake: launchReads.wake, peerApprover: PeerApprovalsApp.approver())
         AppProcessRoot.shared.adopt(services)
+        QuitAgents.warm(services) // the acpmux path search and signature check, off the main thread, before any header or row asks
         self.services = services; services.launchReveal.pages.bind(firstFrame) { DebugTimings.markLaunch($0) } // no page view before the first frame (startup-tti)
         services.home.ensure.ensuresAtLaunch = true; services.windowHomes.settle.armLaunch() // before the restore asks: the launch waits for Home, which may start after the first frame (and its first dock move)
         // Where each agent chat rests, beside the snapshot, so a relaunch reopens it there (cx-6bgzj).
@@ -191,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DebugTimings.markLaunch("dfl.services")
         AppActions.bind(services, laps: binderLaps, deferring: true)
         DebugTimings.markLaunch("dfl.app_actions") // AppActions.bind alone; dfl.bind adds the palette, Ghostty keybinds and terminal hooks
-        firstFrame.whenOpen { [weak services] in guard let services else { return }; binderLaps.restart(); AppActions.bindDeferred(services, laps: binderLaps); DebugTimings.markLaunch("dfl.app_actions_deferred") } // before HandlerCoverage.verify below
+        firstFrame.whenOpen { [weak services] in guard let services else { return }; binderLaps.restart(); AppActions.bindDeferred(services, laps: binderLaps); DebugTimings.markLaunch("dfl.app_actions_deferred"); AgentPaneTailCache.shared.prewarmRecentFromDisk() } // before HandlerCoverage.verify below
         services.palette.bindRegistryActions()
         let ghosttyKeybinds = GhosttyKeybindSync(router: services.keyRouter); self.ghosttyKeybinds = ghosttyKeybinds; ghosttyKeybinds.start()
         // App-scoped Ghostty actions (quit, toggle_visibility, ...) arrive with no surface.
@@ -406,8 +407,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppProcessRoot.shared.hangReports?.start(settings: settings, asks: services.machineAsks, isFirstLaunch: OnboardingWindowPresenter.isFirstLaunch(), firstWindow: { [firstFrame] in await firstFrame.opened() })
         AnonymousTelemetryConsent.install(on: settings) // after hang reports: `app.sendAnonymousTelemetry` writes reach the app's preference
         firstFrame.whenOpen { [weak services] in services.map { KeepAwakeService.shared.start(settings: settings, store: $0.daemon.store, menuBar: $0.menuBarExtra); AgentResumeOffers(toastsIn: { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }, settings: settings, cli: { [bundled = $0.bundledCLI] in await bundled.resolve() }).follow($0.daemon.store) } } // after the first frame: keep-awake's per-workspace feed; "Turn on resume for <agent>?" when an agent CLI without hooks starts
-        let acpmux = QuitAgents.environment(services)
-        AgentPageChats.wirePager(services.agentTabs, environment: acpmux, opener: services.chatsOpener)
+        // The agents environment checks the acpmux file's signature: off the main thread (hang 40be171618); the pager reads chats once it is known.
+        AgentPageChats.wirePager(services.agentTabs, environment: nil, opener: services.chatsOpener)
+        Task { [weak services] in
+            guard let services, let acpmux = await QuitAgents.warm(services).value else { return }
+            AgentPageChats.wirePager(services.agentTabs, environment: acpmux, opener: services.chatsOpener)
+        }
         AgentPageChats.wireSandbox(services.agentTabs, services: services)
         NewTabClosed.wire(services.agentTabs, services: services)
         // An untagged toast in an agent's, a script's or the CLI's run is a background notice: the log, not a toast.
@@ -434,6 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.projectActions.start()
         services.personInput.start(); services.cache.cef.personInput = { [ledger = services.personInput] in ledger.isPerson($0) }
         services.joinConsent.follow(settings: settings)
+        services.readGrantAsk.follow()
         if !environment.noActivate { services.signInEnroll.follow() } // an agent-launched build enrolls no machine
         // Agent-launched builds never take system-wide keys from the person's app, nor a menu bar item; nor does a side copy add a menu bar icon (GuestLaunch).
         if !environment.noActivate { services.globalHotKeys.start() }; if GuestLaunch.showsMenuBarExtra(noActivate: environment.noActivate, bundleID: Bundle.main.bundleIdentifier, environment: ProcessInfo.processInfo.environment) { services.menuBarExtra.follow(settings, background: services.background) }

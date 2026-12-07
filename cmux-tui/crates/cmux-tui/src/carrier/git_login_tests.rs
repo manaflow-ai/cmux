@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use zeroize::Zeroizing;
 
-use super::super::github_login_sync::{Local, with_git_login};
+use super::super::github_login_sync::Local;
 use super::super::secrets::own_github_login_with;
 use super::*;
 
@@ -159,52 +159,12 @@ fn only_a_token_github_accepted_for_private_repos_is_carried() {
 }
 
 #[test]
-fn the_carry_asks_git_only_when_gh_has_no_login() {
+fn the_carry_uses_only_gh_and_never_falls_back_to_git() {
     let gh_token = "gho_ghghghghghghghghghghghghghghghghghgh";
     let gh = || Some((Zeroizing::new(gh_token.to_owned()), Some("gh-user".to_owned())));
-    let git = || Some((valid(None), Zeroizing::new(TOKEN.to_owned())));
-    let (token, login) = own_github_login_with(gh, || panic!("git asked with a gh login")).unwrap();
+    let (token, login) = own_github_login_with(gh).unwrap();
     assert_eq!((token.as_str(), login.as_deref()), (gh_token, Some("gh-user")));
-    let (token, login) = own_github_login_with(|| None, git).unwrap();
-    assert_eq!((token.as_str(), login.as_deref()), (TOKEN, Some("octocat")));
-    assert!(own_github_login_with(|| None, || None).is_none());
-    let rejected = || {
-        Some((Local::Rejected { fingerprint: "f".repeat(16) }, Zeroizing::new(TOKEN.to_owned())))
-    };
-    assert!(own_github_login_with(|| None, rejected).is_none());
-}
-
-#[test]
-fn the_lifecycle_takes_git_s_login_only_in_place_of_no_gh_login() {
-    let git = || Some((valid(None), Zeroizing::new(TOKEN.to_owned())));
-    let accounts = Some(vec!["gh-user".to_owned()]);
-    for none in [Local::NoGh, Local::SignedOut] {
-        let (local, kept, token) =
-            with_git_login(None, (none.clone(), accounts.clone(), None), git);
-        assert_eq!(local, valid(None));
-        assert_eq!(kept, accounts);
-        assert_eq!(token.as_deref().map(String::as_str), Some(TOKEN));
-        // A pinned account is gh's: its sign-out is a positive signal, never replaced by git's.
-        let (local, _, token) = with_git_login(Some("gh-user"), (none.clone(), None, None), git);
-        assert_eq!((local, token), (none.clone(), None));
-        // git's token refused, or none: gh's word stands.
-        let refused = || {
-            Some((
-                Local::Rejected { fingerprint: "f".repeat(16) },
-                Zeroizing::new(TOKEN.to_owned()),
-            ))
-        };
-        assert_eq!(with_git_login(None, (none.clone(), None, None), refused).0, none);
-        assert_eq!(with_git_login(None, (none.clone(), None, None), || None).0, none);
-    }
-    // gh answered (valid, rejected, unreachable): git is never asked.
-    for answered in
-        [valid(None), Local::Rejected { fingerprint: "f".repeat(16) }, Local::Unreachable]
-    {
-        let (local, ..) =
-            with_git_login(None, (answered.clone(), None, None), || panic!("git asked"));
-        assert_eq!(local, answered);
-    }
+    assert!(own_github_login_with(|| None).is_none());
 }
 
 /// tests/egress_seeded.json names this test for the `cmux_tui::carrier::git_login` gate site.

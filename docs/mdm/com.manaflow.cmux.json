@@ -351,12 +351,6 @@
       "title" : "Chat Presentation",
       "type" : "string"
     },
-    "agentPane.display.promptCoach" : {
-      "default" : true,
-      "description" : "After a chat with many corrections, shows a better first prompt.",
-      "title" : "Prompt Coach",
-      "type" : "boolean"
-    },
     "agentPane.display.queueing" : {
       "default" : true,
       "description" : "On, Send and ⌘Return queue a prompt sent while a turn runs, and Return steers it into the turn. Off, every send steers, so nothing waits.",
@@ -6033,7 +6027,7 @@
     },
     "mobile.allowIPhoneConnections" : {
       "default" : true,
-      "description" : "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once.",
+      "description" : "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once.",
       "title" : "Allow iPhone Connections",
       "type" : "boolean"
     },
@@ -6050,9 +6044,15 @@
       "type" : "boolean"
     },
     "mobile.siteDataHandoff" : {
-      "default" : false,
+      "default" : true,
       "description" : "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.",
       "title" : "Share Cookies and Site Data on iPhone",
+      "type" : "boolean"
+    },
+    "mobile.startFromPhone" : {
+      "default" : true,
+      "description" : "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep.",
+      "title" : "Let Your Phone Start cmux",
       "type" : "boolean"
     },
     "mobile.terminalSizing" : {
@@ -6707,6 +6707,12 @@
       ],
       "title" : "Keep Mac Awake for Your Phone",
       "type" : "string"
+    },
+    "phone.keepAwakeWhileConnected" : {
+      "default" : false,
+      "description" : "Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep.",
+      "title" : "Stay Awake While a Phone Is Connected",
+      "type" : "boolean"
     },
     "picker.pinned" : {
       "default" : [
@@ -8556,6 +8562,12 @@
       "title" : "Calm Mode",
       "type" : "string"
     },
+    "ui.haptics.dragReorder" : {
+      "default" : true,
+      "description" : "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad.",
+      "title" : "Drag-to-Reorder Haptics",
+      "type" : "boolean"
+    },
     "ui.paneAnimations" : {
       "default" : true,
       "description" : "Splits, closes, moves, zooms and column scrolls slide into place.",
@@ -8762,9 +8774,10 @@
       "type" : "string"
     },
     "workspaceColors.indicatorStyle" : {
-      "default" : "leftRail",
+      "default" : "glass",
       "description" : "How a workspace's color shows in the sidebar.",
       "enum" : [
+        "glass",
         "dot",
         "leftRail",
         "fill"

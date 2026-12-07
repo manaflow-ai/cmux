@@ -2,24 +2,11 @@ public import AppKit
 public import CmuxNextDesign
 import CmuxNextIcons
 
-/// A browser pane: toolbar (back, forward, reload, omnibox, extension slot),
-/// a progress line, and the tab's content with find bar, prompt bar, and
-/// error overlays. Hides its toolbar while page content is fullscreen.
+/// A browser pane: toolbar, progress line, and tab content with find/prompt/error overlays.
 public final class BrowserChromeView: NSView {
-    /// The tab on screen. Assigning swaps the content view in place.
-    public var tab: any BrowserTab {
-        didSet { attach(tab, replacing: oldValue) }
-    }
-
-    /// When true the chrome handles `BrowserChromeCommand.defaultShortcut`
-    /// key equivalents itself. Turn off once the App layer routes those
-    /// shortcuts through its own action registry.
+    public var tab: any BrowserTab { didSet { attach(tab, replacing: oldValue) } }
     public var handlesDefaultShortcuts = true
-
-    /// Empty container at the trailing end of the toolbar for extension
-    /// action buttons (CEF) or other per-pane controls.
     public let extensionSlot = NSStackView()
-    /// Design mode, profile, theme, DevTools and More, after the extension slot.
     public let toolbarButtons = BrowserToolbarButtonsView()
 
     public let addressBar: AddressBarView
@@ -145,9 +132,10 @@ public final class BrowserChromeView: NSView {
         return toolbar
     }()
 
+    public var explicitBackingScale: CGFloat?
     /// R101: the toolbar height on this window's pixel grid (else the main screen's).
     var currentToolbarHeight: CGFloat {
-        hosted.rowField.height ?? OmnibarStyle.toolbarHeight(scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        hosted.rowField.height ?? OmnibarStyle.toolbarHeight(scale: resolvedBackingScale)
     }
 
     /// Zoom per site (`SiteZoomLevels`).
@@ -279,7 +267,7 @@ public final class BrowserChromeView: NSView {
         pageStatus.install(in: self, over: contentContainer) { [weak self] in self?.tab }
 
         _ = toolbarHeight  // binds it here, in the same order as before
-        let scale = { [weak self] in self?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+        let scale = { [weak self] in self?.resolvedBackingScale ?? 2 }
         // From the top: toolbar, separator, accessory bar, band, page. From the bottom: the same
         // rows mirrored, the page on top (`ToolbarEdgeConstraints`).
         toolbarEdge.top += [
@@ -442,8 +430,8 @@ public final class BrowserChromeView: NSView {
 
     private func render() {
         let state = tab.state
-        backButton.isEnabled = state.canGoBack
-        forwardButton.isEnabled = state.canGoForward
+        backButton.isEnabled = state.canGoBack; forwardButton.isEnabled = state.canGoForward
+        reloadButton.isEnabled = !hosted.rowField.isNewTabRow
 
         let loading = state.showsLoad
         if loading != showsStop {

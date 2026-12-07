@@ -818,6 +818,11 @@ final class CloudService {
     /// Off in a test process, as the Rust guards are under `cfg(test)`, so the tests of the kept code still run it.
     nonisolated static let cloudV1Off = !TestProcess.isCurrent
 
+    /// Whether a person's New Workspace follows `cloud.newWorkspacesInCloud` (`on`): never while v1 is off. Its
+    /// machine is the first Cloud's and the chats in it would run there, so the workspace opens on this Mac and
+    /// Settings no longer draws the switch (webviews `cloudBackendGates.ts`).
+    nonisolated static func newWorkspacesGoToCloud(_ on: Bool, off: Bool = cloudV1Off) -> Bool { on && !off }
+
     /// Throws when a chat asks for a v1 machine while v1 is off.
     static func refuseV1Chat(off: Bool = cloudV1Off) throws {
         if off { throw ActionFailure(message: MiscHandlerStrings.cloud) }

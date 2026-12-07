@@ -74,34 +74,24 @@ public enum ActionTargetTitles {
         "workspace.archiveOtherWorkspaces",
     ]
 
-    /// Right-click menus whose disabled rows draw no reason line under their title (#75253: the tab
-    /// menu's Close Other Tabs, Close Tabs to the Right, Duplicate Tab each carried a gray line). Such a
-    /// row stays disabled, keeps its shortcut (it no longer shares the subtitle's column) and gives its
-    /// reason as its tooltip. A row a person can run past its reason (Sign In, then the action) still
-    /// says what its click does.
-    static let quietDisabledMenus: Set<ActionMenuContext> = [.tab]
-
     /// Applies the target's title, its toggle state and the target-aware
     /// disabled reason (Chromium in a build without CEF) to a context menu item.
-    /// `menu` is the right-click menu the row is in (``quietDisabledMenus``); nil for a row taken elsewhere.
-    static func decorate(_ item: NSMenuItem, id: ActionID, invocation: ActionInvocation, in registry: ActionRegistry,
-                         menu: ActionMenuContext? = nil) {
+    static func decorate(_ item: NSMenuItem, id: ActionID, invocation: ActionInvocation, in registry: ActionRegistry) {
         let action = registry.action(for: id)
         if let title = action?.targetTitle?(invocation) { item.title = title }
         if let on = action?.targetState?(invocation) { item.state = on ? .on : .off }
         // A row a person can run past its reason (Sign In, then the action) says what the click does.
         // One with no note (it waits for cmux to finish starting) reads as an enabled row.
         let recovery = registry.personRecovery(for: id, invocation)
-        if recovery == nil, let menu, Self.quietDisabledMenus.contains(menu),
-           let reason = ActionTargetReasons.reason(for: id, invocation: invocation, in: registry) {
-            item.toolTip = reason
-            return
-        }
-        if let reason = recovery.map(\.note) ?? ActionTargetReasons.reason(for: id, invocation: invocation, in: registry),
-           recovery != nil || !Self.quietDisabledRows.contains(id) {
-            if #available(macOS 14.4, *) { item.subtitle = reason }
-            item.toolTip = reason
+        if let note = recovery?.note {
+            if #available(macOS 14.4, *) { item.subtitle = note }
+            item.toolTip = note
             hideShortcut(of: item)
+        } else if let reason = ActionTargetReasons.reason(for: id, invocation: invocation, in: registry),
+                  !Self.quietDisabledRows.contains(id) {
+            // Keep disabled right-click rows single-line with no prose subtitle (matching native macOS/Chrome);
+            // the refusal reason stays on hover tooltip and in CLI/MCP/palette.
+            item.toolTip = reason
         }
     }
 

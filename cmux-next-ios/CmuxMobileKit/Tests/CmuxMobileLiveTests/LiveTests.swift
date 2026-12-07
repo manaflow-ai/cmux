@@ -412,9 +412,8 @@ struct MockDialer: MacLinkDialer {
         let url = URL(string: "https://x")!
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
-        let deadline = ContinuousClock.now + .seconds(5)
-        while roams.values.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitUntil("the roam") { !roams.values.isEmpty }
+        try await Task.sleep(for: .milliseconds(300)) // test: a window for a second roam or a redial, which must not come; load only shortens it
         #expect(roams.values.count == 1)
         #expect(dials.values.count == 1)
         #expect(controller.phase.isConnected)
@@ -856,8 +855,9 @@ private struct LinkOf: MacLinkDialer {
         #expect(store.openingTab(for: real)?.id == "s11")
     }
 
-    /// A web link tapped in a terminal opens a cmux browser tab at that page beside it, in
-    /// the same workspace (the Mac's Cmd-click): `new-browser-tab {url, pane}`. Only web links.
+    /// A link tapped in a terminal opens a cmux browser tab at that page beside it, in the same
+    /// workspace (the Mac's Cmd-click): `new-browser-tab {url, pane}`. T45: any scheme goes to
+    /// the Mac, a file link too; the Mac decides.
     @Test func aTappedLinkOpensABrowserTabBesideTheTerminal() async throws {
         let log = CommandLog()
         let (store, creator, _) = try await connected(false, log)
@@ -870,10 +870,13 @@ private struct LinkOf: MacLinkDialer {
         #expect(log.names["new-browser-tab"] == "https://cmux.com/docs")
         #expect(opened.id == "s11")
         #expect(opened.kind == .browser)
-        let file = try #require(URL(string: "file:///etc/passwd"))
-        await #expect(throws: WorkspaceCreationError.self) {
-            _ = try await creator.backend.openLink(file, besides: terminal, in: workspace)
-        }
+        let file = try #require(URL(string: "file:///etc/hosts"))
+        _ = try await creator.backend.openLink(file, besides: terminal, in: workspace)
+        #expect(log.names["new-browser-tab"] == "file:///etc/hosts")
+        // A page's new tab (View Page Source) goes to the Mac too.
+        let source = try #require(URL(string: "view-source:https://cmux.com/docs"))
+        _ = try await creator.backend.openBrowserTab(source, besides: terminal, in: workspace)
+        #expect(log.names["new-browser-tab"] == "view-source:https://cmux.com/docs")
     }
 
     @Test func refusalRemovesThePlaceholder() async throws {

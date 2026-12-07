@@ -4,8 +4,9 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-/// The Feed card of a terminal agent's approval (a Claude Code permission prompt): Allow once /
-/// Deny inline, answered by one key typed on that terminal only while it shows this approval.
+/// The Feed card of a terminal agent's approval (a Claude Code permission prompt): Allow once,
+/// Always allow and Deny inline, answered by one key typed on that terminal only while it shows
+/// this approval.
 @MainActor
 @Suite struct TerminalApprovalFeedTests {
     nonisolated static let approval = #"{"harness":"claude","tool":"Bash","command":"mkdir -p out && touch out/a.txt","description":"Create the out folder"}"#
@@ -57,7 +58,7 @@ import Testing
             return
         }
         #expect(request.toolCall.command == "mkdir -p out && touch out/a.txt")
-        #expect(request.phoneOptions.map(\.name) == ["Allow once", "Deny"])
+        #expect(request.options.map(\.name) == ["Allow once", "Always allow", "Deny"])
         #expect(item?.markdown == "**Wants to use Bash**\n\nCreate the out folder")
         #expect(item?.opensTerminal == true)
         #expect(item?.needsYou == true)
@@ -76,6 +77,8 @@ import Testing
             Issue.record("no permission card")
             return
         }
+        // The card's own read of the dialog (its Always allow row) came first.
+        daemon.reads = 0
         try await feed.respond(item, request: request, option: TerminalApproval.allowOnce)
         #expect(daemon.reads == 1)
         #expect(daemon.typed.map(\.0) == [1])
@@ -104,6 +107,75 @@ import Testing
         #expect(daemon.typed.isEmpty)
     }
 
+    /// T45 (Aziz: "Everything should be allowed by default."): Always allow types the dialog's own
+    /// `2` ("Yes, and don't ask again"), as a person at the Mac would; a dialog whose second row
+    /// is not a lasting Yes gets nothing typed, and the card says why.
+    @Test func alwaysAllowTypesTwoOnlyWhereTheDialogOffersIt() async throws {
+        let (store, feed, daemon) = Self.make(rows: [Self.row()])
+        feed.treeChanged(TerminalFeedTests.tree(), macID: "mac", connection: TerminalFeedTests.connection)
+        await TerminalFeedTests.settle { store.items.count == 1 }
+        guard let item = store.item(id: "term-mac-ntf_7"), case .permission(let request) = item.kind else {
+            Issue.record("no permission card")
+            return
+        }
+        try await feed.respond(item, request: request, option: TerminalApproval.allowAlways)
+        #expect(daemon.typed.map(\.1) == ["2"])
+        daemon.typed = []
+        daemon.screen = Self.screen.replacingOccurrences(of: "2. Yes, and don't ask again for mkdir and touch commands in /tmp/x", with: "2. No")
+        await #expect(throws: TerminalFeed.QuestionRefused.self) {
+            try await feed.respond(item, request: request, option: TerminalApproval.allowAlways)
+        }
+        #expect(daemon.typed.isEmpty)
+    }
+
+    /// T45 review: the card offers Always allow only where the dialog has a lasting Yes row, read
+    /// before the card shows; Claude Code's edit dialog says it as "Yes, allow all edits during
+    /// this session", and a tap there types its `2`.
+    @Test func theCardOffersAlwaysAllowOnlyWhereTheDialogHasIt() async throws {
+        let edit = #"{"harness":"claude","tool":"Edit","target":"/Users/me/src/main.rs"}"#
+        let screen = "\(Self.rule)\n Edit file\n src/main.rs\n Do you want to make this edit to main.rs?\n ❯ 1. Yes\n"
+            + "   2. Yes, allow all edits during this session (shift+tab)\n   3. No, and tell Claude what to do differently (esc)\n"
+            + " Esc to cancel · Tab to amend"
+        let (store, feed, daemon) = Self.make(rows: [Self.row(approval: edit)])
+        daemon.screen = screen
+        feed.treeChanged(TerminalFeedTests.tree(), macID: "mac", connection: TerminalFeedTests.connection)
+        await TerminalFeedTests.settle { store.items.count == 1 }
+        guard let item = store.item(id: "term-mac-ntf_7"), case .permission(let request) = item.kind else {
+            Issue.record("no permission card")
+            return
+        }
+        #expect(request.options.map(\.name) == ["Allow once", "Always allow", "Deny"])
+        try await feed.respond(item, request: request, option: TerminalApproval.allowAlways)
+        #expect(daemon.typed.map(\.1) == ["2"])
+
+        // A dialog whose second row is No, or a Yes that grants nothing lasting: Allow once and Deny.
+        for second in ["2. No", "2. Yes, and switch to auto mode · auto mode handles these prompts for you"] {
+            let (store, feed, daemon) = Self.make(rows: [Self.row()])
+            daemon.screen = Self.screen.replacingOccurrences(of: "2. Yes, and don't ask again for mkdir and touch commands in /tmp/x",
+                                                             with: second)
+            feed.treeChanged(TerminalFeedTests.tree(), macID: "mac", connection: TerminalFeedTests.connection)
+            await TerminalFeedTests.settle { store.items.count == 1 }
+            guard case .permission(let request) = store.item(id: "term-mac-ntf_7")?.kind else {
+                Issue.record("no permission card for \(second)")
+                continue
+            }
+            #expect(request.options.map(\.name) == ["Allow once", "Deny"], "\(second)")
+        }
+    }
+
+    /// Each lasting Yes row Claude Code writes, as the Mac reads it (cmux-tui `tabs_approval.rs`).
+    @Test func theLastingRowsAreTheMacs() {
+        for row in ["Yes, and don't ask again for mkdir commands in /tmp/x", "Yes, allow all edits during this session (shift+tab)",
+                    "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session",
+                    "Yes, and don't ask again for this command (a)"] {
+            #expect(TerminalApprovalKeys.isLastingYes(row), "\(row)")
+        }
+        for row in ["Yes", "No", "No, and tell Claude what to do differently (esc)",
+                    "Yes, and switch to auto mode · auto mode handles these prompts for you"] {
+            #expect(!TerminalApprovalKeys.isLastingYes(row), "\(row)")
+        }
+    }
+
     /// An approval its dialog cannot be told by (no command, no file) keeps "Answer in Terminal";
     /// a file approval is told by its file name, as Claude Code shows it.
     @Test func onlyAnApprovalItsDialogNamesGetsButtons() async {
@@ -128,6 +200,7 @@ import Testing
             return
         }
         struct Down: Error {}
+        daemon.reads = 0
         feed.request = { command, params, _ in
             if command == "list-notifications" { throw Down() }
             return daemon.respond(command, params)

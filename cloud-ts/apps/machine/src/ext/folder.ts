@@ -11,15 +11,15 @@ import { type BlobIO, git, sha256 } from "../../../../packages/client/src/move-g
 /** Where a move keeps the state both sides agree on (move-git.ts). */
 const MOVE_REF = "refs/cmux/move";
 import { controlBlobs } from "./move.ts";
-import { projectFolder, projectionChanged, unprojectAll } from "./projection.ts";
+import { chatFolderPath } from "./home-path.ts";
+import { projectFolder, projectionChanged, projectionPark, projectionUnpark, showAgain, unprojectAll } from "./projection.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 // The machine's half of a folder start (protocol/src/ext/folder.ts): fetch the folder's chunks
 // from the control plane over HTTP, a few at a time, and stream them into `git index-pack` or
-// `tar -xz` as they arrive. The folder is made under ~/chats/folders/<session>/<name>, and that
-// path is the session's cwd.
-
-const safe = (s: string) => s.replace(/[^A-Za-z0-9._ -]/g, "-").replace(/^[.\s]+/, "") || "folder";
+// `tar -xz` as they arrive. The folder is made at its path from home on the person's computer
+// (`~/manaflow/site` there is `~/manaflow/site` here) when the machine has that path free, else
+// under ~/chats/folders/<session>/<name> (home-path.ts); that path is the session's cwd.
 
 /** Feed a stored file's chunks, in order, to a process's stdin; `parallel` fetches run ahead. */
 async function pipeChunks(io: BlobIO, ref: BlobRef, cmd: string[], cwd: string, parallel = 6): Promise<void> {
@@ -93,14 +93,22 @@ export async function restoreFolder(m: FolderManifest, dest: string, io: BlobIO)
 
 async function restore(b: MachineFolderRestoreRequest, api: MachineApi): Promise<MachineFolderRestoreResponse> {
   const t0 = performance.now();
-  const name = safe(b.manifest.name);
-  const dest = join(api.chatsDir, "folders", safe(b.sessionId), name);
+  // At the folder's path from home, as on the person's computer, when the machine has it free (home-path.ts).
+  const dest = chatFolderPath({ home: api.home, chatsDir: api.chatsDir, sessionId: b.sessionId, name: b.manifest.name, from: b.manifest.home });
   await restoreFolder(b.manifest, dest, controlBlobs());
   return { cwd: dest, ms: Math.round(performance.now() - t0) };
 }
 
+/** The folders shown from the person's computer being shown again after the agent started anew (projection.ts `showAgain`). */
+let again: Promise<unknown> = Promise.resolve();
+
 export const folder: MachineExt = {
   ns: FOLDER_NS,
+  init(api) {
+    if (process.platform === "linux") again = showAgain(api).catch(() => {});
+  },
+  // A session whose folder is one of those starts in it only once it is there again.
+  ready: () => again.then(() => {}),
   async handle(msg: Ext, api: MachineApi) {
     if (msg.type === "restore") return api.reply(msg, await restore(msg.body as MachineFolderRestoreRequest, api));
     // A folder too big to copy: shown from the person's computer as it is read (projection.ts).
@@ -109,7 +117,13 @@ export const folder: MachineExt = {
     if (msg.type === "changed") return projectionChanged((msg.body as { id?: unknown })?.id);
     if (msg.id) api.reply(msg, { error: `unknown folder request ${msg.type}` });
   },
+  park() {
+    projectionPark();
+  },
+  unpark() {
+    projectionUnpark();
+  },
   shutdown() {
-    void unprojectAll();
+    return unprojectAll();
   },
 };

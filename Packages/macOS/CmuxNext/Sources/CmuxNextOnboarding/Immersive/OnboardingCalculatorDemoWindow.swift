@@ -1,13 +1,13 @@
 import AppKit
+import CmuxAgentCursorKit
 import CmuxNextDesign
-import CoreText
 import QuartzCore
 
 /// Pixel-faithful macOS Tahoe Dark Calculator floating demo window for Beat 3 (`@computer-use`),
-/// driven by an authentic cmux Computer Use pointer with curved-arc 120Hz CoreAnimation glides,
-/// velocity-coupled rotational banking, tactile key presses, live readout updates, click ripples,
-/// and synced `mouse-click.wav` SFX. Completely self-contained (zero real OS permissions or real
-/// Calculator.app side effects).
+/// driven by the shared `AgentCursorKite` (`CmuxAgentCursorKit`) pointer used by Browser Use and
+/// desktop Computer Use, with critically damped CoreAnimation glides, comet trail, click ripples,
+/// tactile key presses, live readout updates, and synced `mouse-click.wav` SFX. Completely
+/// self-contained (zero real OS permissions or real Calculator.app side effects).
 @MainActor
 final class OnboardingCalculatorDemoController {
     private var window: NSWindow?
@@ -17,8 +17,8 @@ final class OnboardingCalculatorDemoController {
 
     static let cardWidth: CGFloat = 254
     static let cardHeight: CGFloat = 436
-    static let padX: CGFloat = 68
-    static let padY: CGFloat = 56
+    static let padX: CGFloat = 96
+    static let padY: CGFloat = 64
     static var windowSize: NSSize {
         NSSize(width: cardWidth + padX * 2, height: cardHeight + padY * 2)
     }
@@ -96,7 +96,7 @@ final class OnboardingCalculatorDemoController {
         card.setPresentation(opacity: 0, scale: 0.92, duration: 0)
         container.addSubview(card)
 
-        let scale = max(win.backingScaleFactor, NSScreen.main?.backingScaleFactor ?? 2)
+        let scale = max(win.backingScaleFactor, WindowlessScale.current ?? 2)
         let overlay = CalculatorCursorOverlayView(frame: bounds, scale: scale)
         overlay.autoresizingMask = [.width, .height]
         container.addSubview(overlay)
@@ -116,34 +116,35 @@ final class OnboardingCalculatorDemoController {
         await OnboardingClock.pause(milliseconds: 260)
         guard !Task.isCancelled, window === win else { return false }
 
-        // Place & fade in the cmux Computer Use pointer on the left edge (gliding in from Agent Chat)
-        overlay.place(at: CGPoint(x: 16, y: 214))
-        overlay.setCursorOpacity(1, duration: 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+        // Place & fade in the shared cmux AgentCursorKite pointer on the left edge (gliding in from Agent Chat)
+        overlay.place(at: CGPoint(x: 24, y: Self.padY + 158))
+        overlay.setCursorOpacity(1, duration: reduced ? 0 : 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
 
         // Exact calculation matching the macOS Tahoe Calculator screenshot: 1,283 × 213 = 273,279
-        let steps: [(key: String, display: String, expr: String, op: String?, glideMs: Int, dwellMs: Int)] = [
-            ("1", "1",         "",          nil, 310, 110),
-            ("2", "12",        "",          nil, 230, 105),
-            ("8", "128",       "",          nil, 275, 110),
-            ("3", "1,283",     "",          nil, 285, 125),
-            ("×", "1,283×",    "",          "×", 270, 165),
-            ("2", "1,283×2",   "",          nil, 290, 110),
-            ("1", "1,283×21",  "",          nil, 230, 110),
-            ("3", "1,283×213", "",          nil, 260, 210),
-            ("=", "273,279",   "1,283×213", nil, 280, 180),
+        let steps: [(key: String, display: String, expr: String, op: String?, dwellMs: Int)] = [
+            ("1", "1",         "",          nil, 110),
+            ("2", "12",        "",          nil, 105),
+            ("8", "128",       "",          nil, 110),
+            ("3", "1,283",     "",          nil, 125),
+            ("×", "1,283×",    "",          "×", 165),
+            ("2", "1,283×2",   "",          nil, 110),
+            ("1", "1,283×21",  "",          nil, 110),
+            ("3", "1,283×213", "",          nil, 210),
+            ("=", "273,279",   "1,283×213", nil, 180),
         ]
 
-        for (index, step) in steps.enumerated() {
+        let animated = !reduced
+        for step in steps {
             guard !Task.isCancelled, window === win else { return false }
             let target = Self.keyCenters[step.key] ?? CGPoint(x: Self.padX + 120, y: Self.padY + 260)
-            let glideSec = Double(step.glideMs) / 1000.0
-            overlay.glide(to: target, duration: glideSec, arcBias: index.isMultiple(of: 2) ? -1 : 1)
-            await OnboardingClock.pause(milliseconds: step.glideMs)
+            let glideSec = overlay.glide(to: target, animated: animated, speed: 1.15)
+            let waitMs = animated ? max(120, Int(round(glideSec * 1000))) : 90
+            await OnboardingClock.pause(milliseconds: waitMs)
             guard !Task.isCancelled, window === win else { return false }
 
-            // Press key + trigger ripple + dart micro-press + play real mouse-click.wav SFX
+            // Press key + trigger real AgentCursorKite ripple & squish + play real mouse-click.wav SFX
             card.setKeyState(pressedKeyID: step.key, activeOperatorID: card.activeOperatorID)
-            overlay.pulseClick()
+            overlay.pulseClick(animated: animated)
             onClick()
 
             await OnboardingClock.pause(milliseconds: 55)
@@ -159,14 +160,14 @@ final class OnboardingCalculatorDemoController {
         }
 
         guard !Task.isCancelled, window === win else { return false }
-        // Glide pointer gracefully off the `=` key with a gentle bank and fade out while result stays visible
+        // Glide pointer gracefully off the `=` key and fade out while result stays visible
         let exitPt = CGPoint(
-            x: (Self.keyCenters["="]?.x ?? 260) + 32,
+            x: (Self.keyCenters["="]?.x ?? 260) + 28,
             y: (Self.keyCenters["="]?.y ?? 420) - 22
         )
-        overlay.glide(to: exitPt, duration: 0.30, arcBias: -1) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        overlay.setCursorOpacity(0, duration: 0.28) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        await OnboardingClock.pause(milliseconds: 300)
+        let exitSec = overlay.glide(to: exitPt, animated: animated, speed: 1.15)
+        overlay.setCursorOpacity(0, duration: reduced ? 0 : max(0.24, exitSec)) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+        await OnboardingClock.pause(milliseconds: animated ? max(260, Int(round(exitSec * 1000))) : 120)
         return !Task.isCancelled && window === win
     }
 
@@ -183,6 +184,7 @@ final class OnboardingCalculatorDemoController {
         cursorOverlay = nil
         cardView = nil
         if !animated {
+            overlay?.invalidate()
             win.orderOut(nil)
             window = nil
             return
@@ -192,6 +194,7 @@ final class OnboardingCalculatorDemoController {
         card?.setPresentation(opacity: 0, scale: 0.94, duration: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
         Task {
             await OnboardingClock.pause(milliseconds: 190)
+            overlay?.invalidate()
             win.orderOut(nil)
         }
     }
@@ -426,58 +429,16 @@ private final class OnboardingCalculatorDemoCardView: NSView {
     }
 }
 
-/// Native CoreAnimation cursor overlay matching `AgentCursorLayer` (`name == "cmux"`,
-/// `isBrandGradient == true`) pixel-for-pixel, with 120Hz curved-arc glides, velocity-coupled
-/// aerodynamic rotational banking, subtle spring settle, tactile click press-dip, and a level
-/// dark-glass `"cmux"` capsule that trails with light physical inertia.
+/// Hosts the shared `AgentCursorKite` (`CmuxAgentCursorKit`) — the exact same cursor Browser Use
+/// and desktop Computer Use render — over the floating Calculator demo card.
 @MainActor
 private final class CalculatorCursorOverlayView: NSView {
     override var isFlipped: Bool { true }
 
-    private let root = CALayer()
-    private let heading = CALayer()
-    private let arrowOutline = CAShapeLayer()
-    private let arrowSheen = CAGradientLayer()
-    private let ripple = CAShapeLayer()
-    private let nameTag = CALayer()
-    private let nameText = CATextLayer()
-    private let nameRim = CAGradientLayer()
-
-    private static let tagRestingOffset = CGPoint(x: 7, y: 14)
-    private static let brandBlue = CGColor(srgbRed: 0x24 / 255.0, green: 0x84 / 255.0, blue: 1.0, alpha: 1.0)
-
-    private static let arrowPath: CGPath = {
-        let corners: [(CGPoint, CGFloat)] = [
-            (CGPoint(x: 0, y: 0), 1.3),
-            (CGPoint(x: 14.5, y: 15), 1.6),
-            (CGPoint(x: 4.5, y: 11.25), 2.0),
-            (CGPoint(x: 0, y: 21), 1.6),
-        ]
-        let cg = CGMutablePath()
-        let count = corners.count
-        let last = corners[count - 1].0
-        let first = corners[0].0
-        cg.move(to: CGPoint(x: (last.x + first.x) / 2, y: (last.y + first.y) / 2))
-        for index in 0..<count {
-            let (point, radius) = corners[index]
-            let previous = corners[(index + count - 1) % count].0
-            let next = corners[(index + 1) % count].0
-            let toPrevious = hypot(previous.x - point.x, previous.y - point.y)
-            let toNext = hypot(next.x - point.x, next.y - point.y)
-            let cosine = ((previous.x - point.x) * (next.x - point.x) + (previous.y - point.y) * (next.y - point.y)) / (toPrevious * toNext)
-            let half = acos(max(-1, min(1, cosine))) / 2
-            let reach = min(radius / tan(half), 0.45 * toPrevious, 0.45 * toNext)
-            cg.addArc(tangent1End: point, tangent2End: next, radius: reach * tan(half))
-        }
-        cg.closeSubpath()
-        let box = cg.boundingBoxOfPath
-        var place = CGAffineTransform(translationX: -box.minX, y: -box.minY)
-        return cg.copy(using: &place) ?? cg
-    }()
-
-    private var currentTip: CGPoint = .zero
+    private let kite: AgentCursorKite
 
     init(frame: NSRect, scale: CGFloat) {
+        kite = AgentCursorKite(yDown: true, scale: scale)
         super.init(frame: frame)
         wantsLayer = true
         let host = CALayer()
@@ -486,345 +447,43 @@ private final class CalculatorCursorOverlayView: NSView {
         host.contentsScale = scale
         layer = host
 
-        root.bounds = CGRect(x: 0, y: 0, width: 1, height: 1)
-        root.anchorPoint = .zero
-        root.opacity = 0
-
-        heading.bounds = CGRect(x: 0, y: 0, width: 1, height: 1)
-        heading.anchorPoint = .zero
-
-        // Brand-gradient dart (`#38D6FF -> #2484FF -> #305BFF`, tip at (0, 0))
-        arrowOutline.path = Self.arrowPath
-        arrowOutline.fillColor = Self.brandBlue
-        arrowOutline.strokeColor = nil
-        arrowOutline.shadowColor = CGColor(gray: 0, alpha: 1)
-        arrowOutline.shadowOpacity = 0.34
-        arrowOutline.shadowRadius = 4.0
-        arrowOutline.shadowOffset = CGSize(width: 0, height: 2)
-
-        let box = Self.arrowPath.boundingBoxOfPath
-        arrowSheen.frame = box
-        arrowSheen.colors = [
-            CGColor(srgbRed: 0x38 / 255.0, green: 0xD6 / 255.0, blue: 1.0, alpha: 1.0),
-            CGColor(srgbRed: 0x24 / 255.0, green: 0x84 / 255.0, blue: 1.0, alpha: 1.0),
-            CGColor(srgbRed: 0x30 / 255.0, green: 0x5B / 255.0, blue: 1.0, alpha: 1.0),
-        ]
-        arrowSheen.locations = [0.0, 0.52, 1.0]
-        arrowSheen.startPoint = CGPoint(x: 0, y: 0)
-        arrowSheen.endPoint = CGPoint(x: 1, y: 1)
-        let sheenMask = CAShapeLayer()
-        var toSheen = CGAffineTransform(translationX: -box.minX, y: -box.minY)
-        sheenMask.path = Self.arrowPath.copy(using: &toSheen)
-        arrowSheen.mask = sheenMask
-
-        // Click ripple centered at tip (0, 0)
-        ripple.path = CGPath(ellipseIn: CGRect(x: -10, y: -10, width: 20, height: 20), transform: nil)
-        ripple.fillColor = Self.brandBlue.copy(alpha: 0.30)
-        ripple.strokeColor = Self.brandBlue.copy(alpha: 0.60)
-        ripple.lineWidth = 1.0
-        ripple.opacity = 0
-
-        // Exact `22pt` dark glass `"cmux"` capsule at `(7, 14)` from tip
-        let fontSize: CGFloat = 11
-        let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, fontSize, nil)
-            ?? CTFontCreateWithName("Helvetica-Bold" as CFString, fontSize, nil)
-        let textWidth: CGFloat = {
-            let attrs = [kCTFontAttributeName as String: font] as CFDictionary
-            guard let attrStr = CFAttributedStringCreate(nil, "cmux" as CFString, attrs) else { return 30 }
-            return ceil(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(attrStr), nil, nil, nil))
-        }()
-        let padding: CGFloat = 10
-        let pillH: CGFloat = 22
-        let pillW = textWidth + padding * 2
-        let pillBounds = CGRect(x: 0, y: 0, width: pillW, height: pillH)
-
-        nameTag.anchorPoint = .zero
-        nameTag.bounds = pillBounds
-        nameTag.position = Self.tagRestingOffset
-        nameTag.cornerCurve = .continuous
-        nameTag.cornerRadius = pillH * 0.5
-        nameTag.backgroundColor = CGColor(srgbRed: 0x11 / 255.0, green: 0x13 / 255.0, blue: 0x18 / 255.0, alpha: 0.90)
-        nameTag.shadowColor = CGColor(gray: 0, alpha: 1)
-        nameTag.shadowOpacity = 0.34
-        nameTag.shadowRadius = 7
-        nameTag.shadowOffset = CGSize(width: 0, height: 3)
-
-        nameRim.frame = pillBounds
-        nameRim.startPoint = CGPoint(x: 0.5, y: 0)
-        nameRim.endPoint = CGPoint(x: 0.5, y: 1)
-        nameRim.colors = [
-            CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.28),
-            CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.08),
-        ]
-        let rimStroke = CAShapeLayer()
-        rimStroke.frame = pillBounds
-        rimStroke.fillColor = nil
-        rimStroke.strokeColor = CGColor(gray: 0, alpha: 1)
-        rimStroke.lineWidth = 1.0 / scale
-        let inset = pillBounds.insetBy(dx: rimStroke.lineWidth * 0.5, dy: rimStroke.lineWidth * 0.5)
-        let insetRadius = min(inset.width, inset.height) * 0.5
-        rimStroke.path = CGPath(roundedRect: inset, cornerWidth: insetRadius, cornerHeight: insetRadius, transform: nil)
-        nameRim.mask = rimStroke
-        nameTag.addSublayer(nameRim)
-
-        let lineHeight = ceil(fontSize * 1.3)
-        nameText.font = font
-        nameText.fontSize = fontSize
-        nameText.foregroundColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.94)
-        nameText.alignmentMode = .center
-        nameText.contentsScale = scale
-        nameText.frame = CGRect(x: padding, y: (pillH - lineHeight) * 0.5, width: pillW - padding * 2, height: lineHeight)
-        nameText.string = "cmux"
-        nameTag.addSublayer(nameText)
-
-        heading.addSublayer(ripple)
-        heading.addSublayer(arrowOutline)
-        heading.addSublayer(arrowSheen)
-        root.addSublayer(heading)
-        root.addSublayer(nameTag)
-        host.addSublayer(root)
+        kite.label = "cmux"
+        kite.root.opacity = 0
+        host.addSublayer(kite.root)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     func place(at point: CGPoint) {
-        currentTip = point
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        root.removeAnimation(forKey: "calcCursor.glide")
-        heading.removeAnimation(forKey: "calcCursor.heading")
-        nameTag.removeAnimation(forKey: "calcCursor.tagLag")
-        root.position = point
-        heading.transform = CATransform3DIdentity
-        nameTag.position = Self.tagRestingOffset
-        CATransaction.commit()
+        kite.place(at: point)
     }
 
     func setCursorOpacity(_ opacity: Float, duration: CFTimeInterval) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let anim = CABasicAnimation(keyPath: "opacity") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        anim.fromValue = root.presentation()?.opacity ?? root.opacity
-        anim.toValue = opacity
-        anim.duration = duration
-        anim.timingFunction = CAMediaTimingFunction(name: .easeOut) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        root.opacity = opacity
-        root.add(anim, forKey: "calcCursor.opacity")
+        if duration > 0.001 {
+            let anim = CABasicAnimation(keyPath: "opacity") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+            anim.fromValue = kite.root.presentation()?.opacity ?? kite.root.opacity
+            anim.toValue = opacity
+            anim.duration = duration
+            anim.timingFunction = CAMediaTimingFunction(name: .easeOut) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+            kite.root.add(anim, forKey: "calcCursor.opacity")
+        }
+        kite.root.opacity = opacity
         CATransaction.commit()
     }
 
-    func glide(to target: CGPoint, duration: CFTimeInterval, arcBias: Double) {
-        let start = currentTip
-        currentTip = target
-        let dx = Double(target.x - start.x)
-        let dy = Double(target.y - start.y)
-        let dist = hypot(dx, dy)
-        guard dist > 0.5, duration > 0.01 else {
-            place(at: target)
-            return
-        }
-
-        let dt = 1.0 / 120.0
-        let totalTicks = max(14, Int((duration / dt).rounded()))
-        let travelTicks = max(10, Int((Double(totalTicks) * 0.78).rounded()))
-
-        // Subtle curved Bezier bow perpendicular to travel so the pointer sweeps naturally across keys.
-        let nx = -dy / dist
-        let ny = dx / dist
-        let arcSign = abs(dx) >= abs(dy) ? (dx >= 0 ? -1.0 : 1.0) : arcBias
-        let bow = min(13.0, max(5.5, dist * 0.105)) * arcSign
-
-        var points: [CGPoint] = []
-        points.reserveCapacity(totalTicks + 1)
-        points.append(start)
-
-        // Travel segment: smootherstep progress + gentle perpendicular sine arc
-        for tick in 1...travelTicks {
-            let u = Double(tick) / Double(travelTicks)
-            let s = u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
-            let arc = sin(.pi * s) * bow
-            let x = Double(start.x) + dx * s + nx * arc
-            let y = Double(start.y) + dy * s + ny * arc
-            points.append(CGPoint(x: x, y: y))
-        }
-
-        // Arrival cushion: crisp underdamped positional spring settle (~1.5-2.5pt soft cushion onto key center)
-        let settleTicks = max(1, totalTicks - travelTicks)
-        let lastTravelPt = points[travelTicks]
-        let prevTravelPt = points[max(0, travelTicks - 1)]
-        var ox = 0.0
-        var oy = 0.0
-        var svx = Double(lastTravelPt.x - prevTravelPt.x) / dt * 0.24
-        var svy = Double(lastTravelPt.y - prevTravelPt.y) / dt * 0.24
-        for tick in 1...settleTicks {
-            let sub = dt / 4.0
-            for _ in 0..<4 {
-                svx += (-420.0 * ox - 23.0 * svx) * sub
-                svy += (-420.0 * oy - 23.0 * svy) * sub
-                ox += svx * sub
-                oy += svy * sub
-            }
-            let fadeOut = tick >= settleTicks - 3
-                ? 1.0 - Double(tick - (settleTicks - 3)) / 3.0
-                : 1.0
-            points.append(CGPoint(
-                x: Double(target.x) + ox * max(0, fadeOut),
-                y: Double(target.y) + oy * max(0, fadeOut)
-            ))
-        }
-        points[points.count - 1] = target
-
-        // Full travel-pointing dart rotation (shortest signed arc, smooth turn-in and softer
-        // spring settle back to resting posture — exact match with Browser Use) + subtle tag inertia.
-        let restingHeading = 63.0 * .pi / 180.0
-        let travelDir = atan2(dy, dx)
-        @inline(__always)
-        func shortestSignedAngle(_ raw: Double) -> Double {
-            var a = raw.truncatingRemainder(dividingBy: 2.0 * .pi)
-            if a > .pi { a -= 2.0 * .pi }
-            if a < -.pi { a += 2.0 * .pi }
-            return a
-        }
-
-        let sampleCount = points.count - 1
-        var rotations: [Double] = []
-        rotations.reserveCapacity(points.count)
-        var tagPositions: [CGPoint] = []
-        tagPositions.reserveCapacity(points.count)
-
-        var angle = 0.0
-        var omega = 0.0
-        var tagLagX = 0.0
-        var tagLagY = 0.0
-        var tagVelX = 0.0
-        var tagVelY = 0.0
-
-        rotations.append(0.0)
-        tagPositions.append(Self.tagRestingOffset)
-
-        let featherStart = max(travelTicks, Int(Double(sampleCount) * 0.88))
-        for i in 1...sampleCount {
-            let vx = Double(points[i].x - points[i - 1].x) / dt
-            let vy = Double(points[i].y - points[i - 1].y) / dt
-            let speed = hypot(vx, vy)
-
-            let targetAngle: Double
-            let targetLagX: Double
-            let targetLagY: Double
-            if i <= travelTicks {
-                let u = Double(i) / Double(travelTicks)
-                let dir = speed > 18 ? atan2(vy, vx) : travelDir
-                let fullTurn = shortestSignedAngle(dir + .pi - restingHeading)
-                let rampIn = min(1.0, u / 0.18)
-                let smoothIn = rampIn * rampIn * (3.0 - 2.0 * rampIn)
-                let rampOut = u <= 0.78 ? 1.0 : max(0.0, 1.0 - (u - 0.78) / 0.22)
-                let smoothOut = rampOut * rampOut * (3.0 - 2.0 * rampOut)
-                targetAngle = fullTurn * smoothIn * smoothOut
-                targetLagX = max(-2.4, min(2.4, -vx * 0.0024))
-                targetLagY = max(-2.0, min(2.0, -vy * 0.0020))
-            } else {
-                targetAngle = 0.0
-                targetLagX = 0.0
-                targetLagY = 0.0
-            }
-
-            let sub = dt / 4.0
-            for _ in 0..<4 {
-                let err = shortestSignedAngle(targetAngle - angle)
-                let acc = 210.0 * err - 19.0 * omega
-                omega += acc * sub
-                angle += omega * sub
-
-                tagVelX += (260.0 * (targetLagX - tagLagX) - 20.0 * tagVelX) * sub
-                tagVelY += (260.0 * (targetLagY - tagLagY) - 20.0 * tagVelY) * sub
-                tagLagX += tagVelX * sub
-                tagLagY += tagVelY * sub
-            }
-
-            if i >= featherStart, sampleCount > featherStart {
-                let blend = Double(i - featherStart) / Double(sampleCount - featherStart)
-                let smooth = blend * blend * (3.0 - 2.0 * blend)
-                rotations.append(angle + shortestSignedAngle(-angle) * smooth)
-                tagPositions.append(CGPoint(
-                    x: Self.tagRestingOffset.x + tagLagX * (1.0 - smooth),
-                    y: Self.tagRestingOffset.y + tagLagY * (1.0 - smooth)
-                ))
-            } else {
-                rotations.append(angle)
-                tagPositions.append(CGPoint(
-                    x: Self.tagRestingOffset.x + tagLagX,
-                    y: Self.tagRestingOffset.y + tagLagY
-                ))
-            }
-        }
-        rotations[sampleCount] = 0.0
-        tagPositions[sampleCount] = Self.tagRestingOffset
-
-        let keyTimes = (0...sampleCount).map { NSNumber(value: Double($0) / Double(sampleCount)) }
-
-        let posAnim = CAKeyframeAnimation(keyPath: "position") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        posAnim.values = points.map { NSValue(point: $0) }
-        posAnim.keyTimes = keyTimes
-        posAnim.duration = duration
-        posAnim.calculationMode = .linear
-
-        let rotAnim = CAKeyframeAnimation(keyPath: "transform") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        rotAnim.values = rotations.map { NSValue(caTransform3D: CATransform3DMakeRotation($0, 0, 0, 1)) }
-        rotAnim.keyTimes = keyTimes
-        rotAnim.duration = duration
-        rotAnim.calculationMode = .linear
-
-        let tagAnim = CAKeyframeAnimation(keyPath: "position") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        tagAnim.values = tagPositions.map { NSValue(point: $0) }
-        tagAnim.keyTimes = keyTimes
-        tagAnim.duration = duration
-        tagAnim.calculationMode = .linear
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        root.position = target
-        heading.transform = CATransform3DIdentity
-        nameTag.position = Self.tagRestingOffset
-        root.add(posAnim, forKey: "calcCursor.glide")
-        heading.add(rotAnim, forKey: "calcCursor.heading")
-        nameTag.add(tagAnim, forKey: "calcCursor.tagLag")
-        CATransaction.commit()
+    @discardableResult
+    func glide(to target: CGPoint, animated: Bool, speed: Double) -> CFTimeInterval {
+        kite.glide(to: target, animated: animated, speed: speed)
     }
 
-    func pulseClick() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+    func pulseClick(animated: Bool) {
+        kite.ripple(button: "left", count: 1, animated: animated, speed: 1.0)
+    }
 
-        // Exact `#2484FF` expanding ripple (matching `AgentCursorLayer.pulse()`)
-        let scaleAnim = CABasicAnimation(keyPath: "transform.scale") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        scaleAnim.fromValue = 0.4
-        scaleAnim.toValue = 1.6
-        scaleAnim.duration = 0.25 // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        scaleAnim.timingFunction = CAMediaTimingFunction(name: .easeOut) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        ripple.transform = CATransform3DMakeScale(1.6, 1.6, 1.0)
-        ripple.add(scaleAnim, forKey: "calcCursor.rippleScale")
-
-        let opacityAnim = CABasicAnimation(keyPath: "opacity") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        opacityAnim.fromValue = 0.9
-        opacityAnim.toValue = 0.0
-        opacityAnim.duration = 0.25 // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        opacityAnim.timingFunction = CAMediaTimingFunction(name: .easeOut) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        ripple.opacity = 0
-        ripple.add(opacityAnim, forKey: "calcCursor.rippleOpacity")
-
-        // Subtle tactile dart press-dip on click (scales dart slightly down and rebounds crisply)
-        let dip = CAKeyframeAnimation(keyPath: "transform.scale") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        dip.values = [1.0, 0.89, 1.02, 1.0]
-        dip.keyTimes = [0.0, 0.34, 0.76, 1.0]
-        dip.timingFunctions = [
-            CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.2, 1.0), // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-            CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0), // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-            CAMediaTimingFunction(name: .easeOut), // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        ]
-        dip.duration = 0.17 // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        heading.add(dip, forKey: "calcCursor.clickDip")
-
-        CATransaction.commit()
+    func invalidate() {
+        kite.invalidate()
     }
 }
