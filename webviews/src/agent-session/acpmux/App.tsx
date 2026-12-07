@@ -115,6 +115,7 @@ import {
   cloudPickShown,
   cloudStartPick,
   holdCloudAgentPick,
+  rememberedCloudAgentPick,
   dropCloudAgentPickForAdoption,
   localPickForCloud,
   useCloudAgentPicked,
@@ -146,13 +147,13 @@ import {
   cloudInference,
   includedNeedsConsent,
   includedOffer,
-  includedPreselected,
-  ownCloudLogin,
+  includedIsDefault,
   useCloudInference,
 } from "./cloudV2Inference";
 import { InferenceConsentHost } from "./InferenceConsentHost";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
 import { CLOUD_V2_PREWARM_KEEP_MS, CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
+import { CloudV2TypeWake } from "./cloudV2TypeWake";
 import { cloneFolderPickKept, githubFolder, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
@@ -162,6 +163,7 @@ import { shownTemplate } from "./newtab/templates";
 import { dismissNewTabBoot, markDocumentBecameChat } from "./newtab/bootHandoff";
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
+import { useNewTabViewShown } from "./newtab/viewShown";
 import { PendingPaneDraw } from "./paneSnapshotLane";
 import {
   FolderRecency,
@@ -716,6 +718,7 @@ import { type ForumRule, forumRules } from "./rulesNoticeModel";
 import { type SignIn, SignInContext, signedOutHarnesses } from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
+import { ModelSwitchCatalog } from "./modelSwitch";
 import { localAccountSignIn, loginFor } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
@@ -826,6 +829,7 @@ import {
   type RunMode,
 } from "./sandboxRun";
 import { cloudChatHintDue, cloudChatHintShown, useCloudChatHint, useCloudChatHintClaim } from "./cloudChatHintModel";
+import { includedZdrHintTimes, useIncludedZdrHintClosed } from "./includedZdrHintModel";
 import { withCloudMachineSummary } from "./cloudSummary";
 import { callNative } from "./callNative";
 import { nativeUnsentPrompts } from "./unsentPrompts";
@@ -838,6 +842,7 @@ import {
   copyShowsRunningTurn,
   noteDraftWaitEnd,
   promptMatchesChatSnapshot,
+  removeChatSnapshot,
   showsChatSnapshot,
   swapChatSnapshot,
   watchChatSnapshot,
@@ -862,8 +867,6 @@ import { dismissedRecapKeys, subscribeRecapDismissed } from "./conversation/reca
 import { ReadOnlyMemoryOfferRow } from "./rows/MemoryOfferRow";
 import { ReadOnlyPresetApprovalRow } from "./rows/PresetApprovalRow";
 import { MEMORY_OFFER } from "./conversation/memoryInbox";
-import { ReadOnlyPromptCoachRow } from "./rows/PromptCoachRow";
-import { PROMPT_COACH } from "./conversation/promptCoach";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
 import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
 import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
@@ -1474,6 +1477,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             value,
             CLOUD_V2_PREWARM_KEEP_MS,
           ) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
+      }),
+  );
+  // Typing in a Cloud v2 chat asks the bridge to wake its machine, if it sleeps (cloudV2TypeWake.ts).
+  const [cloudV2TypeWake] = useState(
+    () =>
+      new CloudV2TypeWake({
+        ask: (sessionId) => directClient.current?.cloudV2Hint(sessionId, CLOUD_V2_OPTION.wake, "typing"),
       }),
   );
   /// The Cloud v2 draft's start as it stands (a new machine of this size and agent), or false: not a Cloud draft,
@@ -4621,19 +4631,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const [registry, setRegistry] = useState<NativeRegistry>(defaultRegistry);
   /// For a transcript acting on nothing live (replay, read-only subagent): recaps draw no × (ReadOnlyRecapRow),
-  /// memory offers no Accept or Dismiss, prompt coach card no ×, preset approvals no Approve or Not now.
+  /// memory offers no Accept or Dismiss, preset approvals no Approve or Not now.
   const noDismissRegistry = useMemo(
     () => ({
       ...registry,
       recap: ReadOnlyRecapRow,
       [MEMORY_OFFER]: ReadOnlyMemoryOfferRow,
-      [PROMPT_COACH]: ReadOnlyPromptCoachRow,
       [PRESET_APPROVAL]: ReadOnlyPresetApprovalRow,
     }),
     [registry],
   );
   const [newTab, setNewTab] = useState<NewTabHost | undefined>(injectedNewTabContext);
-  const [newTabFixError, setNewTabFixError] = useState<string>();
   /// The New Tab page a queued start left, until that start opens a chat or fails (then it returns with
   /// `newTabStartFailure`, not the chat view's empty-chat hero).
   const startLeftNewTab = useRef<NewTabHost | undefined>(undefined);
@@ -4728,8 +4736,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [adoptNewTab],
   );
   const newTabGeneration = useNewTabAdoption(adoptForTab, currentNewTab);
-  // A Fix from a link's failure is that New Tab visit's: the next visit starts without it.
-  useEffect(() => setNewTabFixError(undefined), [newTabGeneration]);
   // `tabs.newTabApp` (newtab/NewTabAppSlot.tsx): a visit (adoption) whose extension slot failed to show
   // leaves it empty; the next Cmd-T retries, also on a spare keeping its screen.
   const [newTabAppGone, setNewTabAppGone] = useState<number>();
@@ -5430,32 +5436,23 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, []);
   const cloudIncluded = useCloudInference();
   const cloudIncludedOffer = cloudPicked && cloudV2On(snapshot.catalog) ? includedOffer(cloudIncluded) : undefined;
-  /// Whether the person has a model login of their own serving Cloud, for any agent (`cloud.setup.state`, the read
-  /// the Set up Cloud card's watch uses); undefined until it answers.
-  const [ownCloudModelLogin, setOwnCloudModelLogin] = useState<boolean | undefined>(undefined);
   const cloudV2Picked = cloudPicked && cloudV2On(snapshot.catalog);
   useEffect(() => {
     if (!cloudV2Picked) return;
     // Cloud was just picked (a press): the status is asked while that press still stands. With none (a page that
     // opened on Cloud) the ask is refused and the picker's own open asks again.
     void cloudInference.refresh();
-    let live = true;
-    void callNative<unknown>("cloud.setup.state", {}).then(
-      (answer) => live && setOwnCloudModelLogin(ownCloudLogin(answer)),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
   }, [cloudV2Picked]);
-  /// The included model is the new Cloud chat's model for a person with no model login of their own who picked
-  /// nothing on this page: held as the page's Cloud pick (never remembered: it is the backend's default, not theirs).
+  /// The included model is the new Cloud chat's model for everyone it is offered to, until they pick one for
+  /// Cloud themselves (`includedIsDefault`): held as the page's Cloud pick, never remembered (it is the backend's
+  /// default, not theirs). Before paint, so the chip never draws another agent first once the offer is known.
   const includedOfferId = cloudIncludedOffer?.id;
-  useEffect(() => {
-    if (!cloudIncludedOffer || !includedPreselected(cloudIncludedOffer, ownCloudModelLogin, cloudAgentPick())) return;
+  useLayoutEffect(() => {
+    if (!cloudIncludedOffer || !includedIsDefault(cloudIncludedOffer, cloudAgentPick() ?? rememberedCloudAgentPick()))
+      return;
     includedPreselectedHere.current = true;
     holdCloudAgentPick({ harness: cloudIncludedOffer.agent, model: cloudIncludedOffer.model }, { remember: false });
-  }, [includedOfferId, ownCloudModelLogin]);
+  }, [includedOfferId]);
   /// The person picked the included model themselves and it runs in shared-data mode they have not agreed to: the
   /// consent sheet asks at the pick. (The backend's own default is not their pick: its start asks instead.)
   const includedPreselectedHere = useRef(false);
@@ -5466,6 +5463,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudIncludedOffer !== undefined &&
     cloudAgentPicked?.harness === cloudIncludedOffer.agent &&
     cloudAgentPicked.model === cloudIncludedOffer.model;
+  /// The zero data retention hint over the composer (includedZdrHintModel.ts): how many times more included usage
+  /// shared-data mode gives, for a Cloud chat on the plan's included model; undefined when the hint does not show.
+  const includedZdrHintClosed = useIncludedZdrHintClosed();
+  const includedZdrTimes = includedZdrHintTimes({
+    cloud: cloudV2Picked || isCloudV2Chat(snapshot.summary),
+    tiers: cloudIncluded,
+    model: isCloudV2Chat(snapshot.summary)
+      ? (snapshot.summary?.model ?? undefined)
+      : cloudV2Picked && cloudAgentPicked?.model
+        ? `${cloudAgentPicked.harness}/${cloudAgentPicked.model}`
+        : undefined,
+    dismissed: includedZdrHintClosed,
+  });
   useEffect(() => {
     if (!includedPicked) {
       includedPreselectedHere.current = false;
@@ -8432,6 +8442,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (adoption: SessionAdoption) => {
       markDocumentBecameChat();
       dismissNewTabBoot();
+      // Drop any inert snapshot from a previous chat before switching this page to `adoption`.
+      removeChatSnapshot();
       // The tail the host sent with the event: the switch draws it with no round trip.
       keepAdoptedTail(adoption);
       directClient.current?.bindToSession(adoption.sessionId);
@@ -9931,7 +9943,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             cloudV2: { ...snapshot.summary.cloudV2, ...recalled },
           }
         : snapshot.summary;
-    const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2TerminalOpen(v2Summary, cloudV2Label) : undefined;
+    // For a terminal, `url` is the command it runs first (the App's `cloudTool:terminal|<session>|<command>`).
+    const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2TerminalOpen(v2Summary, cloudV2Label, url) : undefined;
     if (v2Terminal) {
       ignoreFailure(callNative("tab.open", v2Terminal));
       window.setTimeout(refreshTabState, 400);
@@ -9997,7 +10010,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A v2 chat's Terminal and Browser are its machine's: the App sends its own opens from this chat here
   // (cloudV2.ts CLOUD_V2_TOOL_COMMANDS), and they open as the header's buttons do.
   if (!quick && isCloudV2Chat(snapshot.summary)) {
-    commands[CLOUD_V2_TOOL_COMMANDS.terminal] = () => runSplitAction(HEADER_ACTIONS.terminal, undefined, "open");
+    // `run`: the command a New Tab page's Run in Terminal typed, for the machine's shell.
+    commands[CLOUD_V2_TOOL_COMMANDS.terminal] = (run?: string) =>
+      runSplitAction(HEADER_ACTIONS.terminal, undefined, "open", undefined, run);
     commands[CLOUD_V2_TOOL_COMMANDS.browser] = (url?: string) =>
       runSplitAction(HEADER_ACTIONS.browser, undefined, "open", undefined, url);
   }
@@ -10314,6 +10329,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (newTabStartPage === newTabGeneration ||
       ((sessionSelection?.state === "pending" || !snapshot.sessionId) && snapshot.rows.length === 0)) &&
     (handshaken || hostError === undefined);
+  useNewTabViewShown(showNewTab);
   // If `#nt-boot` was shown at parse time but this page ended up rendering a chat, host error,
   // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
   // never covers `#root`.
@@ -10927,12 +10943,22 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     [cloudChatIdentity, cloudTypingPrewarm, handshaken, newChatPrewarm, newTabFieldEdited, cloudV2Prewarm],
   );
+  /// The Cloud v2 chat on screen, once it has its thread (before that a start, not a wake, is what it waits for).
+  const cloudV2TypingChat = useRef<string | undefined>(undefined);
+  cloudV2TypingChat.current =
+    isCloudV2Chat(snapshot.summary) && snapshot.summary?.cloudV2?.machineId ? snapshot.sessionId : undefined;
   const onCloudTyping = useCallback(
     (text: string, sessionId?: string) => {
       // Local chats share this callback for multiplayer typing; only a durable session has a typing
       // event. A Cloud identity may lack its session during recovery, but its authenticated machine is
       // safe to wake.
       if (sessionId) postTyping(text, sessionId);
+      // A Cloud v2 chat: its machine, if it sleeps, is asked to wake at the first key. That is all of it here:
+      // the machine hints below are the first Cloud's.
+      if (cloudV2TypingChat.current) {
+        if (sessionId === cloudV2TypingChat.current) cloudV2TypeWake.typed(text, sessionId);
+        return;
+      }
       // A paused machine's chat never handshakes, so the prewarm below never ran: its first key hints
       // the machine (the host's rules debounce and re-pause an unused wake).
       if (!handshaken || reconnectingRef.current) {
@@ -10953,7 +10979,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         ...(sessionId ? { sessionID: sessionId } : {}),
       });
     },
-    [cloudChatIdentity, cloudTypingPrewarm, cloudWakeHint, handshaken],
+    [cloudChatIdentity, cloudTypingPrewarm, cloudWakeHint, handshaken, cloudV2TypeWake],
   );
   const cloudHintUsed = cloudHint.used;
   const onCloudMachinePicked = useCallback(
@@ -12234,6 +12260,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot,
     dictation,
     cloudHintShown,
+    includedZdrTimes: quick ? undefined : includedZdrTimes,
     showNewTab,
     composerModeRows,
     autoArrival: autoArrivalShown,
@@ -12540,8 +12567,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     </HostLineSlot>
   );
   // Pending Fork Conversation and its Cancel, in the dock and Quick Chat alike: Quick Chat's menu forks too (review of #36979).
+  // A model switch names the model it switches to: the held pick's, as the model menu labels it.
+  const switchingModel = heldForkPick
+    ? (snapshot.catalog
+        .find((harness) => harness.id === heldForkPick.harness)
+        ?.models.find((model) => model.id === heldForkPick.model)?.name ??
+      heldForkPick.model ??
+      heldForkPick.name)
+    : undefined;
   const forkPendingLine = snapshot.forkPending && (
-    <ForkPendingLine since={snapshot.forkPending.since} onCancel={() => directClient.current?.cancelFork()} />
+    <ForkPendingLine
+      since={snapshot.forkPending.since}
+      {...(snapshot.forkPending.switching ? { switching: switchingModel ? { model: switchingModel } : {} } : {})}
+      onCancel={() => directClient.current?.cancelFork()}
+    />
   );
   // The floating chat's compact bar shows working vs waiting on the user, and the reply's last line.
   let lastReply: (typeof snapshot.rows)[number] | undefined;
@@ -12852,7 +12891,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     pendingCommands,
     readSessionCommands,
     extensionCommands,
-    newTabFixError,
     newTabStartFailure,
     leaveNewTabForStart,
     newTabKnownProjects,
@@ -12875,7 +12913,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     showAllChats,
     setProjectDraft,
     shellRuns,
-    setNewTabFixError,
     harnessesPage,
     contextOpen,
     contextPage,
@@ -13020,7 +13057,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               <OpenBackgroundTasks.Provider value={quick ? undefined : openBackgroundTask}>
                 <ClaudeConnectContext.Provider value={modelConnect}>
                   <TranscriptRowsContext.Provider value={rowsRef}>
-                    <NoticeSlot>{pane}</NoticeSlot>
+                    <ModelSwitchCatalog.Provider value={catalog}>
+                      <NoticeSlot>{pane}</NoticeSlot>
+                    </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
                     <InferenceConsentHost />
                   </TranscriptRowsContext.Provider>

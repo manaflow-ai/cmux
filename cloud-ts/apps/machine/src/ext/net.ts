@@ -4,7 +4,8 @@
 // backpressure. SSH access is an authorized_keys line that expires by itself.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { connect, createServer, type Socket } from "node:net";
+import { lookup } from "node:dns/promises";
+import { connect, createServer, isIP, type Socket } from "node:net";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import type { Ext } from "@cloud-ts/protocol";
@@ -21,7 +22,6 @@ import { MachineStreams } from "../streams.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 const streams = new MachineStreams(NET_NS);
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
 const KEY_RE = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}$/;
 const MARK = "cloud-ts-expires:";
 
@@ -164,13 +164,72 @@ async function authorize(api: MachineApi, b: SshAuthorize): Promise<SshAuthorize
 
 // ---------- tunnels ----------
 
+/**
+ * Whether a tunnel may end at `ip`. Never the link-local range (169.254.0.0/16 and fe80::/10: the cloud's
+ * metadata service lives there), the unique-local IPv6 range some clouds serve metadata on (fc00::/7), the
+ * unspecified address, or multicast. Loopback only when the caller named it (`loopbackOk`): a public name that
+ * resolves to this machine's loopback is DNS rebinding.
+ */
+export function egressAllowed(ip: string, loopbackOk: boolean): boolean {
+  const kind = isIP(ip);
+  if (kind === 4) {
+    const [a = 0, b = 0] = ip.split(".").map(Number);
+    if (a === 127) return loopbackOk;
+    return !(a === 0 || (a === 169 && b === 254) || a >= 224);
+  }
+  if (kind !== 6) return false;
+  const v = ip.toLowerCase();
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
+  if (mapped) return egressAllowed(mapped[1]!, loopbackOk);
+  if (v === "::1") return loopbackOk;
+  if (v === "::" || /^fe[89ab]/.test(v) || /^f[cd]/.test(v) || v.startsWith("ff")) return false;
+  return true;
+}
+
+/** A host a tunnel names, as the name or address it is: lower case, no brackets, no trailing dot; nothing else. */
+export function tunnelHost(host: unknown): string | undefined {
+  if (typeof host !== "string") return undefined;
+  const h = host.trim().toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "");
+  if (!h || h.length > 253) return undefined;
+  return isIP(h) || /^[a-z0-9_]([a-z0-9_-]{0,62})(\.[a-z0-9_]([a-z0-9_-]{0,62}))*$/.test(h) ? h : undefined;
+}
+
+export type Resolve = (host: string) => Promise<string[]>;
+const dns: Resolve = async (host) => (await lookup(host, { all: true, verbatim: false })).map((a) => a.address);
+
+/**
+ * Where a tunnel to `host` connects: this machine's loopback for a loopback name, else the first address the
+ * machine's own resolver gives that a tunnel may end at. The name is resolved here and nowhere else, and the
+ * tunnel connects to the address that was checked. Throws in the machine's words for a host that is refused.
+ */
+export async function tunnelTarget(host: string | undefined, resolve: Resolve = dns): Promise<string> {
+  if (host === undefined) return "127.0.0.1";
+  const h = tunnelHost(host);
+  if (!h) throw new Error("bad host");
+  if (h === "localhost" || h.endsWith(".localhost")) return "127.0.0.1";
+  if (isIP(h)) {
+    if (!egressAllowed(h, true)) throw new Error(`tunnels do not go to ${h}`);
+    return h;
+  }
+  let addresses: string[];
+  try {
+    addresses = await resolve(h);
+  } catch {
+    throw new Error(`ENOTFOUND ${h}`);
+  }
+  const ok = addresses.find((a) => egressAllowed(a, false));
+  if (!ok) throw new Error(addresses.length ? `tunnels do not go to ${h} (${addresses[0]})` : `ENOTFOUND ${h}`);
+  return ok;
+}
+
 async function tcp(api: MachineApi, msg: Ext) {
   const b = msg.body as NetConnect;
-  const host = b.host ?? "127.0.0.1";
-  if (!LOOPBACK.has(host) && process.env.CLOUD_TS_NET_ANY_HOST !== "1") throw new Error("tunnels go to the machine's own ports only");
+  // A tunnel is its owner's (the control plane checks the machine is the caller's). It ends at one of this
+  // machine's ports, or, for the Cloud browser, wherever this machine's network reaches: names resolve here.
+  const target = await tunnelTarget(b.target === "ssh" ? undefined : b.host);
   const port = b.target === "ssh" ? (await ensureSshd(api)).port : Number(b.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("bad port");
-  const sock: Socket = connect(port, host === "localhost" ? "127.0.0.1" : host);
+  const sock: Socket = connect(port, target);
   sock.setNoDelay(true);
   let opened = false;
   let over = false;

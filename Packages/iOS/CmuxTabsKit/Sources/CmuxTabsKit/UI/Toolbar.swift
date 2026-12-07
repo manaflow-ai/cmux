@@ -4,14 +4,26 @@ import UIKit
 
 /// Frames of the three glass shapes for the current chrome state, in screen
 /// points.
-struct ToolbarLayout {
+///
+/// `safeLeading` and `safeTrailing` are the screen's side safe-area insets (iPhone Duo's
+/// vertical bar on one side; 0 on other iPhones): the bar lays out in the band between them,
+/// exactly as it does on a screen that band's width, so no control sits under a side bar.
+struct ToolbarLayout: Equatable {
     var back: CGRect
     var capsule: CGRect
     var right: CGRect
 
     static func make(metrics m: TabsKitTheme.Metrics, size: CGSize, safeTop: CGFloat = 0, safeBottom: CGFloat, keyboard: CGFloat,
                      bar: ChromeState.Bar, editing: Bool, splitBack: Bool, labelWidth: CGFloat, noBack: Bool = false,
-                     backExtra: CGFloat? = nil, leadingCorner: CGSize = .zero) -> ToolbarLayout {
+                     backExtra: CGFloat? = nil, leadingCorner: CGSize = .zero, safeLeading: CGFloat = 0,
+                     safeTrailing: CGFloat = 0) -> ToolbarLayout {
+        if safeLeading > 0 || safeTrailing > 0 {
+            let band = bandSize(size, safeLeading: safeLeading, safeTrailing: safeTrailing)
+            return make(metrics: m, size: band, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: bar,
+                        editing: editing, splitBack: splitBack, labelWidth: labelWidth, noBack: noBack, backExtra: backExtra,
+                        leadingCorner: bandCorner(leadingCorner, safeLeading: safeLeading))
+                .offsetBy(dx: safeLeading)
+        }
         if m.barEdge == .top {
             return makeTop(metrics: m, size: size, safeTop: safeTop, bar: bar, editing: editing, splitBack: splitBack,
                            labelWidth: labelWidth, noBack: noBack, backExtra: backExtra, leadingCorner: leadingCorner)
@@ -54,7 +66,12 @@ struct ToolbarLayout {
     /// software keyboard), or, with the controls at the top too (`controlsEdge`), one row under
     /// the bar, where the keyboard never reaches; with a bottom bar it sits one row above the bar.
     static func dock(metrics m: TabsKitTheme.Metrics, size: CGSize, safeTop: CGFloat = 0, safeBottom: CGFloat,
-                     keyboard: CGFloat, leadingCorner: CGSize = .zero) -> CGRect {
+                     keyboard: CGFloat, leadingCorner: CGSize = .zero, safeLeading: CGFloat = 0) -> CGRect {
+        if safeLeading > 0 {
+            return dock(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard,
+                        leadingCorner: bandCorner(leadingCorner, safeLeading: safeLeading))
+                .offsetBy(dx: safeLeading, dy: 0)
+        }
         let w = m.control + m.forwardExtra
         let rowY: CGFloat
         let x: CGFloat
@@ -121,6 +138,21 @@ struct ToolbarLayout {
         CollapsedPill.maxWidth(screenWidth: screenWidth, sideInset: m.sideInset, backWidth: backWidth, control: m.control,
                                gap: m.gap, padding: m.pillPadding)
     }
+
+    /// The screen less its side insets: the width the bar lays out in.
+    static func bandSize(_ size: CGSize, safeLeading: CGFloat, safeTrailing: CGFloat) -> CGSize {
+        CGSize(width: max(0, size.width - safeLeading - safeTrailing), height: size.height)
+    }
+
+    /// The window's top-leading corner as the band sees it: the part of it past the leading inset.
+    static func bandCorner(_ corner: CGSize, safeLeading: CGFloat) -> CGSize {
+        CGSize(width: max(0, corner.width - safeLeading), height: corner.height)
+    }
+
+    func offsetBy(dx: CGFloat) -> ToolbarLayout {
+        ToolbarLayout(back: back.offsetBy(dx: dx, dy: 0), capsule: capsule.offsetBy(dx: dx, dy: 0),
+                      right: right.offsetBy(dx: dx, dy: 0))
+    }
 }
 
 /// Safari's floating bottom toolbar: back circle (split back | forward when
@@ -132,6 +164,9 @@ struct TabsToolbar: View {
     var size: CGSize
     var safeTop: CGFloat = 0
     var safeBottom: CGFloat
+    /// The screen's side safe-area insets (`ToolbarLayout`): the bar sits between them.
+    var safeLeading: CGFloat = 0
+    var safeTrailing: CGFloat = 0
     var keyboard: CGFloat
     /// Long-press menus on back and forward (nil: none).
     var history: ((TabsKitHistoryDirection) -> [TabsKitHistoryItem])?
@@ -221,12 +256,15 @@ struct TabsToolbar: View {
     private var showsMenuGlyph: Bool { features.contains(.pageMenu) && !isPlaceholder && titleOnly == nil }
     private var showsReload: Bool { features.contains(.reload) && !isPlaceholder && titleOnly == nil }
     private var loading: Bool { tab?.navigation.isLoading == true }
+    /// The width between the side insets, where the bar lays out.
+    private var bandWidth: CGFloat { ToolbarLayout.bandSize(size, safeLeading: safeLeading, safeTrailing: safeTrailing).width }
 
     var body: some View {
         let m = theme.metrics
         let layout = ToolbarLayout.make(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                                         editing: chrome.editing, splitBack: splitBack, labelWidth: labelWidth,
-                                        noBack: !features.contains(.history), backExtra: backExtra, leadingCorner: leadingCorner)
+                                        noBack: !features.contains(.history), backExtra: backExtra, leadingCorner: leadingCorner,
+                                        safeLeading: safeLeading, safeTrailing: safeTrailing)
         let sideOpacity: Double = chrome.sidesVisible && !chrome.editing ? 1 : 0
         // Separate glass shapes (no container): a container renders its
         // shapes together and ignores per-shape opacity, which the side
@@ -246,7 +284,8 @@ struct TabsToolbar: View {
                 // Its chips fade out at both ends before Back and Tabs.
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
                 let frame = layout.stripFrame(metrics: theme.metrics)
-                PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, frame: frame, screenWidth: size.width,
+                PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, drawerToken: strip.drawerToken,
+                              frame: frame, centerX: safeLeading + bandWidth / 2,
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: { capsule in
                                   // The tab's menu, never the address field: a web page's address
                                   // is edited from its own search field (Aziz, 2026-12-03).
@@ -310,7 +349,7 @@ struct TabsToolbar: View {
     /// Back that only leaves the tab: one 48 pt glass circle.
     @ViewBuilder private func exitCircle(_ r: CGRect) -> some View {
         Button(action: onLeave) {
-            Image(systemName: "chevron.left").font(.system(size: 19, weight: .medium))
+            Image(systemName: theme.metrics.exitSymbol).font(.system(size: 19, weight: .medium))
                 .foregroundStyle(theme.colors.label)
                 .frame(width: r.width, height: r.height)
                 .contentShape(.circle)
@@ -319,8 +358,8 @@ struct TabsToolbar: View {
         .opacity(chrome.menuDim)
         .frame(width: r.width, height: r.height)
         .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel("Back")
-        .accessibilityHint("Leaves the tab")
+        .accessibilityLabel(theme.metrics.exitLabel)
+        .accessibilityHint(theme.metrics.exitHint)
     }
 
     /// `split`: the exit circle, and beside it a ← → capsule while the page has history.
@@ -424,7 +463,7 @@ struct TabsToolbar: View {
     @ViewBuilder private func dock() -> some View {
         let m = theme.metrics
         let r = ToolbarLayout.dock(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard,
-                                   leadingCorner: leadingCorner)
+                                   leadingCorner: leadingCorner, safeLeading: safeLeading)
         pageArrows(height: r.height, each: r.width / 2, back: "chevron.left", forward: "chevron.right", size: 19)
             .glassEffect(.regular.interactive(), in: .capsule)
             .opacity(collapsed ? 0.0 : 1)
@@ -716,7 +755,7 @@ struct TabsToolbar: View {
         // One point over the measured width, so rounding never adds an ellipsis to a label that fits.
         let collapsedW = CollapsedPill.labelWidth(
             labelWidth: labelWidth + 1, scale: m.collapsedScale, padding: m.pillPadding,
-            maxWidth: ToolbarLayout.collapsedMaxWidth(metrics: m, screenWidth: size.width,
+            maxWidth: ToolbarLayout.collapsedMaxWidth(metrics: m, screenWidth: bandWidth,
                                                       backWidth: m.control + (splitBack ? m.forwardExtra : 0)))
         Button(action: unlessSwiped {
             if collapsed {
@@ -821,6 +860,8 @@ struct ToolbarStrip {
     var onNewTabMenuDismiss: () -> Void = {}
     /// Bumped to send the strip back to the active chip (a New Tab that failed).
     var restToken: Int
+    /// Bumped to open the active chip's drawer as a tap on it does (`PagedTabStrip.drawerToken`).
+    var drawerToken: Int = 0
     var onMove: (CGFloat) -> Void
     var onRelease: (Int) -> Void
     /// The quick slide (`TabsKitQuickSlide`); nil: off.

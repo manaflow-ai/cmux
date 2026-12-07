@@ -832,6 +832,10 @@ export function serveProjections(client: CloudClient, o: { log?: (line: string) 
       sources.set(id, src);
       start();
       register();
+      // A folder served again by a new process (the app was opened again, `cloud serve` began) may have changed while
+      // nobody answered for it, and its machine had stopped asking (it asks a computer that is away seldom): it is
+      // told once, and asks now. For a folder whose chat has not started yet nobody is told.
+      tell(id);
       return src;
     },
     announce: register,

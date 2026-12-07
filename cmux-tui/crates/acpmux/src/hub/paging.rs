@@ -78,13 +78,11 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     "message_superseded",
     "failover",
     // Cards the chat draws under a turn: the away recap (`away_recap.rs`), the memory inbox's
-    // offer and its answer (`memory_inbox.rs`) and the prompt coach's offer and rewrite
-    // (`prompt_coach.rs`). A record left off this list never reaches a chat client.
+    // offer and its answer (`memory_inbox.rs`). A record left off this list never reaches a
+    // chat client.
     "recap",
     "memory_offer",
     "memory_resolved",
-    "coach_offer",
-    "coach",
     // A policy narrower than approve-all that the chat's harness cannot keep
     // (`policy_mode.rs`): the chat says so where it happened.
     "policy_unenforced",
@@ -366,12 +364,26 @@ fn is_wire(rec: &EventRecord) -> bool {
     (rec.dir == "in" || rec.dir == "out") && !live_update
 }
 
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// About what a record adds to a page's JSON: the record as written, escapes and all, plus the
-/// `sessionId` the page adds. An agent names its own kinds, and a kind of 169 NULs is 1 KiB
-/// of JSON: 14,000 such records counted by the kind's length passed as a 4 MiB page and were
-/// more than one message.
+/// `sessionId` the page adds. Uses a zero-allocation counting writer instead of allocating a
+/// serialized String per candidate record.
 pub(super) fn record_bytes(rec: &EventRecord) -> usize {
-    serde_json::to_string(rec).map_or(0, |json| json.len()) + 120
+    let mut counter = ByteCounter(0);
+    let len = if serde_json::to_writer(&mut counter, rec).is_ok() { counter.0 } else { 0 };
+    len + 120
 }
 
 /// The most JSON one page holds when the caller names no `maxBytes`, and the most it may
@@ -576,7 +588,10 @@ fn empty_like(value: &Value) -> Value {
 /// identity fields go the same way. Only `sessionId`, acpmux's own id, always stays, so what
 /// is left is at most that id and the records' envelopes, a few hundred bytes each.
 pub fn fit_reply(reply: &mut Value) {
-    let size = |value: &Value| serde_json::to_string(value).map_or(usize::MAX, |text| text.len());
+    let size = |value: &Value| {
+        let mut counter = ByteCounter(0);
+        if serde_json::to_writer(&mut counter, value).is_ok() { counter.0 } else { usize::MAX }
+    };
     let mut bytes = size(reply);
     if bytes <= MAX_REPLY_BYTES {
         return;
@@ -968,6 +983,19 @@ impl Hub {
         limit: usize,
         max_bytes: Option<usize>,
     ) -> Result<EventPage> {
+        self.prompt_index_with_options(id, before, limit, max_bytes, true)
+    }
+
+    /// Like [`Self::prompt_index`], with `include_replies: false` skipping the raw-log reply scan
+    /// so a long chat's full prompt rail skeleton loads from `kind_index` alone in one fast read.
+    pub fn prompt_index_with_options(
+        &self,
+        id: &str,
+        before: Option<u64>,
+        limit: usize,
+        max_bytes: Option<usize>,
+        include_replies: bool,
+    ) -> Result<EventPage> {
         let before = before.unwrap_or(u64::MAX);
         let limit = limit.max(1);
         let mut page = EventPage::default();
@@ -990,21 +1018,23 @@ impl Hub {
             true
         })?;
         page.events.reverse();
-        self.attach_prompt_replies(id, before, &mut page.events)?;
-        // A reply makes its prompt's entry longer: the page keeps its newest prompts within
-        // `max_bytes` (always one), and the older ones go on the next page, read from the first
-        // prompt this one holds.
-        if let Some(max) = max_bytes {
-            let mut total: usize = page.events.iter().map(record_bytes).sum();
-            let mut cut = 0;
-            while total > max && page.events.len().saturating_sub(cut) > 1 {
-                let Some(event) = page.events.get(cut) else { break };
-                total = total.saturating_sub(record_bytes(event));
-                cut += 1;
-            }
-            if cut > 0 {
-                page.events.drain(..cut);
-                page.has_more = true;
+        if include_replies {
+            self.attach_prompt_replies(id, before, &mut page.events)?;
+            // A reply makes its prompt's entry longer: the page keeps its newest prompts within
+            // `max_bytes` (always one), and the older ones go on the next page, read from the first
+            // prompt this one holds.
+            if let Some(max) = max_bytes {
+                let mut total: usize = page.events.iter().map(record_bytes).sum();
+                let mut cut = 0;
+                while total > max && page.events.len().saturating_sub(cut) > 1 {
+                    let Some(event) = page.events.get(cut) else { break };
+                    total = total.saturating_sub(record_bytes(event));
+                    cut += 1;
+                }
+                if cut > 0 {
+                    page.events.drain(..cut);
+                    page.has_more = true;
+                }
             }
         }
         Ok(page)

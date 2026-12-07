@@ -34,6 +34,10 @@ path = "tests/test_ios_archive_inputs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_beta_testflight.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_billing_gate.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_billing_gate.py"
@@ -129,6 +133,10 @@ path = "tests/test_ios_link_ffi_sh.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_live_app_running.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_live_broker_transport.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_live_broker_transport.py"
@@ -146,11 +154,23 @@ path = "tests/test_ios_live_lease_owner.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_live_pair_device.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_live_pair_selfheal.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_mobile_core_linux_only.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_only_files_stay_guarded.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_pair_mac_dd.py"
 lane = "linux-guard"
 
 [[test]]

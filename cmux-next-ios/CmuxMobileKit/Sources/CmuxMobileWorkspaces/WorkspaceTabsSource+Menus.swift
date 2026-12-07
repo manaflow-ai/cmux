@@ -231,10 +231,10 @@ extension WorkspaceTabsSource {
     public static let closeLeftTitle = "Close Tabs to the Left"
     public static let closeRightTitle = "Close Tabs to the Right"
 
-    /// Send Message… for `tab`, while the shell can message the Chief and the Mac named the tab.
+    /// Mention in Chief… for `tab`, while the shell can message the Chief and the Mac named the tab.
     func messageItems(_ tab: WorkspaceTab, in workspace: Workspace) -> [TabsKitMenuItem] {
         guard ChiefMessenger.shared.isAvailable, let subject = ChiefMessageAbout(tab: tab, in: workspace) else { return [] }
-        return [TabsKitMenuItem(id: "tab.messageAbout", title: "Send Message…", systemImage: "paperplane") {
+        return [TabsKitMenuItem(id: "tab.messageAbout", title: ChiefMessageAbout.menuTitle, systemImage: "paperplane") {
             ChiefMessenger.shared.messageAbout(subject)
         }]
     }
@@ -243,18 +243,19 @@ extension WorkspaceTabsSource {
         if kit.id == Self.screenSharingTabID { return screenSharingPageMenu }
         guard let workspace, let tab = workspaceTab(kit.id) else { return [] }
         let edit = editItems(tab) + newTabItems(tab) + groupItems(tab) + moveItems(tab) + savedGroupItems(tab)
-        // Panes and Screens: the workspace's layout pages; Send Message… (the Mac's tab and
-        // chat row action): a message to the Chief with a link to this tab; the Copy rows.
+        // Mention in Chief… (the Mac's tab and chat row action): Chief opens with a link to this
+        // tab in its message box; the Copy rows.
         // Command Palette…: every row of these menus, searchable (Cmd-Shift-P, Cmd-K).
-        let layoutPages = paletteItems + panesItems() + screensItems(tab) + messageItems(tab, in: workspace) + copyItems(tab, in: workspace)
+        // No Panes or Screens rows: hidden until those pages are redesigned (Aziz, 2026-12-06).
+        let layoutPages = paletteItems + messageItems(tab, in: workspace) + copyItems(tab, in: workspace)
         let close = TabsKitMenuItem(title: "Close Tab", systemImage: "xmark", isDestructive: true) { [weak self] in Task { _ = await self?.close(kit.id) } }
         let closes = [close] + sideCloseItems(tab)
-        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.exit() }
+        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.leaveForList(.show) }
         // The Mac's Reveal Workspace in Sidebar: back to the list, this workspace's row shown and flashed.
         let reveal = TabsKitMenuItem(id: "workspace.reveal", title: "Reveal in Workspaces List", systemImage: "scope") { [weak self] in
             guard let self else { return }
             self.store.requestReveal(self.workspaceID)
-            self.exit()
+            self.leaveForList(.show)
         }
         switch tab.kind {
         case .agent:
@@ -313,7 +314,7 @@ extension WorkspaceTabsSource {
                     Task { await self?.restartShell(tab.id) }
                 }] : []
             // Files and Links, Paste, Find, Clear, Scroll to Bottom | Copy Directory | chats,
-            // Panes and Screens, edit rows | the close rows: no
+            // palette, Mention in Chief… and Copy rows, edit rows | the close rows: no
             // "All Workspaces" (Back leaves the workspace; design/terminal P1). Show Chat / Show
             // Terminal leads on half of a pair, as the Mac's tab right-click leads with Toggle.
             return [terminalChatItems(tab, in: workspace), restart, own, [copy], chatsItems, layoutPages, edit, [reveal], closes]

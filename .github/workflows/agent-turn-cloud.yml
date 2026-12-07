@@ -94,8 +94,11 @@ jobs:
         with:
           cache-bin: false
           workspaces: measured/cmux-tui -> target
-          shared-key: cmux-tui-acpmux-tests
+          # Its own key: a release build, keyed on the pinned toolchain and the lockfile, not on the runner's
+          # environment hash (tests/test_ci_no_run_scoped_cache_keys.py).
+          shared-key: agent-turn-cloud-release-${{ hashFiles('measured/cmux-tui/rust-toolchain.toml', 'measured/cmux-tui/Cargo.lock', 'measured/.cargo/config.toml') }}
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+          add-rust-environment-hash-key: false
 
       - name: Build acpmux (release) and the turn bench
         id: build
