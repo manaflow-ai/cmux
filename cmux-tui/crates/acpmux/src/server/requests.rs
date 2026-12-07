@@ -3766,6 +3766,13 @@ async fn dispatch_method(
             {
                 conn.chunk_deltas.forget(&s.id);
             }
+            // Event RPCs wait here without occupying a blocking thread. The page reply cache
+            // serves identical queued reads unless the log changes before their turn.
+            let _read = if m == method::MUX_EVENTS {
+                hub.page_replies.read_slot(&crate::hub::page_replies::key(&params)).await
+            } else {
+                None
+            };
             // A page reads the log from disk: off the runtime's workers (`qos::off_worker`).
             crate::qos::off_worker(|| events::handle(hub, m, &params, conn.caller()))
         }
