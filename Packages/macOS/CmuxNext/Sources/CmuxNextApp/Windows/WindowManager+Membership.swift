@@ -313,7 +313,7 @@ extension WindowManager {
         // (New Window opens a new one) used to list them unseen while the window they left closed: in no sidebar.
         // The first that another space shows decides (one still unreported, or already shown here, switches nothing).
         // A window on its own incognito space never leaves it (`switchProfile`).
-        enterSpace(of: ids, in: windowID, select: select, keepingSpace: keepingSpace) // `WindowManager+Instances`
+        enterSpace(of: ids, in: windowID, select: select, keepingSpace: keepingSpace) // `WindowManager+SharedSpaces`
         transition(select: select ? [windowID: ids] : [:], gesture: true) { $0.move(ids, to: windowID) }
         return true
     }

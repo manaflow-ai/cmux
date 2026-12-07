@@ -110,7 +110,7 @@ final class WindowManager {
     private var contentWaiters: [String: [(workspaceID: String, body: () -> Void)]] = [:] // one-shot waiters per window id
     var incognitoSession: BrowserProfileID? // off-the-record browser profile while any incognito window is open
     var incognitoSpaces: [String: ProfileID] = [:] // window id -> space, deleted with its window
-    let incognitoSpaceMarks = IncognitoSpaceMarks(), spaceInstances = SpaceInstances() // and separate windows' spaces (`WindowManager+Instances`)
+    let incognitoSpaceMarks = IncognitoSpaceMarks(), spaceInstances = SpaceInstances() // and separate windows' spaces (`WindowManager+SharedSpaces`)
     lazy var incognitoLedger = IncognitoWorkspaceLedger.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
     var pendingEphemeralWindows: [String] = [] // incognito windows awaiting their ephemeral workspace
     lazy var agentIncognito = AgentIncognitoSessions(offTheRecord: services.browserStores.offTheRecord) { [weak self] in await self?.closeAgentWorkspace($0) }
