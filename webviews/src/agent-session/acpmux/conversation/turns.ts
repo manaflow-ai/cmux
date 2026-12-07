@@ -1100,7 +1100,8 @@ const inferredHarnessBase = new WeakMap<AcpmuxRow, AcpmuxRow>();
 /// from then, not from that later turn's end (Lawrence, 2026-12-07: "we have capacity now but the
 /// error message still exists… applies to all our error messages").
 const wentOn = (row: AcpmuxRow) =>
-  row.kind === "turnSummary" && row.status === "completed";
+  (row.kind === "turnSummary" && row.status === "completed") ||
+  (isAnswer(row) && Boolean(row.text?.trim()));
 
 /// Marks `recovered` each failed summary the chat went on past (`wentOn`): Continue, acpmux's own
 /// continuation, a fork or a new message got an answer, so its error card (or capacity wait) is

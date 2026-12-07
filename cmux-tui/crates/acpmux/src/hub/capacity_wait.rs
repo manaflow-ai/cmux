@@ -38,7 +38,9 @@ pub(crate) fn of(
     rate_until: Option<u64>,
     answered: bool,
 ) -> Option<CapacityWait> {
-    let _ = answered;
+    if answered {
+        return None;
+    }
     let failed = last.filter(|l| l.get("status").and_then(Value::as_str) == Some("failed"));
     let error = failed.and_then(|l| l.get("errorText")).and_then(Value::as_str).unwrap_or_default();
     // A route whose upstream account needs reauth is no capacity wait, even under a continuation
