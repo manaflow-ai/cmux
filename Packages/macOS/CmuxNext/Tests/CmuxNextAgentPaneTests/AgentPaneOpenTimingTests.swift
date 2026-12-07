@@ -17,8 +17,21 @@ struct AgentPaneOpenTimingTests {
         waits.ran(.handshake)
         waits.ran(.connected)
         waits.paint(chat: true, fromKeptTail: false)
-        let line = AgentPaneOpenTiming(kind: .cold, launchMs: 6100).paintedLine(ms: 850, waits: waits, keptTail: false, engine: "cef", session: "s1", seen: true)
+        let line = AgentPaneOpenTiming(kind: .cold, launchMs: 6100).completionLine(
+            ms: 850, waits: waits, keptTail: false, engine: "cef", session: "s1", seen: true, pageReportedPaint: true
+        )
         #expect(line == "chat-open painted ms=850 kind=cold steps=handshake,connected,attached kept_tail=false late=false engine=cef session=s1 seen=true launch_ms=6100")
+    }
+
+    @Test func timeoutRevealDoesNotClaimAPaint() {
+        var waits = AgentPaneOpenWaits()
+        waits.ran(.handshake)
+        var timing = AgentPaneOpenTiming(kind: .cold, launchMs: 6100)
+        timing.markReportedNotLoaded()
+        let line = timing.completionLine(
+            ms: 16000, waits: waits, keptTail: false, engine: "cef", session: "s1", seen: true, pageReportedPaint: false
+        )
+        #expect(line == "chat-open revealed without paint report ms=16000 kind=cold steps=handshake kept_tail=false late=true engine=cef session=s1 seen=true launch_ms=6100")
     }
 
     @Test func notLoadedLineSaysWhereTheOpenStopped() {
@@ -32,7 +45,10 @@ struct AgentPaneOpenTimingTests {
     @Test func aPaintAfterTheTenSecondLineIsMarkedLate() {
         var timing = AgentPaneOpenTiming(kind: .adopt)
         timing.markReportedNotLoaded()
-        let line = timing.paintedLine(ms: 14000, waits: AgentPaneOpenWaits(), keptTail: true, engine: "cef", session: "s2", seen: true)
+        let line = timing.completionLine(
+            ms: 14000, waits: AgentPaneOpenWaits(), keptTail: true, engine: "cef", session: "s2", seen: true,
+            pageReportedPaint: true
+        )
         #expect(line.contains("late=true"))
     }
 
