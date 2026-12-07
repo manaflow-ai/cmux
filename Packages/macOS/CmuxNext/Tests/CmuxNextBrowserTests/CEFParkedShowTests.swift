@@ -72,12 +72,16 @@ import Testing
             window.contentView?.addSubview(parked)
         }
 
-        /// The tab's view leaves while the runtime is alive (see `CEFQuitCreationTests.unhideParkedTab`).
+        /// The tab's view leaves while the runtime is alive (see `CEFQuitCreationTests.unhideParkedTab`). The rig stays
+        /// alive to the end of the run (`kept`): the tab and its host read the runtime `unowned` from work queued after
+        /// the test returns, as `CEFPageClosingGroundTests.Rig` does.
         func close() {
             tab.contentView.removeFromSuperview()
             window.closeAfterTest()
-            try? FileManager.default.removeItem(at: root)
+            Self.kept.append(self)
         }
+
+        static var kept: [Rig] = []
     }
 
     /// `WorkspaceContentView`'s parking: off screen while in the window, set without hiding.
