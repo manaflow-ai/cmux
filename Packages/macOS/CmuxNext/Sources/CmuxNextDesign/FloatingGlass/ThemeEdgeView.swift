@@ -31,6 +31,12 @@ public final class ThemeEdgeView: NSView {
 
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    public override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        if changed { needsLayout = true }
+    }
+
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         needsLayout = true

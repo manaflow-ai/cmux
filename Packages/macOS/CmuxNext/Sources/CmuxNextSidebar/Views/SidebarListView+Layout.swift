@@ -611,22 +611,21 @@ extension SidebarListViewComponents {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
         guard widthChanged else { return }
-        // Only the realized rows have views: visit those, never every row (a live resize runs this each frame).
+        // Only the realized rows and visible group blocks/rails have views (a live resize runs this each frame).
         withRowGeometry {
             for (key, view) in rowViews {
                 guard let row = displayed.row(for: key) else { continue }
                 let target = frame(for: row)
                 listWork.laidOut()
                 view.targetSize = target.size
+                if let header = view as? GroupHeaderRowView { header.railReach = railReach(for: row) }
                 view.frame = target
             }
+            if !groupLineViews.lines.isEmpty { groupLineViews.resize(to: groupLines(displayed), in: self, above: decorations) }
+            if stuckHeader != nil { stuckHeader = nil; followStuckHeader() }
         }
         decorations.frame = bounds
-        // The stuck header (set home above) takes the new width at its stuck place.
-        if stuckHeader != nil {
-            stuckHeader = nil
-            followStuckHeader()
-        }
+        reportGooeySelection()
     }
     /// Adds views for rows scrolled into range and drops far-away ones. Only
     /// the rows in range are visited (binary search by y), so a scroll costs

@@ -41,10 +41,11 @@ extension SidebarListViewComponents {
     func groupLines(_ layout: SidebarLayout, current: Bool = false) -> [SidebarGroupLine] {
         let window = lineWindow()
         lineCover = window
-        let (rows, edge) = lineRows(layout, around: window)
+        let colors = lineColors
+        let (rows, edge) = lineRows(layout, around: window, colors: colors)
         // `current` is where the lines are now: the slot's reach is only in the layout the lines move to.
         let enrolling = current ? nil : enrollment(layout)
-        return styled(SidebarGroupLine.lines(rows.filter { !suppressed.contains($0.key) }, colors: lineColors, nested: !legacyNestedRails,
+        return styled(SidebarGroupLine.lines(rows.filter { !suppressed.contains($0.key) }, colors: colors, nested: !legacyNestedRails,
                                              style: model.groupHeaderDetails.background, enrolling: enrolling) { row in
             current ? rowViews[row.key]?.drawnFrame ?? frame(for: row) : frame(for: row)
         }.filter { $0.group != edge })
@@ -83,9 +84,9 @@ extension SidebarListViewComponents {
     /// pass over every row makes), and the row under the last of them when that last row is a group header: its
     /// line's top stops at the row under it. `edge` is that row's group when the row is a header itself: the
     /// caller drops its line, which these rows hold only the start of.
-    func lineRows(_ layout: SidebarLayout, around window: NSRect?) -> (rows: ArraySlice<SidebarRow>, edge: GroupID?) {
+    func lineRows(_ layout: SidebarLayout, around window: NSRect?, colors: [GroupID: SidebarGroup]? = nil) -> (rows: ArraySlice<SidebarRow>, edge: GroupID?) {
         guard let window, !layout.rows.isEmpty else { return (layout.rows[...], nil) }
-        let colors = lineColors
+        let colors = colors ?? lineColors
         func top(_ row: SidebarRow) -> GroupID? {
             var id: GroupID? = if case let .group(header) = row.key { header } else { row.group }
             var seen = Set<GroupID>()
