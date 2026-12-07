@@ -9017,7 +9017,13 @@ export class AcpmuxDirectClient {
     const scheduled = this.frameSnapshot !== undefined;
     this.frameSnapshot = connection;
     // Hidden pages publish on visibility's first frame; no 50 ms timer or frame wakes the renderer.
+    // Never swallow the initial cold-open/adoption snapshot for a newly selected chat.
     if (!pageShown()) {
+      if (this.coldOpenMustDraw(connection)) {
+        this.frameSnapshot = undefined;
+        this.emit(connection);
+        return;
+      }
       this.observeWorking();
       this.hiddenEmit = connection;
       this.frameSnapshot = undefined;
@@ -12023,14 +12029,28 @@ export class AcpmuxDirectClient {
     return !this.selectedSessionId || this.drewKeptTail || this.attachedGeneration === this.selectionGeneration;
   }
 
+  private emittedSelectionGeneration = -1;
+  private adoptingSelectionGeneration = -1;
+
+  private coldOpenMustDraw(connection: string): boolean {
+    return (
+      this.emittedSelectionGeneration !== this.selectionGeneration &&
+      (this.adoptingSelectionGeneration === this.selectionGeneration || this.chatRead() || connection === "failed")
+    );
+  }
+
   private emit(connection = this.socket?.readyState === WebSocket.OPEN ? "connected" : "disconnected"): void {
     for (const check of this.runWaits) check();
-    // A hidden page can't paint: keep only the newest reason; showChanged() emits once visible.
-    // Covers direct emits and emitInFrame(). A replay draws only on `seekReplay`.
-    if (!pageShown() && !this.replayMode) {
+    // A hidden page can't paint background streaming updates: keep only the newest reason;
+    // showChanged() emits once visible. Never swallow the first cold-open/adoption snapshot for a
+    // newly selected chat, or an adopted spare waits on `pane.painted` with 0 rows and opens blank.
+    if (!pageShown() && !this.replayMode && !this.coldOpenMustDraw(connection)) {
       this.observeWorking();
       this.hiddenEmit = connection;
       return;
+    }
+    if (!this.snapshotHold && (this.chatRead() || connection === "failed")) {
+      this.emittedSelectionGeneration = this.selectionGeneration;
     }
     this.hiddenEmit = undefined;
     acpmuxPerf.timed("client.emit", () => this.emitNow(connection));
@@ -15014,6 +15034,7 @@ export class AcpmuxDirectClient {
     const leftTail = this.leftTail?.sessionId === sessionId ? this.leftTail.tail : undefined;
     this.leftTail = undefined;
     const generation = ++this.selectionGeneration;
+    if (adopting) this.adoptingSelectionGeneration = generation;
     // Perf watch's chat-switch span (perfReporter.ts); one boolean check when off.
     if (previousSessionId !== undefined && previousSessionId !== sessionId)
       acpmuxPerf.markChatSwitch(sessionId, () => this.perfTransport(sessionId));

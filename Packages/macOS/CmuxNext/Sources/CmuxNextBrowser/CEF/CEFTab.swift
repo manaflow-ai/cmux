@@ -267,8 +267,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// entry). Renderer debug URLs (chrome://crash) never commit.
     @ObservationIgnored var committedURL: URL?
     @ObservationIgnored var firstCommittedURL: URL?
-    /// An adopted page's one commit check (`CEFPaneHost.adoptPlaceholder`): its deadline, which the first commit cancels.
-    @ObservationIgnored var adoptedCommitCheck: DemandTimer?
+    /// An adopted page's commit check and deferred post-thaw URL (`CEFPaneHost.adoptPlaceholder`).
+    @ObservationIgnored var adoptedCommitCheck: DemandTimer?; @ObservationIgnored var placeholderThaw: (waiting: Bool, url: String?) = (false, nil)
     /// The address this tab showed from its adoption (``startsAdoptedLoad(to:)``) until a document commits.
     @ObservationIgnored var adoptedAddress: URL?
     /// The first address the tab was asked to load, before any redirect: the page the app opened it for
@@ -747,7 +747,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         navigation = id
         machine.apply(.started(id, url: url))
         if let browserID {
-            runtime.shim?.loadURL(browserID, url.absoluteString)
+            if placeholderThaw.waiting { placeholderThaw.url = url.absoluteString } else { runtime.shim?.loadURL(browserID, url.absoluteString) }
         } else {
             pendingURL = url
             // Creation already read the URL: `attach` loads this one.
@@ -901,7 +901,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // Show at once; a hide waits for the end of the turn (CEFPaneHost.setNeedsHostVisibility). A page whose view
         // appeared earlier in this turn (a tab switch binds it, then reveals it) takes its first-frame hold here.
         if host.visibleTab === self {
-            if visible { host.hostView.isHidden = false; host.holdFirstFrameIfAppeared(self) } else { host.setNeedsHostVisibility() }
+            if visible { let wasHidden = host.hostView.isHidden; host.hostView.isHidden = false; host.holdFirstFrameIfAppeared(self); if wasHidden { host.showBrowser(of: self, activate: false); if committedURL == nil, let browserID { runtime.readPageVisibility(browserID, freezesAtThaw: runtime.devToolsFreezes[browserID, default: 0]) } } } else { host.setNeedsHostVisibility() }
         }
         // A DevTools that cmux closed stays hidden until Chromium reports it closed (`closeInThisTurn`).
         devToolsController.views?.host.isHidden = !visible || devToolsController.closing

@@ -369,7 +369,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const t = useT();
   const scroller = useRef<HTMLDivElement>(null);
   const thread = useRef<HTMLDivElement>(null);
-  const released = useHiddenRelease(scroller);
+  const released = useHiddenRelease(scroller, undefined, sessionId);
   const releasedRef = useRef(released);
   useLayoutEffect(() => {
     releasedRef.current = released;
@@ -418,6 +418,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const positionedSessionRef = useRef<string | undefined | typeof UNPOSITIONED>(UNPOSITIONED);
   const [positionedSession, setPositionedSession] = useState<string | undefined | typeof UNPOSITIONED>(UNPOSITIONED);
+  const [layoutReadyTick, setLayoutReadyTick] = useState(0);
+  const pendingClampRetryRef = useRef<{ sessionId: string | undefined; targetTop: number } | null>(null);
+  const clampRetryRafRef = useRef(0);
   const needsPositioning = rows.length > 0 && (switched || positionedSession !== sessionId);
   const pendingScroll = needsPositioning;
   const pendingScrollRef = useRef(pendingScroll);
@@ -885,6 +888,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     activeGlideRef.current = false;
     positionedSessionRef.current = UNPOSITIONED;
     setPositionedSession(UNPOSITIONED);
+    pendingClampRetryRef.current = null;
+    cancelAnimationFrame(clampRetryRafRef.current);
+    clampRetryRafRef.current = 0;
     pendingLatestRef.current = null;
     railDrawnRef.current = undefined;
     newerAskTokenRef.current += 1;
@@ -1051,15 +1057,44 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     pendingScrollRef.current = false;
     const viewH = el.clientHeight > 0 ? el.clientHeight : box.height;
 
+    const scheduleClampRetry = (targetTop: number) => {
+      pendingClampRetryRef.current = { sessionId, targetTop };
+      cancelAnimationFrame(clampRetryRafRef.current);
+      clampRetryRafRef.current = requestAnimationFrame(() => {
+        clampRetryRafRef.current = 0;
+        const pending = pendingClampRetryRef.current;
+        if (!pending || pending.sessionId !== lastSessionRef.current) return;
+        const node = scroller.current;
+        if (!node || node.clientHeight <= 0) return;
+        const maxNow = Math.max(0, node.scrollHeight - node.clientHeight);
+        if (maxNow <= 0 && pending.targetTop > 2) return;
+        const desired = followingRef.current
+          ? Math.max(0, Math.max(node.scrollHeight, placedLayoutRef.current.totalHeight) - node.clientHeight)
+          : Math.min(maxNow, pending.targetTop);
+        const landedRetry = writeProgrammaticScrollTop(node, desired, "open");
+        virtualApi.syncOffset(landedRetry);
+        minimapPlaced.current?.(landedRetry);
+        if (Math.abs(landedRetry - desired) <= 2) pendingClampRetryRef.current = null;
+      });
+    };
+
     if (openAt) {
       const idx = rowIndexOf(rows, openAt.rowId);
       if (idx !== undefined) {
         const rowTop = placedLayoutRef.current.geometry.topAt(idx);
         const maxTop = Math.max(0, Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight) - viewH);
         const targetTop = Math.max(0, Math.min(maxTop, rowTop + openAt.offset));
-        writeProgrammaticScrollTop(el, targetTop, "open");
-        virtualApi.syncOffset(targetTop);
-        minimapPlaced.current?.(targetTop);
+        const landed = writeProgrammaticScrollTop(el, targetTop, "open");
+        // Never sync TanStack Virtual to an unclamped targetTop while the DOM scroller clamped to 0,
+        // or mounted rows sit offscreen leaving a blank viewport.
+        const synced = el.clientHeight > 0 ? landed : targetTop;
+        virtualApi.syncOffset(synced);
+        minimapPlaced.current?.(synced);
+        if (el.clientHeight > 0 && Math.abs(landed - targetTop) > 2) {
+          scheduleClampRetry(targetTop);
+        } else {
+          pendingClampRetryRef.current = null;
+        }
         followingRef.current = false;
         setFollowingState(false);
         onFollowingChange?.(false);
@@ -1072,9 +1107,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
     // Default open: jump cleanly to the end before first paint without clamping against stale scrollHeight.
     const maxTop = Math.max(0, Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight) - viewH);
-    writeProgrammaticScrollTop(el, maxTop, "open");
-    virtualApi.syncOffset(maxTop);
-    minimapPlaced.current?.(maxTop);
+    const landed = writeProgrammaticScrollTop(el, maxTop, "open");
+    const synced = el.clientHeight > 0 ? landed : maxTop;
+    virtualApi.syncOffset(synced);
+    minimapPlaced.current?.(synced);
+    if (el.clientHeight > 0 && Math.abs(landed - maxTop) > 2) {
+      scheduleClampRetry(maxTop);
+    } else {
+      pendingClampRetryRef.current = null;
+    }
     followingRef.current = true;
     setFollowingState(true);
     onFollowingChange?.(true);
@@ -1086,6 +1127,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     sessionId,
     rows,
     box.height,
+    layoutReadyTick,
     openAt,
     virtualApi,
     writeProgrammaticScrollTop,
@@ -1168,11 +1210,43 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     writeProgrammaticScrollTop,
   ]);
 
-  // Synchronously keep pinned to latest when the viewport resizes (same-frame paint with zero glide).
+  // Synchronously keep pinned to latest when the viewport resizes, unblock initial positioning
+  // when a hidden/zero-height pane becomes visible/sized (preventing stuck `data-pending-scroll`),
+  // and complete any initial scroll write that was clamped while `scrollHeight` was still 0.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el || typeof ResizeObserver !== "function") return;
+    if (!el) return;
+    const doc = el.ownerDocument;
+    const onVisibility = () => {
+      if (pendingScrollRef.current && (doc.visibilityState !== "hidden" || el.clientHeight > 0)) {
+        setLayoutReadyTick((n) => n + 1);
+      }
+    };
+    doc.addEventListener("visibilitychange", onVisibility);
+    if (typeof ResizeObserver !== "function") {
+      return () => doc.removeEventListener("visibilitychange", onVisibility);
+    }
     const observer = new ResizeObserver(() => {
+      if (pendingScrollRef.current && el.clientHeight > 0) {
+        setLayoutReadyTick((n) => n + 1);
+        return;
+      }
+      const clampRetry = pendingClampRetryRef.current;
+      if (
+        clampRetry &&
+        clampRetry.sessionId === lastSessionRef.current &&
+        el.clientHeight > 0 &&
+        el.scrollHeight > el.clientHeight
+      ) {
+        const desired = followingRef.current
+          ? Math.max(0, Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight) - el.clientHeight)
+          : Math.min(Math.max(0, el.scrollHeight - el.clientHeight), clampRetry.targetTop);
+        const landed = writeProgrammaticScrollTop(el, desired, "open");
+        virtualApi.syncOffset(landed);
+        minimapPlaced.current?.(landed);
+        if (Math.abs(landed - desired) <= 2) pendingClampRetryRef.current = null;
+        return;
+      }
       if (
         releasedRef.current ||
         pendingScrollRef.current ||
@@ -1191,7 +1265,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    const spacer = el.querySelector<HTMLElement>(":scope > .acpmux-spacer");
+    if (spacer) observer.observe(spacer);
+    return () => {
+      doc.removeEventListener("visibilitychange", onVisibility);
+      observer.disconnect();
+    };
   }, [canLoadNewer, virtualApi, writeProgrammaticScrollTop]);
 
   // Shared helper to return to and pin the live edge (used by send, Jump to latest, End/Cmd-Down, and `canLoadNewer` completion).
@@ -1338,6 +1417,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   useEffect(
     () => () => {
       stopListGlide();
+      cancelAnimationFrame(clampRetryRafRef.current);
+      clampRetryRafRef.current = 0;
       cancelAnimationFrame(reportRafRef.current);
       reportRafRef.current = 0;
       if (restTimerRef.current !== undefined) clearTimeout(restTimerRef.current);
