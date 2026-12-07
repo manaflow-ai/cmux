@@ -620,44 +620,6 @@ public final class SidebarModel {
         store(next, change: change)
     }
 
-    /// Whether `sections` list workspace `id` once (a scan that stops at a second listing; no index is built).
-    private static func listsOnce(_ id: WorkspaceID, in sections: [SidebarSection]) -> Bool {
-        var seen = 0
-        for section in sections {
-            for node in section.nodes {
-                switch node {
-                case let .workspace(ws): if ws.id == id { seen += 1 }
-                case let .group(group): seen += group.workspaces.lazy.filter { $0.id == id }.count
-                case .item: break
-                }
-                if seen > 1 { return false }
-            }
-        }
-        return seen == 1
-    }
-
-    /// The one loose workspace row `next` takes out of the stored sections, or moves, with nothing else changed: the
-    /// section the removal leaves, the row's old node index, its workspace, and for a move its section and node in
-    /// `next`. Nil for any other change, or for a workspace listed more than once (another listing would take its row).
-    private func looseRemoval(_ pair: RustSidebarSections.Pair)
-        -> (section: SidebarSection, node: Int, workspace: SidebarWorkspace, before: SidebarSection,
-            insertion: (section: SidebarSection, node: Int, before: SidebarSection?)?)? {
-        let (old, next) = (pair.old, pair.new)
-        // `old` is the stored sections: their row index, when one is built, answers how often they list a workspace.
-        let listsOnce = { [rowIndex] (id: WorkspaceID) in rowIndex.map { $0.paths(of: id).count == 1 } ?? Self.listsOnce(id, in: old) }
-        if let gone = SidebarSection.looseRemoval(pair), case let .workspace(ws) = old[gone.section].nodes[gone.node],
-           listsOnce(ws.id) {
-            return (next[gone.section], gone.node, ws, old[gone.section], nil)
-        }
-        guard let move = SidebarSection.looseMove(pair),
-              case let .workspace(ws) = old[move.removal.section].nodes[move.removal.node],
-              listsOnce(ws.id) else { return nil }
-        // A move to another section adds the row to that section as it was; in its own section, to the removal's.
-        let target = move.insertion.section == move.removal.section ? nil : old[move.insertion.section]
-        return (move.middle[move.removal.section], move.removal.node, ws, old[move.removal.section],
-                (next[move.insertion.section], move.insertion.node, target))
-    }
-
     /// The last structural set when it only added one loose workspace row (`setSections`); the list reads it at the
     /// reload that shows that set (its `to` is the current `sectionsRevision`).
     @ObservationIgnored public private(set) var rowInsertion: SidebarRowInsertion?
@@ -670,32 +632,6 @@ public final class SidebarModel {
     @ObservationIgnored public private(set) var rowEdits: SidebarLooseEdits?
     /// Off, a batch of adds and closes lays the list out in full as before the batch splice (a bench's before numbers).
     @ObservationIgnored var splicesEdits = true
-
-    /// The loose rows `next` takes out of the stored sections and adds, per changed section, when nothing else changed
-    /// and each such workspace is listed once: taken out where it was listed, added where it was not, or both for a
-    /// move to another section. Nil for any other change. A walk of the changed sections' nodes and the row index.
-    private func looseEdits(_ pair: RustSidebarSections.Pair) -> [SidebarLooseEdits.Section]? {
-        let (old, next) = (pair.old, pair.new)
-        guard let edits = SidebarSection.looseEdits(pair) else { return nil }
-        var gone: Set<WorkspaceID> = [], added: Set<WorkspaceID> = []
-        var sections: [SidebarLooseEdits.Section] = []
-        for edit in edits {
-            var removed: [SidebarWorkspace] = []
-            for k in edit.removed {
-                guard case let .workspace(ws) = old[edit.section].nodes[k], listedPaths(of: ws.id).count == 1,
-                      gone.insert(ws.id).inserted else { return nil }
-                removed.append(ws)
-            }
-            for k in edit.inserted {
-                guard case let .workspace(ws) = next[edit.section].nodes[k], added.insert(ws.id).inserted else { return nil }
-            }
-            sections.append(SidebarLooseEdits.Section(section: next[edit.section], removedNodes: edit.removed, removed: removed,
-                                                    insertedNodes: edit.inserted, before: old[edit.section]))
-        }
-        // An added workspace is new to the list, or one this set takes out of its other place (a move).
-        for id in added where !gone.contains(id) { guard listedPaths(of: id).isEmpty else { return nil } }
-        return sections
-    }
 
     /// Writes `next` when it changes only listed rows' content, every row in its place (a create's stand-in row
     /// becoming its workspace's row, SIDEBAR INSERT): in place and told to `onRowsPatched`, as `patchWorkspaces` does,
