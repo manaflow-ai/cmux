@@ -26,7 +26,7 @@ extension AppServices {
     }
 
     /// What memory-pressure hibernation measures: the browser pages it may discard (`BrowserHibernation.candidate`).
-    var hibernationMemoryTarget: ResourceTarget { .everything }
+    var hibernationMemoryTarget: ResourceTarget { .pages(Array(cache.browsers.keys)) }
 
     /// The browser hibernation, on the cache; started, it hands each level `memoryPressure` gives it to ``memoryPressureDidChange(_:)``.
     func makeBrowserHibernation() -> BrowserHibernation {
