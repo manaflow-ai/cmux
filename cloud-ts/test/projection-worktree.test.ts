@@ -241,3 +241,32 @@ test("a repository's config reaches the machine without a remote helper of this 
   expect(machineGitConfig(text)).toBe('[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/o/r.git\n[branch "vcs"]\n\tvcs = kept\n');
   expect(machineGitConfig('[remote "origin"]\n\turl = x\n')).toBeNull();
 });
+
+test("what git is still writing in a repository's objects never reaches the machine", async () => {
+  const dir = tmp("cloud-ts-projection-wt-");
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(join(repo, "a.txt"), "one\n");
+    git(repo, "add", "a.txt");
+    git(repo, "commit", "-qm", "first");
+    git(repo, "gc", "-q");
+    const pack = join(repo, ".git", "objects", "pack");
+    // A repack in progress here: its pack and index under temporary names.
+    for (const n of [".tmp-16210-pack-774b.pack", ".tmp-16210-pack-774b.idx", "tmp_pack_Ab12"]) writeFileSync(join(pack, n), "partial");
+    writeFileSync(join(repo, ".git", "objects", "tmp_obj_x1"), "partial");
+    const src = new ProjectionSource(repo);
+    await src.list("", 1_000_000, [""]);
+    const listed = (await src.list(".git/objects/pack", 1_000_000, [""])).dirs[".git/objects/pack"]!.map((e) => e.n);
+    expect(listed.some((n) => n.endsWith(".pack"))).toBe(true);
+    expect(listed.filter((n) => n.startsWith(".tmp-") || n.startsWith("tmp_"))).toEqual([]);
+    expect((await src.list(".git/objects", 1_000_000, [""])).dirs[".git/objects"]!.map((e) => e.n)).not.toContain("tmp_obj_x1");
+    expect(() => src.read(".git/objects/pack/.tmp-16210-pack-774b.pack", 0, 10)).toThrow(ProjectionError);
+    // A file named so outside a repository's objects is the folder's own.
+    writeFileSync(join(repo, ".tmp-notes"), "mine\n");
+    expect(new TextDecoder().decode(src.read(".tmp-notes", 0, 10))).toBe("mine\n");
+  } finally {
+    removeDir(dir);
+  }
+});
