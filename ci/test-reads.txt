@@ -213,6 +213,7 @@ Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewControl
 Packages/iOS/CmuxMobileBilling/Sources/**
 Packages/iOS/CmuxMobileBilling/StoreKitTests/project.yml
 Packages/iOS/CmuxMobilePairedMac/Package.swift
+Packages/macOS/CmuxNext/CEFShim/src/**
 Packages/macOS/CmuxNext/Package.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionCatalog.xcstrings
 Packages/macOS/CmuxNext/Sources/CmuxNextActions/AppStoreActions.xcstrings
@@ -316,6 +317,7 @@ cmux-tui/crates/cmux-host/src/updater/channel.rs
 cmux-tui/crates/cmux-migrate/src/lib.rs
 cmux-tui/crates/cmux-mobile-ffi/**
 cmux-tui/crates/cmux-rd-host/Cargo.toml
+cmux-tui/crates/cmux-remote-browser-host/csrc/**
 cmux-tui/crates/cmux-tailnet/**
 cmux-tui/crates/cmux-tailnet/go-version
 cmux-tui/crates/cmux-tui-lib/Cargo.toml
