@@ -136,7 +136,7 @@ import { harnessAccess, harnessModeRows } from "./harnessAccess";
 import type { PickerCatalog } from "./modelCatalogData";
 import { catalogProfiles } from "./pickerProfiles";
 import { switchTargets } from "./cmuxCommands";
-import { clearHeldFork, holdFork, holdForkMode, useHeldFork } from "./forkHold";
+import { clearForkModes, clearHeldFork, holdFork, holdForkMode, rememberedForkMode, useHeldFork } from "./forkHold";
 import { useModelCatalogState } from "./modelCatalogHost";
 import { AnchoredCard } from "../../ui/Tooltip";
 import { HOVER_INTENT } from "../../ui/hoverIntent";
@@ -466,8 +466,9 @@ export function ComposerPickers({
   // An agent's own default is an internal sentinel; the picker omits it rather than show a "Default" row.
   const models: Choice[] = cloudV2OwnModels(sessionModels(snapshot.catalog, summary), v2Agent);
   // The harness's own mode menu (harnessModes.ts): Claude Code's and Codex's labels, descriptions and order; other harnesses' modes as reported.
+  const summaryFamily = summary?.family ?? snapshot.catalog.find((entry) => entry.id === summary?.harness)?.family;
   const modeMenu = harnessModeMenu(
-    summary?.family,
+    summaryFamily,
     summary?.harness,
     (summary?.modes?.availableModes ?? []).map((mode) => mode.id),
   );
@@ -713,7 +714,10 @@ export function ComposerPickers({
   const targetSet = useMemo(() => new Set(targetsKey ? targetsKey.split("\u0000") : []), [targetsKey]);
   useEffect(() => {
     if (!forks || !sessionId) return;
-    return () => clearHeldFork(sessionId);
+    return () => {
+      clearHeldFork(sessionId);
+      clearForkModes(sessionId);
+    };
   }, [forks, sessionId]);
   // A harness that can't run here is never held. A same-harness pick is held only when the live
   // session's model option dropped that model (e.g. `agy acp` dropping a model mid-session), so
@@ -730,7 +734,9 @@ export function ComposerPickers({
       picked.harness === held?.harness
         ? held.mode
         : harnessAccess(picked.harness, snapshot.catalog, harnessProfiles, {
-            remembered: modeBucketHere ? newChatModeFor(modeBucketHere, picked.harness) : undefined,
+            remembered: modeBucketHere
+              ? newChatModeFor(modeBucketHere, picked.harness)
+              : rememberedForkMode(sessionId, picked.harness),
           })?.current;
     holdFork({
       sessionId,
@@ -1340,7 +1346,9 @@ export function ComposerPickers({
   const forkAccess = forkTarget
     ? harnessAccess(forkTarget, snapshot.catalog, harnessProfiles, {
         picked: held?.mode,
-        remembered: modeBucketHere ? newChatModeFor(modeBucketHere, forkTarget) : undefined,
+        remembered: modeBucketHere
+          ? newChatModeFor(modeBucketHere, forkTarget)
+          : rememberedForkMode(sessionId, forkTarget),
         start: forkCloudAgent
           ? forkCloudDefault
             ? { modeId: forkCloudDefault.id, name: forkCloudDefault.name }
@@ -1402,19 +1410,23 @@ export function ComposerPickers({
   // (`cloudStartMode`, cloudModePick.ts) is what the machine starts it in (Leo 2026-11-10: "but
   // shouldnt the user be allowed to just go through with stuff?").
   const cloudAsking = startsCloud ? remoteStartMode(cloudFamily, cloudHarness) : undefined;
-  const cloudDefault = startsCloud ? cloudStartMode(cloudFamily, cloudHarness, levelAnswer) : undefined;
-  const cloudPick = cloudAsking && snapshot.cloudStartMode;
-  const cloudStart = cloudPick
-    ? {
-        id: cloudPick,
-        name:
-          harnessFamilyMenu(cloudFamily, cloudHarness)?.rows.find((row) => row.id === cloudPick)?.name ??
-          (cloudPick === cloudAsking.id ? cloudAsking.name : cloudPick),
-      }
-    : cloudDefault;
   // Modes a Cloud start can be picked into (cloudPickableModes): asking mode, Cloud default (Claude
   // Code's Auto) and highest level.
   const cloudPickable = cloudAsking ? cloudPickableModes(cloudFamily, cloudHarness) : undefined;
+  const cloudDefault = startsCloud ? cloudStartMode(cloudFamily, cloudHarness, levelAnswer) : undefined;
+  const cloudPick =
+    cloudAsking && snapshot.cloudStartMode && (!cloudPickable || cloudPickable.includes(snapshot.cloudStartMode))
+      ? snapshot.cloudStartMode
+      : undefined;
+  const cloudStart =
+    cloudAsking && cloudPick
+      ? {
+          id: cloudPick,
+          name:
+            harnessFamilyMenu(cloudFamily, cloudHarness)?.rows.find((row) => row.id === cloudPick)?.name ??
+            (cloudPick === cloudAsking.id ? cloudAsking.name : cloudPick),
+        }
+      : cloudDefault;
   // A Cloud start that runs the default agent uses its own menu, not the face harness's modes.
   const cloudDefaultMenu = cloudAsking && !cloudKnown ? harnessFamilyMenu(cloudFamily, cloudHarness) : undefined;
   // A harness whose chats report no permission modes (Pi: its ACP modes only copy thinking levels,
@@ -1501,7 +1513,7 @@ export function ComposerPickers({
   const pendingMenu =
     cloudDefaultMenu ??
     modeMenu ??
-    harnessModeMenu(undefined, chipHarness, [
+    harnessModeMenu(chipFamily, chipHarness, [
       ...(harnessProfiles.get(chipHarness)?.modes?.availableModes ?? reportedRows).map((choice) => choice.id),
       ...(startMode && !startMode.borrowed ? [startMode.modeId] : []),
     ]);
@@ -1542,7 +1554,7 @@ export function ComposerPickers({
     // session of it, else its harness row's `reported` modes, else its family's menu. A Cloud start
     // that runs the default agent lists that agent's menu.
     const own = harnessModeRows(chipHarness, snapshot.catalog, harnessProfiles);
-    const menu = pendingMenu ?? own.menu ?? harnessFamilyMenu(summary?.family, chipHarness);
+    const menu = pendingMenu ?? own.menu ?? harnessFamilyMenu(chipFamily, chipHarness);
     const rows: readonly { id: string; name?: string; description?: string }[] =
       !cloudDefaultMenu && own.reported.length > 0 ? own.reported : (menu?.rows ?? []);
     const known = shownModes(

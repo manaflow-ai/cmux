@@ -5327,7 +5327,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (!sessionlessStart || !client || client.startsOnSend) return;
     // The page names its agent only once it draws one; else the start's agent.
     const mode = startHarness ? rememberedMode : modeFor(startBucket, client.startHarness);
-    if (mode) client.holdStartMode(mode);
+    client.holdStartMode(mode);
   }, [
     startBucket,
     startHarness,

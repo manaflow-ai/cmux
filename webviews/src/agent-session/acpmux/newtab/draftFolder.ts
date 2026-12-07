@@ -36,9 +36,15 @@ export function withCloudStartFolder(snapshot: AcpmuxSnapshot, startCwd: string 
 /// (a page with no session, or the empty local chat it replaces): the model chip names what was sent (cmux#45774).
 export function withCloudStartPick(snapshot: AcpmuxSnapshot, pick: CloudStartPick | undefined): AcpmuxSnapshot {
   if (!pick) return snapshot;
+  const sameHarness = pick.harness === snapshot.summary?.harness;
   return {
     ...snapshot,
-    summary: { ...snapshot.summary, harness: pick.harness, ...(pick.model ? { model: pick.model } : {}) },
+    summary: {
+      ...snapshot.summary,
+      ...(sameHarness ? {} : { family: undefined, modes: undefined, configOptions: undefined }),
+      harness: pick.harness,
+      ...(pick.model ? { model: pick.model } : {}),
+    },
   } as AcpmuxSnapshot;
 }
 

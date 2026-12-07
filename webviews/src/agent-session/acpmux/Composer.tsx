@@ -56,6 +56,7 @@ import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDra
 import { ComposerQueue } from "./ComposerQueue";
 import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
+import { useHeldFork } from "./forkHold";
 import { type Choice } from "./composerPickerModel";
 import { SendSlotGlyph, SendSlot, StopPulse } from "./composer/SendSlotGlyph";
 import { type StopPresence } from "./composer/turnPresence";
@@ -1817,10 +1818,13 @@ function ComposerFrame({
   const commands = snapshot.commands;
   const remote = remoteComposer(snapshot);
   // Permission modes live in the access chip beside +; the + menu keeps only Plan/Build.
-  const permissionModes = (snapshot.summary?.modes?.availableModes ?? []).filter(
-    (mode) => !/(^|[-_])plan$/i.test(mode.id),
-  );
-  const plan = snapshot.summary?.modes?.availableModes?.find((mode) => /(^|[-_])plan$/i.test(mode.id));
+  // While holding another harness's model for the next message (forkHold.ts), never offer or toggle
+  // the running chat's Plan mode.
+  const heldForkTarget = useHeldFork(snapshot.summary?.sessionId);
+  const holdingOtherHarness = !!heldForkTarget && heldForkTarget.harness !== snapshot.summary?.harness;
+  const activeModes = holdingOtherHarness ? [] : (snapshot.summary?.modes?.availableModes ?? []);
+  const permissionModes = activeModes.filter((mode) => !/(^|[-_])plan$/i.test(mode.id));
+  const plan = activeModes.find((mode) => /(^|[-_])plan$/i.test(mode.id));
   const currentModeId = snapshot.summary?.modes?.currentModeId;
   const lastMode = useRef<{ sessionId?: string; mode?: string }>({});
   const modeSession = snapshot.summary?.sessionId;

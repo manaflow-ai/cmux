@@ -12579,8 +12579,8 @@ export class AcpmuxDirectClient {
   /// A mode picked before a `startsOnSend` chat's first send; ensureSession applies it before the
   /// prompt (cf. harnessSwitch.ts). `ticket`: click gesture. Failed start keeps it; reselect drops it.
   private heldStartMode?: { modeId: string; ticket?: Promise<string | undefined>; generation: number };
-  holdStartMode(modeId: string, ticket?: Promise<string | undefined>): void {
-    this.heldStartMode = { modeId, ticket, generation: this.selectionGeneration };
+  holdStartMode(modeId: string | undefined, ticket?: Promise<string | undefined>): void {
+    this.heldStartMode = modeId ? { modeId, ticket, generation: this.selectionGeneration } : undefined;
   }
   /// Next start is Auto's (App.tsx `autoSendGate`): `autoPlace` may await a new machine
   /// (hub/admission.rs).

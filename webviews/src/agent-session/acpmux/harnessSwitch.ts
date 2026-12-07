@@ -467,6 +467,7 @@ export class HarnessSwitch {
     // sent here: the composer sends a combo's effort and Fast to the live session once it reports the
     // picked model (ComposerPickers `crossing`). Sending them here too raced that and went out twice.
     if (!shown && previous && shownSession?.harness === harness) {
+      if (previous.config.mode) this.modes.set(previous.harness, previous.config.mode);
       this.cancel();
       if (options.model && options.model !== shownSession.model)
         void this.pickModel(options.model, { sessionId: shownSession.sessionId, model: shownSession.model });
@@ -650,6 +651,7 @@ export class HarnessSwitch {
   pickMode(mode: string): boolean {
     if (!this.intent) return false;
     this.intent.config = { ...this.intent.config, mode };
+    this.modes.set(this.intent.harness, mode);
     this.intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: mode } }));
     this.changed();
     return true;
@@ -1345,7 +1347,13 @@ export function applySwitch(
   }
   const name = agentName(intent.harness, catalog.find((entry) => entry.id === intent.harness)?.name);
   const attached = intent.shown && intent.sessionId !== undefined && raw.sessionId === intent.sessionId;
-  const live = attached ? raw.summary : undefined;
+  const live =
+    attached &&
+    raw.summary &&
+    raw.summary.sessionId === intent.sessionId &&
+    (!raw.summary.harness || raw.summary.harness === intent.harness)
+      ? raw.summary
+      : undefined;
   const profile = profiles.get(intent.harness);
   const config = intent.config;
   const predicted = config.model ?? live?.model ?? defaultModel(intent.harness, catalog, profiles, intent.cwd);
@@ -1400,9 +1408,11 @@ export function applySwitch(
     if (pick && !(pick.configId in held)) held[pick.configId] = pick.value;
   }
   const shownModes = modes ?? heldModes;
+  const family = live?.family ?? entry?.family;
   const summary: Summary = {
     ...(live ?? { sessionId: "", turnCount: 0, cwd: raw.summary?.cwd ?? intent.cwd }),
     harness: intent.harness,
+    ...(family ? { family } : {}),
     model: predicted,
     // Nothing to confirm before a session: the composer sequences picks against what it draws.
     confirmedModel: live ? live.model : predicted,

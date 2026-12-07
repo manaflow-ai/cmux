@@ -73,8 +73,12 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
-  (await import("../src/agent-session/acpmux/forkHold")).clearHeldFork("s1");
+  const { clearHeldFork, clearForkModes } = await import("../src/agent-session/acpmux/forkHold");
+  clearHeldFork("s1");
+  clearForkModes("s1");
   (await import("../src/agent-session/acpmux/newChatMode")).resetNewChatModesForTests();
+  (await import("../src/agent-session/acpmux/cloudModePick")).clearCloudModePick();
+  (await import("../src/agent-session/acpmux/cloudAgentPick")).forgetCloudAgentPicksForTests();
   const { setStartModeSource, resetStartModesForTests } = await import("../src/agent-session/acpmux/startMode");
   setStartModeSource(undefined);
   resetStartModesForTests();
@@ -465,4 +469,280 @@ test("local New Tab / empty chat HarnessSwitch: Claude -> Antigravity -> Claude 
   });
   void sameHarness.switchTo("antigravity", "/tmp/project", { deferred: false, rememberedMode: "default" });
   expect(sameHarness.view().intent?.config.mode).toBeUndefined();
+});
+
+test("Claude (Bypass permissions) -> Gemini CLI (Default / Auto Edit / YOLO) -> Claude -> Gemini round trip", async () => {
+  const { modeSent } = await mountCodexChat(
+    { harness: "claude", modes: CLAUDE_MODES, current: "bypassPermissions" },
+    (entry) =>
+      entry.id === "gemini"
+        ? { ...entry, reportsModes: true, reportedModes: GEMINI_MODES, ownStartMode: "default" }
+        : entry,
+  );
+  expect(pill()).toBe("Bypass permissions");
+  const initialClaude = await modeMenu();
+  expect(initialClaude.checked).toContain("Bypass permissions");
+  expect(initialClaude.rows.some((row) => row.includes("YOLO"))).toBe(false);
+
+  // Switch Claude -> Gemini CLI: pill and menu show Gemini's Default / Auto Edit / YOLO, not Claude's.
+  await pickModel("Antigravity");
+  expect(pill()).toBe("Default");
+  const geminiMenu = await modeMenu();
+  expect(geminiMenu.rows).toEqual(GEMINI_ROWS);
+  expect(geminiMenu.checked).toContain("Default");
+  expect(geminiMenu.rows.some((row) => row.includes("Bypass permissions"))).toBe(false);
+
+  // Pick YOLO on Gemini; running Claude chat gets no mode change.
+  await pickMode("YOLO");
+  expect(pill()).toBe("YOLO");
+  expect(modeSent).toEqual([]);
+
+  // Switch back Gemini -> Claude: restores Claude's modes with Bypass permissions checked.
+  await pickModel("Claude Code", "running");
+  expect(pill()).toBe("Bypass permissions");
+  const backClaude = await modeMenu();
+  expect(backClaude.checked).toContain("Bypass permissions");
+  for (const gemini of ["Auto Edit", "YOLO"]) expect(backClaude.rows.some((row) => row.includes(gemini))).toBe(false);
+
+  // Switch Claude -> Gemini again: restores YOLO.
+  await pickModel("Antigravity");
+  expect(pill()).toBe("YOLO");
+  const backGemini = await modeMenu();
+  expect(backGemini.rows).toEqual(GEMINI_ROWS);
+  expect(backGemini.checked).toContain("YOLO");
+});
+
+test("Auto/Cloud picker (NewTabComposerChips): Gemini (YOLO) -> Claude Opus 5.5 never leaks Gemini's Default / Auto Edit / YOLO", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+  const { NewTabComposerChips } = await import("../src/agent-session/acpmux/pane/ComposerChips");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { holdCloudAgentPick } = await import("../src/agent-session/acpmux/cloudAgentPick");
+  const { setStartModeSource } = await import("../src/agent-session/acpmux/startMode");
+  setStartModeSource(async (harness) =>
+    harness === "claude" ? { modeId: "bypassPermissions", name: "Bypass permissions" } : undefined,
+  );
+  const catalog = BUNDLED_MODEL_CATALOG.harnesses.map((harness) => ({
+    id: harness.id,
+    name: harness.name,
+    family: harness.families[0],
+    models: harness.models.map((model) => ({ id: model.id, name: model.name })),
+    ...(harness.id === "gemini"
+      ? { reportsModes: true as const, reportedModes: GEMINI_MODES, ownStartMode: "default" }
+      : {}),
+  })) as Snapshot["catalog"];
+  // Auto mode (`cloudPicker: true`, `startsOnCloud: undefined`) over a sessionless deferred Gemini
+  // summary carrying Gemini's YOLO mode and family.
+  const snapshot = {
+    type: "snapshot",
+    protocolVersion: 1,
+    origin: "local",
+    cloudPicker: true as const,
+    rows: [],
+    sessions: [],
+    connection: "test",
+    isWorking: false,
+    queue: [],
+    canLoadOlder: false,
+    catalog,
+    summary: {
+      sessionId: "",
+      harness: "gemini",
+      family: "gemini",
+      model: "gemini-2.5-pro",
+      turnCount: 0,
+      cwd: "/tmp/project",
+      modes: { currentModeId: "yolo", availableModes: GEMINI_MODES },
+    },
+  } as unknown as Snapshot;
+
+  holdCloudAgentPick({ harness: "claude", model: "claude-opus-5-5" });
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <NewTabComposerChips snapshot={snapshot} cwd="/tmp/project" />
+      </QueryClientProvider>,
+    ),
+  );
+  await settle();
+
+  // Pill and menu must show Claude Code's modes, never Gemini's Default / Auto Edit / YOLO.
+  expect(pill()).toBe("Bypass permissions");
+  const claudeMenu = await modeMenu();
+  expect(claudeMenu.checked).toContain("Bypass permissions");
+  expect(claudeMenu.rows.join("|")).toContain("Accept edits");
+  for (const gemini of ["Auto Edit", "YOLO"]) expect(claudeMenu.rows.some((row) => row.includes(gemini))).toBe(false);
+
+  // Pick Accept edits for Claude, switch to Codex, switch back to Claude -> restores Accept edits.
+  await pickMode("Accept edits");
+  expect(pill()).toBe("Accept edits");
+  await act(async () => holdCloudAgentPick({ harness: "codex", model: "gpt-5.4" }));
+  await settle();
+  const codexMenu = await modeMenu();
+  expect(codexMenu.rows.some((row) => row.includes("Ask for approval"))).toBe(true);
+  expect(codexMenu.rows.some((row) => row.includes("Accept edits"))).toBe(false);
+
+  await act(async () => holdCloudAgentPick({ harness: "claude", model: "claude-opus-5-5" }));
+  await settle();
+  expect(pill()).toBe("Accept edits");
+  expect((await modeMenu()).checked).toContain("Accept edits");
+});
+
+test("HarnessSwitch deferred return to shown harness keeps the departed harness's picked mode and guards stale live summaries", async () => {
+  const { HarnessSwitch, applySwitch } = await import("../src/agent-session/acpmux/harnessSwitch");
+  const catalog = [
+    { id: "claude", name: "Claude Code", family: "claude", models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }] },
+    {
+      id: "gemini",
+      name: "Gemini",
+      family: "gemini",
+      reportsModes: true,
+      reportedModes: GEMINI_MODES,
+      ownStartMode: "default",
+      models: [{ id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" }],
+    },
+  ] as unknown as Snapshot["catalog"];
+  const sw = new HarnessSwitch();
+  sw.connect({
+    turnRunning: () => false,
+    shown: () => ({ sessionId: "s-gem", harness: "gemini", modeId: "yolo", empty: true }),
+    create: async () => "s-claude",
+    leave: () => undefined,
+    open: async (id) => id,
+    send: async () => undefined,
+    setModel: async () => undefined,
+    setMode: async () => undefined,
+    setConfig: async () => undefined,
+    discard: () => undefined,
+    prewarm: () => undefined,
+    prewarmSupported: () => false,
+  });
+
+  // Switch Gemini -> Claude (deferred), pick default, then pick acceptEdits, return to Gemini, switch back to Claude.
+  void sw.switchTo("claude", "/tmp/project", { deferred: true, model: "claude-opus-5-5", rememberedMode: "default" });
+  sw.pickMode("acceptEdits");
+  void sw.switchTo("gemini", "/tmp/project", { deferred: true, model: "gemini-2.5-pro" });
+  // Returning to Claude must restore acceptEdits (not stale "default").
+  void sw.switchTo("claude", "/tmp/project", { deferred: true, model: "claude-opus-5-5" });
+  const raw = {
+    type: "snapshot",
+    protocolVersion: 1,
+    rows: [],
+    sessions: [],
+    connection: "test",
+    isWorking: false,
+    queue: [],
+    canLoadOlder: false,
+    catalog,
+    sessionId: "s-claude",
+    summary: {
+      // Stale Gemini summary still on screen while raw.sessionId already moved to s-claude.
+      sessionId: "s-gem",
+      harness: "gemini",
+      family: "gemini",
+      turnCount: 0,
+      cwd: "/tmp/project",
+      modes: { currentModeId: "yolo", availableModes: GEMINI_MODES },
+    },
+  } as unknown as Snapshot;
+  const applied = applySwitch(raw, sw.view(), catalog);
+  expect(applied.summary?.harness).toBe("claude");
+  expect(applied.summary?.family).toBe("claude");
+  expect(applied.summary?.modes?.currentModeId).toBe("acceptEdits");
+  expect(applied.summary?.modes?.availableModes.some((m) => m.id === "yolo")).toBe(false);
+});
+
+test("withCloudStartPick drops stale modes, family, and configOptions when switching harnesses", async () => {
+  const { withCloudStartPick } = await import("../src/agent-session/acpmux/newtab/draftFolder");
+  const snap = {
+    summary: {
+      sessionId: "",
+      harness: "gemini",
+      family: "gemini",
+      model: "gemini-2.5-pro",
+      modes: { currentModeId: "yolo", availableModes: GEMINI_MODES },
+      configOptions: [{ id: "effort", currentValue: "high", options: [] }],
+    },
+  } as unknown as Snapshot;
+  const switched = withCloudStartPick(snap, { harness: "claude", model: "claude-opus-5-5" });
+  expect(switched.summary?.harness).toBe("claude");
+  expect(switched.summary?.family).toBeUndefined();
+  expect(switched.summary?.modes).toBeUndefined();
+  expect(switched.summary?.configOptions).toBeUndefined();
+});
+
+test("remote/peer started chat remembers per-harness fork modes without a local/cloud bucket", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+  const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
+  const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { setStartModeSource } = await import("../src/agent-session/acpmux/startMode");
+  setStartModeSource(async () => undefined);
+  const catalog = BUNDLED_MODEL_CATALOG.harnesses.map((harness) => ({
+    id: harness.id,
+    name: harness.name,
+    family: harness.families[0],
+    models: harness.models.map((model) => ({ id: model.id, name: model.name })),
+    ...(harness.id === "gemini"
+      ? { reportsModes: true as const, reportedModes: GEMINI_MODES, ownStartMode: "default" }
+      : {}),
+  })) as Snapshot["catalog"];
+  const snapshot = {
+    type: "snapshot",
+    protocolVersion: 1,
+    origin: "peer",
+    rows: [],
+    sessions: [],
+    connection: "test",
+    isWorking: false,
+    queue: [],
+    canLoadOlder: false,
+    catalog,
+    summary: {
+      sessionId: "s1",
+      harness: "claude",
+      family: "claude",
+      peer: "other-mac",
+      model: catalog.find((entry) => entry.id === "claude")!.models[0]!.id,
+      turnCount: 1,
+      cwd: "/tmp/project",
+      modes: { currentModeId: "bypassPermissions", availableModes: CLAUDE_MODES },
+    },
+  } as unknown as Snapshot;
+  function Host() {
+    const picker = usePickerCatalog(snapshot.catalog, { harness: "claude" }, snapshot.sessions);
+    return (
+      <ComposerPickers
+        snapshot={snapshot}
+        pickerCatalog={picker.catalog}
+        onModel={() => undefined}
+        onMode={() => undefined}
+        onEffort={() => undefined}
+        onHarness={() => undefined}
+        fork
+        showPlan={false}
+      />
+    );
+  }
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Host />
+      </QueryClientProvider>,
+    ),
+  );
+  await settle();
+
+  await pickModel("Antigravity");
+  await pickMode("YOLO");
+  expect(pill()).toBe("YOLO");
+
+  await pickModel("Claude Code", "running");
+  expect(pill()).toBe("Bypass permissions");
+
+  await pickModel("Antigravity");
+  expect(pill()).toBe("YOLO");
 });
