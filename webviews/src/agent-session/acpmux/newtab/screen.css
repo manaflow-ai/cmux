@@ -274,18 +274,21 @@
    it where centering put the resting page (the composer and the create row, 212px between 32px
    and 24px insets). When an extremely long prompt encroaches on the bottom reserve, useComposerLift
    sets --nt-composer-lift on the screen so its first child pulls up into the top padding (never
-   closer than 32px to the top edge, and without changing .nt-screen's own padding-top or content box). */
+   closer than 32px to the top edge, and without changing .nt-screen's own padding-top or content box).
+   --nt-rest-pad-top is that resting place; the lift can take back only what of it lies above the 32px floor
+   (useComposerLift reads the same: the computed padding-top less COMPOSER_LIFT_MIN_PAD_TOP_PX). */
 .nt-screen[data-template="composer"] {
-  padding-top: max(32px, calc(50vh - 102px));
+  --nt-rest-pad-top: calc(50vh - 102px);
+  padding-top: max(32px, var(--nt-rest-pad-top));
 }
 .nt-screen[data-template="composer"] > :first-child {
-  margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, calc(50vh - 134px))));
+  margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, var(--nt-rest-pad-top) - 32px)));
 }
 /* When `.nt-composer` itself is `:first-child` (no `props.above`), it carries `--cmux-composer-zoom`,
    so convert the screen-pixel lift into its zoomed CSS pixels once to avoid double-scaling. */
 .nt-screen[data-template="composer"] > .nt-composer:first-child {
   margin-top: calc(
-    -1 * min(var(--nt-composer-lift, 0px), max(0px, calc(50vh - 134px))) / var(--cmux-composer-zoom, 1)
+    -1 * min(var(--nt-composer-lift, 0px), max(0px, var(--nt-rest-pad-top) - 32px)) / var(--cmux-composer-zoom, 1)
   );
 }
 .nt-screen[data-template="composer"] .nt-box {
@@ -1316,10 +1319,11 @@
    extremely long prompt approaches the bottom reserve, useComposerLift sets --nt-composer-lift (and
    --nt-room-lift on short panes after the top padding reaches 32px) so room stays below the box. */
 .nt-screen[data-minimal] {
-  padding-top: max(32px, calc(50vh - 150px));
+  --nt-rest-pad-top: calc(50vh - 150px);
+  padding-top: max(32px, var(--nt-rest-pad-top));
 }
 .nt-screen[data-minimal] > :first-child {
-  margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, calc(50vh - 182px))));
+  margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, var(--nt-rest-pad-top) - 32px)));
 }
 .nt-screen[data-minimal] .nt-create {
   justify-content: center;
