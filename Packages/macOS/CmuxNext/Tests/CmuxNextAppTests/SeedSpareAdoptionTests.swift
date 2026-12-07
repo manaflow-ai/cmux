@@ -2,6 +2,7 @@ import CmuxNextActions
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextDaemon
+import CmuxNextWakeups
 import Foundation
 import Testing
 
@@ -22,27 +23,31 @@ struct SeedSpareAdoptionTests {
     @MainActor final class Scripts {
         private(set) var all: [String] = []
         private var waiter: CheckedContinuation<Void, Never>?
+        private var late = false
 
         func ran(_ script: String) {
             all.append(script)
+            wake()
+        }
+
+        private func wake() {
             waiter?.resume()
             waiter = nil
         }
 
-        /// The first script that holds `text`, once it ran. Only a test that fails waits `limit` on the wall clock.
+        /// The first script that holds `text`: asked now, then after each script. Only a test that fails waits
+        /// `limit` on the wall clock.
         func first(holding text: String, within limit: Duration = .seconds(10)) async throws -> String {
-            // task-owner: the wait's own limit; cancelled once the script ran
-            let late = Task { @MainActor [weak self] in
-                // wakeup-allow: a failing test's limit
-                try? await Task.sleep(for: limit)
-                guard !Task.isCancelled else { return }
-                self?.waiter?.resume()
-                self?.waiter = nil
+            late = false
+            let end = DemandTimer(owner: "SeedSpareAdoptionTests.scripts", ledger: WakeupLedger())
+            end.schedule(after: limit) { @MainActor [weak self] in
+                self?.late = true
+                self?.wake()
             }
-            defer { late.cancel() }
-            if all.first(where: { $0.contains(text) }) == nil {
+            while !all.contains(where: { $0.contains(text) }), !late {
                 await withCheckedContinuation { waiter = $0 }
             }
+            end.cancel()
             return try #require(all.first { $0.contains(text) }, "no script held \(text): \(all)")
         }
     }

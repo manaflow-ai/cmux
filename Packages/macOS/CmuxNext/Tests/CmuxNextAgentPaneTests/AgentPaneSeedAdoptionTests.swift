@@ -1,31 +1,11 @@
 @testable import CmuxNextAgentPane
 import Testing
 
-/// How many prewarmed pages the New Tab spare pool keeps (AgentPaneSpareBound), and which one a chat's open takes.
-/// One page was the pool's whole stock: the app's count on a 30-workspace bench run (2026-12-07) was 5 opens that
-/// adopted it against 15 that found the pool empty and 27 that found its page still connecting.
+/// Which parked page a chat's open takes, which new chat's tab adopts the pool's connected page with its seed, and
+/// which of that page's paint reports are still its New Tab screen's (AgentPaneSeedAdopter; CmuxNextApp's
+/// SeedSpareAdoptionTests drive the tab store end to end).
 @Suite
-struct AgentPaneSpareBoundTests {
-    @Test func thePoolKeepsTwoPagesOnceItIsInUse() {
-        #expect(AgentPaneSpareBound.most == 2)
-        #expect(AgentPaneSpareBound(used: true, lowPower: false).pages == 2, "a pool in use keeps one page: the open after an open finds none")
-        // A launch loads one page; the second follows the first open.
-        #expect(AgentPaneSpareBound(used: false, lowPower: false).pages == 1)
-        // Low Power Mode: a chat's open takes no spare there, so the pool keeps its one page for Cmd-T.
-        #expect(AgentPaneSpareBound(used: true, lowPower: true).pages == 1)
-        #expect(AgentPaneSpareBound(used: false, lowPower: true).pages == 1)
-    }
-
-    @Test func aCallersOwnCapacityIsKept() {
-        // `debug.new_tab capacity` 1 and tests: one page.
-        #expect(AgentPaneSpareBound(used: true, lowPower: false, capacity: 1).pages == 1)
-        #expect(AgentPaneSpareBound(used: true, lowPower: false, capacity: 0).pages == 1)
-        // Onboarding's prewarm asks for more than the bound, in Low Power Mode too; a launch still loads one.
-        #expect(AgentPaneSpareBound(used: true, lowPower: false, capacity: 4).pages == 4)
-        #expect(AgentPaneSpareBound(used: true, lowPower: true, capacity: 4).pages == 4)
-        #expect(AgentPaneSpareBound(used: false, lowPower: false, capacity: 4).pages == 1)
-    }
-
+struct AgentPaneSeedAdoptionTests {
     /// A chat's open takes the oldest page that is connected, also when a younger one that still connects is parked
     /// too; with none connected it takes none and both stay. Before, the open asked only the next page to hand out.
     @Test func aChatsOpenTakesTheOldestPageThatServesIt() {

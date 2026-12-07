@@ -163,43 +163,4 @@ struct ChatSpareRefillTests {
             #expect(pool.spare?.view === rig.made.last)
         }
     }
-
-    /// Two chats in a row, the second before the first one's replacement could load: the pool kept one page, so the
-    /// second found none and built its own page cold (the app's count on a bench run, 2026-12-07: 5 opens adopted a
-    /// page, 15 found the pool empty, 27 found its page still connecting). Once the pool served an open it keeps two
-    /// (AgentPaneSpareBound), and the second page follows the first one's paint without waiting for quiet input, so
-    /// a chat opened right after another takes a connected page too.
-    @Test func twoChatsInARowBothFindAConnectedPage() async throws {
-        try await Self.withPool("cn-chat-spare-refill-pair") { services, pool, rig, events in
-            let first = try #require(services.agentTabs.takeConnectedSpare?(),
-                                     "the first chat found no connected page (Low Power Mode or a hot Mac refuses it)")
-            try #require(first.model.adoptSpareSession("s-first"), "the page refused the chat: \(first.model.spareRefusal)")
-            first.model.markPainted()
-            // The pool is in use: it stocks two pages, while the person's input never goes quiet.
-            try await events.wait(until: { pool.spares.count == AgentPaneSpareBound.most }, report: {
-                "the pool did not stock \(AgentPaneSpareBound.most) pages after its first open; made \(rig.made.count); \(pool.refills.counts); \(NewTabRapidPairTests.poolState(services, rig))"
-            })
-            #expect(rig.made.count == 3, "the launch's page, then two for the pool: \(rig.made.count) were made")
-
-            // Two chats, one right after the other: no paint, no settle and no frame between them.
-            let second = try #require(services.agentTabs.takeConnectedSpare?(), "the second chat found no connected page")
-            try #require(second.model.adoptSpareSession("s-second"), "the page refused the chat: \(second.model.spareRefusal)")
-            let third = try #require(services.agentTabs.takeConnectedSpare?(),
-                                     "a chat opened right after another found no connected page; \(NewTabRapidPairTests.poolState(services, rig))")
-            #expect(third !== second && third !== first)
-            try #require(third.model.adoptSpareSession("s-third"), "the page refused the chat: \(third.model.spareRefusal)")
-            #expect(pool.spares.isEmpty)
-            let counts = services.agentTabs.retirer.sources.counts
-            #expect(counts.spareEmpty == 0 && counts.spareUnready == 0, "an open missed the pool: \(counts)")
-
-            // Both drew: the pool stocks two again, never more.
-            second.model.markPainted()
-            third.model.markPainted()
-            try await events.wait(until: { pool.spares.count == AgentPaneSpareBound.most }, report: {
-                "the pool did not stock up again after two opens; made \(rig.made.count); \(pool.refills.counts)"
-            })
-            #expect(rig.made.count == 5 && pool.spares.count == AgentPaneSpareBound.most, "made \(rig.made.count), parked \(pool.spares.count)")
-            #expect(pool.spares.allSatisfy { $0.model.servesExistingChat })
-        }
-    }
 }

@@ -127,9 +127,8 @@ public enum AgentPaneSpareOutcome: Sendable {
 }
 
 /// The spare pool's pages (CmuxNextApp's `NewTabSparePool`), as a pure queue of at most ``capacity``: the oldest is
-/// handed out first (``peek``, ``take()``); only a queue with room asks for a new one. Two (``AgentPaneSpareBound``),
-/// so a second open right after the first also adopts a page that is loaded, as Chrome keeps a spare renderer ready
-/// for the next navigation.
+/// handed out first (``peek``, ``take()``); only a queue with room asks for a new one. Two, so a second Cmd-T right
+/// after the first also adopts a page that is loaded, as Chrome keeps a spare renderer ready for the next navigation.
 public nonisolated struct AgentPaneSpareSlot<Spare> {
     private var spares: [Spare] = []
     /// At least 1. Lowering it keeps the spares already parked until they are handed out.

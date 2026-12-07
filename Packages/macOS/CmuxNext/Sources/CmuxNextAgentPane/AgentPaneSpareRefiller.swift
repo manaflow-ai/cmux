@@ -150,20 +150,6 @@ public final class AgentPaneSpareRefiller {
         painted { [weak self] in self?.scheduleMake(for: open, after: Self.chatSettle) }
     }
 
-    /// The pool parked a page it just made and has room for one more (``AgentPaneSpareBound``): the next one
-    /// ``settle`` after `painted` ran its work (the parked page drew), under the same holds as an open's replacement.
-    /// Before, only the pool's quiet-input warm made the second page, and each key, click or scroll pushed that warm
-    /// back, so two opens in a row left the pool with one page for as long as the person went on working. It is no
-    /// open: the pool goes on preparing its parked pages meanwhile (``isOpening`` stays as it was). A handout that
-    /// comes first ends this wait, and its own replacement asks again.
-    public func afterSpare(_ painted: Painted) {
-        guard !isOpening else { return }
-        timer.cancel()
-        generation &+= 1
-        let fill = generation
-        painted { [weak self] in self?.scheduleMake(for: fill) }
-    }
-
     /// A handout starts a wait and ends every earlier one.
     private func begin() -> Int {
         timer.cancel()
