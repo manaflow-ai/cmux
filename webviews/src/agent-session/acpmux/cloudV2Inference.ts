@@ -256,22 +256,72 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
 }
 
 /// The ids the "cmux models" endpoint takes when a person adds it (Settings > Agents > Add > Endpoint, the cmux
-/// Models preset: its name's slug) or names it cmux.
+/// Models preset: its name's slug), built-in auto-discovery adds it, or a person names it cmux.
 const LOCAL_CMUX_IDS: ReadonlySet<string> = new Set(["cmux-models", "cmux"]);
+
+export const isLocalCmuxId = (id: string | undefined): boolean => !!id && LOCAL_CMUX_IDS.has(id);
 
 /// This Mac's picker: the person's "cmux models" endpoint (cmux's own hosted models, signed by their cmux
 /// account) reads as the cmux entry a Cloud picker has, under the same name and mark, and keeps its own id, so a
-/// pick starts it as any other agent of this Mac. Where it stands in the rail is `familyTabs`' (after the
-/// person's own agents). An endpoint under another id is left as the person named it.
-export function withLocalCmuxEntry<E extends { id: string; name: string; endpoint?: true }>(
+/// pick starts it as any other agent of this Mac. Where it stands in the rail is `familyTabs`' (directly under
+/// OpenCode). When `offers` are given, matching rows take the backend's friendly names, reasoning levels and
+/// included tier notes; a built-in entry with no static models of its own is filled from `offers` (and omitted
+/// when `offers` is empty, keeping deployments without included models clean).
+export function withLocalCmuxEntry<
+  E extends { id: string; name: string; endpoint?: true; models?: readonly PickerModel[] },
+>(
   entries: readonly E[],
   account?: string,
+  offers?: readonly IncludedOffer[],
+  note?: (tier: "zdr" | "retained", more?: number) => IncludedNote,
 ): E[] {
-  return entries.map((entry) =>
-    entry.endpoint && LOCAL_CMUX_IDS.has(entry.id)
-      ? { ...entry, name: INCLUDED_NAME, mark: INCLUDED_MARK, ...(account ? { accountName: account } : {}) }
-      : entry,
-  );
+  const byModel = offers ? new Map(offers.map((offer) => [offer.model, offer])) : undefined;
+  const offerRow = (offer: IncludedOffer): PickerModel => {
+    const name = includedRowName(offer);
+    const said = note?.(offer.tier, offer.more);
+    const levels = offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {};
+    return {
+      id: offer.model,
+      name,
+      shortName: name,
+      ...(said
+        ? {
+            included: typeof said === "string" ? said : said.text,
+            ...(typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
+          }
+        : {}),
+      ...levels,
+    } as PickerModel;
+  };
+  return entries.flatMap((entry) => {
+    if (!entry.endpoint || !LOCAL_CMUX_IDS.has(entry.id)) return [entry];
+    const base = {
+      ...entry,
+      name: INCLUDED_NAME,
+      mark: INCLUDED_MARK,
+      ...(account ? { accountName: account } : {}),
+    };
+    if (!offers) return [base];
+    const existing = entry.models ?? [];
+    if (existing.length === 0) {
+      if (offers.length === 0) return [];
+      return [{ ...base, models: offers.map(offerRow) }];
+    }
+    const models = existing.map((row) => {
+      const offer = byModel?.get(row.id);
+      if (!offer) return row;
+      const enriched = offerRow(offer);
+      return {
+        ...row,
+        name: enriched.name,
+        shortName: enriched.shortName,
+        ...(enriched.included ? { included: enriched.included } : {}),
+        ...(enriched.includedTitle ? { includedTitle: enriched.includedTitle } : {}),
+        ...(offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {}),
+      };
+    });
+    return [{ ...base, models }];
+  });
 }
 
 /// The plan's included model leads whatever order the rest took (Austin, 2026-12-05: "particle harness is up at the

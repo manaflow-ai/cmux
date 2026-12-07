@@ -1093,23 +1093,32 @@ test("familyTabs: one tab per model family, its routes in rail order", async () 
   ]);
 });
 
-test("familyTabs: this Mac's cmux tab comes after Claude, Codex and Gemini, never first", async () => {
+test("familyTabs: the cmux tab sits directly under OpenCode, else Gemini, Codex, or Claude", async () => {
   const { familyTabs } = await import("./quickModelMenuModel");
   // Its tab is the cmux mark's brand: the entry has no family of its own.
   const cmux = route("cmux-models", "cmux", "", { mark: "provider:cmux" });
   const keys = (list: QuickFamily[]) => familyTabs(list).map((tab) => tab.key);
   const gemini = route("gemini", "Gemini CLI", "gemini");
+  const opencode = route("opencode", "OpenCode", "opencode");
   const vercel = route("vercel", "Vercel AI Gateway", "vercel");
   const claude = route("claude", "Claude Code", "claude");
   const codex = route("codex", "Codex", "openai");
-  // An endpoint is listed after the catalog's agents: its tab moves up to under Gemini.
+  // OpenCode present: cmux goes directly under OpenCode, whether it started at the end (this Mac) or first (Cloud).
+  expect(keys([claude, codex, opencode, vercel, gemini, cmux])).toEqual([
+    "claude",
+    "openai",
+    "gemini",
+    "opencode",
+    "cmux",
+    "vercel",
+  ]);
+  expect(keys([cmux, claude, codex, opencode, vercel])).toEqual(["claude", "openai", "opencode", "cmux", "vercel"]);
+  // No OpenCode: under Gemini, else under Codex, else under Claude, else where it was.
   expect(keys([claude, codex, vercel, gemini, cmux])).toEqual(["claude", "openai", "gemini", "cmux", "vercel"]);
-  // No Gemini: under Codex. Claude alone: under Claude. None of them: where it was.
   expect(keys([claude, codex, vercel, cmux])).toEqual(["claude", "openai", "cmux", "vercel"]);
+  expect(keys([cmux, claude, codex])).toEqual(["claude", "openai", "cmux"]);
   expect(keys([claude, vercel, cmux])).toEqual(["claude", "cmux", "vercel"]);
   expect(keys([vercel, cmux])).toEqual(["vercel", "cmux"]);
-  // A Cloud picker that put it first keeps it first.
-  expect(keys([cmux, claude, codex])).toEqual(["cmux", "claude", "openai"]);
 });
 
 test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemini mark", async () => {

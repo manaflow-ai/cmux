@@ -580,7 +580,7 @@ test("a started chat's own entry: every included model on an included chat, none
 
 test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its id; other endpoints stay as named", async () => {
   const { withLocalCmuxEntry } = await import("./cloudV2Inference");
-  const entries: { id: string; name: string; endpoint?: true }[] = [
+  const entries: { id: string; name: string; endpoint?: true; models?: { id: string; name?: string }[] }[] = [
     { id: "claude", name: "Claude Code" },
     { id: "cmux-models", name: "cmux Models", endpoint: true as const },
     { id: "my-proxy", name: "My Proxy", endpoint: true as const },
@@ -592,5 +592,49 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
     { id: "cmux-models", name: "cmux", endpoint: true, mark: "provider:cmux", accountName: "Included with your plan" },
     { id: "my-proxy", name: "My Proxy", endpoint: true },
     { id: "cmux", name: "Other" },
+  ]);
+  const offers = [
+    {
+      id: "included:particle-ai/particle-1",
+      agent: "claude",
+      model: "particle-ai/particle-1",
+      name: "Particle-1 (Lil Cmux)",
+      provider: "Particle",
+      tier: "zdr" as const,
+      preselect: true,
+      efforts: ["none", "low", "medium", "high"],
+      defaultEffort: "medium",
+    },
+  ];
+  // Empty built-in cmux-models with no offers is omitted (inert on deployments without included models).
+  expect(
+    withLocalCmuxEntry([{ id: "cmux-models", name: "cmux Models", endpoint: true, models: [] }], "Included", []),
+  ).toEqual([]);
+  // Empty built-in cmux-models with offers is filled with the backend's models, names and efforts.
+  const filled = withLocalCmuxEntry(
+    [{ id: "cmux-models", name: "cmux Models", endpoint: true, models: [] }],
+    "Included",
+    offers,
+    () => ({ text: "Included · ZDR", title: "Included with your plan · zero data retention" }),
+  );
+  expect<unknown>(filled).toEqual([
+    {
+      id: "cmux-models",
+      name: "cmux",
+      endpoint: true,
+      mark: "provider:cmux",
+      accountName: "Included",
+      models: [
+        {
+          id: "particle-ai/particle-1",
+          name: "Particle-1 (Lil Cmux)",
+          shortName: "Particle-1 (Lil Cmux)",
+          included: "Included · ZDR",
+          includedTitle: "Included with your plan · zero data retention",
+          efforts: ["none", "low", "medium", "high"],
+          defaultEffort: "medium",
+        },
+      ],
+    },
   ]);
 });

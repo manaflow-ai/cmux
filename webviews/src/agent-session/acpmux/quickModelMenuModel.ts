@@ -296,16 +296,16 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
 /// cmux's own models (the plan's included ones, on this Mac the "cmux models" endpoint): their tab's key is the
 /// cmux mark's brand.
 const CMUX_TAB = "cmux";
+const OPENCODE_TAB = "opencode";
 const CLAUDE_TAB = "claude";
 
-/// On this Mac the cmux tab comes after the person's own agents, never first (Austin 2026-12-06: "it should not be
-/// at the top, let's rank it under claude, codex, gemini, cmux"): directly under Gemini, else under Codex, else
-/// under Claude; with none of them, where the rail put it. A new Cloud chat's picker puts it first itself
-/// (cloudV2Inference.ts `withIncludedEntries`), and is left as it is: only a cmux tab below its place moves.
+/// The cmux tab sits directly under OpenCode in the default rail (Austin 2026-12-07: "move the cmux thing under
+/// the opencode please"), else under Gemini, Codex, or Claude; with none of them, where the rail put it. A
+/// person's own drag order (modelPickerOrder.ts) still wins over this.
 function cmuxUnderAgents(tabs: QuickTab[]): QuickTab[] {
   const cmux = tabs.findIndex((tab) => tab.key === CMUX_TAB);
-  const above = [GEMINI_TAB, CODEX_TAB, CLAUDE_TAB].find((key) => tabs.some((tab) => tab.key === key));
-  if (cmux <= 0 || !above) return tabs;
+  const above = [OPENCODE_TAB, GEMINI_TAB, CODEX_TAB, CLAUDE_TAB].find((key) => tabs.some((tab) => tab.key === key));
+  if (cmux < 0 || !above) return tabs;
   const [tab] = tabs.splice(cmux, 1);
   tabs.splice(tabs.findIndex((other) => other.key === above) + 1, 0, tab!);
   return tabs;
