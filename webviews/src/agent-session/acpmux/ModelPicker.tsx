@@ -1,4 +1,5 @@
 import { acpmuxPerf } from "./perf";
+import { useSameRows, useStableProps } from "./stableProps";
 import { authChipText, authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import { installedFirst } from "./railOrder";
 import {
@@ -176,6 +177,8 @@ function sectionsFor(
   if (!entry) return { latest: [], older: [] };
   const cached = choiceCache.get(entry);
   if (cached?.lang === lang) return cached.sections;
+  // Counted for tests: a parent render with the same catalog rebuilds no harness's sections.
+  acpmuxPerf.render("modelPicker:sections");
   const seen = new Set<string>();
   const choices = entry.models.flatMap((model): ModelChoice[] => {
     const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
@@ -668,7 +671,18 @@ const sameView = (a: RowsView, b: RowsView) =>
 /// The composer model picker: one harness-and-model button opens a stable two-column picker. The
 /// search field focuses immediately, and the selected harness's fixed model order keeps keyboard
 /// muscle memory.
-export function ModelPicker(props: ModelPickerProps) {
+export function ModelPicker(given: ModelPickerProps) {
+  // ComposerPickers builds `catalog`, `fork`, `signedOut` and its handlers again on every render (a
+  // typed key in the prompt is one). New arrays and functions with the same content made every memo
+  // below run again: a new catalog made new HarnessChoice objects, so `sectionsFor`'s cache missed and
+  // the search index, Starred and the compact menu's rows were all rebuilt for every key once the
+  // picker had opened (`hasOpened`), about 45 ms a key (CMUX-2092). Same content is now the same
+  // value, and each handler calls the newest one (stableProps.ts). Every function prop but
+  // `measureRoom` is an event handler; `measureRoom` is read at layout time, through the newest one.
+  // The catalog is compared row by row without reading its rows' getters (`models` is lazy).
+  const sameCatalog = useSameRows(given.catalog);
+  const { catalog: _given, ...rest } = given;
+  const props: ModelPickerProps = { ...useStableProps(rest), catalog: sameCatalog as ModelPickerProps["catalog"] };
   const {
     catalog,
     harness,
@@ -967,20 +981,17 @@ export function ModelPicker(props: ModelPickerProps) {
   const runsHere = selected?.ids.includes(harness ?? "") ? props.model : undefined;
   // The search's keys, made once per catalog (and pane language) while open: a key filters with
   // them, typing on filters the last matches (modelSearch.ts).
-  const searchIndex = useMemo(
-    () =>
-      modelsNeeded
-        ? new ModelSearchIndex(
-            // A harness that isn't installed lists no models, in search too (Lucas 2026-11-25).
-            harnesses.filter(
-              (entry) => entry.pickable && !blockedProfile(entry) && !missingHere(entry) && offered(entry),
-            ),
-            (entry) => choicesFor(entry, lang),
-            (entry) => entry.name,
-          )
-        : undefined,
-    [modelsNeeded, harnesses, missingHere, offered, lang],
-  );
+  const searchIndex = useMemo(() => {
+    if (!modelsNeeded) return undefined;
+    // Counted for tests: a parent render with the same catalog builds no new index.
+    acpmuxPerf.render("modelPicker:index");
+    return new ModelSearchIndex(
+      // A harness that isn't installed lists no models, in search too (Lucas 2026-11-25).
+      harnesses.filter((entry) => entry.pickable && !blockedProfile(entry) && !missingHere(entry) && offered(entry)),
+      (entry) => choicesFor(entry, lang),
+      (entry) => entry.name,
+    );
+  }, [modelsNeeded, harnesses, missingHere, offered, lang]);
   const owners = useMemo(() => {
     const owner = new Map<ModelChoice, HarnessChoice>();
     if (!modelsNeeded) return owner;
@@ -1331,73 +1342,127 @@ export function ModelPicker(props: ModelPickerProps) {
   };
   /// The compact menu's search: the full picker's search over the menu's harnesses. Rows name their
   /// harness when the menu has a rail, and carry the typed effort and fast mode ("gpt high fast") into the pick.
-  const quickSearch = (text: string, typed = parseQuery(text, vocabulary)): QuickModel[] => {
-    // The chat's own harness once started, else every one the rail offers.
-    const searchable = harnesses.filter(
-      (entry) =>
-        entry.pickable &&
-        !blockedProfile(entry) &&
-        entry.folder?.state !== "needs-enable" &&
-        // An uninstalled harness lists no models, also in search (Lucas 2026-11-25: "we
-        // should not display their models if they are not installed"). Its tab offers Install.
-        !missingHere(entry) &&
-        offered(entry) &&
-        // A harness whose probe failed has stale rows: search skips them unless it runs the chat.
-        (!staleHere(entry) || entry.ids.includes(harness ?? "")),
-    );
-    // Harnesses set up here first, then those a pick signs in first.
-    const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
-    const found = searchModels(searchable, typed, lang);
-    // The words the matches were found by: all of them, unless none fit and an effort still being
-    // typed waited (matchingModels).
-    const words =
-      typed.typing && found[0] && !fitsQuery(found[0].model, found[0].entry.name, typed)
-        ? settledWords(typed)
-        : typed.words;
-    // A model several providers serve is one match, at its best-ranked provider's row.
-    const groupOf = new Map<ModelChoice, ModelChoice>();
-    for (const entry of new Set(found.map((match) => match.entry))) {
-      const matches = found.filter((match) => match.entry === entry).map((match) => match.model);
-      for (const group of groupChoices(matches, entry.ids.includes(harness ?? "") ? props.model : undefined))
-        for (const member of group.offers ?? [group])
-          groupOf.set(
-            matches.find((match) => match.id === member.id)!,
-            group,
-          );
-    }
-    const seen = new Set<ModelChoice>();
-    const rows = found.flatMap(({ model: match, entry }) => {
-      const model = groupOf.get(match) ?? match;
-      if (seen.has(model)) return [];
-      seen.add(model);
-      const effort = modelEffort(model, typed.effort);
-      // The menu heads each harness's matches with its name; one a pick signs in first says so.
-      const setup = signInNoteFor(entry);
-      const hint = [model.provider, effort, typed.fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
-      const row = quickRow(entry.id, model);
-      return [
-        {
-          ...row,
-          ...(!harnessFixed ? { harness: entry.name } : {}),
-          ...(hint ? { hint } : {}),
-          ...(rank(entry) > 0 ? { rank: rank(entry) } : {}),
-          ...(setup ? { setupNote: setup } : {}),
-          ...(effort ? { effort } : {}),
-          ...(typed.fast ? { fast: true } : {}),
-          match: matchStrength(model.name, words),
-        },
-      ];
-    });
-    // Each harness's stronger matches first, then a line's higher versions (modelRank.ts).
-    return [
-      ...newestFirstBySection(
-        rows,
-        (row) => row.family,
-        choiceName,
-        (row) => row.match,
+  // The compact menu searches these harnesses, through one index made once per catalog while the
+  // picker is open (CMUX-2092: `searchModels` made every model's keys again on every key, and the menu
+  // counted its rows with `find("")` on every render).
+  const quickSearchable = useMemo(
+    () =>
+      harnesses.filter(
+        (entry) =>
+          entry.pickable &&
+          !blockedProfile(entry) &&
+          entry.folder?.state !== "needs-enable" &&
+          // An uninstalled harness lists no models, also in search (Lucas 2026-11-25: "we
+          // should not display their models if they are not installed"). Its tab offers Install.
+          !missingHere(entry) &&
+          offered(entry) &&
+          // A harness whose probe failed has stale rows: search skips them unless it runs the chat.
+          (!staleHere(entry) || entry.ids.includes(harness ?? "")),
       ),
-    ];
-  };
+    [harnesses, missingHere, offered, staleHere, harness],
+  );
+  // Only for the compact menu: the full picker searches `searchIndex`.
+  const hasQuickMenu = quick !== undefined;
+  const quickIndex = useMemo(() => {
+    if (!modelsNeeded || !hasQuickMenu) return undefined;
+    // Counted for tests, as `modelPicker:index`.
+    acpmuxPerf.render("modelPicker:quickIndex");
+    return new ModelSearchIndex(
+      quickSearchable,
+      (entry) => choicesFor(entry, lang),
+      (entry) => entry.name,
+    );
+  }, [modelsNeeded, hasQuickMenu, quickSearchable, lang]);
+  // One answer per typed text while what it reads stays the same: the menu asks again on each of its
+  // renders (its row count reads `find("")`), and the same text is the same rows. A query handed in
+  // already parsed (a typed /model command) is searched as given.
+  const quickSearch = useMemo(() => {
+    const kept = new Map<string, QuickModel[]>();
+    const search = (typed: ParsedQuery): QuickModel[] => {
+      // Harnesses set up here first, then those a pick signs in first.
+      const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
+      // The index's matches are searchModels' matches in the same order; a search before the picker
+      // ever opened (a typed /model command) has no index and searches once.
+      const found = quickIndex ? quickIndex.findInOrder(typed) : searchModels(quickSearchable, typed, lang);
+      // The words the matches were found by: all of them, unless none fit and an effort still being
+      // typed waited (matchingModels).
+      const words =
+        typed.typing && found[0] && !fitsQuery(found[0].model, found[0].entry.name, typed)
+          ? settledWords(typed)
+          : typed.words;
+      // A model several providers serve is one match, at its best-ranked provider's row.
+      // One pass buckets the matches by harness (not one filter of every match per harness).
+      const groupOf = new Map<ModelChoice, ModelChoice>();
+      const byEntry = new Map<HarnessChoice, ModelChoice[]>();
+      for (const match of found) {
+        const list = byEntry.get(match.entry);
+        if (list) list.push(match.model);
+        else byEntry.set(match.entry, [match.model]);
+      }
+      for (const [entry, matches] of byEntry) {
+        // The first match per id, as `matches.find` gave it.
+        const byId = new Map<string, ModelChoice>();
+        for (const match of matches) if (!byId.has(match.id)) byId.set(match.id, match);
+        for (const group of groupChoices(matches, entry.ids.includes(harness ?? "") ? props.model : undefined))
+          for (const member of group.offers ?? [group]) groupOf.set(byId.get(member.id)!, group);
+      }
+      const seen = new Set<ModelChoice>();
+      const rows = found.flatMap(({ model: match, entry }) => {
+        const model = groupOf.get(match) ?? match;
+        if (seen.has(model)) return [];
+        seen.add(model);
+        const effort = modelEffort(model, typed.effort);
+        // The menu heads each harness's matches with its name; one a pick signs in first says so.
+        const setup = signInNoteFor(entry);
+        const hint = [model.provider, effort, typed.fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
+        const row = quickRow(entry.id, model);
+        return [
+          {
+            ...row,
+            ...(!harnessFixed ? { harness: entry.name } : {}),
+            ...(hint ? { hint } : {}),
+            ...(rank(entry) > 0 ? { rank: rank(entry) } : {}),
+            ...(setup ? { setupNote: setup } : {}),
+            ...(effort ? { effort } : {}),
+            ...(typed.fast ? { fast: true } : {}),
+            match: matchStrength(model.name, words),
+          },
+        ];
+      });
+      // Each harness's stronger matches first, then a line's higher versions (modelRank.ts).
+      return [
+        ...newestFirstBySection(
+          rows,
+          (row) => row.family,
+          choiceName,
+          (row) => row.match,
+        ),
+      ];
+    };
+    return (text: string, typed?: ParsedQuery): QuickModel[] => {
+      if (typed) return search(typed);
+      let rows = kept.get(text);
+      if (!rows) {
+        // Counted for tests: one search per typed text, not one per menu render.
+        acpmuxPerf.render("modelPicker:quickSearch");
+        rows = search(parseQuery(text, vocabulary));
+        if (kept.size >= 64) kept.delete(kept.keys().next().value!);
+        kept.set(text, rows);
+      }
+      return rows;
+    };
+  }, [
+    vocabulary,
+    needsSetup,
+    quickIndex,
+    quickSearchable,
+    lang,
+    harness,
+    props.model,
+    signInNoteFor,
+    fastText,
+    harnessFixed,
+  ]);
   // The compact menu's rail (Leo 2026-10-18): Starred if any model is starred, then each startable
   // harness with numbered top models and the rest under More models.
   const pickerStyle = useModelPickerStyle();

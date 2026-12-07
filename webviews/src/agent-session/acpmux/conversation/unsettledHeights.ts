@@ -97,6 +97,22 @@ export function holdUntilSettled(node: HTMLElement | null, show: () => void): ((
   node.style.opacity = "0";
   let released = false;
   let frame: number | undefined;
+  let showFallback: number | undefined;
+  let shown = false;
+  const finishShow = () => {
+    if (shown) return;
+    shown = true;
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+    if (showFallback !== undefined) {
+      window.clearTimeout(showFallback);
+      showFallback = undefined;
+    }
+    node.style.opacity = before;
+    show();
+  };
   const release = () => {
     if (released) return;
     released = true;
@@ -104,13 +120,14 @@ export function holdUntilSettled(node: HTMLElement | null, show: () => void): ((
     window.clearTimeout(timer);
     // The frame after the last part settled lays it out and the transcript places its row (its
     // ResizeObserver, before that frame paints); the frame after that is the first one shown.
+    // Cap stalled rAF on an occluded/offscreen page so the scroller can never stay opacity 0.
     frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        node.style.opacity = before;
-        show();
+        finishShow();
       });
     });
+    showFallback = window.setTimeout(finishShow, 100);
   };
   const stop = watchUnsettledHeights(() => {
     if (unsettled === 0) release();
@@ -118,8 +135,10 @@ export function holdUntilSettled(node: HTMLElement | null, show: () => void): ((
   const timer = window.setTimeout(release, OPEN_SETTLE_MAX_MS);
   return () => {
     released = true;
+    shown = true;
     stop();
     window.clearTimeout(timer);
+    if (showFallback !== undefined) window.clearTimeout(showFallback);
     if (frame !== undefined) cancelAnimationFrame(frame);
     node.style.opacity = before;
   };

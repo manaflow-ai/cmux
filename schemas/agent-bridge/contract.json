@@ -362,6 +362,7 @@
       "path"
     ],
     "media.load": [
+      "auto",
       "src"
     ],
     "pr.inspect": [
