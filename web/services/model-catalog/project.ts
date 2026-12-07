@@ -92,7 +92,8 @@ function projectHarness(override: HarnessOverride, providers: Map<string, FeedPr
   };
 }
 
-/** The override's feed rules, for clients that read the feed themselves (types.ts `HarnessFeed`). */
+/** The override's feed rules, for older acpmux builds that still read the feed themselves (types.ts
+ *  `HarnessFeed`); current clients read only this catalog. */
 function feedRules(override: HarnessOverride): NonNullable<CatalogHarness["feed"]> {
   const hidden = Object.entries(override.models ?? {})
     .filter(([, model]) => model.hidden)

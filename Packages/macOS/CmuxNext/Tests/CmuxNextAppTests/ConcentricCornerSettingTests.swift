@@ -66,10 +66,10 @@ import Testing
         #expect(Metrics.paneSeparation == separation, "a radius alone keeps the window style's separation")
     }
 
-    /// The close button's hover is Helium's at any corner radius (Lawrence 2026-11-28: "size and icon size etc must
-    /// perfectly match helium"): its 4 pt rounded square, centered on the x and inside the pill.
+    /// The close button's hover matches the workspace row close button's proportional corner at any corner radius,
+    /// centered on the x and inside the pill.
     @Test(arguments: [(10.0, 2.0), (14.0, 2.0), (6.0, 2.0)])
-    func theCloseButtonKeepsHeliumsHoverAtAnyRadius(radius: Double, padding: Double) throws {
+    func theCloseButtonMatchesWorkspaceRowHoverAtAnyRadius(radius: Double, padding: Double) throws {
         defer { reset() }
         load(radius: radius, padding: padding, style: .floating)
         let scene = TabConcentricCornerTests.scene()
@@ -79,7 +79,8 @@ import Testing
         let close = try #require(cell.closeBackgroundLayer, "the selected, hovered tab shows its x")
         let glyph = try #require(cell.closeGlyphLayer)
         let pill = cell.backgroundLayer.frame
-        #expect(close.cornerRadius == 4, "the x's fill is rounded \(close.cornerRadius) pt in a \(cell.backgroundLayer.cornerRadius) pt tab")
+        let expected = min(Metrics.buttonCornerRadius(proportionalTo: close.bounds.width), close.bounds.width / 2)
+        #expect(close.cornerRadius == expected, "the x's fill is rounded \(close.cornerRadius) pt, expected \(expected) pt")
         #expect(abs(close.frame.midX - glyph.frame.midX) <= 0.5 && abs(close.frame.midY - glyph.frame.midY) <= 0.5)
         #expect(pill.insetBy(dx: -0.5, dy: -0.5).contains(close.frame), "the fill \(close.frame) stays inside the pill \(pill)")
     }
