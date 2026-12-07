@@ -36,6 +36,9 @@ public final class DiffPageProvider: PageProvider {
 
     /// The tab's repository grant, nil while it shows the empty state.
     public internal(set) var ready: Task<DiffTabReady, any Error>?
+    /// Why the empty state shows instead of what the tab showed before (#76283): the page says
+    /// so above its recents. Nil for a tab that never showed anything.
+    public internal(set) var lost: DiffTabLost?
     /// A chat patch tab's newer patch on its way in (``show(_:from:reload:)``).
     var reshowing: Task<Void, Never>?
     private let sidecar: (any DiffSidecarRunning)?
@@ -90,8 +93,9 @@ public final class DiffPageProvider: PageProvider {
 
     public init(ready: Task<DiffTabReady, any Error>?, sidecar: (any DiffSidecarRunning)?, languages: DiffLanguageFeed?,
          host: (any DiffTabHosting)? = nil, stores: DiffPageStores? = nil, git: (any DiffGitRunning)? = nil,
-         machine: String? = nil, chatPatch: Bool = false) {
+         machine: String? = nil, chatPatch: Bool = false, lost: DiffTabLost? = nil) {
         self.chatPatch = chatPatch
+        self.lost = lost
         self.ready = ready
         self.machine = machine
         self.stores = stores
@@ -163,7 +167,7 @@ public final class DiffPageProvider: PageProvider {
     }
 
     private func config() async throws -> JSONValue {
-        guard let ready else { return await withStores(["pick": true]) }
+        guard let ready else { return await pickConfig() }
         do {
             let tab = try await ready.value
             // A turn the tab got after its grant (the header's Changes) is offered as Last turn too.
@@ -174,7 +178,21 @@ public final class DiffPageProvider: PageProvider {
             return served
         } catch let failure as DiffTabFailure {
             return DiffPageConfig.failure(title: failure.title, message: failure.message)
+        } catch let gone as DiffTabLost {
+            // A restored tab whose repository or patch is gone: the empty state, saying why.
+            if self.ready == ready {
+                self.ready = nil
+                lost = gone
+            }
+            return await pickConfig()
         }
+    }
+
+    /// The empty state's config: `lost` says what the tab showed before (#76283).
+    private func pickConfig() async -> JSONValue {
+        var pick: [String: JSONValue] = ["pick": true]
+        if let lost { pick["lost"] = lost.json }
+        return await withStores(.object(pick))
     }
 
     private static func withoutRemoteWhitespace(_ config: JSONValue) -> JSONValue {
@@ -197,6 +215,7 @@ public final class DiffPageProvider: PageProvider {
         await retire()
         guard !isClosed else { throw PageError.closed }
         ready = host.prepare(repository, source: source)
+        lost = nil
         host.opened(repository, source: source)
         startPreopen()
         return try await config()
