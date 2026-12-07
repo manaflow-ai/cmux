@@ -411,7 +411,7 @@ fn a_claude_brain_switches_cleanly_to_gemini_opencode_codex_and_back() {
     assert_eq!(ans["engine"]["harness"], "gemini", "{ans}");
     assert!(ans["engine"]["model"].is_null(), "{ans}");
     assert!(ans["engine"]["effort"].is_null(), "{ans}");
-    h.say("u1", "hi gemini");
+    h.say("user_local", "hi gemini");
     h.settle_posts();
     {
         let inner = h.agents.inner.lock().unwrap();
@@ -430,7 +430,7 @@ fn a_claude_brain_switches_cleanly_to_gemini_opencode_codex_and_back() {
     assert_eq!(ans["engine"]["harness"], "opencode", "{ans}");
     assert!(ans["engine"]["model"].is_null(), "{ans}");
     assert!(ans["engine"]["effort"].is_null(), "{ans}");
-    h.say("u1", "hi opencode");
+    h.say("user_local", "hi opencode");
     h.settle_posts();
     {
         let inner = h.agents.inner.lock().unwrap();
@@ -447,7 +447,7 @@ fn a_claude_brain_switches_cleanly_to_gemini_opencode_codex_and_back() {
     assert_eq!(ans["engine"]["harness"], "codex", "{ans}");
     assert!(ans["engine"]["model"].is_null(), "{ans}");
     assert_eq!(ans["engine"]["effort"], "medium", "{ans}");
-    h.say("u1", "hi codex");
+    h.say("user_local", "hi codex");
     h.settle_posts();
     {
         let inner = h.agents.inner.lock().unwrap();
@@ -463,7 +463,7 @@ fn a_claude_brain_switches_cleanly_to_gemini_opencode_codex_and_back() {
     assert_eq!(ans["engine"]["harness"], "claude", "{ans}");
     assert_eq!(ans["engine"]["model"], "claude-opus-5-5", "{ans}");
     assert_eq!(ans["engine"]["effort"], "max", "{ans}");
-    h.say("u1", "back to claude");
+    h.say("user_local", "back to claude");
     h.settle_posts();
     {
         let inner = h.agents.inner.lock().unwrap();
@@ -480,7 +480,7 @@ fn a_claude_brain_switches_cleanly_to_gemini_opencode_codex_and_back() {
         r#"{"harness":"removed-acp","model":"removed-model","effort":"low"}"#,
     )
     .unwrap();
-    h.say("u1", "unknown fallback");
+    h.say("user_local", "unknown fallback");
     h.settle_posts();
     {
         let inner = h.agents.inner.lock().unwrap();
@@ -537,7 +537,7 @@ fn a_gemini_turn_spawns_subagents_with_other_preset_and_no_claude_effort() {
         "gemini": {"kind": "acp", "argv": ["/usr/bin/gemini"], "family": "gemini"},
     }, "defaultHarness": "claude"}));
     h.connect();
-    h.say("u1", "start on gemini");
+    h.say("user_local", "start on gemini");
     h.settle_posts();
 
     let spawner = Arc::new(
