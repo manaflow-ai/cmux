@@ -20,6 +20,7 @@ import {
   ctaButtonStyle,
 } from "@/app/[locale]/components/cta-styles";
 import { NextShot } from "./next-shot";
+import { LiveDemo } from "./live-demo/live-demo";
 
 export async function generateMetadata({
   params,
@@ -290,10 +291,17 @@ export default function NextLandingPage() {
           </Link>
         </p>
 
-        {/* Wide product shot: bleeds past the text column like the home page
-            screenshot, capped at the capture's native 1100px width. */}
+        {/* Wide live demo: bleeds past the text column like the home page
+            screenshot, capped at the capture's native 1100px width. It is
+            the hero capture, drawn live and animated; without JavaScript the
+            capture itself shows. */}
         <div className="mt-10 mb-12 relative left-1/2 -translate-x-1/2 w-[min(1100px,100vw_-_3rem)]">
-          <NextShot name="hero" alt={withNextEditionName(t("landing.heroAlt"))} eager />
+          <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
+          <noscript>
+            <div className="absolute inset-0">
+              <NextShot name="hero" alt={withNextEditionName(t("landing.heroAlt"))} eager />
+            </div>
+          </noscript>
         </div>
 
         <section className="mb-10">
