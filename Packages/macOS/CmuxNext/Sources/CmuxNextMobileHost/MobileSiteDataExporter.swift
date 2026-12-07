@@ -13,15 +13,20 @@ public struct MobileSiteDataExporter {
         public let url: String?
         public let navigation: UInt64?
         public let isLoading: Bool
+        /// The documents the tab committed (`BrowserTabState.commits`). A load that started and finished between two
+        /// samples leaves the URL, `navigation` (nil again) and `isLoading` as they were; only this count moves, so a
+        /// same-URL reload during the cookie or storage read still discards the export.
+        public let commits: Int
 
         public init(profileID: String, incognito: Bool, agentsProfile: Bool,
-                    url: String?, navigation: UInt64?, isLoading: Bool) {
+                    url: String?, navigation: UInt64?, isLoading: Bool, commits: Int) {
             self.profileID = profileID
             self.incognito = incognito
             self.agentsProfile = agentsProfile
             self.url = url
             self.navigation = navigation
             self.isLoading = isLoading
+            self.commits = commits
         }
     }
 
