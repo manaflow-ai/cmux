@@ -472,6 +472,7 @@ final class TabCell {
             layoutParts(slotWidth: bounds.width, onPath: false)
             if wasOnPath { updateMarquee() }
         }
+        Motion.tabs.settleTitleRoll(titleLayer) // one title: a rename's outgoing copy stays only where the title still is
     }
 
     /// The icon's leading x in a pill `pillWidth` wide for `form`: the content inset beside a title,
