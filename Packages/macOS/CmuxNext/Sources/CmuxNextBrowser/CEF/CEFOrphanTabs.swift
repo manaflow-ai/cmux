@@ -39,7 +39,7 @@ final class CEFOrphanTabs {
         guard !ledger.isClosed(browser), runtime.tabsByBrowser[browser] == nil else { return }
         guard let disposition = linkDisposition(browser: browser, created: created) else { return }
         earlyEvents[browser] = []
-        if let host = runtime.hosts.values.first(where: { $0.owns(window: window) }) {
+        if let host = runtime.windowOwners.hosts(owning: window).first {
             let placement = runtime.takePlacement(window: window, fallback: disposition, created: created)
             host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds, url: created.url)
             return
@@ -60,7 +60,7 @@ final class CEFOrphanTabs {
     /// waited for a pane window is adopted there.
     func placeUnplaced(browser: Int32, window: Int32) {
         guard let created = unplaced[browser], runtime.tabsByBrowser[browser] == nil,
-              let host = runtime.hosts.values.first(where: { $0.owns(window: window) }) else { return }
+              let host = runtime.windowOwners.hosts(owning: window).first else { return }
         unplaced[browser] = nil
         guard let disposition = linkDisposition(browser: browser, created: created) else { return }
         let placement = runtime.takePlacement(window: window, fallback: disposition, created: created)

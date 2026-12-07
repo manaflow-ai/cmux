@@ -56,6 +56,14 @@ nonisolated struct CEFWindowRequestLog: Equatable, Sendable {
 }
 
 extension CEFRuntime {
+    func host(for key: CEFPaneKey, lifecycleTrace: BrowserLifecycleTrace = .shared, contextMenus: BrowserContextMenuBuilder = .shared) -> CEFPaneHost {
+        if let host = hosts[key] ?? spareWindowServing(key)?.take(for: key, runtime: self) { return host }
+        usedProfiles.insert(key.profile)
+        let host = CEFPaneHost(key: key, runtime: self, lifecycleTrace: lifecycleTrace, contextMenus: contextMenus)
+        hosts[key] = host
+        return host
+    }
+
     /// A pane window's store, compared with request stores.
     func storeKey(of key: CEFPaneKey) -> String {
         let context = contextKey(for: key)

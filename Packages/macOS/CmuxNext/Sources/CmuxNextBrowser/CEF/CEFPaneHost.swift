@@ -21,7 +21,7 @@ final class CEFPaneHost {
         case live(window: Int32)
     }
 
-    var window: WindowState = .none
+    var window: WindowState = .none { didSet { runtime.windowOwners.recordedWindowChanged(self, from: oldValue) } }
     /// Tabs of this host, in creation order.
     private(set) var tabs: [CEFTab] = []
     /// The tab whose creation created the window.
