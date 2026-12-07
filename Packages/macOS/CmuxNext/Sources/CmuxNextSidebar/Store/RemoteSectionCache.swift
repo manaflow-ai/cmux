@@ -65,6 +65,9 @@ private final class RemoteSectionCancel {
     private var slots: [String: Slot] = [:]
     private var seen: Set<String> = []
     private var pass: UInt64?
+    /// Whether the coming pass runs tracked (set by `refresh`). An untracked pass (`syncNow` while the pass's
+    /// registration is armed) hears nothing of what it reads, so a slot it maps arms its own observation there.
+    private var passTracked = true
     /// Maps inside a pass, maps before it (``refresh(feed:)``), and reuses, since the cache was made (tests).
     public private(set) var computations = 0, refreshes = 0, reuses = 0
     public var count: Int { slots.count }
@@ -93,7 +96,8 @@ private final class RemoteSectionCancel {
     /// Maps every stale slot again under its own observation, with the computation of its last map. Call before the
     /// rows pass and outside its tracking (`SidebarSameTurn.observe`'s `prepare`), after the writes that made the
     /// slots stale. The pass then reuses each slot whose `key` still holds; one whose key changed maps in the pass.
-    public func refresh(feed: SidebarRowFeed) {
+    public func refresh(feed: SidebarRowFeed, passTracked: Bool = true) {
+        self.passTracked = passTracked
         for (machine, slot) in slots where slot.stale {
             guard let compute = slot.compute else { continue }
             refreshes += 1
@@ -111,6 +115,14 @@ private final class RemoteSectionCancel {
         computations += 1
         let slot = slots[machine] ?? Slot(key: key)
         slots[machine] = slot
+        guard passTracked else {
+            // An untracked pass: nothing would hear this machine change, so it maps under its own observation (no
+            // outer tracking merges it, so its reads arm once).
+            slot.key = key
+            slot.compute = compute
+            map(slot, machine: machine, feed: feed, compute: compute)
+            return slot.sections
+        }
         // Inside the pass's tracking: no observation of its own (it would arm the reads a second time). The pass's
         // tracking hears a change of what it read; the next run maps it before the pass, under its own.
         disarm(slot)

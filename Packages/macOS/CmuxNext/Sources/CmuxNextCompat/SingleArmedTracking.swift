@@ -19,6 +19,9 @@ public final class SingleArmedTracking {
 
     public init() {}
 
+    /// Whether a registration is armed: the next `track` over the same shape runs untracked.
+    public var isArmed: Bool { armed.load(ordering: .acquiring) }
+
     /// `apply`, tracked unless the armed registration covers it; `onChange` runs once when a value the armed
     /// registration read is about to change (synchronously inside the mutation, like `withObservationTracking`'s).
     public func track<T>(shape: [ObjectIdentifier], _ apply: () -> T, onChange: @escaping @Sendable () -> Void,

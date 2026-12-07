@@ -105,15 +105,17 @@ struct SidebarRowsPassArmCostTests {
         }
 
         /// The pass with its two halves timed: the tracked sections walk, and the fill (a walk of every row, by design).
-        func timedPass(cached: Bool = true, context: Int = 0, onChange: @escaping @Sendable () -> Void = {}) -> (sections: [SidebarRowSection], sectionsMs: Double, fillMs: Double) {
+        func timedPass(cached: Bool = true, context: Int = 0, tracked: Bool = true, onChange: @escaping @Sendable () -> Void = {}) -> (sections: [SidebarRowSection], sectionsMs: Double, fillMs: Double) {
             let start = ContinuousClock.now
-            if cached { feed.refreshRemoteSections() }
-            let mapped = withObservationTracking({
+            if cached { feed.refreshRemoteSections(passTracked: tracked) }
+            let body = {
                 feed.beginPass(inputs: [0] as [AnyHashable])
                 return SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: window.profileID,
                                               rows: feed.rowSource, listing: feed.listingSource,
                                               remote: cached ? RemoteSectionCache.Use(feed: feed, context: context) : nil)
-            }, onChange: onChange)
+            }
+            // Untracked: a run while the pass's registration is armed (`syncNow`), as `SingleArmedTracking` runs it.
+            let mapped = tracked ? withObservationTracking(body, onChange: onChange) : body()
             let filled = ContinuousClock.now
             let sections = feed.fill(mapped)
             return (sections, SidebarRowsPassArmCostTests.ms(filled - start), SidebarRowsPassArmCostTests.ms(.now - filled))
@@ -238,6 +240,26 @@ struct SidebarRowsPassArmCostTests {
         #expect(fixture.cache.computations == computed, "the changed machine mapped inside the pass's tracking")
         #expect(fixture.cache.refreshes - refreshed == 1)
         #expect(Self.rows(after, machine: fixture.remotes[2].daemon.machineID).count == 3)
+    }
+
+    /// A run while the pass's registration is armed (`syncNow`) is untracked: a machine it maps arms its own
+    /// observation, so the armed pass (which read only the revision) still wakes when that machine changes.
+    @Test(.timeLimit(.minutes(3)))
+    func anUntrackedRunKeepsAMappedMachineObserved() async throws {
+        let fixture = try await Self.fixture(machines: 4)
+        defer { fixture.controller.teardown(); fixture.controller.window?.close() }
+        _ = fixture.pass()
+        _ = fixture.pass()
+        let fired = Fired()
+        _ = fixture.pass { fired.count += 1 } // the armed pass: it reads the revision, no machine's records
+        let computed = fixture.cache.computations
+        _ = fixture.timedPass(context: 1, tracked: false) // every machine maps again, untracked
+        #expect(fixture.cache.computations - computed == 4)
+        #expect(fired.count == 0)
+        fixture.remotes[1].daemon.store.apply(snapshot: Self.tree("vm-1", workspaces: 3))
+        #expect(fired.count >= 1, "a machine mapped in an untracked run went unobserved")
+        let after = fixture.pass(context: 1)
+        #expect(Self.rows(after, machine: fixture.remotes[1].daemon.machineID).count == 3)
     }
 
     /// A change of the pass's by-value inputs maps every machine again, inside the pass with no observation of its own

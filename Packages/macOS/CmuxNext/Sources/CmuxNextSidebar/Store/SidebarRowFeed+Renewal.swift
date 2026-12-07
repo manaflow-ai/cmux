@@ -18,7 +18,8 @@ extension SidebarRowFeed {
     }
 
     /// Maps the remote machines' stale sections before the rows pass, outside its tracking (``RemoteSectionCache/refresh(feed:)``).
-    public func refreshRemoteSections() { remoteSections.refresh(feed: self) }
+    /// `passTracked`: whether the pass after it runs tracked (`SidebarSameTurn.observe`'s `prepare`).
+    public func refreshRemoteSections(passTracked: Bool = true) { remoteSections.refresh(feed: self, passTracked: passTracked) }
 
     /// The structural pass's number: moves with every ``beginPass(inputs:)``.
     public var passNumber: UInt64 { pass }

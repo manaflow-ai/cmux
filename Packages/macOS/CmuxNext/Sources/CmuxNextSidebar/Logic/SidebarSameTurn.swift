@@ -97,8 +97,9 @@ public final class SidebarSameTurn {
     /// show is owed, and its caller makes the show after it (`showOwed`).
     /// `prepare` runs before each run's tracking, so what it reads (and arms under its own observations) stays out
     /// of the pass's: the rows pass maps the remote machines that changed there (`RemoteSectionCache`, hang-watch 0f505ea121).
+    /// It is told whether the run will be tracked: a run while the armed registration has not fired (`syncNow`) is not.
     public func observe<Value: Sendable>(listsRows: Bool = false, showsFirstRunAtOnce: Bool = false,
-                                  prepare: (@MainActor @Sendable () -> Void)? = nil,
+                                  prepare: (@MainActor @Sendable (_ tracked: Bool) -> Void)? = nil,
                                   _ compute: @escaping @MainActor @Sendable () -> Value,
                                   apply: @escaping @MainActor @Sendable (Value) -> Void,
                                   fileID: StaticString = #fileID, line: UInt = #line) {
@@ -110,7 +111,7 @@ public final class SidebarSameTurn {
         let run: @MainActor @Sendable () -> Void = { [weak self] in
             change.clear()
             let start = ContinuousClock.now
-            prepare?()
+            prepare?(!tracking.isArmed)
             // Every run applies: `apply` compares with what it applied.
             apply(tracking.track(shape: [], { compute() }, onChange: { change.mark() }, fileID: fileID, line: line))
             self?.pacings[index].ran(from: start)
