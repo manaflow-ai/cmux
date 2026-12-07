@@ -46,8 +46,39 @@ import Testing
         // A value another key wrote is never touched.
         #expect(after["foreign.example"] == before["foreign.example"])
         #expect(after["plain.example"] == Data())
-        #expect(FileManager.default.fileExists(atPath: root.appending(path: CEFKeyTagMigration.markerName).path))
+        // The foreign row is still "v11": the next launch looks again and leaves it again.
+        #expect(CEFKeyTagMigration.run(root: root, password: Self.password) == .migrated(rekeyed: 0))
+        #expect(try Self.values(cookies) == after)
+    }
+
+    @Test func theUsualLaunchReadsNoPassword() throws {
+        let root = try Self.root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let v10 = CEFKeyTagMigration.deriveKey(Self.password, salt: CEFSafeStorageKeyTag.currentSalt)
+        _ = try Self.cookieDatabase(in: root.appending(path: "Profile-4"), rows: [
+            ("old.example", Self.seal("old-session", host: "old.example", key: v10, tag: "v10")),
+        ])
+        var reads = 0
+        #expect(CEFKeyTagMigration.run(root: root, password: { reads += 1; return Self.password }()) == .done)
+        #expect(reads == 0)
+    }
+
+    /// A CEF 159 build without the switch that runs on the root again (a rollback, an older dev build) writes "v11"
+    /// again; the next launch moves those rows too.
+    @Test func valuesAnOlderBuildWritesLaterMoveToo() throws {
+        let root = try Self.root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let v11 = CEFKeyTagMigration.deriveKey(Self.password, salt: CEFSafeStorageKeyTag.userDataDirSalt)
+        let v10 = CEFKeyTagMigration.deriveKey(Self.password, salt: CEFSafeStorageKeyTag.currentSalt)
+        let cookies = try Self.cookieDatabase(in: root.appending(path: "Profile-5"), rows: [
+            ("a.example", Self.seal("first", host: "a.example", key: v11, tag: "v11")),
+        ])
+        #expect(CEFKeyTagMigration.run(root: root, password: Self.password) == .migrated(rekeyed: 1))
         #expect(CEFKeyTagMigration.run(root: root, password: Self.password) == .done)
+        try Self.insert(cookies, "INSERT INTO cookies (host_key, name, value, encrypted_value) VALUES ('b.example', 'sid', '', ?)",
+                        Self.seal("second", host: "b.example", key: v11, tag: "v11"))
+        #expect(CEFKeyTagMigration.run(root: root, password: Self.password) == .migrated(rekeyed: 1))
+        #expect(try Self.open(Self.values(cookies)["b.example"], host: "b.example", key: v10) == "second")
     }
 
     @Test func savedPasswordsMoveToo() throws {
@@ -68,12 +99,27 @@ import Testing
         #expect(CEFKeyTagMigration.crypt(CCOperation(kCCDecrypt), key: v10, data: moved.dropFirst(3)) == Data("hunter2".utf8))
     }
 
+    /// Noise that passes the padding check (a value another key wrote) is never stored as a password that decrypts.
+    @Test func aPasswordThatDecryptsToNoiseStaysAsItIs() throws {
+        let root = try Self.root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profile = root.appending(path: "Profile-6")
+        try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+        let v11 = CEFKeyTagMigration.deriveKey(Self.password, salt: CEFSafeStorageKeyTag.userDataDirSalt)
+        let noise = Data("v11".utf8) + CEFKeyTagMigration.crypt(CCOperation(kCCEncrypt), key: v11, data: Data([0xFF, 0xFE, 0x80, 0x00]))!
+        let db = profile.appending(path: "Login Data")
+        try Self.exec(db, "CREATE TABLE logins (id INTEGER PRIMARY KEY, origin_url TEXT, password_value BLOB)")
+        try Self.insert(db, "INSERT INTO logins (origin_url, password_value) VALUES ('https://a.example', ?)", noise)
+
+        #expect(CEFKeyTagMigration.run(root: root, password: Self.password) == .migrated(rekeyed: 0))
+        #expect(try Self.blob(db, "SELECT password_value FROM logins") == noise)
+    }
+
     @Test func aFreshRootIsLeftAlone() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "keytag-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         #expect(CEFKeyTagMigration.run(root: root, password: Self.password) == .freshProfile)
-        #expect(!FileManager.default.fileExists(atPath: root.appending(path: CEFKeyTagMigration.markerName).path))
     }
 
     @Test func aLockedDatabaseIsTriedAgainNextLaunch() throws {
@@ -87,7 +133,6 @@ import Testing
         #expect(sqlite3_open(cookies.path, &holder) == SQLITE_OK)
         #expect(sqlite3_exec(holder, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK)
         #expect(CEFKeyTagMigration.run(root: root, password: Self.password) == .incomplete(rekeyed: 0))
-        #expect(!FileManager.default.fileExists(atPath: root.appending(path: CEFKeyTagMigration.markerName).path))
         sqlite3_exec(holder, "ROLLBACK", nil, nil, nil)
         sqlite3_close(holder)
         #expect(CEFKeyTagMigration.run(root: root, password: Self.password) == .migrated(rekeyed: 1))
