@@ -106,6 +106,32 @@ struct PaletteRowsKeptTests {
         #expect(cell?.accessibilityLabel() == "b title 0.0", "the row shows the old results")
     }
 
+    @Test func accessibilityPressActivatesTheCurrentEnabledResult() throws {
+        let (list, table, window) = try Self.host()
+        defer { window.closeAfterTest() }
+        var activated: [String] = []
+        list.onActivate = { activated.append($0) }
+        list.setSections(Self.sections("a", [1], titled: false))
+        Self.settle(list)
+        let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? PaletteRowCell)
+        #expect(cell.isAccessibilityElement())
+        #expect(cell.accessibilityRole() == .button)
+        #expect(cell.accessibilityLabel() == "a title 0.0")
+        #expect(cell.accessibilityPerformPress())
+        #expect(activated == ["a0.0"])
+
+        list.setSections(Self.sections("b", [1], titled: false, disabled: ["b0.0"]))
+        #expect(!cell.isAccessibilityEnabled())
+        #expect(!cell.accessibilityPerformPress())
+        #expect(activated == ["a0.0"])
+
+        list.setSections(Self.sections("c", [1], titled: false))
+        #expect(cell.isAccessibilityEnabled())
+        #expect(cell.accessibilityLabel() == "c title 0.0")
+        #expect(cell.accessibilityPerformPress())
+        #expect(activated == ["a0.0", "c0.0"])
+    }
+
     /// The results before and after each change these tests make.
     static func change(_ name: String) -> (before: [PaletteResultSection], after: [PaletteResultSection]) {
         let greyed: Set<String> = ["a0.1", "a1.3"]
