@@ -88,7 +88,12 @@ final class FilesPaneService: InternalPageProvider {
         pendingFolder = nil
         if let selection = pendingSelection {
             pendingSelection = nil
-            tab.initialFile = selection.lastPathComponent
+            switch FileOpenKind(url: selection) {
+            case .markdown, .web, .preview, .editor:
+                tab.initialFile = selection.lastPathComponent
+            case .folder, .app, .other, .none:
+                break
+            }
         }
         services.viewers.recents.record(tab.folder, as: .folder)
         guard let page = services.viewers.fileTrees.makePage(

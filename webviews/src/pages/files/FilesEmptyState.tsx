@@ -46,6 +46,7 @@ export const FilesEmptyState = memo(function FilesEmptyState({
   }, []);
 
   const beginRowDrag = (event: React.PointerEvent<HTMLButtonElement>, folderPath: string) => {
+    suppressClickRef.current = false;
     if (event.button !== 0) return;
     dragCleanupRef.current?.();
     const startX = event.clientX;

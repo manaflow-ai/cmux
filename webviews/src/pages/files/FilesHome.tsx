@@ -39,6 +39,7 @@ export const FilesHome = memo(function FilesHome({
   searchIndex,
   searchHits,
   sidebarOpen,
+  isRemote,
   recents,
   onSearchFocus,
   onSearchChange,
@@ -54,6 +55,7 @@ export const FilesHome = memo(function FilesHome({
   searchIndex: number;
   searchHits: readonly SearchHit[];
   sidebarOpen: boolean;
+  isRemote?: boolean;
   recents: readonly string[];
   onSearchFocus(): void;
   onSearchChange(value: string): void;
@@ -112,12 +114,14 @@ export const FilesHome = memo(function FilesHome({
                 </span>
                 <span className="fv-home-row-label">New File</span>
               </button>
-              <button type="button" className="fv-home-row" onClick={onChooseFolder}>
-                <span className="fv-home-ico">
-                  <FolderIcon open={false} />
-                </span>
-                <span className="fv-home-row-label">Open Folder…</span>
-              </button>
+              {!isRemote ? (
+                <button type="button" className="fv-home-row" onClick={onChooseFolder}>
+                  <span className="fv-home-ico">
+                    <FolderIcon open={false} />
+                  </span>
+                  <span className="fv-home-row-label">Open Folder…</span>
+                </button>
+              ) : null}
             </div>
 
             {recents.length > 0 ? (

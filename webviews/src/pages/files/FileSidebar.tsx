@@ -33,6 +33,7 @@ type TreeDisplayItem =
 
 const FileTreeRow = memo(function FileTreeRow({
   row,
+  isRemote,
   isSelected,
   isActive,
   isDragSource,
@@ -42,6 +43,7 @@ const FileTreeRow = memo(function FileTreeRow({
   onStartDrag,
 }: {
   row: Row;
+  isRemote: boolean;
   isSelected: boolean;
   isActive: boolean;
   isDragSource: boolean;
@@ -62,7 +64,8 @@ const FileTreeRow = memo(function FileTreeRow({
   }, []);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    suppressClickRef.current = false;
+    if (isRemote || event.button !== 0) return;
     if ((event.target as HTMLElement | null)?.closest("button")) return;
     dragCleanupRef.current?.();
     const startX = event.clientX;
@@ -135,18 +138,20 @@ const FileTreeRow = memo(function FileTreeRow({
           >
             <FilePlusIcon size={14} />
           </button>
-          <button
-            type="button"
-            className="fv-sb-btn"
-            aria-label={`New folder in ${row.name}`}
-            title="New Folder"
-            onClick={(event) => {
-              event.stopPropagation();
-              onStartCreate(row.path, "folder");
-            }}
-          >
-            <FolderPlusIcon size={14} />
-          </button>
+          {!isRemote ? (
+            <button
+              type="button"
+              className="fv-sb-btn"
+              aria-label={`New folder in ${row.name}`}
+              title="New Folder"
+              onClick={(event) => {
+                event.stopPropagation();
+                onStartCreate(row.path, "folder");
+              }}
+            >
+              <FolderPlusIcon size={14} />
+            </button>
+          ) : null}
         </span>
       ) : row.git ? (
         <span className={`fv-git-badge is-${row.git.toLowerCase()}`}>{row.git}</span>
@@ -347,7 +352,8 @@ const SidebarHeader = memo(function SidebarHeader({
   }, []);
 
   const handleRootPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return;
+    rootSuppressClickRef.current = false;
+    if (root.remote || event.button !== 0) return;
     rootDragCleanupRef.current?.();
     const startX = event.clientX;
     const startY = event.clientY;
@@ -372,26 +378,31 @@ const SidebarHeader = memo(function SidebarHeader({
 
   return (
     <div className="fv-sb-head" ref={headRef}>
-      <button
-        type="button"
-        className="fv-sb-root-btn"
-        title={`${root.folder} — Click to switch folder, or drag onto a pane`}
-        aria-expanded={folderMenuOpen}
-        aria-haspopup="menu"
-        onPointerDown={handleRootPointerDown}
-        onClick={() => {
-          if (rootSuppressClickRef.current) {
-            rootSuppressClickRef.current = false;
-            return;
-          }
-          setFolderMenuOpen((open) => !open);
-        }}
-      >
-        <span className="fv-sb-root">{root.name}</span>
-        <span className="fv-sb-root-chevron" aria-hidden="true">
-          <ChevronIcon open={true} />
+      {root.remote ? (
+        <span className="fv-sb-root" title={root.folder}>
+          {root.name}
         </span>
-      </button>
+      ) : (
+        <button
+          type="button"
+          className="fv-sb-root-btn"
+          title={`${root.folder} - Click to switch folder, or drag onto a pane`}
+          aria-expanded={folderMenuOpen}
+          onPointerDown={handleRootPointerDown}
+          onClick={() => {
+            if (rootSuppressClickRef.current) {
+              rootSuppressClickRef.current = false;
+              return;
+            }
+            setFolderMenuOpen((open) => !open);
+          }}
+        >
+          <span className="fv-sb-root">{root.name}</span>
+          <span className="fv-sb-root-chevron" aria-hidden="true">
+            <ChevronIcon open={true} />
+          </span>
+        </button>
+      )}
       <div className="fv-sb-actions">
         <button type="button" className="fv-sb-btn" aria-label="Refresh files" title="Refresh" onClick={onRefresh}>
           <RefreshIcon />
@@ -405,23 +416,24 @@ const SidebarHeader = memo(function SidebarHeader({
         >
           <FilePlusIcon size={14} />
         </button>
-        <button
-          type="button"
-          className="fv-sb-btn"
-          aria-label="New folder"
-          title="New Folder"
-          onClick={() => onStartCreate("", "folder")}
-        >
-          <FolderPlusIcon size={14} />
-        </button>
+        {!root.remote ? (
+          <button
+            type="button"
+            className="fv-sb-btn"
+            aria-label="New folder"
+            title="New Folder"
+            onClick={() => onStartCreate("", "folder")}
+          >
+            <FolderPlusIcon size={14} />
+          </button>
+        ) : null}
       </div>
 
-      {folderMenuOpen ? (
-        <div className="ui-glass ui-popup fv-menu fv-folder-menu" role="menu" aria-label="Switch folder">
+      {folderMenuOpen && !root.remote ? (
+        <div className="ui-glass ui-popup fv-menu fv-folder-menu" role="region" aria-label="Switch folder">
           <button
             type="button"
             className="fv-menu-item"
-            role="menuitem"
             onClick={() => {
               setFolderMenuOpen(false);
               onChooseFolder();
@@ -438,7 +450,6 @@ const SidebarHeader = memo(function SidebarHeader({
                   key={item.path}
                   type="button"
                   className="fv-menu-item fv-folder-menu-item"
-                  role="menuitem"
                   title={item.path}
                   onClick={() => {
                     setFolderMenuOpen(false);
@@ -638,6 +649,7 @@ export const FileSidebar = memo(function FileSidebar({
                   ) : (
                     <FileTreeRow
                       row={item.row}
+                      isRemote={Boolean(root.remote)}
                       isSelected={selectedPath === item.row.path}
                       isActive={activePath === item.row.path}
                       isDragSource={draggingPath === item.row.path}

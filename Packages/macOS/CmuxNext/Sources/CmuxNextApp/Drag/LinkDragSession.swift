@@ -57,7 +57,7 @@ final class LinkDragSession {
         guard let services, drag == nil, !services.dragSession.isDragging,
               let item = LinkDragItem(url, browserEnabled: LinkRouter.shared.routing().browserEnabled) else { return false }
         let drag = Drag(item: item, ghost: LinkDragGhost(title: item.title), onEnd: onEnd)
-        drag.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown, .mouseMoved, .mouseEntered, .mouseExited, .keyDown]) { [weak self] event in
+        drag.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown, .mouseMoved, .mouseEntered, .keyDown]) { [weak self] event in
             self?.handle(event) ?? event
         }
         drag.resign = MainActorObservation(NSApplication.didResignActiveNotification) { [weak self] in
@@ -82,7 +82,7 @@ final class LinkDragSession {
             // A lost mouse-up (another tracking loop ate it): end with nothing opened.
             finish(commit: false)
             return event
-        case .mouseMoved, .mouseEntered, .mouseExited:
+        case .mouseMoved, .mouseEntered:
             return nil
         case .keyDown where event.keyCode == 53:
             finish(commit: false)

@@ -31,6 +31,8 @@ public nonisolated struct FileTreeRecentFolder: Sendable, Equatable {
 @MainActor
 public final class FileTreePageProvider: PageProvider {
     private var folder: URL?
+    private var folderEpoch = 0
+    private var isPickingFolder = false
     private let onMachine: Bool
     private let files: any FilePageFiles
     private var initialFile: String?
@@ -84,7 +86,7 @@ public final class FileTreePageProvider: PageProvider {
         panel.directoryURL = start
         panel.prompt = "Open"
         let host = window?.parent ?? window
-        let response = if let host {
+        let response = if let host, host.attachedSheet == nil {
             await panel.beginSheetModal(for: host)
         } else {
             await panel.begin()
@@ -97,7 +99,9 @@ public final class FileTreePageProvider: PageProvider {
     public func switchFolder(to url: URL, initialFile: String? = nil) async -> Bool {
         guard !onMachine else { return false }
         let clean = url.standardizedFileURL
-        guard await FileTreeLocalSupport.isDirectory(clean) else { return false }
+        folderEpoch += 1
+        let epoch = folderEpoch
+        guard await FileTreeLocalSupport.isDirectory(clean), folderEpoch == epoch else { return false }
         folder = clean
         self.initialFile = initialFile
         onFolderChanged?(clean)
@@ -135,8 +139,9 @@ public final class FileTreePageProvider: PageProvider {
                 var reply: [String: CmuxNextSettings.JSONValue] = [
                     "folder": .string(folder.path),
                     "name": .string(folder.lastPathComponent),
-                    "home": .string(FileManager.default.homeDirectoryForCurrentUser.path),
+                    "remote": .bool(onMachine),
                 ]
+                if !onMachine { reply["home"] = .string(FileManager.default.homeDirectoryForCurrentUser.path) }
                 if let initialFile, !initialFile.isEmpty { reply["initialFile"] = .string(initialFile) }
                 return .object(reply)
             }
@@ -144,6 +149,7 @@ public final class FileTreePageProvider: PageProvider {
             return [
                 "folder": .null,
                 "name": .null,
+                "remote": .bool(false),
                 "home": .string(FileManager.default.homeDirectoryForCurrentUser.path),
             ]
         case "cmux.files.recentFolders":
@@ -156,19 +162,24 @@ public final class FileTreePageProvider: PageProvider {
                 }),
             ]
         case "cmux.files.chooseFolder":
+            try requireUserGesture(context)
             guard !onMachine, let chooseFolder else {
                 throw PageError(code: "cmux.files.unavailable", message: unavailableMessage, retryable: false)
             }
+            guard !isPickingFolder else { return ["cancelled": .bool(true)] }
+            isPickingFolder = true
+            defer { isPickingFolder = false }
             guard let picked = await chooseFolder(folder?.deletingLastPathComponent()) else { return ["cancelled": .bool(true)] }
             guard await switchFolder(to: picked) else {
                 throw PageError(code: "cmux.files.open_failed", message: unavailableMessage, retryable: false)
             }
             return ["folder": .string(picked.standardizedFileURL.path), "name": .string(picked.standardizedFileURL.lastPathComponent)]
         case "cmux.files.openFolder":
+            try requireUserGesture(context)
             guard !onMachine else {
                 throw PageError(code: "cmux.files.unavailable", message: unavailableMessage, retryable: false)
             }
-            guard let rawPath = params["path"]?.stringValue, rawPath.hasPrefix("/") else {
+            guard let rawPath = params["path"]?.stringValue, rawPath.hasPrefix("/"), !rawPath.contains("\u{0}") else {
                 throw PageError.invalidParams("path must be an absolute folder path")
             }
             let target = URL(fileURLWithPath: rawPath, isDirectory: true).standardizedFileURL
@@ -177,16 +188,17 @@ public final class FileTreePageProvider: PageProvider {
             }
             return ["folder": .string(target.path), "name": .string(target.lastPathComponent)]
         case "cmux.files.startDrag":
-            guard !onMachine, let startDrag else { return .null }
+            try requireUserGesture(context)
+            guard !onMachine, let startDrag else { return ["awaited": .bool(true)] }
             let target: URL
-            if let folderPath = params["folderPath"]?.stringValue, folderPath.hasPrefix("/") {
+            if let folderPath = params["folderPath"]?.stringValue, folderPath.hasPrefix("/"), !folderPath.contains("\u{0}") {
                 let candidate = URL(fileURLWithPath: folderPath, isDirectory: true).standardizedFileURL
-                guard await FileTreeLocalSupport.isDirectory(candidate) else { return .null }
+                guard await FileTreeLocalSupport.isDirectory(candidate) else { return ["awaited": .bool(true)] }
                 target = candidate
             } else if let folder {
                 target = try await resolveOffMain(params["path"]?.stringValue, in: folder)
             } else {
-                return .null
+                return ["awaited": .bool(true)]
             }
             _ = await startDrag(target)
             return ["awaited": .bool(true)]
@@ -264,6 +276,7 @@ public final class FileTreePageProvider: PageProvider {
             ]
             if let reason = tooLarge ? "too_large" : snap.readOnlyReason?.rawValue { result["readOnlyReason"] = .string(reason) }
             if !onMachine, !tooLarge, let dataUrl = await FileTreeLocalSupport.imageDataURL(for: file) {
+                result["text"] = .string("")
                 result["dataUrl"] = .string(dataUrl)
             }
             return .object(result)
@@ -288,6 +301,12 @@ public final class FileTreePageProvider: PageProvider {
             return ["hash": .string(saved.hash), "written": .bool(saved.written)]
         } catch {
             throw PageError(code: "cmux.files.open_failed", message: FileTreeLocalSupport.userMessage(for: error, fallback: unavailableMessage), retryable: false)
+        }
+    }
+
+    private func requireUserGesture(_ context: PageCallContext) throws {
+        guard context.userGesture || context.isConfirmedUser else {
+            throw PageError(code: PageNativeOp.userOnlyCode, message: "Only you can start this, with a click or key in the page.")
         }
     }
 

@@ -43,6 +43,7 @@ export interface RootResponse {
   folder: string | null;
   name: string | null;
   home?: string;
+  remote?: boolean;
   initialFile?: string;
 }
 
@@ -51,6 +52,8 @@ export interface RootInfo {
   folder: string;
   /** Its last path component. */
   name: string;
+  /** True when the folder lives on a remote/Cloud machine rather than this Mac. */
+  remote?: boolean;
   /** Optional relative file path to open immediately (Reveal in cmux Files). */
   initialFile?: string;
 }

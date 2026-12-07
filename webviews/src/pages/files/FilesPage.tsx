@@ -116,6 +116,7 @@ function useFilesSearch(
   store: FilesStore,
   folders: ReadonlyMap<string, unknown>,
   hasActiveFile: boolean,
+  isRemote: boolean,
   onOpenSidebar: () => void,
 ) {
   const [quickOpen, setQuickOpen] = useState(false);
@@ -166,7 +167,7 @@ function useFilesSearch(
       setSearchQuery("");
       setQuickOpen(false);
       if (hit.kind === "directory") {
-        const abs = store.absolutePath(hit.path);
+        const abs = isRemote ? undefined : store.absolutePath(hit.path);
         if (abs) {
           void store.openFolder(abs).then((opened) => {
             if (!opened) {
@@ -184,7 +185,7 @@ function useFilesSearch(
         store.openFile(hit.path);
       }
     },
-    [onOpenSidebar, store],
+    [isRemote, onOpenSidebar, store],
   );
 
   const handleSearchKeyDown = useCallback(
@@ -244,6 +245,9 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
     canGoForward,
   } = snapshot;
   const isDragging = draggingPath !== undefined;
+  const isRemote = Boolean(root?.remote);
+
+  useEffect(() => () => store.dispose(), [store]);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(248);
@@ -265,7 +269,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
     handleSearchChange,
     handleSearchPick,
     handleSearchKeyDown,
-  } = useFilesSearch(store, folders, activeFile !== null, handleBrowseFiles);
+  } = useFilesSearch(store, folders, activeFile !== null, isRemote, handleBrowseFiles);
 
   const handleStartCreate = useCallback(
     (folder: string, kind: "file" | "folder") => {
@@ -402,6 +406,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
               searchIndex={searchIndex}
               searchHits={searchHits}
               sidebarOpen={sidebarOpen}
+              isRemote={isRemote}
               recents={recents}
               onSearchFocus={handlePrefetchSearch}
               onSearchChange={handleSearchChange}

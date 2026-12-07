@@ -1,5 +1,7 @@
 import CmuxNextCompat
+import Darwin
 public import Foundation
+import os
 
 /// Checked local directory listing, relative path containment, and user-facing error text for the
 /// Files page (`FileTreePageProvider`), kept in the `CmuxNextFiles` domain package.
@@ -40,6 +42,12 @@ public nonisolated enum FileTreeLocalSupport {
     }
 
     private static let maximumGitStatusEntries = 2_000
+    private static let maximumGitOutputBytes = 2 * 1024 * 1024
+
+    private struct ActiveProcess: Sendable {
+        var pid: Int32?
+        var cancelled = false
+    }
 
     /// Resolves `path` ('/'-separated, "" for root) inside `folder`, running local symlink checks off main.
     public static func resolveOffMain(_ path: String?, in folder: URL, onMachine: Bool) async throws -> URL {
@@ -183,37 +191,73 @@ public nonisolated enum FileTreeLocalSupport {
 
     /// Reads local git working-tree status badges relative to `folder` (`M`, `U`, `A`, `D`, `R`), returning `{}` outside a git repo.
     public static func gitStatus(in folder: URL) async -> [String: String] {
+        let active = OSAllocatedUnfairLock(initialState: ActiveProcess())
         let task = Task.detached(priority: .utility) { () -> [String: String] in
             if Task.isCancelled { return [:] }
-            guard let prefixData = runGit(["-C", folder.path, "rev-parse", "--show-prefix"]) else { return [:] }
+            guard let prefixData = runGit(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder.path, "rev-parse", "--show-prefix"], active: active) else { return [:] }
             if Task.isCancelled { return [:] }
             let rawPrefix = String(decoding: prefixData, as: UTF8.self).trimmingCharacters(in: .newlines)
             let prefix = rawPrefix.isEmpty ? "" : (rawPrefix.hasSuffix("/") ? rawPrefix : rawPrefix + "/")
-            guard let statusData = runGit(["-C", folder.path, "status", "--porcelain=v1", "-z", "--untracked-files=normal"]) else { return [:] }
+            guard let statusData = runGit(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder.path, "status", "--porcelain=v1", "-z", "--untracked-files=normal"], active: active) else { return [:] }
             return parseGitStatusZ(statusData, strippingPrefix: prefix)
         }
         return await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
+            let pid = active.withLock { state -> Int32? in
+                state.cancelled = true
+                let running = state.pid
+                state.pid = nil
+                return running
+            }
+            if let pid, pid > 0 { _ = kill(pid, SIGTERM) }
         }
     }
 
-    private static func runGit(_ arguments: [String]) -> Data? {
+    private static func runGit(_ arguments: [String], active: OSAllocatedUnfairLock<ActiveProcess>) -> Data? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = arguments
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
+        let shouldStart = active.withLock { !$0.cancelled }
+        guard shouldStart else { return nil }
         do {
             try process.blockingRun()
         } catch {
             return nil
         }
-        let data = (try? out.fileHandleForReading.blockingReadToEnd()) ?? Data()
+        let pid = process.processIdentifier
+        let cancelledDuringLaunch = active.withLock { state -> Bool in
+            if state.cancelled { return true }
+            state.pid = pid
+            return false
+        }
+        if cancelledDuringLaunch {
+            process.terminate()
+            process.blockingWaitUntilExit()
+            return nil
+        }
+        var data = Data()
+        while data.count < maximumGitOutputBytes {
+            guard let chunk = try? out.fileHandleForReading.blockingRead(upToCount: min(65_536, maximumGitOutputBytes - data.count)),
+                  !chunk.isEmpty else { break }
+            data.append(chunk)
+        }
+        let hitCap = data.count >= maximumGitOutputBytes
+        active.withLock { state in
+            if state.pid == pid { state.pid = nil }
+        }
+        if hitCap, process.isRunning {
+            try? out.fileHandleForReading.close()
+            process.terminate()
+        }
         process.blockingWaitUntilExit()
-        return process.terminationStatus == 0 ? data : nil
+        if process.terminationStatus == 0 { return data }
+        if hitCap, let lastNul = data.lastIndex(of: 0) { return data[...lastNul] }
+        return nil
     }
 
     private static func parseGitStatusZ(_ data: Data, strippingPrefix prefix: String) -> [String: String] {

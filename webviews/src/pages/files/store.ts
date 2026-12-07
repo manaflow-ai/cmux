@@ -147,6 +147,8 @@ export class FilesStore {
   private gitVersion = 0;
   private lastGitVersion = 0;
   private prefetchedSearch = false;
+  private rootEpoch = 0;
+  private folderSwitchSeq = 0;
   private selectionEpoch = 0;
   private openAttempt = 0;
   private copyAttempt = 0;
@@ -176,6 +178,16 @@ export class FilesStore {
 
   getSnapshot = () => this.snapshot;
 
+  dispose(): void {
+    this.dragSeq++;
+    this.stopDragWatch?.();
+    this.stopDragWatch = undefined;
+    if (this.draggingPath !== undefined) {
+      this.draggingPath = undefined;
+      this.emit();
+    }
+  }
+
   async start(): Promise<void> {
     if (!this.client) {
       this.unavailable = true;
@@ -191,15 +203,18 @@ export class FilesStore {
     }
     this.loaded = true;
     this.homeDir = info.home;
-    void this.fetchRecentFolders();
+    const isRemote = Boolean(info.remote);
+    if (!isRemote) void this.fetchRecentFolders();
     if (!info.folder) {
       this.root = undefined;
       this.emit();
       return;
     }
+    const epoch = ++this.rootEpoch;
     this.root = {
       folder: info.folder,
       name: info.name || baseName(info.folder) || "/",
+      ...(isRemote ? { remote: true } : {}),
       ...(info.initialFile ? { initialFile: info.initialFile } : {}),
     };
     this.history = [{ folder: info.folder, file: null }];
@@ -208,18 +223,21 @@ export class FilesStore {
     this.emit();
     void this.fetchGitStatus();
     await this.list("");
+    if (this.rootEpoch !== epoch) return;
     if (this.root.initialFile) this.openFile(this.root.initialFile);
   }
 
   async chooseFolder(): Promise<boolean> {
-    if (!this.client) return false;
+    if (!this.client || this.root?.remote) return false;
+    const seq = ++this.folderSwitchSeq;
     this.notice = undefined;
     try {
       const result = await this.client.call<ChooseFolderResult>(FilesOps.chooseFolder, {});
-      if (result.cancelled || !result.folder) return false;
+      if (this.folderSwitchSeq !== seq || result.cancelled || !result.folder) return false;
       await this.switchToRoot(result.folder, result.name || baseName(result.folder) || "/", { pushHistory: true });
       return true;
     } catch (error) {
+      if (this.folderSwitchSeq !== seq) return false;
       this.notice = userMessage(error, SENTENCES);
       this.emit();
       return false;
@@ -230,16 +248,19 @@ export class FilesStore {
     path: string,
     { pushHistory = true, openFileAfter }: { pushHistory?: boolean; openFileAfter?: string | null } = {},
   ): Promise<boolean> {
-    if (!this.client || !path) return false;
+    if (!this.client || !path || this.root?.remote) return false;
+    const seq = ++this.folderSwitchSeq;
     this.notice = undefined;
     try {
       const result = await this.client.call<RootInfo>(FilesOps.openFolder, { path });
+      if (this.folderSwitchSeq !== seq) return false;
       await this.switchToRoot(result.folder, result.name || baseName(result.folder) || "/", {
         pushHistory,
         openFileAfter,
       });
       return true;
     } catch (error) {
+      if (this.folderSwitchSeq !== seq) return false;
       this.notice = userMessage(error, SENTENCES);
       this.emit();
       return false;
@@ -257,11 +278,12 @@ export class FilesStore {
   }
 
   private async runNativeDrag(label: string, params: { path?: string; folderPath?: string }): Promise<void> {
-    if (!this.client) return;
+    if (!this.client || this.root?.remote) return;
     const seq = ++this.dragSeq;
     this.stopDragWatch?.();
     this.stopDragWatch = undefined;
     if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+      // focus-route: clear row focus-within before starting a person-initiated native drag
       document.activeElement.blur();
     }
     this.draggingPath = label;
@@ -310,6 +332,7 @@ export class FilesStore {
     name: string,
     { pushHistory = true, openFileAfter }: { pushHistory?: boolean; openFileAfter?: string | null } = {},
   ): Promise<void> {
+    const epoch = ++this.rootEpoch;
     this.root = { folder, name };
     this.failed = undefined;
     this.notice = undefined;
@@ -335,6 +358,7 @@ export class FilesStore {
     void this.fetchGitStatus();
     void this.fetchRecentFolders();
     await this.list("");
+    if (this.rootEpoch !== epoch) return;
     if (openFileAfter) this.openFile(openFileAfter, { pushHistory: false });
   }
 
@@ -461,11 +485,19 @@ export class FilesStore {
 
   goBack(): void {
     if (this.historyIndex <= 0) return;
-    this.historyIndex--;
-    const target = this.history[this.historyIndex];
+    const prevIndex = this.historyIndex;
+    const nextIndex = prevIndex - 1;
+    const target = this.history[nextIndex];
     if (!target) return;
+    this.historyIndex = nextIndex;
     if (this.root && target.folder !== this.root.folder) {
-      void this.openFolder(target.folder, { pushHistory: false, openFileAfter: target.file });
+      this.emit();
+      void this.openFolder(target.folder, { pushHistory: false, openFileAfter: target.file }).then((ok) => {
+        if (!ok && this.historyIndex === nextIndex) {
+          this.historyIndex = prevIndex;
+          this.emit();
+        }
+      });
     } else if (target.file === null) {
       this.goHome({ pushHistory: false });
     } else {
@@ -475,11 +507,19 @@ export class FilesStore {
 
   goForward(): void {
     if (this.historyIndex >= this.history.length - 1) return;
-    this.historyIndex++;
-    const target = this.history[this.historyIndex];
+    const prevIndex = this.historyIndex;
+    const nextIndex = prevIndex + 1;
+    const target = this.history[nextIndex];
     if (!target) return;
+    this.historyIndex = nextIndex;
     if (this.root && target.folder !== this.root.folder) {
-      void this.openFolder(target.folder, { pushHistory: false, openFileAfter: target.file });
+      this.emit();
+      void this.openFolder(target.folder, { pushHistory: false, openFileAfter: target.file }).then((ok) => {
+        if (!ok && this.historyIndex === nextIndex) {
+          this.historyIndex = prevIndex;
+          this.emit();
+        }
+      });
     } else if (target.file === null) {
       this.goHome({ pushHistory: false });
     } else {
@@ -490,6 +530,7 @@ export class FilesStore {
   async createFile(folder: string, rawName: string): Promise<boolean> {
     const name = rawName.trim().replace(/^\/+|\/+$/g, "");
     if (!name || name === "." || name === ".." || name.includes("/") || !this.client) return false;
+    const epoch = this.rootEpoch;
     const targetPath = joinPath(folder, name);
     this.notice = undefined;
     try {
@@ -497,12 +538,15 @@ export class FilesStore {
         path: targetPath,
         text: "",
       });
+      if (this.rootEpoch !== epoch) return false;
       if (folder) this.expanded.add(folder);
       await this.list(folder);
+      if (this.rootEpoch !== epoch) return false;
       void this.fetchGitStatus();
       this.openFile(targetPath);
       return true;
     } catch (error) {
+      if (this.rootEpoch !== epoch) return false;
       this.notice = userMessage(error, SENTENCES);
       this.emit();
       return false;
@@ -511,19 +555,23 @@ export class FilesStore {
 
   async createFolder(folder: string, rawName: string): Promise<boolean> {
     const name = rawName.trim().replace(/^\/+|\/+$/g, "");
-    if (!name || name === "." || name === ".." || name.includes("/") || !this.client) return false;
+    if (!name || name === "." || name === ".." || name.includes("/") || !this.client || this.root?.remote) return false;
+    const epoch = this.rootEpoch;
     const targetPath = joinPath(folder, name);
     this.notice = undefined;
     try {
       await this.client.call(FilesOps.mkdir, { path: targetPath });
+      if (this.rootEpoch !== epoch) return false;
       if (folder) this.expanded.add(folder);
       this.expanded.add(targetPath);
       await this.list(folder);
+      if (this.rootEpoch !== epoch) return false;
       this.setSelection(targetPath);
       this.emit();
       void this.fetchGitStatus();
       return true;
     } catch (error) {
+      if (this.rootEpoch !== epoch) return false;
       this.notice = userMessage(error, SENTENCES);
       this.emit();
       return false;
