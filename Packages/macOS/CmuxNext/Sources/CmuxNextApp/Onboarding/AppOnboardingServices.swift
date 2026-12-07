@@ -216,33 +216,14 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult {
         do {
             let outcome = try await AppOnboardingServices(owner: self).migrateClassic(
-                .manual,
-                firstWorkspace: launchFirstWorkspaceID,
-                refuseWhileClassicRunning: true,
-                confirmation: { _ in .accepted },
-                progress: progress
+                .manual, firstWorkspace: launchFirstWorkspaceID, refuseWhileClassicRunning: true,
+                confirmation: { _ in .accepted }, progress: progress
             )
-            if outcome.decision?.reason == "classic_running" {
-                return .classicRunning(notice: outcome.notice)
-            }
-            if !outcome.opened.isEmpty {
-                let notice = ClassicImportStrings.notice(outcome.summary)
-                classicImportNotice = notice
-                return .imported(workspaces: outcome.opened.count, settingsOnly: false, notice: notice)
-            }
-            if outcome.summary.settingsOnly {
-                classicImportNotice = ClassicImportStrings.settingsComplete
-                return .imported(workspaces: 0, settingsOnly: true, notice: ClassicImportStrings.settingsComplete)
-            }
-            if outcome.summary.alreadyHere > 0 {
-                return .alreadyHere
-            }
-            if outcome.summary.leftCloudVMs || outcome.summary.leftSSH || outcome.summary.leftTabs {
-                let notice = ClassicImportStrings.notice(outcome.summary)
-                classicImportNotice = notice
-                return .imported(workspaces: 0, settingsOnly: false, notice: notice)
-            }
-            return .nothingSaved
+            let mapped = ImmersiveClassicImportResult.from(
+                outcome: outcome, summaryNotice: ClassicImportStrings.notice, settingsComplete: ClassicImportStrings.settingsComplete
+            )
+            if let notice = mapped.notice { classicImportNotice = notice }
+            return mapped.result
         } catch {
             services.daemon.logger.error("immersive classic import failed: \(String(describing: error), privacy: .public)")
             return .failed(PlainErrorText.words(error) ?? ClassicImportStrings.failed)
