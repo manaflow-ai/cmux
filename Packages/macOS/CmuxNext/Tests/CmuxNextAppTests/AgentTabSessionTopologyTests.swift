@@ -5,6 +5,12 @@ import CmuxNextDaemon
 import Foundation
 import Testing
 
+@MainActor @Test func sameChatCanonicalizationKeepsItsPeerRoute() {
+    #expect(AgentTabStore.preservingSessionRoute("chat-a", from: "peer-1/chat-a") == "peer-1/chat-a")
+    #expect(AgentTabStore.preservingSessionRoute("chat-b", from: "peer-1/chat-a") == "chat-b")
+    #expect(AgentTabStore.preservingSessionRoute("peer-2/chat-a", from: "peer-1/chat-a") == "peer-2/chat-a")
+}
+
 /// An agent chat tab's session as the control snapshot shows it (`snapshot.get`, the CLI's tree,
 /// the agent caller lookup), against a real cmux-tui daemon. The tab's session changes after the
 /// tab exists when a person picks another chat in it (the page's bind, `bind-conversation-tab-session`).

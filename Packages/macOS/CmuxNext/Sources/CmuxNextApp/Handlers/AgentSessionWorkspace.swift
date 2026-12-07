@@ -32,6 +32,7 @@ enum AgentSessionWorkspace {
     /// How long an agent-opened workspace keeps asking for its create and first chat tab through late
     /// daemon replies (one budget for both): a Chief session may be starting on a busy host.
     static let firstTabBudget: Duration = .seconds(120)
+    @MainActor private static var opening: [AgentSessionParents.Identity: ActionResultWork] = [:]
 
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         registry.bind("agent.openSessionWorkspace", run: { invocation in
@@ -51,7 +52,8 @@ enum AgentSessionWorkspace {
             target = try AgentLaneStore.shared.tabSession(request.session, host: request.host, localHost: context.services.agentTabs.localHost)
         } catch { throw ActionFailure(message: error.description) }
         context.services.registry.track(result: try answering(session: target.session, name: request.name, defaultName: request.defaultName, key: request.key, cwd: request.cwd,
-                                                              host: target.host, group: request.group, top: request.top, focus: invocation.allowsViewChange, parent: parent, services: context.services))
+                                                              host: target.host, group: request.group, top: request.top, focus: invocation.allowsViewChange, parent: parent,
+                                                              services: context.services, coalescesOpen: invocation["key"] == nil))
     }
 
     /// Starts the new workspace for `session` (see the type) and returns its
@@ -69,7 +71,8 @@ enum AgentSessionWorkspace {
 
     /// ``open(session:name:defaultName:key:cwd:host:group:top:focus:parent:services:beforeFirstTab:)``, answering the chat's ids (``AgentSessionOpenAnswer``).
     static func answering(session: String, name: String?, defaultName: String? = nil, key: WorkspaceKey = .generate(), cwd: String?, host: String? = nil, group: String? = nil, top: Bool = false,
-                          focus: Bool = false, parent: AgentSessionParents.Identity? = nil, services: AppServices, beforeFirstTab: (@MainActor @Sendable () async -> Void)? = nil) throws -> ActionResultWork {
+                          focus: Bool = false, parent: AgentSessionParents.Identity? = nil, services: AppServices, coalescesOpen: Bool = false,
+                          beforeFirstTab: (@MainActor @Sendable () async -> Void)? = nil) throws -> ActionResultWork {
         guard services.agentTabs.canHostChat else { throw ActionFailure(message: MiscHandlerStrings.quickChatUnavailable) }
         let daemon = services.daemon
         guard let connection = daemon.connection, services.agentTabs.localHost != nil, case let repair = services.emptyWorkspaces else {
@@ -77,6 +80,17 @@ enum AgentSessionWorkspace {
         }
         let logger = daemon.logger
         let targetHost = host ?? services.agentTabs.localHost ?? ""
+        let identity = AgentSessionParents.identity(host: targetHost, session: session)
+        // Two launchers can both recover from a closed key before either replacement row is listed.
+        if coalescesOpen, let work = opening[identity] {
+            return Task { @MainActor in
+                let result = await work.value
+                if focus, case .success = result, let live = AgentSessionTab.liveTab(showing: session, host: host, services: services) {
+                    _ = services.revealTab(live.tab.id)
+                }
+                return result
+            }
+        }
         // A caller's key that names a listed workspace already shows the session (a launcher run again), or its stand-in (the key's first run in flight);
         // a session a live tab of any workspace shows (an agent's open-tab, an open under another key) gets no second workspace either: one session, one
         // sidebar row (ask-e3ce1c3684). Nothing is opened twice: it answers that chat tab (shown when the run may change the view), else the workspace.
@@ -105,12 +119,13 @@ enum AgentSessionWorkspace {
             if let room { home.expectPinBeforeCreate(session: daemon.store.registryID, key: key, room: room) }
         }
         // The lineage parent before the row lists, so the row nests under its caller from its first frame, never moves under it later.
-        SidebarSessionTreeFeed.shared.recordedParents.record(parent, of: AgentSessionParents.identity(host: targetHost, session: session))
+        SidebarSessionTreeFeed.shared.recordedParents.record(parent, of: identity)
         // A caller's `name` (`agents chat new --name`) is pinned (#56422); `defaultName` stays automatic. No group: workspace and chat show now (P4) with Cmd-N's pending row at their slot, in a window whose space lists them (never drawn elsewhere first).
         let nameSource: WorkspaceNameSource? = name == nil ? nil : .user, tabs = services.agentTabs, machine = MachineID(daemon.machineID), shownName = name ?? defaultName ?? SidebarMapping.nextWorkspaceName(in: daemon.store, reserved: PendingWorkspaceRows.shared.reservedNames(on: machine) { services.workspace(id: $0) != nil }), membership = WindowProfiles.membership(services.machines)
         let window = (group == nil && tabs.showsWorkspaceAtOnce(on: daemon) && AgentTabStore.hostRefusal(host, localHost: tabs.localHost, chiefHost: tabs.chiefHost, daemonIsLocal: daemon.isLocal) == nil ? destination : nil).flatMap { window in membership.flatMap { membership in daemon.store.registryID.map { membership.contains(.init(session: $0, key: key.rawValue), in: windows.controller(for: window)?.state.profileID ?? .defaultProfile) } } ?? true ? window : nil }
         let instant = window.flatMap { window in PendingWorkspaceRows.shared.add(creating: key.rawValue, window: window, machine: machine, name: shownName, opensPage: true, slot: placed.slot, byDefault: placed.rule, unpinned: true); return tabs.showWorkspace(key, name: shownName, nameSource: nameSource, index: nil, cwd: nil, token: nil, session: (session, host, true), firstTabKeyed: true, on: daemon, repair: repair) }
-        return Task { @MainActor in
+        let work = ActionResultWork { @MainActor in
+            defer { if coalescesOpen { opening[identity] = nil } }
             do {
                 // A Chief session may be starting on a busy host. Keep one generous deadline for
                 // workspace creation and its first chat tab; abandoning the tab after the short
@@ -156,6 +171,8 @@ enum AgentSessionWorkspace {
                 return .failure(ActionWorkFailure(log: "agent.openSessionWorkspace: \(error)"))
             }
         }
+        if coalescesOpen { opening[identity] = work }
+        return work
     }
 
     /// Registers the sidebar placement of new workspace `id`: into the named `group` alone, else below the caller's

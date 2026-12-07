@@ -271,7 +271,7 @@ extension AgentTabStore {
     /// in this tab): a compare-and-swap from the session the tab shows, as a store intent
     /// (`Intent.bindAgentSession`): the record shows the new session at once, and a refusal (a
     /// change another device made first) removes it again with a reason.
-    func sendSession(_ session: String, for key: String, machine: String? = nil) {
+    func sendSession(_ reported: String, for key: String, machine: String? = nil) {
         let scoped = tabKey(key, machine: machine)
         let key = scoped.key
         // Not created yet: the creation answer binds it (``open(in:of:session:seed:newTab:spare:linked:adopt:idempotencyKey:)``).
@@ -283,14 +283,16 @@ extension AgentTabStore {
             // task-owner: one wait for the tree to list a tab the store just created
             Task { [weak self] in
                 for await listed in ObservationStream({ [weak self] in self?.record(for: scoped) != nil }) where listed {
-                    self?.sendSession(session, for: key, machine: scoped.machine)
+                    self?.sendSession(reported, for: key, machine: scoped.machine)
                     return
                 }
             }
             return
         }
         // The record holds every pending bind: the next expects it. A new harness (acpmux's, cx-w4bbw) alone binds too.
-        let (expected, harness) = (record.session, views[scoped]?.model.transport.sessions.harness(of: session))
+        let expected = record.session
+        let session = Self.preservingSessionRoute(reported, from: expected)
+        let harness = views[scoped]?.model.transport.sessions.harness(of: reported)
         guard expected != session || (harness != nil && harness != record.harness), let store = self.record(for: scoped)?.store, let surface = store.tab(id: key)?.surface else { return }
         let transaction = ClientTransactionID.generate()
         store.intend(.bindAgentSession(surface: surface, session: session, harness: harness), transaction: transaction)

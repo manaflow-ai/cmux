@@ -507,6 +507,14 @@ final class AgentTabStore {
         return listTabsScoped().first { $0.record.host == host && (sessions[AgentTabKey(machine: $0.machine, key: $0.key)] ?? $0.record.session) == session && keep($0.key, $0.machine) }?.key
     }
 
+    /// acpmux can report the canonical bare ID after resolving a peer-qualified route.
+    /// Keep that route for the same chat so it still resolves to its owner after a reload.
+    static func preservingSessionRoute(_ reported: String, from current: String?) -> String {
+        guard let current, let separator = current.firstIndex(of: "/"), separator != current.startIndex,
+              !reported.isEmpty, !reported.contains("/"), current[current.index(after: separator)...] == reported[...] else { return reported }
+        return current
+    }
+
     /// The acpmux session agent tab `key` shows; nil for a new chat.
     func session(of key: String, machine: String? = nil) -> String? {
         let key = resolvedKey(tabKey(key, machine: machine))
@@ -670,10 +678,11 @@ final class AgentTabStore {
     /// runs, so a page made under a provisional id keeps working under the store's.
     func wire(_ model: AgentPaneModel, key provisional: String, machine: String? = nil) {
         let scoped = AgentTabKey(machine: machine ?? tabKey(provisional).machine, key: provisional)
-        model.onSessionChange = { [weak self] session in
+        model.onSessionChange = { [weak self] reported in
             guard let self else { return }
             let key = resolve(provisional, machine: scoped.machine)
             let scopedKey = AgentTabKey(machine: scoped.machine, key: key)
+            let session = Self.preservingSessionRoute(reported, from: sessions[scopedKey] ?? record(for: scopedKey)?.record.session)
             newTabPages[scopedKey] = nil
             views[scopedKey]?.applyTheme() // now the agent chat surface (R55)
             // The first session is the outside chat's resume; a later switch shows another chat,
@@ -685,7 +694,7 @@ final class AgentTabStore {
             if let wait = firstSessionWaits.removeValue(forKey: key) ?? firstSessionWaits.removeValue(forKey: provisional) { wait(session) }
             // Another machine's store keeps its own record of the session: its daemon bound it at
             // the start, so no bind goes from here (cx-k21v). Its git reads go there (``gitLink``).
-            if bindsHere(key, machine: scoped.machine) { sendSession(session, for: key, machine: scoped.machine) }
+            if bindsHere(key, machine: scoped.machine) { sendSession(reported, for: key, machine: scoped.machine) }
         }
         model.onSessionHarness = { [weak self] session in self.map { $0.sendSession(session, for: $0.resolve(provisional, machine: scoped.machine), machine: scoped.machine) } }
         model.onTryAnotherApproach = { [weak self] throughSeq, session in
