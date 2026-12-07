@@ -3,6 +3,7 @@
 #
 #   large-session-run-here.sh BASE HEAD [--runs N] [--arms small,large] [--lanes LIST] [--only-lanes LIST]
 #                             [--harness REF] [--who NAME] [--wait] [--detach] [--allow-small-host] [--build-only]
+#                             [--loaded-ok]
 #                             [-- BENCH ARGUMENTS...]
 #   large-session-run-here.sh --status | --attach | --stop
 #
@@ -35,7 +36,8 @@
 # folder made with mkdir, an `owner` file inside with the task and the start time; it waits while another task holds
 # it and removes only its own), it does not start a build while another task is timing, and it does not start timing
 # while a compiler or build of anybody's is running (it waits, at most LARGE_SESSION_QUIET_WAIT seconds, then exits
-# 75). Each report.json gets `run_here`: the side and commit, `uptime` before and after, and the builds seen on the
+# 75; it never holds the lock while it waits for a build). --loaded-ok times anyway: for a check of counts or of the
+# harness itself, never for a time anybody will compare. Each report.json gets `run_here`: the side and commit, `uptime` before and after, and the builds seen on the
 # Mac before, during and after the run.
 #
 # It refuses a Mac whose console user is not this account (the app would get no window), and the 1,500-workspace arm
@@ -307,12 +309,13 @@ job() {
   shift
   local base_ref="$1" head_ref="$2"
   shift 2
-  local runs=1 harness_ref="" bench_args=() code=0 build_only=0
+  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0
   while (( $# )); do
     case "$1" in
       --runs) runs="$2"; shift 2 ;;
       --harness) harness_ref="$2"; shift 2 ;;
       --build-only) build_only=1; shift ;;
+      --loaded-ok) loaded_ok=1; shift ;;
       --tag-who) TAG_WHO="$2"; shift 2 ;;
       --arms|--lanes|--only-lanes) bench_args+=("$1" "$2"); shift 2 ;;
       --) shift; bench_args+=("$@"); break ;;
@@ -377,6 +380,8 @@ job() {
     say "built: $head_app$([[ "$base" != "$head" ]] && printf ' and %s' "$base_app")"
     exit 0
   fi
+  # Quiet first, then the lock: a run that waits for somebody's build must not hold the lock while it waits.
+  (( loaded_ok )) || wait_quiet
   take_measure_lock
   local i side app sha out order
   for (( i = 1; i <= runs; i++ )); do
@@ -387,7 +392,14 @@ job() {
       if [[ "$side" == base ]]; then app="$base_app" sha="$base"; else app="$head_app" sha="$head"; fi
       out="$RUN/$side-$i"
       mkdir -p "$out"
-      wait_quiet
+      if (( loaded_ok )); then
+        say "--loaded-ok: timing beside whatever builds run on this Mac; counts hold, times do not"
+      elif [[ -n "$(heavy_builds)" ]]; then
+        # A build started under the lock: the lock goes back while this run waits for it.
+        release_measure_lock
+        wait_quiet
+        take_measure_lock
+      fi
       uptime > "$out/uptime-before.txt"
       heavy_builds > "$out/builds-before.txt"
       say "measuring $side ${sha:0:12}, run $i of $runs (log $out/bench.log); uptime:$(cat "$out/uptime-before.txt")"
@@ -435,7 +447,7 @@ if [[ "${1:-}" == "--job" ]]; then
   job "$@"
 fi
 case "${1:-}" in
-  ""|-h|--help) sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|-h|--help) sed -n '2,49p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   --status) status; exit $? ;;
   --attach)
     job_running || die "nothing is running here" 1
