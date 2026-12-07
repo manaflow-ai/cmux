@@ -99,6 +99,8 @@ pub struct Server {
     shared: Arc<Shared>,
     listener: Arc<transport::Listener>,
     accept: Option<std::thread::JoinHandle<()>>,
+    /// The idle sweep ([`sweep_loop`]): dropping the sender ends it at once.
+    sweep: Option<(std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>)>,
     endpoint: String,
 }
 
@@ -150,7 +152,16 @@ fn serve_on(
             .name("cmux-cu-accept".into())
             .spawn(move || accept_loop(&shared, &listener))?
     };
-    Ok(Server { shared, listener, accept: Some(accept), endpoint: endpoint.to_string() })
+    let sweep = {
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let shared = Arc::downgrade(&shared);
+        std::thread::Builder::new()
+            .name("cmux-cu-idle".into())
+            .spawn(move || sweep_loop(&shared, &stopped))
+            .ok()
+            .map(|thread| (stop, thread))
+    };
+    Ok(Server { shared, listener, accept: Some(accept), sweep, endpoint: endpoint.to_string() })
 }
 
 impl Server {
@@ -169,6 +180,10 @@ impl Server {
         self.listener.wake();
         if let Some(accept) = self.accept.take() {
             let _ = accept.join();
+        }
+        if let Some((stop, sweep)) = self.sweep.take() {
+            drop(stop);
+            let _ = sweep.join();
         }
         self.listener.remove();
         for connection in lock(&self.shared.connections).drain(..) {
@@ -399,6 +414,36 @@ fn submit_call(shared: &Arc<Shared>, session: &str, run: impl FnOnce() + Send + 
     let mut detached = lock(&shared.detached);
     let ended = detached
         .touch(session, std::time::Instant::now(), |s| attached.get(s).is_some_and(|n| *n > 0));
+    submit_expiries(shared, ended);
+    shared.lanes.submit(session, run);
+}
+
+/// Ends the detached sessions idle past their limit with no call coming (an
+/// app that quit mid-session sends none), every [`detached::SWEEP_EVERY`]
+/// until the server stops (its sender drops) or goes.
+fn sweep_loop(shared: &Weak<Shared>, stopped: &std::sync::mpsc::Receiver<()>) {
+    while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+        stopped.recv_timeout(detached::SWEEP_EVERY)
+    {
+        let Some(shared) = shared.upgrade() else { return };
+        if shared.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        expire_detached(&shared, std::time::Instant::now());
+    }
+}
+
+/// The idle sweep at `now`, under the same locks as a call's admission.
+fn expire_detached(shared: &Arc<Shared>, now: std::time::Instant) {
+    let attached = lock(&shared.attached);
+    let mut detached = lock(&shared.detached);
+    let ended = detached.expire(now, |s| attached.get(s).is_some_and(|n| *n > 0));
+    submit_expiries(shared, ended);
+}
+
+/// Queues each expiry on its session's lane; it ends the session only if no
+/// later call or attach claimed it first. Called with the lifecycle locks held.
+fn submit_expiries(shared: &Arc<Shared>, ended: Vec<(String, u64)>) {
     for (session, ticket) in ended {
         let expiry = Arc::clone(shared);
         let ended = session.clone();
@@ -411,7 +456,6 @@ fn submit_call(shared: &Arc<Shared>, session: &str, run: impl FnOnce() + Send + 
             }
         });
     }
-    shared.lanes.submit(session, run);
 }
 
 /// A call's context from its request. `origin` is the bridge's (the only

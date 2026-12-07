@@ -109,7 +109,7 @@ patch() { # OUT FILE...
   before="$(redraws "$live")"
   printed="$(python3 "$here/patch.py" --log "$out/xcodebuild.log" --live "$live" --sign "$identity" "$@")" || exit 1
   echo "$printed"
-  dylib="$(sed -n 's/^patch.py: \([^ ]*\.dylib\) .*/\1/p' <<<"$printed")"
+  dylib="$(sed -n 's/^patch.py: \([^ ]*\.dylib\) .*/\1/p' < <(printf '%s\n' "$printed"))"
   answer "$live" "$(basename "$dylib")" "$before"
 }
 

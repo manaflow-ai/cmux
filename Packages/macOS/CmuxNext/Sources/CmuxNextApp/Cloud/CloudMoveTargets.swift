@@ -19,7 +19,7 @@ enum CloudMoveTargets {
             elsewhere: record.host.hasPrefix(MachineRegistry.registryHostPrefix) || !(machine.isEmpty || machine == MachineRegistry.localID),
             backHome: CloudBringBack.hiddenMenuItems(record, movedChats: services.cloud.movedChats).isEmpty,
             machines: services.machines.cloud.map { .init(id: $0.machineID, title: $0.machine.title, status: $0.machine.status.rawValue) }, movedHere: true)
-        return CloudMoveTargetRules().targets(chat).map { .init(id: $0.id, label: $0.label, status: $0.status ?? "", kind: $0.kind) }
+        return AgentPaneMoveTarget.withoutV1Machines(CloudMoveTargetRules().targets(chat).map { .init(id: $0.id, label: $0.label, status: $0.status ?? "", kind: $0.kind) })
     }
 
     /// What the rule reads of the chat whose tab names `record`, on the daemon of `machine`.

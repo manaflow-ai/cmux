@@ -50,22 +50,80 @@ struct ContextMenuEssentialsTests {
     @Test func theWorkspaceMenuShowsTheFrequentRowsThenMore() {
         let menu = registry().makeContextMenu(for: .workspaceRow, target: ActionTargetRef(kind: .workspace, id: "ws"))
         // The group rows keep their own top-level section (Lawrence 2026-10-14: "my groups UI is lost").
-        // Move ▸ (its first row: Move to Top) stays on top (u2418: Move to Top of Group was not found under More).
         // Mark as Read and Mark as Unread follow Pin, as in classic (#44931); the App shows the one that fits the dot.
+        // #66977: no Move ▸ beside Move to Group (Move to Space ▸ joins the group rows when bound, here it is not).
         #expect(rows(menu) == ["renameWorkspace", "palette.toggleWorkspacePin", "palette.markWorkspaceRead", "palette.markWorkspaceUnread",
-                               "palette.workspaceColor", "workspace.newBelow",
-                               "home.messageAbout", "palette.moveWorkspaceToTop", "—",
+                               "palette.workspaceColor", "workspace.newBelow", "home.messageAbout", "—",
                                "moveWorkspaceToGroup", "groupSelectedWorkspaces", "removeWorkspaceFromGroup", "—", "palette.copyWorkspaceLink", "More", "—",
                                "workspace.toggleArchive", "closeWorkspace"])
         // Move to Group > Frontend names the group as a target, as the handler needs.
         let groups = menu.items.first { ActionRegistry.menuRun(of: $0.submenu?.items.first ?? NSMenuItem())?.id == "moveWorkspaceToGroup" }
         let frontend = groups?.submenu?.items.first.flatMap(ActionRegistry.menuRun(of:))
         #expect(frontend?.arguments["group"] == .target(ActionTargetRef(kind: .workspaceGroup, id: "g1")))
-        // The rest moved, not gone.
+        // More is the short, flat list (ContextMenuEssentials.workspaceMore).
         let more = menu.items.first { $0.title == MenuFolder.more.title }?.submenu.map(allActions) ?? []
         #expect(more.contains("workspace.duplicate"))
         // Mark as Read and Unread moved up, not into More twice.
         #expect(!more.contains("palette.markWorkspaceRead") && !more.contains("palette.markWorkspaceUnread"))
+    }
+
+    /// #67066 (#66977) cut More to a fixed list and Dismiss Highlight fell out of every workspace menu, though the
+    /// sidebar still shows it while a row rings (cx-epgo, classic's cmux#42210). It is in More again, where it was
+    /// (More ▸ Options), beside Mute/Unmute Notifications. The several-rows menu shares this More; the sidebar takes
+    /// the row out of it (TabAttentionTests.aSelectionMenuOffersNoDismissHighlight).
+    @Test func theOneRowMenuOffersDismissHighlightInMore() throws {
+        let target = ActionTargetRef(kind: .workspace, id: "ws")
+        let one = registry().makeContextMenu(for: .workspaceRow, target: target)
+        #expect(!rows(one).contains("notifications.dismissHighlight"), "the top level stays as #66977 left it")
+        let more = try #require(one.items.first { $0.title == MenuFolder.more.title }?.submenu)
+        let ids = allActions(more)
+        let dismiss = try #require(ids.firstIndex(of: "notifications.dismissHighlight"), "Dismiss Highlight is not in More: \(ids)")
+        #expect(ids.indices.contains(dismiss + 1) && ids[dismiss + 1] == "notifications.toggleWorkspaceMute", "\(ids)")
+    }
+
+    /// The most submenus deep a menu goes: a top-level submenu is 1, a submenu inside it 2.
+    private func depth(_ menu: NSMenu) -> Int {
+        menu.items.compactMap(\.submenu).map { 1 + depth($0) }.max() ?? 0
+    }
+
+    /// #66977 ("pls fix ux", "too much stuff here"): the one-row workspace menu had about fifty rows and
+    /// went three submenus deep (More ▸ Options ▸ Notification Sound ▸). Now it opens at most one
+    /// submenu level, its More is one flat list of the rows ContextMenuEssentials.workspaceMore names,
+    /// and the many-rows menu follows the same rules.
+    @Test(arguments: [false, true])
+    func theWorkspaceMenusAreShortAndOneLevelDeep(selection: Bool) throws {
+        let registry = registry()
+        // Every row bound and every picker with a value: the longest menu a person can see.
+        for descriptor in ActionCatalog.all { registry.bind(descriptor.id, invoke: { _ in }) }
+        registry.targetChoices = { _, _, _ in ActionTargetChoices(cases: [ActionEnumCase(value: "a", title: "A")]) }
+        let target = ActionTargetRef(kind: .workspace, id: "ws")
+        let menu = selection
+            ? registry.makeContextMenu(for: .workspaceRow, target: target, entries: ContextMenuCatalog.shared.selectionEntries(for: .workspaceRow))
+            : registry.makeContextMenu(for: .workspaceRow, target: target)
+        #expect(depth(menu) <= 1, "a submenu opens another submenu: \(allActions(menu))")
+        let more = try #require(menu.items.first { $0.title == MenuFolder.more.title }?.submenu)
+        let listed = Set(ContextMenuCatalog.referencedIDs(ContextMenuEssentials.workspaceMore).map(\.rawValue))
+        #expect(Set(allActions(more)).isSubset(of: listed), "More has rows workspaceMore does not name: \(allActions(more))")
+        // Both separators and rows: More fits a laptop screen with room to spare. 22 with Dismiss Highlight, which
+        // the sidebar shows only while the row rings (SidebarContextMenus, cx-epgo): a quiet row's More has 21.
+        #expect(more.items.count <= 22, "More has \(more.items.count) items")
+        #expect(menu.items.filter { !$0.isSeparatorItem }.count <= 17, "the top level has grown: \(menu.items.map(\.title))")
+        // One title per row: no two rows say the same thing.
+        let titles = (menu.items + more.items).filter { !$0.isSeparatorItem }.map(\.title)
+        #expect(Set(titles).count == titles.count, "\(titles)")
+    }
+
+    /// Nothing the workspace menu stopped showing became unreachable: each row it places but no longer
+    /// shows is in the command palette (#66977: "keep it in the palette").
+    @Test func everyRowTheWorkspaceMenuLeavesOutIsInThePalette() {
+        let shown = Set(ContextMenuCatalog.shared.referencedIDs(ContextMenuCatalog.shared.entries(for: .workspaceRow)))
+        let left = ActionCatalog.all.filter { descriptor in
+            descriptor.surfacePlan.contextMenus.contains { $0.context == .workspaceRow } && !shown.contains(descriptor.id)
+        }
+        #expect(left.contains { $0.id == "notifications.setWorkspaceSound" }, "Notification Sound ▸ is back in the row menu")
+        for descriptor in left {
+            #expect(descriptor.surfacePlan.palette.isOffered, "\(descriptor.id) left the row menu but is not in the palette")
+        }
     }
 
     /// #44931: the row right after Pin is Mark as Read on a row with an unread dot, else Mark as Unread (classic's pair),
@@ -127,14 +185,14 @@ struct ContextMenuEssentialsTests {
         #expect(Set(more).isDisjoint(with: expected), "\(context)'s More still has copy rows")
     }
 
-    /// A selection's menu keeps the copy rows in More, as one Copy ▸ (never loose rows).
-    @Test func theSelectionMenusMoreKeepsCopyAsOneFolder() throws {
+    /// A selection's menu has no Copy: one link for several rows is the one-row menu's Copy ▸ or the
+    /// palette's, and its More stays one flat list (#66977).
+    @Test func theSelectionMenuHasNoCopyFolder() throws {
         let entries = ContextMenuCatalog.shared.selectionEntries(for: .workspaceRow)
         let menu = registry().makeContextMenu(for: .workspaceRow, target: ActionTargetRef(kind: .workspace, id: "ws"), entries: entries)
         let more = try #require(menu.items.first { $0.title == "More" }?.submenu)
-        let copy = try #require(more.items.first { $0.title == MenuFolder.copy.title }?.submenu)
-        // Copy Cloud Session Link shows on a Cloud workspace only (CloudTeamMenuRowsTests); unbound here, it shows.
-        #expect(allActions(copy).filter { $0 != "cloud.team.copyLink" } == ["palette.copyWorkspaceLink", "palette.copyWorkspaceID"])
+        #expect(!more.items.contains { $0.title == MenuFolder.copy.title })
+        #expect(!allActions(menu).contains("palette.copyWorkspaceLink"))
     }
 
     /// Leo 2026-10-23: "I don't think anybody actually looks at most of the, like, row settings
@@ -157,20 +215,21 @@ struct ContextMenuEssentialsTests {
         let shown = rows(menu)
         // One verb for a selection: the row is Group Selected Workspaces, the action Cmd-Shift-G runs,
         // not a second "Add to New Group" that does the same thing under another name.
+        // Move ▸ keeps only its plain rows (Move to Window…, first), so it opens no submenu of its own (#66977).
         #expect(shown == ["palette.workspaceColor", "workspace.newBelow", "groupSelectedWorkspaces", "—",
-                          "workspace.duplicate", "palette.moveWorkspaceToTop", "palette.toggleWorkspacePin", "workspace.toggleAudioMute", "—",
+                          "workspace.duplicate", "moveWorkspaceToWindow", "palette.toggleWorkspacePin", "workspace.toggleAudioMute", "—",
                           "More", "—", "workspace.toggleArchive", "closeWorkspace", "palette.closeOtherWorkspaces", "palette.closeWorkspacesBelow", "—",
                           "reopenClosedWorkspace"])
         // 13, the one-row workspace menu's cap, now that Archive opens the closing section on both (#48595; Leo
         // 2026-11-21: "there's no right click archive chat in the left bit").
         #expect(shown.filter { $0 != "—" }.count <= 13)
-        // The rest moved into More, not gone.
-        for id in ["renameWorkspace", "moveWorkspaceToGroup", "palette.closeWorkspacesAbove", "palette.markWorkspaceUnread"] {
+        // The frequent per-workspace rows moved into More, not gone (#66977: the bulk variants are in the palette).
+        for id in ["workspace.setIcon", "markWorkspaceDone", "workspace.archiveOtherWorkspaces"] {
             #expect(allActions(menu).contains(id), "\(id)")
         }
     }
 
-    /// A one-row menu keeps its layout; Reopen Closed Workspace joins its More (Close section).
+    /// A one-row menu keeps its layout; Reopen Closed Workspace is in its More.
     @Test func theOneRowMenuOffersReopenClosedInMore() {
         let menu = registry().makeContextMenu(for: .workspaceRow, target: ActionTargetRef(kind: .workspace, id: "ws"))
         #expect(!rows(menu).contains("reopenClosedWorkspace"))

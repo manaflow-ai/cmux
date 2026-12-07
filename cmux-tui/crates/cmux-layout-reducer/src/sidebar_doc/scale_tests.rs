@@ -31,7 +31,7 @@ struct Sidebar {
 }
 
 fn sidebar(workspaces: usize, sections: usize, group_size: usize, unplaced: usize) -> Sidebar {
-    assert!((2..=MAX_SECTIONS).contains(&sections));
+    assert!(sections >= 2);
     let mut all = vec![Section::machine(S), Section::pinned()];
     for n in 2..sections {
         let mut section = Section::new(&format!("custom{n}"), SectionKind::Custom, Region::Middle);
@@ -174,6 +174,9 @@ const SHAPES: &[(usize, usize, usize, usize)] = &[
     (2000, 10, 10, 0),
     (2000, 64, 100, 0),
     (5000, 64, 10, 0),
+    // Past the old cap of 64 sections and 20,000 items (issue 74711).
+    (5000, 1000, 10, 0),
+    (30000, 64, 10, 0),
     (500, 2, 0, 250),
     (2000, 2, 0, 1000),
 ];
