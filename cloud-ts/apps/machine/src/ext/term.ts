@@ -148,7 +148,7 @@ function open(o: TermOpen, api: MachineApi): Promise<Term> {
 }
 
 async function make(id: string, o: TermOpen, api: MachineApi): Promise<Term> {
-  const cwd = await resolveCwd(api.home, o.cwd);
+  const cwd = !o.cwd || o.cwd === "~" ? api.home : await resolveCwd(api.home, o.cwd);
   const have = terms.get(id);
   if (have) return have;
   const cmd = o.cmd?.length ? o.cmd : [process.env.SHELL ?? "/bin/sh", "-l"];
@@ -300,11 +300,16 @@ function resize(t: Term, cols: number, rows: number) {
 }
 
 async function attach(b: TermAttach, api: MachineApi): Promise<TermAttached> {
+  const prev = attaching.get(b.chan);
+  if (prev) prev.cancelled = true;
   const pending = { cancelled: false };
   attaching.set(b.chan, pending);
   try {
     let t = terms.get(b.termId);
-    if (!t && b.create) t = await open({ ...(typeof b.create === "object" ? b.create : {}), termId: b.termId, cols: b.cols, rows: b.rows }, api);
+    if (!t) {
+      if (b.create) t = await open({ ...(typeof b.create === "object" ? b.create : {}), termId: b.termId, cols: b.cols, rows: b.rows }, api);
+      else t = await opening.get(b.termId)?.catch(() => undefined);
+    }
     if (!t) throw new Error(`no terminal ${b.termId}`);
     if (pending.cancelled) return { info: info(t), start: t.ring.head, reset: false };
     const sized = b.cols !== undefined && b.rows !== undefined && (b.cols !== t.cols || b.rows !== t.rows);
@@ -357,13 +362,14 @@ export const termExt: MachineExt = {
       }
       case "resize": {
         const b = msg.body as TermResize;
-        const t = terms.get(b.termId);
+        const t = terms.get(b.termId) ?? (await opening.get(b.termId)?.catch(() => undefined));
         if (!t) throw new Error(`no terminal ${b.termId}`);
         resize(t, b.cols, b.rows);
         return msg.id ? api.reply(msg, { info: info(t) }) : undefined;
       }
       case "kill": {
-        const t = terms.get((msg.body as TermKill).termId);
+        const termId = (msg.body as TermKill).termId;
+        const t = terms.get(termId) ?? (await opening.get(termId)?.catch(() => undefined));
         if (t && !t.exited) t.proc.kill("SIGHUP");
         else if (t) remove(t);
         return msg.id ? api.reply(msg, { ok: true }) : undefined;

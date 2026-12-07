@@ -628,7 +628,10 @@ async fn focusing_a_cloud_v2_chat_sends_cloud_wake_before_the_next_prompt() {
     };
     let mut cfg = Config {
         harnesses: BTreeMap::from([
-            (acpmux::config::CLOUD_V2_PROFILE.to_owned(), make_profile(acpmux::config::CLOUD_V2_PROFILE)),
+            (
+                acpmux::config::CLOUD_V2_PROFILE.to_owned(),
+                make_profile(acpmux::config::CLOUD_V2_PROFILE),
+            ),
             ("fake".to_owned(), make_profile("codex")),
         ]),
         default_harness: Some(acpmux::config::CLOUD_V2_PROFILE.into()),
@@ -652,17 +655,16 @@ async fn focusing_a_cloud_v2_chat_sends_cloud_wake_before_the_next_prompt() {
     };
 
     // Start one cloud-v2 chat and one plain local chat, both attached hidden at first.
-    let cloud_id = r
-        .c
-        .request(
+    let cloud_id =
+        r.c.request(
             method::SESSION_NEW,
             json!({"cwd": r.dir, "harness": acpmux::config::CLOUD_V2_PROFILE, "title": "cloud"}),
         )
         .await
         .unwrap()["sessionId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+            .as_str()
+            .unwrap()
+            .to_owned();
     let local_id = r
         .c
         .request(method::SESSION_NEW, json!({"cwd": r.dir, "harness": "fake", "title": "local"}))
