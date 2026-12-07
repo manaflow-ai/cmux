@@ -221,7 +221,10 @@ def measure_published(build, report_path, pairs, rows, timeout):
             subprocess.run([side, "agents-ready", name, "--timeout", "120"], env=env, check=True)
             measure(Path(env["CMUX_SIDE_ROOT"]) / name, report_path, pairs, rows, timeout)
         finally:
-            subprocess.run([side, "remove", name], env=env, check=True)
+            command = [side, "remove", name]
+            # A shutdown helper can leave a final client.log while remove clears the copy's state.
+            if subprocess.run(command, env=env).returncode:
+                subprocess.run(command, env=env, check=True)
 
 
 if __name__ == "__main__":
@@ -234,8 +237,9 @@ if __name__ == "__main__":
     parser.add_argument("--rows", type=int, default=0, help="fixture size; 0 uses one answered turn with tool calls")
     parser.add_argument("--timeout", type=int, default=45, help="seconds allowed for paint per selection")
     args = parser.parse_args()
-    if not (1 <= args.pairs <= 100 and 0 <= args.rows <= 20000 and 1 <= args.timeout <= 120):
-        parser.error("expected 1–100 pairs, 0–20000 rows, and a 1–120 second timeout")
+    if not (1 <= args.pairs <= 100 and 0 <= args.rows <= 20000 and args.rows % 2 == 0
+            and 1 <= args.timeout <= 120):
+        parser.error("expected 1–100 pairs, an even row count from 0–20000, and a 1–120 second timeout")
     if args.report.exists():
         parser.error("report path already exists")
     if args.build and not re.fullmatch(r"[0-9]+", args.build):
