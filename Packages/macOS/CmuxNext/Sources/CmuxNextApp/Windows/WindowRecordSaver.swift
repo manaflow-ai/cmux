@@ -199,8 +199,7 @@ final class WindowRecordSaver {
                     document.lastDisplay = front.display
                 }
             }
-            await mirror(records)
-            return nil
+            return await mirror(records) // a record the daemon refused fails the save (`WindowRecordMirror`)
         } catch {
             services.daemon.logger.error("window state save failed: \(String(describing: error), privacy: .public)")
             return error
@@ -208,12 +207,13 @@ final class WindowRecordSaver {
     }
 
     /// Mirrors the windows into the daemon's window records (`WindowRecordMirror`).
-    private func mirror(_ records: [WindowRecord]) async {
-        guard let services else { return }
+    private func mirror(_ records: [WindowRecord]) async -> (any Error)? {
+        guard let services else { return nil }
         let daemon = services.daemon
         guard daemon.supports(DaemonCapability.windowRecords.rawValue), let connection = daemon.connection,
-              let install = try? await services.cloud.installID() else { return }
-        await recordMirror.sync(records, installID: install, client: connection.state) { message in
+              let install = try? await services.cloud.installID() else { return nil }
+        let patches = daemon.supports(DaemonCapability.windowRecordPatch.rawValue)
+        return await recordMirror.sync(records, installID: install, client: connection.state, patches: patches) { message in
             daemon.logger.error("\(message, privacy: .public)")
         }
     }
