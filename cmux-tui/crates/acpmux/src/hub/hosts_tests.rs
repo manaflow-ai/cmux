@@ -293,9 +293,10 @@ async fn a_cancel_during_the_recovery_fold_leaves_no_request_active() {
         .with(|hook| hook.set(Some(Box::new(move || h.cancel_pending_permissions(&s)))));
     let work = hub.recovery_work(&session, "inc", log.host_seq);
     assert_eq!(work.requests.len(), 1);
-    let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
-    assert!(state.active_requests.is_empty(), "a request cleared during the fold came back");
-    drop(state);
+    {
+        let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(state.active_requests.is_empty(), "a request cleared during the fold came back");
+    }
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(root);
 }
