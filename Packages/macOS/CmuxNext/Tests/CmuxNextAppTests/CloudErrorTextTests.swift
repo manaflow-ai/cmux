@@ -2,6 +2,7 @@
 @testable import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextCompat
+import CmuxNextDaemonService
 import CmuxNextDesign
 import Foundation
 import Testing
@@ -47,6 +48,16 @@ struct CloudErrorTextTests {
         #expect(CloudStrings.errorText(error) == "It failed. \(CloudStrings.trace("t-1"))")
     }
 
+    /// Leo's NIGHTLY 2026-12-01: a machine stuck starting read "Couldn't reach cmux Cloud. Check your network" while the
+    /// network was fine. A machine operation with no answer names the machine; only a request that failed to connect
+    /// blames the network.
+    @Test func aMachineThatNeverAnsweredIsNotANetworkFailure() {
+        let text = CloudStrings.errorText(CloudAPIError.timedOut(CloudDaemon.machineNotAnswering))
+        #expect(text.contains("may still be starting"))
+        #expect(!text.contains("network"))
+        #expect(CloudStrings.errorText(CloudAPIError.transport("connection refused")) == CloudStrings.apiUnreachable)
+    }
+
     /// The app server's refusal at the team's machine count limit says so, not "Something went wrong": a person
     /// who reads it can delete a machine and start the chat (cmux#40159, the dev team at 18 of 18).
     @Test func aCreateAtTheMachineLimitSaysSo() {
@@ -54,6 +65,13 @@ struct CloudErrorTextTests {
         #expect(CloudStrings.errorText(refusal) == CloudMoveStrings.machineLimit)
         #expect(CloudStrings.errorText(refusal) != PlainErrorText.generic)
         #expect(CloudStrings.errorText(CloudAppOpFailure(code: "cmux.cloud.other", message: "x")) == PlainErrorText.generic)
+    }
+
+    /// A Cloud request the app server refused as sent too often says to wait, not "Something went wrong" (cmux#45774).
+    @Test func aRateLimitedRefusalSaysToWait() {
+        let refusal = CloudAppOpFailure(code: "cmux.cloud.rate_limited", message: "cloud.rate_limited")
+        #expect(CloudStrings.errorText(refusal) != PlainErrorText.generic)
+        #expect(CloudStrings.errorText(refusal).contains("Wait a minute"))
     }
 
     @Test func aFailedCreationReadsAsTheErrorText() {
@@ -95,8 +113,8 @@ struct CloudErrorTextTests {
 
     @Test func theApprovalsRouteKeepsTheServerActionAndTrace() {
         let error = CloudAPIError.http(status: 409, code: "vm_other", message: "Busy.", action: "Retry in a minute.", traceId: "t1")
-        #expect(CloudService.workerApprovalsFailure(error) == .failed("Busy. Retry in a minute. \(CloudStrings.trace("t1"))"))
-        #expect(CloudService.workerApprovalsFailure(.decoding("keyNotFound(…)")) == .failed(CloudStrings.apiUnreadable))
+        #expect(CloudStrings.approvalsFailure(error, text: CloudStrings.apiErrorText) == .failed("Busy. Retry in a minute. \(CloudStrings.trace("t1"))"))
+        #expect(CloudStrings.approvalsFailure(.decoding("keyNotFound(…)"), text: CloudStrings.apiErrorText) == .failed(CloudStrings.apiUnreadable))
     }
 
     private struct Opaque: Error {}
@@ -134,5 +152,15 @@ struct CloudErrorTextTests {
 
     @Test func anActionFailureReadsAsItsMessage() {
         #expect(CloudStrings.errorText(ActionFailure(message: "No Cloud machine is selected.")) == "No Cloud machine is selected.")
+    }
+
+    /// A create's failure reads as the ensure's or the CLI's own sentence, not "Something went wrong."
+    /// (start-matrix environment and repo rows, 2026-11-24).
+    @Test func aCreateFailureReadsAsItsOwnSentence() {
+        #expect(CloudStrings.errorText(CloudAppOpFailure(code: "cmux.cloud.environment_not_found", message: "No environment named web.")) == "No environment named web.")
+        #expect(CloudStrings.errorText(CloudAppOpFailure(code: "cmux.cloud.bad_response", message: "")) == "cmux.cloud.bad_response")
+        let refused = "backend capability refused: machine_create.bootstrap (backend https://cloud-api.cmux.dev)"
+        #expect(CloudStrings.errorText(CloudEnvironmentBootstrap.CreateRefused(stderr: Data((refused + "\n").utf8))) == refused)
+        #expect(CloudStrings.errorText(CloudEnvironmentBootstrap.CreateRefused(stderr: Data())) != PlainErrorText.generic)
     }
 }

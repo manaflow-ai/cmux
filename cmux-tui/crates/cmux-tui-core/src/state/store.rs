@@ -374,6 +374,17 @@ impl WorkspaceRegistry {
     ) -> anyhow::Result<T> {
         read(&self.connection.get())
     }
+
+    /// Run a read against the registry connection with one try for it:
+    /// `None` while another thread holds the connection (the journal writer
+    /// at a commit), and the read did not run.
+    pub(crate) fn try_read_state<T>(
+        &self,
+        read: impl FnOnce(&Connection) -> anyhow::Result<T>,
+    ) -> Option<anyhow::Result<T>> {
+        let connection = self.connection.try_get()?;
+        Some(read(&connection))
+    }
 }
 
 /// The state resources for a session snapshot's `extra.state`.
@@ -430,10 +441,28 @@ pub(crate) fn mark_workspace_ephemeral(
 static NOTED_EPHEMERAL: std::sync::Mutex<std::collections::BTreeSet<String>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
+/// Moves each time [`note_ephemeral`] or [`note_incognito_saved`] learns an
+/// id. A remote device's open stream reads its hidden set again only when this
+/// moved or its tree did (server/incognito_stream.rs). A create marks its
+/// workspace inside its transaction, before the commit, so a stream that reads
+/// the new rows sees this move and waits on the registry lock for the creator.
+static INCOGNITO_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The current [`INCOGNITO_GENERATION`]: 0 while nothing was ever noted.
+pub(crate) fn incognito_generation() -> u64 {
+    INCOGNITO_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn incognito_noted() {
+    INCOGNITO_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Remember that workspace `workspace_id` is ephemeral.
 pub(crate) fn note_ephemeral(workspace_id: &str) {
     use crate::panic_free::RecoverPoison;
-    NOTED_EPHEMERAL.lock().recover_poison().insert(workspace_id.to_string());
+    if NOTED_EPHEMERAL.lock().recover_poison().insert(workspace_id.to_string()) {
+        incognito_noted();
+    }
 }
 
 /// Whether any workspace was ever ephemeral in this process: a remote
@@ -461,7 +490,9 @@ static NOTED_INCOGNITO_SAVED: std::sync::Mutex<std::collections::BTreeSet<String
 /// Remember that saved group `saved_id` holds an incognito workspace's group.
 pub(crate) fn note_incognito_saved(saved_id: &str) {
     use crate::panic_free::RecoverPoison;
-    NOTED_INCOGNITO_SAVED.lock().recover_poison().insert(saved_id.to_string());
+    if NOTED_INCOGNITO_SAVED.lock().recover_poison().insert(saved_id.to_string()) {
+        incognito_noted();
+    }
 }
 
 /// Every saved group noted by [`note_incognito_saved`].

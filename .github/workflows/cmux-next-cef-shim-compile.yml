@@ -1,0 +1,96 @@
+name: cmux next cef shim compile
+
+# Compiles the CEF shim's Objective-C++ on the pull request that changes it. The pull request compile
+# (cmux-next/compile) is a Linux SwiftPM build that never runs Xcode script phases, and release-compile is skipped
+# once that passes, so a shim compile error went red first in the nightly signer's Embed CEF phase: #66874 added
+# CEFShim/src/shim_history_actor.mm calling fork_api() outside namespace cmux_shim, merged green, and the nightly
+# failed in build-cef-shim.sh with "use of undeclared identifier 'fork_api'" (fixed in #68324). This runs that same
+# script, through scripts/cmux-next/cef-shim-compile-step.sh, at the head on a fleet Mac.
+#
+# Cost: one gateway job that submits one isolated fleet step and ends (cmux-ci run --report-check --detach), so no
+# GitHub runner waits on a fleet Mac. The fleet posts the verdict as the check run named in REPORT_CHECK on the head.
+# The shim cache is content-addressed on its sources, so the compile itself is a few minutes. Every wait is bounded:
+# the step gives up after --queue-timeout unstarted and --timeout running.
+#
+# Narrow on purpose: it runs only when the shim sources, its header or its build scripts change. Off switch:
+# repository variable CI_CEF_SHIM_COMPILE=0.
+
+# Started by pr-router.yml (scripts/ci/pr_router.json holds its pull_request types and paths).
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit to compile (40 hex)
+        required: true
+        type: string
+  # A push of this file to feat-cmux-next registers the workflow with GitHub, so a dispatch of it does not
+  # answer 404 (tests/test_ci_workflows_registered.py); that run starts no job (shim-compile-fleet takes a dispatch or a pull request).
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/cmux-next-cef-shim-compile.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cmux-next-cef-shim-compile-${{ github.event.pull_request.number || github.run_id }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
+  cancel-in-progress: true
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
+  shim-compile-fleet:
+    name: cef shim compile submit
+    if: ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_CEF_SHIM_COMPILE || '1') != '0' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
+    # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
+    # The submit ends in about a minute; a client that cannot detach waits for the step's own bounds (20 + 30 min).
+    timeout-minutes: 60
+    env:
+      SHA: ${{ github.event.pull_request.head.sha || inputs.ref }}
+      PR: ${{ github.event.pull_request.number || '' }}
+      CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      REPORT_CHECK: cef shim compile
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/ci/fleet_client_fetch.py
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+      - name: Compile the shim on a fleet Mac
+        run: |
+          set -uo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=cef shim compile::ref must be 40 hex"; exit 2; }
+          client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
+          if ! "$client" run --help 2>/dev/null | grep -q -- --detach; then
+            # This runner has no client that can detach: take the controller's, sha256-checked against its manifest
+            # (as nightly-pr-build.yml and fleet-scheme-app.sh do).
+            [[ -n "$CONTROLLER" ]] || { echo "::warning title=cef shim compile::no cmux-ci client and no controller; not judged"; exit 0; }
+            fresh="$RUNNER_TEMP/fleet-client"; mkdir -p "$fresh"
+            python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"
+            printf '#!/bin/sh\nCMUX_CI_CONTROLLER=%q exec python3 -I %q "$@"\n' "$CONTROLLER" "$fresh/ci-client.py" > "$fresh/cmux-ci"
+            chmod +x "$fresh/cmux-ci"
+            client="$fresh/cmux-ci"
+          fi
+          log="$RUNNER_TEMP/cef-shim-compile.log"
+          status=0
+          "$client" run --class isolated --script scripts/cmux-next/cef-shim-compile-step.sh \
+            --ref "$SHA" --repo "$GITHUB_REPOSITORY" --timeout 1800 --queue-timeout 1200 \
+            --reason "cef shim compile ${PR:+#$PR }${SHA:0:12}" \
+            --report-check "$REPORT_CHECK" --detach 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+          if [[ "$status" == 0 ]] && grep -q ') detached; check run' "$log"; then
+            echo "::notice title=cef shim compile::the fleet posts the verdict as check run \"$REPORT_CHECK\" on ${SHA:0:12}"
+            exit 0
+          fi
+          case "$status" in
+            0) echo "cef shim compiled at ${SHA:0:12}" ;;
+            69|75|124) echo "::warning title=cef shim compile::the fleet took no verdict (cmux-ci exit $status: 69 controller or engine unavailable, 75 or 124 did not finish); not judged" ;;
+            *) echo "::error title=cef shim compile::the shim did not compile (cmux-ci exit $status); see build-cef-shim.sh's output above"; exit "$status" ;;
+          esac

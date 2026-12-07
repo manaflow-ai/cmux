@@ -7,25 +7,25 @@ import CmuxMobileSupport
 import Foundation
 import UIKit
 
-/// Home's compose button and Forward: New Message as the Mac has it
+/// The Chief tab's New Message (its "…" menu) and Forward: New Message as the Mac has it
 /// (`HomeNewMessageView`, user direction 2026-11-11: "full parity with cmux
 /// next mac"), drawn as Messages' New Message sheet. Before anything is typed
 /// the list under To: shows the Chiefs (main first, tagged where each runs)
 /// with New Chief, then the team (or Invite). Typing finds people, agent
 /// chats and addresses. When the chosen people already have a conversation it
 /// shows under To:, with its own message box; otherwise the first send makes
-/// it (one teammate: `dm.open`; several: a Cloud group) and opens it on Home's
-/// stack.
+/// it (one teammate: `dm.open`; several: a Cloud group) and opens it on the Chief
+/// tab's stack.
 @MainActor
 public final class HomeNewMessage {
-    /// What Home hands New Message.
+    /// What the Chief tab hands New Message.
     public struct Context {
         let store: AppStore
         let sources: ChiefSources
         let feed: MacHomeFeed
-        /// Pushes a conversation on Home's stack.
+        /// Opens a conversation on the Chief tab (the main Chief's is its root; others push over it).
         let open: (HomeConversationRoute) -> Void
-        /// Home's people as they are now (read again when the team arrives).
+        /// The people New Message lists as they are now (read again when the team arrives).
         let snapshot: @MainActor () -> HomeRecipientSnapshot
         /// New Chief's name prompt (nil: this account cannot make Chiefs).
         let newChief: (() -> Void)?
@@ -82,18 +82,14 @@ public final class HomeNewMessage {
         ChiefDemoHook.shared.compose = compose
         #endif
         if let draft { compose.setDraft(forwarding: draft) }
-        let sheetController = compose.makeSheet()
-        // Messages grows New Message out of its compose button (the iOS 27.0 reference's present
-        // and dismiss): the zoom transition from Home's compose button when it is on screen.
-        if draft == nil, let window = presenter.view.window, let button = Self.composeButton(in: window) {
-            sheetController.preferredTransition = .zoom { [weak button] _ in button }
-        }
-        presenter.present(sheetController, animated: true)
+        // A sheet from below: New Message opens from the Chief tab's "…" menu (or a Forward), not a
+        // compose button it could grow out of as Messages' does.
+        presenter.present(compose.makeSheet(), animated: true)
         loadTeam()
         return true
     }
 
-    /// Builds New Message's views once, off screen, while Home is idle: the first sheet then
+    /// Builds New Message's views once, off screen, while the Chief tab is idle: the first sheet then
     /// skips the one-time costs (symbol binding, class setup) that otherwise land in the tap's
     /// frame. Once per process.
     static func prewarm() {
@@ -110,22 +106,13 @@ public final class HomeNewMessage {
 
     private static var prewarmed = false
 
-    /// Home's compose button as a view: its identifier, else the navigation bar control
-    /// labeled New Message (SwiftUI may keep the identifier on the accessibility element only).
-    static func composeButton(in window: UIWindow) -> UIView? {
-        if let view = window.firstSubview(where: { $0.accessibilityIdentifier == "home.compose" && !$0.isHidden }) { return view }
-        let label = String(localized: "New Message")
-        let bar = window.firstSubview { ($0 as? UINavigationBar)?.isHidden == false }
-        return bar?.firstSubview { view in
-            (view is UIControl || view.accessibilityTraits.contains(.button)) && view.accessibilityLabel == label
-        }
-    }
-
     // MARK: The team
 
     /// The active team's members (`team.members.list`), read once per sheet;
     /// the list shows them under "Team" when they arrive.
     private func loadTeam() {
+        // Teammates are the Cloud's (`team.members.list`, `dm.open`): none on the iPhone for now (CloudGate).
+        guard CloudGate.enabled else { return }
         let me = directory.me
         #if DEBUG
         if context.sources.account == nil, DeveloperOptions.mockContentEnabled {
@@ -199,8 +186,9 @@ public final class HomeNewMessage {
     /// known to the phone before `dm.open`, so it starts on the blank page.
     private func existing(_ recipients: [ConversationRecipient], carrying: ConversationComposeMessage) -> UIViewController? {
         guard recipients.count == 1, let id = recipients[0].contactID, let entry = directory.entry(id: id) else { return nil }
-        // Photos stay on the blank page, whose first send carries them (a conversation's own box takes text only).
-        guard carrying.images.isEmpty else { return nil }
+        // Photos and files stay on the blank page, whose first send carries them (a conversation's own
+        // box takes text only).
+        guard carrying.images.isEmpty, carrying.files.isEmpty else { return nil }
         let session: ChiefSession?
         let route: HomeConversationRoute
         switch entry.kind {
@@ -224,8 +212,8 @@ public final class HomeNewMessage {
             return nil
         }
         guard let session else { return nil }
-        // Another screen draws that conversation (Forward from inside it, or it sits under Home's
-        // top screen): a second one would take its updates, so the blank page sends there instead.
+        // Another screen draws that conversation (Forward from inside it, or it sits under the Chief
+        // tab's top screen): a second one would take its updates, so the blank page sends there instead.
         // A screen that has left (its owner is gone) does not count: its leftover observer is replaced.
         guard !session.store.hasLivePrimaryOwner else { return nil }
         let view = EmbeddedConversation(session: session, keyboard: sheet?.keyboard, carrying: carrying.text)
@@ -248,8 +236,8 @@ public final class HomeNewMessage {
         dismissSheet { [context] in context.open(route) }
     }
 
-    /// The sheet went away: the embedded conversation gives its store back before Home's next
-    /// screen over it takes it, and the presenter is let go.
+    /// The sheet went away: the embedded conversation gives its store back before the Chief tab's
+    /// next screen over it takes it, and the presenter is let go.
     private func sheetWentAway() {
         isUp = false
         embedded?.release()
@@ -269,7 +257,7 @@ public final class HomeNewMessage {
             dismissSheet { [context] in
                 context.open(.cloud(cloud))
                 // People, not a Chief: no Chief alert permission prompt.
-                session?.send(message, asksForAlerts: false)
+                session?.sendKeepingDraft(message, asksForAlerts: false)
             }
             return
         }
@@ -282,16 +270,16 @@ public final class HomeNewMessage {
                 if session.conversationID == nil || ChiefSession.conversationOnScreen != session.conversationID {
                     context.open(.chief(place))
                 }
-                session.send(message)
+                session.sendKeepingDraft(message)
             case let .cloudChief(agent, conversation):
                 let cloud = CloudConversationRoute(conversationID: conversation, title: entry.contact.name, chief: agent)
                 context.open(.cloud(cloud))
-                context.sources.cloudConversation(cloud)?.send(message)
+                context.sources.cloudConversation(cloud)?.sendKeepingDraft(message)
             case let .macChief(mac):
                 context.open(.mac(mac))
                 // The channel opened before the sheet went (``HomeNewMessageDirectory/prepare``): this answers at once.
                 // task-owner: the opened conversation's session, then the first message; ends with the send
-                Task { [feed = context.feed] in (try? await feed.session(for: mac))?.send(message) }
+                Task { [feed = context.feed] in (try? await feed.session(for: mac))?.sendKeepingDraft(message) }
             case let .agentTab(destination):
                 ChiefComposer.send(message, to: destination, store: context.store, open: context.open)
             case .teammate, .address:
@@ -314,8 +302,8 @@ public final class HomeNewMessage {
 
 /// A Chief's conversation under New Message's To: (the Mac's `HomeHostView` in its New Message
 /// page): the transcript and its own message box, without its header (To: names it). It is not
-/// Home's Chief screen: it never counts as the Chief on screen (alerts, read state), and it gives
-/// the store back when the sheet goes, before Home's screen for that Chief takes it.
+/// the Chief tab's screen: it never counts as the Chief on screen (alerts, read state), and it gives
+/// the store back when the sheet goes, before the Chief tab's screen for that Chief takes it.
 @MainActor
 final class EmbeddedConversation: UIViewController, ConversationComposeEmbeddable {
     let conversation: ConversationViewController

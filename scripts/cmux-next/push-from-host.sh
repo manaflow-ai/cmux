@@ -62,7 +62,8 @@ ci_next() {
     echo "push-from-host: if a remaining gate requires macOS, use a cmux-ci exclusive step or lease an authorized fleet Mac with: cmux-ci lease take HOST --for 1h --reason 'macOS push gate' (release after)." >&2
 }
 # The fleet registry: CMUX_FLEET_REGISTRY, else leo-workspace's. With neither named nor present, the reviewed one in
-# this repo (push-hosts.json: fleet builders only, today cmux-lawrence-2). On 2026-11-16 no Mac had leo-workspace's
+# this repo (push-hosts.json: fleet builders only, today cmux-lawrence-2 then the cmux-lawrence mini, so one host
+# down does not stop landing). On 2026-11-16 no Mac had leo-workspace's
 # file, so every push stopped before SSH and agents pushed by hand through cmux-lawrence-2; one printed a gh token
 # doing so. A registry that is named but missing, or present but malformed, still stops the push (fail closed).
 REGISTRY="${CMUX_FLEET_REGISTRY:-$HOME/Projects/leo-workspace/machines/fleet-registry.json}"
@@ -128,10 +129,10 @@ PYREG
 fi
 while IFS= read -r candidate; do
     [[ -z "$candidate" ]] || DEFAULT_HOSTS+=("$candidate")
-done <<< "$REGISTRY_HOSTS"
+done < <(printf '%s\n' "$REGISTRY_HOSTS")
 if (( ${#HOSTS[@]} == 0 )); then
     if [[ -n "${CMUX_PUSH_HOST:-}" ]]; then
-        read -r -a HOSTS <<< "$CMUX_PUSH_HOST"
+        read -r -a HOSTS < <(printf '%s\n' "$CMUX_PUSH_HOST")
     elif (( ${#DEFAULT_HOSTS[@]} > 0 )); then
         HOSTS=("${DEFAULT_HOSTS[@]}")
     else
@@ -276,8 +277,8 @@ echo "push-from-host: $SHA -> $BRANCH through $HOST" >&2
 HAVE="$("${SSH[@]}" bash -s -- "$HOST_REPO" "$BRANCH" <<'REMOTE'
 set -euo pipefail
 cd "$HOME/$1"
-git fetch -q --no-tags origin "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next" >&2
-git fetch -q --no-tags origin "+refs/heads/$2:refs/remotes/origin/$2" >&2 2>/dev/null || true
+git fetch --no-recurse-submodules -q --no-tags origin "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next" >&2
+git fetch --no-recurse-submodules -q --no-tags origin "+refs/heads/$2:refs/remotes/origin/$2" >&2 2>/dev/null || true
 for ref in refs/remotes/origin/feat-cmux-next "refs/remotes/origin/$2"; do
     git rev-parse --verify --quiet "$ref^{commit}" || true
 done
@@ -372,7 +373,7 @@ if [[ "$FREE_KB" =~ ^[0-9]+$ ]]; then
     fi
 fi
 if [[ -f "$RDIR/bundle" ]]; then
-    git fetch -q --no-tags "$RDIR/bundle" "refs/push-from-host/$NAME"
+    git fetch --no-recurse-submodules -q --no-tags "$RDIR/bundle" "refs/push-from-host/$NAME"
 fi
 if ! git cat-file -e "$SHA^{commit}" 2>/dev/null; then
     echo "push-from-host: $HOSTNAME does not have $SHA after the bundle; nothing was pushed." >&2
@@ -435,7 +436,7 @@ TRIES=1
 for (( TRY = 1; TRY <= TRIES; TRY++ )); do
     if (( REBASE )); then
         # The branch's head now. A new branch has none: nothing to rebase on.
-        if git fetch -q --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null; then
+        if git fetch --no-recurse-submodules -q --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null; then
             if ! git -c user.name="$WHO" -c user.email="$MAIL" -c core.hooksPath=/dev/null \
                     rebase -q "refs/remotes/origin/$BRANCH" >&2; then
                 git rebase --abort >/dev/null 2>&1 || true

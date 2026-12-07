@@ -118,7 +118,7 @@ class ProductKey(unittest.TestCase):
         for name in ("Packages/macOS/CmuxNext/Sources/App/App.swift", "Packages/Shared/Core/Sources/Core/Core.swift",
                      "Packages/macOS/CmuxNext/Package.swift", "cmux.xcodeproj/project.pbxproj",
                      "scripts/cmux-next/check-cmux-scheme-compile.sh", "cmux-tui/src/main.rs", "webviews/src/app.ts",
-                     ".github/workflows/cmux-next.yml", ".github/actions/setup/action.yml", "README.md",
+                     ".github/workflows/cmux-next.yml", ".github/actions/setup/action.yml",
                      "THIRD_PARTY_LICENSES.md", "plans/cmux-next/daemon-capabilities.json",
                      # Kept inside excluded directories: named by another input list.
                      "docs/mdm/profile.mobileconfig",
@@ -133,7 +133,7 @@ class ProductKey(unittest.TestCase):
         for name in ("Packages/macOS/CmuxNext/Tests/AppTests/AppTests.swift",
                      "Packages/Shared/Core/Tests/CoreTests/CoreTests.swift", "scripts/cmux-next/tests/compile.test.sh",
                      "docs/guide.md", "plans/cmux-next/shell.md", "tests/test_something.py",
-                     ".github/workflows/other.yml", "ios/App.swift"):
+                     ".github/workflows/other.yml", "ios/App.swift", "README.md"):
             with self.subTest(name=name):
                 self.assertFalse(self.changes(name), f"{name} must not change the key")
 
@@ -181,12 +181,14 @@ class RealTree(unittest.TestCase):
     def test_no_shipped_package_target_lives_under_tests(self):
         # Packages/*/Tests is excluded. A non-test target there must be test support only; review a
         # new one before adding it here (the app must not link it).
-        test_support = {"CmuxNextTestExitTrace", "CmuxNextTestSupport", "CmuxHomeCoreTestSupport"}
+        test_support = {"CmuxNextTestExitTrace", "CmuxNextTestSupport", "CmuxHomeCoreTestSupport", "CmuxUpdaterTestSupport"}
         found = set()
         for manifest in ROOT.glob("Packages/**/Package.swift"):
             text = manifest.read_text()
             for match in re.finditer(r'\.(target|executableTarget)\(\s*name:\s*"([^"]+)"(.*?)\n\s*\)', text, re.S):
-                if re.search(r'path:\s*"Tests[/"]', match.group(3)):
+                # A one-line target ends before the next one starts; the lazy match must not borrow its path.
+                own = re.split(r'\.(?:target|executableTarget|testTarget)\(', match.group(3), maxsplit=1)[0]
+                if re.search(r'path:\s*"Tests[/"]', own):
                     found.add(match.group(2))
         self.assertLessEqual(found, test_support, f"package targets under Tests/: {sorted(found - test_support)}")
 

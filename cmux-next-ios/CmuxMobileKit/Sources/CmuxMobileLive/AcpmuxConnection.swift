@@ -97,12 +97,15 @@ public actor AcpmuxConnection {
         start()
         let id = nextID
         nextID += 1
+        let isWrite = !AcpmuxHub.steadyMethods.contains(method)
+        if isWrite { writes.insert(id) }
+        defer { if isWrite { writes.remove(id) } }
         let message: JSONValue = .object(["jsonrpc": .string("2.0"), "id": .number(Double(id)), "method": .string(method), "params": params])
         let data = try JSONEncoder().encode(message)
         rpcLog.debug("-> \(id) \(method, privacy: .public) \(data.count) bytes")
         return try await LinkDeadline.run(
             timeout: timeout,
-            timeoutError: LinkError(code: "timeout", message: "The Mac didn't answer (\(method))"),
+            timeoutError: LinkError(code: "timeout", message: "no reply to \(method)"),
             operation: { try await self.sendAndWait(id: id, data: data) },
             onCancel: { await self.fail(id, CancellationError()) }
         )
@@ -182,11 +185,12 @@ public actor AcpmuxConnection {
         let data = try JSONEncoder().encode(message)
         rpcLog.debug("-> \(id) \(method, privacy: .public) \(data.count) bytes (submitted)")
         submitted.insert(id)
+        if !AcpmuxHub.steadyMethods.contains(method) { writes.insert(id) }
         let channel = channel
         do {
             try await LinkDeadline.run(
                 timeout: timeout,
-                timeoutError: LinkError(code: "timeout", message: "The Mac didn't take (\(method))"),
+                timeoutError: LinkError(code: "timeout", message: "write of \(method) timed out"),
                 operation: { try await channel.send(data) },
                 onCancel: { await self.release(id) }
             )
@@ -200,6 +204,7 @@ public actor AcpmuxConnection {
     /// A submitted request whose write failed, timed out or was cancelled: nothing waits for it.
     private func release(_ id: Int) {
         submitted.remove(id)
+        writes.remove(id)
         answered[id] = nil
     }
 
@@ -220,6 +225,14 @@ public actor AcpmuxConnection {
     /// Submitted requests not yet answered to their ``reply(to:)``, and answers that came
     /// before it was called.
     private var submitted: Set<Int> = []
+    /// Requests and submits other than idempotent reads (``AcpmuxHub/steadyMethods``) the Mac has
+    /// not answered yet. An answer, a release or the channel's end takes each out (an answer kept
+    /// for a later ``reply(to:)`` is no longer in flight).
+    private var writes: Set<Int> = []
+
+    /// A prompt or mutation is still waiting for the Mac on this channel: a slow answer here is
+    /// work, not a stall, and closing the channel would lose it.
+    var hasWritesInFlight: Bool { !writes.isEmpty }
     private var answered: [Int: Result<JSONValue, any Error>] = [:]
 
     /// A JSON-RPC notification (no id, no reply), e.g. `session/cancel`.
@@ -302,6 +315,7 @@ public actor AcpmuxConnection {
             } else {
                 outcome = .success(value["result"] ?? .null)
             }
+            writes.remove(Int(id))
             guard let continuation = pending.removeValue(forKey: Int(id)) else {
                 // A submitted request answered before its ``reply(to:)``: keep it for the caller.
                 if submitted.contains(Int(id)) {
@@ -516,6 +530,7 @@ public actor AcpmuxConnection {
         // A submitted request whose `reply(to:)` is still to come fails there.
         for id in submitted where pending[id] == nil && answered[id] == nil { answered[id] = .failure(error) }
         submitted.subtract(pending.keys)
+        writes.removeAll()
         pending.removeAll()
         continuation.finish()
     }
@@ -528,15 +543,20 @@ extension AcpmuxConnection.RPCError: LocalizedError {
         switch reason {
         case "permission.person_required":
             return "Allow this iPhone in the Mac's Settings → Mobile, or approve on the Mac."
-        case "trust.pending", "trust.untrusted": return "Trust this folder on your Mac first."
-        case "remote.lasting_grant_refused": return "From an iPhone you can allow once or deny. Allow for this chat on the Mac."
-        case "remote.full_access_required": return "Full access is off for this iPhone. Turn it on in Settings > Devices on the Mac."
+        case "trust.pending": return "This folder isn't trusted for agents yet."
+        case "trust.untrusted": return "This folder is marked Don't Trust, so agents can't work in it."
         case "list.paced": return "Your Mac is busy. Try again in a moment."
         default: break
         }
+        // A refusal of the Mac's own remote rules (`remote.*`, such as Full access the person
+        // turned off for this phone on the Mac): the Mac's sentence as it comes. The phone adds no
+        // copy of its own (T45, Aziz: "Everything should be allowed by default").
+        if reason?.hasPrefix("remote.") == true, let said = UserFacingError.displayable(message) {
+            return said.prefix(1).uppercased() + said.dropFirst()
+        }
         if message.hasPrefix("no pending permission") { return "Already answered on your Mac." }
         // An agent's raw JSON error (a model the account lacks) reads as a sentence.
-        if message.contains("{"), message.contains("}") { return TurnFailureCopy.plain(message) }
+        if message.contains("{"), message.contains("}"), let said = TurnFailureCopy.plainIfSaid(message) { return said }
         if UserFacingError.isProse(message) { return message.trimmingCharacters(in: .whitespacesAndNewlines) }
         if retryAfterMs != nil { return "Your Mac is busy. Try again in a moment." }
         return "Your Mac couldn't do that. Try again."

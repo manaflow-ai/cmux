@@ -276,6 +276,15 @@ public struct CmuxMobileMacAppearanceCache: Sendable {
             try? FileManager.default.removeItem(at: other)
         }
     }
+
+    /// Removes the appearance and every picture: the cache of a phone no Mac ever sent a look to.
+    public func clear() {
+        try? FileManager.default.removeItem(at: appearanceFile)
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.lastPathComponent.hasPrefix("chat-wallpaper-") {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
 }
 
 #if os(iOS)
@@ -377,12 +386,14 @@ public final class CmuxMobileMacTheme: @unchecked Sendable {
     /// A Mac's appearance, live: it wins over the cached one and is kept for the next launch. The
     /// palette changes at once; the write happens off the main actor (``settled()`` awaits it).
     /// `chatWallpaper` is the chat picture's bytes when they were just fetched; the picture's write
-    /// and decode happen off the main actor too.
+    /// and decode happen off the main actor too. `keep: false` applies the palette for this launch
+    /// only (a demo's theme): nothing is cached and no picture loads.
     @MainActor
-    public func apply(_ appearance: CmuxMobileMacAppearance, chatWallpaper: Data? = nil) {
+    public func apply(_ appearance: CmuxMobileMacAppearance, chatWallpaper: Data? = nil, keep: Bool = true) {
         guard let palette = CmuxMobileMacPalette(appearance) else { return }
         if self.appearance != appearance { self.appearance = appearance }
         if macPalette != palette { macPalette = palette }
+        guard keep else { return }
         let cache = cache
         enqueue { cache.save(appearance) }
         let newID = appearance.chatWallpaper?.id
@@ -390,6 +401,20 @@ public final class CmuxMobileMacTheme: @unchecked Sendable {
         if chatWallpaper != nil || newID != loadingPictureID || (newID != nil && chatPicture == nil) {
             loadPicture(newID, bytes: chatWallpaper)
         }
+    }
+
+    /// Forgets the Mac's appearance, live and on disk: the stock chrome, chat and terminal colors of a
+    /// phone no Mac ever sent a look to. The cache is cleared after every queued write.
+    @MainActor
+    public func forget() {
+        appearance = nil
+        macPalette = nil
+        chatPicture = nil
+        chatPictureID = nil
+        loadingPictureID = nil
+        heldPictureID = nil
+        let cache = cache
+        enqueue { cache.clear() }
     }
 
     /// Waits for the queued writes and picture loads (tests, and anything that reads the cache next).

@@ -28,9 +28,19 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
     public var toolbarIconSize: CGFloat
     /// The star and other trailing address-bar icons.
     public var trailingIconSize: CGFloat
-    /// The bookmark star's drawing side: `toolbarIconSize` (one ink box with the toolbar's glyphs),
-    /// clamped to the star's button, `trailingIconSize + 2`.
-    public var starIconSize: CGFloat { min(toolbarIconSize, trailingIconSize + 2) }
+    /// The Extensions puzzle's drawing side: a density's `omnibarExtensionsGlyphSize` (Compact's 27 pt draws 16 pt of
+    /// ink), else `toolbarIconSize`; never past its button.
+    public var extensionsIconSize: CGFloat
+    /// The bookmark star's drawing side: a density's `omnibarStarGlyphSize` (Compact's 23.5 pt draws 13.5 pt of ink, Default's
+    /// 28 pt 16), else `toolbarIconSize`. Its ink (`starInkRatio` of the side) stays inside its plate (`starPlateSize`);
+    /// the side's clear margin may pass it.
+    public var starIconSize: CGFloat
+    /// The star's button and hover plate: Helium's, a square the bar's height less its edge inset on each side (24 pt on
+    /// Compact's 28 pt bar; Lucas 2026-11-18: "match it 1:1"), or a density's `omnibarStarPlateSize` (Default's 28 pt,
+    /// Compact's padding around its 16 pt star) less what the bar is shorter than the density's own `omnibarHeight`.
+    public var starPlateSize: CGFloat
+    /// The star's ink height over its drawing side: 27 rows at 2x on a 23.5 pt side.
+    public static let starInkRatio: CGFloat = 13.5 / 23.5
 
     /// `browser.omnibar.height`'s allowed range in points (the settings row's range,
     /// `BrowserOmnibarSetting.heightRange`; `OmnibarDensityTests` keeps the two equal).
@@ -47,8 +57,10 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
     ///   - rowHeight: The chrome row the bar and buttons take; nil uses the density's
     ///     (``DensityTokens/toolbarButtonSize``), without the sidebar's extra height.
     ///   - glyphSide: The toolbar glyphs' side; nil uses the density's (``DensityTokens/toolbarGlyphSize``).
+    ///   - buttonSide: The toolbar buttons' side, even past the row's height; nil uses the density's `omnibarButtonSize`
+    ///     (at most the row's height), else the row's height.
     public init(tokens: DensityTokens, height: Double? = nil, fontSize: Double? = nil, textScale: CGFloat = 1,
-                rowHeight: CGFloat? = nil, glyphSide: CGFloat? = nil) {
+                rowHeight: CGFloat? = nil, glyphSide: CGFloat? = nil, buttonSide: CGFloat? = nil) {
         let row = rowHeight ?? tokens.toolbarButtonSize
         let requested = height.flatMap { $0.isFinite ? CGFloat(Self.clamp($0, Self.heightRange).rounded()) : nil } ?? row
         // A built-in density's text fits the bar's line (Ultra-compact's 20 pt row draws 11 pt text,
@@ -66,14 +78,28 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
         let font = fontSize.flatMap { $0.isFinite ? CGFloat(Self.clamp($0, Self.fontSizeRange).rounded()) : nil } ?? densityFont
         barHeight = max(requested, Self.minimumBarHeight(fontSize: font))
         self.fontSize = font
-        buttonSize = row
+        // The side the caller gives (the chrome's: a tab's height, as the tab bar's ⋮ above the toolbar's; Lawrence
+        // 2026-11-23), which the toolbar row grows to hold (`OmnibarStyle.rowContentHeight`); else a density's own button
+        // side (Default's Compact 28 pt on its 34 pt bar), else the row's height (Helium's `kToolbarButtonHeight`).
+        buttonSize = buttonSide ?? min(row, tokens.tokens["omnibarButtonSize"].map { CGFloat($0) } ?? row)
         // The chip is the bar less 2 pt on each side. Its glyph draws at `iconRowSize`, about 1.2
         // times this point size (13 -> 16 at Standard), and keeps 2 pt inside the chip, so a short
         // bar shrinks it (a suggestion row centers the glyph on the chip's center).
-        iconPointSize = min(tokens.resolve(compact: 13, comfortable: 15), ((barHeight - 8) / 1.2).rounded(.down))
+        // Default's omnibar is Compact's (`DensityPreset.omnibarScaleFactor`), so its level-based sizes are Compact's too.
+        let levelTokens = tokens.isBuiltIn && tokens.id == DensityPreset.cozy.rawValue ? DensityPreset.compact.tokens : tokens
+        iconPointSize = min(levelTokens.resolve(compact: 13, comfortable: 15), ((barHeight - 8) / 1.2).rounded(.down))
         toolbarIconSize = min(glyphSide ?? tokens.toolbarGlyphSize, buttonSize)
         // A density's `omnibarTrailingIconSize` (Helium's `kLocationBarTrailingIconSize` 18, Chrome's 20).
         trailingIconSize = min(tokens.tokens["omnibarTrailingIconSize"].map { CGFloat($0) } ?? tokens.resolve(compact: 18, comfortable: 20), barHeight - 6)
+        extensionsIconSize = min(tokens.tokens["omnibarExtensionsGlyphSize"].map { CGFloat($0) } ?? toolbarIconSize, buttonSize)
+        // A density's plate is for the density's own bar (Default's 28 pt on `omnibarHeight` 34: 3 pt from the bar's top
+        // and bottom). A shorter bar (a tab tall: Default's 30 pt) keeps that gap: 24 pt. At 28 pt the plate filled
+        // the bar, and the pointer's plate and the star's had no room side by side (Lucas 2026-12-05).
+        let shorter = max(0, (tokens.tokens["omnibarHeight"].map { CGFloat($0) } ?? barHeight) - barHeight)
+        starPlateSize = min(barHeight, max(0, tokens.tokens["omnibarStarPlateSize"].map { CGFloat($0) - shorter }
+            ?? barHeight - 2 * (tokens.tokens["omnibarEdgeInset"].map { CGFloat($0) } ?? 2)))
+        starIconSize = min(tokens.tokens["omnibarStarGlyphSize"].map { CGFloat($0) } ?? toolbarIconSize,
+                           starPlateSize / Self.starInkRatio)
     }
 
     /// The shortest bar that holds a line of `fontSize` text with `textClearance` around it. The
@@ -84,10 +110,30 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
 
     /// The metrics chrome draws now: the active density and cmux.json's overrides. Reading it in
     /// an Observation-tracked scope (`DensityBinding`) re-applies on a density or override change.
+    /// Kept until one of those changes (`OmnibarGlassAppearance.metricsMemo`): a browser pane's layout reads it about
+    /// ten times, on every pane at every step of a live window resize. A scoped appearance
+    /// (`OmnibarGlassAppearance.$scoped`) is read fresh, as the memo reads a scoped density.
     @MainActor public static var current: OmnibarMetrics {
+        guard OmnibarGlassAppearance.scoped == nil else { return derived }
+        return OmnibarGlassAppearance.shared.metricsMemo.value { derived }
+    }
+
+    /// ``current`` derived afresh from the density, Interface Size and cmux.json's overrides.
+    @MainActor static var derived: OmnibarMetrics {
         let overrides = OmnibarGlassAppearance.current
-        return OmnibarMetrics(tokens: Metrics.tokens, height: overrides.height, fontSize: overrides.fontSize,
-                              textScale: Typography.userScale, rowHeight: Metrics.tokens.tokens["omnibarHeight"].map { Metrics.scale(CGFloat($0)) } ?? Metrics.tabHeight, glyphSide: Metrics.toolbarGlyphSize)
+        // The field is a tab tall with the tab title's size, in the tab row (the compact layout) and in its own row
+        // under the tabs (Lucas 2026-12-04: "for separate ... the search bar is the same height as the new tab and
+        // also the same font size"; Default drew a 34 pt bar with 14 pt text under 30 pt tabs).
+        let height = overrides.height ?? Double(Metrics.tabHeight)
+        let fontSize = overrides.fontSize ?? Double(Typography.tabTitleSize(Metrics.tokens) * Typography.userScale)
+        var metrics = OmnibarMetrics(tokens: Metrics.tokens, height: height, fontSize: fontSize,
+                              textScale: Typography.userScale, rowHeight: Metrics.tokens.tokens["omnibarHeight"].map { Metrics.scale(CGFloat($0)) } ?? Metrics.tabHeight, glyphSide: Metrics.toolbarGlyphSize,
+                              buttonSide: Metrics.tabBarControlSide)
+        // Exact, where the rules above round to whole points: Compact's and Spacious's tab title is a half point off one.
+        // A text size the person set keeps the room it needs: the bar grows past the tab for it.
+        if overrides.height == nil { metrics.barHeight = max(Metrics.tabHeight, overrides.fontSize == nil ? 0 : Self.minimumBarHeight(fontSize: metrics.fontSize)) }
+        if overrides.fontSize == nil { metrics.fontSize = Typography.tabTitle.pointSize }
+        return metrics
     }
 
     private static func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double {

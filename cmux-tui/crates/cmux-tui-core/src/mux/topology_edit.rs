@@ -7,13 +7,28 @@ use super::*;
 impl Mux {
     /// Close a pane and every tab in it.
     pub fn close_pane_as(self: &Arc<Self>, actor: &Actor, target: PaneId) -> anyhow::Result<bool> {
+        self.close_pane_with_sizing_as(actor, target, None)
+    }
+
+    /// Close a pane and every tab in it, applying optional atomic
+    /// [`CloseSizingPolicy`] equalization in the same commit.
+    pub fn close_pane_with_sizing_as(
+        self: &Arc<Self>,
+        actor: &Actor,
+        target: PaneId,
+        close_sizing: Option<crate::CloseSizingPolicy>,
+    ) -> anyhow::Result<bool> {
         let Some(selectors) = self.ordinary_pane_selectors(target) else { return Ok(false) };
+        let mut fields = Map::new();
+        if let Some(policy) = close_sizing {
+            policy.insert_field(&mut fields);
+        }
         let commit = self
             .commit_ordinary_topology_operation_by(
                 actor,
                 ResourceOperation::PaneClose,
                 selectors,
-                Map::new(),
+                fields,
             )
             .with_context(|| format!("close pane {target}"))?;
         self.emit_resource_topology_legacy_events(ResourceOperation::PaneClose, &commit);
@@ -47,13 +62,28 @@ impl Mux {
         actor: &Actor,
         target: SurfaceId,
     ) -> anyhow::Result<bool> {
+        self.close_surface_with_sizing_as(actor, target, None)
+    }
+
+    /// [`Self::close_surface_as`] with optional atomic [`CloseSizingPolicy`]
+    /// equalization in the same commit.
+    pub fn close_surface_with_sizing_as(
+        self: &Arc<Self>,
+        actor: &Actor,
+        target: SurfaceId,
+        close_sizing: Option<crate::CloseSizingPolicy>,
+    ) -> anyhow::Result<bool> {
         let Some(selectors) = self.ordinary_tab_selectors(target) else { return Ok(false) };
+        let mut fields = Map::new();
+        if let Some(policy) = close_sizing {
+            policy.insert_field(&mut fields);
+        }
         let commit = self
             .commit_ordinary_topology_operation_by(
                 actor,
                 ResourceOperation::TabClose,
                 selectors,
-                Map::new(),
+                fields,
             )
             .with_context(|| format!("close surface {target}"))?;
         self.emit_resource_topology_legacy_events(ResourceOperation::TabClose, &commit);
@@ -104,11 +134,12 @@ impl Mux {
         let layout_changed = self.with_state(|state| {
             let (workspace, screen) = state.screen_of(pane)?;
             let screen = &state.workspaces[workspace].screens[screen];
-            // A focus that brings a floating pane to the front changes the layout fields too.
+            // A focus that changes the floating panes (one comes to the front, the quick terminal shows)
+            // changes the layout fields too.
             ((screen.active_pane != pane
                 && (screen.root.contains_stack_pane(screen.active_pane)
                     || screen.root.contains_stack_pane(pane)))
-                || screen.floating_pane_is_behind(pane))
+                || screen.focus_changes_floating_panes(pane))
             .then_some(screen.id)
         });
         let Some(selectors) = self.ordinary_pane_selectors(pane) else { return false };
@@ -270,7 +301,7 @@ impl Mux {
             else {
                 return false;
             };
-            let entity = crate::server::tree_entity_json(
+            let entity = crate::tree_wire::tree_entity_json(
                 &state,
                 &notifications,
                 TreeDeltaKind::ScreenRenamed,
@@ -322,7 +353,7 @@ impl Mux {
             (|| {
                 let pane = state.pane_of(target)?;
                 let (wi, si) = state.screen_of(pane)?;
-                let entity = crate::server::tree_entity_json(
+                let entity = crate::tree_wire::tree_entity_json(
                     &state,
                     &notifications,
                     TreeDeltaKind::TabRenamed,

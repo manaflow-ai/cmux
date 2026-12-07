@@ -4,10 +4,11 @@
  *   bun worker-release.ts previous --worker NAME [--wrangler BIN] [--out FILE] [--allow-first-deploy]
  *       Prints (and writes to FILE) the version id serving 100% now. Run BEFORE the deploy.
  *       Refuses (exit 1) when wrangler cannot name it, unless --allow-first-deploy.
- *   bun worker-release.ts advance --branch BRANCH --source-dir DIR --github-output FILE
- *       Inside the environment deployment lock, skips a push superseded by newer deployment
- *       inputs on BRANCH. Paths come from backend.yml's push trigger; unrelated tips admit.
- *       Unknown source, divergent history or unsupported path declarations refuse.
+ *   bun worker-release.ts advance --branch BRANCH --source-dir DIR --github-output FILE [--worker NAME]
+ *       Inside the environment deployment lock: deploys (deploy=true) unless NAME already serves this
+ *       commit or a newer one (monotonic; the serving commit is read from its version tag, needs
+ *       CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; unknown deploys). A newer push queued
+ *       behind it never skips it. A checkout that is not an ancestor of BRANCH refuses.
  *   bun worker-release.ts verify --worker NAME --url BASE --routes FILE --previous-file FILE
  *       [--changed-since REV] [--source-dir DIR] [--wrangler BIN] [--attempts N] [--interval-ms MS]
  *       Smokes every route of FILE without `sources`, and each route whose
@@ -35,7 +36,7 @@
  */
 import { execFileSync, spawnSync } from "node:child_process"
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
-import { relative, resolve } from "node:path"
+import { join, relative, resolve } from "node:path"
 
 export interface Route {
   readonly name: string
@@ -99,6 +100,44 @@ export const smoke = async (base: string, routes: ReadonlyArray<Route>, attempts
 }
 
 /** The version serving 100% of traffic, from `wrangler deployments status --json`. */
+/** The 12-hex source tag of the code a Worker serves: its newest non-secret deployment's version tag (deploy-worker.sh
+ * tags every version with the commit's first 12 hex digits; a `wrangler secret put` makes an untagged version of the same
+ * code). Undefined when no Worker name, no Cloudflare token, or no tag can be read. */
+export const servingSourceTag = async (worker: string | undefined): Promise<string | undefined> => {
+  const token = process.env.CLOUDFLARE_API_TOKEN
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID
+  if (!worker || !token || !account) return undefined
+  const cf = async (path: string) => {
+    const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${worker}${path}`, { headers: { authorization: `Bearer ${token}` } })
+    if (!r.ok) throw new Error(`Cloudflare ${path}: HTTP ${r.status}`)
+    return ((await r.json()) as { result: any }).result
+  }
+  try {
+    const deps = [...(await cf("/deployments")).deployments].sort((a: any, b: any) => Date.parse(b.created_on) - Date.parse(a.created_on))
+    const code = deps.find((d: any) => d.annotations?.["workers/triggered_by"] !== "secret")
+    if (!code || code.versions.length !== 1) return undefined
+    const tag = (await cf(`/versions/${code.versions[0].version_id}`))?.annotations?.["workers/tag"]
+    return typeof tag === "string" && /^[0-9a-f]{12}$/.test(tag) ? tag : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** (pure) Deploy CANDIDATE unless SERVING (a source tag) resolves to CANDIDATE or a descendant of it. An unknown,
+ * unresolvable or unrelated serving commit deploys: CANDIDATE is already proven an ancestor of the protected tip. */
+export const advanceDecision = (
+  candidate: string,
+  serving: string | undefined,
+  resolve: (rev: string) => string | undefined,
+  isAncestor: (older: string, newer: string) => boolean,
+): { deploy: boolean; reason: string } => {
+  const sha = serving ? resolve(serving) : undefined
+  if (!sha) return { deploy: true, reason: `source admitted: serving source ${serving ?? "unknown"} is not a known commit` }
+  if (sha === candidate) return { deploy: false, reason: `already serving ${sha}; nothing to deploy` }
+  if (isAncestor(candidate, sha)) return { deploy: false, reason: `serving ${sha} is newer than this commit; a deploy would step back` }
+  return { deploy: true, reason: `source admitted: newer than serving ${sha}` }
+}
+
 export const currentVersion = (statusJson: string): string | undefined => {
   type Deployment = { created_on?: string; versions?: Array<{ version_id?: string; percentage?: number }> }
   const status = JSON.parse(statusJson) as Deployment | Array<Deployment>
@@ -229,6 +268,33 @@ const changedFiles = (rev: string | undefined, sourceDir: string): Array<string>
   }
 }
 
+/** The repository's one git-fetch retry layer (bounded tries, backoff, low-speed abort, refusals not retried). */
+export const GIT_FETCH_RETRY = join(import.meta.dir, "../../ci/git_fetch_retry.py")
+
+/**
+ * `git fetch ARGS` in `cwd` through scripts/ci/git_fetch_retry.py --stop-on-refusal: a slow transfer, reset,
+ * timeout or name lookup is tried again (3 tries, 10 s then 30 s apart, 180 s each: inside the deploy job's
+ * 30 minutes); a refusal (no such ref, authentication) is not. A single fetch here once failed a deploy on
+ * "Operation too slow". Throws with the helper's last line, which names the tries spent and git's reason.
+ */
+export const gitFetchRetrying = (cwd: string, args: ReadonlyArray<string>, opts: { readonly tries?: number; readonly timeoutSeconds?: number; readonly backoff?: string } = {}) => {
+  const top = execFileSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
+  const run = spawnSync(
+    "python3",
+    [GIT_FETCH_RETRY, "--stop-on-refusal", "--tries", String(opts.tries ?? 3), "--timeout", String(opts.timeoutSeconds ?? 180), "--backoff", opts.backoff ?? "10,30", "--repo", top, "--", "git", "-C", cwd, "fetch", ...args],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 << 20 },
+  )
+  if (run.status === 0) return
+  if ((run.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+    // No python3 on this runner: one plain fetch, as before the helper.
+    execFileSync("git", ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60", "-C", cwd, "fetch", ...args], { stdio: ["ignore", "inherit", "inherit"] })
+    return
+  }
+  const lines = `${run.stdout ?? ""}`.split("\n").map((l) => l.trim()).filter(Boolean)
+  const last = lines.at(-1)?.replace(/^::error title=[^:]*::/, "") ?? `${run.error?.message ?? ""} ${`${run.stderr ?? ""}`.trim().split("\n").at(-1) ?? ""}`.trim()
+  throw new Error(`git fetch ${args.join(" ")}: ${last || `exit ${run.status}`}`)
+}
+
 export interface IO {
   readonly log: (line: string) => void
   readonly error: (line: string) => void
@@ -239,7 +305,7 @@ const defaultIO: IO = {
   error: (l) => console.error(process.env.GITHUB_ACTIONS ? `::error title=Worker release::${l}` : `worker-release: ${l}`),
 }
 
-export const main = async (argv: ReadonlyArray<string>, io: IO = defaultIO): Promise<number> => {
+export const main = async (argv: ReadonlyArray<string>, io: IO = defaultIO, servingTag: (worker: string | undefined) => Promise<string | undefined> = servingSourceTag): Promise<number> => {
   const [command, ...rest] = argv
   const value = (flag: string) => (rest.includes(flag) ? rest[rest.indexOf(flag) + 1] : undefined)
   const worker = value("--worker")
@@ -252,23 +318,22 @@ export const main = async (argv: ReadonlyArray<string>, io: IO = defaultIO): Pro
       const cwd = value("--source-dir") ?? "."
       const git = (...args: Array<string>) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
       git("check-ref-format", `refs/heads/${branch}`)
-      // Fetch only the protected source branch. No environment/provider credential is needed.
-      git("fetch", "--quiet", "--no-tags", "origin", `refs/heads/${branch}`)
+      // Fetch only the protected source branch.
+      gitFetchRetrying(cwd, ["--quiet", "--no-tags", "origin", `refs/heads/${branch}`])
       const tip = git("rev-parse", "--verify", "FETCH_HEAD^{commit}")
       const candidate = git("rev-parse", "--verify", "HEAD^{commit}")
       const ancestry = spawnSync("git", ["-C", cwd, "merge-base", "--is-ancestor", candidate, tip])
       if (ancestry.status !== 0) throw new Error("checkout is not a proven ancestor of the protected tip")
-      const workflowPath = ".github/workflows/backend.yml"
-      const workflow = Bun.YAML.parse(git("show", `${candidate}:${workflowPath}`)) as { on?: { push?: { paths?: unknown } } }
-      const paths = workflow?.on?.push?.paths
-      // GitHub's path language is broader than our current declarations. Refuse new syntax
-      // rather than silently interpreting it differently from the workflow trigger.
-      if (!Array.isArray(paths) || !paths.includes(workflowPath) || paths.some((p) => typeof p !== "string" || !/^[a-zA-Z0-9_.\/-]+(?:\/\*\*)?$/.test(p)))
-        throw new Error("unsupported or missing backend push.paths declaration")
-      const changed = git("diff", "--no-renames", "--name-only", "-z", candidate, tip).split("\0").filter(Boolean)
-      const superseded = changed.some((file) => paths.some((path: string) => path.endsWith("/**") ? file.startsWith(path.slice(0, -2)) : file === path))
-      appendFileSync(out, `deploy=${!superseded}\n`)
-      io.log(superseded ? `newer deployment inputs at ${tip}; skip checkout ${candidate}` : `source admitted: ${candidate} (protected tip ${tip})`)
+      // Monotonic, never "newer inputs are queued": a green run deploys its commit unless the Worker already
+      // serves this commit or a newer one. Skipping for a queued newer push livelocked staging on 2026-12-06: the
+      // one green run skipped (run 47602377002) and the newer runs it deferred to were shed before a runner took them.
+      const serving = await servingTag(worker)
+      const decision = advanceDecision(candidate, serving, (rev) => {
+        const r = spawnSync("git", ["-C", cwd, "rev-parse", "--verify", "--quiet", `${rev}^{commit}`], { encoding: "utf8" })
+        return r.status === 0 ? r.stdout.trim() : undefined
+      }, (older, newer) => spawnSync("git", ["-C", cwd, "merge-base", "--is-ancestor", older, newer]).status === 0)
+      appendFileSync(out, `deploy=${decision.deploy}\n`)
+      io.log(`${decision.reason} (candidate ${candidate}, protected tip ${tip})`)
       return 0
     } catch (error) {
       io.error(`source ordering refused: ${(error as Error).message}`)
@@ -391,16 +456,22 @@ export const main = async (argv: ReadonlyArray<string>, io: IO = defaultIO): Pro
         return 1
       }
     }
-    const served = bases.find((b) => ((x) => x.added.length + x.removed.length + x.changed.length === 0)(diffVars(b.vars, bindings as Array<Binding>)))
+    // A var a committed config has and the Worker lacks ("added") is not drift: a var set by hand is on the
+    // Worker, while a missing one is a committed var no deploy has shipped yet (development deploys red for
+    // longer than the base window: INTEGRATIONS_CALLBACK_ORIGIN, Nov 2026). Only a var the Worker has that
+    // no committed config gives it, or gives another value, is out of band.
+    const outOfBand = (x: ReturnType<typeof diffVars>) => x.removed.length + x.changed.length
+    const served = bases.find((b) => outOfBand(diffVars(b.vars, bindings as Array<Binding>)) === 0)
     const base = served?.vars ?? bases[0]?.vars
     const baseFile = served?.file ?? bases[0]?.file
     const d = diffVars(want, bindings as Array<Binding>)
     if (base) {
       const drift = diffVars(base, bindings as Array<Binding>)
-      const driftCount = drift.added.length + drift.removed.length + drift.changed.length
+      const driftCount = outOfBand(drift)
       if (driftCount === 0) {
+        if (drift.added.length) io.log(`not yet deployed: ${drift.added.join(", ")} (in the committed config ${baseFile}, missing on ${worker} version ${id}: an earlier deploy never shipped ${drift.added.length === 1 ? "it" : "them"}; this deploy sets ${drift.added.length === 1 ? "it" : "them"} from the repo)`)
         const changes = intendedChanges(base, want)
-        if (!changes.length) {
+        if (!changes.length && !drift.added.length) {
           io.log(`vars unchanged: all ${d.compared} vars of env.${env} in ${configFile} match ${worker} version ${id} (secrets not compared, not sent)`)
           return 0
         }
@@ -412,7 +483,7 @@ export const main = async (argv: ReadonlyArray<string>, io: IO = defaultIO): Pro
         io.log(`vars unchanged: all ${d.compared} vars of env.${env} in ${configFile} already match ${worker} version ${id} (the base config differs; nothing to change)`)
         return 0
       }
-      const parts = [drift.added.length ? `added: ${drift.added.join(", ")}` : "", drift.removed.length ? `removed: ${drift.removed.join(", ")}` : "", drift.changed.length ? `changed: ${drift.changed.join(", ")}` : ""].filter(Boolean)
+      const parts = [drift.removed.length ? `removed: ${drift.removed.join(", ")}` : "", drift.changed.length ? `changed: ${drift.changed.join(", ")}` : ""].filter(Boolean)
       io.error(`vars drift between the base config ${baseFile} env.${env}.vars and ${worker} version ${id} (${parts.join("; ")}): a var was set out of band; deploy refused. Reconcile the vars with their owner first`)
       return 1
     }

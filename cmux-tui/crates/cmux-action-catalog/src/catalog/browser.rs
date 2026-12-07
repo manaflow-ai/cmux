@@ -317,21 +317,6 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
-        id: "toggleReactGrab",
-        group: GROUP,
-        title: t("ActionCatalog", "action.toggleReactGrab", "Toggle React Grab"),
-        keywords: &["browser", "react", "inspect"],
-        category: "browser",
-        symbol: "hand.point.up.left",
-        surfaces: PALETTE | KEYBOARD | MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("browserPage", "view", 2).folder("options")], ..SurfacePlan::DEFAULT },
-        requires: &["browserFocused"],
-        targets: &["pane"],
-        cli_name: "browser toggle-react-grab",
-        main_menu: Some("view"),
-        ..Action::DEFAULT
-    },
-    Action {
         id: "browserLinkHints",
         group: GROUP,
         title: t("ActionCatalog", "action.browserLinkHints", "Open Link by Hint"),
@@ -949,6 +934,51 @@ pub static ACTIONS: &[Action] = &[
         requires: &["diffViewerFocused"],
         targets: &["pane"],
         cli_name: "browser diff-previous-file",
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "diffViewerZoomIn",
+        group: GROUP,
+        title: t("ActionCatalog", "action.diffViewerZoomIn", "Diff: Zoom In"),
+        keywords: &["diff", "zoom"],
+        default_shortcut: Some(Shortcut { key: "=", modifiers: CMD }),
+        category: "browser",
+        symbol: "plus.magnifyingglass",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("stepAdjust")), context_menu_exemption: Some("stepAdjust"), ..SurfacePlan::DEFAULT },
+        requires: &["diffViewerFocused"],
+        targets: &["pane"],
+        cli_name: "browser diff-zoom-in",
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "diffViewerZoomOut",
+        group: GROUP,
+        title: t("ActionCatalog", "action.diffViewerZoomOut", "Diff: Zoom Out"),
+        keywords: &["diff", "zoom"],
+        default_shortcut: Some(Shortcut { key: "-", modifiers: CMD }),
+        category: "browser",
+        symbol: "minus.magnifyingglass",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("stepAdjust")), context_menu_exemption: Some("stepAdjust"), ..SurfacePlan::DEFAULT },
+        requires: &["diffViewerFocused"],
+        targets: &["pane"],
+        cli_name: "browser diff-zoom-out",
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "diffViewerZoomReset",
+        group: GROUP,
+        title: t("ActionCatalog", "action.diffViewerZoomReset", "Diff: Actual Size"),
+        keywords: &["diff", "zoom", "reset"],
+        default_shortcut: Some(Shortcut { key: "0", modifiers: CMD }),
+        category: "browser",
+        symbol: "1.magnifyingglass",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("stepAdjust")), context_menu_exemption: Some("stepAdjust"), ..SurfacePlan::DEFAULT },
+        requires: &["diffViewerFocused"],
+        targets: &["pane"],
+        cli_name: "browser diff-actual-size",
         ..Action::DEFAULT
     },
     Action {

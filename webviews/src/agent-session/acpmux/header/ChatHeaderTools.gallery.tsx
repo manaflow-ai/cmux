@@ -16,6 +16,7 @@ import type { NativeRowToolsHost } from "./useNativeRowTools";
 import type { NativeRowNeedsYou } from "./nativeRowTools";
 import { NeedsYouButton } from "../needsYou/NeedsYou";
 import { FORK_ICON } from "../icons/forkIcon";
+import { MOTION_MS } from "../../../motion/scale.generated";
 
 type HeaderToolsProps = {
   /// `more`: the chat menu ⋮'s box width; the rest of the tool size stays at its trailing side.
@@ -48,10 +49,6 @@ type HeaderToolsProps = {
   onMergePullRequest?: (pullRequest: { number: number; url: string }) => Promise<{ queued: boolean }>;
   expand?: string;
   onExpanded?: () => void;
-  folder?: string;
-  readStatus?: () => Promise<unknown>;
-  onApplyWorktree?: (key: string) => Promise<unknown>;
-  onRemoveWorktree?: (key: string, discard: boolean) => Promise<unknown>;
   working?: boolean;
   motion?: "still" | "animated-cue" | "animated-spring" | "animated-morph";
 };
@@ -222,8 +219,8 @@ const groupTreatment =
   };
 
 // Plain icons (Leo 2026-10-25: "why do the icons have their own background border situation instead of
-// just being, you know, good"; 2026-10-31: "AND THE FUCKING BACKGROUND ON THIS FUCKING BUILD ON THESE
-// BUTTONS STILL ISN'T FUCKING REMOVESD"): with the right-side panel and Terminal's split open, Terminal
+// just being, you know, good"; 2026-10-31: "And the background on this build on these
+// buttons still isn't removesd"): with the right-side panel and Terminal's split open, Terminal
 // hovered and the chat menu open, no header tool draws a border or a shadow, and none at rest draws a fill.
 // A pressed one reads as on by the filled rounded square and its lit ink, hovered or not, and the open
 // menu's trigger keeps the square too (Leo, 2026-10-26: "why is the button not toggled?"; 2026-11-02:
@@ -324,29 +321,6 @@ const pullRequestChip: Play = async (ctx) => {
     },
   });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-header-pr"));
-};
-
-// A worktree chat (cx-lyqio.3b): its branch shows once `git.status` answers, beside the PR chip.
-const worktreePill: Play = async (ctx) => {
-  await pullRequestChip(ctx);
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-header-worktree"));
-};
-
-// The pill's popover after Apply (cx-lyqio.4): the chat's work landed in the main checkout.
-const worktreeApplied: Play = async (ctx) => {
-  await worktreePill(ctx);
-  await ctx.click({ selector: ".acpmux-header-worktree" });
-  await ctx.click({ role: "button", name: "Apply to main checkout" });
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-worktree-apply output"));
-};
-
-// The pill's popover after Remove (cx-lyqio.5): the worktree holds work found nowhere else, so it
-// stays, and only "Remove anyway" would discard it.
-const worktreeRemoveRefused: Play = async (ctx) => {
-  await worktreePill(ctx);
-  await ctx.click({ selector: ".acpmux-header-worktree" });
-  await ctx.click({ role: "button", name: "Remove worktree" });
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-worktree-remove [role=alert]"));
 };
 
 // The chip mounts on React's next render, not inside setHeaderState; let that render paint first so
@@ -572,13 +546,6 @@ const nativeComparison: HeaderToolsProps = {
   ...base,
   inbox: <NeedsYouButton items={nativeNeedsYou.items} actions={nativeNeedsYou.actions} />,
   nativeNeedsYou,
-  folder: "/Users/me/.cmux/worktrees/cmux/fix-login",
-  readStatus: async () => ({
-    branch: "cmux/fix-login",
-    base: "main",
-    detached: false,
-    worktree: { main_root: "/Users/me/Projects/cmux" },
-  }),
 };
 const nativeComparisonPlay =
   (native: boolean): Play =>
@@ -596,15 +563,13 @@ const nativeComparisonPlay =
     await ctx.waitFor(() => ctx.document.querySelector(".acpmux-needs-you-button"));
     if (native) {
       await ctx.waitFor(() => !ctx.document.querySelector("[data-quick-action], .acpmux-header-panel-toggle"));
-      if (ctx.document.querySelector(".acpmux-header-worktree, .acpmux-header-pr"))
+      if (ctx.document.querySelector(".acpmux-header-pr"))
         throw new Error("native row tools still rendered in the web header");
       if (ctx.document.querySelector('button[aria-label="Chat actions"]'))
         throw new Error("native chat overflow must not leave a duplicate DOM trigger");
       return;
     }
-    await ctx.waitFor(
-      () => ctx.document.querySelector(".acpmux-header-worktree") && ctx.document.querySelector(".acpmux-header-pr"),
-    );
+    await ctx.waitFor(() => ctx.document.querySelector(".acpmux-header-pr"));
     ctx.find({ role: "button", name: "Chat actions" });
   };
 // Thunderdome B, header icon motion (headerMotion.ts; Debug Settings agentChat.headerMotion; Leo
@@ -680,7 +645,7 @@ const motionVariants = {
     props: motionBase("animated-cue"),
   },
   "motion-cue-plate-60ms": {
-    note: "Header motion: cue. Terminal's split just opened: 60 ms in, its pressed plate is growing out of the glyph on the one spring (240 ms).",
+    note: `Header motion: cue. Terminal's split just opened: 60 ms in, its pressed plate is growing out of the glyph on the one spring (${MOTION_MS.large} ms).`,
     props: motionBase("animated-cue"),
     play: motionLit(["splitRight"], 60),
   },
@@ -695,6 +660,7 @@ const motionVariants = {
     play: motionArrive(50),
   },
   "motion-spring-arrive-120ms": {
+    // motion-allow: a still's time into the motion, not a duration
     note: "Header motion: spring. 120 ms in: Changes is almost at full size (never past it), its neighbours nearly there.",
     props: { ...motionBase("animated-spring"), hasChanges: false },
     play: motionArrive(120),
@@ -741,9 +707,6 @@ export default componentEntry<HeaderToolsProps>({
     "agent-session/acpmux/header/HeaderIcon.tsx#HeaderIcon",
     "agent-session/acpmux/header/PullRequestChip.tsx#PullRequestChip",
     "agent-session/acpmux/header/PullRequestMerge.tsx#PullRequestMerge",
-    "agent-session/acpmux/header/WorktreePill.tsx#WorktreePill",
-    "agent-session/acpmux/header/WorktreeApply.tsx#WorktreeApply",
-    "agent-session/acpmux/header/WorktreeRemove.tsx#WorktreeRemove",
     "agent-session/acpmux/header/PanelToggle.tsx#PanelToggle",
     "agent-session/acpmux/header/HeaderToolPreview.tsx#HeaderToolPreview",
   ],
@@ -900,12 +863,12 @@ export default componentEntry<HeaderToolsProps>({
     },
     ...motionVariants,
     "native-row-off": {
-      note: "The default web toolbar, with the same worktree, pull request and open ask as the native-on comparison.",
+      note: "The default web toolbar, with the same pull request and open ask as the native-on comparison.",
       props: nativeComparison,
       play: nativeComparisonPlay(false),
     },
     "native-row-tools": {
-      note: "Web side of the native opt-in: worktree, pull request, Summary, quick-action icons, their customization menus and chat overflow are host-owned. Needs You keeps its web button and anchored rich list. The gallery does not render the Swift row. No default changes.",
+      note: "Web side of the native opt-in: pull request, Summary, quick-action icons, their customization menus and chat overflow are host-owned. Needs You keeps its web button and anchored rich list. The gallery does not render the Swift row. No default changes.",
       props: {
         ...nativeComparison,
         nativeRowTools: {
@@ -1064,64 +1027,6 @@ export default componentEntry<HeaderToolsProps>({
         onMergePullRequest: async () => ({ queued: false }),
       },
       play: pullRequestMerge,
-    },
-    worktree: {
-      note: "A chat started in a worktree names its branch beside the PR chip; the tooltip names the main checkout and the base (cx-lyqio.3b).",
-      props: {
-        ...base,
-        hasChanges: true,
-        onChanges: () => undefined,
-        folder: "/Users/me/.cmux/worktrees/cmux/fix-login",
-        readStatus: async () => ({
-          branch: "cmux/fix-login",
-          base: "main",
-          detached: false,
-          worktree: { main_root: "/Users/me/Projects/cmux" },
-        }),
-      },
-      play: worktreePill,
-    },
-    "worktree-apply": {
-      note: "A click on the worktree pill opens it with Apply, which brought the chat's work to the main checkout (cx-lyqio.4).",
-      props: {
-        ...base,
-        hasChanges: true,
-        onChanges: () => undefined,
-        folder: "/Users/me/.cmux/worktrees/cmux/fix-login",
-        onApplyWorktree: async () => ({
-          value: { main_root: "/Users/me/Projects/cmux", files: ["a.ts", "b.ts", "c.ts"] },
-        }),
-        readStatus: async () => ({
-          branch: "cmux/fix-login",
-          base: "main",
-          detached: false,
-          worktree: { main_root: "/Users/me/Projects/cmux" },
-        }),
-      },
-      play: worktreeApplied,
-    },
-    "worktree-remove": {
-      note: "Remove keeps a worktree with uncommitted work and says so inline; only Remove anyway discards it (cx-lyqio.5).",
-      props: {
-        ...base,
-        hasChanges: true,
-        onChanges: () => undefined,
-        folder: "/Users/me/.cmux/worktrees/cmux/fix-login",
-        onApplyWorktree: async () => ({ value: { main_root: "/Users/me/Projects/cmux", files: [] } }),
-        onRemoveWorktree: async () => {
-          throw Object.assign(new Error("refused"), {
-            code: "operation.failed",
-            details: { reason: "uncommitted_changes", extra: { files: ["src/login.ts", "notes.md"], count: 2 } },
-          });
-        },
-        readStatus: async () => ({
-          branch: "cmux/fix-login",
-          base: "main",
-          detached: false,
-          worktree: { main_root: "/Users/me/Projects/cmux" },
-        }),
-      },
-      play: worktreeRemoveRefused,
     },
     "customize-menu": {
       note: "Right-clicking a quick action moves it, picks toggle or open, and shows or hides each button (cx-00n1).",

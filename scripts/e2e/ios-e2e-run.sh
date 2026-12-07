@@ -190,8 +190,32 @@ wait_mac_output() {
 ensure_terminal_keyboard() {
   if "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null | grep -qF "Show Keyboard"; then
     "$AXE" tap --id terminal.inputAccessory.hideKeyboard --udid "$SIM_UDID"
-    sleep 1
+    wait_keyboard_up
   fi
+}
+
+# After the keyboard toggle: until the accessory no longer offers "Show Keyboard" (the keyboard is up), at most
+# 10 s. Best-effort: input_ready's typed self-check is the real gate.
+wait_keyboard_up() {
+  local deadline=$(( $(date +%s) + 10 ))
+  while (( $(date +%s) < deadline )); do
+    "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null | grep -qF "Show Keyboard" || return 0
+    sleep 0.25
+  done
+  echo "warn: the keyboard did not come up within 10s of its toggle" >&2
+  return 0
+}
+
+# After a tap on the terminal surface: until it is first responder, which shows its input accessory bar
+# (the hide/show keyboard button). Best-effort: input_ready's typed self-check below retries the tap.
+wait_terminal_focus() {
+  local deadline=$(( $(date +%s) + 10 ))
+  while (( $(date +%s) < deadline )); do
+    "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null | grep -qF "terminal.inputAccessory.hideKeyboard" && return 0
+    sleep 0.25
+  done
+  echo "warn: the terminal's input accessory bar never showed within 10s of the tap" >&2
+  return 0
 }
 
 # A preceding real-use workload can leave the phone on the workspace list.
@@ -234,11 +258,11 @@ ensure_terminal_surface() {
     # workspace suffix appears, preserving any U+001F Mac namespace for AXe.
     for _ in {1..12}; do
       ui_dump="$($AXE describe-ui --udid "$SIM_UDID" 2>/dev/null || true)"
-      if grep -qF "MobileWorkspaceRow-$WORKSPACE_ID" <<<"$ui_dump"; then
+      if grep -qF "MobileWorkspaceRow-$WORKSPACE_ID" < <(printf '%s\n' "$ui_dump"); then
         row_id="MobileWorkspaceRow-$WORKSPACE_ID"
         break
       fi
-      row_id="$(grep -oE 'MobileWorkspaceRow-[^"[:space:]]+' <<<"$ui_dump" \
+      row_id="$(grep -oE 'MobileWorkspaceRow-[^"[:space:]]+' < <(printf '%s\n' "$ui_dump") \
         | grep -F -- "$WORKSPACE_ID" | head -1 || true)"
       [[ -n "$row_id" ]] && break
       "$AXE" gesture scroll-up --udid "$SIM_UDID" >/dev/null 2>&1 || true
@@ -271,7 +295,8 @@ wait_for_app_ready_trace() {
   [[ -n "$data_container" ]] || return 1
   local log_path="$data_container/Library/Application Support/cmux-debug.log"
   local surface_prefix="${target_surface:0:8}"
-  surface_prefix="${surface_prefix,,}"
+  # tr, not ${x,,}: a macOS runner's /bin/bash is 3.2.
+  surface_prefix="$(printf '%s' "$surface_prefix" | tr '[:upper:]' '[:lower:]')"
   local deadline=$(( $(date +%s) + STEP_TIMEOUT ))
   while (( $(date +%s) < deadline )); do
     if [[ -f "$log_path" ]]; then
@@ -352,12 +377,12 @@ input_ready() {
 }
 ensure_terminal_surface
 "$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
-sleep 1
+wait_terminal_focus
 ensure_terminal_keyboard
 if ! input_ready; then
   "$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
   "$AXE" tap --id terminal.inputAccessory.hideKeyboard --udid "$SIM_UDID" >/dev/null 2>&1 || true
-  sleep 1
+  wait_keyboard_up
   input_ready || fail "terminal input never became ready (two attempts)"
 fi
 step_done
@@ -446,7 +471,7 @@ step "replay-after-reconnect"
 BACKGROUND_STARTED="$(monotonic_seconds)"
 if (( BACKGROUND_SECONDS > 0 )); then
   echo "== backgrounded for ${BACKGROUND_SECONDS}s"
-  sleep "$BACKGROUND_SECONDS"
+  sleep "$BACKGROUND_SECONDS"  # sleep-ok: how long the app stays backgrounded is the scenario itself
 fi
 FOREGROUND_STARTED="$(monotonic_seconds)"
 TRACE_LOG_PATH=""
@@ -464,12 +489,12 @@ wait_phone "$MARKC"   # session replay re-renders the pre-background history
 # input with the same tap + typed self-check used in preflight.
 ensure_terminal_surface
 "$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
-sleep 1
+wait_terminal_focus
 ensure_terminal_keyboard
 if ! input_ready; then
   "$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
   "$AXE" tap --id terminal.inputAccessory.hideKeyboard --udid "$SIM_UDID" >/dev/null 2>&1 || true
-  sleep 1
+  wait_keyboard_up
   input_ready || fail "terminal input never recovered after relaunch"
 fi
 APP_FOREGROUND_SECONDS=""

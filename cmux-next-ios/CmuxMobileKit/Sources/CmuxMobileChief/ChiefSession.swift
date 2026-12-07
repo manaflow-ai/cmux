@@ -23,7 +23,6 @@ public final class ChiefSession {
     /// shows it first when it answers; offline until then.
     public static let cloud = ChiefSession(
         backend: ChiefOfflineBackend(reason: ChiefSources.signedOutReason),
-        outbox: .cloud,
         transcripts: ChiefSession.transcripts
     )
 
@@ -92,6 +91,17 @@ public final class ChiefSession {
     /// Whether ``engineReport`` came from this connection (false: the copy
     /// kept from an earlier one, shown while the Mac's Chief can't answer).
     public private(set) var engineReportIsCurrent = false
+    /// The AI services what the person sends this Chief goes to, from ``engineReport``
+    /// (``ChiefAIConsent`` names them before a send): unknown until the phone has read the
+    /// Mac's engine once.
+    public var aiProviders: ChiefAIProviders {
+        if engineReport == nil, backend is ReviewDemoChiefBackend { return ChiefAIProviders(ReviewDemoChiefBackend.engineReport) }
+        #if DEBUG
+        // The mock Chief has no Mac to read: it reports the engine a launch picks.
+        if engineReport == nil, backend is ChiefMockBackend { return ChiefAIProviders(ChiefMockBackend.engineReport) }
+        #endif
+        return ChiefAIProviders(engineReport)
+    }
     /// Why the newest engine read failed (or came back without models); nil
     /// once a read listed them.
     public private(set) var engineProblem: ChiefEngineProblem?
@@ -101,11 +111,10 @@ public final class ChiefSession {
             guard macID != oldValue else { return }
             // Only while no Chief is attached: the coordinator names the next
             // Mac before that Mac's backend replaces the current one, and until
-            // then what is written (and what flushes) is still the current Chief's.
+            // then what shows is still the current Chief's.
             if backend is ChiefOfflineBackend {
-                outboxTarget = Self.target(of: backend, macID: macID, previous: outboxTarget)
+                chiefTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
                 store.useTranscriptCache(transcripts, key: transcriptKey)
-                refreshOutbox()
             }
             guard !engineReportIsCurrent else { return }
             engineReport = macID.flatMap { preferences.engineReport(macID: $0) }
@@ -122,25 +131,17 @@ public final class ChiefSession {
     public var answerSigner: (@MainActor () -> (any ChiefAnswerSigning)?)?
     /// The newest message the user has seen with the conversation open.
     private var seenMessageID: String?
-    /// Messages waiting for this Chief to connect (``ChiefOutbox``): the ones
-    /// written to the Chief open now (``outboxTarget``), or to no Chief in
-    /// particular. Messages for another Mac or Cloud Chief wait in ``parked``
-    /// and go out only when that Chief is the one open again.
-    public private(set) var outbox: [ConversationComposeMessage] = []
-    /// Each waiting message with the Chief it was written to.
-    private var waiting: [ChiefOutbox.Waiting] = []
-    private let outboxStore: ChiefOutbox
-    /// The Chief a message sent now is for: `mac:<id>` for a Mac's Chief (its
+    /// The Chief this session shows: `mac:<id>` for a Mac's Chief (its
     /// link, or its cloud copy while the Mac is away), `cloud:<conversation>`
     /// for a Cloud Chief. Nil before either is known.
-    public private(set) var outboxTarget: String?
+    public private(set) var chiefTarget: String?
     /// Newest message seq already seen; newer ones from Chief alert.
     private var alertedSeq: Int?
     /// Each message alerted as new (tests).
     @ObservationIgnored var onAlert: (@MainActor (ConversationMessage) -> Void)?
 
     public init(backend: any ConversationBackend, identity: ChiefIdentity = .standard,
-                preferences: ChiefPreferences = ChiefPreferences(), outbox: ChiefOutbox? = nil,
+                preferences: ChiefPreferences = ChiefPreferences(),
                 transcripts: ConversationTranscriptCache? = nil, transcriptKey: String? = nil,
                 clock: any Clock<Duration> = ContinuousClock()) {
         self.transcripts = transcripts
@@ -149,17 +150,16 @@ public final class ChiefSession {
         self.clock = clock
         avatar = identity.avatar
         self.preferences = preferences
-        outboxStore = outbox ?? .standard
-        waiting = outboxStore.load()
         self.backend = backend
-        outboxTarget = Self.target(of: backend, macID: nil, previous: nil)
+        chiefTarget = Self.target(of: backend, macID: nil, previous: nil)
         store = ConversationStore(backend: backend)
         control = (backend as? ChiefDaemonBackend)?.control
         // `self.`: the `transcriptKey` parameter is only the fixed key; the property falls back
-        // to the outbox target (a Chief made on its backend, such as the mock at launch).
+        // to the Chief target (a Chief made on its backend, such as the mock at launch).
         store.useTranscriptCache(transcripts, key: self.transcriptKey)
-        refreshOutbox()
         ChiefAlerts.shared.install()
+        outbox = ChiefSendOutbox.make { [weak self] in self?.waitingText ?? ChiefSession.waitingForYourMac }
+        attachOutbox()
         attach()
         #if canImport(UIKit)
         // Back in the foreground: Chief may have recovered while the app
@@ -181,11 +181,11 @@ public final class ChiefSession {
     @ObservationIgnored private var foregroundObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var backgroundObserver: (any NSObjectProtocol)?
 
-    /// The kept transcript's key: the Chief the outbox writes to. DEBUG's mock Chief (no Mac,
+    /// The kept transcript's key: the Chief this session shows. DEBUG's mock Chief (no Mac,
     /// no Cloud) keeps its own, so simulator runs show the same behavior.
     private var transcriptKey: String? {
         if let fixedTranscriptKey { return fixedTranscriptKey }
-        if let outboxTarget { return outboxTarget }
+        if let chiefTarget { return chiefTarget }
         #if DEBUG
         if backend is ChiefMockBackend { return "mock" }
         #endif
@@ -199,7 +199,7 @@ public final class ChiefSession {
         "cmux-mobile-chief-history", replacing: ["cmux-mobile-chief-transcripts"])
     private let transcripts: ConversationTranscriptCache?
     /// The kept transcript's key when the session names it (a conversation of a Mac's Home list,
-    /// which is not that Mac's Chief): nil keys it by ``outboxTarget``.
+    /// which is not that Mac's Chief): nil keys it by ``chiefTarget``.
     private let fixedTranscriptKey: String?
 
     /// Sign-out: every kept Chief conversation leaves this phone, and this session's store stops
@@ -212,25 +212,30 @@ public final class ChiefSession {
     /// Swaps the backend (offline to `ChiefDaemonBackend` once a Mac link is
     /// up, or to ``ChiefCloudBackend`` with the Cloud Chief's `identity`).
     public func use(_ backend: any ConversationBackend, identity: ChiefIdentity? = nil) {
-        // Sends the old backend never confirmed (still sending, or Not
-        // Delivered) live only in its store: keep them in the outbox for the
-        // Chief they were written to, or they vanish with the store.
-        let unconfirmed = store.messages.filter { message in
-            message.senderID == store.meID && message.seq == nil && !message.isScheduled
-                && (message.delivery == .sending || message.delivery?.isFailed == true)
+        // The old store's attempts in flight go with its link: the outbox holds them as waiting.
+        outbox?.linkChanged(up: false)
+        // Sends the old store never confirmed (still sending, waiting for the link, or Not
+        // Delivered). The same Chief on a new link keeps them as rows, under their client ids, and
+        // the outbox sends what waits once this link is up (the Mac's op ledger answers a copy it
+        // has with that copy, so nothing posts twice). Another Chief (or no outbox): their text goes
+        // back into Chief's composer, which the user sends again (``keepUnsent(_:)``). Only text
+        // there: a photo the store never confirmed is not kept.
+        // An offline store (the link coming back) knows no sender: mine are the last link's.
+        if let me = store.meID { unsentSenderID = me }
+        let me = store.meID ?? unsentSenderID
+        let unsent = store.messages.filter { message in
+            message.senderID == me && message.seq == nil && !message.isScheduled
+                && (message.delivery == .sending || message.delivery?.isFailed == true || message.delivery?.isWaiting == true)
         }
-        let carried = unconfirmed.compactMap { message -> ChiefOutbox.Waiting? in
-            let kept = ConversationComposeMessage(text: message.text, images: message.attachments.compactMap { attachment in
-                guard attachment.kind == .image, let data = attachment.localData else { return nil }
-                return ConversationComposeImage(data: data, width: attachment.width, height: attachment.height, mimeType: "image/jpeg")
-            })
-            // The client id lets the flush skip one the Chief got after all.
-            return kept.isEmpty ? nil : ChiefOutbox.Waiting(message: kept, target: outboxTarget, clientID: message.clientMessageID)
+        let nextTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
+        let carried = outbox != nil && nextTarget != nil && nextTarget == chiefTarget ? unsent : []
+        if carried.isEmpty {
+            keepUnsent(unsent.map(\.text))
+            outbox?.forget(unsent)
         }
-        if !carried.isEmpty {
-            waiting += carried
-            outboxStore.save(waiting)
-        }
+        keepUnsent(awaitingSender.map(\.text))
+        awaitingSender = []
+        store.sendOutbox = nil
         // What the old store shows now is what a later store shows first.
         store.saveTranscript()
         store.stop()
@@ -242,6 +247,7 @@ public final class ChiefSession {
         answeredLiveStep = nil
         self.backend = backend
         store = ConversationStore(backend: backend)
+        attachOutbox()
         control = (backend as? ChiefDaemonBackend)?.control
         // The kept report stays on screen until this connection reads one.
         engineReport = macID.flatMap { preferences.engineReport(macID: $0) }
@@ -252,11 +258,11 @@ public final class ChiefSession {
         alertedSeq = nil
         questions = []
         answers = [:]
-        outboxTarget = Self.target(of: backend, macID: macID, previous: outboxTarget)
+        chiefTarget = Self.target(of: backend, macID: macID, previous: chiefTarget)
         // The Chief's newest messages as this phone last saw them show at once (an offline
         // backend keeps the Chief that was open), until this backend reads the newest page.
         store.useTranscriptCache(transcripts, key: transcriptKey)
-        refreshOutbox()
+        if !carried.isEmpty { outbox?.carry(carried, to: store) }
         attach()
         syncHistory()
     }
@@ -265,7 +271,7 @@ public final class ChiefSession {
     /// and talking to the Mac's Chief or a Cloud Chief: offline and DEBUG mock backends have no
     /// history of their own, and a Mac-away replica holds only the newest messages.
     public func syncHistory() {
-        guard let historySync, let transcripts, let key = outboxTarget else { return }
+        guard let historySync, let transcripts, let key = chiefTarget else { return }
         let backend = backend
         let pageSize: Int
         switch backend {
@@ -303,18 +309,12 @@ public final class ChiefSession {
     /// The account this session's store was last bound to (nil: never bound).
     @ObservationIgnored private var boundAccount: String??
 
-    /// The Chief `backend` talks to (``outboxTarget``). An offline backend
+    /// The Chief `backend` talks to (``chiefTarget``). An offline backend
     /// keeps the Chief that was open: what is written meanwhile is for it.
     static func target(of backend: any ConversationBackend, macID: String?, previous: String?) -> String? {
         if let cloud = backend as? ChiefCloudBackend { return "cloud:\(cloud.conversationID)" }
         if let macID { return "mac:\(macID)" }
         return backend is ChiefOfflineBackend ? previous : nil
-    }
-
-    /// ``outbox``: what waits for the Chief open now.
-    private func refreshOutbox() {
-        let shown = waiting.filter { $0.target == nil || $0.target == outboxTarget }.map(\.message)
-        if shown != outbox { outbox = shown }
     }
 
     /// Chief's newest message, when it reports a failed turn (the
@@ -375,10 +375,24 @@ public final class ChiefSession {
         carriedComposer = carried.text == nil ? nil : carried
     }
 
+    /// Chief's message box with `text` and the keyboard up: in the Chief screen on screen now
+    /// (``unsentTextSink``), else in the next one as it shows (``carryComposerText(_:focused:)``).
+    /// Message Chief and Mention in Chief… open the Chief tab's root, which may already be up.
+    public func openComposer(with text: String) {
+        if let sink = unsentTextSink, sink.takeComposer(text) { return }
+        carryComposerText(text, focused: true)
+    }
+
     /// The carried composer, once.
     public func takeCarriedComposer() -> CarriedComposer? {
         defer { carriedComposer = nil }
         return carriedComposer
+    }
+
+    /// Text that was not sent while no Chief screen was open (``keepUnsent(_:)``), once.
+    public func takeUnsentText() -> String? {
+        defer { unsentText = nil }
+        return unsentText
     }
 
     /// The coordinator's try ended (connected, refused or replaced): Try Again is offered again.
@@ -388,8 +402,7 @@ public final class ChiefSession {
 
     /// The conversation's own send takes a message now. Before Chief ever
     /// connected it has no sender and drops the message after clearing the
-    /// composer (D3), so the screen holds the text and sends it through
-    /// ``send(_:)`` (the outbox) instead.
+    /// composer (D3), so the screen holds the text and says it was not sent.
     public var acceptsSendsNow: Bool { store.meID != nil }
 
     /// What Chief is doing right now (Live frames v1), when its backend
@@ -615,21 +628,18 @@ public final class ChiefSession {
         ChiefAlerts.shared.clearDelivered(conversationID: id)
     }
 
-    /// Chief is waiting on the user: a message is still in the outbox, or
-    /// Chief's newest message asks a question the user has not opened the
+    /// Chief is waiting on the user: Chief's newest message asks a question the user has not opened the
     /// chat to see. Home's pin keeps its preview bubble up for it.
     public var isWaitingOnYou: Bool {
-        if !outbox.isEmpty { return true }
         guard let message = lastMessage, message.senderID == identity.chiefID, !message.isUnsent else { return false }
         return message.text.contains("?") && message.id != seenMessageID
             && conversationID.map { preferences.seenMessageID($0) != message.id } ?? true
     }
 
-    /// Home's Needs You filter: something waits in the outbox, Chief is
-    /// waiting on the user (the pin's preview, F6), or Chief is idle with its
+    /// Home's Needs You filter: Chief is waiting on the user (the pin's preview, F6), or Chief is idle with its
     /// newest message unread.
     public var needsYou: Bool {
-        if !outbox.isEmpty || isWaitingOnYou { return true }
+        if isWaitingOnYou { return true }
         guard !isTyping, let message = lastMessage else { return false }
         return message.senderID == identity.chiefID && unreadCount > 0
     }
@@ -726,6 +736,11 @@ public final class ChiefSession {
         if isTyping != typing { isTyping = typing }
         let connected = store.connection == .connected
         if isConnected != connected { isConnected = connected }
+        // The outbox resends over a route to the Mac's own conversation only: never through its
+        // cloud copy, whose key the Mac files apart (a copy that reached the Mac over the link
+        // would be posted again).
+        let resends = connected && !(backend is ChiefOfflineBackend) && !(backend is ChiefReplicaBackend)
+        if let outbox, outbox.isUp != resends { outbox.linkChanged(up: resends) }
         if connected, isReconnecting { isReconnecting = false }
         if title != store.info?.title { title = store.info?.title }
         // Chief's avatar as the conversation draws it (the Mac's text, live).
@@ -737,55 +752,118 @@ public final class ChiefSession {
         if isMuted != (listState?.muted ?? false) { isMuted = listState?.muted ?? false }
         if sendsReadReceipts != (listState?.sendReadReceipts ?? true) { sendsReadReceipts = listState?.sendReadReceipts ?? true }
         alertNewMessages()
-        flushOutbox()
+        // Connected now: `sendWhenConnected` sent what waited for it, on this same change.
+        if connected, !awaitingSender.isEmpty { awaitingSender = [] }
     }
 
-    /// Sends a message to Chief: now when Chief has connected, else into the
-    /// outbox, which goes out when it connects (never dropped silently).
-    /// `asksForAlerts`: the composer's first send asks for notification
-    /// permission (Chief's replies alert); a live call's send doesn't, so no
-    /// system prompt lands over the call screen.
-    /// A text message (Send Message… on a workspace or a tab, with its link at the start).
-    public func send(text: String) {
+    /// Messages handed to a store still coming up (``send(_:asksForAlerts:)``), until it
+    /// connects. Memory only: a backend swap puts their text back in Chief's composer (``use(_:identity:)``).
+    private var awaitingSender: [ConversationComposeMessage] = []
+
+    /// A text message (Mention in Chief… on a workspace or a tab, with its link at the start).
+    @discardableResult
+    public func send(text: String) -> Bool {
         send(ConversationComposeMessage(text: text))
     }
 
-    public func send(_ message: ConversationComposeMessage, asksForAlerts: Bool = true) {
-        guard !message.isEmpty else { return }
+    /// ``send(_:asksForAlerts:)``, or, when Chief is offline, the text into Chief's composer
+    /// (``keepUnsent(_:)``): New Message, Message Chief, Ask Cloud Chief. What the user wrote
+    /// stays on screen to send again.
+    public func sendKeepingDraft(_ message: ConversationComposeMessage, asksForAlerts: Bool = true) {
+        guard !send(message, asksForAlerts: asksForAlerts) else { return }
+        keepUnsent([message.text])
+    }
+
+    /// Text that was not sent goes into Chief's composer: the open Chief screen's field now
+    /// (``unsentTextSink``), else the next Chief screen's, with what it carries
+    /// (``takeUnsentText()``). Memory only: what waits for the link is the outbox's (``ChiefSendOutbox``).
+    func keepUnsent(_ texts: [String]) {
+        let kept = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !kept.isEmpty else { return }
+        let text = kept.joined(separator: "\n")
+        if let sink = unsentTextSink {
+            sink.showUnsent(text)
+        } else {
+            keepForNextScreen(text)
+        }
+    }
+
+    /// Unsent text for the next Chief screen (``takeUnsentText()``), after what is kept already.
+    public func keepForNextScreen(_ text: String) {
+        unsentText = unsentText.map { $0 + "\n" + text } ?? text
+    }
+
+    /// Text kept for the next Chief screen (``keepUnsent(_:)``).
+    private var unsentText: String?
+    /// The Chief screen on screen now, which takes unsent text into its field.
+    @ObservationIgnored public weak var unsentTextSink: (any ChiefUnsentTextSink)?
+
+    /// ``sendKeepingDraft(_:asksForAlerts:)`` for a text message.
+    public func sendKeepingDraft(text: String) {
+        sendKeepingDraft(ConversationComposeMessage(text: text))
+    }
+
+    /// Sends a message to Chief through its conversation store. With Chief offline for good
+    /// (``ChiefOfflineBackend`` that does not wait for a link: no Mac, Chief not started) nothing is
+    /// sent or kept and this returns false, so the caller says so (the composer's "Not sent", a
+    /// voice note staying in its own outbox). While the link to the Mac comes back (an offline
+    /// backend that waits for it), the message joins the outbox at once and shows "Waiting for
+    /// <Mac>…" (``ChiefSendOutbox``). A store still connecting sends it once it connects; a backend
+    /// swap before then leaves the text in the next store's composer. `asksForAlerts`: the
+    /// composer's first send asks for notification permission (Chief's replies alert); a live
+    /// call's send doesn't, so no system prompt lands over the call screen.
+    @discardableResult
+    public func send(_ message: ConversationComposeMessage, asksForAlerts: Bool = true) -> Bool {
+        guard !message.isEmpty else { return false }
+        // The outbox takes this store's sends (not the Mac's cloud copy's) and knows the Chief.
+        let waits = store.sendOutbox != nil && store.meID != nil && chiefTarget != nil
+        // Offline, also with a kept transcript (which gives the store a sender): nothing can send,
+        // unless the link is only coming back.
+        if let offline = backend as? ChiefOfflineBackend, !(offline.waitsForLink && waits) { return false }
         if asksForAlerts { ChiefAlerts.shared.requestPermissionIfUndetermined() }
-        if store.meID != nil, store.connection == .connected {
-            store.sendWhenConnected(message)
-            return
+        if store.connection != .connected, waits {
+            store.sendNow(message)
+            return true
         }
-        waiting.append(ChiefOutbox.Waiting(message: message, target: outboxTarget))
-        outboxStore.save(waiting)
-        refreshOutbox()
+        if store.connection != .connected { awaitingSender.append(message) }
+        store.sendWhenConnected(message)
+        return true
     }
 
-    /// Drops what waits in the outbox for this Chief (the user chose not to send it).
-    public func discardOutbox() {
-        waiting.removeAll { $0.target == nil || $0.target == outboxTarget }
-        outboxStore.save(waiting)
-        refreshOutbox()
+    // MARK: The outbox
+
+    /// Holds sends that met a dropping link until it is back (``ChiefSendOutbox``); nil where its
+    /// Rust core is not linked (macOS `swift test`).
+    @ObservationIgnored private(set) var outbox: ChiefSendOutbox?
+    /// The sender of my messages on the last store that knew one (``use(_:identity:)``).
+    @ObservationIgnored private var unsentSenderID: String?
+
+    /// Tests: an outbox with their own clock.
+    func useOutbox(_ outbox: ChiefSendOutbox?) {
+        self.outbox = outbox
+        attachOutbox()
     }
 
-    private func flushOutbox() {
-        guard !outbox.isEmpty, store.meID != nil, store.connection == .connected else { return }
-        let mine = waiting.filter { $0.target == nil || $0.target == outboxTarget }
-        // A send carried over a dropped link may have reached the Chief before
-        // the drop: wait for the newest page, and skip any it already has.
-        if mine.contains(where: { $0.clientID != nil }), !store.hasLoadedNewest { return }
-        let delivered = Set(store.messages.compactMap(\.clientMessageID))
-        let ready = mine.filter { $0.clientID.map { !delivered.contains($0) } ?? true }.map(\.message)
-        waiting.removeAll { $0.target == nil || $0.target == outboxTarget }
-        outboxStore.save(waiting)
-        refreshOutbox()
-        guard !ready.isEmpty else { return }
-        // Not from inside the store's own change callback.
-        let store = store
-        Task { @MainActor in
-            for message in ready { store.sendWhenConnected(message) }
+    /// The outbox shows its rows in this store. It takes the store's own sends except on the Mac's
+    /// cloud copy (``ChiefReplicaBackend``): the Mac files a copy's key apart from the link's, so a
+    /// send there that the outbox later sent over the link could post twice. Those stay as before
+    /// (Not Delivered, Try Again).
+    private func attachOutbox() {
+        outbox?.store = store
+        store.sendOutbox = backend is ChiefReplicaBackend ? nil : outbox
+    }
+
+    /// What a message waiting in the outbox says under its bubble.
+    var waitingText: String {
+        if backend is ChiefCloudBackend {
+            return String(localized: "mobile.chief.waitingForConnection", defaultValue: "Waiting for a connection…", bundle: .module)
         }
+        guard let macName, !macName.isEmpty else { return Self.waitingForYourMac }
+        return String(localized: "mobile.chief.waitingForMac", defaultValue: "Waiting for \(macName)…", bundle: .module)
+    }
+
+    nonisolated static var waitingForYourMac: String {
+        String(localized: "mobile.chief.waitingForYourMac", defaultValue: "Waiting for your Mac…", bundle: .module)
     }
 
     /// Alerts for Chief's messages that arrived live (not the first page).
@@ -818,9 +896,6 @@ public final class ChiefSession {
 
     /// The list's preview line for the newest message.
     public var preview: String {
-        if let waiting = outbox.last {
-            return String(localized: "Waiting to send: \(waiting.text.isEmpty ? String(localized: "Attachment") : waiting.text)")
-        }
         guard let message = lastMessage else { return unavailableReason ?? String(localized: "Ask Chief to run agents on your Macs.") }
         if message.isUnsent { return String(localized: "Message unsent") }
         if message.text.isEmpty, !message.attachments.isEmpty { return String(localized: "Attachment") }
@@ -828,78 +903,13 @@ public final class ChiefSession {
     }
 }
 
-// MARK: - Outbox
-
-/// Messages written to Chief before it connected (New Message to Chief
-/// while the link is still coming up, or the Mac has no Chief yet). They
-/// are kept on disk, survive a backend swap and a relaunch, and go out in
-/// order once Chief connects; after that the transcript shows each one's
-/// delivery (and Not Delivered, with retry) as for any message.
-public struct ChiefOutbox: Sendable {
-    /// A waiting message and the Chief it is for (``ChiefSession/outboxTarget``).
-    struct Waiting: Equatable {
-        var message: ConversationComposeMessage
-        var target: String?
-        /// The client id of a send carried over a backend swap (nil for one
-        /// written while Chief was away).
-        var clientID: String?
-    }
-
-    struct Item: Codable, Equatable {
-        var text: String
-        var images: [Image]
-        /// Nil in files written before messages named their Chief.
-        var target: String?
-        var clientID: String?
-
-        struct Image: Codable, Equatable {
-            var data: Data
-            var width: Int
-            var height: Int
-            var mimeType: String
-        }
-    }
-
-    let file: URL?
-
-    public init(file: URL?) {
-        self.file = file
-    }
-
-    public static var standard: ChiefOutbox {
-        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        return ChiefOutbox(file: directory?.appendingPathComponent("cmux-mobile-chief-outbox.json"))
-    }
-
-    /// The Cloud Chief's outbox, apart from the Mac Chief's.
-    public static var cloud: ChiefOutbox {
-        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        return ChiefOutbox(file: directory?.appendingPathComponent("cmux-mobile-cloud-chief-outbox.json"))
-    }
-
-    func load() -> [Waiting] {
-        guard let file, let data = try? Data(contentsOf: file),
-              let items = try? JSONDecoder().decode([Item].self, from: data) else { return [] }
-        return items.map { item in
-            Waiting(message: ConversationComposeMessage(text: item.text, images: item.images.map {
-                ConversationComposeImage(data: $0.data, width: $0.width, height: $0.height, mimeType: $0.mimeType)
-            }), target: item.target, clientID: item.clientID)
-        }
-    }
-
-    func save(_ messages: [Waiting]) {
-        guard let file else { return }
-        guard !messages.isEmpty else {
-            try? FileManager.default.removeItem(at: file)
-            return
-        }
-        let items = messages.map { waiting in
-            Item(text: waiting.message.text, images: waiting.message.images.map {
-                Item.Image(data: $0.data, width: $0.width, height: $0.height, mimeType: $0.mimeType)
-            }, target: waiting.target, clientID: waiting.clientID)
-        }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // Readable after first unlock, so a message written on a locked phone is kept.
-        try? JSONEncoder().encode(items).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    }
+/// A Chief screen's composer, for text that was not sent (``ChiefSession/keepUnsent(_:)``).
+@MainActor
+public protocol ChiefUnsentTextSink: AnyObject {
+    /// Puts `text` in the field after what is typed there.
+    func showUnsent(_ text: String)
+    /// Puts `text` in the field (an empty field takes it, a typed one keeps what is there and adds
+    /// it) and gives the field the keyboard; false when the screen cannot take it now (covered,
+    /// replaced), so the next screen carries it.
+    func takeComposer(_ text: String) -> Bool
 }

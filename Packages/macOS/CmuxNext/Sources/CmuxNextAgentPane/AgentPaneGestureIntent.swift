@@ -66,12 +66,20 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
         "_acpmux/plan/build": ["sessionId"],
     ]
 
-    /// How long a ticket waits for its frame: a pick held while a harness starts, or a prompt held
+    /// How long a permission mode or config pick (`session/set_mode`, `session/set_config_option`)
+    /// keeps its gesture. A New Tab's pick is held until its Send opens the chat, often minutes of
+    /// typing later: at ``AgentPaneUserGestures/ticketLifetime`` it ran out first, and the new chat
+    /// started on the agent's default with "Click the choice again to apply it." (cmux#73985).
+    /// As long as a held prompt.
+    public static let heldPickLifetime: TimeInterval = AgentPaneUserGestures.heldPromptLifetime
+
+    /// How long a ticket waits for its frame: a pick held until its new chat opens, or a prompt held
     /// while the user answers the folder trust question.
     public var lifetime: TimeInterval {
         switch method {
         case "session/prompt", "chat.fix_from_link": return AgentPaneUserGestures.heldPromptLifetime
         case "cloud.startChat": return AgentPaneUserGestures.cloudStartTicketLifetime
+        case "session/set_mode", "session/set_config_option": return Self.heldPickLifetime
         default: return AgentPaneUserGestures.ticketLifetime
         }
     }
@@ -85,26 +93,63 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
     /// unknown method, an unknown or missing intent param, a value that is not a scalar, or any
     /// other top-level key): `transport.intent_invalid`.
     public init?(gestureParams: [String: Any]?) {
-        guard let gestureParams, Set(gestureParams.keys) == ["intent"],
-              let intent = gestureParams["intent"] as? [String: Any], Set(intent.keys) == ["method", "params"],
-              let method = intent["method"] as? String, let keys = Self.methods[method],
-              let raw = intent["params"] as? [String: Any], keys.isSubset(of: raw.keys),
-              Set(raw.keys).subtracting(keys).isSubset(of: (Self.objectKeys[method] ?? []).union(Self.bindingKeys[method] ?? []).union(Self.optionalKeys[method] ?? []))
-        else { return nil }
+        var refusal: String?
+        self.init(gestureParams: gestureParams, refusal: &refusal)
+    }
+
+    /// Why `transport.gesture`'s params break the contract, in a few words naming fields, never a
+    /// value (the app log's cause, ``AgentPaneRefusalLog``); nil when they make an intent.
+    public static func refusal(gestureParams: [String: Any]?) -> String? {
+        var refusal: String?
+        _ = Self(gestureParams: gestureParams, refusal: &refusal)
+        return refusal
+    }
+
+    /// The intent's method when it is a string (the app log names it), else nil.
+    public static func method(gestureParams: [String: Any]?) -> String? {
+        (gestureParams?["intent"] as? [String: Any])?["method"] as? String
+    }
+
+    /// The parse, with ``refusal(gestureParams:)``'s cause when it fails.
+    init?(gestureParams: [String: Any]?, refusal: inout String?) {
+        func refuse(_ cause: String) { refusal = cause }
+        guard let gestureParams else { refuse("no params"); return nil }
+        guard Set(gestureParams.keys) == ["intent"] else {
+            refuse("params keys \(AgentPaneRefusalLog.names(gestureParams.keys)) are not [intent]"); return nil
+        }
+        guard let intent = gestureParams["intent"] as? [String: Any] else { refuse("intent not an object"); return nil }
+        guard Set(intent.keys) == ["method", "params"] else {
+            refuse("intent keys \(AgentPaneRefusalLog.names(intent.keys)) are not [method, params]"); return nil
+        }
+        guard let method = intent["method"] as? String else { refuse("intent method not a string"); return nil }
+        guard let keys = Self.methods[method] else { refuse("intent method not one a gesture proves"); return nil }
+        guard let raw = intent["params"] as? [String: Any] else { refuse("intent params not an object"); return nil }
+        guard keys.isSubset(of: raw.keys) else {
+            refuse("intent params missing \(AgentPaneRefusalLog.names(keys.subtracting(raw.keys)))"); return nil
+        }
+        let allowed = keys.union(Self.objectKeys[method] ?? []).union(Self.bindingKeys[method] ?? []).union(Self.optionalKeys[method] ?? [])
+        let unknown = Set(raw.keys).subtracting(allowed)
+        guard unknown.isEmpty else { refuse("intent params unknown \(AgentPaneRefusalLog.names(unknown))"); return nil }
         var params: [String: AgentPaneJSONScalar] = [:]
         for (key, value) in raw {
             if Self.bindingKeys[method]?.contains(key) == true {
-                guard let session = value as? String, !session.isEmpty else { return nil }
+                guard let session = value as? String, !session.isEmpty else {
+                    refuse("intent param \(AgentPaneRefusalLog.names([key])) not a session id"); return nil
+                }
                 sessionId = session
                 continue
             }
             if !keys.contains(key) && Self.optionalKeys[method]?.contains(key) != true {
                 // A question's answers or annotations: an object, by its canonical digest.
-                guard value is [String: Any], let digest = AcpmuxSecretKey.canonicalDigest(value) else { return nil }
+                guard value is [String: Any], let digest = AcpmuxSecretKey.canonicalDigest(value) else {
+                    refuse("intent param \(AgentPaneRefusalLog.names([key])) not an object"); return nil
+                }
                 params[key] = .string(digest)
                 continue
             }
-            guard let scalar = AgentPaneJSONScalar(value) else { return nil }
+            guard let scalar = AgentPaneJSONScalar(value) else {
+                refuse("intent param \(AgentPaneRefusalLog.names([key])) not a scalar"); return nil
+            }
             params[key] = scalar
         }
         // A Cloud hand-off labels the same prompt `handoff-<turn>-<id>` on the wire. Keep the
@@ -127,7 +172,12 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
         case ("session/set_config_option", .string(let config)?, _, _): return method + "#" + config
         case ("session/prompt", _, .string(let promptId)?, _): return method + "#" + promptId
         case ("_acpmux/permission_respond", _, _, .string(let permissionId)?),
-             ("_acpmux/plan/build", _, _, .string(let permissionId)?): return method + "#" + permissionId
+             ("_acpmux/plan/build", _, _, .string(let permissionId)?):
+            // A pane connection can show multiple sessions. A repeated permission id in another
+            // session must not revoke this ask's still-in-flight answer ticket.
+            guard case .string(let sessionId)? = params["sessionId"] else { return method }
+            // Length-prefix the session to avoid collisions when ids contain delimiters.
+            return method + "#\(sessionId.utf8.count):" + sessionId + permissionId
         default: return method
         }
     }
@@ -159,11 +209,12 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
 
     /// New chats hold effort and Fast picks before the harness tells us the option's id. Those
     /// ids are aliases for the same user-facing option, so a ticket taken for the held spelling
-    /// must redeem when the opened session reports its spelling.
+    /// must redeem when the opened session reports its spelling. Effort's ids are the ones acpmux
+    /// reads as effort (start_defaults.rs `EFFORT_IDS`): Antigravity and Pi name it `thought_level`.
     private func configOptionIDsEquivalent(_ lhs: AgentPaneJSONScalar, _ rhs: AgentPaneJSONScalar) -> Bool {
         guard case .string(let left) = lhs, case .string(let right) = rhs else { return false }
         if left == right { return true }
-        let effort = Set(["effort", "reasoning_effort"])
+        let effort = Set(["effort", "reasoning_effort", "thought_level", "thinking", "reasoning"])
         if effort.contains(left), effort.contains(right) { return true }
         let fast = Set(["fast", "fast_mode", "fast-mode"])
         return fast.contains(left) && fast.contains(right)
@@ -193,52 +244,19 @@ public nonisolated struct AgentPaneGesturePick: Equatable, Sendable {
     public var method: String?
     public var params: [String: AgentPaneJSONScalar]?
 
+    /// The pick of a method and its params, from cmux-agent-pane-policy's `GesturePick` (the `pick`
+    /// op, `check.rs`): Swift holds no copy of which params a method picks. Params that are not JSON,
+    /// or a call that fails, pick nothing.
     public init(method: String?, params: [String: Any]) {
         self.method = method
-        if method == "session/prompt" {
-            let acpmux = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
-            self.params = (acpmux?["promptId"] as? String).map {
-                ["promptId": .string(AgentPaneHandoffPrompt(id: $0).ownID)]
-            }
-            return
-        }
-        // A Cloud hand-off carries attachments and other non-gesture fields. Bind its ticket to
-        // the send UUID only; the native start validates the complete request separately.
-        if method == "cloud.startChat" {
-            guard let key = params["key"] as? String else {
-                self.params = nil
-                return
-            }
-            self.params = ["key": .string(key)]
-            return
-        }
-        // A permission answer's pick names its session too (the ticket binds the prompt), and a
-        // question's answers and annotations by their canonical digest (the ticket binds them too).
-        if method == "_acpmux/permission_respond" {
-            guard let session = params["sessionId"] as? String, let permission = params["permissionId"] as? String,
-                  let option = params["optionId"] as? String else {
-                self.params = nil
-                return
-            }
-            var pick: [String: AgentPaneJSONScalar] = ["sessionId": .string(session), "permissionId": .string(permission),
-                                                       "optionId": .string(option)]
-            for key in AgentPaneGestureIntent.objectKeys["_acpmux/permission_respond"] ?? [] {
-                guard let value = params[key], !(value is NSNull) else { continue }
-                guard value is [String: Any], let digest = AcpmuxSecretKey.canonicalDigest(value) else {
-                    self.params = nil
-                    return
-                }
-                pick[key] = .string(digest)
-            }
-            self.params = pick
-            return
-        }
+        self.params = nil
+        var request: [String: Any] = ["params": params]
+        if let method { request["method"] = method }
+        guard let pick = AcpmuxPermissionPrompt.call("pick", request)?["pick"] as? [String: Any],
+              let picked = pick["params"] as? [String: Any] else { return }
         var scalars: [String: AgentPaneJSONScalar] = [:]
-        for (key, value) in params where key != "sessionId" && key != "_meta" {
-            guard let scalar = AgentPaneJSONScalar(value) else {
-                self.params = nil
-                return
-            }
+        for (key, value) in picked {
+            guard let scalar = AgentPaneJSONScalar(value) else { return }
             scalars[key] = scalar
         }
         self.params = scalars

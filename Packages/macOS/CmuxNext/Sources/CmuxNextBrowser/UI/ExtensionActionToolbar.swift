@@ -30,6 +30,7 @@ final class ExtensionActionToolbar {
         let button = ChromeIconButton(icon: .browserToolbarExtensions, label: Strings.extensions,
                                       action: #selector(MenuTrampoline.fire), target: trampoline, toolbar: true)
         button.setAccessibilityIdentifier(Identifier.menuButton)
+        button.iconSide = { OmnibarStyle.extensionsIconSize }
         // Chrome opens the Extensions menu on the press, not the release; its bubble is made when the pointer first comes.
         button.sendAction(on: [.leftMouseDown])
         button.onPointerEnter = { [weak self] in if self?.menuControllerIfMade == nil { self?.schedulePrepare() } }
@@ -90,9 +91,11 @@ final class ExtensionActionToolbar {
         // Another tab's icons appear at once.
         hasRendered = false
         for view in leaving.values { view.removeFromSuperview() }
-        leaving = [:]
+        leaving = [:]; arriving = []; pendingFinishes = [:]
         guard let host else {
-            render([], showsPuzzle: false)
+            // A restored Chromium tab's stand-in shows the puzzle its page will (Chrome shows it on every tab), so the
+            // toolbar keeps its width when the page takes over (relaunch, first frame is the final one).
+            render([], showsPuzzle: Self.standsInForChromium(tab))
             crashIndicator.update(store: nil, in: slot, before: puzzle)
             return
         }
@@ -122,6 +125,11 @@ final class ExtensionActionToolbar {
     /// (Chromium), extensions installed or not, so Chrome's puzzle, its menu and the pinned icons are one click away.
     static func showsPuzzle(host: (any BrowserExtensionActionHosting)?) -> Bool {
         host?.showsExtensionToolbar ?? false
+    }
+
+    /// Whether `tab` stands in for a restored Chromium page while the page is made (`DeferredBrowserTab.restoresPage`).
+    static func standsInForChromium(_ tab: any BrowserTab) -> Bool {
+        tab.engineKind == .cef && (tab as? DeferredBrowserTab)?.restoresPage == true
     }
 
     /// The visible actions: pinned, in Chromium's order, capped.
@@ -159,23 +167,18 @@ final class ExtensionActionToolbar {
         // Start from the frames on screen now.
         container.layoutSubtreeIfNeeded()
         // The toolbar's move token: about 0.2 s, like Chrome's toolbar icon animation.
+        pinAnimationGeneration += 1; let gen = pinAnimationGeneration
         Motion.overlays.animateTimed(.move, in: container, { [self] in
             let before = Set(buttons.keys)
-            pendingFinish += update()
+            pendingFinishes[gen] = update()
             let after = Set(buttons.keys)
             lastPinAnimation = (after.subtracting(before).sorted(), before.subtracting(after).sorted())
             container.layoutSubtreeIfNeeded()
-        }, completion: { [weak self] in self?.finishPinAnimation() })
+        }, completion: { [weak self] in self?.pendingFinishes.removeValue(forKey: gen)?.forEach { $0() } })
     }
 
-    /// Work left for the end of the running pin animation (removing faded-out buttons).
-    private var pendingFinish: [() -> Void] = []
-
-    private func finishPinAnimation() {
-        let work = pendingFinish
-        pendingFinish = []
-        work.forEach { $0() }
-    }
+    /// Per-animation completion work keyed by generation (removing faded-out buttons, clearing `arriving`).
+    private var pinAnimationGeneration = 0; private var pendingFinishes: [Int: [() -> Void]] = [:]
     /// Whether this tab rendered before (its first render does not animate).
     private var hasRendered = false
     /// A render is running: a `visibleLimit` change it causes does not render again.
@@ -193,7 +196,7 @@ final class ExtensionActionToolbar {
         var finish: [() -> Void] = []
         let ids = Set(shown.map(\.id))
         for (id, button) in buttons where !ids.contains(id) {
-            buttons[id] = nil
+            buttons[id] = nil; arriving.remove(id)
             guard animate, let container = slot.superview else {
                 slot.removeArrangedSubview(button)
                 button.removeFromSuperview()
@@ -218,16 +221,20 @@ final class ExtensionActionToolbar {
         }
         for (index, action) in shown.enumerated() {
             let isNew = buttons[action.id] == nil
-            if isNew, let old = leaving.removeValue(forKey: action.id) { old.removeFromSuperview() }
+            var startAlpha: CGFloat = 0
+            if isNew, let old = leaving.removeValue(forKey: action.id) {
+                if old.superview != nil, !old.isHidden { startAlpha = old.layer?.presentation().map { CGFloat($0.opacity) } ?? old.alphaValue }
+                old.removeFromSuperview()
+            }
             let button = buttons[action.id] ?? makeButton(for: action.id)
             button.update(action)
             if isNew, animate {
                 arriving.insert(action.id)
-                button.alphaValue = 0
+                button.alphaValue = startAlpha
                 // motion: allow place(animate: true) runs only inside render()'s Motion.overlays.animateTimed group
                 button.animator().alphaValue = 1
                 let id = action.id
-                finish.append { [weak self] in self?.arriving.remove(id) }
+                finish.append { [weak self, weak button] in if self?.buttons[id] === button { self?.arriving.remove(id) } }
             } else if isNew {
                 button.alphaValue = 1
             }
@@ -358,13 +365,13 @@ final class ExtensionActionToolbar {
     func dragTarget(_ id: String, dx: CGFloat) -> Int? {
         let shown = visibleIDs
         guard let from = shown.firstIndex(of: id) else { return nil }
-        let step = OmnibarStyle.buttonSize + OmnibarStyle.buttonSpacing
+        let step = OmnibarStyle.buttonSize(scale: OmnibarStyle.scale(of: slot)) + OmnibarStyle.buttonSpacing(scale: OmnibarStyle.scale(of: slot))
         return min(max(from + Int((dx / step).rounded()), 0), shown.count - 1)
     }
 
     private func dragMoved(_ id: String, dx: CGFloat) {
         guard let target = dragTarget(id, dx: dx), let from = visibleIDs.firstIndex(of: id) else { return }
-        let step = OmnibarStyle.buttonSize + OmnibarStyle.buttonSpacing
+        let step = OmnibarStyle.buttonSize(scale: OmnibarStyle.scale(of: slot)) + OmnibarStyle.buttonSpacing(scale: OmnibarStyle.scale(of: slot))
         for (index, other) in visibleIDs.enumerated() {
             var shift: CGFloat = 0
             if other == id {

@@ -16,3 +16,19 @@
     animation: cmux-spin var(--cmux-spinner-period, 2000ms) linear infinite;
   }
 }
+/* The ring's faint full track under the turning three-quarter arc. */
+.cv-spinner__track {
+  opacity: 0.25;
+}
+/* The dots look (the spinner gallery's only) does not turn, and its dots hold one tone: dots that take
+   turns lighting are a blinking dot (no-breathing-dots.test.ts). */
+.cv-spinner--dots .cv-spinner__pip {
+  opacity: 0.55;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-status-indicators="static"]) .cv-spinner--dots:not([data-working]),
+  :root:not([data-status-indicators="static"]):not([data-working-look="breathe"]):not([data-working-look="shimmer"])
+    .cv-spinner--dots {
+    animation: none;
+  }
+}

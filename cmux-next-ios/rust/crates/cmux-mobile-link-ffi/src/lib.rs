@@ -9,22 +9,38 @@ use std::time::Duration;
 use cmux_mobile_link::api::ApiClient;
 use cmux_mobile_link::api::{HttpClient, IceCache, IceServer};
 use cmux_mobile_link::link::{ChannelReceiver, ChannelSender};
-use cmux_mobile_link::{ChannelEvent, DialError, DialOptions, LinkConfig, SignalingClient, Timeline};
+use cmux_mobile_link::{
+    BuildSpace, ChannelEvent, DialError, DialOptions, LinkConfig, SignalingClient, Timeline,
+};
 use tokio::runtime::Runtime;
 
 mod browser;
 mod classic_leftovers;
+mod close_landing;
 mod link_side;
+mod send_outbox;
 mod terminal_chat;
 mod terminal_prediction;
+mod vnc;
+mod workspaces_list;
 
 pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
+pub use close_landing::{ClosedTabPlace, close_landing_tab};
 pub use link_side::{LinkOpenSide, link_open_side};
+pub use send_outbox::{
+    OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,
+};
 pub use terminal_chat::{
     TabFace, TerminalChatCandidate, TerminalChatFaces, TerminalChatFacts, TerminalChatSwap,
 };
 pub use terminal_prediction::{PredictedGlyph, PredictionLayout, TerminalPrediction};
+pub use vnc::{VncJsonError, vnc_json};
+pub use workspaces_list::{
+    ListDocReply, ListFrame, ListIndexPath, ListItemMove, ListMac, ListMacState, ListRow, ListRowInput,
+    ListRowKind, ListRowValue, ListSection, ListSectionKind, ListSectionMove, ListStructure, ListValueChange,
+    ListView, WorkspacesListError, WorkspacesListStore,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -73,6 +89,9 @@ where
 pub enum Transport {
     WebRtc,
     WireGuard,
+    /// Tailscale only: plain TCP over the person's tailnet, through the
+    /// Tailscale app's VPN; the built-in WireGuard never runs.
+    Tailnet,
 }
 
 impl From<Transport> for cmux_mobile_link::TransportKind {
@@ -80,6 +99,7 @@ impl From<Transport> for cmux_mobile_link::TransportKind {
         match value {
             Transport::WebRtc => Self::WebRtc,
             Transport::WireGuard => Self::WireGuard,
+            Transport::Tailnet => Self::Tailnet,
         }
     }
 }
@@ -92,6 +112,9 @@ pub enum LinkPath {
     Turn,
     /// Through a TURN server reached over TLS (UDP blocked).
     TurnTls,
+    /// Through cmux's own WebSocket relay over HTTPS (neither UDP nor TURN
+    /// gets through: a network that allows only cmux's hosts, or only HTTPS).
+    HttpsRelay,
     /// No working route at the moment.
     NoPath,
 }
@@ -102,7 +125,106 @@ impl From<cmux_mobile_link::LinkPath> for LinkPath {
             cmux_mobile_link::LinkPath::Direct => Self::Direct,
             cmux_mobile_link::LinkPath::Turn => Self::Turn,
             cmux_mobile_link::LinkPath::TurnTls => Self::TurnTls,
+            cmux_mobile_link::LinkPath::HttpsRelay => Self::HttpsRelay,
             cmux_mobile_link::LinkPath::NoPath => Self::NoPath,
+        }
+    }
+}
+
+/// The path as a person names it (`cmux_mobile_link::link_report::PathLabel`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LinkPathLabel {
+    /// Peer to peer on this network.
+    DirectLan,
+    /// Peer to peer across the internet.
+    DirectInternet,
+    /// Peer to peer over a tailnet address.
+    DirectTailnet,
+    Turn,
+    TurnTls,
+    HttpsRelay,
+    NoPath,
+}
+
+impl From<cmux_mobile_link::link_report::PathLabel> for LinkPathLabel {
+    fn from(value: cmux_mobile_link::link_report::PathLabel) -> Self {
+        use cmux_mobile_link::link_report::PathLabel;
+        match value {
+            PathLabel::DirectLan => Self::DirectLan,
+            PathLabel::DirectInternet => Self::DirectInternet,
+            PathLabel::DirectTailnet => Self::DirectTailnet,
+            PathLabel::Turn => Self::Turn,
+            PathLabel::TurnTls => Self::TurnTls,
+            PathLabel::HttpsRelay => Self::HttpsRelay,
+            PathLabel::None => Self::NoPath,
+        }
+    }
+}
+
+/// The kind of address at one end of the route, in ICE's terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LinkCandidateKind {
+    Host,
+    ServerReflexive,
+    PeerReflexive,
+    Relay,
+    Tailnet,
+}
+
+impl From<cmux_mobile_link::link_report::CandidateKind> for LinkCandidateKind {
+    fn from(value: cmux_mobile_link::link_report::CandidateKind) -> Self {
+        use cmux_mobile_link::link_report::CandidateKind;
+        match value {
+            CandidateKind::Host => Self::Host,
+            CandidateKind::ServerReflexive => Self::ServerReflexive,
+            CandidateKind::PeerReflexive => Self::PeerReflexive,
+            CandidateKind::Relay => Self::Relay,
+            CandidateKind::Tailnet => Self::Tailnet,
+        }
+    }
+}
+
+/// One snapshot of a link (`LinkHandle::report`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinkReport {
+    pub transport: Transport,
+    pub path: LinkPathLabel,
+    pub local_candidate: Option<LinkCandidateKind>,
+    pub remote_candidate: Option<LinkCandidateKind>,
+    pub rtt_millis: Option<u32>,
+    pub rtt_p50_millis: Option<u32>,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    /// Bytes per second over the last five whole seconds.
+    pub send_bytes_per_second: u64,
+    pub receive_bytes_per_second: u64,
+    /// Keystroke to its echo: the latest, the median of the last 32, and how many were timed.
+    pub echo_millis: Option<u32>,
+    pub echo_p50_millis: Option<u32>,
+    pub echo_samples: u64,
+}
+
+impl From<cmux_mobile_link::link_report::LinkReport> for LinkReport {
+    fn from(report: cmux_mobile_link::link_report::LinkReport) -> Self {
+        let transport = match report.transport {
+            "webrtc" => Transport::WebRtc,
+            "tailnet" => Transport::Tailnet,
+            _ => Transport::WireGuard,
+        };
+        Self {
+            transport,
+            path: report.path.into(),
+            local_candidate: report.candidates.local.map(Into::into),
+            remote_candidate: report.candidates.remote.map(Into::into),
+            rtt_millis: report.rtt_ms,
+            rtt_p50_millis: report.rtt_p50_ms,
+            bytes_sent: report.bytes_sent,
+            bytes_received: report.bytes_received,
+            send_bytes_per_second: report.send_bps,
+            receive_bytes_per_second: report.receive_bps,
+            echo_millis: report.echo_ms,
+            echo_p50_millis: report.echo_p50_ms,
+            echo_samples: report.echo_samples,
         }
     }
 }
@@ -192,6 +314,13 @@ pub enum CmuxMobileError {
     Closed { message: String },
 }
 
+/// The code of [`CmuxMobileError::Refused`] when no way to the Mac worked
+/// and each one's failure is known (PROTOCOL.md "When no path works"): the
+/// network blocks the link. Its message is the failures as one JSON object
+/// (`cmux_mobile_link::dial::diagnosis::PathFailures`), which the app turns
+/// into the person's sentence and the IT details.
+pub const NETWORK_BLOCKED: &str = "network_blocked";
+
 /// The code of [`CmuxMobileError::Refused`] when the cmux service refused the
 /// access token (HTTP 401). The app refreshes the token once; a refused fresh
 /// token is a revoked session (it stops redialing and asks to sign in).
@@ -216,6 +345,9 @@ impl From<DialError> for CmuxMobileError {
             DialError::Bye(reason) => Self::Refused { code: "bye".into(), message: reason },
             DialError::Timeout => Self::Timeout,
             DialError::Transport(message) | DialError::Unexpected(message) => Self::Transport { message },
+            DialError::Blocked(failures) => {
+                Self::Refused { code: NETWORK_BLOCKED.into(), message: failures.to_json() }
+            }
         }
     }
 }
@@ -263,6 +395,10 @@ pub struct LinkHandle {
     _signaling: Arc<WarmSocket>,
     transport: Transport,
     path: tokio::sync::watch::Receiver<cmux_mobile_link::LinkPath>,
+    /// A direct path's peer address (`peer_scope`).
+    peer: cmux_mobile_link::dial::PeerAddr,
+    /// The route's candidate types (`report`).
+    route: cmux_mobile_link::link_report::RouteWatch,
     watcher: Mutex<Option<tokio::task::JoinHandle<()>>>,
     timeline: Timeline,
     session_id: String,
@@ -466,8 +602,30 @@ impl LinkHandle {
         (*self.path.borrow()).into()
     }
 
+    /// Where the direct path's peer address is: `lan`, `tailnet` (100.64.0.0/10 or Tailscale's
+    /// IPv6 range), `wan`, or empty on a relayed path or before a route
+    /// (`cmux_mobile_link::dial::peer_scope`). The app's DEBUG hand-off receipt names it, so a dev
+    /// link over Tailscale says so.
+    pub fn peer_scope(&self) -> String {
+        cmux_mobile_link::dial::peer_scope(*self.peer.borrow()).to_owned()
+    }
+
     pub fn is_closed(&self) -> bool {
         self.link.is_closed()
+    }
+
+    /// What the link travels on right now, for Settings → Connection and the terminal's debug
+    /// overlay: the path as a person names it, the candidate types at each end, the round trip,
+    /// recent throughput and keystroke-to-echo latency (`cmux_mobile_link::link_report`). Cheap:
+    /// poll it once a second while it is on screen.
+    pub fn report(&self) -> LinkReport {
+        let report = self.link.report(
+            self.transport.into(),
+            *self.path.borrow(),
+            *self.peer.borrow(),
+            *self.route.borrow(),
+        );
+        report.into()
     }
 
     /// Milliseconds since the link last received any frame from the Mac.
@@ -545,12 +703,7 @@ impl LinkHandle {
                 .into_iter()
                 .map(|mark| serde_json::json!({ "name": mark.name, "ms": mark.millis }))
                 .collect();
-            let path = match *path.borrow() {
-                cmux_mobile_link::LinkPath::Direct => "direct",
-                cmux_mobile_link::LinkPath::Turn => "turn",
-                cmux_mobile_link::LinkPath::TurnTls => "turn-tls",
-                cmux_mobile_link::LinkPath::NoPath => "none",
-            };
+            let path = path.borrow().as_str();
             serde_json::json!({
                 "roam": roam,
                 "sessions": hit,
@@ -636,6 +789,23 @@ pub struct ConnectOptions {
     /// TLS on 443 (path `TurnTls`). WebRTC ignores it.
     #[uniffi(default = false)]
     pub block_udp: bool,
+    /// Debug "simulate a network whose only way out is its proxy": like
+    /// `block_udp`, and TURN over TLS must leave through the system's proxy
+    /// (Settings > Wi-Fi > HTTP Proxy, PAC, an MDM profile); with none for the
+    /// TURN server the dial fails at once and says so. WebRTC ignores it.
+    #[uniffi(default = false)]
+    pub proxy_only: bool,
+    /// Debug "simulate a firewall that drops WireGuard": STUN and TURN's own
+    /// requests pass, every UDP datagram carrying WireGuard (plain, or inside
+    /// TURN over UDP) is dropped both ways, so WireGuard falls through to TURN
+    /// over TLS (path `TurnTls`). WebRTC ignores it.
+    #[uniffi(default = false)]
+    pub drop_wireguard: bool,
+    /// Debug "Relay via cmux (HTTPS) only": WireGuard sends no plain UDP and
+    /// takes no TURN allocation; it joins cmux's WebSocket relay at once and
+    /// rides it (path `HttpsRelay`). WebRTC ignores it.
+    #[uniffi(default = false)]
+    pub force_relay: bool,
     /// Debug: do not offer the media lane, so browser video rides its
     /// reliable channel on either transport (the comparison baseline).
     #[uniffi(default = false)]
@@ -703,12 +873,52 @@ pub async fn connect_with_options(
         include_loopback: false,
         relay_only: options.relay_only,
         block_udp: options.block_udp,
+        proxy_only: options.proxy_only,
+        drop_wireguard: options.drop_wireguard,
+        force_relay: options.force_relay,
         video_lane: !options.no_video_lane,
         webrtc_media: !options.no_webrtc_media
             && std::env::var_os("CMUX_MOBILE_DEV_NO_WEBRTC_MEDIA").is_none(),
         ultra: cmux_mobile_link::UltraSetting::parse(&options.ultra),
     };
     on_runtime(connect_inner(request, observer)).await
+}
+
+/// Whether this device has a tailnet address now (the Tailscale app's VPN is
+/// connected): Settings > Connection shows it, and a Tailscale-only dial
+/// fails at once without it.
+#[uniffi::export]
+pub fn tailscale_connected() -> bool {
+    cmux_mobile_link::dial::tailnet::tailscale_up()
+}
+
+/// Why a Tailscale-only dial failed, from its error text (the app's message
+/// and its fallback to the built-in transport).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TailnetFailure {
+    /// Tailscale is off or not connected on this iPhone.
+    PhoneOff,
+    /// Tailscale is off on the Mac.
+    MacOff,
+    /// The Mac's tailnet address did not answer.
+    Unreachable,
+    /// The Mac never answered (its cmux predates Tailscale-only links, or it slept).
+    NoAnswer,
+    /// The cmux service does not relay Tailscale-only dials yet.
+    ServiceTooOld,
+}
+
+/// The Tailscale-only failure `message` (a dial error's text) names, if any.
+#[uniffi::export]
+pub fn tailnet_failure(message: String) -> Option<TailnetFailure> {
+    use cmux_mobile_link::dial::tailnet::TailnetFailure as Link;
+    Link::classify(&message).map(|failure| match failure {
+        Link::PhoneOff => TailnetFailure::PhoneOff,
+        Link::MacOff => TailnetFailure::MacOff,
+        Link::Unreachable => TailnetFailure::Unreachable,
+        Link::NoAnswer => TailnetFailure::NoAnswer,
+        Link::ServiceTooOld => TailnetFailure::ServiceTooOld,
+    })
 }
 
 /// The library version.
@@ -728,6 +938,12 @@ pub struct ConnectRequest {
     pub include_loopback: bool,
     pub relay_only: bool,
     pub block_udp: bool,
+    /// `ConnectOptions::proxy_only`.
+    pub proxy_only: bool,
+    /// `ConnectOptions::drop_wireguard`.
+    pub drop_wireguard: bool,
+    /// Debug: ride cmux's WebSocket relay only (`ConnectOptions::force_relay`).
+    pub force_relay: bool,
     /// Offer the media lane (browser video as RTP: a WebRTC track, or UDP inside the WireGuard tunnel).
     pub video_lane: bool,
     /// WireGuard: offer a WebRTC media session beside the link for browser
@@ -823,16 +1039,49 @@ async fn connect_on(
             ping_timeline.mark("first_pong");
         }
     });
+    // The path report (PROTOCOL.md "Link stats"): on the pool's current socket for this team and
+    // device, so a replaced socket still carries it; it ends with the link.
+    cmux_mobile_link::link_stat::spawn(
+        connected.link.clone(),
+        connected.transport,
+        connected.path.clone(),
+        timeline.clone(),
+        current_signaling(pool, &signaling),
+    );
     Ok(Arc::new(LinkHandle {
         link: connected.link,
         _signaling: signaling,
         transport,
         path: connected.path,
+        peer: connected.peer,
+        route: connected.route,
         watcher: Mutex::new(Some(watcher)),
         timeline,
         session_id: connected.session_id,
         media,
     }))
+}
+
+/// The pool's current signaling socket for `socket`'s team and device, else `socket` itself while
+/// it is open (the media session and the path report send on it).
+fn current_signaling(
+    pool: &Arc<Warm>,
+    socket: &Arc<WarmSocket>,
+) -> cmux_mobile_link::hybrid::SignalingSource {
+    let key = socket.key.clone();
+    let fallback = socket.client.clone();
+    let pool = Arc::clone(pool);
+    Arc::new(move || {
+        let key = key.clone();
+        let fallback = fallback.clone();
+        let pool = Arc::clone(&pool);
+        Box::pin(async move {
+            match pool.pooled(&key).await {
+                Some(socket) => Some(socket.client.clone()),
+                None => (fallback.closed_reason().is_none()).then_some(fallback),
+            }
+        })
+    })
 }
 
 /// The phone's media session manager for a WireGuard link both sides
@@ -845,20 +1094,7 @@ fn media_manager(
     connected: &cmux_mobile_link::Connected,
     socket: &Arc<WarmSocket>,
 ) -> cmux_mobile_link::hybrid::MediaManager {
-    let key = socket.key.clone();
-    let fallback = socket.client.clone();
-    let signaling_pool = Arc::clone(pool);
-    let signaling: cmux_mobile_link::hybrid::SignalingSource = Arc::new(move || {
-        let key = key.clone();
-        let fallback = fallback.clone();
-        let pool = Arc::clone(&signaling_pool);
-        Box::pin(async move {
-            match pool.pooled(&key).await {
-                Some(socket) => Some(socket.client.clone()),
-                None => (fallback.closed_reason().is_none()).then_some(fallback),
-            }
-        })
-    });
+    let signaling = current_signaling(pool, socket);
     let base_url = request.base_url.clone();
     let token = request.token.clone();
     // Cached servers while fresh; else fetched with the dial's token (best
@@ -895,6 +1131,9 @@ struct SocketKey {
     base_url: String,
     team_id: String,
     device_id: String,
+    /// The build space the socket's upgrade carried (`set_build_space`): a
+    /// change opens a new socket instead of reusing one in the old space.
+    build_space: Option<BuildSpace>,
 }
 
 /// A signaling socket shared by the warm pool and the links dialed on it;
@@ -1022,7 +1261,7 @@ async fn prewarm_on(
     device_id: String,
 ) -> Vec<TimingMark> {
     let timeline = Timeline::new();
-    let key = SocketKey { base_url: base_url.clone(), team_id, device_id };
+    let key = SocketKey { base_url: base_url.clone(), team_id, device_id, build_space: build_space() };
     let socket = async {
         if let Some(socket) = pool.reusable(&key, &timeline).await {
             if socket.client.probe(STALE_PROBE).await {
@@ -1049,22 +1288,27 @@ async fn network_changed_on(
 ) -> Vec<TimingMark> {
     let roam = tokio::spawn(cmux_mobile_link::dial::wireguard::network_changed());
     let timeline = Timeline::new();
-    let key = SocketKey { base_url, team_id, device_id };
-    if let Some(socket) = pool.reusable(&key, &timeline).await {
-        if socket.client.probe(network_probe(socket.client.rtt())).await {
-            timeline.mark("alive");
-        } else {
-            timeline.mark("stale");
-            pool.evict(&socket).await;
-        }
-    }
-    match pool.pooled_or_open(&key, &token, &timeline).await {
-        Ok((socket, _)) => {
-            if cmux_mobile_link::dial::wireguard::rehome(&socket.client) > 0 {
-                timeline.mark("rehomed");
+    let key = SocketKey { base_url, team_id, device_id, build_space: build_space() };
+    // A changed path is proof that the old socket's is gone (its TCP connection is bound to the
+    // old interface or route), as Chromium treats an IP address change for its TCP sockets
+    // (`ERR_NETWORK_CHANGED`, no probe): a new socket opens at once, and every session moves onto
+    // it (`open` rehomes them). Waiting first on the old socket was four of its round trips, half
+    // of a roam's reconnect (ask-48f698fc26). The old one is kept only when no new one opens.
+    let old = pool.pooled(&key).await;
+    if pool.open(&key, &token, &timeline).await.is_err() {
+        match old {
+            Some(socket) if socket.client.probe(network_probe(socket.client.rtt())).await => {
+                timeline.mark("alive");
+                if cmux_mobile_link::dial::wireguard::rehome(&socket.client) > 0 {
+                    timeline.mark("rehomed");
+                }
             }
+            Some(socket) => {
+                timeline.mark("failed");
+                pool.evict(&socket).await;
+            }
+            None => timeline.mark("failed"),
         }
-        Err(_) => timeline.mark("failed"),
     }
     let roamed = roam.await.unwrap_or_default();
     let mut marks = roamed.first().map(|(_, timeline)| timing_marks(timeline)).unwrap_or_default();
@@ -1094,7 +1338,7 @@ impl Warm {
     }
 
     async fn ice_servers(&self, base_url: &str, token: &str, timeline: &Timeline) -> Vec<IceServer> {
-        let api = ApiClient::with_http(base_url, token, self.http.clone());
+        let api = ApiClient::with_http(base_url, token, self.http.clone()).with_build_space(build_space());
         let (servers, cached) = self.ice_cache(base_url).get(&api, ICE_BUDGET).await;
         timeline.mark(if cached { "ice_servers_cached" } else { "ice_servers_fetched" });
         servers
@@ -1157,9 +1401,15 @@ impl Warm {
         token: &str,
         timeline: &Timeline,
     ) -> Result<Arc<WarmSocket>, CmuxMobileError> {
-        let client = SignalingClient::connect(&key.base_url, token, &key.team_id, &key.device_id)
-            .await
-            .map_err(CmuxMobileError::from)?;
+        let client = SignalingClient::connect_in(
+            &key.base_url,
+            token,
+            &key.team_id,
+            &key.device_id,
+            key.build_space.as_ref(),
+        )
+        .await
+        .map_err(CmuxMobileError::from)?;
         timeline.mark("signaling_open");
         let socket = Arc::new(WarmSocket { key: key.clone(), client });
         let mut pool = self.sockets.lock().await;
@@ -1204,6 +1454,26 @@ pub fn set_cellular_path(cellular: bool) {
     cmux_mobile_link::dial::wireguard::set_cellular_path(cellular);
 }
 
+/// This process's build space (`set_build_space`); nil: none (no header).
+static BUILD_SPACE: Mutex<Option<BuildSpace>> = Mutex::new(None);
+
+fn build_space() -> Option<BuildSpace> {
+    BUILD_SPACE.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// A dev build's cloud data space, `dev:<slug>` (Swift `CMUXBuildSpace`),
+/// set once at launch by the app's composition root before any `connect`
+/// or `prewarm`: every `GET /v1/ice` and signaling upgrade then carries
+/// `x-cmux-build-space`. `None`, or a value that is not `dev:<slug>`, sends
+/// no header (nightly, TestFlight and App Store builds never call it with a
+/// value). A change takes effect for the next socket opened; a socket opened
+/// in another space is not reused.
+#[uniffi::export]
+pub fn set_build_space(value: Option<String>) {
+    let space = BuildSpace::parse_optional(value.as_deref());
+    *BUILD_SPACE.lock().unwrap_or_else(PoisonError::into_inner) = space;
+}
+
 /// Settings → Transport → Align Keepalives (off by default): every
 /// keepalive of the phone goes out on the same beats
 /// (`cmux_mobile_link::keepalive`). Read by each dial and by the signaling
@@ -1222,8 +1492,8 @@ pub fn keepalive_beat_delay_ms(period_ms: u64) -> u64 {
     u64::try_from(delay.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// How long the signaling socket may take to answer after a network
-/// change before a new one is opened (the old network's socket is usually
+/// How long the old signaling socket may take to answer after a network
+/// change when no new one could open (the old network's socket is usually
 /// dead, and `bye` and new dials need a live one).
 const NETWORK_PROBE: Duration = Duration::from_millis(1000);
 /// The shortest wait for that answer: a few round trips of a fast network, plus scheduling.
@@ -1290,6 +1560,7 @@ async fn dial(
         base_url: request.base_url.clone(),
         team_id: request.team_id.clone(),
         device_id: request.device_id.clone(),
+        build_space: build_space(),
     };
     // ICE servers and the signaling socket are independent: get both at once.
     let socket = async {
@@ -1305,13 +1576,37 @@ async fn dial(
     let ice_servers = without_turn_if_asked(ice_servers);
     let options = DialOptions {
         ice_servers,
+        // cmux's WebSocket relay, on the service the phone signs in and signals
+        // through: the last way to the Mac (PROTOCOL.md "WebSocket relay").
+        // CMUX_MOBILE_DEV_NO_RELAY=1 (simulator) dials without it.
+        relay: std::env::var_os("CMUX_MOBILE_DEV_NO_RELAY").is_none().then(|| {
+            cmux_mobile_link::dial::relay::RelayEndpoint::with_token(
+                request.base_url.clone(),
+                build_space(),
+                request.device_id.clone(),
+                request.token.clone(),
+            )
+        }),
+        // Debug "Relay via cmux (HTTPS) only" (simulator:
+        // SIMCTL_CHILD_CMUX_MOBILE_DEV_FORCE_RELAY=1).
+        force_relay: request.force_relay || std::env::var_os("CMUX_MOBILE_DEV_FORCE_RELAY").is_some(),
         include_loopback: request.include_loopback,
         // The rig's relay-only and UDP-blocked runs (simulator:
         // SIMCTL_CHILD_CMUX_MOBILE_DEV_RELAY_ONLY=1, a phone on another network).
         relay_only: request.relay_only || std::env::var_os("CMUX_MOBILE_DEV_RELAY_ONLY").is_some(),
         // The rig's UDP-blocked runs (simulator:
         // SIMCTL_CHILD_CMUX_MOBILE_DEV_BLOCK_UDP=1) without touching app settings.
-        block_udp: request.block_udp || std::env::var_os("CMUX_MOBILE_DEV_BLOCK_UDP").is_some(),
+        // A proxy-only network blocks UDP too.
+        block_udp: request.block_udp
+            || std::env::var_os("CMUX_MOBILE_DEV_BLOCK_UDP").is_some()
+            || proxy_only(request),
+        // The corporate network simulations (PROTOCOL.md "Corporate networks";
+        // simulator: SIMCTL_CHILD_CMUX_MOBILE_DEV_DROP_WIREGUARD=1,
+        // SIMCTL_CHILD_CMUX_MOBILE_DEV_PROXY_ONLY=1, and
+        // SIMCTL_CHILD_CMUX_MOBILE_DEV_PROXY=http://host:port for the proxy).
+        drop_wireguard_udp: request.drop_wireguard
+            || std::env::var_os("CMUX_MOBILE_DEV_DROP_WIREGUARD").is_some(),
+        egress: cmux_mobile_link::egress::Egress { require_proxy: proxy_only(request), ..Default::default() },
         video_lane: request.video_lane,
         webrtc_media: request.webrtc_media,
         ultra: request.ultra,
@@ -1337,6 +1632,11 @@ async fn dial(
         }
         Err(Attempt::Failed(error)) => Err(fail(pool, &socket, error).await),
     }
+}
+
+/// The debug "Proxy only" network, from the app or the rig's environment.
+fn proxy_only(request: &ConnectRequest) -> bool {
+    request.proxy_only || std::env::var_os("CMUX_MOBILE_DEV_PROXY_ONLY").is_some()
 }
 
 /// Measurement support (simulator: SIMCTL_CHILD_CMUX_MOBILE_DEV_NO_TURN=1): no

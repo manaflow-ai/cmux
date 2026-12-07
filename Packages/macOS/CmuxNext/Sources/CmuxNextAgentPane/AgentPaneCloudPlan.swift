@@ -6,18 +6,39 @@ import Foundation
 /// or repository, the plan the page reads before Send (`cloudMachine.list`'s `plan`), the start's plan and size refusals
 /// (`cloud_plan_required`, `cloud_size_locked`) and the pricing card's Subscribe (`cloud.plan.subscribe`).
 extension AgentPaneCloudStart {
-    /// This start with the size its folder `local` needs (``CloudMoveCLI/StartChatPreflight``) and the bytes its copy
-    /// sends; throws the preflight's refusal, and `cloud_folder_too_big` for a folder past the largest chat size.
-    public func sized(_ preflight: CloudMoveCLI.StartChatPreflight, local: String) throws -> Self {
+    /// This start with the size its folder `local` needs (``CloudMoveCLI/StartChatPreflight``) under the page's plan
+    /// (``planMax``, ``CloudChatSize/planned(bytes:planMax:)``) and the bytes its copy sends; throws the preflight's
+    /// refusal, and `cloud_folder_too_big` for a folder too big for a Cloud machine. A projected folder's footprint
+    /// (``footprintSize(_:)``) raises the size too, unless the person picked one (``requestedSize``, or
+    /// `footprintAllowed` false: a `cloud.defaultMachineSize` other than Auto).
+    public func sized(_ preflight: CloudMoveCLI.StartChatPreflight, local: String, footprintAllowed: Bool = true) throws -> Self {
         var sized = self
-        sized.size = try preflight.size(folder: CloudMoveCLI.shownFolder(local))
-        if case .passed(let bytes, _) = preflight { sized.folderBytes = bytes }
+        var preflight = preflight
+        var footprint: CloudChatSize?
+        if case .passed(let bytes?, _, let wanted) = preflight {
+            preflight = .passed(bytes: bytes, size: CloudChatSize.planned(bytes: bytes, planMax: planMax))
+            footprint = footprintAllowed ? footprintSize(wanted) : nil
+        }
+        let size = atLeastRequested(try preflight.size(folder: CloudMoveCLI.shownFolder(local)))
+        sized.size = footprint.map { max(size ?? .sm, $0) } ?? size
+        sized.footprint = footprint
+        if case .passed(let bytes, _, _) = preflight { sized.folderBytes = bytes }
         return sized
     }
 
+    /// The size a projected folder's footprint `wanted` asks of this start: none when the person picked a size
+    /// (``requestedSize``), else `wanted` held within the plan's largest (``planMax``), or within `md` when the plan is
+    /// not known (the free plan's largest), so a footprint never makes a start the plan refuses.
+    func footprintSize(_ wanted: CloudChatSize?) -> CloudChatSize? {
+        guard requestedSize == nil, let wanted, wanted > .sm else { return nil }
+        let allowed = min(wanted, planMax ?? .md)
+        return allowed > .sm ? allowed : nil
+    }
+
     /// This start with the size its GitHub repository needs, from the size the repos list gave it (`size_kb`,
-    /// `sizes`, the App's ``AgentPaneGitHub/sizes``); `sm` when the list named none (or there is no list). A repository
-    /// past the largest chat size is `cloud_folder_too_big`. A start that names no repository is unchanged.
+    /// `sizes`, the App's ``AgentPaneGitHub/sizes``) under the page's plan (``planMax``, as ``sized(_:local:)``); `sm` when
+    /// the list named none (or there is no list). A repository too big for a Cloud machine is `cloud_folder_too_big`. A
+    /// start that names no repository is unchanged.
     @MainActor public func sizedForRepository(_ sizes: AgentPaneGitHubRepoSizes?) throws -> Self {
         guard let repository else { return self }
         let sizeKb = sizes?.sizeKb(of: repository)
@@ -26,13 +47,18 @@ extension AgentPaneCloudStart {
             let bytes = Int64(max(kb, 0)).multipliedReportingOverflow(by: 1024)
             return bytes.overflow ? nil : bytes.partialValue
         }
-        guard let size = CloudChatSize.forRepository(sizeKb: sizeKb) else {
+        let natural = CloudChatSize.forRepository(sizeKb: sizeKb)
+        guard let size = sized.folderBytes.map({ CloudChatSize.planned(bytes: $0, planMax: planMax) }) ?? natural else {
             throw CloudMoveCLI.StartChatPreflightRefusal(message: "\(repository) is too big for a Cloud machine", folder: repository,
                                                          bytes: sized.folderBytes.map(Double.init))
         }
-        sized.size = size
+        sized.size = atLeastRequested(size)
         return sized
     }
+
+    /// The disk in MiB its machine's create asks beyond ``size``'s own (``CloudChatSize/grownDiskMb(_:bytes:planMax:)``,
+    /// the same disk cmux-tui's ensure sends as `disk_gib`); nil: the size's own.
+    public var grownDiskMb: Int? { CloudChatSize.grownDiskMb(size, bytes: folderBytes, planMax: planMax) }
 }
 
 /// The sizes the GitHub repos list gave (`github.repos.list`'s rows, `size_kb`), by `owner/name`: a start in a picked
@@ -111,6 +137,21 @@ extension AgentPaneCloudMachines {
         return plan
     }
 
+    /// The kept `active` plan of `account`, with no read: nil when none is kept (not read yet, `none`, `unknown`, forgotten).
+    public func kept(account: [String?]?) -> AgentPaneCloudMachines.Plan? {
+        guard let account, let kept, kept.account == account else { return nil }
+        return kept.plan
+    }
+
+    /// `inventory` carrying the kept `active` plan of `account` when it names none: a cold start's kept list answers
+    /// at once, with no plan read to wait for, and still opens the AutoCloud gate (Runs On) when a plan was read before.
+    public func carrying(_ inventory: AgentPaneCloudMachines.Inventory, account: [String?]?) -> AgentPaneCloudMachines.Inventory {
+        guard inventory.plan == .unknown, let plan = kept(account: account) else { return inventory }
+        var inventory = inventory
+        inventory.plan = plan
+        return inventory
+    }
+
     /// Drops the kept read: the next ``read(account:age:now:_:)`` asks the server (a Subscribe, which may change the
     /// plan, or a page that needs the plan as it is now: `cloudMachine.list {fresh: true}`).
     public func forget() {
@@ -121,8 +162,11 @@ extension AgentPaneCloudMachines {
 
 /// The start card's plan refusal (webviews CloudStartView.tsx).
 extension AgentPaneCloudMachines.Plan {
-    /// The plans the pricing card offers.
-    public nonisolated static let offered = ["pro", "max"]
+    /// The plans the pricing card offers a team with no plan: cmux NEXT's own, smallest first.
+    public nonisolated static let offered = ["next_plus", "next_pro", "next_max"]
+    /// The plans the cards may name and Subscribe opens: ``offered``, and the classic ones a server may still name
+    /// (``CloudSizeLocked/plans``).
+    public nonisolated static let subscribable = CloudSizeLocked.plans
 
     /// `cloud_plan_required`'s details: the teams (``CloudAuth/planRefusalTeams``) and the plans to subscribe to.
     public nonisolated static func requiredDetails(_ teams: [String: Any]) -> [String: Any] {

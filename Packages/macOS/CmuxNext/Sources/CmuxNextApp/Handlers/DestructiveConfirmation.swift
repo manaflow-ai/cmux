@@ -17,12 +17,12 @@ import os
 ///
 /// Closes never ask for themselves (Lawrence 2026-10-07: they run at once
 /// and an undo toast offers them back; bulk closes, `WorkspaceBulkClose`).
-/// Closing a workspace (its handler asks, WorkspaceCloseFlow), a group's workspaces or a space asks only while one of its terminals runs a
+/// Closing a pinned workspace always asks (no "Don't ask again"). Closing a workspace (its handler asks, WorkspaceCloseFlow), a group's workspaces or a space asks only while one of its terminals runs a
 /// foreground program (`process-info`) and `app.warnBeforeClosingTab` is
 /// on; a tab group follows the tab close rule (`TabCloseGuard`); those
 /// questions have "Don't ask again". Forget Machine has an undo toast and
 /// no question. The Cloud deletes, Remove Git Worktree, profile delete, Delete Chief, agent extension access,
-/// remote install and Roll Back (it quits into the kept build) still ask.
+/// and remote install still ask; Roll Back runs on the pick (updating again undoes it).
 /// A target that does not resolve is not asked about: the handler then
 /// refuses it with the usual typed reason.
 enum DestructiveConfirmation {
@@ -32,8 +32,10 @@ enum DestructiveConfirmation {
         var button: String
         /// The toggle "Don't ask again" turns off; nil shows no check box.
         var suppresses: [String]? = nil
-        /// Return presses the button. False for a question that comes up a daemon read after the
-        /// press (WorkspaceCloseFlow): typing on in the terminal must not confirm it.
+        /// Return presses the button, which shows the ⏎ keycap. False only for a delete nothing brings back
+        /// (a Cloud secret, a git worktree, a Chief): the person clicks it. A close the undo toast offers back
+        /// takes Return even when its question comes up a daemon read after the press (WorkspaceCloseFlow,
+        /// #74398): the dialog never takes a Return typed before it showed (`CmuxDialogPresentation.isTypedAheadReturn`).
         var returnConfirms = true
     }
 
@@ -66,6 +68,7 @@ enum DestructiveConfirmation {
             return Prompt(title: CloudStrings.deleteSnapshotTitle, body: CloudStrings.deleteSnapshotBody, button: CloudStrings.deleteSnapshot)
         case "cloudFileRemove":
             return Prompt(title: CloudStrings.removeFileTitle, body: CloudStrings.removeFileBody, button: CloudStrings.removeFile)
+        case "cloud.secret.remove": return PaletteVerbActions.secretRemovePrompt(invocation).map { Prompt(title: $0.title, body: $0.body, button: $0.button, returnConfirms: false) }
         case "cloudFirewallDelete":
             return Prompt(title: CloudStrings.deleteFirewallRuleTitle, body: CloudStrings.deleteFirewallRuleBody,
                           button: CloudStrings.deleteFirewallRule)
@@ -82,10 +85,10 @@ enum DestructiveConfirmation {
         switch WindowRules().confirmation(id.rawValue, stash: StashHandlers.workspaceActions.contains(id)) {
         case .groupWorkspaces?:
             // No question of its own (an undo toast offers the workspaces back):
-            // only a foreground program in them asks, as for Close Workspace.
+            // only a pinned workspace or a foreground program in them asks, as for Close Workspace.
             guard let group = try? context.group(invocation) else { return nil }
-            return await WorkspaceBulkClose.prompt(WorkspaceGroupClose.members(of: group, context), warn: warn,
-                                                   title: ConfirmationStrings.closeGroupWorkspacesTitle(group.name.isEmpty ? ConfirmationStrings.unnamedGroup : group.name))
+            let members = WorkspaceGroupClose.members(of: group, context), name = group.name.isEmpty ? ConfirmationStrings.unnamedGroup : group.name
+            return await WorkspaceBulkClose.prompt(members, warn: warn, title: ConfirmationStrings.closeGroupWorkspacesTitle(name), pinned: WorkspaceBulkClose.pinned(members, services))
         case .stash?:
             // Save and Close of workspaces asks as their close does: only while a program runs.
             return await StashHandlers.prompt(id, invocation, context, warn: warn)
@@ -101,8 +104,6 @@ enum DestructiveConfirmation {
             return await RoomConfirmation.clearDefaultsPrompt(invocation, context)
         case .remoteInstall?:
             return await RemoteConfirmation.prompt(for: id, invocation, context)
-        case .updateRollback?: // palette, menu and the pulled-build banner's Roll Back
-            return Prompt(title: UpdateDropBack.confirmation.title, body: UpdateDropBack.confirmation.body, button: UpdateDropBack.confirmation.button)
         case .tabGroupClose?:
             // The rule of every tab close (TabCloseGuard): the undo toast
             // brings the group back, so only work in progress asks.
@@ -130,16 +131,6 @@ enum DestructiveConfirmation {
         }
     }
 
-    /// Foreground programs other than the shell, one per terminal, asked
-    /// concurrently with a short deadline. A terminal that does not answer
-    /// counts as idle rather than blocking the close.
-    static func runningPrograms(in workspace: WorkspaceModel, on daemon: DaemonService) async -> [String] {
-        await runningPrograms(of: workspace.screens.flatMap(\.panes).flatMap(\.tabs), on: daemon)
-    }
-
-    /// The same for `tabs` (their live terminals only).
-    static func runningPrograms(of tabs: [TabModel], on daemon: DaemonService) async -> [String] { await daemon.runningPrograms(of: tabs).programNames }
-
     /// The targeted (or focused tab's) open tab group's tabs and their
     /// daemon, looked up without refusing.
     private static func tabGroup(_ invocation: ActionInvocation, _ context: AppActionContext) -> ([TabModel], DaemonService)? {
@@ -159,10 +150,13 @@ enum DestructiveConfirmation {
     /// A cmux dialog on `window` (Return confirms, Escape cancels). With no
     /// window there is nobody to ask, so the action does not run.
     /// A confirmed answer with "Don't ask again" checked turns the prompt's toggle off.
-    static func present(_ prompt: Prompt, in window: NSWindow?, settings: SettingsController? = nil,
-                        done: @escaping (Bool) -> Void) {
-        guard let window else { return done(false) }
-        CmuxDialogCenter.shared.present(spec(prompt), in: .window(window)) { answer in
+    /// Returns the dialog's id (`CmuxDialogCenter.dismiss`), nil when nothing was shown. `scope`
+    /// replaces the window's own (the quit question when the window already shows one).
+    @discardableResult
+    static func present(_ prompt: Prompt, in window: NSWindow?, settings: SettingsController? = nil, scope: CmuxDialogScope? = nil,
+                        done: @escaping (Bool) -> Void) -> Int? {
+        guard let window else { done(false); return nil }
+        return CmuxDialogCenter.shared.present(spec(prompt), in: scope ?? .window(window)) { answer in
             let confirmed = answer.button == confirmID
             if confirmed, answer.values[suppressID]?.bool == true, let path = prompt.suppresses { turnOff(path, settings) }
             done(confirmed)

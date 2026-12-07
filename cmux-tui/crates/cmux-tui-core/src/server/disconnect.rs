@@ -18,6 +18,8 @@ use crate::SurfaceId;
 use crate::SurfaceKind;
 use crate::browser::BrowserPointerOwner;
 use crate::panic_free::JsonFields;
+use crate::server::feed_client_ops::MuxFeedClientOpsExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::sizing_policy::TerminalDetachActor;
 use crate::sizing_policy::TerminalSizingState;
 use crate::sizing_policy::detach_reason;
@@ -54,13 +56,13 @@ pub(super) fn own_view_detach_target(
         None => mux.terminal_participant_member(participant)?,
     };
     (view.is_none()
-        && mux.control_clients.supports_capability(client, SIZING_VIEW_DETACH_CAPABILITY))
+        && mux.control_clients().supports_capability(client, SIZING_VIEW_DETACH_CAPABILITY))
     .then_some((client, placement))
 }
 
 /// `state` as `client` may read it (`open-device-kinds-v1`).
 pub(super) fn size_state_for_client(mux: &Mux, client: u64, state: &TerminalSizingState) -> Value {
-    let open = mux.control_clients.supports_capability(client, OPEN_DEVICE_KINDS_CAPABILITY);
+    let open = mux.control_clients().supports_capability(client, OPEN_DEVICE_KINDS_CAPABILITY);
     json!(state.for_client(open))
 }
 
@@ -91,7 +93,7 @@ pub(super) fn detach_actor(
     by: Option<TerminalDetachActor>,
 ) -> TerminalDetachActor {
     by.unwrap_or_else(|| {
-        let identity = mux.control_clients.sizing_identity(requester).unwrap_or_default();
+        let identity = mux.control_clients().sizing_identity(requester).unwrap_or_default();
         TerminalDetachActor {
             user_id: identity.user_id,
             display_name: identity.display_name,
@@ -109,11 +111,18 @@ pub(super) fn disconnect_client(mux: &Arc<Mux>, client: u64, send_detached: bool
 /// the viewer does not reconnect automatically.
 pub(super) fn kick_client(mux: &Arc<Mux>, client: u64, by: TerminalDetachActor) -> bool {
     let placements = mux.terminal_placements_of_client(client);
+    // A client can be kicked before it has attached a terminal stream. The
+    // per-stream detached marker below cannot reach that client, so send the
+    // connection-wide marker first as well.
+    let mut notice = json!({"event": "client-disconnected-by"});
+    if !by.is_empty() {
+        notice.insert("by", json!(&by));
+    }
     let kicked = disconnect_client_with_notice(
         mux,
         client,
         true,
-        None,
+        Some(&notice),
         &DetachNotice { reason: detach_reason::DISCONNECTED_BY, by: Some(by) },
     );
     // Disconnected on purpose: the grids of its terminals follow the
@@ -129,20 +138,32 @@ fn disconnect_client_with_notice(
     notice: Option<&Value>,
     detach: &DetachNotice,
 ) -> bool {
-    let record = {
+    let (record, released_handoff) = {
         let _lifecycle = mux.lock_client_sizing_lifecycle();
-        let Some(record) = mux.control_clients.remove(client) else { return false };
+        let Some((record, released_handoff)) = mux.control_clients().remove(client) else {
+            return false;
+        };
         // Its size leases now bound the departed-view holds it sets (size_lease.rs).
-        mux.control_clients.size_leases.client_left(client);
+        mux.control_clients().size_leases.client_left(client);
         mux.remove_size_client_from_attached_surfaces(client, record.attached.keys().copied());
-        record
+        (record, released_handoff)
     };
+    // A handoff it reserved and did not finish ended with it, and so does
+    // the idle-stop fence that handoff raised (server/stop_if_idle.rs);
+    // otherwise every new terminal stays refused.
+    if released_handoff {
+        mux.settle_idle_stop_fence();
+    }
     mux.activity.disconnect(client);
+    // The app's window records are in: a relaunch draws them (launch_snapshot.rs).
+    mux.launch_snapshot_client_left(client);
     mux.unbind_conversation_principal(client);
     #[cfg(unix)]
     mux.forget_cloud_token_client(client);
     mux.release_cloud_conversation_client(client);
     mux.feed_connection_closed(client);
+    #[cfg(unix)]
+    mux.cloud_services().machine_state.stop(client);
     mux.forget_tab_creations(client);
     // Provider capabilities are valid only for the control connection that
     // published them. Release before announcing detachment so waiters can
@@ -219,17 +240,17 @@ pub(super) fn complete_daemon_shutdown_after_ack(
         mux.cancel_daemon_handoff(requesting_client);
         return false;
     }
-    let restart = mux.control_clients.daemon_handoff_restart();
+    let restart = mux.control_clients().daemon_handoff_restart();
     let notice_for = |client: u64| {
         let negotiated =
-            mux.control_clients.supports_capability(client, DAEMON_SHUTDOWN_RESTART_CAPABILITY);
+            mux.control_clients().supports_capability(client, DAEMON_SHUTDOWN_RESTART_CAPABILITY);
         daemon_shutdown_notice(restart, negotiated)
     };
     let requester_notice_sent = writer
         .send_control(&notice_for(requesting_client))
         .and_then(|()| writer.flush_control(SHUTDOWN_ACK_FLUSH_TIMEOUT))
         .is_ok();
-    for peer in mux.control_clients.client_ids() {
+    for peer in mux.control_clients().client_ids() {
         if peer != requesting_client {
             let notice = notice_for(peer);
             disconnect_client_with_notice(
@@ -261,7 +282,7 @@ pub(super) fn detach_own_view(
     let notice = DetachNotice { reason: detach_reason::DISCONNECTED_BY, by: Some(by) };
     let mut event = detached_event_json(placement, &notice, None);
     event.insert("scope", json!("view"));
-    mux.control_clients.send_surface_event(owner, placement, None, &event);
+    mux.control_clients().send_surface_event(owner, placement, None, &event);
 }
 
 /// Disconnects one shared-sizing participant on behalf of `requester` (the
@@ -292,7 +313,7 @@ pub fn detach_size_participant(
         mux.detach_terminal_sub_view(placement, client, &view);
         mux.release_terminal_grid_holds(&[placement]);
         let notice = DetachNotice { reason: detach_reason::DISCONNECTED_BY, by: Some(by) };
-        mux.control_clients.send_surface_event(
+        mux.control_clients().send_surface_event(
             client,
             placement,
             None,

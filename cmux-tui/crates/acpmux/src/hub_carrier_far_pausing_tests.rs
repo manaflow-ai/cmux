@@ -1,0 +1,197 @@
+//! A kept circuit whose far machine said it is pausing ([`PAUSING_NOTE`]) gets nothing from its
+//! dialer: no keepalive ping, and no reopen when it ends. Freestyle resumes a paused VM on any
+//! inbound packet, so the 9 min ping (cmux#65854) and the reopen after the relay's 10 min idle
+//! close each woke the paused machine (hq#38778; 2026-11-29 a parked probe machine woken and
+//! repaused 25 times in 20 min came back cold). Any other record from the far side clears it.
+
+use std::sync::Arc;
+use std::sync::Weak;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use cmux_remote::link::{FrameLink, LinkError};
+use tokio::sync::mpsc;
+
+use super::{PAUSING_NOTE, PING, PONG, Role, Stats, record, start_dialer};
+
+/// A link whose receives are what the test pushes and whose sends are counted by kind.
+struct Scripted {
+    incoming: tokio::sync::Mutex<mpsc::UnboundedReceiver<Option<Bytes>>>,
+    pings: Arc<AtomicUsize>,
+    pongs: Arc<AtomicUsize>,
+    notes: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl FrameLink for Scripted {
+    fn description(&self) -> &str {
+        "scripted"
+    }
+    fn maximum_frame_bytes(&self) -> usize {
+        65_535
+    }
+    async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
+        match frame.first() {
+            Some(&PING) => self.pings.fetch_add(1, Ordering::SeqCst),
+            Some(&PONG) if frame.get(5..) == Some(PAUSING_NOTE) => {
+                self.notes.fetch_add(1, Ordering::SeqCst)
+            }
+            Some(&PONG) => self.pongs.fetch_add(1, Ordering::SeqCst),
+            _ => 0,
+        };
+        Ok(())
+    }
+    async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
+        Ok(self.incoming.lock().await.recv().await.flatten())
+    }
+    async fn close(&self) -> Result<(), LinkError> {
+        Ok(())
+    }
+}
+
+struct Far {
+    push: mpsc::UnboundedSender<Option<Bytes>>,
+    pings: Arc<AtomicUsize>,
+    notes: Arc<AtomicUsize>,
+}
+
+fn scripted() -> (Scripted, Far) {
+    let (push, incoming) = mpsc::unbounded_channel();
+    let pings = Arc::new(AtomicUsize::new(0));
+    let notes = Arc::new(AtomicUsize::new(0));
+    let link = Scripted {
+        incoming: tokio::sync::Mutex::new(incoming),
+        pings: pings.clone(),
+        pongs: Arc::new(AtomicUsize::new(0)),
+        notes: notes.clone(),
+    };
+    (link, Far { push, pings, notes })
+}
+
+const EVERY: Duration = Duration::from_millis(20);
+
+/// A dialer's kept circuit, its `mux` hello answered, its keepalive every [`EVERY`].
+async fn dialer(owner: &Arc<()>) -> (Arc<super::Mux>, Far) {
+    let (link, far) = scripted();
+    let (mux, said) = start_dialer(
+        Box::new(link),
+        Arc::new(Stats::default()),
+        Arc::downgrade(owner),
+        EVERY,
+        Duration::from_secs(3600),
+    );
+    far.push.send(Some(Bytes::from_static(br#"{"ok":true}"#))).unwrap();
+    said.await.unwrap().unwrap();
+    (mux, far)
+}
+
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(30)).await;
+}
+
+#[tokio::test]
+async fn a_circuit_whose_far_machine_pauses_gets_no_ping_and_is_not_declared_dead() {
+    let owner = Arc::new(());
+    let (mux, far) = dialer(&owner).await;
+    far.push.send(Some(record(PONG, 0, PAUSING_NOTE))).unwrap();
+    settle().await;
+    assert!(mux.far_pausing());
+    let before = far.pings.load(Ordering::SeqCst);
+    // Ten keepalive periods of silence: a live far machine would be pinged, a silent one dropped.
+    tokio::time::sleep(EVERY * 10).await;
+    assert_eq!(far.pings.load(Ordering::SeqCst), before, "no ping to a paused machine");
+    assert!(!mux.is_closed(), "a paused machine's silence is not a dead circuit");
+}
+
+#[tokio::test]
+async fn a_circuit_that_ends_while_its_far_machine_pauses_is_not_reopened() {
+    let owner = Arc::new(());
+    let (mux, far) = dialer(&owner).await;
+    far.push.send(Some(record(PONG, 0, PAUSING_NOTE))).unwrap();
+    settle().await;
+    // The relay idle-closes the circuit under the dialer.
+    far.push.send(None).unwrap();
+    settle().await;
+    assert!(mux.is_closed());
+    assert!(!mux.wants_reopen(), "a reopen would wake the paused machine");
+}
+
+#[tokio::test]
+async fn any_other_record_from_the_far_side_clears_it() {
+    let owner = Arc::new(());
+    let (mux, far) = dialer(&owner).await;
+    far.push.send(Some(record(PONG, 0, PAUSING_NOTE))).unwrap();
+    settle().await;
+    assert!(mux.far_pausing());
+    far.push.send(Some(record(PONG, 0, &[]))).unwrap();
+    settle().await;
+    assert!(!mux.far_pausing(), "the machine is back");
+    // Ended now, it is reopened as before.
+    far.push.send(None).unwrap();
+    settle().await;
+    assert!(mux.wants_reopen());
+}
+
+#[tokio::test]
+async fn without_the_note_nothing_changes() {
+    let owner = Arc::new(());
+    let (mux, far) = dialer(&owner).await;
+    assert!(!mux.far_pausing());
+    far.push.send(None).unwrap();
+    settle().await;
+    assert!(mux.wants_reopen(), "a circuit that ended under the dialer is reopened");
+}
+
+#[tokio::test]
+async fn the_serving_machine_tells_each_kept_circuit_it_serves() {
+    let (link, far) = scripted();
+    let mux = super::Mux::new(Box::new(link), Role::Server, Arc::new(Stats::default()));
+    super::serving(&mux);
+    let told = super::announce_pausing().await;
+    assert!(told >= 1, "told {told}");
+    assert_eq!(far.notes.load(Ordering::SeqCst), 1);
+    let gone: Weak<super::Mux> = Arc::downgrade(&mux);
+    drop(mux);
+    assert!(gone.upgrade().is_none());
+}
+
+/// A held circuit (`hub_carrier_hold.rs`) with no stream is pinged every period like a busy one,
+/// so a far end that went away is closed here (and reopened) before a dial hedges on it; an
+/// unheld idle one keeps the 9 min ping.
+#[tokio::test]
+async fn a_held_idle_circuit_is_pinged_and_closed_when_silent() {
+    let owner = Arc::new(());
+    let (mux, far) = dialer(&owner).await;
+    mux.hold();
+    tokio::time::sleep(EVERY * 6).await;
+    assert!(far.pings.load(Ordering::SeqCst) >= 2, "a held circuit is pinged");
+    assert!(mux.is_closed(), "unanswered pings on a held circuit close it");
+    assert!(mux.wants_reopen(), "and the reopen loop opens it again");
+}
+
+#[tokio::test]
+async fn an_unheld_idle_circuit_keeps_the_slow_ping() {
+    let owner = Arc::new(());
+    let (mux, far) = dialer(&owner).await;
+    // Past the opening busy window (two periods), then four more.
+    tokio::time::sleep(EVERY * 3).await;
+    let before = far.pings.load(Ordering::SeqCst);
+    tokio::time::sleep(EVERY * 4).await;
+    assert_eq!(far.pings.load(Ordering::SeqCst), before, "no fast ping to an idle unheld circuit");
+    assert!(!mux.is_closed());
+}
+
+#[tokio::test]
+async fn a_held_circuit_whose_far_machine_pauses_gets_no_ping() {
+    let owner = Arc::new(());
+    let (mux, far) = dialer(&owner).await;
+    mux.hold();
+    far.push.send(Some(record(PONG, 0, PAUSING_NOTE))).unwrap();
+    settle().await;
+    let before = far.pings.load(Ordering::SeqCst);
+    tokio::time::sleep(EVERY * 10).await;
+    assert_eq!(far.pings.load(Ordering::SeqCst), before, "holding never wakes a paused machine");
+    assert!(!mux.is_closed());
+}

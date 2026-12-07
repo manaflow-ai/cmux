@@ -33,21 +33,17 @@ const expectedPages = new Set([
   "chief-views",
   "cloud",
   "cloud-progress",
-  "coderouter",
-  "cookie-import",
   "debug-settings",
   "feed",
   "files",
+  "forum",
   "github",
+  "glass-parity",
   "group-editor",
   "history",
   "home-channels",
-  "home-messages",
   "icon-picker",
-  "import-history",
   "keybindings",
-  "machines",
-  "mobile-pairing",
   "onboarding",
   "passwords",
   "server-cards",
@@ -71,12 +67,6 @@ const hostStates = {
   "site-settings": siteSettings,
   "site-data": siteData,
   certificate: certificateChain,
-  "cookie-import": {
-    title: "Import Cookies",
-    importTitle: "Import…",
-    notNowTitle: "Not Now",
-    neverTitle: "Don't Show Again",
-  },
 };
 try {
   for (const name of pages) {
@@ -149,7 +139,7 @@ try {
     const openStart = performance.now();
     let openMs = null;
     try {
-      const route = name === "server-cards" ? "#/pair-invite" : "";
+      const route = name === "server-cards" ? "#/server-panel" : "";
       await page.goto(`http://${name}.pages.test${mode === "daemon" ? `/pages/${name}/` : "/"}?mock${route}`, {
         waitUntil: "load",
         timeout: 30_000,

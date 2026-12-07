@@ -102,7 +102,7 @@ test("a row opens the same editor as Home, and Save goes through the host's rela
   const name = editor!.querySelector<HTMLInputElement>('[aria-label="Name"]')!;
   expect(name.value).toBe("Release Chief");
   expect(editor!.querySelector<HTMLSelectElement>('[aria-label="Backend"]')!.value).toBe("codex");
-  expect(editor!.querySelector<HTMLInputElement>("input[data-chief-lock]")!.checked).toBe(true);
+  expect(editor!.querySelector('[role="switch"][data-chief-lock]')!.getAttribute("aria-checked")).toBe("true");
   expect(editor!.querySelector("[data-chief-history]")).not.toBeNull();
   await changeValue(name, "Ship Chief");
   await act(async () => {
@@ -218,5 +218,29 @@ test("a search result for the Engine row lands on it", async () => {
   await settle();
   const row = engine(card(page.container))!;
   expect(row.contains(document.activeElement)).toBe(true);
+  page.unmount();
+});
+
+test("hides the New Chief button and Chiefs tool when the host reports can_create: false", async () => {
+  const page = await renderPage({
+    path: "/settings/chief",
+    setup: (provider) => {
+      const original = provider.chiefs;
+      provider.override("cmux.chief.profile.list", () => ({
+        chiefs: [original[0]!],
+        can_create: false,
+      }));
+    },
+  });
+  await settle();
+  const root = card(page.container);
+  expect(root.querySelector(".accounts-header button")).toBeNull();
+  const rows = root.querySelectorAll<HTMLButtonElement>("[data-chief]");
+  expect(rows).toHaveLength(1);
+  await act(async () => rows[0]!.click());
+  await settle();
+  const editor = card(page.container).querySelector<HTMLElement>("section.chief-editor")!;
+  expect(editor.querySelector('[aria-label="Chiefs"]')).toBeNull();
+  expect(editor.querySelector('[aria-label="Browser"]')).not.toBeNull();
   page.unmount();
 });

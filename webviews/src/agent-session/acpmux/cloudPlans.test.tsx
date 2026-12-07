@@ -8,8 +8,23 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import { CloudStartView } from "./CloudStartView";
-import { currentCloudPlan, readCloudPlanFresh, refreshCloudMachines, setCloudPlanForTest } from "./cloudMachines";
-import { cloudPlanFromReply, cloudPlanHoldsSend, cloudSizeLocked, type CloudPlanView } from "./cloudPlans";
+import {
+  currentCloudPlan,
+  readCloudPlanFresh,
+  refreshCloudMachines,
+  resetPlanRereadForTest,
+  setCloudPlanForTest,
+} from "./cloudMachines";
+import {
+  CLOUD_PLAN_IDS,
+  CLOUD_PLANS,
+  cloudPlanFromReply,
+  cloudPlanHoldsSend,
+  cloudPlanMachineWords,
+  cloudPlansNamed,
+  cloudSizeLocked,
+  type CloudPlanView,
+} from "./cloudPlans";
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
 import { cloudStartEnded, cloudStartPlanHeld, type CloudStartProgress } from "./cloudStartProgress";
 import { settleReact } from "../../../test/support/domTeardown";
@@ -110,6 +125,57 @@ test("the plan of a list reply: only an explicit none holds a send; unknown, act
   expect(currentCloudPlan().state).toBe("unknown");
 });
 
+test("a signed-in reply with an unknown plan is read again until the app names the plan, backing off to one read a minute", async () => {
+  setCloudPlanForTest();
+  // The test fires each scheduled read itself: `waits` is what the page asked to wait, `fire` runs the pending one.
+  const waits: number[] = [];
+  let pending: (() => void) | undefined;
+  resetPlanRereadForTest((run, ms) => {
+    waits.push(ms);
+    pending = run;
+    return () => (pending = undefined);
+  });
+  const fire = async () => {
+    const run = pending;
+    pending = undefined;
+    run?.();
+    await refreshCloudMachines(() => Promise.reject(new Error("unused: joins the read in flight")));
+  };
+  // The app is still loading the account (a cold start, a plan read that failed): unknown twice, then Pro.
+  const replies: unknown[] = [
+    { signedIn: true, loaded: false, machines: [] },
+    { signedIn: true, loaded: true, machines: [], plan: { state: "unknown" } },
+    { signedIn: true, loaded: true, machines: [], plan: { state: "active", id: "pro", max_size: "lg" } },
+  ];
+  let asks = 0;
+  const call = () => Promise.resolve(replies[Math.min(asks++, replies.length - 1)]);
+  await refreshCloudMachines(call);
+  expect(currentCloudPlan().state).toBe("unknown");
+  await fire();
+  await fire();
+  expect(currentCloudPlan()).toEqual(PRO);
+  expect(asks).toBe(3);
+  expect(waits).toEqual([2_000, 4_000]);
+  // A known plan stops the reads.
+  expect(pending).toBeUndefined();
+  // Unknown for a long while: reads wait longer each time, then once a minute, and never stop while signed in.
+  waits.length = 0;
+  let stuck = 0;
+  const unknown = () => (stuck++, Promise.resolve({ signedIn: true, loaded: true, machines: [] }));
+  await refreshCloudMachines(unknown);
+  for (let i = 0; i < 8 && pending; i += 1) await fire();
+  expect(stuck).toBe(9);
+  expect(waits).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000, 60_000]);
+  expect(pending).toBeDefined();
+  // Signed out never reads again.
+  setCloudPlanForTest();
+  let out = 0;
+  await refreshCloudMachines(() => (out++, Promise.resolve({ signedIn: false })));
+  expect(pending).toBeUndefined();
+  expect(out).toBe(1);
+  resetPlanRereadForTest();
+});
+
 test("a fresh plan read asks the app past its kept read, and a plain read asked before it never overwrites it", async () => {
   const asked: unknown[] = [];
   const answer = (plan: unknown) => (_method: string, params?: Record<string, unknown>) => {
@@ -140,11 +206,64 @@ test("a send held for want of a plan and the platform's refusal both show the pr
   for (const start of [held, refused!]) {
     const html = renderToStaticMarkup(<CloudStartView start={start} onRunHere={() => undefined} />);
     expect(html).toContain('data-plans="true"');
-    expect(html).toContain('data-plan="pro"');
-    expect(html).toContain('data-plan="max"');
+    expect(html).toContain('data-plan="next_plus"');
+    expect(html).toContain('data-plan="next_pro"');
+    expect(html).toContain('data-plan="next_max"');
+    expect(html).not.toContain('data-plan="pro"');
     expect(html).toContain('data-action="run-here"');
     expect(html).not.toContain("acpmux-cloud-start__retry");
   }
+});
+
+test("the pricing card offers the plans a refusal names: cmux NEXT's own by default, the classic ones as before", () => {
+  const classic = cloudStartEnded(begun, "k", {
+    ok: false,
+    code: "cloud_plan_required",
+    details: { plans: ["pro", "max"] },
+  });
+  expect(classic?.plans).toEqual(["pro", "max"]);
+  const html = renderToStaticMarkup(<CloudStartView start={classic!} onRunHere={() => undefined} />);
+  expect(html).toMatch(/data-action="subscribe" data-plan="pro"[^>]*data-role="default"/);
+  expect(html).toContain('data-plan="max"');
+  expect(html).toContain("$50 / month");
+  expect(html).not.toContain("next_pro");
+  // Both Pro plans cost $50: the classic one is told apart by its name.
+  expect(html).toMatch(/>Pro<\/span>/);
+  expect(html).not.toContain("cmux NEXT");
+  const next = cloudStartEnded(begun, "k", {
+    ok: false,
+    code: "cloud_plan_required",
+    details: { plans: ["next_pro", "next_max"] },
+  });
+  expect(next?.plans).toEqual(["next_pro", "next_max"]);
+  // A server from before cmux NEXT Plus names two plans: the card shows those two, cmux NEXT Pro leading.
+  const two = renderToStaticMarkup(<CloudStartView start={next!} onRunHere={() => undefined} />);
+  expect(two).not.toContain("next_plus");
+  expect(two).toMatch(/data-action="subscribe" data-plan="next_pro"[^>]*data-role="default"/);
+  // The platform's offer with cmux NEXT Plus, in its order.
+  expect(cloudPlansNamed({ plans: ["next_plus", "next_pro", "next_max"] })).toEqual([
+    "next_plus",
+    "next_pro",
+    "next_max",
+  ]);
+  expect(CLOUD_PLAN_IDS).toEqual(["next_plus", "next_pro", "next_max"]);
+  expect(CLOUD_PLANS.next_plus).toEqual({ name: "cmux NEXT Plus", price: "$20", cpu: 4, memory: 16 });
+  expect(cloudPlanMachineWords("next_plus")).toBe("4 vCPU and 16 GB memory");
+  expect(cloudPlanMachineWords("next_pro")).toBe("8 vCPU and 32 GB memory");
+  expect(cloudPlanMachineWords("pro")).toBe("8 vCPU and 16 GB memory");
+  // A size refusal on cmux NEXT Plus names cmux NEXT Pro.
+  expect(cloudSizeLocked({ needed: "lg", allowed: "md", upgrade_plan: "next_pro" })).toEqual({
+    needed: "lg",
+    allowed: "md",
+    upgradePlan: "next_pro",
+  });
+  // Unknown or no plans: the card's own offer.
+  expect(cloudPlansNamed({ plans: ["ultra", 1] })).toBeUndefined();
+  expect(cloudPlansNamed({ plans: ["next_max", "next_max", "ultra"] })).toEqual(["next_max"]);
+  expect(cloudPlansNamed(null)).toBeUndefined();
+  // A later refusal that names none drops what an earlier one named.
+  const again = cloudStartEnded({ ...classic!, state: "starting" }, "k", { ok: false, code: "cloud_plan_required" });
+  expect(again?.plans).toBeUndefined();
 });
 
 test("Subscribe asks the host for its plan; a refusal says why under the buttons", async () => {
@@ -155,17 +274,17 @@ test("Subscribe asks the host for its plan; a refusal says why under the buttons
   root = createRoot(container);
   const held = cloudStartPlanHeld("plan-held-1", "fix the build", undefined);
   await act(async () => root?.render(<CloudStartView start={held} planStore={store} />));
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-plan="max"] button')?.click());
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-plan="pro"] button')?.click());
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-plan="next_max"] button')?.click());
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-plan="next_pro"] button')?.click());
   expect(host.calls).toEqual([
-    { method: "cloud.plan.subscribe", params: { plan: "max" } },
-    { method: "cloud.plan.subscribe", params: { plan: "pro" } },
+    { method: "cloud.plan.subscribe", params: { plan: "next_max" } },
+    { method: "cloud.plan.subscribe", params: { plan: "next_pro" } },
   ]);
   expect(store.snapshot().waiting).toBe(true);
   const refusing = fakeHost({ message: "Checkout isn't available for this team." });
   const refusedStore = createCloudPlanSubscribe({ ...refusing, ...fakePage() });
   await act(async () => root?.render(<CloudStartView start={held} planStore={refusedStore} />));
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-plan="pro"] button')?.click());
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-plan="next_pro"] button')?.click());
   expect(container.querySelector("[data-subscribe-error]")?.textContent).toBe(
     "Checkout isn't available for this team.",
   );
@@ -282,6 +401,19 @@ test("a folder that needs a larger machine names its size, offers the plan that 
   );
   expect(html).not.toContain('data-action="upgrade"');
   expect(html).toContain('data-action="run-here" data-role="default">Run on This Mac</button>');
+  // cmux NEXT Pro past its largest: Upgrade to cmux NEXT Max, by its product name.
+  const next = cloudStartEnded(begun, "k", {
+    ok: false,
+    code: "cloud_size_locked",
+    details: { needed: "xl", allowed: "lg", upgrade_plan: "next_max" },
+  });
+  expect(next?.sizeLocked?.upgradePlan).toBe("next_max");
+  expect(renderToStaticMarkup(<CloudStartView start={next!} onRunHere={() => undefined} />)).toContain(
+    'data-plan="next_max"',
+  );
+  expect(renderToStaticMarkup(<CloudStartView start={next!} onRunHere={() => undefined} />)).toContain(
+    "Upgrade to cmux NEXT Max",
+  );
   // Malformed details: no size card, the host's words and its own Retry.
   expect(cloudSizeLocked({ needed: "huge" })).toBeUndefined();
   expect(cloudSizeLocked({ needed: "md", upgrade_plan: "ultra" })).toEqual({

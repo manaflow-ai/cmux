@@ -1,0 +1,12 @@
+#cloud-config
+# One hop/1 relay PoP per region (RFD 0223 regional broker). Fill the two values, then pass as user-data.
+# HOP_RELAY_BIN_URL: a linux cmux-hop-relay build for the box's arch; HOP_RELAY_SECRET: the backend's
+# HOP_RELAY_TICKET_SECRET. The box needs udp 3479 and udp 1024-65535 open inbound.
+write_files:
+  - path: /root/hop-relay.env
+    permissions: "0600"
+    content: |
+      HOP_RELAY_SECRET=REPLACE_ME_32_BYTES_OR_MORE
+      HOP_RELAY_BIN_URL=REPLACE_ME
+runcmd:
+  - [bash, -c, "set -a; . /root/hop-relay.env; set +a; d=$(mktemp -d); curl -fsSL \"$HOP_RELAY_BIN_URL\" -o $d/cmux-hop-relay && chmod +x $d/cmux-hop-relay && curl -fsSL https://raw.githubusercontent.com/manaflow-ai/cmux/feat-cmux-next/cmux-tui/crates/cmux-hop-relay/deploy/install.sh -o $d/install.sh && curl -fsSL https://raw.githubusercontent.com/manaflow-ai/cmux/feat-cmux-next/cmux-tui/crates/cmux-hop-relay/deploy/cmux-hop-relay.service -o $d/cmux-hop-relay.service && HOP_RELAY_BIN=$d/cmux-hop-relay bash $d/install.sh"]

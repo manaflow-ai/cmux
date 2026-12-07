@@ -1,5 +1,6 @@
 @testable import CmuxNextApp
 @testable import CmuxNextControl
+import CmuxNextAgentLanes
 import CmuxNextDaemon
 import Testing
 

@@ -33,6 +33,8 @@ public final class TerminalSession {
     public let view: TerminalHostView
     /// The find bar over this terminal and the search it drives.
     public let find = TerminalFindController()
+    /// The daemon's whole-history search for this terminal (set by its owner); nil searches only the screen.
+    public var historyFind: (any TerminalFindHistory)?
     public weak var delegate: (any TerminalSessionDelegate)? {
         didSet { linkCheck = delegate?.terminalSessionLinkCheck(self) }
     }
@@ -89,7 +91,7 @@ public final class TerminalSession {
         }
     }
     /// This terminal's content changes, for the launch frame keeper (``TerminalLaunchFrameKeeper``).
-    nonisolated let frameChanges = TerminalFrameChanges()
+    public nonisolated let frameChanges = TerminalFrameChanges()
     /// ``close()`` ran: the launch frame keeper forgets this terminal.
     private(set) var isClosed = false
 
@@ -149,15 +151,15 @@ public final class TerminalSession {
 
     let io: any TerminalIO
     private let ioMode: ghostty_surface_io_mode_e
-    private let input: TerminalInputSink
+    let input: TerminalInputSink
     private var eventsTask: Task<Void, Never>?
     private var writerTask: Task<Void, Never>?
     /// Tasks an owner ties to this session's lifetime: ``close()`` cancels them.
     public var closeCancels: [Task<Void, Never>] = []
     /// Latest `.resize` grid, re-applied to a swapped-in surface.
-    private var canonicalGrid: TerminalGridSize?
-    /// The current link's last "Sized for" notice (nil: it fits, or the link said nothing yet).
-    private var linkSizedFor: TerminalSizedFor?
+    var canonicalGrid: TerminalGridSize?
+    /// Who sizes the grid, from the current link: the dimensions chip and Connected Devices.
+    public let sizing = TerminalLinkSizing()
     /// True once the current surface received a replay or output; a later
     /// replay then needs a fresh surface.
     private(set) var surfaceHasContent = false
@@ -176,16 +178,30 @@ public final class TerminalSession {
     /// Local-history READYs restored with the surface's own reflowed history
     /// (proves the local path ran in dogfood).
     private(set) var localSnapshots = 0
+    let digestRepair = TerminalDigestRepair() // the drift probe (lane T7, TerminalDigestRepair)
 
     /// Reports a pane that still shows nothing after a reveal (``TerminalBlankWatch``).
     let blankWatch: TerminalBlankWatch
     /// Predictive local echo, for an IO whose keys make a network round trip (``TerminalIO/predictsEcho``); nil
     /// otherwise, so a local terminal pays nothing per key or chunk.
     let echo: TerminalEchoPredictor?
+    /// `terminal.predictiveLocalEcho`: whether this terminal predicts, when its IO can (``TerminalIO/predictsEcho``).
+    /// Off keeps the engine, so turning it back on needs no new surface, but nothing is drawn and what was drawn goes.
+    public var predictsLocalEcho: Bool {
+        didSet { if predictsLocalEcho != oldValue { echo?.setEnabled(predictsLocalEcho) } }
+    }
 
+    /// - Parameter localEcho: The app's `terminal.predictiveLocalEcho`, which ``predictsLocalEcho`` starts from and
+    ///   follows; nil predicts.
     /// - Parameter blankClock: The clock of the blank-pane check after a reveal; tests pass a manual clock.
-    public init(io: any TerminalIO, ownsGeometry: Bool = true, blankClock: any Clock<Duration> = ContinuousClock()) {
+    /// - Parameter historyFind: The daemon's whole-history search that Cmd-F uses; nil searches the screen only.
+    public init(io: any TerminalIO, ownsGeometry: Bool = true, localEcho: TerminalLocalEchoPreference? = nil,
+                blankClock: any Clock<Duration> = ContinuousClock(), historyFind: (any TerminalFindHistory)? = nil,
+                initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) {
         self.io = io
+        predictsLocalEcho = localEcho?.predicts ?? true
+        // Settings > Experiments > Terminal History Find, on by default (Leo's ask, cmux#53180): turned off keeps Ghostty's screen search.
+        self.historyFind = DesignSettings.shared.experiment("terminalHistoryFind") ? historyFind : nil
         blankWatch = TerminalBlankWatch(clock: blankClock)
         self.ownsGeometry = ownsGeometry
         ioMode = io.answersTerminalQueries ? GHOSTTY_SURFACE_IO_MANUAL_MIRROR : GHOSTTY_SURFACE_IO_MANUAL
@@ -194,10 +210,12 @@ public final class TerminalSession {
         let (outgoing, continuation) = AsyncStream<TerminalOutgoing>.makeStream(bufferingPolicy: .unbounded)
         input = TerminalInputSink(continuation: continuation)
 
-        view = TerminalHostView()
+        let hostView = TerminalHostView(initialFrame: initialFrame, initialScale: initialScale)
+        view = hostView
         echo = io.predictsEcho
-            ? TerminalEchoPredictor(engine: TerminalEchoPrediction(enabled: true, remote: true)) : nil
-        surfaceView = TerminalSurfaceView(io: ioMode, input: input, session: nil, prediction: echo?.engine)
+            ? TerminalEchoPredictor(engine: TerminalEchoPrediction(enabled: predictsLocalEcho, remote: true)) : nil
+        let surfaceRect = initialFrame.map { hostView.targetSurfaceFrame(for: $0.size) }
+        surfaceView = TerminalSurfaceView(io: ioMode, input: input, session: nil, prediction: echo?.engine, initialFrame: surfaceRect, initialScale: initialScale)
         surfaceView.bridge.takeUnretainedValue().installLinkFilter(nil)
         surfaceView.session = self
         surfaceView.ownsGeometry = ownsGeometry
@@ -206,14 +224,15 @@ public final class TerminalSession {
         find.target = self
         echo?.colors = { [weak self] in self?.theme?.colors ?? GhosttyRuntime.shared.themeColors }
         echo?.attach(to: surfaceView)
+        localEcho?.adopt(self)
 
         writerTask = Task.detached(priority: .userInitiated) { [io, weak self] in
             for await item in outgoing {
                 switch item {
                 case .bytes(let data):
                     await io.write(data)
-                case .filePaste(let pasteboard):
-                    do { try await io.pasteFiles(pasteboard) }
+                case .filePaste, .filePasteEncoding:
+                    do { try await io.pasteFiles(item.filePaste()) }
                     catch {
                         if Task.isCancelled { return }
                         await self?.filePasteFailed()
@@ -226,16 +245,14 @@ public final class TerminalSession {
                     await io.takeOverSize(setLatest: setLatest)
                 case .reconnect:
                     await io.reconnectRequested()
-                case .resync:
-                    await io.resyncRequested()
+                case .resync(let reason):
+                    await io.resyncRequested(reason: reason)
                 }
             }
         }
 
         eventsTask = Self.consume(io.events, probeSource: io.typingProbeSource, changes: frameChanges, for: self)
-        // The first grid report fired inside the surface init, before
-        // `session` was set; report it now.
-        surfaceView.updateSurfaceSize(forceReport: true)
+        // Defer first grid report until the view is shown with valid non-zero target layout bounds.
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { traceSurfaceCreated(io: io) }
         #endif
@@ -316,6 +333,9 @@ public final class TerminalSession {
     public var linkPointerStateForTesting: (wrapped: String?, pointingHand: Bool) {
         (surfaceView.linkPointer.wrapped?.text, surfaceView.cursor == .pointingHand)
     }
+
+    /// The viewport rows a wrapped link's underlines are drawn on.
+    public var linkUnderlineRowsForTesting: [Int] { surfaceView.linkPointer.underlinedRowsForTesting }
     #endif
 
     /// Activates `text` as a Cmd-click on a link Ghostty detected does (its `open_url` action).
@@ -425,7 +445,11 @@ public final class TerminalSession {
     public func shownFrameInBackground(maxPixelSize: CGFloat = 480) async -> CGImage? {
         switch frameHold.heldFrame {
         case nil:
-            return await snapshotInBackground(maxPixelSize: maxPixelSize)
+            if let image = await snapshotInBackground(maxPixelSize: maxPixelSize) { return image }
+            // Its frame was purged while it was hidden: the picture taken as it paused.
+            guard let picture = surfaceView.pausedPicture else { return nil }
+            guard CGFloat(max(picture.width, picture.height)) > maxPixelSize else { return picture }
+            return await Task.detached(priority: .utility) { TerminalSnapshotRenderer.render(picture, maxPixelSize: maxPixelSize) }.value
         case .image(let image)?:
             guard CGFloat(max(image.width, image.height)) > maxPixelSize else { return image }
             return await Task.detached(priority: .utility) {
@@ -448,16 +472,16 @@ public final class TerminalSession {
         view.onClose = nil
         onClose?()
         surfaceView.clipboardRequests.cancelPendingWrite()
-        surfaceView.cancelGridReport()
-        eventsTask?.cancel()
-        eventsTask = nil
+        eventsTask?.cancel(); eventsTask = nil
+        writerTask?.cancel(); writerTask = nil
         closeCancels.forEach { $0.cancel() }
         closeCancels = []
         input.finish()
-        frameHold.end() // a held frame has no time limit: it goes with the session, not with the object
+        frameHold.end()
         blankWatch.cancel()
         echo?.close()
         surfaceView.removeFromSuperview()
+        surfaceView.tearDownSurface()
     }
 
     // MARK: Events
@@ -542,26 +566,26 @@ public final class TerminalSession {
             await applyCanonicalGrid(TerminalGridSize(columns: columns, rows: rows))
         case .exited:
             model.hasExited = true
+            frameHold.end()
         case .status(let status):
             model.connection = status
             model.hasExited = status == .exited
+            if status == .exited { frameHold.end() }
             surfaceView.updateReflowPreview()
             view.showStatus(status)
-            // A disconnected or exited view no longer knows who sets the grid; the next link says
-            // again. A connected one shows what its link said while it attached.
-            if status != .connected { linkSizedFor = nil }
-            view.showSizedFor(status == .connected ? linkSizedFor : nil)
+            view.showSizedFor(sizing.linkChanged(connected: status == .connected))
+        case .screenDigest(let digest):
+            await digestRepair.check(digest, in: self)
         case .sizedFor(let sizedFor):
-            // Kept even before the link is connected: a restored tab or a re-attach can get its size
-            // state before the replay connects it, and the daemon sends it again only when it changes.
-            linkSizedFor = sizedFor
-            view.showSizedFor(model.connection == .connected ? sizedFor : nil)
+            view.showSizedFor(sizing.noticed(sizedFor, connected: model.connection == .connected))
+        case .sizeSharing(let sharing):
+            sizing.shared(sharing, connected: model.connection == .connected)
         }
     }
 
     /// Take over ("Sized for" chip): this view sets the grid, always with a new claim; under a
     /// policy that picks by size the terminal becomes last active first.
-    func takeOverSize(setLatest: Bool) {
+    public func takeOverSize(setLatest: Bool) {
         input.takeOverSize(setLatest: setLatest)
     }
 
@@ -572,25 +596,11 @@ public final class TerminalSession {
         input.reconnect()
     }
 
-    /// Locks the live mirror to the owner's grid in stream order: the lock
-    /// is queued on the output lane behind every chunk received before this
-    /// event, so Ghostty reflows the same screen the owner reflowed. Every
-    /// `.resize` applies; the event is the PTY's size at this point in the
-    /// stream.
-    private func applyCanonicalGrid(_ grid: TerminalGridSize) async {
-        if canonicalGrid != grid { echo?.gridChanged() }
-        canonicalGrid = grid
-        surfaceView.applyAnnouncedGrid(grid)
-    }
-
-    /// Ghostty has no reset API, so a new replay goes into a new surface
-    /// that takes the old one's place (cmux-tui-contract.md 3.2).
     private func swapSurface() {
-        let old = surfaceView
-        old.clipboardRequests.cancelPendingWrite()
-        old.cancelGridReport() // detached: its waiting grid is not this session's any more
+        let old = surfaceView; old.clipboardRequests.cancelPendingWrite(); old.cancelGridReport(); old.flushRevealRedraws()
         let wasFirstResponder = old.isFirstResponder
-        let fresh = TerminalSurfaceView(io: ioMode, input: input, session: self, prediction: echo?.engine)
+        let reuseFrame: NSRect? = old.frame.width >= 1 && old.frame.height >= 1 ? old.frame : nil
+        let fresh = TerminalSurfaceView(io: ioMode, input: input, session: self, prediction: echo?.engine, initialFrame: reuseFrame, initialScale: old.resolvedBackingScale)
         swappedSurfaces += 1
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { traceSurfaceSwapped(fresh) }
@@ -603,14 +613,13 @@ public final class TerminalSession {
         fresh.bridge.takeUnretainedValue().linkFilter.setWorkingDirectory(model.workingDirectory)
         view.install(fresh)
         echo?.attach(to: fresh)
-        frameHold.begin(old: old, fresh: fresh, in: view) // no empty frame until the fresh one draws (cx-6so.23)
+        frameHold.begin(old: old, fresh: fresh, in: view)
         applyTheme(to: fresh, clearing: false, animated: false)
-        TerminalFontScale(old).carry(to: fresh) // after the theme: its config update can reset the size
-        // Nothing was parsed into the fresh surface yet: no drain needed.
+        TerminalFontScale(old).carry(to: fresh)
+        old.tearDownSurface()
         if let canonicalGrid { fresh.applyAnnouncedGrid(canonicalGrid) }
         if wasFirstResponder { FocusRoute(.system, "a terminal surface swapped").moveKeyboard(in: fresh.window, to: fresh) }
         surfaceHasContent = false
-        // The fresh surface has no search; an open find bar searches it again.
         find.surfaceReplaced()
     }
 
@@ -642,7 +651,7 @@ public final class TerminalSession {
 
     func noteLocalHistoryMismatch() {
         localHistoryMismatches += 1
-        input.resync()
+        input.resync(.localHistoryMismatch)
     }
 
     func surfaceDidGainFocus() {

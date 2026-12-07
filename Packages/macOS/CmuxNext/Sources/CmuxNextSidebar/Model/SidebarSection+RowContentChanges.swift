@@ -47,10 +47,14 @@ nonisolated extension SidebarSection {
     }
 
     /// Whether `after` is `before`'s row in the same place: the same workspace on the same machine, archived alike,
-    /// in the same row state or its create's stand-in turned live (a placeholder or a saved row turning live
-    /// swaps every row at once and lays the list out, as before).
+    /// in the same row state, its create's stand-in turned live, or a saved launch-snapshot row (`.stale`) turned
+    /// live. A relaunch draws the stale rows first; when the daemon's live tree lists the same rows, each one is
+    /// patched in place, so the cached first frame stays and only rows whose content changed draw again. Leo,
+    /// 2026-11-28: "first frame is good, second frame ruins it, then the settled frame is the same as the first frame
+    /// so you shouldnt have torn down dfuring second frame." A placeholder turning live still lays the list out: it
+    /// draws a bar, not the row.
     private static func keepsPlace(_ before: SidebarWorkspace, _ after: SidebarWorkspace) -> Bool {
         before.id == after.id && before.machineID == after.machineID && before.isArchived == after.isArchived
-            && (before.rowState == after.rowState || before.rowState == .creating && after.rowState == .live)
+            && (before.rowState == after.rowState || (before.rowState == .creating || before.rowState == .stale) && after.rowState == .live)
     }
 }

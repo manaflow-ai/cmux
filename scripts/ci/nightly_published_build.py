@@ -9,7 +9,7 @@ PR comments, outside the push group. Main's nightly, RC and manual nightly-next 
 in their own run, from the same record of that run's own jobs.
 
     nightly_published_build.py pack
-        NEEDS (toJSON(needs)), RUN_ID, RUN_ATTEMPT, SHA, SIGN_STAGE: writes the record to RECORD_FILE, for this run's
+        NEEDS (toJSON(needs)), RUN_ID, RUN_ATTEMPT, SHA: writes the record to RECORD_FILE, for this run's
         nightly-published-build-<attempt> artifact, and prints the dispatch input: this run's id and attempt.
     nightly_published_build.py source
         SOURCE (the dispatch input): writes the run and attempt to check to GITHUB_OUTPUT (none for an input
@@ -19,7 +19,7 @@ in their own run, from the same record of that run's own jobs.
         push or manual run of this repository's nightly.yml on nightly-next.
     nightly_published_build.py outputs
         SOURCE and RECORD_FILE (the checked run's artifact), or with no SOURCE: NEEDS, RUN_ID, RUN_ATTEMPT,
-        SHA, SIGN_STAGE: writes the record to GITHUB_OUTPUT.
+        SHA: writes the record to GITHUB_OUTPUT.
 
 Anyone who may dispatch the workflow writes the input, and the tail checks out the record's build commit
 with the Sparkle key and release credentials. So the input names only the run, the API confirms what that
@@ -47,11 +47,13 @@ FIELDS = {
 }
 # push_clean: no job this one needs failed or was cancelled. In the dispatched run, close-nightly-failure-issue
 # cannot see the run that published, whose own failed build (a recovered build published after it) reports.
-# sign_stage: a nightly-next sign run (nightly_next_sign_stage) published, so its tail run keeps the dSYMs and the
-# sign group frees at the feed. A record of an older run has no sign_stage, and reads as "".
-RUN_FIELDS = ("source_run", "source_attempt", "source_sha", "publish_result", "push_clean", "sign_stage")
+RUN_FIELDS = ("source_run", "source_attempt", "source_sha", "publish_result", "push_clean")
 NAMES = RUN_FIELDS + tuple(prefix + name for prefix, names in FIELDS.values() for name in names)
-OPTIONAL = {"sign_stage"}
+# one_pkg: nightly-next-one built and uploaded the .pkg itself, so the tail's nightly-next-pkg job does not run.
+# Optional: a record written before it existed is still valid and reads "" (the tail job builds the .pkg).
+OPTIONAL = ("one_pkg",)
+# A record written before the sign stage was deleted may still carry sign_stage; nothing reads it.
+LEGACY = {"sign_stage"}
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -59,12 +61,11 @@ SHA = re.compile(r"[0-9a-f]{40}")
 ONE_JOB = "nightly-next-one"
 
 
-def record(needs: dict, run_id: str, attempt: str, sha: str, sign_stage: str = "") -> dict[str, str]:
+def record(needs: dict, run_id: str, attempt: str, sha: str) -> dict[str, str]:
     one = needs.get(ONE_JOB) or {}
     if one.get("result") not in (None, "", "skipped"):
         needs = {**needs, "publish-nightly": one, "build-nightly-app": one}
     out = {"source_run": run_id, "source_attempt": attempt, "source_sha": sha,
-           "sign_stage": "true" if sign_stage == "true" else "",
            "publish_result": str((needs.get("publish-nightly") or {}).get("result") or ""),
            "push_clean": "false" if any((job or {}).get("result") in ("failure", "cancelled")
                                         for job in needs.values()) else "true"}
@@ -72,6 +73,7 @@ def record(needs: dict, run_id: str, attempt: str, sha: str, sign_stage: str = "
         outputs = (needs.get(job) or {}).get("outputs") or {}
         for name in names:
             out[prefix + name] = str(outputs.get(name) or "")
+    out["one_pkg"] = str(((needs.get(ONE_JOB) or {}).get("outputs") or {}).get("pkg") or "")
     # nightly-next-one's notes start from the live feed's published commit (publish-prepare-release-notes.sh):
     # the next run's decide can read the release body before the previous run's tail rewrote it.
     from_feed = str(((needs.get("publish-nightly") or {}).get("outputs") or {}).get("published_sha") or "")
@@ -89,13 +91,13 @@ def comments(rec: dict[str, str]) -> bool:
 
 
 def valid(rec: dict) -> bool:
-    return (isinstance(rec, dict) and set(NAMES) - OPTIONAL <= set(rec) <= set(NAMES) and all(isinstance(v, str) for v in rec.values())
+    return (isinstance(rec, dict) and set(NAMES) <= set(rec) <= set(NAMES) | LEGACY | set(OPTIONAL) and all(isinstance(v, str) for v in rec.values())
             and rec["source_run"].isdigit() and rec["source_attempt"].isdigit() and bool(SHA.fullmatch(rec["source_sha"])))
 
 
 def from_env() -> dict[str, str]:
     return record(json.loads(os.environ.get("NEEDS") or "{}"), os.environ["RUN_ID"], os.environ["RUN_ATTEMPT"],
-                  os.environ["SHA"], os.environ.get("SIGN_STAGE", ""))
+                  os.environ["SHA"])
 
 
 def pack() -> int:
@@ -178,7 +180,7 @@ def write_outputs() -> int:
     else:
         rec, cross_run = from_env(), ""
         comment = comments(rec)  # nightly-next comments its PRs from the run that published
-    values = {name: rec.get(name, "") for name in NAMES}
+    values = {name: rec.get(name, "") for name in NAMES + OPTIONAL}
     values.update(cross_run=cross_run, comment="true" if comment else "false")
     # publish-nightly's downloads is a Markdown list: a value with a newline goes in a delimited block.
     delimiter = f"EOF_{secrets.token_hex(16)}"

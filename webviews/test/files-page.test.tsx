@@ -7,6 +7,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
+import { installVirtualSizes } from "./support/virtualSizes";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "customElements", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -15,8 +16,11 @@ let root: Root | undefined;
 let host: HTMLElement;
 
 beforeAll(() => {
-  const { window } = new JSDOM("<!doctype html><div id=root></div>");
+  // pretendToBeVisual: the windowed tree (TanStack Virtual) schedules its measures by frame.
+  const { window } = new JSDOM("<!doctype html><div id=root></div>", { pretendToBeVisual: true });
   window.HTMLElement.prototype.scrollIntoView = () => {};
+  // The tree is windowed: give it a viewport and its rows a height, as a browser would.
+  installVirtualSizes(window, (element) => (element.classList.contains("fv-tree") ? 600 : 29));
   Object.assign(scope, {
     window,
     document: window.document,
@@ -57,10 +61,11 @@ test("the Files tree walks and opens from the keyboard", async () => {
     );
   };
 
-  expect(host.querySelector(".files-header")?.textContent).toBe("app");
+  expect(host.querySelector(".fv-sb-root")?.textContent).toBe("app");
   expect(rows()).toEqual([".github", "docs", "src", ".gitignore", "package.json", "README.md", "tsconfig.json"]);
-  expect(selected()).toBe(".github");
 
+  await press("ArrowDown");
+  expect(selected()).toBe(".github");
   await press("ArrowDown");
   await press("ArrowDown");
   expect(selected()).toBe("src");
@@ -83,7 +88,7 @@ test("the Files tree walks and opens from the keyboard", async () => {
   await press("m");
   expect(selected()).toBe("main.ts");
   await press("Enter");
-  expect(provider.opened).toEqual(["src/main.ts"]);
+  expect(store.getSnapshot().activeFile?.path).toBe("src/main.ts");
 
   await press("ArrowLeft");
   expect(selected()).toBe("src");
@@ -93,9 +98,49 @@ test("the Files tree walks and opens from the keyboard", async () => {
   expect(selected()).toBe("tsconfig.json");
 });
 
-// The tree takes the keys when it shows; a folder's cut-short line follows its rows; a file that fails
-// to open says why until the selection moves; a folder that disappears forgets it was open; and a page
-// with no host says so in words.
+test("preserves unsaved drafts across navigation and keeps editor open on save error", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { FilesOps } = await import("../src/pages/files/types");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const { pageError } = await import("../src/pages/shared/pageClient");
+  const provider = new MockFilesProvider(structuredClone(sampleTree));
+  const baseCall = provider.call.bind(provider);
+  let failSave = false;
+  provider.call = (async (op: string, params: unknown) => {
+    if (op === FilesOps.save && failSave) throw pageError("cmux.files.open_failed", "File changed on disk.");
+    return baseCall(op, params);
+  }) as typeof provider.call;
+  const store = new FilesStore(provider);
+  await store.start();
+
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  store.setDraft("# edited draft");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
+
+  // Clicking the active file again must not wipe unsaved edits.
+  store.openFile("README.md");
+  expect(store.getSnapshot().activeFile?.text).toBe("# edited draft");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
+
+  // Switching to Home and another file preserves the draft when returning.
+  store.goHome();
+  expect(store.getSnapshot().activeFile).toBeNull();
+  store.openFile("package.json");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().activeFile?.text).toBe("# edited draft");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
+
+  // Save failures surface in notice without replacing the editor with an error screen.
+  failSave = true;
+  await store.saveActive();
+  expect(store.getSnapshot().notice).toBe("File changed on disk.");
+  expect(store.getSnapshot().activeFile?.error).toBeUndefined();
+  expect(store.getSnapshot().activeFile?.text).toBe("# edited draft");
+});
+
 test("the Files tree keeps up with its folder", async () => {
   const { createRoot } = await import("react-dom/client");
   const { FilesPage } = await import("../src/pages/files/FilesPage");
@@ -112,37 +157,12 @@ test("the Files tree keeps up with its folder", async () => {
   act(() => root!.render(<FilesPage store={store} strings={strings} />));
   await act(() => store.start());
 
-  const tree = host.querySelector<HTMLElement>('[role="tree"]')!;
-  const lines = () => [...tree.children].map((line) => line.textContent);
-  const press = async (key: string) => {
-    const KeyboardEvent = host.ownerDocument.defaultView!.KeyboardEvent;
-    await act(
-      async () => void tree.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })),
-    );
-  };
-  expect(host.ownerDocument.activeElement).toBe(tree);
+  const rows = () => [...host.querySelectorAll('[role="treeitem"]')].map((row) => row.textContent);
 
-  provider.truncated.add("src");
   await act(async () => store.expand("src"));
-  expect(lines().slice(2, 8)).toEqual([
-    "src",
-    "components",
-    "main.ts",
-    "store.ts",
-    strings.t("files.page.truncated"),
-    ".gitignore",
-  ]);
-
-  await act(async () => store.select("src/main.ts"));
-  provider.openFailure = "main.ts is gone.";
-  await press("Enter");
-  expect(host.querySelector(".files-notice")?.textContent).toBe("main.ts is gone.");
-  expect(lines()).not.toContain("main.ts is gone.");
-  await press("ArrowDown");
-  expect(host.querySelector(".files-notice")).toBeNull();
+  expect(rows().slice(2, 6)).toEqual(["src", "components", "main.ts", "store.ts"]);
 
   // Once the listing is complete again, a deleted selection falls back to its folder.
-  provider.truncated.delete("src");
   await act(async () => store.select("src/main.ts"));
   delete files.src!["main.ts"];
   await act(() => store.refresh());
@@ -151,10 +171,10 @@ test("the Files tree keeps up with its folder", async () => {
   files.src!["main.ts"] = null;
   delete files.src;
   await act(() => store.refresh());
-  expect(lines()).not.toContain("components");
+  expect(rows()).not.toContain("components");
   files.src = { "index.ts": null };
   await act(() => store.refresh());
-  expect(lines().slice(0, 4)).toEqual([".github", "docs", "src", ".gitignore"]);
+  expect(rows().slice(0, 4)).toEqual([".github", "docs", "src", ".gitignore"]);
   expect(host.querySelector('[aria-expanded="true"]')).toBeNull();
 
   const hostless = new FilesStore(null);

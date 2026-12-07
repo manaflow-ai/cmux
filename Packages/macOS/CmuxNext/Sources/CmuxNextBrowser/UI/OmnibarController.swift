@@ -27,6 +27,14 @@ import Foundation
     private(set) weak var preloader: (any BrowserOmniboxPreloading)?
     /// The last request sent: an unchanged one (a caret move, a hover) is not sent again.
     private(set) var lastPreload: OmnibarPreloadRequest?
+    /// What the tab answered for `lastPreload` (`debug.omnibar`'s `preload`).
+    private(set) var lastPreloadAction: OmniboxPreloadAction?
+    /// The last end sent: the opened URL and whether the predictor learned from it (`debug.omnibar`).
+    private(set) var lastPreloadEnd: (opened: URL?, learn: Bool)?
+    /// The bound tab's last navigation timing read, as JSON (`debug.omnibar`'s `page_timing`).
+    var debugPageTiming: String?
+    /// A `page_timing` read runs: one at a time, so an older read never lands after a newer one.
+    var debugPageTimingReading = false
 
     /// The omnibar now belongs to `tab`'s page: the page it leaves forgets an edit in progress unlearned.
     func setPreloader(_ tab: (any BrowserOmniboxPreloading)?) {
@@ -34,6 +42,7 @@ import Foundation
         if lastPreload != nil { preloader?.omniboxPreloadEnded(opened: nil, learn: false) }
         lastPreload = nil
         preloader = tab
+        debugPageTiming = nil
     }
 
     /// True while the applier writes: field notifications are its echo.
@@ -133,12 +142,16 @@ import Foundation
     /// query's last delivery reached the reducer.
     var pendingQuery: Task<Void, Never>? { queryTask }
 
+    /// Optional input-aware resolver override (lets `AddressBarView` skip synchronous Chromium extension
+    /// keyword lookups on inputs that cannot start a keyword session, such as focus or page URL updates).
+    var resolverForInput: ((OmnibarInput) -> OmniboxResolver)?
+
     @discardableResult
     private func step(_ input: OmnibarInput) -> Bool {
         probe?("step.begin")
         defer { probe?("step.end") }
         let popupWasOpen = state.isPopupOpen
-        let transition = OmnibarReducer.reduce(state, input, resolver: resolver())
+        let transition = OmnibarReducer.reduce(state, input, resolver: resolverForInput?(input) ?? resolver())
         #if DEBUG
         let next = transition.state
         note("\(Self.traceLabel(input)) -> \(next.phase) elided \(next.elided) \(next.fieldText.debugDescription) \(next.edit.selection)")
@@ -162,6 +175,7 @@ import Foundation
         if let ending = OmnibarPreloadRequest.ending(effects, input: input, popupWasOpen: popupWasOpen) {
             if lastPreload != nil || ending.opened != nil {
                 preloader.omniboxPreloadEnded(opened: ending.opened, learn: ending.learn)
+                lastPreloadEnd = ending
             }
             lastPreload = nil
             return
@@ -175,7 +189,7 @@ import Foundation
         }
         guard let request = OmnibarPreloadRequest.current(state), request != lastPreload else { return }
         lastPreload = request
-        preloader.omniboxPreload(text: request.text, matches: request.matches)
+        lastPreloadAction = preloader.omniboxPreload(text: request.text, matches: request.matches)
     }
 
     private func run(_ effect: OmnibarEffect) {

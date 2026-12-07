@@ -6,14 +6,15 @@ public import AppKit
 /// A layout change whose end is known when it starts (a split, a close, a zoom, an unzoom) shows in one commit: every
 /// pane takes its new frame, and every pane's content its new size, in one presented frame. A view that draws in this
 /// process lays out in that frame's pass and needs none of this. A producer on another thread or in another process
-/// draws its new size some refreshes after it hears it, so the commit tells it the size ahead and waits for it, for a
-/// bounded number of refreshes (`ScreenContentView.commitBound`). A producer that is still not ready then is late:
-/// its pane shows its own ground over its content area, never the producer's old picture at the new size, until the
-/// producer reports.
+/// draws its new size some refreshes after it hears it, so the commit tells it the size ahead. One that reports at once
+/// trails its pane (a Chromium page since 2026-11-28: no resize waits). One that reports later holds the commit at most
+/// `ScreenContentView.commitBound` refreshes; still not ready then, it is late: its pane shows its own ground over its
+/// content area, never the producer's old picture at the new size, until it reports.
 ///
 /// The pane's layout asks the pane's content for its surfaces in the change's own turn
 /// (`NSView.paneCommitSurfaces()`): the content's root view when it is one, else the surfaces the root names
-/// (``PaneCommitSurfaceHosting``). It walks no view tree, so a view the root does not name takes no part.
+/// (``PaneCommitSurfaceHosting``), else those of the top view of the root's content area (a browser's chrome, which
+/// names its shown page). It walks no view tree, so a view none of them names takes no part.
 ///
 /// A surface that hides or leaves its pane while it still owes a report calls `ready` then: it will not draw, and its
 /// pane shows its ground until every report it is owed came, or until its next commit finds the surface gone.
@@ -28,23 +29,27 @@ public protocol PaneCommitSurface: NSView {
     ///
     /// - Parameters:
     ///   - change: How much larger the view is in the commit.
-    ///   - ready: Call it once, on the main actor, when a picture drawn for the new size shows in a commit made from
-    ///     then on; in this call when one already does.
+    ///   - ready: Call it once, on the main actor: when a picture drawn for the new size shows in a commit made from
+    ///     then on, or in this call (one already shows, or the surface trails its pane, as a Chromium page does).
     func commitWillResize(by change: CGSize, ready: @escaping @MainActor () -> Void)
 }
 
 public extension NSView {
     /// The ``PaneCommitSurface``s of this view as the root of a pane's content: the view itself when it is one, else
-    /// the ones it names (``PaneCommitSurfaceHosting``), and none for any other view. A hidden view has none: it draws
-    /// nothing and takes its size when it shows.
+    /// the ones it names (``PaneCommitSurfaceHosting``), else those of the top view that fills its content area
+    /// (``paneCommitMotionTop``: the app's pane content puts a browser's chrome there), and none for any other view.
+    /// A hidden view has none: it draws nothing and takes its size when it shows.
     ///
     /// No walk of the subtree: a layout change asks each resized pane once, in its own turn, and a pane with no
-    /// surface costs two casts there.
+    /// surface costs a few casts and one look at its content area's views there.
     ///
     /// - Returns: The surfaces that take part in the pane's next commit.
     func paneCommitSurfaces() -> [any PaneCommitSurface] {
         guard !isHidden else { return [] }
         if let surface = self as? any PaneCommitSurface { return [surface] }
-        return (self as? any PaneCommitSurfaceHosting)?.commitSurfaces ?? []
+        if let hosting = self as? any PaneCommitSurfaceHosting { return hosting.commitSurfaces }
+        guard let top = paneCommitMotionTop, top !== self else { return [] }
+        if let surface = top as? any PaneCommitSurface { return [surface] }
+        return (top as? any PaneCommitSurfaceHosting)?.commitSurfaces ?? []
     }
 }

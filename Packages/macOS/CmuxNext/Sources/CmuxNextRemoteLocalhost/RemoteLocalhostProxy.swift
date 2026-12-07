@@ -28,15 +28,20 @@ public final class RemoteLocalhostProxy: Sendable {
         public var opener: any LoopbackTunnelOpening
         /// Whether non-loopback proxy targets may connect from this Mac.
         public var allowsDirectDestinations: Bool
+        /// Whether every target, not only loopback, opens a tunnel to the machine (the Cloud's browser): the
+        /// machine resolves the name and connects, and this Mac never does.
+        public var tunnelsEveryHost: Bool
 
         public init(
             machineName: String,
             opener: any LoopbackTunnelOpening,
-            allowsDirectDestinations: Bool = true
+            allowsDirectDestinations: Bool = true,
+            tunnelsEveryHost: Bool = false
         ) {
             self.machineName = machineName
             self.opener = opener
             self.allowsDirectDestinations = allowsDirectDestinations
+            self.tunnelsEveryHost = tunnelsEveryHost
         }
     }
 
@@ -250,13 +255,6 @@ public final class RemoteLocalhostProxy: Sendable {
             return username
         }
         return ProxyCredential(username: username, password: secret)
-    }
-
-    /// Drops `machine`'s route; its store gets `407` until registered again.
-    public func removeRoute(for machine: String) {
-        state.withLock { state in
-            if let username = state.usernames[machine] { state.routes[username] = nil }
-        }
     }
 
     public func stop() {

@@ -24,6 +24,8 @@ import {
   MARKDOWN_RUN_ALL_OP,
   MARKDOWN_RUN_BLOCK_OP,
   MARKDOWN_SELECTION_OP,
+  MARKDOWN_ANNOTATE_OP,
+  MARKDOWN_ANNOTATIONS_STREAM,
   MARKDOWN_SET_TABLE_WIDTHS_OP,
   resolveImageURL,
 } from "./host";
@@ -32,7 +34,10 @@ import { LinkRouter } from "./linkRouter";
 import { LinkResolver, type ResolvedLink } from "./links";
 import { htmlPreview } from "./htmlPreview";
 import { MarkdownPage } from "./MarkdownPage";
+import { MarkdownAnnotations, type MarkdownAnnotationHost } from "./MarkdownAnnotations";
+import { receiveFileAnnotations, refuseFileAnnotation } from "./fileAnnotationStore";
 import { LinkOverlays } from "./overlays";
+import { Outline } from "./outline";
 import { MarkdownStore } from "./store";
 import type { ReadingSettingsActions } from "./ReadingSettings";
 import { MARKDOWN_READING, bindMarkdownLook, markdownCodeTheme } from "./settings";
@@ -180,7 +185,7 @@ function editorHost(
       return highlighter.tokens(code, language, refresh);
     },
     renderDiagram(language, source, target) {
-      renderDiagram(libraries, language, source, target, strings.t(L.diagramFailed));
+      renderDiagram(libraries, language, source, target, strings.t(L.diagramFailed), strings.t(L.diagramUnavailable));
     },
     label: (key) => strings.t(LABELS[key]),
     // A Run button's click sends its block to a new terminal in the file's repository.
@@ -286,15 +291,30 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
     afterShow: (run) => requestAnimationFrame(() => run()),
   });
   const host = editorHost(store, client, strings, resolver, (href) => void router.follow(href));
+  // The outline rail: a heading there scrolls through the router's `#heading` path, as an anchor link.
+  const outline = new Outline({
+    element: (pos) => editor?.headingElement(pos) ?? null,
+    scroller,
+    go: (slug) => void router.follow(`#${slug}`),
+  });
   const find = bindMarkdownFind(store, scroller);
   // A callback ref: React calls it with the element on mount and null on unmount.
+  // The chats' annotations made in the shown file: the host's stream for that file.
+  const annotationHost = markdownAnnotationHost(
+    client,
+    () => editor,
+    scroller,
+    () => store.getState().config?.path,
+  );
   // Another document (a link, back, a reload from disk) brings its own comments in its config.
   let shownConfig = store.getState().config;
   store.subscribe(() => {
     const next = store.getState().config;
     if (next === shownConfig) return;
+    const opened = next?.path !== shownConfig?.path;
     shownConfig = next;
     editor?.setComments(parseComments(next?.comments));
+    if (opened) annotationHost.follow(next?.path);
   });
   const editorRef = (element: HTMLDivElement | null) => {
     if (!element) {
@@ -311,6 +331,7 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
       readOnly: store.getState().readOnly,
       onUserEdit: () => store.edited(),
       onRunnable: (runnable) => store.setRunnable(runnable),
+      onOutline: (headings) => outline.setHeadings(headings),
     });
     editor = next;
     void next.create().then(() => {
@@ -402,7 +423,10 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
         reading={readingActions(store, zoom)}
         onRunAll={client ? () => runAll(store, client, editor) : undefined}
         find={find}
+        outline={outline}
+        onPrint={printDocument}
       />
+      <MarkdownAnnotations host={annotationHost} strings={strings} />
     </UiProvider>,
   );
   void store.start();
@@ -461,6 +485,15 @@ function bindMarkdownFind(store: MarkdownStore, scroller: () => HTMLElement | nu
   return find;
 }
 
+/**
+ * Print or Save as PDF (the toolbar's Print): the system print panel
+ * over the rendered document; `@media print` in styles.css leaves out the toolbar, the outline
+ * rail and every overlay. The host answers a page's window.print() (PageOpenPanel's print hook).
+ */
+function printDocument(): void {
+  window.print();
+}
+
 /** `text` as JSON, null when it is not. */
 function parseJSON(text: string | undefined): unknown {
   try {
@@ -468,4 +501,50 @@ function parseJSON(text: string | undefined): unknown {
   } catch {
     return null;
   }
+}
+
+/** What the page's annotations need (MarkdownAnnotations.tsx): the rich editor's document, and the
+ *  host, which hands each change to the chat that opened the file and streams the chats' list for the
+ *  shown file. With no host (the dev route) the page plays the chat: its changes come straight back. */
+function markdownAnnotationHost(
+  client: PageClient | null,
+  editor: () => MarkdownEditor | null,
+  scroller: () => HTMLElement | null,
+  path: () => string | undefined,
+): MarkdownAnnotationHost & { follow(path: string | undefined): void } {
+  let local: { id: string }[] = [];
+  // The stream of the file shown now, until another file opens.
+  let stop: Promise<() => void> | undefined;
+  return {
+    root: () => editor()?.editorView()?.dom ?? null,
+    scroller,
+    path,
+    lines: () => editor()?.selectionQuote() ?? null,
+    follow(shown) {
+      // Another file: the copy starts empty, and the host's stream for that file fills it at once.
+      receiveFileAnnotations({ annotations: [] }, shown);
+      void stop?.then((end) => end());
+      stop = undefined;
+      if (!client || !shown) return;
+      stop = client
+        .subscribe(MARKDOWN_ANNOTATIONS_STREAM, (value) => {
+          if (path() === shown) receiveFileAnnotations(value, shown);
+        })
+        .catch(() => () => undefined);
+    },
+    annotate(change) {
+      if (client) {
+        const id = change.op === "remove" ? change.id : change.annotation.id;
+        void client.call(MARKDOWN_ANNOTATE_OP, { change }).catch(() => refuseFileAnnotation(id));
+        return;
+      }
+      if (change.op === "remove") local = local.filter((item) => item.id !== change.id);
+      else if (change.op === "send") local = local.filter((item) => item.id !== change.annotation.id);
+      else
+        local = local.some((item) => item.id === change.annotation.id)
+          ? local.map((item) => (item.id === change.annotation.id ? change.annotation : item))
+          : [...local, change.annotation];
+      queueMicrotask(() => receiveFileAnnotations({ annotations: local }, path()));
+    },
+  };
 }

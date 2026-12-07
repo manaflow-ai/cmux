@@ -1,7 +1,10 @@
 // l10n-allow-file: test fixture prompts, replies and commands, not shipped UI.
-// The direct client must shape the same substantive answer before a tool whether the turn is live,
-// settled in place, or reconstructed from a cold attach. The table case is Leo's regression shape;
-// the one-sentence case makes sure a useful answer is not mistaken for tool narration.
+// The direct client must shape an answer before a tool the same way whether the turn is settled in
+// place or reconstructed from a cold attach. While live it stays in sight. Once the turn ends, a one-line
+// answer folds with the work (Lawrence, 2026-11-19: "in collapsed, literally everything but final
+// assistant message should be collapsed") and reads in place once the fold opens; the table case, Leo's
+// regression shape (#42279), stays beside the closed fold (Leo: "bro the text getting overly hidden bug
+// is here again"; #47642 had folded it).
 import { afterEach, expect, test } from "bun:test";
 import { AcpmuxDirectClient, type EventRecord } from "../src/agent-session/acpmux/direct";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
@@ -43,6 +46,7 @@ const record = (steps: Step[]): EventRecord[] =>
 const cases = [
   {
     name: "table",
+    kept: true,
     answer:
       "Small is slower because startup dominates.\n\n" +
       "| lane | time |\n| --- | ---: |\n| small | 14s |\n| huge | 3s |\n\n" +
@@ -50,14 +54,17 @@ const cases = [
   },
   {
     name: "short",
+    kept: false,
     answer: "Small is slower because startup dominates.",
   },
   {
     name: "gerund finding",
+    kept: false,
     answer: "Running two tasks is faster than one.",
   },
   {
     name: "narration with finding",
+    kept: false,
     answer: "Let me check the logs; the cache is stale.",
   },
 ] as const;
@@ -156,15 +163,15 @@ afterEach(() => {
 });
 
 for (const fixture of cases) {
-  test(`${fixture.name}: live, ended and cold reload keep the answer before the tool`, async () => {
+  test(`${fixture.name}: live shows the answer before the tool; ended and cold reload draw it the same way`, async () => {
     const ended = eventsFor(fixture.answer, true);
     const live = await connected(ended.slice(0, -1));
     expect(texts(view(live.rows()))).toContain(fixture.answer);
     live.daemon.push(ended.slice(-1));
     await new Promise((resolve) => setTimeout(resolve, 0));
     const settled = view(live.rows());
-    expect(texts(settled)).toContain(fixture.answer);
-    expect(texts(settled)).toContain("I sent the question.");
+    const closedTexts = fixture.kept ? [fixture.answer, "I sent the question."] : ["I sent the question."];
+    expect(texts(settled)).toEqual(closedTexts);
     expect(settled.flatMap((row) => row.items ?? []).some((item) => item.tool?.id === "ask-1")).toBe(false);
     const expanded = view(live.rows(), true);
     expect(texts(expanded).filter((text) => text === fixture.answer)).toHaveLength(1);
@@ -173,9 +180,9 @@ for (const fixture of cases) {
 
     const cold = await connected(ended);
     const reloaded = view(cold.rows());
-    expect(texts(reloaded)).toContain(fixture.answer);
-    expect(texts(reloaded)).toContain("I sent the question.");
+    expect(texts(reloaded)).toEqual(closedTexts);
     expect(reloaded.flatMap((row) => row.items ?? []).some((item) => item.tool?.id === "ask-1")).toBe(false);
+    expect(texts(view(cold.rows(), true))).toEqual([fixture.answer, "I sent the question."]);
     cold.client.close();
   });
 }

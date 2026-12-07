@@ -53,7 +53,8 @@ public struct DaemonCompatibility: Sendable, Equatable {
     public init?(refusal: DaemonError) {
         switch refusal {
         case .missingCapabilities(let names): missingRequired = names
-        case .unsupportedProtocol(let version): missingRequired = ["protocol \(version) (need 12)"]
+        case .unsupportedProtocol(let version): missingRequired = ["protocol \(version) (daemon too old)"]
+        case .appTooOld(let minimum): missingRequired = ["protocol \(minimum)+ (app too old)"]
         case .wrongApp(let app): missingRequired = ["app \(app) (need cmux-tui)"]
         default: return nil
         }

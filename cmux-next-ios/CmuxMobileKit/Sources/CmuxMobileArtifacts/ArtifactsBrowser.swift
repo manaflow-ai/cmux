@@ -149,12 +149,12 @@ public struct ArtifactsBrowser: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 6)
                             .frame(minHeight: 34)
-                            .background(Color.primary.opacity(state.filter == item ? 0.16 : 0.06), in: .capsule)
+                            .cmuxMobilePressBackground(Color.primary.opacity(state.filter == item ? 0.16 : 0.06), in: .capsule)
                             // 44 pt target around the 34 pt capsule.
                             .frame(minHeight: 44)
                             .contentShape(.rect)
                     }
-                    .buttonStyle(.cmuxPressFill)
+                    .buttonStyle(.cmuxPressFillInLabel)
                     .accessibilityAddTraits(state.filter == item ? .isSelected : [])
                 }
             }
@@ -267,6 +267,18 @@ struct ArtifactTile: View {
             }
         }
         .accessibilityElement(children: .combine)
+        // MEM-CAP: a lazy grid keeps a tile's state after it scrolls away, so each tile held its
+        // decoded picture for as long as the browser was open: 1,000 image tiles scrolled
+        // through held 1,000 pictures past the cache's 32 MB. A tile off screen lets its picture
+        // go (the cache keeps the recent ones, capped) and takes it back from the cache before it
+        // draws again, so the pictures held are the ones on screen plus the cache.
+        .onAppear {
+            if thumbnail == nil, artifact.kind != .link,
+               let cached = ArtifactThumbnail.cache.cached(artifact, scope: source.thumbnailCacheScope) {
+                thumbnail = cached
+            }
+        }
+        .onDisappear { thumbnail = nil }
         // Keyed as the cache is: a new order keeps the thumbnail, an edit makes a new one.
         .task(id: cacheTaskID) {
             guard artifact.kind != .link else { return }

@@ -50,11 +50,27 @@ const PROVIDER: &[&str] = &["cloud.provider.unavailable", "mutation.indeterminat
 /// `(op, class base, the op's own codes)`.
 const OPS: &[(&str, &[&str], &[&str])] = &[
     ("cloud.machine.list", READ, &[]),
+    ("cloud.machine.board", READ, &[]),
     ("cloud.machine.get", READ, &["cloud.machine.not_found"]),
     (
         "cloud.machine.create",
         MUTATION,
         &[
+            "cloud.machine.not_found",
+            "cloud.no_snapshot_configured",
+            "cloud.plan.required",
+            "cloud.quota.exceeded",
+            "cloud.rate_limited",
+            "cloud.size.locked",
+            "cloud.snapshot.not_found",
+        ],
+    ),
+    (
+        "cloud.machine.place",
+        MUTATION,
+        &[
+            "cloud.environment.not_found",
+            "cloud.machine.not_found",
             "cloud.no_snapshot_configured",
             "cloud.plan.required",
             "cloud.quota.exceeded",
@@ -190,10 +206,16 @@ const OPS: &[(&str, &[&str], &[&str])] = &[
         ],
     ),
     ("cloud.plan.get", READ, &[]),
-    ("cloud.billing.checkout", MUTATION, &[]),
+    ("cloud.allotment.get", READ, &["cloud.allotment.off"]),
+    ("cloud.allotment.set", MUTATION, &["cloud.allotment.off"]),
+    ("cloud.usage.current", READ, &[]),
+    ("cloud.billing.checkout", MUTATION, &["cloud.billing.off"]),
     ("cloud.shell.open", MUTATION, &["cloud.machine.not_found", "cloud.machine.paused"]),
     ("cloud.migration.status", READ, &[]),
     ("cloud.migration.start", MUTATION, &["cloud.migration.unavailable"]),
+    // A bounded capacity burst through the team's provider (#49766).
+    ("cloud.surge.preview", READ, &[]),
+    ("cloud.surge.create", MUTATION, &["cloud.surge.capacity", "cloud.surge.unavailable"]),
     // A VM calls these about itself; this server never does (listed so the
     // table is the whole CloudDO catalog).
     ("cloud.vm.self.get", VM_SELF, &["cloud.machine.not_found", "cloud.rate_limited"]),
@@ -208,6 +230,18 @@ const OPS: &[(&str, &[&str], &[&str])] = &[
             "idempotency.conflict",
             "owner.unreachable",
         ],
+    ),
+    // `cmux machine request` from the agent on the machine (agent-work-placement RFD 9, 13).
+    (
+        "cloud.vm.machine.request",
+        VM_SELF,
+        &["cloud.machine.not_found", "cloud.rate_limited", "validation.invalid"],
+    ),
+    // `cmux machine keep-warm` from the agent on the machine (RFD 0214 sections 9, 13).
+    (
+        "cloud.vm.machine.keep_warm",
+        VM_SELF,
+        &["cloud.machine.not_found", "cloud.rate_limited", "validation.invalid"],
     ),
     // The Native guest receiver (#28947): its network policy read and its
     // lifecycle report, which carries a revision.
@@ -228,6 +262,7 @@ const APPROVAL: &[&str] =
 /// `CLOUD_APPROVAL_OPS`).
 const APPROVAL_OPS: &[&str] = &[
     "cloud.machine.create",
+    "cloud.machine.place",
     "cloud.machine.resize",
     "cloud.machine.delete",
     "cloud.snapshot.create",
@@ -241,6 +276,7 @@ const APPROVAL_OPS: &[&str] = &[
 /// Ops whose provider call can fail for now or be cut off.
 const PROVIDER_OPS: &[&str] = &[
     "cloud.machine.create",
+    "cloud.machine.place",
     "cloud.machine.start",
     "cloud.machine.pause",
     "cloud.machine.resize",
@@ -265,6 +301,7 @@ const VM_LIMIT: &[&str] = &["cloud.quota.vm_limit"];
 /// Ops that start a machine for a member, which the spending cap refuses.
 const SPEND_CAP_OPS: &[&str] = &[
     "cloud.machine.create",
+    "cloud.machine.place",
     "cloud.machine.start",
     "cloud.snapshot.restore",
     "cloud.environment.build",

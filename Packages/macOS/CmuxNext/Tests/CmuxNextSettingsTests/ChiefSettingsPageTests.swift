@@ -1,7 +1,7 @@
 import CmuxNextSettings
 import Testing
 
-/// Settings has a Chief page (Leo 2026-10-20: "only having it as a popover is kind of crappy;
+/// Settings has a Chief page (Leo 2026-10-20: "only having it as a popover is kind of poor;
 /// there's a lot of settings you may or may not want for the chief"). It holds every Chief
 /// setting: the Chiefs list (each Chief's name, picture and backend), Chief Chat and Chief Pet.
 /// Before, they sat at the bottom of Agents, and the sidebar had no Chief entry.
@@ -11,9 +11,9 @@ struct ChiefSettingsPageTests {
     @Test func settingsHasAChiefPageWithEveryChiefSetting() throws {
         let categories = SettingsPageLayout().categories()
         let chief = try #require(categories.first { $0.spec.id == "chief" }, "the sidebar has a Chief entry")
-        // The pet card's one home is Personalization (its Chief part).
-        #expect(chief.spec.lead == [.chiefs, .voiceInput],
-                "the Chiefs list opens the page, then Voice input (only where home.voiceInput exists)")
+        // The Chief's look (the pet card) sits on the Chief page: Settings has no Personalization page.
+        #expect(chief.spec.lead == [.chiefs, .chiefPet, .voiceInput],
+                "the Chiefs list opens the page, then the Chief's look, then Voice input (only where home.voiceInput exists)")
         let rows = chief.groups.flatMap(\.rows)
         for key in Self.chiefRows { #expect(rows.contains(key), "\(key) is on the Chief page") }
     }

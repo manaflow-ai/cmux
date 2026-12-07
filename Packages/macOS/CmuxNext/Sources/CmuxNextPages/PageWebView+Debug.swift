@@ -34,7 +34,7 @@ extension PageWebView {
         });
         """
         // Whether a first click in an inactive window reaches this page (the view's own answer).
-        let firstMouse = JSONValue.bool(webView.acceptsFirstMouse(for: nil))
+        let firstMouse = JSONValue.bool(webViewIfLoaded?.acceptsFirstMouse(for: nil) ?? (descriptor.acceptsFirstMouse || engineOptions.acceptsFirstMouse))
         guard let text = await callPageFunction(script) as? String,
               case .object(var members)? = try? JSONValue.parse(Data(text.utf8)) else {
             return ["error": "page not loaded", "accepts_first_mouse": firstMouse]
@@ -43,6 +43,10 @@ extension PageWebView {
         // Which engine shows the page, and why when it is WebKit (``PageEnginePolicy``).
         members["engine"] = .string(chromiumSession != nil ? "chromium" : "webkit")
         members["webkit_reason"] = chromiumSession != nil ? .null : engineDecision.webKitReason.map { .string($0.rawValue) } ?? .null
+        if let pushes = chromiumSession?.bridge.pushes {
+            members["pushes"] = ["scripts": .number(Double(pushes.scripts)), "batches": .number(Double(pushes.batches)),
+                                 "bytes": .number(Double(pushes.bytes))]
+        }
         return .object(members)
     }
 
@@ -346,30 +350,81 @@ extension PageWebView {
         return (try? await page.devTools("DOM.setFileInputFiles", params: ["files": paths, "objectId": id])) == nil ? "DevTools refused the files" : nil
     }
 
-    /// A trusted DevTools left-button drag on a Chromium page, in CSS pixels: press at `from`,
-    /// `steps` moves to `to`, release, each sent once Chromium answered the one before. The
-    /// page's pointer handlers (capture, a reorder's drop) see a person's drag, and the release
-    /// counts as the person's input as a real one does; a capture slot's window never activates,
-    /// so no AppKit event reaches it. False on a WebKit page or when DevTools refuses an event.
-    public func debugDrag(from: CGPoint, to: CGPoint, steps: Int = 16) async -> Bool {
-        guard let page = chromiumSession?.page else { return false }
+    /// A left-button drag on the page, in CSS pixels: press at `from`, `steps` moves to `to`, then the
+    /// release unless `release` is false (a release the page never hears: let go over another
+    /// window), then a move to each point of `after` with no button down. On Chromium every event is
+    /// trusted DevTools input, each sent once Chromium answered the one before: the page's pointer
+    /// handlers (capture, a reorder's drop) see a person's drag, and the release counts as the
+    /// person's input as a real one does; a capture slot's window never activates, so no AppKit event
+    /// reaches it. On WebKit the events go to the web view as AppKit mouse events. False when DevTools
+    /// refuses an event, or the WebKit view is not shown.
+    public func debugDrag(from: CGPoint, to: CGPoint, steps: Int = 16, release: Bool = true, after: [CGPoint] = []) async -> Bool {
+        let count = max(1, steps)
+        let path = (1...count).map { step in
+            let t = Double(step) / Double(count)
+            return CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+        }
+        guard let page = chromiumSession?.page else {
+            return webKitDebugDrag(from: from, path: path, release: release, after: after)
+        }
         func send(_ type: String, _ point: CGPoint, buttons: Int) async -> Bool {
             (try? await page.devTools("Input.dispatchMouseEvent", params: [
-                "type": type, "x": point.x, "y": point.y, "button": "left", "buttons": buttons, "clickCount": 1, "modifiers": 0,
+                "type": type, "x": point.x, "y": point.y, "button": buttons == 0 && type == "mouseMoved" ? "none" : "left",
+                "buttons": buttons, "clickCount": type == "mouseMoved" ? 0 : 1, "modifiers": 0,
             ])) != nil
         }
         guard await send("mousePressed", from, buttons: 1) else { return false }
-        let count = max(1, steps)
-        for step in 1...count {
-            let t = Double(step) / Double(count)
-            let point = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+        for point in path {
             guard await send("mouseMoved", point, buttons: 1) else { return false }
         }
-        // The host counts a real release on a Chromium page as the person's input
-        // (`CEFLinkClickTracker`); DevTools input never passes AppKit, so the release is noted here,
-        // and only the release: a drag's save then rests on the release alone.
-        chromiumUserInput(at: ProcessInfo.processInfo.systemUptime)
-        return await send("mouseReleased", to, buttons: 0)
+        if release {
+            // The host counts a real release on a Chromium page as the person's input
+            // (`CEFLinkClickTracker`); DevTools input never passes AppKit, so the release is noted here,
+            // and only the release: a drag's save then rests on the release alone.
+            chromiumUserInput(at: ProcessInfo.processInfo.systemUptime)
+            guard await send("mouseReleased", to, buttons: 0) else { return false }
+        }
+        for point in after {
+            guard await send("mouseMoved", point, buttons: 0) else { return false }
+        }
+        return true
+    }
+
+    /// `debug.page {action: "drag"}`: `x1`,`y1` to `x2`,`y2` in CSS pixels over `steps` moves; `release: false` leaves the
+    /// release unheard; `moves: [[x, y], ...]` moves with no button down once the drag ends (`after` is the control
+    /// protocol's own parameter).
+    public func debugDrag(_ params: [String: JSONValue]) async -> JSONValue {
+        let numbers = ["x1", "y1", "x2", "y2"].compactMap { params[$0]?.doubleValue }
+        guard numbers.count == 4 else { return ["error": "x1, y1, x2, y2 (CSS pixels) are required"] }
+        let after = (params["moves"]?.arrayValue ?? []).compactMap { point -> CGPoint? in
+            guard let xy = point.arrayValue, xy.count == 2, let x = xy[0].doubleValue, let y = xy[1].doubleValue else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        let dragged = await debugDrag(from: CGPoint(x: numbers[0], y: numbers[1]), to: CGPoint(x: numbers[2], y: numbers[3]),
+                                      steps: params["steps"]?.intValue ?? 16, release: params["release"]?.boolValue ?? true, after: after)
+        return dragged ? ["dragged": .bool(true)] : ["error": "the drag did not reach the page: DevTools refused an event, or its WebKit view is not shown"]
+    }
+
+    /// ``debugDrag(from:to:steps:release:after:)`` on WebKit: AppKit mouse events straight to the web
+    /// view, which takes them in a window that is not key (a no-activate run). WebKit reads the
+    /// buttons from the hardware (`NSEvent.pressedMouseButtons`), so the page sees these moves with
+    /// no button down, as a person's moves after a release; a window that is not key gets no
+    /// `mouseMoved`, so the moves of `after` are dragged events after the release.
+    private func webKitDebugDrag(from: CGPoint, path: [CGPoint], release: Bool, after: [CGPoint]) -> Bool {
+        guard let window = webView.window, !webView.isHiddenOrHasHiddenAncestor else { return false }
+        let zoom = max(pageZoom, 0.01)
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent? {
+            let viewPoint = NSPoint(x: point.x * zoom, y: webView.isFlipped ? point.y * zoom : webView.bounds.height - point.y * zoom)
+            return NSEvent.mouseEvent(with: type, location: webView.convert(viewPoint, to: nil), modifierFlags: [],
+                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                                      eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+        }
+        guard let down = event(.leftMouseDown, from) else { return false }
+        webView.mouseDown(with: down)
+        for point in path { if let drag = event(.leftMouseDragged, point) { webView.mouseDragged(with: drag) } }
+        if release, let up = event(.leftMouseUp, path.last ?? from) { webView.mouseUp(with: up) }
+        for point in after { if let move = event(.leftMouseDragged, point) { webView.mouseDragged(with: move) } }
+        return true
     }
 
     /// A trusted Cmd-V on a Chromium page through DevTools, with Chromium's own Paste command: the
@@ -377,6 +432,16 @@ extension PageWebView {
     /// clipboard read), in a window that is never key. As a person's Cmd-V into a cmux page does,
     /// a picture the pasteboard holds as TIFF only first gets its PNG (``PastedImagePNGHold``):
     /// `png_ms` is how long that took. The host's paste record runs next (``chromiumPasted()``).
+    /// Trusted DevTools key events into the page Chromium shows: each `Input.dispatchKeyEvent` call's parameters, in
+    /// order. A page window that is not key takes no AppKit key, as it takes no AppKit click (``debugPress(x:y:native:beforeRelease:)``).
+    /// - Parameter events: The calls' parameters (`DebugKeyDevToolsEvents` builds a key's).
+    /// - Returns: false on WebKit, or when DevTools refused a call.
+    public func debugDevToolsKeys(_ events: [[String: any Sendable]]) async -> Bool {
+        guard let page = chromiumSession?.page else { return false }
+        for params in events where (try? await page.devTools("Input.dispatchKeyEvent", params: params)) == nil { return false }
+        return true
+    }
+
     public func debugPaste() async -> JSONValue {
         guard let page = chromiumSession?.page else { return ["error": "not a Chromium page"] }
         chromiumUserInput(at: ProcessInfo.processInfo.systemUptime)
@@ -418,6 +483,70 @@ extension PageWebView {
         """
         let inserted = await callPageFunction(script, arguments: ["selector": selector ?? NSNull(), "text": text])
         return inserted as? Bool == true
+    }
+
+    /// debug.page `select` (`selector`?, `from`, `to`?) and `blur` (`selector`?, `clear`?): `debugSelect`
+    /// and `debugBlur` with the call's parameters.
+    public func debugEdit(_ params: [String: JSONValue]) async -> JSONValue {
+        let selector = params["selector"]?.stringValue
+        if params["action"]?.stringValue == "blur" {
+            return ["blurred": .bool(await debugBlur(selector: selector, clear: params["clear"]?.boolValue == true))]
+        }
+        return await debugSelect(selector: selector, from: params["from"]?.intValue ?? 0, to: params["to"]?.intValue)
+    }
+
+    /// Focuses the first element matching `selector` (or the focused one) and selects characters
+    /// `from` to `to` of its text (`from == to`: the caret there; `to` nil: the end): an input's or
+    /// textarea's selection range, else a range over a contenteditable's text, so a capture shows a
+    /// field's caret and selection. DEBUG verb only.
+    public func debugSelect(selector: String?, from: Int, to: Int?) async -> JSONValue {
+        let script = """
+        const el = selector ? document.querySelector(selector) : document.activeElement;
+        if (!el) { return JSON.stringify({ error: 'no element matches ' + selector }); }
+        el.focus();
+        if (typeof el.setSelectionRange === 'function') {
+          const length = el.value.length;
+          const end = to === null ? length : Math.min(to, length);
+          el.setSelectionRange(Math.min(from, end), end);
+          return JSON.stringify({ selected: el.value.slice(Math.min(from, end), end), length });
+        }
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let seen = 0, start = null, last = null;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          last = node;
+          if (start === null && from <= seen + node.data.length) { range.setStart(node, from - seen); start = node; }
+          if (start !== null && to !== null && to <= seen + node.data.length) { range.setEnd(node, to - seen); break; }
+          seen += node.data.length;
+        }
+        if (start === null) { range.selectNodeContents(el); range.collapse(false); }
+        else if (to === null && last) { range.setEnd(last, last.data.length); }
+        const selection = document.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return JSON.stringify({ selected: selection.toString() });
+        """
+        guard let text = await callPageFunction(script, arguments: ["selector": selector ?? NSNull(), "from": from, "to": to ?? NSNull()]) as? String,
+              let reply = try? JSONValue.parse(Data(text.utf8)) else { return ["error": "page not loaded"] }
+        return reply
+    }
+
+    /// Takes the keyboard focus from the first element matching `selector` (or the focused one), first
+    /// deleting its text as typed input when `clear`. DEBUG verb only.
+    public func debugBlur(selector: String?, clear: Bool = false) async -> Bool {
+        let script = """
+        const el = selector ? document.querySelector(selector) : document.activeElement;
+        if (!el || typeof el.blur !== 'function') { return false; }
+        if (clear) {
+          el.focus();
+          if (typeof el.select === 'function') { el.select(); } else { document.execCommand('selectAll'); }
+          document.execCommand('delete');
+        }
+        el.blur();
+        document.getSelection()?.removeAllRanges();
+        return true;
+        """
+        return await callPageFunction(script, arguments: ["selector": selector ?? NSNull(), "clear": clear]) as? Bool == true
     }
 
     /// Writes the page as WebKit rendered it to `url` as PNG.

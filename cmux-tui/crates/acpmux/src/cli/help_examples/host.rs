@@ -40,10 +40,34 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine echo",
+        &[
+            ("Time 20 round trips to a hub machine", "acpmux machine echo mini-3"),
+            ("Time 200 round trips for steadier percentiles", "acpmux machine echo mini-3 -n 200"),
+        ],
+    ),
+    (
         "machine pick",
         &[
             ("See where a new agent session should go, and why", "acpmux machine pick"),
             ("Pick a build machine for a build or test suite", "acpmux machine pick --build"),
+        ],
+    ),
+    (
+        "machine cells",
+        &[
+            ("See which lane hosts run past their lane cap", "acpmux machine cells"),
+            ("The same as JSON, for a script or a dashboard row", "acpmux machine cells --json"),
+        ],
+    ),
+    (
+        "machine unreachable",
+        &[
+            (
+                "Keep a machine out of the pick after a copy to it failed",
+                "acpmux machine unreachable build-1 --why 'scp: Connection closed'",
+            ),
+            ("Let the pick use it again", "acpmux machine unreachable build-1 --clear"),
         ],
     ),
     (
@@ -157,6 +181,27 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[(
             "Ask to turn screen consent off; a shell is refused, the cmux app changes it",
             "acpmux machine consent revoke --screen",
+        )],
+    ),
+    (
+        "machine grantors",
+        &[(
+            "List the Macs that may switch Control and Screen here",
+            "acpmux machine grantors list",
+        )],
+    ),
+    (
+        "machine grantors list",
+        &[(
+            "List the Macs that may switch Control and Screen here",
+            "acpmux machine grantors list",
+        )],
+    ),
+    (
+        "machine grantors rm",
+        &[(
+            "Stop a Mac's Control and Screen grants here at once",
+            "acpmux machine grantors rm mac-0123456789abcdef",
         )],
     ),
     (
@@ -295,6 +340,25 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine drain",
+        &[
+            (
+                "Say what emptying mini-3 would carry, wait for and leave",
+                "acpmux machine drain mini-3 --dry-run",
+            ),
+            ("Empty mini-3 between its chats' turns", "acpmux machine drain mini-3"),
+            (
+                "Empty it onto one machine within two hours, running turns moved live",
+                "acpmux machine drain mini-3 --to mini-4 --deadline 2h",
+            ),
+            (
+                "Keep it empty: move what arrives until the hold ends",
+                "acpmux machine drain mini-3 --sweep",
+            ),
+        ],
+    ),
+    ("machine undrain", &[("Let work be placed on mini-3 again", "acpmux machine undrain mini-3")]),
+    (
         "machine hold",
         &[
             (
@@ -385,11 +449,41 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine working-set",
+        &[
+            (
+                "Measure this machine's working set (idle machines only)",
+                "acpmux machine working-set",
+            ),
+            (
+                "Measure one cgroup in smaller steps",
+                "acpmux machine working-set --cgroup user.slice --step-permille 10",
+            ),
+        ],
+    ),
+    (
+        "machine pipe",
+        &[
+            (
+                "Carry stdin and stdout to devbox's ssh port, held across restarts",
+                "acpmux machine pipe devbox",
+            ),
+            ("Carry them to another loopback port there", "acpmux machine pipe devbox --port 2222"),
+        ],
+    ),
+    (
         "machine key",
         &[
             ("Print the line a new machine adds to authorized_keys", "acpmux machine key"),
             ("Make an ed25519 key when this machine has none", "acpmux machine key --create"),
         ],
+    ),
+    (
+        "machine broker-forward",
+        &[(
+            "Reach build-box's lane-gh broker over the carrier for lane-gh here",
+            "acpmux machine broker-forward build-box --socket ~/.cache/lane-gh/carrier.sock",
+        )],
     ),
     (
         "machine agents",
@@ -443,5 +537,93 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
                 "acpmux machine deps key ~/src/app --json",
             ),
         ],
+    ),
+    (
+        "machine hypervisor",
+        &[
+            (
+                "Run the host agent on this libvirt host",
+                "acpmux machine hypervisor serve --base-image /var/lib/cmux/base.qcow2",
+            ),
+            ("List this host's cmux VMs and their leases", "acpmux machine hypervisor ls"),
+        ],
+    ),
+    (
+        "machine hypervisor serve",
+        &[
+            (
+                "Serve VMs backed by a base image",
+                "acpmux machine hypervisor serve --base-image /var/lib/cmux/base.qcow2",
+            ),
+            (
+                "One pass against the system libvirt, as JSON",
+                "acpmux machine hypervisor serve --connect qemu:///system --once --json",
+            ),
+        ],
+    ),
+    (
+        "machine hypervisor apply",
+        &[
+            (
+                "Queue a VM that is deleted after a day",
+                "cat create.json | acpmux machine hypervisor apply",
+            ),
+            (
+                "Queue a command under your own id",
+                "cat pause.json | acpmux machine hypervisor apply --id pause-a1",
+            ),
+        ],
+    ),
+    (
+        "machine hypervisor ls",
+        &[
+            ("List this host's cmux VMs", "acpmux machine hypervisor ls"),
+            ("List them with their leases as JSON", "acpmux machine hypervisor ls --json"),
+        ],
+    ),
+    (
+        "channel",
+        &[
+            (
+                "Ask an agent on another machine and print its answer",
+                "acpmux channel open box review --text 'pr 42?' --reply",
+            ),
+            (
+                "Answer every channel to a service by echoing it",
+                "acpmux channel listen review --echo",
+            ),
+        ],
+    ),
+    (
+        "channel listen",
+        &[
+            ("Print each channel to SERVICE as JSON lines", "acpmux channel listen review"),
+            (
+                "Echo the first channel back, then exit",
+                "acpmux channel listen review --echo --once",
+            ),
+        ],
+    ),
+    (
+        "channel open",
+        &[
+            (
+                "Send stdin to a service on a peer, print what comes back",
+                "acpmux channel open box review",
+            ),
+            (
+                "Send one message with the open and time the answer",
+                "acpmux --json channel open box review --text hi --reply",
+            ),
+            (
+                "Open a channel to a service on this machine",
+                "acpmux channel open review --text hi --reply",
+            ),
+        ],
+    ),
+    ("machine vault audit", &[("Audit this machine's vault state", "acpmux machine vault audit")]),
+    (
+        "machine approvals grant",
+        &[("Record a standing pre-grant on this machine", "acpmux machine approvals grant")],
     ),
 ];

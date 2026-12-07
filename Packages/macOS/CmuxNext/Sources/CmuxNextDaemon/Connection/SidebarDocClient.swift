@@ -33,7 +33,7 @@ public struct SidebarDocClient: Sendable {
         try await mutate("sidebar.pin", ["items": .array(items.map(JSONValue.string))], key: idempotencyKey)
     }
 
-    /// Moves `items` back to their own machine section, last (`sidebar.unpin`).
+    /// Moves `items` back to their own machine section (top of the section for workspaces; `sidebar.unpin`).
     public func unpin(items: [String], idempotencyKey: String) async throws -> SidebarDocMutation {
         try await mutate("sidebar.unpin", ["items": .array(items.map(JSONValue.string))], key: idempotencyKey)
     }
