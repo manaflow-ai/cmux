@@ -3097,6 +3097,12 @@ pub use listen::{
 mod restoring;
 #[cfg(unix)]
 mod takeover;
+
+/// Whether this daemon handed its listener to a new owner (a warm takeover),
+/// which adopts the terminal hosts next.
+pub(crate) fn listener_handed(mux: &Mux) -> bool {
+    mux.bound_socket_path.get().is_some_and(|path| takeover::handed(path))
+}
 #[cfg(unix)]
 pub use takeover::TakeOver;
 mod terminal_admission;
