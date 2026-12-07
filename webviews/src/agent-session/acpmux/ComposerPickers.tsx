@@ -543,6 +543,9 @@ export function ComposerPickers({
   >(undefined);
   const effortId = effort?.id;
   const hasUltracode = ultracodeOption !== undefined;
+  // The effort the session runs, Ultracode included: Claude Code reports Ultracode as Extra High with its
+  // switch on, so a pick of it is already in place there and is not sent again.
+  const runningEffort = ultracodeOption?.currentValue === "on" ? ULTRACODE : currentEffort;
   const effortValues = (effort?.options ?? []).map((option) => option.value).join("\u0000");
   useEffect(() => {
     const wanted = pending.current;
@@ -560,13 +563,13 @@ export function ComposerPickers({
     const resolvedEffort = takes ? wanted.effort : nearestLevel(wanted.effort, efforts);
     if (current !== wanted.model || !effortId || !resolvedEffort) return;
     pending.current = undefined;
-    if (resolvedEffort !== currentEffort) onEffort(effortId, resolvedEffort);
+    if (resolvedEffort !== runningEffort) onEffort(effortId, resolvedEffort);
   }, [
     summary?.sessionId,
     summary?.model,
     summary?.confirmedModel,
     current,
-    currentEffort,
+    runningEffort,
     effortId,
     effortValues,
     efforts,
@@ -834,7 +837,7 @@ export function ComposerPickers({
     if (wanted.effort && current === wanted.model) {
       // Ultracode is no level row but rides the effort option where the session offers its switch.
       const offered = efforts.map((choice) => choice.id);
-      if (effort && wanted.effort !== currentEffort && effortTakes(wanted.effort, offered, hasUltracode))
+      if (effort && wanted.effort !== runningEffort && effortTakes(wanted.effort, offered, hasUltracode))
         onEffort(effort.id, wanted.effort);
     } else if (wanted.effort)
       pending.current = { sessionId: summary.sessionId, from: current, model: wanted.model, effort: wanted.effort };

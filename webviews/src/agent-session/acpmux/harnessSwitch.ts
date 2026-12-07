@@ -1005,8 +1005,13 @@ export class HarnessSwitch {
         ? heldOptionPick(configId, value, offered, { anyEffortLevel: switchesModel })
         : { configId, value };
       if (!pick) continue;
-      const current = offered?.find((option) => option.id === pick.configId)?.currentValue ?? undefined;
-      if (!switchesModel && current === pick.value) continue;
+      // Claude Code reports a chat on Ultracode as its effort at Extra High with its Ultracode switch on,
+      // never as effort "ultracode": a held Ultracode is checked and drawn by that switch, so one already
+      // on is not sent again and the drawn pick settles once the switch reports on.
+      const switchId = pick.value === ULTRACODE && offered?.some((option) => option.id === ULTRACODE) ? ULTRACODE : undefined;
+      const drawn = switchId ? { configId: ULTRACODE, value: "on" } : pick;
+      const current = offered?.find((option) => option.id === drawn.configId)?.currentValue ?? undefined;
+      if (!switchesModel && current === drawn.value) continue;
       // The ticket is bound to this config pick. `heldOptionPick` may rename an effort or Fast option
       // to the opened harness's id; the native relay accepts those aliases.
       applied.push(
@@ -1014,9 +1019,9 @@ export class HarnessSwitch {
           .then((t) => port.setConfig(pick.configId, pick.value, t))
           .then(() => {
             settled.options.push({
-              configId: pick.configId,
+              configId: drawn.configId,
               ...(current !== undefined && { from: current }),
-              value: pick.value,
+              value: drawn.value,
             });
           }, pickRefused),
       );
@@ -1404,7 +1409,10 @@ export function applySwitch(
       if (pick) held[pick.configId] = "xhigh";
     }
   }
+  // A held level other than Ultracode turns the switch the last session reported off: the start sends
+  // that level, which leaves Ultracode (Claude Code's effort select takes one or the other).
   if (heldUltracode) held[ULTRACODE] = "on";
+  else if (heldEffort && configOptions?.some((option) => option.id === ULTRACODE)) held[ULTRACODE] = "off";
   const shownModes = modes ?? heldModes;
   const summary: Summary = {
     ...(live ?? { sessionId: "", turnCount: 0, cwd: raw.summary?.cwd ?? intent.cwd }),

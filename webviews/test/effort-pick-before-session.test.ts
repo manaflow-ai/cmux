@@ -139,3 +139,14 @@ test("Ultracode held for a session with no Ultracode switch is not sent", async 
   expect(await chat.open()).toBe("s1");
   expect(chat.written).toEqual([]);
 });
+
+// Review of the fix above: Claude Code reports a chat on Ultracode as Extra High with its switch on, never
+// as effort "ultracode", so a start compared against the effort sent Ultracode to a chat already on it.
+test("Ultracode held for a session already on Ultracode is not sent again", async () => {
+  const chat = opening([
+    { id: "effort", category: "thought_level", currentValue: "xhigh", options: LEVELS },
+    { id: "ultracode", currentValue: "on", options: [{ value: "off" }, { value: "on" }] },
+  ]);
+  expect(await chat.open()).toBe("s1");
+  expect(chat.written).toEqual([]);
+});

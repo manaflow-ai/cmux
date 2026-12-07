@@ -506,3 +506,29 @@ test("the New Tab page over GPT-6.2 Sol: \"opus ultracode\" starts Claude Code h
   await open();
   expect(column(), JSON.stringify(app.calls)).toContain("Ultracode=true");
 });
+
+// Review of the Ultracode fix: the page draws the harness's last session, so after a chat on Ultracode a
+// New Tab holding High still drew Ultracode on, though the start sends High.
+test("the New Tab page after a chat on Ultracode: \"opus 5.5 high\" holds High, and the reopened menu shows Ultracode off", async () => {
+  const app = await mountPage("claude", "claude-opus-5-5", [EFFORT("xhigh"), FAST, { ...ULTRACODE_OFF, currentValue: "on" }]);
+  await open();
+  await search("opus 5.5 high");
+  await press("Enter");
+  await settle();
+  expect(app.calls).toEqual([["option", "effort", "high"]]);
+  await open();
+  const shown = column();
+  expect(shown, JSON.stringify(app.calls)).toContain("High=true");
+  expect(shown, JSON.stringify(app.calls)).toContain("Ultracode=false");
+});
+
+// The switch already sent Ultracode; a session that reports it on (Extra High, switch on) is not sent it again.
+test("a started Codex chat: \"opus ultracode\" onto a session already on Ultracode sends it once", async () => {
+  const ON = { ...ULTRACODE_OFF, currentValue: "on" };
+  const app = await mountNewTab("codex", "gpt-6.2-sol", [EFFORT("high"), FAST], {}, { opened: [EFFORT("xhigh"), ON] });
+  await open();
+  await search("opus ultracode");
+  await press("Enter");
+  await settle();
+  expect(app.calls).toEqual([["harness", "claude", "claude-opus-5-5", { effort: "ultracode" }]]);
+});
