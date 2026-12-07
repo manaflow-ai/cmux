@@ -1,0 +1,18 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "composer.sshFolderAbsolutePath" : {
+      "comment" : "Folder picker hint after entering a home-relative path on an SSH machine.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use the folder’s full path, starting with /."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -616,6 +616,7 @@ export function ComposerContext({
         ? undefined
         : folders[0]?.id;
   const currentComputer = computers.find((computer) => computer.id === selectedComputer) ?? computers[0];
+  const onSsh = currentComputer?.kind === "ssh";
   const readOnly = started || onProject === undefined;
   const sandboxPicked = runMode?.mode === "sandboxed" && !readOnly;
   const cloudPicked = runMode?.mode === "cloud" && !readOnly;
@@ -942,13 +943,16 @@ export function ComposerContext({
     currentComputer?.kind === "local" &&
     !savedPick &&
     waitingName === undefined;
+  const clearFolderPick = () => {
+    folderPicks.current += 1;
+    setPickedHere(undefined);
+    setBrowseError(undefined);
+    if (waiting) clearWaiting();
+  };
   const chooseNoFolder =
     onNoProject &&
     (() => {
-      folderPicks.current += 1;
-      setPickedHere(undefined);
-      setBrowseError(undefined);
-      if (waiting) clearWaiting();
+      clearFolderPick();
       onNoProject();
     });
   const pickFolder = (cwd: string) => {
@@ -1122,6 +1126,37 @@ export function ComposerContext({
               : t(FOLDER_CHIP_LABELS[folderState])) + extraCount;
   const folderDetail =
     folderState === "cloudFresh" && startedCloudFolder === undefined ? t(FOLDERLESS_CLOUD_LABELS.detail) : undefined;
+  const folderActions: NonNullable<React.ComponentProps<typeof LocationPicker>["extras"]> = [];
+  if (newChats && currentFolder) {
+    folderActions.push({
+      id: "newChatHere",
+      label: t(CONTEXT_LABELS.newChatHere),
+      onSelect: () => {
+        browseRequest.current += 1;
+        onNewChat?.(currentFolder);
+      },
+    });
+  } else if (!readOnly && currentFolder && onNewWorktree && selectedComputer === initialComputer) {
+    // A new chat on its own Cloud or SSH machine makes a worktree there beside its repository.
+    folderActions.push({
+      id: "newWorktree",
+      label: t("worktree.new"),
+      onSelect: () => {
+        browseRequest.current += 1;
+        onNewWorktree(currentFolder);
+      },
+    });
+  }
+  if (onSsh && !readOnly && currentFolder && onComputer) {
+    folderActions.push({
+      id: "noFolder",
+      label: t(FOLDERLESS_CLOUD_LABELS.label),
+      onSelect: () => {
+        clearFolderPick();
+        onComputer(selectedComputer);
+      },
+    });
+  }
   // A saved environment on this Mac is This Mac's; on an SSH machine, Other devices'.
   const offMac = !cloudSide && !sandboxPicked && (pickedOff || (savedPick !== undefined && savedPick.kind !== "local"));
   const whereName = autoPicked
@@ -1306,34 +1341,10 @@ export function ComposerContext({
               icon={currentGitHub ? <GitHubGlyph /> : <FolderIcon />}
               middle={currentFolder !== undefined}
               allowPath
+              allowHomePath={!onSsh}
               {...(extra ? { extra } : {})}
               onBrowse={folderOpens.addFolder ? browseNewChat : undefined}
-              extras={
-                newChats && currentFolder
-                  ? [
-                      {
-                        id: "newChatHere",
-                        label: t(CONTEXT_LABELS.newChatHere),
-                        onSelect: () => {
-                          browseRequest.current += 1;
-                          onNewChat?.(currentFolder);
-                        },
-                      },
-                    ]
-                  : // A new chat on its own Cloud or SSH machine: New Worktree as on this Mac, made there beside its repository (cmuxterm-hq#7856).
-                    !readOnly && currentFolder && onNewWorktree && selectedComputer === initialComputer
-                    ? [
-                        {
-                          id: "newWorktree",
-                          label: t("worktree.new"),
-                          onSelect: () => {
-                            browseRequest.current += 1;
-                            onNewWorktree(currentFolder);
-                          },
-                        },
-                      ]
-                    : undefined
-              }
+              extras={folderActions}
               onPick={(cwd) => {
                 if (newChats) {
                   browseRequest.current += 1;
@@ -1779,7 +1790,7 @@ function ComputerIcon({ name, peer }: { name?: string; peer?: string }) {
   );
 }
 
-/// Machines and folders use the shared searchable Combobox. Only the folder picker accepts a typed absolute or ~/ path.
+/// Machines and folders use the shared searchable Combobox. Folder pickers accept absolute paths and can opt into ~/ paths.
 function LocationPicker({
   label,
   menu,
@@ -1791,6 +1802,7 @@ function LocationPicker({
   middle = false,
   kind,
   allowPath = false,
+  allowHomePath = true,
   onBrowse,
   extras,
   onPick,
@@ -1812,6 +1824,7 @@ function LocationPicker({
   /// "computer": the name gives way to its icon in a narrow strip.
   kind?: "computer";
   allowPath?: boolean;
+  allowHomePath?: boolean;
   /// The folder popover's last row, Add folder…: the host's folder panel.
   onBrowse?(): void;
   /// Rows after the choices that run something instead of picking (connect flows).
@@ -1891,7 +1904,10 @@ function LocationPicker({
   };
   const button = <LocationFace icon={icon} value={value} chevron middle={middle} />;
   // The folder field suggests paths; a typed path matching none is offered as typed.
-  const typedPath = allowPath && /^(?:\/|~\/)/.test(query.trim()) ? query.trim() : undefined;
+  const pathQuery = query.trim();
+  const pathPrefix = allowHomePath ? /^(?:\/|~\/)/ : /^\//;
+  const typedPath = allowPath && pathPrefix.test(pathQuery) ? pathQuery : undefined;
+  const needsAbsolutePath = allowPath && !allowHomePath && (pathQuery === "~" || pathQuery.startsWith("~/"));
   const suggestions = shown.map((option) => option.id);
   if (typedPath && !suggestions.includes(typedPath)) suggestions.push(typedPath);
   return (
@@ -1931,7 +1947,7 @@ function LocationPicker({
           onSubmit={(id) => {
             const option = options.find((candidate) => candidate.id === id);
             if (option?.disabled) return;
-            if (option || (allowPath && /^(?:\/|~\/)/.test(id))) pick(id);
+            if (option || (allowPath && pathPrefix.test(id))) pick(id);
           }}
           onCancel={() => changeOpen(false)}
           cancelOnBlur={false}
@@ -1946,6 +1962,7 @@ function LocationPicker({
               ? t("composer.addFolderSearch")
               : t(allowPath ? CONTEXT_LABELS.folderSearch : "composer.environmentSearch")
           }
+          empty={needsAbsolutePath ? t("composer.sshFolderAbsolutePath") : undefined}
           inputClassName="acpmux-location-search block h-8 w-full min-w-60 appearance-none border-0 bg-transparent px-2 font-[inherit] text-fg outline-none placeholder:text-muted"
           listClassName="acpmux-location-folders m-0 list-none border-t-[0.5px] border-edge p-0 pt-1 [&:not([hidden])]:mt-1"
           itemClassName="acpmux-menu-item rounded-lg data-[highlighted]:bg-hover"
