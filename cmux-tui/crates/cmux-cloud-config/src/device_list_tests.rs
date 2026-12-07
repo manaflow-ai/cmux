@@ -139,6 +139,23 @@ fn two_macs_with_one_name_are_two_devices_when_their_machine_ids_differ() {
 }
 
 #[test]
+fn one_machine_uses_its_reporting_daemon_even_while_that_daemon_is_offline() {
+    let devices = [
+        on("m1", device("me", "Laptop")),
+        on("m2", Device { online: true, mac_screen_shared: true, ..device("old", "Studio") }),
+        on("m3", Device { online: true, ..device("other", "Studio") }),
+        on("m2", Device { reports_screen_share: true, ..device("daemon", "Studio") }),
+    ];
+    assert_eq!(
+        listing(&this("me"), &devices).others,
+        [
+            Machine { id: "daemon".into(), ids: vec!["daemon".into(), "old".into()] },
+            Machine { id: "other".into(), ids: vec!["other".into()] },
+        ]
+    );
+}
+
+#[test]
 fn this_devices_machine_id_from_the_app_marks_its_builds_before_its_record_lists() {
     let devices = [on("m1", device("dev", "Renamed")), on("m2", device("other", "Desk Mac"))];
     let mine = This {

@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextCloud
 import CmuxNextCompat
@@ -63,6 +64,17 @@ final class MacScreenPageService: InternalPageProvider {
         events.openTerminal = { [weak self] target, command in
             guard let services = self?.services else { return }; let machines = services.machines
             Task { await ViewedMachineTerminal(app: (machines.cloud.map(\.machineID) + machines.ssh.map(\.machineID) + machines.servers.map(\.machineID)).map { (id: $0, name: machines.machineName($0)) }, joined: services.joinedMachines.machines, joinedByMachine: services.serverReach.signedIn.joinedByMachine, window: services.windows.active?.window, registry: services.registry) { MachineRowActions.signedInDial(services, newWorkspace: $0) }.open(name: target.name, machineID: target.machineID, command: command) } // task-owner: one open (More › Open Terminal), ends with its answer
+        }
+        events.openGrant = { [weak services] daemonID, deviceID, grant in
+            guard let services else { return }
+            // task-owner: one permission-pane request, ends with the target's answer
+            Task {
+                if let failure = await AcpmuxPersonLine.openScreenShareGrant(QuitAgents.environment(services), daemonID: daemonID,
+                                                                           deviceID: deviceID, grant: grant.rawValue,
+                                                                           fallback: MacScreenPages.openGrantFailure) {
+                    services.registry.refuse(failure)
+                }
+            }
         }
         events.storeTabID = { [weak self] key in
             guard let self, let services = self.services, let pane = services.paneController(showingTab: key),
@@ -178,9 +190,9 @@ extension AppServices {
         // SECURITY: a joined Mac serves only what its person allowed here (with the model gone, nothing),
         // and a session stops once that no longer allows it.
         let consent = services.joinConsent
-        pages.hubHost.consentGate = { [weak consent] ticket in await consent?.macScreenGate(ticket) ?? false }
+        pages.hubHost.consentGate = { [weak consent] ticket in await consent?.macScreenGate(control: ticket.scope == .full, requester: ticket.peer.name) ?? false }
         consent.changed = { [weak consent, weak host = pages.hubHost] in
-            host?.consentChanged { consent?.macScreenPermits($0) ?? false }
+            host?.consentChanged { consent?.macScreenPermits(control: $0 == .full) ?? false }
         }
         pages.deviceSetup.runner = MacScreenDeviceSetup.runner(daemon: services.daemon)
         return pages

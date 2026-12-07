@@ -6,7 +6,7 @@ public import Foundation
 /// "i should be able to see into any connected mac or linux machine", "idk why that was greyed").
 public struct ScreenPicker: Sendable, Equatable {
     /// What a row can do now.
-    public enum State: String, Sendable, Decodable { case view, sharingOff, notAllowed, offline }
+    public enum State: String, Sendable, Decodable { case view, sharingOff, notAllowed, needsGrant, notInstalled, offline }
     /// What the host does so the row opens.
     public enum Fix: String, Sendable, Decodable { case shareThisMac, deviceAccess }
 
@@ -33,6 +33,7 @@ public struct ScreenPicker: Sendable, Equatable {
         public var macScreenShared: Bool
         /// Whether the host lets this Mac ask.
         public var allowsRequests: Bool
+        public var screenShareState: String?
 
         public init(_ device: HubDevice, onlineKnown: Bool, allowsRequests: Bool) {
             id = device.id
@@ -45,6 +46,7 @@ public struct ScreenPicker: Sendable, Equatable {
             self.onlineKnown = onlineKnown
             macScreenShared = device.macScreenShared
             self.allowsRequests = allowsRequests
+            screenShareState = device.screenShare?.state.rawValue
         }
     }
 

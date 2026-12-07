@@ -9,6 +9,7 @@
 //! - `_acpmux/consent_trust_refresh {}`: opens the enrollment window and collects the keys.
 //! - `_acpmux/consent_screen_auto {surface, viewerId, viewerName?, hubUser?}`: whether the app may
 //!   skip its per-connect prompt for a device hub viewer (`consent_grant::screen_auto`).
+//! - `_acpmux/screen_share_open_grant {daemonId, deviceId, grant}`: opens the target's macOS permission pane.
 
 use std::sync::Arc;
 
@@ -17,6 +18,8 @@ use serde_json::{Value, json};
 use super::{Conn, Origin};
 use crate::hub::Hub;
 use crate::rpc::{RpcError, method};
+
+const SCREEN_SHARE_OPEN_GRANT: &str = "_acpmux/screen_share_open_grant";
 
 /// The consent grant methods: `None` for every other method.
 pub(super) async fn dispatch(
@@ -33,6 +36,7 @@ pub(super) async fn dispatch(
             | method::MUX_CONSENT_ACCOUNT_SET
             | method::MUX_CONSENT_TRUST_REFRESH
             | method::MUX_CONSENT_SCREEN_AUTO
+            | SCREEN_SHARE_OPEN_GRANT
     ) {
         return None;
     }
@@ -45,6 +49,7 @@ pub(super) async fn dispatch(
         method::MUX_CONSENT_ACCOUNT_SET => account_set(hub, params).await,
         method::MUX_CONSENT_TRUST_REFRESH => trust_refresh(hub).await,
         method::MUX_CONSENT_SCREEN_AUTO => screen_auto(params).await,
+        SCREEN_SHARE_OPEN_GRANT => open_screen_share_grant(hub, params).await,
         _ => remote_set(hub, params).await,
     })
 }
@@ -162,6 +167,35 @@ async fn remote_set(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         .ok_or_else(|| RpcError::invalid_params("grant is required"))?;
     let request = json!({"op": "set", "grant": grant});
     Ok(crate::consent_grant_service::remote(hub, &daemon, &request).await)
+}
+
+fn screen_share_grant_request(params: &Value) -> Result<(String, Value), RpcError> {
+    let daemon = daemon_id(params)?;
+    let device = params
+        .get("deviceId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| RpcError::invalid_params("deviceId is required"))?;
+    let grant = params
+        .get("grant")
+        .and_then(Value::as_str)
+        .filter(|grant| matches!(*grant, "screen_recording" | "accessibility"))
+        .ok_or_else(|| {
+            RpcError::invalid_params("grant must be screen_recording or accessibility")
+        })?;
+    Ok((daemon, json!({"op": "screen_share_open_grant", "deviceId": device, "grant": grant})))
+}
+
+#[cfg(feature = "hub-carrier")]
+async fn open_screen_share_grant(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
+    let (daemon, request) = screen_share_grant_request(params)?;
+    Ok(crate::consent_grant_service::remote(hub, &daemon, &request).await)
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+async fn open_screen_share_grant(_hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
+    screen_share_grant_request(params)?;
+    Ok(no_carrier())
 }
 
 #[cfg(feature = "hub-carrier")]

@@ -31,6 +31,44 @@ public enum SessionScope: String, Codable, Sendable, Equatable {
     case view, full
 }
 
+/// The host's report about its screen-sharing helper (`cmux.screen-share.status/1`).
+public struct HubScreenShare: Codable, Sendable, Equatable {
+    public enum State: String, Codable, Sendable, Equatable {
+        case granted
+        case needsGrant = "needs_grant"
+        case notInstalled = "not_installed"
+        case unsupported
+    }
+
+    public enum Grant: String, Codable, Sendable {
+        case screenRecording = "screen_recording"
+        case accessibility
+        case portal = "portal_grant"
+    }
+
+    public let state: State
+    /// Keep the raw names so a newly introduced grant does not hide the entire status on older viewers.
+    public let missing: [String]
+
+    /// The authenticated discovery route to the daemon that made this report.
+    public let daemonId: String?
+
+    public init(state: State, missing: [String] = [], daemonId: String? = nil) {
+        self.state = state
+        self.missing = missing
+        self.daemonId = daemonId
+    }
+
+    enum CodingKeys: String, CodingKey { case state, missing, daemonId }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(State.self, forKey: .state)
+        missing = c.lenient([String].self, .missing) ?? []
+        daemonId = c.lenient(String.self, .daemonId).flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
 public struct HubDevice: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var name: String
@@ -42,6 +80,7 @@ public struct HubDevice: Codable, Sendable, Equatable, Identifiable {
     public var createdAt: Date?
     public var lastSeenAt: Date?
     public var macScreenShared: Bool
+    public var screenShare: HubScreenShare?
     /// What kind of device it is (`macbook`, `mac-mini`, `iphone`; PROTOCOL.md, Device kind); nil when
     /// it never said (an older app, a row from before kinds).
     public var kind: String?
@@ -54,11 +93,11 @@ public struct HubDevice: Codable, Sendable, Equatable, Identifiable {
 
     public init(id: String, name: String, platform: DevicePlatform? = nil, signingKey: String? = nil, agreementKey: String? = nil,
                 createdAt: Date? = nil, lastSeenAt: Date? = nil, macScreenShared: Bool = false, kind: String? = nil, online: Bool = false,
-                machineId: String? = nil, appId: String? = nil) {
+                machineId: String? = nil, appId: String? = nil, screenShare: HubScreenShare? = nil) {
         self.id = id; self.name = name; self.platform = platform; self.signingKey = signingKey
         self.agreementKey = agreementKey; self.createdAt = createdAt; self.lastSeenAt = lastSeenAt
         self.macScreenShared = macScreenShared; self.kind = kind; self.online = online
-        self.machineId = machineId; self.appId = appId
+        self.machineId = machineId; self.appId = appId; self.screenShare = screenShare
     }
 
     /// Whether this Mac can view this device's screen (``DevicePlatform/hostsScreenThisMacViews``); a device
@@ -79,7 +118,7 @@ public struct HubDevice: Codable, Sendable, Equatable, Identifiable {
     public var glyph: DeviceGlyphKind? { DeviceGlyphKind(name: kind) }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, platform, signingKey, agreementKey, createdAt, lastSeenAt, macScreenShared, kind, online, machineId, appId
+        case id, name, platform, signingKey, agreementKey, createdAt, lastSeenAt, macScreenShared, kind, online, machineId, appId, screenShare
     }
 
     public init(from decoder: any Decoder) throws {
@@ -96,6 +135,7 @@ public struct HubDevice: Codable, Sendable, Equatable, Identifiable {
         online = c.flag(.online)
         machineId = c.lenient(String.self, .machineId).flatMap { $0.isEmpty ? nil : $0 }
         appId = c.lenient(String.self, .appId)
+        screenShare = c.lenient(HubScreenShare.self, .screenShare)
     }
 }
 

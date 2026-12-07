@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextAgentPane
 import CmuxNextDaemon
 import CmuxNextDaemonService
-import CmuxNextDevices
 import CmuxNextRemote
 import CmuxNextCompat
 import CmuxNextServer
@@ -114,21 +113,5 @@ extension JoinConsentModel {
             panel?.setShown(true)
         }
         return model
-    }
-
-    /// Mac Screen's gate (``MacScreenHubHost/consentGate``): a fresh read, then what it allows.
-    func macScreenGate(_ ticket: SessionTicket) async -> Bool {
-        guard enabled else { return true }
-        // SECURITY: a capture fixture (debug.join_consent) never authorizes a live session.
-        // Checked again after the read: a fixture set while it ran never authorizes either.
-        if fixtureActive() { return false }
-        let allowed = await allowsMacScreen(control: ticket.scope == .full, requester: ticket.peer.name)
-        return allowed && !fixtureActive()
-    }
-
-    /// What the last read allows a running Mac Screen session of `scope`.
-    func macScreenPermits(_ scope: SessionScope) -> Bool {
-        guard enabled else { return true }
-        return !fixtureActive() && permitsMacScreen(control: scope == .full)
     }
 }

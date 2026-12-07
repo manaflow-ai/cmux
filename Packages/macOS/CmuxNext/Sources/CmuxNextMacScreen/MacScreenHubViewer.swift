@@ -114,6 +114,7 @@ public final class MacScreenHubViewer {
 
     /// Asks the host for a session (Connect, Try Again, a scope on the home page).
     public func request(_ scope: SessionScope) {
+        guard hostReadiness == nil else { return }
         let pending = phase.isPending || requestTask != nil
         Self.log.notice("request: tab \(self.logTab, privacy: .public) device \(self.deviceID, privacy: .public) scope \(scope.rawValue, privacy: .public) session \(self.phase.sessionID ?? "-", privacy: .public) pending \(pending, privacy: .public)")
         send(["event": "request", "scope": scope.rawValue], site: "pending request replaced")
@@ -121,7 +122,13 @@ public final class MacScreenHubViewer {
 
     /// A hub came (the saved sign-in finished restoring, or the person signed in): a tab
     /// refused only because there was none asks again for the scope it wanted.
-    func hubArrived() { send(["event": "hub_arrived"], site: "pending request replaced") }
+    func hubArrived() {
+        if case .refused(.notSignedIn, _) = phase, hostReadiness != nil {
+            phase = .idle
+        } else {
+            send(["event": "hub_arrived"], site: "pending request replaced")
+        }
+    }
 
     /// The request's HTTP answer came back. Cancelled (the person cancelled, or asked again) ends the
     /// session it made, unless this tab already runs that session. The `/end` it sends, if any (tests wait on it).
@@ -328,6 +335,34 @@ public final class MacScreenHubViewer {
 
     /// This Mac's own link to the hub is up (a failed stream then blames neither Mac's network).
     var hubConnected: Bool { hub()?.connection == .connected }
+
+    /// A known host's readiness when it cannot start a new session.
+    var hostReadiness: MacScreenHostReadiness? {
+        guard let hub = hub(), let device = hub.devices.first(where: { $0.id == deviceID }),
+              let report = device.screenShare else { return nil }
+        let access = MacScreenAccess(hub.scope(host: deviceID, viewer: hub.identity.id))
+        switch MacScreenHomeView.rowState(.init(device, access: access, hubConnected: hub.connection == .connected)) {
+        case .readyToShare, .usable: return nil
+        case .needsGrant:
+            let route = openGrant != nil && device.online
+                ? MacScreenGrantRoute.reported(by: device.platform, screenShare: report)
+                : nil
+            let title = L.t("macScreen.home.permissionNeeded", "Screen sharing permission needed")
+            let detail = MacScreenHomeView.grantTitle(report)
+            return MacScreenHostReadiness(title: title, detail: detail == title ? nil : detail, grantRoute: route)
+        case .offline:
+            return MacScreenHostReadiness(title: MacScreenHomeView.offlineTitle(lastSeenAt: device.lastSeenAt))
+        case .blocked:
+            return MacScreenHostReadiness(title: MacScreenPickerMenu.reason(.notAllowed))
+        case .sharingOff:
+            return MacScreenHostReadiness(title: MacScreenPickerMenu.reason(.sharingOff))
+        case .notInstalled, .notViewable:
+            return MacScreenHostReadiness(title: MacScreenPickerMenu.reason(.notInstalled))
+        }
+    }
+
+    /// The permission button opens the pane on the exact daemon that reported the missing grant.
+    @ObservationIgnored var openGrant: ((MacScreenGrantRoute) -> Void)?
 
     /// This Mac's current access to the host (the host's permission list, as last read).
     var accessToHost: DeviceScope? {

@@ -47,6 +47,7 @@ struct MacScreenStripState: Equatable {
         case cancelRequest
         case connect
         case request(SessionScope)
+        case openGrant(MacScreenGrantRoute)
     }
 
     struct Action: Equatable {
@@ -103,6 +104,13 @@ struct MacScreenStripState: Equatable {
                 title: L.t("macScreen.card.endedTitle", "Disconnected"), mark: .glyph("display", \.secondary),
                 // retry-prompt-ok: againActions drops the button whenever the pane retries on its own; it stays for an Ask permission (asking prompts the host's person)
                 actions: againActions(L.t("macScreen.card.reconnect", "Reconnect"), "macScreen.card.reconnect"))
+        case let .hubReadiness(readiness):
+            let actions = readiness.grantRoute.map { route in
+                [Action(title: MacScreenHomeView.allowScreenSharingTitle, run: .openGrant(route), primary: true,
+                        returnKey: true, id: "macScreen.hub.openGrant")]
+            } ?? []
+            return MacScreenStripState(title: readiness.title, mark: .glyph("display", \.secondary),
+                                       caption: readiness.detail, actions: actions)
         case .hubConnect:
             return MacScreenStripState(
                 title: String(format: L.t("macScreen.hub.connectTitle", "Connect to %@"), name), mark: .glyph("desktopcomputer", \.secondary),
@@ -187,6 +195,7 @@ extension MacScreenChromeActions {
         case .cancelRequest: cancelRequest()
         case .connect: connect()
         case let .request(scope): requestScope(scope)
+        case let .openGrant(route): openGrant(route)
         }
     }
 }
