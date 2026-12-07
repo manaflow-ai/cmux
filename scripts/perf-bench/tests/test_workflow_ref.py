@@ -73,7 +73,7 @@ if [ "$1" = run ] && [ "$2" = --help ]; then
 fi
 if [ "$1" = run ]; then
   printf '%s\\n' "$@" > "$PROOF_ARGS"
-  printf '%s\\n' 'cmux-ci: step abc123 detached; check run cmux-next perf bench (fleet)'
+  printf '%s\\n' 'cmux-ci: step abc123 (exclusive, key bench) detached; check run cmux-next perf bench (fleet)'
 fi
 """
             )
