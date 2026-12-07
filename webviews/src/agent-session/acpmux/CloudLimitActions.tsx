@@ -35,14 +35,14 @@ const LABEL: Record<
   | "cloudLimit.switchRetainedTimes"
   | "cloudLimit.buyCredits"
   | "cloudLimit.manageBilling"
-  | "cloudLimit.ownLogin"
+  | "cloudLimit.ownAccount"
   | "cloudLimit.moveToTeam"
 > = {
   "switch-zdr": "cloudLimit.switchZdr",
   "switch-retained": "cloudLimit.switchRetained",
   "buy-credits": "cloudLimit.buyCredits",
   "manage-billing": "cloudLimit.manageBilling",
-  "own-login": "cloudLimit.ownLogin",
+  "own-login": "cloudLimit.ownAccount",
   "team-plan": "cloudLimit.moveToTeam",
 };
 
@@ -100,12 +100,21 @@ export function CloudLimitActions({
   };
   return (
     <>
+      {/* What was hit, in the card's own words and the person's language. */}
+      <strong className="acpmux-cloud-limit__title" data-cloud-limit-title={limit.kind}>
+        {words.headline}
+      </strong>
       {(words.used || words.resets || words.window || words.scope || words.credits) && (
         <p className="acpmux-cloud-start__failure-next" data-cloud-limit={limit.kind}>
           {fraction !== undefined && (
             <meter className="acpmux-cloud-limit__meter" min={0} max={1} value={fraction} aria-label={words.used} />
           )}{" "}
           {[words.window, words.used, words.resets, words.scope, words.credits].filter(Boolean).join(" ")}
+        </p>
+      )}
+      {words.hint && (
+        <p className="acpmux-cloud-start__failure-next" data-cloud-limit-hint={limit.kind}>
+          {words.hint}
         </p>
       )}
       <span className="acpmux-cloud-ask__actions" data-cloud-limit-actions={limit.kind}>
@@ -179,16 +188,10 @@ export function CloudLimitActions({
         })}
         {onDismiss && (
           <button type="button" className="acpmux-cloud-ask__button" data-action="dismiss" onClick={() => onDismiss()}>
-            {t("harness.notNow")}
+            {t("message.dismiss")}
           </button>
         )}
       </span>
-      {/* Credits would lift this limit, and this backend sells none: said, never a button that does nothing. */}
-      {limit.credits && !limit.credits.canBuy && !failed && (
-        <output className="acpmux-cloud-start__status" data-limit-no-purchase="true">
-          {t("cloudLimit.purchasesUnavailable")}
-        </output>
-      )}
       {changed && !failed && (
         <output className="acpmux-cloud-start__status" data-limit-changed="true">
           {t(onRetry ? "cloudLimit.changedRetry" : "cloudLimit.changedSend")}

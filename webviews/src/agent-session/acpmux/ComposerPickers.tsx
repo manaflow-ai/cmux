@@ -82,6 +82,7 @@ import {
   includedRowName,
   useCloudInference,
   withCloudSwitchEntries,
+  withLocalCmuxEntry,
   withIncludedEntries,
   type IncludedOffer,
 } from "./cloudV2Inference";
@@ -421,7 +422,8 @@ export function ComposerPickers({
       ? cloudPickerEntries(allEntries)
       : onCloud && cloudServed
         ? cloudServedEntries(allEntries, cloudServed)
-        : allEntries;
+        : // This Mac: the person's cmux models endpoint is the cmux entry (below their own agents in the rail).
+          withLocalCmuxEntry(allEntries, t("cloudIncluded.account"));
   // On Cloud, Claude Code and Codex are pickable once a connection serves their family; the rest show signed out with Cloud's set up button (cloudPickerEntries.ts `useCloudFamilies`).
   const cloudFamilies = useCloudFamilies(legacyCloud && !cloudSetup);
   const cloudSetUpNeeded = legacyCloud ? cloudSignedOut(pickerEntries, cloudFamilies.families) : undefined;

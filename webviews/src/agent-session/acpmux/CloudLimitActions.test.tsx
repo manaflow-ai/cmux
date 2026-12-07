@@ -253,7 +253,7 @@ test("the free tier's quota with zero data retention open: that switch leads, an
   expect(ran).toEqual(["switch-zdr"]);
 });
 
-test("zero data retention's quota with shared-data mode open: the free switch leads and names the server's multiple", async () => {
+test("zero data retention's quota with shared-data mode open: Upgrade leads, the free switch names the server's multiple, and the card says what was hit in its own words", async () => {
   setCloudPlanForTest(PLUS);
   const { ran, handlers } = fakeHandlers();
   const limit = {
@@ -270,8 +270,19 @@ test("zero data retention's quota with shared-data mode open: the free switch le
   const { actions, button } = await draw(refused("cloud_inference_limit", { limit }, "Used."), {
     limitHandlers: handlers,
   });
-  expect(actions()).toEqual(["switch-retained", "upgrade", "buy-credits", "own-login"]);
+  expect(actions()).toEqual(["upgrade", "buy-credits", "switch-retained", "own-login"]);
+  expect(button("upgrade")?.getAttribute("data-role")).toBe("default");
   expect(button("switch-retained")?.textContent).toContain("5");
+  // The card's own headline for the month (no window), never the server's sentence; and what the own-account button is for.
+  expect(document.querySelector("[data-cloud-limit-title]")?.textContent).toBe(
+    "You've used up your included model usage for this month.",
+  );
+  expect(document.body.textContent).not.toContain("Used.");
+  expect(document.querySelector("[data-cloud-limit-hint]")?.textContent).toBe(
+    "Upgrade for more, or use your own Claude or Codex account to keep going.",
+  );
+  expect(button("own-login")?.textContent).toBe("Use my own Claude or Codex account");
+  expect(document.querySelector("[data-limit-no-purchase]")).toBeNull();
   await act(async () => button("switch-retained")!.click());
   expect(ran).toEqual(["switch-retained"]);
 });

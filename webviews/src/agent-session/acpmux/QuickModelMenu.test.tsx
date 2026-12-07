@@ -1093,6 +1093,25 @@ test("familyTabs: one tab per model family, its routes in rail order", async () 
   ]);
 });
 
+test("familyTabs: this Mac's cmux tab comes after Claude, Codex and Gemini, never first", async () => {
+  const { familyTabs } = await import("./quickModelMenuModel");
+  // Its tab is the cmux mark's brand: the entry has no family of its own.
+  const cmux = route("cmux-models", "cmux", "", { mark: "provider:cmux" });
+  const keys = (list: QuickFamily[]) => familyTabs(list).map((tab) => tab.key);
+  const gemini = route("gemini", "Gemini CLI", "gemini");
+  const vercel = route("vercel", "Vercel AI Gateway", "vercel");
+  const claude = route("claude", "Claude Code", "claude");
+  const codex = route("codex", "Codex", "openai");
+  // An endpoint is listed after the catalog's agents: its tab moves up to under Gemini.
+  expect(keys([claude, codex, vercel, gemini, cmux])).toEqual(["claude", "openai", "gemini", "cmux", "vercel"]);
+  // No Gemini: under Codex. Claude alone: under Claude. None of them: where it was.
+  expect(keys([claude, codex, vercel, cmux])).toEqual(["claude", "openai", "cmux", "vercel"]);
+  expect(keys([claude, vercel, cmux])).toEqual(["claude", "cmux", "vercel"]);
+  expect(keys([vercel, cmux])).toEqual(["vercel", "cmux"]);
+  // A Cloud picker that put it first keeps it first.
+  expect(keys([cmux, claude, codex])).toEqual(["cmux", "claude", "openai"]);
+});
+
 test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemini mark", async () => {
   const { familyTabs, leadRoute } = await import("./quickModelMenuModel");
   const gemini: QuickFamily = {
