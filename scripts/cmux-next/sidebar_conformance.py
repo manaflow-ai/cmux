@@ -915,6 +915,16 @@ def relaunch(arm) -> dict:
     return out
 
 
+def after_relaunch(arm, began) -> dict:
+    """The restored sidebar against its rebuild, on the session the benchmark relaunched (pure read: one settle)."""
+    probe = arm.call("debug.sidebar_conformance", {"limit": 1}, timeout=600)
+    if probe.get("error") or "windows" not in probe:
+        return {"error": f"this build has no debug.sidebar_conformance: {str(probe)[:200]}"}
+    result = Sidebar(arm).check(20)
+    result["seconds_after_relaunch_began"] = round(time.monotonic() - began, 1)
+    return result
+
+
 # ---------------------------------------------------------------- the A/B
 
 def lane(report: dict, arm: str, name="sidebar") -> dict:

@@ -12,3 +12,9 @@ import sidebar_conformance  # noqa: E402
 
 def run(arm) -> dict:
     return sidebar_conformance.run(arm)
+
+
+def after_relaunch(arm, began) -> dict:
+    """On the session the benchmark relaunched: the restored sidebar equals its rebuild (the frames on the way are the
+    `sidebar_relaunch` lane's, which samples from the control socket's first answer)."""
+    return sidebar_conformance.after_relaunch(arm, began)
