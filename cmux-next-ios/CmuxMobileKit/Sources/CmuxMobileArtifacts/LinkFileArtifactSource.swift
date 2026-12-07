@@ -1,4 +1,5 @@
 import CmuxMobileTransport
+import CmuxSurfaceLatency
 import Foundation
 
 /// Reads artifacts from the Mac over the link's `file-preview` service (PROTOCOL.md):
@@ -78,7 +79,26 @@ public struct LinkFileArtifactSource: ArtifactSource {
     /// another viewer is using. Only a completed part file is published to its URL.
     static func read(path: String, over link: any MacLink, macName: String, for artifact: TerminalArtifact,
                      capacity: PreviewStorage.Capacity = PreviewStorage.availableCapacity,
-                     store: PreviewFileStore = .shared, maximumBytes: Int64? = nil) async throws -> ManagedPreviewFile {
+                     store: PreviewFileStore = .shared, maximumBytes: Int64? = nil,
+                     latency: SurfaceLatencyReporter = .shared) async throws -> ManagedPreviewFile {
+        // The `download` latency surface (OBSERVABILITY.md): the whole read, from opening the
+        // `file-preview` channel to the finished local copy, with its bytes when it succeeded.
+        let token = latency.begin()
+        do {
+            let (file, bytes) = try await fetch(path: path, over: link, macName: macName, for: artifact, capacity: capacity, store: store,
+                                             maximumBytes: maximumBytes)
+            latency.finish(token, surface: .download, op: "file_preview", outcome: .ok, bytes: Int(clamping: bytes))
+            return file
+        } catch {
+            // A cancelled preview is a person's choice, not the link's.
+            if let outcome = LatencyOutcome.of(error) { latency.finish(token, surface: .download, op: "file_preview", outcome: outcome) }
+            throw error
+        }
+    }
+
+    private static func fetch(path: String, over link: any MacLink, macName: String, for artifact: TerminalArtifact,
+                              capacity: PreviewStorage.Capacity, store: PreviewFileStore,
+                              maximumBytes: Int64?) async throws -> (ManagedPreviewFile, Int64) {
         let file = try store.make(name: ArtifactLocalCopy.safeName(artifact.name,
             defaultExtension: artifact.kind == .video ? "mp4" : nil))
         // Keep the owner registered across awaits, including cancellation/failure.
@@ -93,13 +113,14 @@ public struct LinkFileArtifactSource: ArtifactSource {
         } catch let error as LinkError {
             throw Self.unavailable(error, path: path, macName: macName)
         }
+        var downloaded: Int64 = 0
         try await withTaskCancellationHandler {
             do {
                 let size = try await previewSize(channel, path: path, macName: macName)
                 if let maximumBytes, size > maximumBytes {
                     throw ArtifactUnavailable("\((path as NSString).lastPathComponent) is too large to load on its own.")
                 }
-                _ = try await download(channel, to: part, path: path, macName: macName, expectedSize: size, capacity: capacity)
+                downloaded = try await download(channel, to: part, path: path, macName: macName, expectedSize: size, capacity: capacity)
                 try FileManager.default.moveItem(at: part, to: url)
             } catch {
                 await channel.close(code: "cancelled", reason: "preview ended")
@@ -108,7 +129,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
         } onCancel: {
             Task { await channel.close(code: "cancelled", reason: "preview cancelled") }
         }
-        return file
+        return (file, downloaded)
     }
 
     static func previewSize(_ channel: any LinkChannel, path: String, macName: String) async throws -> Int64 {

@@ -111,7 +111,7 @@ fn run(m: &str, params: &Value) -> Result<Value, RpcError> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_server))]
 mod tests {
     use super::*;
 
