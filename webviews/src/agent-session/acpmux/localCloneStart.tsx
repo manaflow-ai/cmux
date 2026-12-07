@@ -15,9 +15,7 @@ export function LocalCloneStart({ draft }: { draft: HeldCloneDraft }) {
   return (
     <section className="acpmux-cloud-start acpmux-local-clone-start" data-state="starting" data-local-clone="">
       <div className="cv-user">
-        <div className="ui-glass cv-user__bubble selectable">
-          {words || names}
-        </div>
+        <div className="ui-glass cv-user__bubble selectable">{words || names}</div>
       </div>
       <WorktreeSetupLine creating cloning={draft.repo} />
     </section>
