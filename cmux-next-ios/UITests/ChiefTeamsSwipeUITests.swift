@@ -95,30 +95,27 @@ final class ChiefTeamsSwipeUITests: XCTestCase {
 
     // MARK: The conversation keeps its own drags
 
-    /// A rightward drag on Chief's message and on mine replies to it, and Teams stays shut.
+    /// A rightward drag on Chief's message and on mine replies to it, and Teams stays shut. Each starts
+    /// on a fresh launch (a reply raises the keyboard) and stays on screen: from the bubble's leading
+    /// part, 100 pt right (the reply commits at 40 pt).
     @MainActor
     func testSwipeOnAMessageStillReplies() {
         for look in Self.looks {
-            let app = launch(look: look)
             for (number, outgoing) in [(6, false), (7, true)] {
+                let app = launch(look: look)
                 let row = message(number, in: app)
-                step("reply-\(outgoing ? "mine" : "chief")", look) {
-                    let start = row.coordinate(withNormalizedOffset: CGVector(dx: outgoing ? 0.88 : 0.3, dy: 0.5))
-                    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 150, dy: 0)),
-                                withVelocity: .default, thenHoldForDuration: 0.1)
+                let name = "reply-\(outgoing ? "mine" : "chief")"
+                step(name, look) {
+                    // Chief's bubbles start at the leading margin; my short "🙌 thanks" sits at the trailing edge.
+                    let x = outgoing ? app.frame.width - 110 : 90
+                    drag(app, from: CGPoint(x: x, y: row.frame.midY), by: 100)
                     XCTAssertTrue(replyThread(app).waitForExistence(timeout: 4),
                                   "\(look): a swipe on message \(number) replies to it\n\(app.debugDescription)")
                     XCTAssertFalse(teamsOpen(app), "\(look): the reply swipe on message \(number) does not open Teams")
-                    attach(app, "reply-\(outgoing ? "mine" : "chief")-\(look)")
+                    attach(app, "\(name)-\(look)")
                 }
-                let close = app.buttons["conversation.header.trailing"].firstMatch
-                if replyThread(app).exists, close.exists, close.label == "Close" {
-                    close.tap()
-                    _ = replyThread(app).waitForNonExistence(timeout: 5)
-                }
-                if teamsOpen(app) { closeTeams(app) }
+                app.terminate()
             }
-            app.terminate()
         }
     }
 
