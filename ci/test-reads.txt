@@ -71,7 +71,6 @@
 .github/workflows/classic-api-guard.yml
 .github/workflows/classic-frozen-guard.yml
 .github/workflows/cloud-chat-proof.yml
-.github/workflows/cloud-journey-prod.yml
 .github/workflows/cloud-ops-served-by-platform.yml
 .github/workflows/cloud-vm-image-bake.yml
 .github/workflows/cloud-vm-image-roll.yml
