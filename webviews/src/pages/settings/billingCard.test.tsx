@@ -272,3 +272,42 @@ test("a plan that is not per seat draws no team rows", async () => {
   expect(element.querySelector("[data-billing-pooled]")).toBeNull();
   page.unmount();
 });
+
+test("Upgrade names the next plan, and leads only when something is running low", async () => {
+  // Nothing used: one quiet button, named for the plan it leads to.
+  const fresh = await renderCard(<BillingCard />, {
+    setup: (provider) => void (provider.billing = structuredClone(mockBilling.zeroUsage)),
+  });
+  const quiet = card(fresh.container)!.querySelector<HTMLElement>('[data-billing-action="upgrade"]')!;
+  expect(quiet.textContent).toBe("Upgrade to cmux NEXT Pro");
+  expect(quiet.hasAttribute("data-billing-nudge")).toBe(false);
+  fresh.unmount();
+
+  // Four fifths of the machine hours used: the upgrade leads.
+  const low = await renderCard(<BillingCard />, {
+    setup: (provider) => {
+      const billing = structuredClone(mockBilling.zeroUsage);
+      billing.meters[0] = { ...billing.meters[0]!, used: 300, left: 75, fraction: 0.8, state: "near" };
+      provider.billing = billing;
+    },
+  });
+  expect(
+    card(low.container)!.querySelector('[data-billing-action="upgrade"]')!.hasAttribute("data-billing-nudge"),
+  ).toBe(true);
+  low.unmount();
+
+  // A model quota four fifths used does the same, with every machine meter fine.
+  const models = await renderCard(<BillingCard />, {
+    setup: (provider) => {
+      const billing = structuredClone(mockBilling.inferenceCredits);
+      for (const bar of billing.account_usage!.bars) bar.used = 0;
+      billing.account_usage!.bars[0]!.used = billing.account_usage!.bars[0]!.limit * 0.85;
+      for (const meter of billing.meters) if (meter.limit !== null) Object.assign(meter, { used: 0, state: "ok" });
+      provider.billing = billing;
+    },
+  });
+  const upgrade = card(models.container)!.querySelector('[data-billing-action="upgrade"]');
+  if (upgrade) expect(upgrade.hasAttribute("data-billing-nudge")).toBe(true);
+  expect(upgrade).not.toBeNull();
+  models.unmount();
+});
