@@ -4202,10 +4202,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const queuedMessageActionsRef = useRef<QueuedMessageActionsValue | undefined>(undefined);
   // The chat's Codex skills, for sent prompts' `/$name` (conversation/skillWords.ts).
   const skillWords = useSkillWords(snapshot.commands);
-  const firstReadyPrompt = snapshot.queue.find((entry) => !entry.heldByStop && !entry.held && !entry.awaitingOwner);
-  const queueRunsNext = firstReadyPrompt !== undefined;
-  const queueNextPromptId =
-    snapshot.summary?.queuePaused || snapshot.summary?.rateLimitedUntil ? undefined : firstReadyPrompt?.id;
+  const queueRunsNext = snapshot.queue.some((entry) => !entry.heldByStop && !entry.held && !entry.awaitingOwner);
   // The waiting tagged-ask card's first answer, sent by the composer's ⌘↩ on an empty prompt
   // (NextStepCard.tsx, TurnActions `nextStepKey`).
   const [nextStepFire, setNextStepFire] = useState<{ fire: () => void }>();
@@ -4371,7 +4368,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         answerBlock: answerBlocked,
         queuedMessageActionsRef,
         queueRunning: snapshot.isWorking === true,
-        queueNextPromptId,
         turnForkable,
         forkAny,
         stablePromptSeqs,
@@ -4420,7 +4416,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       chatSignIns,
       snapshot.sessionId,
       snapshot.isWorking,
-      queueNextPromptId,
       turnForkable,
       forkSeq,
       forkAny,

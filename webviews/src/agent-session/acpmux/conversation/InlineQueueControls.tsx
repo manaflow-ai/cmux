@@ -12,7 +12,7 @@ import { TurnActionsContext } from "./turnActions";
 
 export function InlineQueueControls({ row, readOnly }: { row: AcpmuxRow; readOnly: boolean }) {
   const t = useT();
-  const { queuedMessages, queueRunning, queueNextPromptId } = useContext(TurnActionsContext);
+  const { queuedMessages, queueRunning } = useContext(TurnActionsContext);
   const [acting, setActing] = useState(false);
   const { inlineQueue, promptId } = row;
   const actions = readOnly || inlineQueue !== "queued" ? undefined : queuedMessages?.();
@@ -34,12 +34,6 @@ export function InlineQueueControls({ row, readOnly }: { row: AcpmuxRow; readOnl
   };
   const sideChat = actions?.sideChat;
   const help = queueRunning ? t("composer.queueStopAndSendTooltip") : undefined;
-  const status =
-    inlineQueue === "starting"
-      ? "prompt.delivery.sending"
-      : promptId && promptId === queueNextPromptId
-        ? "composer.queueUpNext"
-        : "message.queued";
 
   return (
     <div className="cv-user__pending" ref={markSteerPending}>
@@ -100,7 +94,9 @@ export function InlineQueueControls({ row, readOnly }: { row: AcpmuxRow; readOnl
             </Menu>
           )}
         </span>
-        <span className="cv-user__kept">{t(status)}</span>
+        <span className="cv-user__kept">
+          {inlineQueue === "starting" ? t("prompt.delivery.sending") : t("message.queued")}
+        </span>
         {promptId && actions && (
           // tooltip-allow: the action can stop the current turn and its running subagents.
           <Tooltip label={help} disabled={help === undefined}>

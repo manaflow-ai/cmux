@@ -130,7 +130,6 @@ export interface TurnActionsDeps {
   answerBlock?: AnswerBlock;
   queuedMessageActionsRef: RefObject<QueuedMessageActionsValue | undefined>;
   queueRunning: boolean;
-  queueNextPromptId?: string;
   turnForkable: boolean;
   forkAny: boolean;
   stablePromptSeqs: Map<string, number>;
@@ -416,7 +415,6 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     answerBlock,
     queuedMessageActionsRef,
     queueRunning,
-    queueNextPromptId,
     turnForkable,
     forkAny,
     stablePromptSeqs,
@@ -463,7 +461,6 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     canSendPromptAgain: restartChat !== undefined,
     queuedMessages: () => queuedMessageActionsRef.current,
     queueRunning,
-    queueNextPromptId,
     ...(turnForkable && {
       fork: (throughSeq: number) => void callNative("chat.fork", { throughSeq }).catch(() => undefined),
       forkAny,
