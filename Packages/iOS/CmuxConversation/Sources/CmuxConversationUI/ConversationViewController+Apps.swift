@@ -384,7 +384,8 @@ extension ConversationViewController {
             presentAttachments(documents.isEmpty ? [attachment] : documents, opening: attachment, from: fileView.thumbnailView)
             return
         }
-        let tailed = model.showsTail && model.message.text.isEmpty && fileView === fileViews(of: model.rowID).last
+        let tailed = model.showsTail && fileView === fileViews(of: model.rowID).last
+            && visibleCell(rowID: model.rowID)?.cellLayout?.lastPiece == .file
         Task { @MainActor [weak self, weak fileView] in
             let image = await ConversationImageLoader.shared.image(for: attachment, pixelWidth: 2400)
             guard let self, let fileView, fileView.window != nil else { return }

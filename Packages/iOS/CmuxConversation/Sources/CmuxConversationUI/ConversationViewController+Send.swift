@@ -156,7 +156,8 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             mover.isUserInteractionEnabled = false
             mover.addSubview(bubble)
             mover.addSubview(clip)
-            container.addSubview(mover)
+            // The photos land under the text (ConversationMessage.bubbleParts): the text flies beneath them, never over.
+            if let photo = imageFlights.first { container.insertSubview(mover, belowSubview: photo) } else { container.addSubview(mover) }
             // Start at the field's width, trailing edge at the bubble's and
             // bottom-aligned with the field, but already the bubble's full
             // height: ChatKit's throw balloon never changes height, so a

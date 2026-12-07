@@ -533,7 +533,7 @@ extension MacMessageLayout {
         let primary = imageFrames.last ?? (linkCardIsLast ? linkCardFrame : nil) ?? bubbleFrame ?? emojiFrame ?? CGRect(x: incomingLeading, y: y, width: 40, height: 1)
         let first = (model.linkSplit?.cardFirst == true ? linkCardFrame : nil) ?? bubbleFrame ?? linkCardFrame ?? emojiFrame ?? imageFrames.first ?? primary
         var firstBody = first
-        if bubbleFrame != nil || linkCardFrame != nil || !imageFrames.isEmpty {
+        if first != emojiFrame, bubbleFrame != nil || linkCardFrame != nil || !imageFrames.isEmpty {
             firstBody.size.width -= t.tailWidth
             if !model.isOutgoing { firstBody.origin.x += t.tailWidth }
         }

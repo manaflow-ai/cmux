@@ -34,6 +34,6 @@ import Testing
         #expect(message("Both", [document, photo]).bubbleParts == [.text, .media, .files])
         #expect(message("", [photo, document]).bubbleParts == [.media, .files])
         #expect(message("Only words", []).bubbleParts == [.text])
-        #expect(message("  \n", [video]).bubbleParts == [.media])
+        #expect(message("\n", []).bubbleParts == [.text], "a reply of only a blank line keeps its bubble")
     }
 }

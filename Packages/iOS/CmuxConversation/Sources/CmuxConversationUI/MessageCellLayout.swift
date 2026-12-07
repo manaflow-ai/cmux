@@ -88,6 +88,24 @@ struct MessageCellLayout {
     /// The lowest balloon, which carries the tail (``ConversationMessage/bubbleParts`` sets the order).
     var lastPiece: MessageCellPiece? = nil
 
+    /// Every balloon of the row (text, emoji, link card, pictures, documents), without the tail's drop: what
+    /// VoiceOver outlines and a reply swipe grabs, whichever part the person touches.
+    var balloonsFrame: CGRect {
+        let pieces = [bubbleFrame, emojiFrame, linkCardFrame].compactMap { $0 } + imageFrames + fileFrames
+        return pieces.reduce(CGRect.null) { $0.union($1) }
+    }
+
+    /// Whether `balloon`, one of this row's balloons, is the one that carries the tail.
+    func carriesTail(_ balloon: CGRect) -> Bool {
+        switch lastPiece {
+        case .bubble: balloon == bubbleFrame
+        case .linkCard: balloon == linkCardFrame
+        case .image: balloon == imageFrames.last
+        case .file: balloon == fileFrames.last
+        case .emoji, nil: false
+        }
+    }
+
     /// The row ends in a caption line ("Replay", "Edited", "Delivered", ...)
     /// rather than a bubble.
     var endsWithCaption: Bool {
@@ -639,7 +657,8 @@ extension MessageCellLayout {
         let firstContent = placed.min { $0.1.minY < $1.1.minY }?.1 ?? primary
         // Body rect (no tail) of the first content block.
         let firstBody: CGRect = {
-            guard bubbleFrame != nil || linkCardFrame != nil || !imageFrames.isEmpty || !fileFrames.isEmpty else { return firstContent }
+            // An emoji has no tail inset to trim.
+            guard firstContent != emojiFrame, bubbleFrame != nil || linkCardFrame != nil || !imageFrames.isEmpty || !fileFrames.isEmpty else { return firstContent }
             var body = firstContent
             body.size.width -= t.tailWidth
             if !model.isOutgoing { body.origin.x += t.tailWidth }

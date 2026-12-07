@@ -566,7 +566,7 @@ final class MessageCell: UICollectionViewCell {
     private var replyIndicatorCenter: CGPoint {
         guard let model, let cellLayout else { return .zero }
         let balloon = cellLayout.bubbleFrame ?? cellLayout.linkCardFrame ?? cellLayout.imageFrames.first ?? cellLayout.contentFrame
-        let height = balloon.height + (model.showsTail ? ConversationTheme.tailDrop : 0)
+        let height = balloon.height + (model.showsTail && cellLayout.carriesTail(balloon) ? ConversationTheme.tailDrop : 0)
         let minX = ConversationReplyMotion.indicatorMinX(balloon: balloon, isOutgoing: model.isOutgoing)
         return CGPoint(x: minX + ReplySwipeIndicator.size / 2, y: balloon.minY + height / 2)
     }

@@ -64,7 +64,7 @@ final class MessageCellAccessibility {
         let shifted: (CGRect) -> CGRect = { [unowned cell] rect in
             cell.shiftable.convert(rect, to: cell.contentView)
         }
-        let content = layout.bubbleFrame ?? layout.emojiFrame ?? layout.imageFrames.reduce(CGRect.null) { $0.union($1) }
+        let content = layout.balloonsFrame
         bubble.frameProvider = { shifted(content.isNull ? layout.contentFrame : content) }
         bubble.accessibilityIdentifier = "conversation.bubble.\(model.message.id)"
         var elements: [Any] = []
