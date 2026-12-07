@@ -9,7 +9,8 @@ import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextWakeups
 
-/// Instant new tab (plans/cmux-next/new-tab.md section 2): ONE prewarmed new tab page per app (Lawrence: "a pool of 1"),
+/// Instant new tab (plans/cmux-next/new-tab.md section 2): prewarmed new tab pages, one at launch and two once the pool served
+/// an open (``AgentPaneSpareBound``: the pool's memory bound, and why one page left most chat opens with none),
 /// loaded, rendered and connected to acpmux, parked out of sight in the key main window. When another main window becomes key
 /// the parked page moves there (a reparent, no reload). Opening the new tab page in any window adopts it in the same main-actor
 /// turn (no load, no React mount on the open path); the next spare starts ``openSettle`` after a handout (else once input is
@@ -28,7 +29,7 @@ final class NewTabSparePool {
     static let maximumOpenings = 64
 
     unowned let services: AppServices
-    var slot = AgentPaneSpareSlot<AgentPaneView>(capacity: 1)
+    var slot = AgentPaneSpareSlot<AgentPaneView>(capacity: AgentPaneSpareBound.most)
     private(set) lazy var refills = AgentPaneSpareRefiller(on: services.mainWork, inInput: { [weak self] in self?.services.inputDispatch.inputUnderWay == true }, loading: { [weak self] in self.map { $0.shownChats.loadingNow($0.services.agentTabs.views.values) } ?? [] }) { [weak self] in
         self?.prepareParked()
         self?.warmNow()
@@ -42,9 +43,9 @@ final class NewTabSparePool {
     /// The app's level (``MemoryPressureEvents``, no copy here) is not normal: no spare until a normal reading (`debug.new_tab memory_pressure`).
     var pressured: Bool { memoryPressure.isPressured }
 
-    /// Keeps `count` prewarmed New Tab pages parked during onboarding; `nil` restores capacity 1.
+    /// Keeps `count` prewarmed New Tab pages parked during onboarding; `nil` restores the pool's own bound.
     func setOnboardingPrewarm(count: Int?, in window: NSWindow?) {
-        guard let count, count > 1 else { slot.capacity = 1; return }
+        guard let count, count > 1 else { slot.capacity = AgentPaneSpareBound.most; return }
         usedThisSession = true; slot.capacity = count; if let window { retarget(window) }; warmNative(); scheduleWarm()
     }
     /// The chat renderer recycle holds the pool empty while the old renderer exits (``holdEmpty()``).
@@ -125,21 +126,21 @@ final class NewTabSparePool {
             if refill != .idle { self.record(.init(spare: spare != nil, crossWindow: spare?.crossWindow == true, milliseconds: Self.milliseconds(since: start))) } // idle work opens nothing
             return spare?.view
         }
-        // A tab opening an existing chat of this Mac adopts it only once its client is connected
-        // (AgentPaneSpareAdoption): it switches to the chat in place. One still connecting stays here,
-        // and the tab opens cold as before: adopted, it would hold the open behind its chat list.
+        // A tab opening an existing chat of this Mac, or a new chat whose seed a loaded page can take (AgentPaneSeedAdopter),
+        // adopts a page only once its client is connected (AgentPaneSpareAdoption): it switches to the chat in place. The oldest
+        // connected one: a younger page that still connects stays here, and with none connected the tab opens cold as before
+        // (adopted, such a page would hold the open behind its chat list). An empty pool asks for its warm again.
         services.agentTabs.takeConnectedSpare = { [weak self] in
             guard let self else { return nil }
-            guard let spare = slot.peek,
-                  let window = self.services.keyWindowSource().flatMap(self.mainWindow) ?? self.target else {
-                AgentPaneSpareOutcome.empty.trace(into: services.agentTabs.retirer.sources)
+            guard !slot.all.isEmpty, let window = self.services.keyWindowSource().flatMap(self.mainWindow) ?? self.target else {
+                AgentPaneSpareOutcome.empty.trace(into: services.agentTabs.retirer.sources); scheduleWarm()
                 return nil
             }
-            guard spare.model.servesExistingChat else {
+            guard slot.all.contains(where: \.model.servesExistingChat) else {
                 AgentPaneSpareOutcome.unready.trace(into: services.agentTabs.retirer.sources)
                 return nil
             }
-            return take(for: window, size: services.agentTabs.pendingSpareTargetSize, refill: .afterPaint)?.view
+            return take(for: window, size: services.agentTabs.pendingSpareTargetSize, refill: .afterPaint, serving: \.model.servesExistingChat)?.view
         }
         observeWindows()
         if let window = services.keyWindowSource().flatMap(mainWindow) ?? services.windows.controllers.compactMap(\.window).first(where: \.isVisible) {
@@ -232,14 +233,13 @@ final class NewTabSparePool {
     /// A spare parked in another window is adopted all the same (a reparent).
     /// The caller adopts it at once; the next spare follows as `refill` says.
     /// `refit` is true when the spare waited at another size than `size`, the one it shows at
-    /// (nil: not known yet, Cmd-N): its adoption resizes it.
-    func take(for window: NSWindow?, size: NSSize?, refill: AgentPaneSpareRefill = .now, still: AgentPaneSpareRefiller.Still? = nil) -> (view: AgentPaneView, crossWindow: Bool, refit: Bool)? {
+    /// (nil: not known yet, Cmd-N): its adoption resizes it. `serving`: only the oldest spare it holds for is taken (a chat's open: a connected one).
+    func take(for window: NSWindow?, size: NSSize?, refill: AgentPaneSpareRefill = .now, still: AgentPaneSpareRefiller.Still? = nil, serving: ((AgentPaneView) -> Bool)? = nil) -> (view: AgentPaneView, crossWindow: Bool, refit: Bool)? {
         if refill != .idle { usedThisSession = true } // idle work (Cmd-N's reservation) served no open: a launch keeps one page
         observeWindows()
         if target == nil, let window { retarget(window) }
-        guard let view = size.flatMap({ target in
-            slot.take(preferring: { abs($0.frame.width - target.width) <= 1 && abs($0.frame.height - target.height) <= 1 })
-        }) ?? slot.take() else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
+        let fits: (AgentPaneView) -> Bool = { view in size.map { abs(view.frame.width - $0.width) <= 1 && abs(view.frame.height - $0.height) <= 1 } ?? false }
+        guard let view = serving.map({ slot.take(serving: $0, preferring: fits) }) ?? slot.take(preferring: fits) else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
         spareFrames.cancel()
         // Hand the parked page out now; its replacement comes once this open settled (`still`), the quiet-input warm
         // as the backstop. The next spare already has its own cover: the key's turn captures nothing.
@@ -344,7 +344,7 @@ final class NewTabSparePool {
         warm.arm(after: launch ? Self.openSettle : idleInput) { [weak self] in self?.warmNow() }
     }
 
-    private var wantsPage: Bool { slot.count < (usedThisSession ? slot.capacity : 1) } // a launch loads one page
+    private var wantsPage: Bool { slot.count < AgentPaneSpareBound.now(used: usedThisSession, capacity: slot.capacity).pages } // a launch loads one page
 
     private func warmNow() {
         if refills.settled() { schedulePrepare() } // the backstop ends an open whose page never reported its frame
@@ -372,7 +372,7 @@ final class NewTabSparePool {
         view.parkOpenTiming() // a spare is no chat's open until a tab takes it
         snapshotParked(view)
         schedulePrepare()
-        if wantsPage { scheduleWarm() }
+        if wantsPage { scheduleWarm(); refills.afterSpare { [weak view] painted in view?.model.whenPainted { painted() } } } // room for one more: it follows this page's first frame, the quiet-input warm as the backstop
     }
 
     private func watchMemoryPressure() {

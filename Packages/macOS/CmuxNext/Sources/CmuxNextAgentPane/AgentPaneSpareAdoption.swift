@@ -83,7 +83,7 @@ extension AgentPaneModel {
                                 thermal: ProcessInfo.processInfo.thermalState).servesChat
     }
 
-    /// Why this page refused to become an existing chat (``adoptSpareSession(_:)``), for the open's trace.
+    /// Why this page refused to become an existing chat (``adoptSpareSession(_:seed:)``), for the open's trace.
     public var spareRefusal: String { spareRefusalReason.text }
 
     /// The refusal's reason (``spareRefusal`` is its trace text; the Release counts key on it).
@@ -122,8 +122,9 @@ public enum AgentPaneSpareOutcome: Sendable {
 }
 
 /// The spare pool's pages (CmuxNextApp's `NewTabSparePool`), as a pure queue of at most ``capacity``: the oldest is
-/// handed out first (``peek``, ``take()``); only a queue with room asks for a new one. Two, so a second Cmd-T right
-/// after the first also adopts a page that is loaded, as Chrome keeps a spare renderer ready for the next navigation.
+/// handed out first (``peek``, ``take()``); only a queue with room asks for a new one. Two (``AgentPaneSpareBound``),
+/// so a second open right after the first also adopts a page that is loaded, as Chrome keeps a spare renderer ready
+/// for the next navigation.
 public nonisolated struct AgentPaneSpareSlot<Spare> {
     private var spares: [Spare] = []
     /// At least 1. Lowering it keeps the spares already parked until they are handed out.
@@ -153,6 +154,13 @@ public nonisolated struct AgentPaneSpareSlot<Spare> {
             return spares.remove(at: index)
         }
         return take()
+    }
+
+    /// Takes the oldest spare that `serves` (one matching `predicate` first), nil when none does: a spare that
+    /// still loads stays parked behind a ready one, so a chat's open is not refused for the pool's youngest page.
+    public mutating func take(serving serves: (Spare) -> Bool, preferring predicate: (Spare) -> Bool = { _ in false }) -> Spare? {
+        guard let index = spares.firstIndex(where: { serves($0) && predicate($0) }) ?? spares.firstIndex(where: serves) else { return nil }
+        return spares.remove(at: index)
     }
 
     /// Every spare, out of the queue (memory pressure, the last window closing).
