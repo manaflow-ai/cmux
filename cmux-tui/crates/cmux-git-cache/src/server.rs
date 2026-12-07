@@ -53,6 +53,11 @@ pub struct Config {
     /// How long one fetch may wait on the mirror (holding its wants, then local upload-pack's
     /// first byte) before github.com answers it instead (`MIRROR_BOUND`).
     pub mirror_bound: Duration,
+    /// How long the ref advertisement and the access check wait for upstream's answer
+    /// (its headers) before github.com answers the caller instead (`breaker`).
+    pub upstream_deadline: Duration,
+    /// How long one upstream failure sends requests straight to github.com (`breaker`).
+    pub upstream_cooldown: Duration,
 }
 
 /// A git-side stall in the mirror (a walk over many promisor packs, a held lock, a very large ref
@@ -60,6 +65,7 @@ pub struct Config {
 /// same fetch straight from github.com. Past this bound the fetch goes to github.com, and the
 /// mirror keeps working behind it.
 pub const MIRROR_BOUND: Duration = Duration::from_secs(20);
+pub const UPSTREAM_DEADLINE: Duration = Duration::from_secs(10);
 
 impl Config {
     pub fn new(cache_root: PathBuf) -> Self {
@@ -78,6 +84,8 @@ impl Config {
             crates_index: crate::crates::INDEX_UPSTREAM.to_owned(),
             crates_dl: crate::crates::DL_UPSTREAM.to_owned(),
             mirror_bound: MIRROR_BOUND,
+            upstream_deadline: UPSTREAM_DEADLINE,
+            upstream_cooldown: crate::breaker::COOLDOWN,
         }
     }
 }
@@ -174,6 +182,8 @@ pub struct State {
     via_edge: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Owns each local upload-pack's stdin writer and reaper.
     pub(crate) scope: cmux_scope::Scope,
+    /// Upstream's health: open, github.com answers at once instead of after a failure.
+    pub breaker: crate::breaker::Breaker,
 }
 
 impl State {
@@ -206,6 +216,7 @@ impl State {
             .user_agent("cmux-git-cache")
             .build()
             .map_err(|e| e.to_string())?;
+        let cfg_cooldown = cfg.upstream_cooldown;
         Ok(Arc::new(Self {
             probe,
             archives: crate::archive::Archives::default(),
@@ -217,6 +228,7 @@ impl State {
             http,
             via_edge: std::sync::Mutex::new(std::collections::HashSet::new()),
             scope: cmux_scope::Scope::new("git-cache server"),
+            breaker: crate::breaker::Breaker::new(cfg_cooldown),
         }))
     }
 
@@ -287,6 +299,7 @@ async fn health(axum::extract::State(state): axum::extract::State<Arc<State>>) -
         object.insert("upstream".to_owned(), state.cfg.upstream.clone().into());
         object.insert("tenant".to_owned(), state.cfg.tenant.clone().into());
         object.insert("peers".to_owned(), state.cfg.peers.clone().into());
+        object.insert("upstreamFailing".to_owned(), state.breaker.is_open().into());
     }
     ([(header::CONTENT_TYPE, "application/json")], body.to_string()).into_response()
 }
@@ -440,6 +453,7 @@ async fn forward(
         url.push('?');
         url.push_str(q);
     }
+    let is_get = method == Method::GET;
     let mut req = state.http.request(method, &url).body(body);
     for name in FORWARD_REQUEST {
         if let Some(value) = headers.get(name) {
@@ -447,16 +461,34 @@ async fn forward(
         }
     }
     state.stats.upstream_requests.fetch_add(1, Ordering::Relaxed);
-    let resp = match req.send().await {
+    let watched = base == state.cfg.upstream;
+    // A GET (the ref advertisement) has a deadline for upstream's headers: past it, github.com
+    // answers the caller instead. A POST streams a pack upstream may take long to start.
+    let deadline = state.cfg.upstream_deadline;
+    let sent = if is_get {
+        match tokio::time::timeout(deadline, req.send()).await {
+            Ok(sent) => sent.map_err(|e| e.without_url().to_string()),
+            Err(_) => Err(format!("no answer within {:.1} s", deadline.as_secs_f64())),
+        }
+    } else {
+        req.send().await.map_err(|e| e.without_url().to_string())
+    };
+    let resp = match sent {
         Ok(resp) => resp,
         Err(e) => {
-            eprintln!("git-cache: {} upstream: {}", route.key(), e.without_url());
+            eprintln!("git-cache: {} upstream: {e}", route.key());
+            if watched {
+                state.breaker.failed();
+            }
             return (
                 (StatusCode::BAD_GATEWAY, "cmux git cache: upstream unreachable\n").into_response(),
                 StatusCode::BAD_GATEWAY,
             );
         }
     };
+    if watched {
+        state.breaker.record(resp.status().as_u16());
+    }
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let mut out = Response::builder().status(status);
     for name in FORWARD_RESPONSE {
@@ -524,7 +556,14 @@ async fn info_refs(
         )
         .await
     };
-    let (mut resp, mut status) = get(state.base(route, &caller).to_owned()).await;
+    let base = state.base(route, &caller).to_owned();
+    if base == state.cfg.upstream && !state.breaker.allow() {
+        // Upstream failed this proxy within its cooldown: github.com answers now, not after
+        // this request waits out the same failure.
+        state.fallback(&route.key(), "upstream failing here; not asked");
+        return redirect(&route.url(&state.cfg.upstream, "/info/refs"), query);
+    }
+    let (mut resp, mut status) = get(base).await;
     if upload && state.use_edge(route, &caller, status) {
         let edge = state.cfg.edge.clone().unwrap_or_default();
         let (edge_resp, edge_status) = get(edge).await;
@@ -560,14 +599,24 @@ async fn confirm(state: &State, route: &Route, headers: &HeaderMap, caller: &str
             }
         }
         state.stats.upstream_requests.fetch_add(1, Ordering::Relaxed);
-        match req.send().await {
-            Ok(resp) => {
+        let watched = base == state.cfg.upstream;
+        let status = match tokio::time::timeout(state.cfg.upstream_deadline, req.send()).await {
+            Ok(Ok(resp)) => {
                 StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY)
             }
-            Err(_) => StatusCode::BAD_GATEWAY,
+            Ok(Err(_)) | Err(_) => StatusCode::BAD_GATEWAY,
+        };
+        if watched {
+            state.breaker.record(status.as_u16());
         }
+        status
     };
-    let mut status = ask(state.base(route, caller).to_owned()).await;
+    let base = state.base(route, caller).to_owned();
+    if base == state.cfg.upstream && !state.breaker.allow() {
+        // Not asked: upstream failed within the breaker's cooldown (`breaker`).
+        return StatusCode::BAD_GATEWAY;
+    }
+    let mut status = ask(base).await;
     if state.use_edge(route, caller, status)
         && ask(state.cfg.edge.clone().unwrap_or_default()).await == StatusCode::OK
     {
