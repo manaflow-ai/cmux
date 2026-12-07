@@ -118,11 +118,12 @@ pub(super) async fn acquire_daemon_lock(
     let probe = Duration::from_secs(20);
     #[cfg(unix)]
     let probe = bounds.probe;
-    // The holder whose answers this start counts, and since when no ask reached it.
+    // The holder whose answers this start counts, and since when no ask reached it while both
+    // this start and the holder were seen to run (`hung_holder::Watch`).
     #[cfg(unix)]
-    let mut watched: Option<u32> = None;
+    let mut watched: Option<hung_holder::Watch> = None;
     #[cfg(unix)]
-    let mut unanswered_since = tokio::time::Instant::now();
+    let planned = probe + HOLDER_LOOK;
     loop {
         match acquire_lock(path) {
             Ok(lock) => return Ok(lock),
@@ -167,16 +168,18 @@ pub(super) async fn acquire_daemon_lock(
                 #[cfg(not(unix))]
                 let holder = None;
                 #[cfg(unix)]
-                if holder != watched {
+                if holder != watched.as_ref().map(hung_holder::Watch::pid) {
                     // Another holder (a successor, or the first look): its own clock.
-                    watched = holder;
-                    unanswered_since = tokio::time::Instant::now();
+                    let now = std::time::Instant::now();
+                    watched = holder.map(|pid| hung_holder::Watch::new(pid, now, now));
                 }
                 if asked != Some(holder) {
                     let answer = take_over_holder(&socket_path(), yields_since, probe).await?;
                     #[cfg(unix)]
-                    if answer.is_some() {
-                        unanswered_since = tokio::time::Instant::now();
+                    if answer.is_some()
+                        && let Some(w) = watched.as_mut()
+                    {
+                        w.restart(std::time::Instant::now());
                     }
                     // What answered is the holder (or the lock named none): asked. Another
                     // daemon answering for a holder still starting is not; ask again.
@@ -189,13 +192,23 @@ pub(super) async fn acquire_daemon_lock(
                 #[cfg(unix)]
                 if asked != Some(holder)
                     && let Some(pid) = holder
+                    && let Some(watch) = watched.as_mut()
                 {
-                    let unanswered = unanswered_since.elapsed();
+                    // A late look (this start was starved) or a holder using CPU restarts the
+                    // window: neither is a hang (`hung_holder::Watch`).
+                    let (unanswered, restarted) = watch.look(
+                        std::time::Instant::now(),
+                        planned,
+                        hung_holder::holder_cpu_ns(pid),
+                    );
+                    if let Some(why) = restarted {
+                        hung_holder::say_restarted(pid, why);
+                    }
                     let beat = hung_holder::beat_of(&home(), pid);
                     if hung_holder::stalled(unanswered, beat, bounds) {
                         replace_hung(pid, unanswered, beat).await;
                         // Its clock starts again: one replace (or refusal) a bound, not a look.
-                        unanswered_since = tokio::time::Instant::now();
+                        watch.restart(std::time::Instant::now());
                         continue;
                     }
                 }
