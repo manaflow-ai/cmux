@@ -5,6 +5,7 @@
 // and offers the account's sign-in; with Cloud off it explains instead.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
+import { ProtocolError } from "../../protocol/errors";
 import type { MockSettingsProvider } from "./mockProvider";
 import { installDom } from "./testDom";
 
@@ -54,8 +55,8 @@ test("the page picks the Default first in the dropdown (team scope only) and ope
   const parts = Array.from(card(page.container).querySelectorAll<HTMLElement>("[data-project-setup-part]"));
   expect(parts.map((part) => part.dataset.projectSetupPart)).toEqual([
     "overview",
-    "script",
     "variables",
+    "script",
     "secrets",
     "network",
   ]);
@@ -65,7 +66,7 @@ test("the page picks the Default first in the dropdown (team scope only) and ope
   expect(card(page.container).querySelector(".project-setup-editor form")!.hasAttribute("data-cmux-sensitive")).toBe(
     true,
   );
-  // Auto-save: no Save / Cancel buttons.
+  // Save appears only when edited; no Discard clutter.
   expect(document.querySelector('[data-environments="save"]')).toBeNull();
   expect(document.querySelector('[data-environments="discard"]')).toBeNull();
   page.unmount();
@@ -84,6 +85,34 @@ test("editing the setup script auto-saves only the changed field and keeps the e
     params: { id: mockDefaultEnvironment.id, patch: { setup_script: "pnpm install\n" } },
   });
   expect(document.querySelector<HTMLTextAreaElement>(".env-code textarea")!.value).toBe("pnpm install\n");
+  page.unmount();
+});
+
+test("a blur without a user gesture keeps edits without flashing an error, and clicking Save writes cleanly", async () => {
+  let refuseOnce = true;
+  const page = await open((provider) => {
+    const origRun = provider.cloudEnvironments.run.bind(provider.cloudEnvironments);
+    provider.cloudEnvironments.run = (call) => {
+      if (call.method === "cloud.environment.update" && refuseOnce) {
+        refuseOnce = false;
+        throw new ProtocolError("cmux.settings.user_only", "only you can change your Cloud environments");
+      }
+      return origRun(call);
+    };
+  });
+  const textarea = document.querySelector<HTMLTextAreaElement>(".env-code textarea")!;
+  await changeValue(textarea, "bun install\n");
+  await act(async () => {
+    textarea.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+  });
+  await settle();
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  const saveBtn = document.querySelector<HTMLButtonElement>('[data-environments="save"]')!;
+  expect(saveBtn).not.toBeNull();
+  await click(saveBtn);
+  await settle();
+  expect(document.querySelector('[data-environments="save"]')).toBeNull();
+  expect(document.querySelector('[data-environments="saved"]')).not.toBeNull();
   page.unmount();
 });
 
@@ -127,22 +156,6 @@ test("picking another environment from the dropdown switches all fields to it, a
       patch: { files: [{ path: "apps/web/.env", content: "PUBLIC_URL=https://web.local\n" }] },
     },
   });
-
-  // Repository field saves cleanly and reveals Branch.
-  const repoInput = document.querySelector<HTMLInputElement>('[data-project-setup-field="repo"] input')!;
-  await changeValue(repoInput, "manaflow-ai/cmux");
-  await act(async () => {
-    repoInput.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
-  });
-  await settle();
-  expect(page.provider.cloudEnvironments.calls).toContainEqual({
-    method: "cloud.environment.update",
-    params: {
-      id: mockTeamEnvironment.id,
-      patch: { repo: "manaflow-ai/cmux" },
-    },
-  });
-  expect(document.querySelector('[data-project-setup-field="ref"] input')).not.toBeNull();
 
   // Double-clicking a nested folder tab renames it and moves its .env file.
   const webTab = document.querySelector<HTMLButtonElement>('[data-project-setup-dir="apps/web"]')!;

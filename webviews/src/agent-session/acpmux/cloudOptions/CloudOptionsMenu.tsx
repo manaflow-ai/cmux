@@ -2,9 +2,7 @@ import { useContext, useState } from "react";
 import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
-import { openCloudEnvironment } from "../cloudEnvironment";
 import { AUTO_ENVIRONMENT, environmentForStart } from "../cloudEnvironmentChoice";
-import { cloudCatalogHost } from "../cloudV2Catalog";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
@@ -12,11 +10,10 @@ import { openAppLink, settingsLink } from "../links";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
-import { cloudOptionsFace, cloudSizeCompact, type CloudSnapshotRow } from "./cloudOptionsModel";
+import { cloudOptionsFace, cloudSizeCompact } from "./cloudOptionsModel";
 import { useDefaultCloudSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
 import { quickEnvironment } from "./envQuick";
-import { SnapshotSection } from "./SnapshotSection";
 import { TeamSection } from "./TeamSection";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
 import "./cloudOptionsLock.css";
@@ -44,11 +41,18 @@ function SubmenuRowLabel({ icon, label, value }: { icon: string; label: string; 
   );
 }
 
+type ProjectSetupPart = "variables" | "script" | "secrets" | "network";
+
+function projectFocusToken(environment: string | undefined, part: ProjectSetupPart): string {
+  if (part === "variables") return environment ?? "variables";
+  return environment ? `${environment}-${part}` : part;
+}
+
 /// The composer's Cloud options trigger, right beside the Cloud picker while a new chat runs on Cloud (or Auto,
-/// which may land there): a compact sliders icon that opens a cascading submenu for team, machine size, snapshot,
-/// environment variables, and MCP servers (`cloud.startChat`). Icon only, in every state: no team, size or
-/// snapshot is ever drawn beside it (Austin, cmux#75258: "make sure there are never text that go alongside this
-/// icon"). An overridden option ("Acme · M") is in its accessible name and hover tooltip only.
+/// which may land there): a compact sliders icon that opens team and machine-size overrides plus direct links to
+/// each Projects & Setup section (`cloud.startChat`). Icon only, in every state: no team, size or snapshot is ever
+/// drawn beside it (Austin, cmux#75258: "make sure there are never text that go alongside this icon"). An overridden
+/// option ("Acme · M") is in its accessible name and hover tooltip only.
 export function CloudOptionsMenu({
   value,
   onChange,
@@ -62,21 +66,18 @@ export function CloudOptionsMenu({
   const [open, setOpen] = useState(false);
   const teams = useCloudTeams();
   const plan = useCloudPlan();
-  const [snapshots, setSnapshots] = useState<CloudSnapshotRow[]>([]);
   const label = t("cloudOptions.label");
-  const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
-  const pickedFace = cloudOptionsFace(value, teams, snapshotName);
+  const pickedFace = cloudOptionsFace(value, teams);
   const name = pickedFace ? `${label}: ${pickedFace}` : label;
   // No Cloud plan (`plan.state` `none`; `unknown` never locks): Cloud itself is locked, so the trigger shows a lock,
-  // snapshot/env/MCP submenus are read-only, the menu leads with cmux NEXT Plus's Upgrade, and Team stays pickable
-  // so someone with a paid team can switch to it directly.
+  // the menu leads with cmux NEXT Plus's Upgrade, and Team stays pickable so someone with a paid team can switch to
+  // it directly.
   const locked = cloudPlanHoldsSend(plan);
   const entryPlan = CLOUD_PLAN_IDS[0];
   const handleChange = (patch: Partial<CloudOptionsState>) => {
     onChange(patch);
     if (isCloudSize(patch.size)) void call("cloud.spare.warm", { size: patch.size }).catch(() => undefined);
   };
-  const section = { value, onChange: handleChange, disabled: disabled || locked };
   const currentTeam =
     (value.team ? teams.find((team) => team.id === value.team)?.name : undefined) ??
     teams.find((team) => team.active)?.name;
@@ -87,7 +88,7 @@ export function CloudOptionsMenu({
   // The app's own Open Settings on the named page (`action.run` openSettings, on the person's click in the pane: a
   // pick in the popup panel counts too, AgentPaneView+Popup). A script-made `<scheme>://settings/…` link is only the
   // fallback for a page with no app (the gallery, the mock).
-  // `environment`: Projects & Setup opens on that Cloud environment (the page's `?focus=<id>`).
+  // `environment`: Projects & Setup opens on that Cloud environment (and optional section token, `?focus=<token>`).
   const openSettings = (section: SettingsSection, environment?: string) => {
     setOpen(false);
     call("action.run", { id: "openSettings", section, ...(environment ? { environment } : {}) }).catch(() =>
@@ -95,20 +96,21 @@ export function CloudOptionsMenu({
     );
   };
 
-  // Opens Settings > Projects & Setup focused on the chat's environment (its pick, else the folder/repo match, else Default).
-  const openEnvironmentSetup = () => {
+  // Opens Settings > Projects & Setup focused on the chat's environment and requested section.
+  const openEnvironmentSetup = (part: ProjectSetupPart) => {
     setOpen(false);
     if (value.environment && value.environment !== AUTO_ENVIRONMENT) {
-      openSettings("projects", value.environment);
+      openSettings("projects", projectFocusToken(value.environment, part));
       return;
     }
     void call("cloud.environment.list", {})
       .then((list) => {
         const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
         const matched = quickEnvironment(environments, value.environment, cwd, repo);
-        openSettings("projects", matched?.id ?? environmentForStart(value.environment));
+        const target = matched?.id ?? environmentForStart(value.environment);
+        openSettings("projects", projectFocusToken(target, part));
       })
-      .catch(() => openSettings("projects", environmentForStart(value.environment)));
+      .catch(() => openSettings("projects", projectFocusToken(environmentForStart(value.environment), part)));
   };
 
   const upgrade = (planId: CloudPlanId) => {
@@ -192,29 +194,33 @@ export function CloudOptionsMenu({
             />
           </Submenu>
           <MenuSeparator />
-          <Submenu
+          <MenuItem
+            data-value="cloudOptions.env"
             className="acpmux-cloud-options-sub"
-            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu"
-            label={<SubmenuRowLabel icon="terminal" label={t("cloudOptions.snapshot")} value={snapshotName} />}
+            onSelect={() => openEnvironmentSetup("variables")}
           >
-            <SnapshotSection
-              {...section}
-              team={value.team}
-              // The app's host unless Cloud v2 answers the list (cloudV2Catalog.ts); a caller's own `call` stays.
-              load={(team) =>
-                (call === postNative ? cloudCatalogHost : call)("cloud.snapshot.list", team ? { team } : {})
-              }
-              onLoaded={setSnapshots}
-              onOpenSetup={() => {
-                setOpen(false);
-                const envId = environmentForStart(value.environment);
-                openCloudEnvironment({ ...(envId ? { environmentId: envId } : {}), section: "script" });
-              }}
-              onOpenSettings={() => openSettings("cloud")}
-            />
-          </Submenu>
-          <MenuItem data-value="cloudOptions.env" className="acpmux-cloud-options-sub" onSelect={openEnvironmentSetup}>
             <SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />
+          </MenuItem>
+          <MenuItem
+            data-value="cloudOptions.script"
+            className="acpmux-cloud-options-sub"
+            onSelect={() => openEnvironmentSetup("script")}
+          >
+            <SubmenuRowLabel icon="terminal" label={t("cloudOptions.script")} />
+          </MenuItem>
+          <MenuItem
+            data-value="cloudOptions.secrets"
+            className="acpmux-cloud-options-sub"
+            onSelect={() => openEnvironmentSetup("secrets")}
+          >
+            <SubmenuRowLabel icon="security.lock" label={t("cloudOptions.secrets")} />
+          </MenuItem>
+          <MenuItem
+            data-value="cloudOptions.network"
+            className="acpmux-cloud-options-sub"
+            onSelect={() => openEnvironmentSetup("network")}
+          >
+            <SubmenuRowLabel icon="network" label={t("cloudOptions.network")} />
           </MenuItem>
         </MenuPopup>
       </Menu>

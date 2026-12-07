@@ -141,12 +141,7 @@ const triggerStates: { name: string; value: CloudOptionsState; plan?: CloudPlanV
   { name: "nothing picked", value: {} },
   { name: "a size", value: { size: "sm" }, summary: "S" },
   { name: "a team", value: { team: "acme" }, summary: "Acme" },
-  { name: "a snapshot", value: { snapshot: "snap_1" }, summary: "nightly" },
-  {
-    name: "team, size and snapshot",
-    value: { team: "acme", size: "md", snapshot: "snap_1" },
-    summary: "Acme · M · nightly",
-  },
+  { name: "team and size", value: { team: "acme", size: "md" }, summary: "Acme · M" },
   {
     name: "no Cloud plan (locked)",
     value: { team: "acme", size: "md" },
@@ -158,18 +153,11 @@ for (const state of triggerStates)
   test(`the trigger draws no text beside its icon: ${state.name}`, async () => {
     const { container } = await openMenu(state.value, state.plan);
     const trigger = () => container.querySelector<HTMLElement>("button[data-menu='cloudOptions']")!;
-    const expectIconOnly = () => {
-      expect(trigger().textContent?.trim()).toBe("");
-      // Only the sliders icon and, when locked, the lock: no text span of any kind.
-      for (const child of trigger().children)
-        expect(["acpmux-cloud-options-icon", "acpmux-cloud-options-lock"]).toContain(child.className);
-      expect(trigger().querySelector(".acpmux-cloud-options-icon")).not.toBeNull();
-    };
-    expectIconOnly();
-    if (state.value.snapshot) {
-      await openSubmenu(translate("cloudOptions.snapshot"));
-      expectIconOnly();
-    }
+    expect(trigger().textContent?.trim()).toBe("");
+    // Only the sliders icon and, when locked, the lock: no text span of any kind.
+    for (const child of trigger().children)
+      expect(["acpmux-cloud-options-icon", "acpmux-cloud-options-lock"]).toContain(child.className);
+    expect(trigger().querySelector(".acpmux-cloud-options-icon")).not.toBeNull();
     const label = translate("cloudOptions.label");
     const name = state.summary ? `${label}: ${state.summary}` : label;
     expect(trigger().getAttribute("aria-label")).toBe(name);
@@ -197,7 +185,7 @@ test("sizes past the plan's largest show lock pills and open that plan's upgrade
   expect(calls).toContainEqual({ method: "cloud.plan.subscribe", params: { plan: "next_max" } });
 });
 
-test("picking a team, a size and a snapshot sends each as a patch; the active team clears the pick", async () => {
+test("picking a team and a size sends each as a patch; the active team clears the pick", async () => {
   const { patches, calls } = await openMenu({ team: "acme" });
   await openSubmenu(translate("cloudOptions.team"));
   const personal = radioRows().find((row) => row.querySelector("[data-cloud-team='team_00000000000000000000']"))!;
@@ -208,13 +196,7 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
   await act(async () => sizeRow("md").click());
   await settle();
 
-  await openSubmenu(translate("cloudOptions.snapshot"));
-  expect(calls.some((entry) => entry.method === "cloud.snapshot.list")).toBe(true);
-  const snapshot = radioRows().find((row) => row.querySelector("[data-cloud-snapshot='snap_1']"))!;
-  expect(snapshot.textContent).toContain("nightly");
-  await act(async () => snapshot.click());
-
-  expect(patches).toEqual([{ team: undefined }, { size: "md" }, { snapshot: "snap_1" }]);
+  expect(patches).toEqual([{ team: undefined }, { size: "md" }]);
   expect(calls).toContainEqual({ method: "cloud.spare.warm", params: { size: "md" } });
 });
 
@@ -264,12 +246,11 @@ test("an unread plan never locks the trigger", async () => {
   expect(sizeRow("2xl").querySelector("[data-locked]")).toBeNull();
 });
 
-test("switching teams clears a picked snapshot, and snapshot list scopes to the selected team with setup/settings links", async () => {
-  const { patches, calls } = await openMenu({ team: "acme", snapshot: "snap_1" });
-  await openSubmenu(translate("cloudOptions.snapshot"));
-  expect(calls).toContainEqual({ method: "cloud.snapshot.list", params: { team: "acme" } });
-  expect(document.querySelector("[data-value='cloudOptions.snapshotSetup']")).not.toBeNull();
-  expect(document.querySelector("[data-value='cloudOptions.snapshotSettings']")).not.toBeNull();
+test("switching teams clears a picked snapshot, and the menu replaces Snapshot with direct Projects & Setup section links", async () => {
+  const { patches } = await openMenu({ team: "acme", snapshot: "snap_1" });
+  expect(document.querySelector("[data-value='cloudOptions.script']")).not.toBeNull();
+  expect(document.querySelector("[data-value='cloudOptions.secrets']")).not.toBeNull();
+  expect(document.querySelector("[data-value='cloudOptions.network']")).not.toBeNull();
 
   await openSubmenu(translate("cloudOptions.team"));
   const personal = radioRows().find((row) => row.querySelector("[data-cloud-team='team_00000000000000000000']"))!;
@@ -320,15 +301,19 @@ test("Environment variables opens Settings > Projects & Setup directly on the st
   expect(clicked).toEqual([]);
 });
 
-test("Snapshot > Open Settings asks the app to open Settings > Cloud", async () => {
-  const { calls } = await openMenu();
-  await openSubmenu(translate("cloudOptions.snapshot"));
-  await settle();
-  await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-value='cloudOptions.snapshotSettings']")!);
-  expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
-    { id: "openSettings", section: "cloud" },
-  ]);
-});
+for (const [valueAttr, suffix] of [
+  ["cloudOptions.script", "script"],
+  ["cloudOptions.secrets", "secrets"],
+  ["cloudOptions.network", "network"],
+] as const) {
+  test(`${suffix} jumps directly to its Projects & Setup section`, async () => {
+    const { calls } = await openMenu();
+    await clickCapturingLinks(() => document.querySelector<HTMLElement>(`[data-value='${valueAttr}']`)!);
+    expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
+      { id: "openSettings", section: "projects", environment: `env_default-${suffix}` },
+    ]);
+  });
+}
 
 test("with no app, Environment variables falls back to a Settings link in the build's own scheme", async () => {
   // A dev build answers only cmux-dev-<tag>://; a cmux:// link opened another installed cmux, or nothing.

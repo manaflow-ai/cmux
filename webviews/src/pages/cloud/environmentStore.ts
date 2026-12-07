@@ -74,6 +74,7 @@ const refusals: Record<string, EnvironmentState["error"]> = {
   // The app saves an environment only on the person's own click (AgentPaneModel's cloud.environment gate);
   // a click another process posted is refused. Say so, instead of the generic "try again" that hides why.
   "transport.gesture_required": "click",
+  "cmux.settings.user_only": "click",
 };
 
 /** One draft for every entry point; stale reads never resurrect a closed or different editor. */
@@ -200,7 +201,8 @@ export class EnvironmentStore {
   async save({
     stayOpen = false,
     silentInvalid = false,
-  }: { stayOpen?: boolean; silentInvalid?: boolean } = {}): Promise<boolean> {
+    silentGesture = false,
+  }: { stayOpen?: boolean; silentInvalid?: boolean; silentGesture?: boolean } = {}): Promise<boolean> {
     const { original, draft, saving } = this.state;
     if (!original || !draft || saving) return false;
     const invalid = validateEnvironment(draft, { routes: secretRoutesSupported(original) });
@@ -258,9 +260,10 @@ export class EnvironmentStore {
     } catch (error) {
       if (generation !== this.generation) return false;
       const code = error instanceof Object && "code" in error ? error.code : undefined;
+      const mapped = (typeof code === "string" && Object.hasOwn(refusals, code) && refusals[code]) || "save";
       this.set({
         saving: false,
-        error: (typeof code === "string" && Object.hasOwn(refusals, code) && refusals[code]) || "save",
+        error: silentGesture && mapped === "click" ? undefined : mapped,
       });
       return false;
     }

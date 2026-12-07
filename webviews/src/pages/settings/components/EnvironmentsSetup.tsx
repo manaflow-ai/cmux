@@ -76,6 +76,20 @@ const failureCode = (error: unknown) =>
   typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "";
 const accountsOf = (state: SettingsState) => state.accounts;
 
+type ProjectPart = "variables" | "script" | "secrets" | "network";
+const PROJECT_PARTS = new Set<ProjectPart>(["variables", "script", "secrets", "network"]);
+
+function parseProjectFocus(focus: string | null): { envId: string | null; section: ProjectPart | null } {
+  if (!focus) return { envId: null, section: null };
+  if (PROJECT_PARTS.has(focus as ProjectPart)) return { envId: null, section: focus as ProjectPart };
+  const dash = focus.lastIndexOf("-");
+  if (dash > 0) {
+    const suffix = focus.slice(dash + 1) as ProjectPart;
+    if (PROJECT_PARTS.has(suffix)) return { envId: focus.slice(0, dash), section: suffix };
+  }
+  return { envId: focus, section: null };
+}
+
 /** `title`: the heading over the list; the host names it for where it is mounted. */
 /** `focus`: the environment the page opens on (the route's focus, `projects/<environment id>`); none: the Default. */
 export function EnvironmentsSetup({ title, focus = null }: { title: string; focus?: string | null }) {
@@ -150,12 +164,16 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const [client] = useState(() => settingsEnvironmentClient(store));
   const [editor] = useState(() => new EnvironmentStore(client));
   const [listing, setListing] = useState<Listing>({ kind: "loading" });
-  const [picked, setPicked] = useState<string | null>(focus);
-  // A link that names another environment while the page is open (the composer's Open Projects & Setup again).
+  const initialFocus = parseProjectFocus(focus);
+  const [picked, setPicked] = useState<string | null>(initialFocus.envId);
+  const [targetSection, setTargetSection] = useState<ProjectPart | null>(initialFocus.section);
+  // A link that names another environment or section while the page is open.
   const [linked, setLinked] = useState(focus);
   if (focus !== linked) {
     setLinked(focus);
-    if (focus) setPicked(focus);
+    const parsed = parseProjectFocus(focus);
+    if (parsed.envId) setPicked(parsed.envId);
+    setTargetSection(parsed.section);
   }
   const [busy, setBusy] = useState(false);
   const [createFailed, setCreateFailed] = useState(false);
@@ -163,7 +181,6 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const [justSaved, setJustSaved] = useState(false);
   // Only the newest read lands: Refresh during the read a save starts must not let the older reply overwrite it.
   const generation = useRef(0);
-  const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const refresh = useCallback(async () => {
     const mine = ++generation.current;
     let next: Listing;
@@ -181,7 +198,6 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     // Leaving (or signing out) closes the editor: typed secret values are never kept, and a list read still in
     // flight lands nowhere.
     return () => {
-      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
       ++reads.current;
       editor.close();
     };
@@ -204,14 +220,23 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const changed = patchKeys.length > 0;
   const renamedPending = patchKeys.includes("name");
 
-  const flushAutoSave = useCallback(
-    async (silentInvalid = true) => {
-      if (autoSaveTimer.current) {
-        clearTimeout(autoSaveTimer.current);
-        autoSaveTimer.current = undefined;
-      }
+  // Scroll to a targeted section (e.g. Cloud options > Setup script / Network secrets / Network access) once loaded.
+  const sectionRootRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!targetSection || !draft || !original) return;
+    const node = sectionRootRef.current?.querySelector<HTMLElement>(`[data-project-setup-part="${targetSection}"]`);
+    if (node) {
+      node.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      setTargetSection(null);
+    }
+  }, [draft, original, targetSection]);
+
+  // Save directly inside the user's gesture (blur, Enter, paste, button click, toggle). Never on a background timer:
+  // `cmux.settings.cloud_environment` writes require an active user gesture (`cmux.settings.user_only`).
+  const commitSave = useCallback(
+    async ({ silentInvalid = false, silentGesture = false } = {}) => {
       const hadRename = renamedPending;
-      const saved = await editor.save({ stayOpen: true, silentInvalid });
+      const saved = await editor.save({ stayOpen: true, silentInvalid, silentGesture });
       if (saved) {
         setJustSaved(true);
         if (hadRename) void refresh();
@@ -219,22 +244,6 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     },
     [editor, refresh, renamedPending],
   );
-
-  // Auto-save edits after a short pause while typing so there is no Save / Cancel button clutter.
-  useEffect(() => {
-    if (!changed || editorState.saving) return;
-    setJustSaved(false);
-    autoSaveTimer.current = setTimeout(() => {
-      autoSaveTimer.current = undefined;
-      void flushAutoSave(true);
-    }, 500);
-    return () => {
-      if (autoSaveTimer.current) {
-        clearTimeout(autoSaveTimer.current);
-        autoSaveTimer.current = undefined;
-      }
-    };
-  }, [changed, draft, editorState.saving, flushAutoSave]);
 
   const run = async (gesture: () => Promise<void>) => {
     setBusy(true);
@@ -276,7 +285,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     return row.name;
   };
   return (
-    <section>
+    <section ref={sectionRootRef}>
       <GroupHeader title={title}>
         {editorState.saving && (
           <output className="project-setup-save-status" data-environments="saving">
@@ -287,6 +296,17 @@ function Environments({ title, focus }: { title: string; focus: string | null })
           <output className="project-setup-save-status" data-environments="saved">
             {t("settingsPage.cloudEnvironments.status.ready")}
           </output>
+        )}
+        {changed && !editorState.saving && (
+          <Button
+            type="button"
+            variant="solid"
+            className="button"
+            data-environments="save"
+            onClick={() => void commitSave({ silentInvalid: false, silentGesture: false })}
+          >
+            {t(L.envSave)}
+          </Button>
         )}
         {listing.kind !== "unavailable" && addingName === null && (
           <Button
@@ -393,7 +413,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                   labelId={pickerLabelId}
                   onChange={(nextId) => {
                     if (nextId === shownId) return;
-                    if (changed) void flushAutoSave(true);
+                    if (changed) void commitSave({ silentInvalid: true, silentGesture: true });
                     openId.current = undefined;
                     setPicked(nextId);
                   }}
@@ -409,83 +429,42 @@ function Environments({ title, focus }: { title: string; focus: string | null })
           </div>
         )}
         {draft && original && (
-          <>
-            <div className="row" data-project-setup-part="overview">
-              <div className="row-main">
-                <div className="row-label">
-                  <div className="row-title">{t(L.envName)}</div>
-                  {original.is_default && <div className="row-help">{t(L.envDefaultLocked)}</div>}
-                </div>
-                <div className="row-control">
-                  <Input
-                    className="field"
-                    aria-label={t(L.envName)}
-                    value={draft.name}
-                    readOnly={original.is_default}
-                    onBlur={() => {
-                      if (changed) void flushAutoSave(false);
-                    }}
-                    onChange={(event) => editor.edit({ name: event.target.value })}
-                  />
-                </div>
+          <div className="row" data-project-setup-part="overview">
+            <div className="row-main">
+              <div className="row-label">
+                <div className="row-title">{t(L.envName)}</div>
+                {original.is_default && <div className="row-help">{t(L.envDefaultLocked)}</div>}
+              </div>
+              <div className="row-control">
+                <Input
+                  className="field"
+                  aria-label={t(L.envName)}
+                  value={draft.name}
+                  readOnly={original.is_default}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      if (changed) void commitSave({ silentInvalid: false, silentGesture: false });
+                    }
+                  }}
+                  onBlur={() => {
+                    if (changed) void commitSave({ silentInvalid: true, silentGesture: true });
+                  }}
+                  onChange={(event) => editor.edit({ name: event.target.value })}
+                />
               </div>
             </div>
-            <div className="row" data-project-setup-field="repo">
-              <div className="row-main">
-                <div className="row-label">
-                  <div className="row-title">{t("settingsWindow.tokens.github.repository")}</div>
-                  <div className="row-help">{t("settingsPage.cloudEnvironments.repo")}</div>
-                </div>
-                <div className="row-control">
-                  <Input
-                    className="field project-setup-mono-field"
-                    aria-label={t("settingsWindow.tokens.github.repository")}
-                    placeholder="owner/repo"
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    value={draft.repo ?? ""}
-                    onBlur={() => {
-                      if (changed) void flushAutoSave(false);
-                    }}
-                    onChange={(event) => {
-                      const nextRepo = event.target.value;
-                      editor.edit({ repo: nextRepo || null, ...(nextRepo.trim() ? {} : { ref: null }) });
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-            {(draft.repo?.trim() || draft.ref?.trim()) && (
-              <div className="row" data-project-setup-field="ref">
-                <div className="row-main">
-                  <div className="row-label">
-                    <div className="row-title">{t("settingsWindow.tokens.github.branch")}</div>
-                  </div>
-                  <div className="row-control">
-                    <Input
-                      className="field project-setup-mono-field"
-                      aria-label={t("settingsWindow.tokens.github.branch")}
-                      placeholder="main"
-                      autoComplete="off"
-                      autoCapitalize="off"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      value={draft.ref ?? ""}
-                      onBlur={() => {
-                        if (changed) void flushAutoSave(false);
-                      }}
-                      onChange={(event) => editor.edit({ ref: event.target.value || null })}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-          </>
+          </div>
         )}
       </div>
-      {shown && <EnvironmentEditor key={shown.id} editor={editor} onCommit={() => void flushAutoSave(false)} />}
+      {shown && (
+        <EnvironmentEditor
+          key={shown.id}
+          editor={editor}
+          onCommit={() => void commitSave({ silentInvalid: false, silentGesture: false })}
+          onBlurCommit={() => void commitSave({ silentInvalid: true, silentGesture: true })}
+        />
+      )}
     </section>
   );
 }
@@ -500,8 +479,16 @@ function Part({ name, title, children }: { name: string; title: string; children
   );
 }
 
-/** The picked environment's setup fields, auto-saving with zero nested containers. */
-function EnvironmentEditor({ editor, onCommit }: { editor: EnvironmentStore; onCommit: () => void }) {
+/** The picked environment's setup fields, saving on user gestures with minimal flat sections. */
+function EnvironmentEditor({
+  editor,
+  onCommit,
+  onBlurCommit,
+}: {
+  editor: EnvironmentStore;
+  onCommit: () => void;
+  onBlurCommit: () => void;
+}) {
   const state = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
   const { readAgain, readStillTrying, deriveStillTrying } = useEnvironmentReads(editor, state);
   const { draft, original } = state;
@@ -512,7 +499,7 @@ function EnvironmentEditor({ editor, onCommit }: { editor: EnvironmentStore; onC
         // Variable and secret values never go into a web swap's hand-off (swapHandoff.ts).
         data-cmux-sensitive=""
         onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onCommit();
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onBlurCommit();
         }}
         onSubmit={(event) => {
           event.preventDefault();
@@ -529,14 +516,6 @@ function EnvironmentEditor({ editor, onCommit }: { editor: EnvironmentStore; onC
           )}
           {draft && original && (
             <>
-              <Part name="script" title={t(L.envScript)}>
-                <EnvironmentScript
-                  state={state}
-                  store={editor}
-                  strings={strings}
-                  deriveStillTrying={deriveStillTrying}
-                />
-              </Part>
               <Part name="variables" title={t(L.envVariables)}>
                 <DirectoryEnvironmentValues
                   key={original.id}
@@ -544,6 +523,14 @@ function EnvironmentEditor({ editor, onCommit }: { editor: EnvironmentStore; onC
                   store={editor}
                   strings={strings}
                   onCommit={onCommit}
+                />
+              </Part>
+              <Part name="script" title={t(L.envScript)}>
+                <EnvironmentScript
+                  state={state}
+                  store={editor}
+                  strings={strings}
+                  deriveStillTrying={deriveStillTrying}
                 />
               </Part>
               <Part name="secrets" title={t(L.envSecrets)}>

@@ -3314,12 +3314,22 @@ button.menu-disclosure {
   font-family: var(--font-mono, ui-monospace, monospace);
 }
 
+.project-setup-section-body .env-code {
+  block-size: 112px;
+  min-block-size: 96px;
+}
+
 .project-setup-section-body .env-code textarea {
   min-height: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.project-setup-section[data-project-setup-part="script"] .env-editor-foot,
+.project-setup-section[data-project-setup-part="script"] > .project-setup-section-body > .env-fields > .env-note {
+  display: none;
 }
 
 /* The section's heading already names Network access. */
