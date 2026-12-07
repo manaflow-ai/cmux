@@ -244,7 +244,7 @@ final class PaneCommitMotion {
         for host in act == .unzoom ? [] : coming {
             riders.append(host)
             let isFloating = screen.baseGeometry.floatingCards[host.pane] != nil
-            guard !isFloating, let new = host.layer?.frame, let old = Self.seamStart(of: new, among: staying) ?? Self.start(of: new, among: staying) else { continue }
+            guard !isFloating, let new = host.layer?.frame, let old = Self.start(of: new, among: staying) else { continue }
             changes.append(Change(host: host, old: old, new: new, comes: true))
         }
         let time = Motion.panes.spring(act.spring).settlingTime(within: Self.rest)
