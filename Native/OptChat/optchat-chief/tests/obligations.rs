@@ -149,13 +149,13 @@ fn a_dead_owners_row_is_due_again_when_its_lease_ends() {
         .brain
         .obligation_at(
             call(
-                json!({"action": "claim", "key": "ask-1", "owner": "cmux34/lane-x", "minutes": 1}),
+                json!({"action": "claim", "key": "ask-1", "owner": "host-b/lane-x", "minutes": 1}),
             ),
             t,
         )
         .unwrap();
     assert!(
-        claimed.starts_with("ask-1 is cmux34/lane-x's until"),
+        claimed.starts_with("ask-1 is host-b/lane-x's until"),
         "{claimed}"
     );
 
