@@ -759,8 +759,6 @@ fn state_resource_cases<'a>(
             ],
             "workspace.update",
         ),
-        (vec!["workspace", workspace, "pin"], "workspace.update"),
-        (vec!["workspace", workspace, "unpin"], "workspace.update"),
         (
             vec!["workspace", "group", "g", "add", "--workspace", workspace, "--index", "0"],
             "workspace.place",
