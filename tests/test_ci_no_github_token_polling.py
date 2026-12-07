@@ -306,6 +306,17 @@ ALLOWED: dict[str, str] = {
 
 
 class GithubTokenPollingTests(unittest.TestCase):
+    def test_nightly_tick_waits_on_the_published_ref_after_dispatch(self) -> None:
+        text = (WORKFLOWS / "nightly-next-tick.yml").read_text(encoding="utf-8")
+        start = text.index("      - name: Ask for a nightly of the tip, unless one is running")
+        end = text.find("\n      - name:", start + 1)
+        step = text[start:] if end < 0 else text[start:end]
+        self.assertIn("git ls-remote", step)
+        self.assertIn("refs/heads/nightly-next", step)
+        self.assertIn("PROMOTE_WAIT_SECONDS", step)
+        self.assertNotIn("gh run list", step)
+        self.assertNotIn("gh run watch", step)
+
     def test_no_new_github_token_polling_loop(self) -> None:
         new = {key: line for key, line in polling_steps(WORKFLOWS).items() if key not in ALLOWED}
         self.assertFalse(new, (
