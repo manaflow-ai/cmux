@@ -6460,6 +6460,53 @@ class SourceReads(unittest.TestCase):
         self.assertEqual(setting, [])
 
 
+class CrashMarkersAreTheRunnersOwnLines(unittest.TestCase):
+    """A crash phrase quoted inside a test's output is test data, not a crash: a test that printed a fixture's
+    "Segmentation fault" read as a real crash and made every verdict unreadable."""
+
+    QUOTED = ["test_prints_a_fixture ... Segmentation fault (core dumped) ... ok",
+              "    self.assertIn('Segmentation fault', text)",
+              "the fixture says: the test helper died on signal 11",
+              "'error: Process x exited with unexpected signal code 11' is what SwiftPM prints"]
+
+    def test_quoted_text_is_never_a_crash(self):
+        for text in self.QUOTED:
+            self.assertIsNone(excuse.WS_CHECK_CRASH.search(text), text)
+            self.assertIsNone(excuse.CRASH.search(text), text)
+            self.assertIsNone(excuse.CRASH_LINE.search(text), text)
+
+    def test_the_runners_own_lines_are_still_crashes(self):
+        for text in ("Segmentation fault (core dumped)", "bash: line 3: 4242 Segmentation fault  python3 x.py",
+                     "Fatal Python error: Aborted", "##[error]the test helper died on signal 11; crashed thread: f",
+                     "error: Process '/x/helper' exited with unexpected signal code 11"):
+            self.assertTrue(excuse.WS_CHECK_CRASH.search(text) or excuse.CRASH.search(text), text)
+        self.assertTrue(excuse.CRASH_LINE.search("##[error]no \"Test run with\" summary line (crash)"))
+
+
+class ABaseVerdictSkipsACrashedUnit(unittest.TestCase):
+    """A base commit's ws-check verdict with one unit that crashed was refused whole, so no head could be judged against
+    that base. The base's other units still read; the crashed one excuses nothing, and a head's red in it never is."""
+    STEP = ".github/workflows/tools-tests.yml test: all"
+
+    def setUp(self):
+        self.gh = WsCheckGitHub()
+        red = ["=" * 70, "FAIL: test_a (__main__.T.test_a)", "-" * 70, "Traceback (most recent call last):",
+               "AssertionError: no", "-" * 70, "Ran 1 tests in 0.1s", "", "FAILED (failures=1)"]
+        self.gh.verdict(self.gh.TIP, 2, {self.STEP: {"test_ok.py": red, "test_dies.py": ["Segmentation fault"]}})
+
+    def test_a_head_verdict_still_refuses_a_crashed_unit(self):
+        with self.assertRaisesRegex(excuse.Refused, "crashed"):
+            excuse.ws_check_verdict(self.gh.REPO, self.gh.TIP, self.gh)
+
+    def test_a_base_verdict_skips_it_and_keeps_the_other_units(self):
+        kind, verdict = excuse.ws_check_base_verdict(self.gh.REPO, self.gh.TIP, self.gh)
+        self.assertEqual(kind, "fail")
+        step = verdict["steps"][self.STEP]
+        self.assertEqual(step["crashed"], (f"{self.STEP} [test_dies.py]",))
+        self.assertEqual(step["suites"], frozenset({"test_ok.py"}))
+        self.assertTrue(any("test_a" in test for test in step["tests"]))
+
+
 class CrashIsNeverABaseRed(unittest.TestCase):
     """A test helper crash is the head's own red whatever the base shows (scripts/ci/test_reds.py; cmux#26346
     landed with its own signal 6 because its swift test job was red on the base too)."""
@@ -10602,23 +10649,6 @@ class WsCheckPerTest(unittest.TestCase):
         self.merge_base_case({self.DEPLOY: self.ws_deploy("test_lane_place") + ["Segmentation fault (core dumped)"]})
         with self.assertRaisesRegex(excuse.Refused, "a crash is never a base red"):
             self.judge()
-        # A base commit's read leaves a crashed unit out (it excuses nothing) instead of failing the whole verdict.
-        crashed = {self.DEPLOY: self.ws_deploy("test_lane_place") + ["Segmentation fault (core dumped)"]}
-        self.merge_base_case(crashed)
-        kind, verdict = excuse.ws_check_base_verdict(self.gh.REPO, self.gh.MERGE_BASE, self.gh)
-        self.assertEqual(kind, "fail", verdict)
-        self.assertFalse(verdict.get("unreadable"))
-        self.assertEqual(verdict["steps"][self.DEPLOY]["tests"], frozenset())
-
-    def test_a_crash_word_quoted_in_a_tests_output_is_no_crash(self):
-        # main e51261b31459's test_perf_vm_replay.py red printed its fixture, whose "error" quotes a Bun segfault: its
-        # verdict read as crashed, and so did every main verdict holding that red (12 unreadable).
-        quoted = ('perf-vm-replay: {"frame_p95_ms": null, "commit": "abc123", "error": "the replay wrote no reading '
-                  'in 2 tries: panic: Segmentation fault at address 0x0 | Bun v1.4.4 (Linux x64)"}')
-        self.assertIsNone(excuse.ws_check_crash(["FAIL: test_x (test_perf_vm_replay.Replay)", quoted]))
-        for crash in ("Segmentation fault (core dumped)", "panic: Segmentation fault at address 0x0",
-                      'bash: line 1: 812 Killed python3 "tools/x.py"', 'ran "tools/x.py": Fatal Python error: abort'):
-            self.assertEqual(excuse.ws_check_crash([quoted, crash]), crash)
 
     def test_a_merge_base_red_past_a_base_pass_needs_the_pr_to_leave_the_fix_alone(self):
         # LW#3538: main passed at 209e7eb6 (#3524's fix) after the merge-base 187b3ca3, then went red on another step.

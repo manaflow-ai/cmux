@@ -1609,9 +1609,14 @@ SUMMARY_FAILURE = re.compile(
 )
 STAMP = steps_log.STAMP
 # SwiftPM's line for a killed test helper, and the hang sampler's ::error lines for it.
-CRASH = re.compile(r"exited with unexpected signal code (\d+)|the test helper died on signal (\d+)")
-CRASH_LINE = re.compile(r"exited with unexpected signal code|the test helper died on signal|"
-                        r"no \"Test run with\" summary line")
+# Only a line that begins with the crash's own format counts: SwiftPM's `error: Process '...' exited with unexpected
+# signal code N` and the hang sampler's `##[error]the test helper died on signal N`. The same words quoted inside a
+# test's output (a fixture, an assertion message, a docstring) come after other text and are never a crash.
+CRASH = re.compile(r"^(?:error: Process '[^']*' )?exited with unexpected signal code (\d+)|"
+                   r"^(?:##\[error\])?the test helper died on signal (\d+)", re.M)
+CRASH_LINE = re.compile(r"^(?:error: Process '[^']*' )?exited with unexpected signal code|"
+                        r"^(?:##\[error\])?the test helper died on signal|"
+                        r"^(?:##\[error\])?no \"Test run with\" summary line", re.M)
 # A commit sha inside an error line: a full 40-hex sha, or 7 to 39 hex digits right after a word that
 # names a commit (commit, sha, tree, revision). The same red on the head and the base names each run's
 # own commit; any other hex id (an artifact, a hash) is compared as it is. A full 40-hex id right after
@@ -8778,8 +8783,12 @@ UNITTEST_CARETS = re.compile(r"^[\^~ ]+$")
 UNITTEST_RAISED = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning|Iteration|Failure)\b")
 # A step that crashed (a signal, a fatal interpreter error) is never compared by its test names: a crash after a
 # complete unittest summary would otherwise hide behind a failure the base shares (cmux#36219 F1).
-WS_CHECK_CRASH = re.compile(r"Segmentation fault|core dumped|Fatal Python error|\bKilled\b|\bAborted\b|"
-                            r"MemoryError|died on signal|unexpected signal")
+# Only where the shell or interpreter printed it: at the start of the line (after the shell's own `bash: line N: PID `
+# prefix), never quoted inside a test's output (a fixture's "Segmentation fault" read as a crash refused every verdict).
+WS_CHECK_CRASH = re.compile(r"^(?:\w+: line \d+: +\d+ +)?(?:Segmentation fault|Bus error|Killed|Aborted)\b|"
+                            r"^Fatal Python error\b|^MemoryError\b|"
+                            r"^(?:##\[error\])?the test helper died on signal|"
+                            r"^(?:error: Process '[^']*' )?exited with unexpected signal")
 # tools/ws_check_run.py's step line; since leo-workspace#3746 it also ends with the step's time (", 62.1 s"), and since
 # its units it carries the step's CPU first (", cpu 1.0 s, 30.0 s").
 WS_CHECK_STEP_EXIT = re.compile(r" \(exit (-?\d+), ran \d+, skipped \d+, gh calls \d+(?:, cpu [\d.]+ s)?(?:, [\d.]+ s)?\)$")
@@ -9121,26 +9130,8 @@ def ws_check_status(repo: str, sha: str, github) -> dict | None:
     return next((found for found in statuses if found.get("context") == WS_CHECK), None)
 
 
-# A crash word inside a double-quoted string is a test's data, not this run's crash: 2026-12-06 main e51261b3's red
-# test_perf_vm_replay.py printed its fixture's reading, `"error": "... panic: Segmentation fault at address 0x0 | Bun
-# ..."`, and every main verdict holding that red read as crashed, so base_red_excuse.py found "none of the 100 newest
-# main commits has a ws-check verdict to compare with (12 unreadable, first e51261b31459)" and refused lw#19075 and
-# lw#18870. A crash the run itself printed (the shell's "Segmentation fault (core dumped)", Bun's "panic: ...") is
-# never inside quotes.
-WS_CHECK_QUOTE = re.compile(r'(?<!\\)"')
-
-
-class StepCrashed(Refused):
-    """A red unit that crashed or a signal (or its bound, exit 142) ended: never compared by its test names."""
-
-
-def ws_check_crash(section: list[str]) -> str | None:
-    """The first line of SECTION that names a crash (WS_CHECK_CRASH) outside a double-quoted string, else None."""
-    for text in section:
-        for match in WS_CHECK_CRASH.finditer(text):
-            if len(WS_CHECK_QUOTE.findall(text, 0, match.start())) % 2 == 0:
-                return text
-    return None
+class CrashedUnit(Refused):
+    """A ws-check unit that died on a signal: its log says nothing about which tests are red."""
 
 
 def ws_check_step(lines: list[str], end: int, step: str) -> dict:
@@ -9160,9 +9151,9 @@ def ws_check_step(lines: list[str], end: int, step: str) -> dict:
     if code is None:
         raise Refused(f"'{step}': its result line names no exit code")
     if int(code[1]) < 0 or int(code[1]) > 128:
-        raise StepCrashed(f"'{step}' exited {code[1]} (a signal): a crash is never a base red")
-    if crashed := ws_check_crash(section):
-        raise StepCrashed(f"'{step}' crashed ({crashed[:200]}): a crash is never a base red")
+        raise CrashedUnit(f"'{step}' exited {code[1]} (a signal): a crash is never a base red")
+    if crashed := next((text for text in section if WS_CHECK_CRASH.search(text)), None):
+        raise CrashedUnit(f"'{step}' crashed ({crashed[:200]}): a crash is never a base red")
     reds = [match[1] for text in section if (match := UNITTEST_RED.match(text))]
     counted = 0
     for text in section:
@@ -9377,12 +9368,12 @@ def ws_check_lane_published(repo: str, sha: str, state: str, github) -> dict | N
     return None
 
 
-def ws_check_verdict(repo: str, sha: str, github, base: bool = False) -> tuple[str, dict]:
+def ws_check_verdict(repo: str, sha: str, github, skip_crashed: bool = False) -> tuple[str, dict]:
     """(kind, verdict) of SHA's ws-check status: kind "none" (no result), "pass" or "fail". A fail's verdict has
     "steps" ({step: {"tests", "lines", "failures" ({test: its failure text})}}), "url" and "at" (the status time);
-    Refused when a failure cannot be read. BASE (a base commit's read, ws_check_base_verdict): a red unit that crashed
-    (StepCrashed) is left out of the verdict, so it excuses nothing on the head, instead of making the whole verdict
-    unreadable; the head's and the merge-base's reads stay strict."""
+    Refused when a failure cannot be read. SKIP_CRASHED (a base commit's verdict only): a unit that crashed is left
+    out (its steps' "crashed" lists it) instead of refusing the whole verdict; it excuses nothing, and a head's red in
+    that unit is still never excused."""
     status = ws_check_status(repo, sha, github)
     if status is None:
         return "none", {"why": "no ws-check status"}
@@ -9553,17 +9544,15 @@ def ws_check_verdict(repo: str, sha: str, github, base: bool = False) -> tuple[s
         if not ends:
             raise Refused(f"{where}: run {link[1]} has no 'ws-check step FAILED: {step}' line")
         tests, printed, failures, suites, line_suites = set(), set(), {}, set(), {}
+        crashed_units: list[str] = []
         try:
             for end, unit in ends:
                 try:
                     red = ws_check_step(lines, end, step + unit)
-                except StepCrashed:
-                    # 2026-12-06: main e51261b3's unit [test_leo_asks.py 1/6] ended at its bound (exit 142), and every
-                    # main verdict holding such a unit read as unreadable: "none of the 100 newest main commits has a
-                    # ws-check verdict to compare with (12 unreadable, first e51261b31459)" refused lw#19075 and
-                    # lw#18870. On a base read that unit is only evidence missing: it excuses nothing, the rest reads.
-                    if not base:
+                except CrashedUnit:
+                    if not skip_crashed:
                         raise
+                    crashed_units.append(step + unit)
                     continue
                 # A test is named with its unit's suite ("[test_new.py] test_check (__main__.FastForward.test_check)"):
                 # every suite runs as __main__, so two suites' same-named tests read alike and one's red on the base
@@ -9582,7 +9571,8 @@ def ws_check_verdict(repo: str, sha: str, github, base: bool = False) -> tuple[s
         # printed each line: ws_check_red's per-suite base red (ws_check_suite_touched) reads them.
         steps[step] = {"tests": frozenset(tests), "lines": frozenset(printed),
                        "failures": {test: frozenset(body) for test, body in failures.items()},
-                       "suites": frozenset(suites), "line_suites": {line: frozenset(s) for line, s in line_suites.items()}}
+                       "suites": frozenset(suites), "line_suites": {line: frozenset(s) for line, s in line_suites.items()},
+                       "crashed": tuple(crashed_units)}
     return "fail", dict(found, steps=steps)
 
 
@@ -9690,7 +9680,7 @@ def ws_check_base_verdict(repo: str, commit: str, github) -> tuple[str, dict]:
     test_demand_scaler.py (leo-workspace tools/ws_check_collect.py quiet), 16 of 17 FAIL lines, and every
     leo-workspace PR was refused "its failing tests cannot be listed" on main's run, not its own."""
     try:
-        return ws_check_verdict(repo, commit, github, base=True)
+        return ws_check_verdict(repo, commit, github, skip_crashed=True)
     except Refused as error:
         return "none", {"why": f"its verdict cannot be read ({str(error)[:300]})", "url": "", "unreadable": True}
 
