@@ -33,7 +33,7 @@ extension AppOnboardingServices {
         case "1": return true
         default:
             let shipping = ["com.cmuxterm.app", "com.cmuxterm.app.nightly", "com.cmuxterm.app.rc", "com.cmuxterm.app.staging",
-                            "com.cmuxterm.app.nightly.cmux-next"]
+                            "com.cmuxterm.app.nightly.cmux-next", "com.cmuxterm.app.nightly.cmux-next-stable"]
             return services.environment.launch.bundleID.map(shipping.contains) ?? false
         }
     }
@@ -61,12 +61,13 @@ extension AppOnboardingServices {
     /// One migration run. Runs never overlap: a second one waits for the first. `progress`
     /// hears the share of the plan's classic workspaces handled (opened or left), 0...1.
     func migrateClassic(_ mode: ClassicImportMode, firstWorkspace: String? = nil,
+                        refuseWhileClassicRunning: Bool = false,
                         confirmation: @escaping @MainActor (ClassicImportPreview) async -> ClassicImportAnswer,
                         progress: (@MainActor (Double) -> Void)? = nil) async throws -> ClassicMigrationOutcome {
         let previous = owner.classicMigrationRun
         let run = Task { @MainActor in
             _ = await previous?.result
-            return try await runClassicMigration(mode, firstWorkspace: firstWorkspace, confirmation: confirmation, progress: progress)
+            return try await runClassicMigration(mode, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, confirmation: confirmation, progress: progress)
         }
         owner.classicMigrationRun = run
         return try await run.value
@@ -86,6 +87,7 @@ extension AppOnboardingServices {
     }
 
     private func runClassicMigration(_ mode: ClassicImportMode, firstWorkspace: String?,
+                                     refuseWhileClassicRunning: Bool = false,
                                      confirmation: @escaping @MainActor (ClassicImportPreview) async -> ClassicImportAnswer,
                                      progress: (@MainActor (Double) -> Void)?) async throws -> ClassicMigrationOutcome {
         let client = try classicImportClient()
@@ -144,6 +146,7 @@ extension AppOnboardingServices {
         }
         let restored = try await restoreClassicWorkspaces(reply, client: client, mode: mode,
             firstContact: firstContact, firstWorkspace: firstWorkspace,
+            refuseWhileClassicRunning: refuseWhileClassicRunning,
             observed: settingsError == nil ? probe.observed : nil, progress: progress)
         if let settingsError { throw settingsError }
         return restored
@@ -151,14 +154,18 @@ extension AppOnboardingServices {
 
     private func restoreClassicWorkspaces(_ reply: ClassicImportReply, client: ClassicImportClient,
                                           mode: ClassicImportMode, firstContact: Bool, firstWorkspace: String?,
+                                          refuseWhileClassicRunning: Bool = false,
                                           observed: String?, progress: (@MainActor (Double) -> Void)?) async throws -> ClassicMigrationOutcome {
         var outcome = ClassicMigrationOutcome(decision: reply.decision)
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        if reply.decision?.reason == "classic_running" {
+        if reply.decision?.reason == "classic_running" || (refuseWhileClassicRunning && reply.classicRunning) {
             if firstContact { try await client.record(.seen) }
             if let bundle = reply.sourceBundleID {
                 outcome.notice = ClassicImportStrings.classicOpen(ClassicImportStrings.appName(bundle))
                 owner.classicImportNotice = outcome.notice
+            }
+            if outcome.decision == nil {
+                outcome.decision = ClassicImportReply.Decision(decision: "skip", reason: "classic_running")
             }
             return outcome
         }
