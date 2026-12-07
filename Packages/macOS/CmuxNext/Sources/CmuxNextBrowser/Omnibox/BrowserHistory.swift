@@ -66,6 +66,8 @@ public final class InMemoryBrowserHistory: BrowserHistoryStore {
     var nextObserver = 1
     /// URLs (dedupe keys) whose next visit was typed in the omnibar.
     var pendingTyped: Set<String> = []
+    /// Sorts of the whole history since the store was made (tests read the delta of a run of reads).
+    private(set) var sorts = 0
 
     public init(entries: [BrowserHistoryEntry] = []) {
         for entry in entries {
@@ -74,7 +76,8 @@ public final class InMemoryBrowserHistory: BrowserHistoryStore {
     }
 
     public var entries: [BrowserHistoryEntry] {
-        byKey.values.sorted { $0.lastVisit > $1.lastVisit }
+        sorts += 1
+        return byKey.values.sorted { $0.lastVisit > $1.lastVisit }
     }
 
     public func recordVisit(url: URL, title: String?, at date: Date) {
