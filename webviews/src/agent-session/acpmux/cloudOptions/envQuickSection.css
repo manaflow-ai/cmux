@@ -5,8 +5,8 @@
 
 .ui-popup.ui-menu.acpmux-cloud-options-env-submenu {
   padding: 0;
-  width: min(460px, calc(100vw - 32px));
-  height: min(360px, calc(100vh - 32px));
+  width: min(clamp(380px, 38vw, 520px), calc(100vw - 32px));
+  height: min(clamp(260px, 48vh, 520px), calc(100vh - 32px));
 }
 
 .ui-popup.ui-menu.acpmux-cloud-options-env-submenu > .ui-popup-scroll {
