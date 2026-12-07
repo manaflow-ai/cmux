@@ -644,7 +644,9 @@ async fn check_inner(
     // caller's are still checked here, against this machine's roots, whatever chat they name.
     let named_peer = super::peer_forward::trust_peer(m, params)?.is_some();
     let peers_folder = (m == method::ACP_TRUST_SET
-        && (named_peer || names_a_peers_session(hub, params)))
+        && (named_peer
+            || names_a_peers_session(hub, params)
+            || super::peer_forward::moved_trust_session(hub, params)))
         || (m == method::MUX_SET_DIRECTORIES && !web && names_a_peers_session(hub, params));
     if peers_folder
         && let Some(cwd) = params.get("cwd").filter(|v| !v.is_null())
