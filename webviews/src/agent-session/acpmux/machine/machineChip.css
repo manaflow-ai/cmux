@@ -205,7 +205,7 @@
   color: var(--agent-text, inherit);
 }
 .acpmux-machine-menu-failed-detail {
-  margin: 2px 0 0;
+  margin: var(--grid-half-step) 0 0;
 }
 
 /* Session Info's machine row as the menu's trigger (MachineRowMenu.tsx): the row's own layout, the whole row the button. */
@@ -245,6 +245,6 @@
 .acpmux-machine-choices .ui-menu-check {
   flex: none;
   width: 14px;
-  height: var(--text-control--line-height, 18px);
+  height: var(--text-control--line-height);
   margin: 0;
 }
