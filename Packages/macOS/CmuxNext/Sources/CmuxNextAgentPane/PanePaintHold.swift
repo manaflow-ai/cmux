@@ -198,6 +198,10 @@ public final class PanePaintHold {
 
     /// The view this hold keeps on screen, while it holds.
     public var kept: NSView? { holding ? outgoing : nil }
+    /// Retires any visible `eligible` subview in `host` other than `content` and `kept` (prevents dead text overlap).
+    public func retireOrphans(in host: NSView, keeping content: NSView?, eligible: (NSView) -> Bool, retire: (NSView) -> Void) {
+        for subview in host.subviews where !subview.isHidden && eligible(subview) && subview !== content && subview !== kept { retire(subview) }
+    }
 
     /// Runs `body` when `view`, which this hold keeps on screen, stops showing (the incoming view showed); false when
     /// this hold keeps no such view and the caller goes on now. A kept workspace closed meanwhile is torn down then,

@@ -29,7 +29,11 @@ WORKFLOWS = ROOT / ".github/workflows"
 SIDE = "glaeda-side-std-xcode-26.6"
 STD = "glaeda-std-xcode-26.6"
 FALLBACK = "blacksmith-6vcpu-macos-26"
-CMUX_MAC = "cmux-mac"  # the one own-branch Mac label, behind vars.CI_OVERFLOW_MAC
+CMUX_MAC = "cmux-mac"  # the one own-branch Mac label (vars.CI_OVERFLOW_MAC, set nowhere, folded out by cmux#75070)
+# Where a carried reading, a person's re-run or a placement's Blacksmith slot sends a cmux-next.yml Mac job: the side
+# lane (vars.CI_SIDE_LANE_RUNNER). It was blacksmith-6vcpu-macos-26 while vars.CI_BLACKSMITH_MACOS was `on`;
+# cmux#75070 folded that switch (set nowhere) out of the workflows, so they route as if it were unset.
+CARRIED = SIDE
 # #68244 retired the blacksmith-* labels: a fork PR takes a hosted one-job Mac.
 FORK_MAC = "macos-26"
 NIGHTLY_POOL = "glaeda-trusted-light-xcode-26.6"
@@ -75,17 +79,20 @@ def overflow(name: str, placed: bool = True) -> str:
     """
     if name in RETRY_JOBS and placed:
         return SIDE
-    return FALLBACK
+    return CARRIED
 
 sys.path.insert(0, str(ROOT / "tests"))
 from test_seed_derived_data import evaluate, github_context as seed_github_context  # noqa: E402
 
 
 def github_context(event_name, ref="refs/heads/main", **variables):
-    """test_seed_derived_data.github_context with Blacksmith macOS on (vars.CI_BLACKSMITH_MACOS): these tests
-    model the Blacksmith routes; BlacksmithMacosOffSwitch reads the switch off."""
+    """test_seed_derived_data.github_context with vars.CI_BLACKSMITH_MACOS=on, as these tests were written.
+
+    cmux#75070 folded the switch (set nowhere) out of the workflows' expressions, so they route as if it were unset
+    whatever the context says (CARRIED). The placement script still reads it from its step's env."""
     return seed_github_context(event_name, ref, **{"CI_BLACKSMITH_MACOS": "on", **variables})
 import workflow_jobs  # noqa: E402
+from cmux_next_step_text import step_run  # noqa: E402
 from test_ci_edit_events_start_no_runner import _spans  # noqa: E402
 
 
@@ -719,8 +726,9 @@ class NightlyRunnerStaysOffTheRoutes(unittest.TestCase):
         workflow, step = self.place_step()
         # The step's `run:` with the script call stubbed: the shell after it can still add routes.
         call = "python3 scripts/ci/side_lane_placement.py\n"
-        self.assertEqual(step["run"].count(call), 1)
-        shell = step["run"].replace(call, ":\n")
+        # #73893 moved the step's block into scripts/ci/cmux-next-steps/; step_run reads it back.
+        self.assertEqual(step_run(step).count(call), 1)
+        shell = step_run(step).replace(call, ":\n")
         dedicated = runner("cmux22", labels=(NIGHTLY_POOL, NIGHTLY_RUNNER, "glaeda-trusted-next-nightly"))
         fleets = {"idle nightly and side": [dedicated, runner("mini-a-glaeda-3")],
                   "only the nightly runner online": [dedicated, runner("mini-a-glaeda-3", status="offline")],
@@ -2000,7 +2008,7 @@ class CmuxNextWiring(unittest.TestCase):
         jobs = self.workflow()["jobs"]
         placement_job = jobs[self.PLACEMENT]
         place = next(step for step in placement_job["steps"] if step.get("id") == "place")
-        self.assertIn("python3 scripts/ci/side_lane_placement.py", place["run"])
+        self.assertIn("python3 scripts/ci/side_lane_placement.py", step_run(place))
         placed = tuple(place["env"]["JOBS"].split())
         self.assertEqual(set(placed), set(PLACED_JOBS))
         for name in placed:
@@ -2081,12 +2089,12 @@ class CmuxNextWiring(unittest.TestCase):
                 # Skipped or unreadable placement keeps today's configured route.
                 self.assertEqual(evaluate(runs_on, self.push_context(fallback_jobs=None)),
                                  GUI_ROUTE if name in GUI_JOBS else SIDE)
-                # A person's re-run carries attempt 1's reading: Blacksmith, never the owned label.
-                self.assertEqual(evaluate(runs_on, self.push_context("2")), FALLBACK)
+                # A person's re-run carries attempt 1's reading: never its owned label, the side lane (CARRIED).
+                self.assertEqual(evaluate(runs_on, self.push_context("2")), CARRIED)
                 # The rescue's first re-run overflows (test_the_rescues_first_rerun_overflows_to_blacksmith).
                 self.assertEqual(evaluate(runs_on, self.push_context("2", triggering_actor="github-actions[bot]")),
                                  overflow(name))
-                self.assertEqual(evaluate(runs_on, self.push_context("3", triggering_actor="teamleaderleo")), FALLBACK)
+                self.assertEqual(evaluate(runs_on, self.push_context("3", triggering_actor="teamleaderleo")), CARRIED)
                 # The rescue's third attempt: a free Blacksmith slot, else the owned side label.
                 self.assertEqual(evaluate(runs_on, self.push_context("3", triggering_actor="github-actions[bot]")),
                                  overflow(name, placed=False))
@@ -2154,19 +2162,26 @@ class CmuxNextWiring(unittest.TestCase):
                             deferred_runner="blacksmith-12vcpu-macos-26")
                         for expression in (runs_on_route(jobs[name], name), job_env(jobs[name])["CMUX_NEXT_RUNNER"]):
                             with self.subTest(job=name, attempt=attempt, actor=actor, side=side, placed=placed):
-                                # Attempt 1 with its placement skipped keeps the owned side label; a re-run
-                                # carrying another attempt's reading takes the moving Blacksmith label.
-                                self.assertEqual(evaluate(expression, context), (side if side == SIDE else SIDE_ROUTE) if attempt == "1" else FALLBACK)
+                                # Neither the placement's retry or deferred label nor vars.MACOS_RUNNER_26 is read.
+                                # Attempt 1 with its placement skipped keeps the owned side route; a re-run carrying
+                                # another attempt's reading takes the side lane variable as set (CARRIED: it was the
+                                # moving Blacksmith label until cmux#75070), else the 6 vCPU pool.
+                                if attempt == "1":
+                                    want = side if side == SIDE else SIDE_ROUTE
+                                else:
+                                    want = side or FALLBACK
+                                self.assertEqual(evaluate(expression, context), want)
                                 for owned in ("", "0"):
                                     context["vars"]["CI_PR_POOL_OWNED"] = owned
-                                    self.assertEqual(evaluate(expression, context), FALLBACK)
+                                    self.assertEqual(evaluate(expression, context), side or FALLBACK)
                                 context["vars"]["CI_PR_POOL_OWNED"] = "1"
 
     def test_pr_tests_take_only_their_allocated_overflow_or_retry_route(self):
         jobs = self.workflow()["jobs"]
         for name in GUI_JOBS:
-            for output, expected in (("blacksmith_12_jobs", LARGE_POOL),
-                                     ("blacksmith_6_jobs", FALLBACK)):
+            # A placement's Blacksmith slot takes the side lane while vars.CI_SIDE_LANE_RUNNER is set (cmux#75070).
+            for output, expected in (("blacksmith_12_jobs", CARRIED),
+                                     ("blacksmith_6_jobs", CARRIED)):
                 context = self.context(runner=STD)
                 context["needs"][self.PLACEMENT]["outputs"].update(
                     {output: f" {name} ", "owned_jobs": "", "gui_runner": GUI})
@@ -2208,14 +2223,14 @@ class CmuxNextWiring(unittest.TestCase):
                 # All carried role readings are stale: a person's attempt 3 takes the safe overflow.
                 carried = self.push_context("3", runner=STD)
                 carried["needs"][self.PLACEMENT]["outputs"]["gui_overflow"] = FALLBACK
-                self.assertEqual(evaluate(runs_on, carried), FALLBACK)
+                self.assertEqual(evaluate(runs_on, carried), CARRIED)
                 # A carried session-lane variable cannot send that rerun back to an unverified owned label.
                 if name == "generated-files":
                     rerun_lane = self.push_context("2", runner=STD)
                     rerun_lane["vars"]["CI_SESSION_LANE_RUNNER"] = SESSION
                     rerun_lane["needs"][self.PLACEMENT]["outputs"].update(gui_runner="", session_runner="",
                                                                           gui_overflow=FALLBACK, placed_attempt="1")
-                    self.assertEqual(evaluate(runs_on, rerun_lane), FALLBACK)
+                    self.assertEqual(evaluate(runs_on, rerun_lane), CARRIED)
                 self.assertEqual(job_env(jobs[name])["CMUX_NEXT_RUNNER"], label_copy(runs_on))
 
     def test_a_human_rerun_never_takes_a_role_from_an_earlier_placement_attempt(self):
@@ -2231,8 +2246,8 @@ class CmuxNextWiring(unittest.TestCase):
                     if missing:
                         outputs.clear()
                     for name in GUI_JOBS:
-                        self.assertEqual(evaluate(runs_on_route(jobs[name], name), context), FALLBACK, name)
-                        self.assertEqual(evaluate(job_env(jobs[name])["CMUX_NEXT_RUNNER"], context), FALLBACK, name)
+                        self.assertEqual(evaluate(runs_on_route(jobs[name], name), context), CARRIED, name)
+                        self.assertEqual(evaluate(job_env(jobs[name])["CMUX_NEXT_RUNNER"], context), CARRIED, name)
         # A rerun with a placement that actually ran in this attempt can still take an owned role.
         fresh = self.push_context("2", runner=STD)
         fresh["needs"][self.PLACEMENT]["outputs"].update(placed_attempt="2", session_runner=SESSION)
@@ -2246,13 +2261,15 @@ class CmuxNextWiring(unittest.TestCase):
             rerun = self.push_context("2", runner=STD)
             rerun["needs"][self.PLACEMENT]["outputs"].update(free_session_runner=SESSION, free_gui_runner=GUI,
                                                             placed_attempt="1")
-            self.assertEqual(evaluate(runs_on_route(jobs[name], name), rerun), FALLBACK)
+            self.assertEqual(evaluate(runs_on_route(jobs[name], name), rerun), CARRIED)
             fresh = self.push_context(runner=STD)
             fresh["needs"][self.PLACEMENT]["outputs"]["free_session_runner"] = SESSION
             self.assertEqual(evaluate(runs_on_route(jobs[name], name), fresh), SESSION)
 
-    def test_the_session_lane_variable_needs_this_attempts_room(self):
+    def test_the_session_lane_variable_moves_no_job(self):
         # Review of #27201 at 175560bc: vars.CI_SESSION_LANE_RUNNER went around the health-checked session route.
+        # cmux#75070 folded it (set nowhere) out of cmux-next.yml: set or not, with or without this attempt's room,
+        # the job keeps its placed route.
         lane = "glaeda-session-light-xcode-26.6"
         runs_on = runs_on_route(self.workflow()["jobs"]["generated-files"], "generated-files")
         deep = self.push_context(runner=STD)
@@ -2262,12 +2279,12 @@ class CmuxNextWiring(unittest.TestCase):
         roomy = self.push_context(runner=STD)
         roomy["vars"]["CI_SESSION_LANE_RUNNER"] = lane
         roomy["needs"][self.PLACEMENT]["outputs"]["session_lane_runner"] = lane
-        self.assertEqual(evaluate(runs_on, roomy), lane)
+        self.assertEqual(evaluate(runs_on, roomy), on("generated-files", STD))
         # A person's re-run, placed in attempt 1: no fresh reading can vouch for the variable route.
         rerun = self.push_context("2", runner=STD)
         rerun["vars"]["CI_SESSION_LANE_RUNNER"] = lane
         rerun["needs"][self.PLACEMENT]["outputs"].update(session_lane_runner="", placed_attempt="1")
-        self.assertEqual(evaluate(runs_on, rerun), FALLBACK)
+        self.assertEqual(evaluate(runs_on, rerun), CARRIED)
 
     def test_bot_retry_uses_a_newly_free_owned_session_runner(self):
         job_spec = self.workflow()["jobs"]["generated-files"]
@@ -2297,9 +2314,9 @@ class CmuxNextWiring(unittest.TestCase):
                 # No fresh placement on a person's rerun: static role labels cannot vouch for live room.
                 rerun = self.push_context("2")
                 rerun["needs"][self.PLACEMENT] = {"outputs": {}}
-                self.assertEqual(evaluate(runs_on, rerun), FALLBACK)
+                self.assertEqual(evaluate(runs_on, rerun), CARRIED)
                 rerun["vars"]["CI_SESSION_LABEL"] = "1"
-                self.assertEqual(evaluate(runs_on, rerun), FALLBACK)
+                self.assertEqual(evaluate(runs_on, rerun), CARRIED)
                 if name != "release-compile":
                     self.assertEqual(job_env(jobs[name])["CMUX_NEXT_RUNNER"], label_copy(runs_on))
 
@@ -2313,14 +2330,15 @@ class CmuxNextWiring(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(evaluate(runs_on, self.push_context("3", runner=STD, triggering_actor=bot)),
                                  overflow(name, placed=False))
-                # A bot attempt 4+ follows a refusal on attempt 3 (owned_pool_rescue
-                # REFUSAL_RESCUE_ATTEMPT): it leaves the fleet, which may have lost that runner.
-                self.assertEqual(evaluate(runs_on, self.push_context("4", runner=STD, triggering_actor=bot)), FALLBACK)
-                self.assertEqual(evaluate(runs_on, self.push_context("5", runner=SIDE, triggering_actor=bot)), FALLBACK)
+                # A bot attempt 4+ follows a refusal on attempt 3 (owned_pool_rescue REFUSAL_RESCUE_ATTEMPT): it
+                # leaves the placement's label, which may have lost its runner, for the side lane (CARRIED; it
+                # left the fleet for Blacksmith until cmux#75070 folded vars.CI_BLACKSMITH_MACOS).
+                self.assertEqual(evaluate(runs_on, self.push_context("4", runner=STD, triggering_actor=bot)), CARRIED)
+                self.assertEqual(evaluate(runs_on, self.push_context("5", runner=SIDE, triggering_actor=bot)), CARRIED)
                 for attempt in ("4", "5"):
                     unplaced = self.push_context(attempt, triggering_actor=bot)
                     unplaced["needs"] = {}
-                    self.assertFalse(str(evaluate(runs_on, unplaced)).startswith("glaeda-"), (name, attempt))
+                    self.assertEqual(evaluate(runs_on, unplaced), CARRIED, (name, attempt))
                 # The placement never runs on attempt 3, so a retry label there was read in an earlier
                 # attempt (a re-run of failed jobs carries it): stale, so the owned fallback, never it
                 # (run 40398277457, 2026-10-26: a 39-minute-old slot, then 55 minutes with no runner).
@@ -2329,7 +2347,7 @@ class CmuxNextWiring(unittest.TestCase):
                 stale["needs"][self.PLACEMENT]["outputs"]["retry_jobs"] = f" {name} "
                 self.assertEqual(evaluate(runs_on, stale), overflow(name, placed=False))
                 # A person's rerun needs a fresh placement, just like a bot's rerun: without one, Blacksmith.
-                self.assertEqual(evaluate(runs_on, self.push_context("4", runner=STD)), FALLBACK)
+                self.assertEqual(evaluate(runs_on, self.push_context("4", runner=STD)), CARRIED)
 
     def test_a_cmux_bot_rerun_routes_like_the_github_actions_bot(self):
         """The rescue re-runs with the cmux-bot App's token, so its re-runs' triggering actor is
@@ -2356,9 +2374,9 @@ class CmuxNextWiring(unittest.TestCase):
                     continue
                 # Without a fresh role placement a person's rerun also leaves the GUI/session queue.
                 self.assertEqual(evaluate(expression, self.push_context("4", runner=STD, triggering_actor=cmux_bot)),
-                                 FALLBACK, (name, key))
+                                 CARRIED, (name, key))
                 # A person's re-run carries attempt 1's reading too, so it leaves the owned queue as well.
-                self.assertEqual(evaluate(expression, self.push_context("4", runner=STD)), FALLBACK, (name, key))
+                self.assertEqual(evaluate(expression, self.push_context("4", runner=STD)), CARRIED, (name, key))
 
     def test_the_rescues_first_rerun_overflows_to_blacksmith(self):
         """claude-sr2, 2026-10-21: the bot's first re-run (attempt 2) may go to Blacksmith macOS as
@@ -2376,7 +2394,7 @@ class CmuxNextWiring(unittest.TestCase):
                     # Minis first when placement is current; human reruns cannot reuse a stale role reading.
                     self.assertEqual(evaluate(expression, self.push_context(runner=STD)),
                                      SIDE if name == "fast-tier" else on(name, STD))
-                    self.assertEqual(evaluate(expression, self.push_context("2", runner=STD)), FALLBACK)
+                    self.assertEqual(evaluate(expression, self.push_context("2", runner=STD)), CARRIED)
                     # The rescue's attempt 2 takes the free Blacksmith slot the placement found. A GUI job's
                     # placement (rerun_main()) found no idle GUI or session runner: it names only the overflow.
                     free = self.push_context("2", runner=STD, triggering_actor=bot)
@@ -2394,7 +2412,9 @@ class CmuxNextWiring(unittest.TestCase):
                     if name in GUI_JOBS:
                         full["needs"][self.PLACEMENT]["outputs"].update(gui_runner="", session_runner="",
                                                                         gui_overflow=FALLBACK)
-                    self.assertEqual(evaluate(expression, full), SIDE if name == "fast-tier" else overflow(name))
+                    # A GUI job takes the overflow its placement named (gui_overflow).
+                    self.assertEqual(evaluate(expression, full), SIDE if name == "fast-tier" else
+                                     FALLBACK if name in GUI_JOBS else overflow(name))
                     # A dispatch run's attempt 2 overflows the same way.
                     free["github"].update(event_name="workflow_dispatch", ref="refs/heads/topic")
                     self.assertEqual(evaluate(expression, free), FALLBACK)
@@ -2428,7 +2448,7 @@ class CmuxNextWiring(unittest.TestCase):
                     # The same reading carried into a later attempt is stale: 6 vCPU, the last resort.
                     carried = self.push_context("3", runner=STD)
                     carried["needs"][self.PLACEMENT]["outputs"].update(gui_runner="", gui_overflow=large)
-                    self.assertEqual(evaluate(expression, carried), FALLBACK)
+                    self.assertEqual(evaluate(expression, carried), CARRIED)
 
     def test_placement_starts_only_where_attempt_1_may_take_the_side_label(self):
         # A fork, another owner, owned pools off or a re-run starts no Linux runner before the Mac jobs.
@@ -2472,6 +2492,10 @@ class CmuxNextWiring(unittest.TestCase):
             for why, context in {"fork": self.context(fork=True),
                                  "another owner": other_owner, "owned pools off": owned_off}.items():
                 context["needs"] = {}  # the skipped placement has no outputs
+                if why == "owned pools off" and evaluate(runs_on, context) == CARRIED:
+                    # A carried route reads the side lane (CARRIED; Blacksmith until cmux#75070 folded the switch),
+                    # never a label the skipped placement picked.
+                    continue
                 self.assertFalse(str(evaluate(runs_on, context)).startswith("glaeda-"), (name, why))
             # A skipped placement leaves the Mac jobs running (!cancelled()) and its empty output keeps the label.
             gate = jobs[name]["if"].replace("always() && ", "").replace("!cancelled() && ", "")
@@ -2581,7 +2605,8 @@ class CmuxNextWiring(unittest.TestCase):
 
 class FeedReplyFullText(unittest.TestCase):
     """The feed workflow's package tests need no secrets, so they take cmux-mac, the one own-branch Mac label
-    (docs/design/ci-v2.md, "Blacksmith is a switch, not a route"), instead of always queuing on Blacksmith."""
+    (docs/design/ci-v2.md, "Blacksmith is a switch, not a route"), instead of always queuing on Blacksmith.
+    cmux#75070 folded vars.CI_OVERFLOW_MAC and vars.CI_BLACKSMITH_MACOS (set nowhere) out of both routes."""
 
     def runs_on(self, job: str) -> str:
         workflow = yaml.safe_load((WORKFLOWS / "test-feed-reply-providers.yml").read_text(encoding="utf-8"))
@@ -2594,26 +2619,30 @@ class FeedReplyFullText(unittest.TestCase):
         context["github"].update(run_attempt=attempt, repository_owner=owner)
         return context
 
-    def test_full_text_takes_cmux_mac_behind_the_overflow_switch(self):
+    def test_full_text_takes_cmux_mac_whatever_the_folded_overflow_switch_says(self):
         runs_on = self.runs_on("full-text")
         for attempt in ("1", "2"):
             for owned in ("1", "0"):
                 self.assertEqual(evaluate(runs_on, self.context(attempt=attempt, owned=owned)), CMUX_MAC)
-        self.assertEqual(evaluate(runs_on, self.context(overflow=FALLBACK)), FALLBACK)
+        self.assertEqual(evaluate(runs_on, self.context(overflow=FALLBACK)), CMUX_MAC)
         # Another owner keeps a hosted runner.
         self.assertEqual(evaluate(runs_on, self.context(owner="someone")), "macos-26")
 
-    def test_verify_stays_hosted(self):
+    def test_verify_takes_the_side_lane_else_the_owned_mac_label(self):
         # verify waits up to 30 min on another run and drives a GUI app; #68244 moved it off Blacksmith
-        # onto the owned Mac label.
-        self.assertEqual(evaluate(self.runs_on("verify"), self.context()), CMUX_MAC)
+        # onto the owned Mac label. With the Blacksmith switch folded off (cmux#75070) it reads the side lane first.
+        self.assertEqual(evaluate(self.runs_on("verify"), self.context()), SIDE)
+        unset = self.context()
+        unset["vars"]["CI_SIDE_LANE_RUNNER"] = ""
+        self.assertEqual(evaluate(self.runs_on("verify"), unset), CMUX_MAC)
 
 
 class SmallMacChecks(unittest.TestCase):
     """Host-only checks use the shared Mac pool on same-repository runs and an ephemeral Mac on forks."""
 
-    # RFD 0165: the pipeline's host-only Mac leg ignores the Blacksmith overflow switch.
-    JOBS = (("cmux-next-shell-integration.yml", "zsh-head-watch", FALLBACK),
+    # RFD 0165: the pipeline's host-only Mac leg ignores the Blacksmith overflow switch; cmux#75070 folded
+    # vars.CI_OVERFLOW_MAC (set nowhere) out of the shell-integration route too.
+    JOBS = (("cmux-next-shell-integration.yml", "zsh-head-watch", CMUX_MAC),
             ("pr-pipeline.yml", "ios-macos", CMUX_MAC))
 
     def context(self, event: str = "pull_request", attempt: str = "1", owned: str = "1",
@@ -2712,38 +2741,36 @@ class SingleHostRoute(unittest.TestCase):
 
 
 class AppFfiBuildPlacement(unittest.TestCase):
-    """app-ffi-release.yml's build takes the route a feat-cmux-next push's Release compile takes (PLACEMENT=promote).
+    """app-ffi-release.yml's build routes from the workflow itself, so a workflow edit reaches the test.
 
-    On 2026-11-10 vars.CI_NEXT_PROMOTE_POOL was unset and every FFI build queued on blacksmith-6vcpu-macos-26
-    behind PR CI for 11 to 66 minutes, while feat-cmux-next stayed red until its re-pin landed. The build now
-    takes an idle promote runner, else a free Blacksmith slot (12 vCPU, then 6), and only the fallback queue when
-    the cascade places nothing. That is with vars.CI_BLACKSMITH_MACOS `on`. Unset (Blacksmith macOS off, cmux#43103)
-    it takes an idle promote runner, else vars.CI_SIDE_LANE_RUNNER: on 2026-11-14 blacksmith-6vcpu-macos-26 stalled
-    (104 queued, oldest 106 min) and "Check the app FFI pin" went red on every push (hq#10943). The placement step's
-    env and the build's runs-on are evaluated from the workflow itself, so a workflow edit reaches the test.
+    On 2026-11-10 every FFI build queued on Blacksmith behind PR CI for 11 to 66 minutes while feat-cmux-next stayed
+    red until its re-pin landed; on 2026-11-14 the 6 vCPU Blacksmith queue stalled (hq#10943). cmux#75070 folded the
+    routing variables set nowhere (vars.CI_NEXT_PROMOTE_POOL, CI_FFI_RELEASE_POOL, CI_RELEASE_PIN_SLOT, and
+    CI_BLACKSMITH_MACOS outside a rescue): attempts 1 and 2, and any person's re-run, take the nightly slot
+    ('mac-nightly'); a bot's re-run past attempt 2 (the owned-pool rescue's move) takes the side lane, so the
+    rescue cannot loop on the nightly slot. The placement step offers no promote label and no Blacksmith slot.
     """
 
     PROMOTE = "glaeda-promote-side-trusted-std-xcode-26.6"
-    # The build reads fromJSON(vars.RUNNER_POOLS).macos_26_large: that pool's lead member, which runners.json moved
-    # off the 12 vCPU label on 2026-11-27 (it stranded its jobs), not a fixed label.
-    LARGE = LARGE_POOL
+    NIGHTLY = "mac-nightly"
+    BOT = "cmux-bot[bot]"
 
     def workflow(self) -> dict:
         return yaml.safe_load((WORKFLOWS / "app-ffi-release.yml").read_text())
 
-    def context(self, *, promote: str, attempt: str = "1", event: str = "push", switch: str = "on") -> dict:
-        context = github_context(event, ref="refs/heads/feat-cmux-next", CI_PR_POOL_OWNED="1", CI_SIDE_LANE_RUNNER=SIDE,
-                                 CI_NEXT_PROMOTE_POOL=promote, CI_BLACKSMITH_MACOS=switch,
-                                 CI_RELEASE_PIN_SLOT="off")  # the routes behind the release-pin slot
-        context["github"].update(repository="manaflow-ai/cmux", run_attempt=attempt, event={}, token="g")
+    def context(self, *, attempt: str = "1", event: str = "push", actor: str = "teamleaderleo") -> dict:
+        context = github_context(event, ref="refs/heads/feat-cmux-next", CI_PR_POOL_OWNED="1", CI_SIDE_LANE_RUNNER=SIDE)
+        context["github"].update(repository="manaflow-ai/cmux", run_attempt=attempt, event={}, token="g",
+                                 triggering_actor=actor)
+        context["inputs"] = {"rescue": "", "rescue_pool": ""}
         context["steps"] = {"route-token": {"outputs": {"token": "t"}}}
         return context
 
-    def route(self, runners: list[dict], *, promote: str = "", free: tuple[int, int] = (5, 10), attempt: str = "1",
-              event: str = "push", ran: bool = True, queued: int = 0, switch: str = "on") -> tuple[str, dict[str, str]]:
+    def route(self, runners: list[dict], *, free: tuple[int, int] = (5, 10), attempt: str = "1", event: str = "push",
+              ran: bool = True, actor: str = "teamleaderleo") -> tuple[str, dict[str, str]]:
         """(the build's runs-on, the placement's outputs) for `runners` and `free` (12 vCPU, 6 vCPU) Blacksmith slots."""
         workflow = self.workflow()
-        context = self.context(promote=promote, attempt=attempt, event=event, switch=switch)
+        context = self.context(attempt=attempt, event=event, actor=actor)
         step = next(step for step in workflow["jobs"]["placement"]["steps"] if step.get("id") == "place")
         self.assertEqual(step["run"].strip(), "python3 scripts/ci/side_lane_placement.py")
         values = {key: evaluate(value, context) if "${{" in str(value) else value for key, value in step["env"].items()}
@@ -2752,7 +2779,7 @@ class AppFfiBuildPlacement(unittest.TestCase):
         if ran:
             cap = placement.cascade.CAPACITY
             live = {label: cap[label] - slots for label, slots in zip((placement.cascade.LARGE, placement.cascade.SMALL), free)}
-            waiting = {label: queued if label == placement.cascade.SMALL else 0 for label in live}
+            waiting = {label: 0 for label in live}
             with tempfile.TemporaryDirectory() as tmp:
                 output = Path(tmp) / "out"
                 values.update(GITHUB_OUTPUT=str(output), GITHUB_REPOSITORY="manaflow-ai/cmux", GITHUB_RUN_ATTEMPT=attempt)
@@ -2769,87 +2796,43 @@ class AppFfiBuildPlacement(unittest.TestCase):
                                                                 for key, value in outputs.items()}}}}
         return evaluate(runs_on_route(workflow["jobs"]["build"], "build"), build), lines
 
-    def test_an_idle_promote_runner_takes_the_build(self):
-        idle = runner("cmux14", labels=(self.PROMOTE,))
-        label, lines = self.route([idle, runner("mini-a-glaeda-3")], promote=self.PROMOTE)
-        self.assertEqual(label, self.PROMOTE)
-        self.assertNotIn("app-ffi-build", lines["blacksmith_12_jobs"] + lines["blacksmith_6_jobs"])
-
-    def test_no_promote_pool_takes_a_free_blacksmith_slot_never_an_idle_side_mini(self):
-        # Blacksmith macOS on and the promote variable unset (2026-11-10), with an idle side mini: the free
-        # 12 vCPU slot takes the build.
-        label, lines = self.route([runner("mini-a-glaeda-3")], promote="")
-        self.assertEqual(label, self.LARGE)
-        self.assertEqual(lines["blacksmith_12_jobs"], " app-ffi-build ")
-        self.assertNotIn("app-ffi-build", lines.get("owned_jobs", ""))
-        self.assertEqual(lines["promote_runner"], "")
-
-    def test_a_busy_or_offline_promote_runner_takes_a_free_blacksmith_slot(self):
-        for why, promote in {"busy": runner("cmux14", busy=True, labels=(self.PROMOTE,)),
-                             "offline": runner("cmux14", status="offline", labels=(self.PROMOTE,))}.items():
+    def test_ordinary_attempts_take_the_nightly_slot_whatever_the_runners(self):
+        idle = runner("promote-mini-1", labels=(self.PROMOTE,))
+        for why, kwargs in {"idle promote runner": {"runners": [idle]}, "idle side mini": {"runners": [runner("mini-a-glaeda-3")]},
+                            "no free slot": {"runners": [], "free": (0, 0)}, "re-run": {"runners": [idle], "attempt": "2"},
+                            "dispatch": {"runners": [], "event": "workflow_dispatch"},
+                            "a person's attempt 3": {"runners": [idle], "attempt": "3"},
+                            "bot's attempt 2": {"runners": [idle], "attempt": "2", "actor": self.BOT}}.items():
             with self.subTest(why=why):
-                label, lines = self.route([promote], promote=self.PROMOTE)
-                self.assertEqual(label, self.LARGE)
-                self.assertEqual(lines["promote_runner"], "")
+                label, lines = self.route(**kwargs)
+                self.assertEqual(label, self.NIGHTLY)
+                self.assertEqual(lines.get("promote_runner", ""), "")
+                self.assertNotIn("app-ffi-build", lines.get("blacksmith_12_jobs", "") + lines.get("blacksmith_6_jobs", ""))
 
-    def test_with_only_a_6_vcpu_slot_free_it_takes_that_slot(self):
-        busy = runner("cmux14", busy=True, labels=(self.PROMOTE,))
-        label, lines = self.route([busy], promote=self.PROMOTE, free=(0, 3))
-        self.assertEqual(label, FALLBACK)
-        self.assertEqual(lines["blacksmith_6_jobs"], " app-ffi-build ")
-
-    def test_no_free_slot_keeps_the_6_vcpu_fallback(self):
-        label, lines = self.route([], promote="", free=(0, 0))
-        self.assertEqual(label, FALLBACK)
-        self.assertEqual(lines["blacksmith_12_jobs"], "")
-
-    def test_a_busy_promote_pool_with_no_free_slot_keeps_the_promote_pool(self):
-        # 6 vCPU full and backed up past the overflow's backlog: the promote pool's queue holds only this build.
-        busy = runner("cmux14", busy=True, labels=(self.PROMOTE,))
-        label, lines = self.route([busy], promote=self.PROMOTE, free=(0, 0),
-                                  queued=placement.cascade.OVERFLOW_BACKLOG)
+    def test_a_bots_re_run_past_attempt_2_takes_the_side_lane(self):
+        label, lines = self.route([runner("promote-mini-1", labels=(self.PROMOTE,))], attempt="3", actor=self.BOT)
+        self.assertEqual(label, SIDE)
         self.assertEqual(lines["promote_runner"], "")
-        self.assertEqual(label, self.PROMOTE)
 
     def test_a_build_re_run_alone_never_reads_attempt_1s_placement(self):
         # A re-run of the build alone keeps attempt 1's placement outputs (placed_attempt 1).
         workflow = self.workflow()
-        context = self.context(promote=self.PROMOTE, attempt="2")
+        context = self.context(attempt="3", actor=self.BOT)
         context["needs"] = {"placement": {"outputs": {"promote_runner": self.PROMOTE, "placed_attempt": "1",
                                                       "blacksmith_12_jobs": " app-ffi-build ",
                                                       "blacksmith_6_jobs": ""}}}
-        self.assertEqual(evaluate(runs_on_route(workflow["jobs"]["build"], "build"), context), FALLBACK)
+        self.assertEqual(evaluate(runs_on_route(workflow["jobs"]["build"], "build"), context), SIDE)
 
-    def test_a_placement_that_did_not_run_keeps_the_earlier_route(self):
-        label, _ = self.route([], promote=self.PROMOTE, ran=False)
-        self.assertEqual(label, self.PROMOTE)
-        label, _ = self.route([], promote="", ran=False)
-        self.assertEqual(label, FALLBACK)
+    def test_a_placement_that_did_not_run_keeps_the_nightly_slot(self):
+        label, _ = self.route([], ran=False)
+        self.assertEqual(label, self.NIGHTLY)
 
     def test_a_re_run_never_takes_the_promote_pool(self):
-        idle = runner("cmux14", labels=(self.PROMOTE,))
-        label, lines = self.route([idle], promote=self.PROMOTE, attempt="2")
-        self.assertEqual(lines["promote_runner"], "")
-        self.assertNotEqual(label, self.PROMOTE)
-
-    def test_blacksmith_macos_off_takes_the_side_pool_on_every_route(self):
-        # vars.CI_BLACKSMITH_MACOS unset (cmux#43103's off switch): no Blacksmith macOS label on any route, free
-        # slots, a stalled queue, a re-run, a dispatch or a placement that did not run alike.
-        for why, kwargs in {"free slots": {}, "no free slot": {"free": (0, 0)},
-                            "stalled 6 vCPU queue": {"free": (0, 0), "queued": placement.cascade.OVERFLOW_BACKLOG},
-                            "re-run": {"attempt": "2"}, "dispatch": {"event": "workflow_dispatch"},
-                            "no placement": {"ran": False},
-                            "busy promote pool": {"promote": self.PROMOTE}}.items():
-            with self.subTest(why=why):
-                runners = [runner("cmux14", busy=True, labels=(self.PROMOTE,))] if "promote" in kwargs else []
-                label, lines = self.route(runners, switch="", **kwargs)
-                self.assertEqual(label, SIDE)
-                self.assertNotIn("app-ffi-build", lines.get("blacksmith_12_jobs", "") + lines.get("blacksmith_6_jobs", ""))
-
-    def test_blacksmith_macos_off_still_takes_an_idle_promote_runner_first(self):
-        idle = runner("cmux14", labels=(self.PROMOTE,))
-        label, _ = self.route([idle], promote=self.PROMOTE, switch="")
-        self.assertEqual(label, self.PROMOTE)
+        idle = runner("promote-mini-1", labels=(self.PROMOTE,))
+        for actor in ("teamleaderleo", self.BOT):
+            label, lines = self.route([idle], attempt="3", actor=actor)
+            self.assertEqual(lines["promote_runner"], "")
+            self.assertNotEqual(label, self.PROMOTE)
 
     def test_the_build_runs_whatever_the_placement_did(self):
         build = self.workflow()["jobs"]["build"]
