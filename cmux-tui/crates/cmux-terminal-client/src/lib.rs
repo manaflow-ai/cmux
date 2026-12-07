@@ -1652,6 +1652,41 @@ fn timeout_from_millis(milliseconds: u64) -> Option<StdDuration> {
     (milliseconds != 0).then(|| StdDuration::from_millis(milliseconds))
 }
 
+// The caller guarantees that any non-null handle is live.
+// Build request params only after validating the handle.
+unsafe fn resource_operation_json(
+    client: *mut CmuxTerminalClient,
+    error_buffer: *mut c_char,
+    error_capacity: usize,
+    timeout_milliseconds: u64,
+    operation: &str,
+    mutation: bool,
+    params: impl FnOnce() -> Result<serde_json::Map<String, Value>, String>,
+) -> *mut c_char {
+    // SAFETY: the handle is null or points to a live client.
+    let Some(client) = (unsafe { client.as_ref() }) else {
+        copy_utf8("client is null", error_buffer, error_capacity);
+        return std::ptr::null_mut();
+    };
+    let result = params()
+        .and_then(|params| {
+            client.resource_operation(
+                operation,
+                params,
+                mutation,
+                timeout_from_millis(timeout_milliseconds),
+            )
+        })
+        .and_then(|value| json_to_c_string(&value));
+    match result {
+        Ok(text) => text,
+        Err(error) => {
+            copy_utf8(&error, error_buffer, error_capacity);
+            std::ptr::null_mut()
+        }
+    }
+}
+
 /// Lists the daemon's terminals as the JSON array `terminal.list` returns.
 ///
 /// Returns an owned NUL-terminated UTF-8 string to free with
@@ -1668,26 +1703,17 @@ pub unsafe extern "C" fn cmux_terminal_client_list_terminals(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    let result = client
-        .resource_operation(
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        resource_operation_json(
+            client,
+            error_buffer,
+            error_capacity,
+            timeout_milliseconds,
             "terminal.list",
-            serde_json::Map::new(),
             false,
-            timeout_from_millis(timeout_milliseconds),
+            || Ok(serde_json::Map::new()),
         )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
-        }
     }
 }
 
@@ -1711,26 +1737,17 @@ pub unsafe extern "C" fn cmux_terminal_client_session_snapshot(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    let result = client
-        .resource_operation(
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        resource_operation_json(
+            client,
+            error_buffer,
+            error_capacity,
+            timeout_milliseconds,
             "session.snapshot",
-            serde_json::Map::new(),
             false,
-            timeout_from_millis(timeout_milliseconds),
+            || Ok(serde_json::Map::new()),
         )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
-        }
     }
 }
 
@@ -1751,39 +1768,27 @@ pub unsafe extern "C" fn cmux_terminal_client_create_terminal(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    // SAFETY: null is permitted; otherwise NUL-terminated per the contract.
-    let name = match unsafe { optional_str_from_ffi(name, "name") } {
-        Ok(name) => name,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            return std::ptr::null_mut();
+    let params = || {
+        // SAFETY: the name is null or NUL-terminated per the contract.
+        let name = unsafe { optional_str_from_ffi(name, "name") }?;
+        let mut params = serde_json::Map::new();
+        params.insert("initial_content".into(), json!("terminal"));
+        if let Some(name) = name {
+            params.insert("name".into(), json!(name));
         }
+        Ok(params)
     };
-    let mut params = serde_json::Map::new();
-    params.insert("initial_content".into(), json!("terminal"));
-    if let Some(name) = name {
-        params.insert("name".into(), json!(name));
-    }
-    let result = client
-        .resource_operation(
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        resource_operation_json(
+            client,
+            error_buffer,
+            error_capacity,
+            timeout_milliseconds,
             "workspace.create",
-            params,
             true,
-            timeout_from_millis(timeout_milliseconds),
+            params,
         )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
-        }
     }
 }
 
@@ -1816,15 +1821,8 @@ pub unsafe extern "C" fn cmux_terminal_client_create_terminal_in_workspace(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    let arguments = || -> Result<_, String> {
-        // SAFETY: `workspace_id` is NUL-terminated; `name` is null or
-        // NUL-terminated, per the contract.
+    let params = || {
+        // SAFETY: workspace_id is NUL-terminated and name is null or NUL-terminated.
         let (workspace_id, name) = unsafe {
             (
                 required_str_from_ffi(workspace_id, "workspace_id")?,
@@ -1833,34 +1831,24 @@ pub unsafe extern "C" fn cmux_terminal_client_create_terminal_in_workspace(
         };
         let workspace_id = WorkspacePublicId::parse(workspace_id)
             .map_err(|error| format!("workspace_id is invalid: {error}"))?;
-        Ok((workspace_id, name))
-    };
-    let (workspace_id, name) = match arguments() {
-        Ok(arguments) => arguments,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            return std::ptr::null_mut();
+        let mut params = serde_json::Map::new();
+        params.insert("workspace".into(), json!(workspace_id.as_str()));
+        if let Some(name) = name {
+            params.insert("name".into(), json!(name));
         }
+        Ok(params)
     };
-    let mut params = serde_json::Map::new();
-    params.insert("workspace".into(), json!(workspace_id.as_str()));
-    if let Some(name) = name {
-        params.insert("name".into(), json!(name));
-    }
-    let result = client
-        .resource_operation(
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        resource_operation_json(
+            client,
+            error_buffer,
+            error_capacity,
+            timeout_milliseconds,
             "tab.create_terminal",
-            params,
             true,
-            timeout_from_millis(timeout_milliseconds),
+            params,
         )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
-        }
     }
 }
 
@@ -1877,26 +1865,17 @@ pub unsafe extern "C" fn cmux_terminal_client_list_workspaces(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    let result = client
-        .resource_operation(
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        resource_operation_json(
+            client,
+            error_buffer,
+            error_capacity,
+            timeout_milliseconds,
             "workspace.list",
-            serde_json::Map::new(),
             false,
-            timeout_from_millis(timeout_milliseconds),
+            || Ok(serde_json::Map::new()),
         )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
-        }
     }
 }
 
@@ -1915,39 +1894,15 @@ pub unsafe extern "C" fn cmux_terminal_client_create_workspace(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    // SAFETY: null is permitted; otherwise NUL-terminated per the contract.
-    let name = match unsafe { optional_str_from_ffi(name, "name") } {
-        Ok(name) => name,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            return std::ptr::null_mut();
-        }
-    };
-    let mut params = serde_json::Map::new();
-    params.insert("initial_content".into(), json!("terminal"));
-    if let Some(name) = name {
-        params.insert("name".into(), json!(name));
-    }
-    let result = client
-        .resource_operation(
-            "workspace.create",
-            params,
-            true,
-            timeout_from_millis(timeout_milliseconds),
+    // SAFETY: both exports have the same pointer contract.
+    unsafe {
+        cmux_terminal_client_create_terminal(
+            client,
+            name,
+            error_buffer,
+            error_capacity,
+            timeout_milliseconds,
         )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
-        }
     }
 }
 
