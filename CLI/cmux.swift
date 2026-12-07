@@ -29314,7 +29314,8 @@ struct CMUXCLI {
         let result = CLIProcessRunner.runProcess(
             executablePath: executablePath,
             arguments: ["--version"],
-            timeout: 5
+            timeout: 5,
+            boundsOutputCollection: true
         )
         guard !result.timedOut, result.status == 0 else { return nil }
         return OpenCodeOMOLaunchArguments.majorVersion(fromVersionOutput: result.stdout)
