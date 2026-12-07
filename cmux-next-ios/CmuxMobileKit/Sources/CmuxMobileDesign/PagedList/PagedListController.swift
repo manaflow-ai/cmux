@@ -1158,7 +1158,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         guard !survivors.isEmpty else { return nil }
         func stable(_ i: Int) -> Bool {
-            guard survivors.count > 1 else { return true }
+            // A multi-row anchor needs a surviving neighbour to prove that its row stayed in
+            // place. A window recenter or section replacement can leave one anchored row while
+            // moving it thousands of points. Restoring that lone survivor carries the old reader
+            // position into the new window and is the source of the large landing shifts.
+            guard survivors.count > 1 else { return anchor.rows.count == 1 }
             let j = i + 1 < survivors.count ? i + 1 : i - 1
             return PagedListAnchorPick.keptItsPlace(oldGap: survivors[j].row.index - survivors[i].row.index,
                                                    newGap: survivors[j].item - survivors[i].item)
