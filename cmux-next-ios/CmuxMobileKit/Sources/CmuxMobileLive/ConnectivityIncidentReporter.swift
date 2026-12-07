@@ -1,5 +1,6 @@
 import CmuxEgress
 import CmuxConnectivityTelemetry
+import CmuxMobileTransport
 import Foundation
 import Network
 import OSLog
@@ -31,14 +32,9 @@ public struct ConnectivityIncidentApp: Sendable, Equatable, Codable {
     /// The build configuration a bundle id ships from. A shipping build's report goes to the team's
     /// channel; only `Debug` goes to the test channel (the service's `audienceOf`). cmux β
     /// (`com.cmux.app.beta`, the public TestFlight beta) is a shipping build: `Beta`.
+    /// The link's path reports name the same word (`LinkAppBuild.config`): one mapping for both.
     public static func config(bundleIdentifier id: String) -> String {
-        switch id {
-        case "com.cmux.app": "AppStore"
-        case "com.cmux.app.beta": "Beta"
-        case "dev.cmux.app.internal": "TestFlight"
-        case let id where id.hasSuffix(".prod"): "Production"
-        default: "Debug"
-        }
+        LinkAppBuild.config(bundleIdentifier: id)
     }
 
     /// This process's build and phone.

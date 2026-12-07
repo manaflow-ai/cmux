@@ -23,6 +23,20 @@ const stat = (over: Record<string, unknown> = {}) => ({
 
 const ingress = { colo: "SJC", country: "US", continent: "NA" }
 
+// What a transport change should move (PROTOCOL.md "Link stats", "What a build changed").
+const proof = {
+  app: "1.2.0+812",
+  sha: "1d31410dac94",
+  cfg: "TestFlight",
+  busyRtt: { n: 12, p50: 110, p95: 480, max: 900 },
+  moved: { n: 1, p50: 81, p95: 81, max: 81 },
+  probes: { n: 24, late: 3, lane: 2, lost: 1 },
+  repair: { on: 2, rebuilt: 40 },
+  held: { ms: 14_800, kib: 32_768 },
+  upPeakKib: 2_246,
+  downPeakKib: 9_100
+}
+
 describe("link_stat log line", () => {
   it("keeps fixed words and clamped numbers, and adds where the phone entered and where its hub runs", () => {
     expect(linkStatLine(stat(), "phone", ingress, "LAX")).toEqual({
@@ -144,6 +158,97 @@ describe("link_stat log line", () => {
     expect(linkStatLine(stat({ outboxUs: [1, 2] }), "phone", ingress, null)).not.toHaveProperty("outboxUsN")
   })
 
+  it("keeps what a build changed, flattened, beside the fields an older phone sends", () => {
+    const line = linkStatLine(stat(proof), "phone", ingress, "LAX")!
+    expect(line).toMatchObject({
+      app: "1.2.0+812",
+      sha: "1d31410dac94",
+      cfg: "TestFlight",
+      busyRttN: 12,
+      busyRttP50: 110,
+      busyRttP95: 480,
+      busyRttMax: 900,
+      movedN: 1,
+      movedP50: 81,
+      movedP95: 81,
+      movedMax: 81,
+      probesN: 24,
+      probesLate: 3,
+      probesLane: 2,
+      probesLost: 1,
+      repairOn: 2,
+      repairRebuilt: 40,
+      heldMs: 14_800,
+      heldKib: 32_768,
+      upPeakKib: 2_246,
+      downPeakKib: 9_100
+    })
+    // The older fields read exactly as they did without the new ones.
+    const before = linkStatLine(stat(), "phone", ingress, "LAX")!
+    for (const [key, value] of Object.entries(before)) expect(line[key]).toEqual(value)
+    // An older phone's frame gains nothing.
+    for (const key of Object.keys(line)) {
+      if (!(key in before)) expect(Object.keys(proof).some((field) => key === field || key.startsWith(field))).toBe(true)
+    }
+    expect(Object.keys(before).some((key) => /^(app|sha|cfg|busyRtt|moved|probes|repair|held|upPeak|downPeak|end)/.test(key))).toBe(false)
+  })
+
+  it("says what the link was doing when it closed only on the end stat", () => {
+    expect(linkStatLine(stat({ reason: "end", end: "app", endBusy: true, endProbe: false }), "phone", ingress, null)).toMatchObject({ end: "app", endBusy: true, endProbe: false })
+    const periodic = linkStatLine(stat({ reason: "periodic", endBusy: true, endProbe: true }), "phone", ingress, null)!
+    expect(periodic).not.toHaveProperty("endBusy")
+    expect(periodic).not.toHaveProperty("endProbe")
+    const worded = linkStatLine(stat({ reason: "end", end: "app", endBusy: "yes", endProbe: 1 }), "phone", ingress, null)!
+    expect(worded).not.toHaveProperty("endBusy")
+    expect(worded).not.toHaveProperty("endProbe")
+  })
+
+  it("names a build only in fixed shapes and clamps every new number", () => {
+    const line = linkStatLine(
+      stat({
+        app: "Alice's iPhone build",
+        sha: "1D31410DAC94",
+        cfg: "Nightly",
+        busyRtt: { n: 1e9, p50: 1e9, p95: 1e9, max: 1e9 },
+        moved: { n: 2, p50: 81, p95: "slow", max: 81 },
+        probes: { n: 1e9, late: 1e9, lane: 1e9, lost: 1e9 },
+        repair: { on: 1e9, rebuilt: 1e9 },
+        held: { ms: 1e12, kib: 1e12 },
+        upPeakKib: 1e12,
+        downPeakKib: -4
+      }),
+      "phone",
+      ingress,
+      null
+    )!
+    expect(line).not.toHaveProperty("app")
+    expect(line).not.toHaveProperty("sha")
+    expect(line).not.toHaveProperty("cfg")
+    expect(line).toMatchObject({ busyRttN: 100_000, busyRttP50: 600_000, busyRttP95: 600_000, busyRttMax: 600_000 })
+    expect(line).not.toHaveProperty("movedN")
+    expect(line).toMatchObject({ probesN: 100_000, probesLate: 100_000, probesLane: 100_000, probesLost: 100_000 })
+    expect(line).toMatchObject({ repairOn: 100_000, repairRebuilt: 100_000, heldMs: 600_000, heldKib: 10_485_760, upPeakKib: 10_485_760 })
+    expect(line).not.toHaveProperty("downPeakKib")
+    // A longer commit, a version with a path or a device name in it, and fields of the wrong shape: dropped, and
+    // the stat is still logged.
+    for (const bad of [
+      { sha: "1d31410dac948d9e0f" },
+      { sha: "../../etc" },
+      { app: "1.2.0" },
+      { app: "1.2.0+812/Users/alice" },
+      { busyRtt: [1, 2, 3] },
+      { moved: "81" },
+      { probes: null },
+      { repair: 2 },
+      { held: { ms: 0, kib: 9 } }
+    ]) {
+      const dropped = linkStatLine(stat(bad), "phone", ingress, null)!
+      expect(dropped.rttP50).toBe(41)
+      expect(Object.keys(dropped).some((key) => /^(app|sha|busyRtt|moved|probes|repair|held)/.test(key))).toBe(false)
+    }
+    expect(JSON.stringify(line)).not.toMatch(/Alice|iPhone build|Nightly/)
+  })
+
   it("rejects a malformed stat", () => {
     for (const bad of [{ v: 2 }, { transport: "carrier-pigeon" }, { path: "10.0.0.1:443" }, { reason: "because" }, { pings: -1 }, { lost: "none" }, { pings: Number.NaN }]) {
       expect(linkStatLine(stat(bad), "phone", ingress, null)).toBeNull()
@@ -183,6 +288,48 @@ describe("link_stat on the signaling socket", () => {
     p.send({ type: "nonsense" })
     await p.until((s) => s.frames.filter((f) => f.type === "error").length === 2)
     expect(logged.map((l) => l.reason)).toEqual(["first", "end"])
+    p.ws.close()
+  })
+
+  it("logs an older phone's stat and a newer one's on the same socket, the largest a phone sends included", async () => {
+    const logged: Array<Record<string, unknown>> = []
+    vi.spyOn(console, "log").mockImplementation((...args: Array<unknown>) => {
+      try {
+        const j = JSON.parse(String(args[0]))
+        if (j?.event === "link_stat") logged.push(j)
+      } catch {}
+    })
+    const alice = await token("alice")
+    const phone = await register(alice, "phone", "team-a")
+    const p = await connect(alice, "team-a", phone)
+    await p.until((s) => s.frames.some((f) => f.type === "hello"))
+    // The older frame, then the end stat (exempt from the gap) with every new field at its largest.
+    p.send(stat())
+    const wide = { n: 100_000, p50: 600_000, p95: 600_000, p99: 600_000, max: 600_000 }
+    const largest = stat({
+      reason: "end",
+      end: "transport",
+      ...proof,
+      echo: wide,
+      ack: wide,
+      busyRtt: wide,
+      moved: wide,
+      probes: { n: 100_000, late: 100_000, lane: 100_000, lost: 100_000 },
+      repair: { on: 100_000, rebuilt: 100_000 },
+      held: { ms: 600_000, kib: 10_485_760 },
+      upPeakKib: 10_485_760,
+      downPeakKib: 10_485_760,
+      endBusy: true,
+      endProbe: true
+    })
+    expect(JSON.stringify(largest).length).toBeLessThan(MAX_LINK_STAT_FRAME)
+    p.send(largest)
+    p.send({ type: "nonsense" })
+    await p.until((s) => s.frames.some((f) => f.type === "error"))
+    expect(logged.map((l) => l.reason)).toEqual(["first", "end"])
+    expect(logged[0]).not.toHaveProperty("sha")
+    expect(logged[1]).toMatchObject({ sha: "1d31410dac94", cfg: "TestFlight", busyRttP95: 600_000, movedN: 100_000, heldKib: 10_485_760, endBusy: true, endProbe: true })
+    expect(JSON.stringify(logged[1])).not.toContain(phone)
     p.ws.close()
   })
 

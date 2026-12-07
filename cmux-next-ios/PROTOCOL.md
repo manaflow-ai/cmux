@@ -559,24 +559,66 @@ is forwarded, and the service never answers it.
   `egress` (optional): `proxy` or `inspected` when this network's link
   connections left through a proxy, or one that inspects TLS ("Corporate
   networks"); absent when direct.
-- `echo`, `ack`, `spikeCount`, `spikes` (added 2026-11-24; absent when no key
-  was typed): the keystroke round trips since the last stat, from the key's tap
-  (`cmux-mobile-link/src/key_echo.rs`). `echo` (n, p50, p95, p99, max): tap to
-  the first terminal output after it. `ack`: tap to the Mac's reply to its
-  `send` on the input lane. With `rtt` (a datagram, outside both streams) they
-  name the slow hop: `rtt` slow too is the network; `ack` slow with `rtt` fast
-  is the input stream or the Mac daemon; `echo` slow with `ack` fast is the
-  Mac's echo or the attach stream queued behind other output. `spikeCount`:
-  keys whose echo took over 150 ms; `spikes`: the six slowest, each
-  `[upS at the key, ack ms or -1 when the reply had not come, echo ms]`, so a
-  periodic stall shows its period.
-- `outboxUs` (added 2026-11-27; absent when the phone wrote nothing): its
-  link's outbox wait since the last stat, in µs (n, p50, p95, p99, max): a
-  frame's time from entering the outbox to the flush that handed it to the
-  transport (`cmux-mobile-link/src/outbox_wait.rs`). `echo` slow with
-  `outboxUs` slow is the phone's own writer, not the network or the Mac.
-  Clamped to 600000000.
-- Bounded: every stat is under 768 bytes; ms values are clamped to 600000.
+- `echo`, `ack` (absent when no key was typed): the keystroke round trips
+  since the last stat, as the link sees them (n, p50, p95, p99, max).
+  `echo`: a keystroke's frame out on the input lane to the next data frame on
+  the main stream, taken only when the main stream had been quiet for 50 ms
+  (so the frame is the key's echo, not output already streaming) and answered
+  within 1 s: a slower echo is not counted, so `echo` cannot show a stall
+  (`busyRtt` and `moved` below do). `ack`: a frame out on the input lane to the Mac's reply on the
+  lane, taken only when no earlier frame was still unanswered. With `rtt`
+  they name the slow hop: `rtt` slow too is the network; `ack` slow with
+  `rtt` fast is the input lane or the Mac daemon; `echo` slow with `ack` fast
+  is the Mac's echo or the main stream.
+- `spikeCount`, `spikes`, `outboxUs`: sent by builds before 2026-12 only
+  (slow keys, and the outbox wait in µs). The service still reads them
+  (`spikes` at most six clamped triples, `outboxUs` clamped to 600000000).
+- What a build changed (added 2026-12-07; every field optional, absent on an
+  older phone and when there was nothing to measure;
+  `cmux-mobile-link/src/link_proof.rs`). The ping numbers of an idle link do
+  not move with a fix for a route change, a relayed upload or a probe behind
+  a full stream; these do:
+  - `app`, `sha`, `cfg`: the build, so two builds can be read side by side:
+    `<version>+<build number>` (at most 16 and 12 characters of
+    `[0-9A-Za-z.-]`), the first 12 hex digits of the source commit, and
+    `AppStore`, `Beta`, `TestFlight`, `Production` or `Debug`. The app names
+    them once (`set_app_build`); a part of any other shape is left out. They
+    describe the binary, never the phone or the person: no device model, OS
+    version, install id or name.
+  - `busyRtt` (n, p50, p95, max): a ping on the main stream while the stream
+    carries a transfer (32 KiB or more moved in the last two seconds, or
+    64 KiB or more queued), one every 2 s. It is what the transport adds to a
+    keystroke's echo behind heavy output and to the ping beside an upload.
+    The Mac's own queue in front of an echo is not in it: the link cannot
+    tell which frame arriving while output streams is the echo, so no field
+    claims to time an echo under load.
+  - `moved` (n, p50, p95, max): from the dialer reporting a new working path
+    to a pong on the main stream, which waits behind whatever the tunnel
+    still resends. Given up, and counted, at 60 s.
+  - `probes`: `{"n","late","lane","lost"}` since the last stat: the app's
+    probes, how many were late enough (500 ms, or a quarter of a shorter
+    timeout) to ask on the input lane too,
+    how many the lane answered while the main stream was silent, and how
+    many heard nothing.
+  - `repair`: `{"on","rebuilt"}` since the last stat, on the built-in tunnel
+    only: times Auto turned loss repair on, and datagrams rebuilt from
+    repair data.
+  - `held`: `{"ms","kib"}`: how long the main stream wrote with 64 KiB or
+    more queued behind it, and the KiB it took then. `kib / ms` is the rate
+    of a transfer the link, not the sender, was holding back.
+    `upPeakKib`, `downPeakKib`: the best single second each way, in KiB.
+    A collapsed upload still has one good second, so `held` is the number
+    that moves with a fix; the peaks say what the route can carry.
+  - `endBusy`, `endProbe` (the `end` stat only, both always): whether a
+    transfer was in flight when the link closed (64 KiB or more queued, or
+    256 KiB or more moved in the last two seconds), and whether a probe had
+    failed within the 5 s before. A close after a failed probe is the app's
+    redial, so its `end` is `app`; `endProbe` tells it from a person
+    leaving.
+  The pings behind `busyRtt` and `moved` are extra pings on the main stream;
+  they are not counted in `pings`, `lost` or `rtt`, which mean what they did.
+  Counts are clamped to 100000 and KiB to 10485760.
+- Bounded: every stat is at most 1536 bytes; ms values are clamped to 600000.
   It names no user, device, session or address.
 - `portmap` (optional, added 2026-11-24): `{"by":"pcp"|"nat-pmp"|"upnp"|"unknown","used":bool}`,
   present when the Mac offered a NAT-mapped endpoint ("Mapped endpoints"): which
@@ -592,10 +634,22 @@ one within 5 s of the socket's last (an `end` stat excepted). It writes one
 Workers Logs line, `{"event":"link_stat",...}`: the frame's fields checked
 against fixed words or clamped (`rtt` flattened to `rttN`, `rttP50`, `rttP95`,
 `rttMax`; `echo`, `ack` and `outboxUs` the same with `P99`; `spikes` at most six clamped
-triples), plus `kind`, `ingressColo`, `country` and `continent` (where the
+triples; `busyRtt` and `moved` as `rtt` is; `probes` to `probesN`, `probesLate`,
+`probesLane`, `probesLost`; `repair` to `repairOn`, `repairRebuilt`; `held` to
+`heldMs`, `heldKib`; `app`, `sha` and `cfg` only in their fixed shapes), plus `kind`, `ingressColo`, `country` and `continent` (where the
 socket's upgrade entered Cloudflare, `req.cf`) and `hubColo` (where the user's
 hub runs). No user or device id is logged. `scripts/cmux-next/link-stats.py`
-reads them back.
+reads them back; with `--by sha|app|cfg|lib` it prints what a build changed
+per build, and with `--before` and `--after` two builds side by side, each
+number marked better, worse, no change or too few. A build fewer than five
+links came up on is never printed alone.
+
+Versions and rollout: `v` stays 1. The service copies only the fields it
+knows and drops the rest without refusing the stat, so a phone that sends
+the 2026-12-07 fields to a service that does not know them loses only those
+fields, and an older phone's stat reads as before on a newer service. No
+order is required; deploying the service first means no build's numbers are
+lost.
 
 A Worker older than the frame answers it `{"type":"error","code":"bad_request",
 "message":"unknown frame type"}` without `sessionId`. The phone takes that

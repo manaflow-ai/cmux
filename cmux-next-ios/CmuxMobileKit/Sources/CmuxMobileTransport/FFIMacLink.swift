@@ -19,6 +19,12 @@ public struct FFIMacLinkDialer: MacLinkDialer {
         setBuildSpace(value: try buildSpace.get())
     }
 
+    /// Names this build to the Rust core once per process, for its path reports (``LinkAppBuild``).
+    private static let namesAppBuild: Void = {
+        let build = LinkAppBuild.current()
+        setAppBuild(version: build.version, build: build.build, commit: build.commit, config: build.config)
+    }()
+
     /// Settings → Transport → Ultra mode (`CmuxMobilePreferences.Key.ultra`, the same
     /// `UserDefaults` key; this module does not link CmuxMobileDesign): "off", "auto" or
     /// "always". Rust reads anything else as Auto, and caps Auto on cellular (`set_cellular_path`).
@@ -31,6 +37,7 @@ public struct FFIMacLinkDialer: MacLinkDialer {
         // Settings → Transport → Align Keepalives, read at each dial like Ultra mode.
         KeepaliveBeat.applySettingToCore()
         try applyBuildSpaceToCore()
+        _ = Self.namesAppBuild
         #if DEBUG
         // `CMUX_MOBILE_DEV_TAILSCALE=off`: act as an iPhone whose Tailscale app is off (the rig's
         // and the screenshots' "Tailscale not running"), whatever its interfaces say.
@@ -333,7 +340,21 @@ extension LinkReading {
             localCandidate: report.localCandidate?.name, remoteCandidate: report.remoteCandidate?.name,
             rttMillis: report.rttMillis, rttP50Millis: report.rttP50Millis,
             echoMillis: report.echoMillis, echoP50Millis: report.echoP50Millis, echoSamples: report.echoSamples,
-            sendBytesPerSecond: report.sendBytesPerSecond, receiveBytesPerSecond: report.receiveBytesPerSecond)
+            sendBytesPerSecond: report.sendBytesPerSecond, receiveBytesPerSecond: report.receiveBytesPerSecond,
+            proof: LinkProofReading(report.proof))
+    }
+}
+
+extension LinkProofReading {
+    init(_ proof: LinkProof) {
+        self.init(
+            inputRoundTrip: Timing(millis: proof.ackMillis, p50Millis: proof.ackP50Millis, samples: proof.ackSamples),
+            busyRoundTrip: Timing(millis: proof.busyRttMillis, p50Millis: proof.busyRttP50Millis, samples: proof.busyRttSamples),
+            afterPathChange: Timing(millis: proof.movedMillis, p50Millis: proof.movedP50Millis, samples: proof.movedSamples),
+            probes: proof.probes, probesLate: proof.probesLate, probesOnInputLane: proof.probesLane,
+            probesFailed: proof.probesFailed, heldUploadBytesPerSecond: proof.uploadBusyBytesPerSecond,
+            peakSendBytesPerSecond: proof.peakSendBytesPerSecond, peakReceiveBytesPerSecond: proof.peakReceiveBytesPerSecond,
+            repairTurnOns: proof.repairTurnOns, repairRebuilt: proof.repairRebuilt)
     }
 }
 

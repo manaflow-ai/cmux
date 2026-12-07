@@ -202,6 +202,67 @@ pub struct LinkReport {
     pub echo_millis: Option<u32>,
     pub echo_p50_millis: Option<u32>,
     pub echo_samples: u64,
+    /// What a transport change should move (`cmux_mobile_link::link_proof`).
+    pub proof: LinkProof,
+}
+
+/// What a transport change should move, since the link opened (`cmux_mobile_link::link_proof`;
+/// the phone's path report sends the same figures per minute). Each time: the latest, the median
+/// of the last 32, and how many were taken.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct LinkProof {
+    /// The input lane's round trip: a keystroke's frame out to the Mac's reply on the lane.
+    pub ack_millis: Option<u32>,
+    pub ack_p50_millis: Option<u32>,
+    pub ack_samples: u64,
+    /// The main stream's round trip while it carried a transfer.
+    pub busy_rtt_millis: Option<u32>,
+    pub busy_rtt_p50_millis: Option<u32>,
+    pub busy_rtt_samples: u64,
+    /// After a path change, until the main stream answered.
+    pub moved_millis: Option<u32>,
+    pub moved_p50_millis: Option<u32>,
+    pub moved_samples: u64,
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there while
+    /// the main stream was silent, and those that heard nothing.
+    pub probes: u64,
+    pub probes_late: u64,
+    pub probes_lane: u64,
+    pub probes_failed: u64,
+    /// Bytes per second of the uploads the link held back; nil before a whole second of one.
+    pub upload_busy_bytes_per_second: Option<u64>,
+    /// The best whole second each way (bytes).
+    pub peak_send_bytes_per_second: u64,
+    pub peak_receive_bytes_per_second: u64,
+    /// The tunnel's loss repair: times Auto turned it on and datagrams it rebuilt; nil on a link
+    /// with no tunnel of ours (WebRTC, Tailscale-only).
+    pub repair_turn_ons: Option<u64>,
+    pub repair_rebuilt: Option<u64>,
+}
+
+impl From<cmux_mobile_link::link_proof::ProofReading> for LinkProof {
+    fn from(proof: cmux_mobile_link::link_proof::ProofReading) -> Self {
+        Self {
+            ack_millis: proof.ack.last_ms,
+            ack_p50_millis: proof.ack.p50_ms,
+            ack_samples: proof.ack.samples,
+            busy_rtt_millis: proof.busy_rtt.last_ms,
+            busy_rtt_p50_millis: proof.busy_rtt.p50_ms,
+            busy_rtt_samples: proof.busy_rtt.samples,
+            moved_millis: proof.moved.last_ms,
+            moved_p50_millis: proof.moved.p50_ms,
+            moved_samples: proof.moved.samples,
+            probes: proof.probes.begun,
+            probes_late: proof.probes.late,
+            probes_lane: proof.probes.lane,
+            probes_failed: proof.probes.failed,
+            upload_busy_bytes_per_second: proof.upload_busy_bps,
+            peak_send_bytes_per_second: proof.peak_up_bps,
+            peak_receive_bytes_per_second: proof.peak_down_bps,
+            repair_turn_ons: proof.repair.map(|repair| repair.turned_on),
+            repair_rebuilt: proof.repair.map(|repair| repair.rebuilt),
+        }
+    }
 }
 
 impl From<cmux_mobile_link::link_report::LinkReport> for LinkReport {
@@ -225,6 +286,7 @@ impl From<cmux_mobile_link::link_report::LinkReport> for LinkReport {
             echo_millis: report.echo_ms,
             echo_p50_millis: report.echo_p50_ms,
             echo_samples: report.echo_samples,
+            proof: report.proof.into(),
         }
     }
 }
@@ -1472,6 +1534,17 @@ fn build_space() -> Option<BuildSpace> {
 pub fn set_build_space(value: Option<String>) {
     let space = BuildSpace::parse_optional(value.as_deref());
     *BUILD_SPACE.lock().unwrap_or_else(PoisonError::into_inner) = space;
+}
+
+/// Name this build for the phone's path report (`cmux_mobile_link::link_stat`, PROTOCOL.md
+/// "Link stats"), so two builds' links can be compared: the app's version and build number
+/// (`CFBundleShortVersionString`, `CFBundleVersion`), the commit it was built from (empty when
+/// the build did not record one) and its configuration (`AppStore`, `Beta`, `TestFlight`,
+/// `Production` or `Debug`). Set once at launch. Each part is sent only in its fixed shape (a
+/// version-like word, hex digits, one of those five words); anything else is left out.
+#[uniffi::export]
+pub fn set_app_build(version: String, build: String, commit: String, config: String) {
+    cmux_mobile_link::link_stat::set_app_build(&version, &build, &commit, &config);
 }
 
 /// Settings → Transport → Align Keepalives (off by default): every

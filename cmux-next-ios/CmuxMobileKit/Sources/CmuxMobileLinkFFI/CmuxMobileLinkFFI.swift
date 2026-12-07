@@ -3848,6 +3848,175 @@ public func FfiConverterTypeKeychainLeftover_lower(_ value: KeychainLeftover) ->
 
 
 /**
+ * What a transport change should move, since the link opened (`cmux_mobile_link::link_proof`;
+ * the phone's path report sends the same figures per minute). Each time: the latest, the median
+ * of the last 32, and how many were taken.
+ */
+public struct LinkProof: Equatable, Hashable {
+    /**
+     * The input lane's round trip: a keystroke's frame out to the Mac's reply on the lane.
+     */
+    public var ackMillis: UInt32?
+    public var ackP50Millis: UInt32?
+    public var ackSamples: UInt64
+    /**
+     * The main stream's round trip while it carried a transfer.
+     */
+    public var busyRttMillis: UInt32?
+    public var busyRttP50Millis: UInt32?
+    public var busyRttSamples: UInt64
+    /**
+     * After a path change, until the main stream answered.
+     */
+    public var movedMillis: UInt32?
+    public var movedP50Millis: UInt32?
+    public var movedSamples: UInt64
+    /**
+     * The app's probes: begun, late enough to ask on the input lane too, answered there while
+     * the main stream was silent, and those that heard nothing.
+     */
+    public var probes: UInt64
+    public var probesLate: UInt64
+    public var probesLane: UInt64
+    public var probesFailed: UInt64
+    /**
+     * Bytes per second of the uploads the link held back; nil before a whole second of one.
+     */
+    public var uploadBusyBytesPerSecond: UInt64?
+    /**
+     * The best whole second each way (bytes).
+     */
+    public var peakSendBytesPerSecond: UInt64
+    public var peakReceiveBytesPerSecond: UInt64
+    /**
+     * The tunnel's loss repair: times Auto turned it on and datagrams it rebuilt; nil on a link
+     * with no tunnel of ours (WebRTC, Tailscale-only).
+     */
+    public var repairTurnOns: UInt64?
+    public var repairRebuilt: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The input lane's round trip: a keystroke's frame out to the Mac's reply on the lane.
+         */ackMillis: UInt32?, ackP50Millis: UInt32?, ackSamples: UInt64, 
+        /**
+         * The main stream's round trip while it carried a transfer.
+         */busyRttMillis: UInt32?, busyRttP50Millis: UInt32?, busyRttSamples: UInt64, 
+        /**
+         * After a path change, until the main stream answered.
+         */movedMillis: UInt32?, movedP50Millis: UInt32?, movedSamples: UInt64, 
+        /**
+         * The app's probes: begun, late enough to ask on the input lane too, answered there while
+         * the main stream was silent, and those that heard nothing.
+         */probes: UInt64, probesLate: UInt64, probesLane: UInt64, probesFailed: UInt64, 
+        /**
+         * Bytes per second of the uploads the link held back; nil before a whole second of one.
+         */uploadBusyBytesPerSecond: UInt64?, 
+        /**
+         * The best whole second each way (bytes).
+         */peakSendBytesPerSecond: UInt64, peakReceiveBytesPerSecond: UInt64, 
+        /**
+         * The tunnel's loss repair: times Auto turned it on and datagrams it rebuilt; nil on a link
+         * with no tunnel of ours (WebRTC, Tailscale-only).
+         */repairTurnOns: UInt64?, repairRebuilt: UInt64?) {
+        self.ackMillis = ackMillis
+        self.ackP50Millis = ackP50Millis
+        self.ackSamples = ackSamples
+        self.busyRttMillis = busyRttMillis
+        self.busyRttP50Millis = busyRttP50Millis
+        self.busyRttSamples = busyRttSamples
+        self.movedMillis = movedMillis
+        self.movedP50Millis = movedP50Millis
+        self.movedSamples = movedSamples
+        self.probes = probes
+        self.probesLate = probesLate
+        self.probesLane = probesLane
+        self.probesFailed = probesFailed
+        self.uploadBusyBytesPerSecond = uploadBusyBytesPerSecond
+        self.peakSendBytesPerSecond = peakSendBytesPerSecond
+        self.peakReceiveBytesPerSecond = peakReceiveBytesPerSecond
+        self.repairTurnOns = repairTurnOns
+        self.repairRebuilt = repairRebuilt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LinkProof: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkProof: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkProof {
+        return
+            try LinkProof(
+                ackMillis: FfiConverterOptionUInt32.read(from: &buf), 
+                ackP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
+                ackSamples: FfiConverterUInt64.read(from: &buf), 
+                busyRttMillis: FfiConverterOptionUInt32.read(from: &buf), 
+                busyRttP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
+                busyRttSamples: FfiConverterUInt64.read(from: &buf), 
+                movedMillis: FfiConverterOptionUInt32.read(from: &buf), 
+                movedP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
+                movedSamples: FfiConverterUInt64.read(from: &buf), 
+                probes: FfiConverterUInt64.read(from: &buf), 
+                probesLate: FfiConverterUInt64.read(from: &buf), 
+                probesLane: FfiConverterUInt64.read(from: &buf), 
+                probesFailed: FfiConverterUInt64.read(from: &buf), 
+                uploadBusyBytesPerSecond: FfiConverterOptionUInt64.read(from: &buf), 
+                peakSendBytesPerSecond: FfiConverterUInt64.read(from: &buf), 
+                peakReceiveBytesPerSecond: FfiConverterUInt64.read(from: &buf), 
+                repairTurnOns: FfiConverterOptionUInt64.read(from: &buf), 
+                repairRebuilt: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LinkProof, into buf: inout [UInt8]) {
+        FfiConverterOptionUInt32.write(value.ackMillis, into: &buf)
+        FfiConverterOptionUInt32.write(value.ackP50Millis, into: &buf)
+        FfiConverterUInt64.write(value.ackSamples, into: &buf)
+        FfiConverterOptionUInt32.write(value.busyRttMillis, into: &buf)
+        FfiConverterOptionUInt32.write(value.busyRttP50Millis, into: &buf)
+        FfiConverterUInt64.write(value.busyRttSamples, into: &buf)
+        FfiConverterOptionUInt32.write(value.movedMillis, into: &buf)
+        FfiConverterOptionUInt32.write(value.movedP50Millis, into: &buf)
+        FfiConverterUInt64.write(value.movedSamples, into: &buf)
+        FfiConverterUInt64.write(value.probes, into: &buf)
+        FfiConverterUInt64.write(value.probesLate, into: &buf)
+        FfiConverterUInt64.write(value.probesLane, into: &buf)
+        FfiConverterUInt64.write(value.probesFailed, into: &buf)
+        FfiConverterOptionUInt64.write(value.uploadBusyBytesPerSecond, into: &buf)
+        FfiConverterUInt64.write(value.peakSendBytesPerSecond, into: &buf)
+        FfiConverterUInt64.write(value.peakReceiveBytesPerSecond, into: &buf)
+        FfiConverterOptionUInt64.write(value.repairTurnOns, into: &buf)
+        FfiConverterOptionUInt64.write(value.repairRebuilt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkProof_lift(_ buf: RustBuffer) throws -> LinkProof {
+    return try FfiConverterTypeLinkProof.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkProof_lower(_ value: LinkProof) -> RustBuffer {
+    return FfiConverterTypeLinkProof.lower(value)
+}
+
+
+/**
  * One snapshot of a link (`LinkHandle::report`).
  */
 public struct LinkReport: Equatable, Hashable {
@@ -3870,6 +4039,10 @@ public struct LinkReport: Equatable, Hashable {
     public var echoMillis: UInt32?
     public var echoP50Millis: UInt32?
     public var echoSamples: UInt64
+    /**
+     * What a transport change should move (`cmux_mobile_link::link_proof`).
+     */
+    public var proof: LinkProof
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3879,7 +4052,10 @@ public struct LinkReport: Equatable, Hashable {
          */sendBytesPerSecond: UInt64, receiveBytesPerSecond: UInt64, 
         /**
          * Keystroke to its echo: the latest, the median of the last 32, and how many were timed.
-         */echoMillis: UInt32?, echoP50Millis: UInt32?, echoSamples: UInt64) {
+         */echoMillis: UInt32?, echoP50Millis: UInt32?, echoSamples: UInt64, 
+        /**
+         * What a transport change should move (`cmux_mobile_link::link_proof`).
+         */proof: LinkProof) {
         self.transport = transport
         self.path = path
         self.localCandidate = localCandidate
@@ -3893,6 +4069,7 @@ public struct LinkReport: Equatable, Hashable {
         self.echoMillis = echoMillis
         self.echoP50Millis = echoP50Millis
         self.echoSamples = echoSamples
+        self.proof = proof
     }
 
     
@@ -3923,7 +4100,8 @@ public struct FfiConverterTypeLinkReport: FfiConverterRustBuffer {
                 receiveBytesPerSecond: FfiConverterUInt64.read(from: &buf), 
                 echoMillis: FfiConverterOptionUInt32.read(from: &buf), 
                 echoP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
-                echoSamples: FfiConverterUInt64.read(from: &buf)
+                echoSamples: FfiConverterUInt64.read(from: &buf), 
+                proof: FfiConverterTypeLinkProof.read(from: &buf)
         )
     }
 
@@ -3941,6 +4119,7 @@ public struct FfiConverterTypeLinkReport: FfiConverterRustBuffer {
         FfiConverterOptionUInt32.write(value.echoMillis, into: &buf)
         FfiConverterOptionUInt32.write(value.echoP50Millis, into: &buf)
         FfiConverterUInt64.write(value.echoSamples, into: &buf)
+        FfiConverterTypeLinkProof.write(value.proof, into: &buf)
     }
 }
 
@@ -8578,6 +8757,23 @@ public func resetWarmState()async   {
         )
 }
 /**
+ * Name this build for the phone's path report (`cmux_mobile_link::link_stat`, PROTOCOL.md
+ * "Link stats"), so two builds' links can be compared: the app's version and build number
+ * (`CFBundleShortVersionString`, `CFBundleVersion`), the commit it was built from (empty when
+ * the build did not record one) and its configuration (`AppStore`, `Beta`, `TestFlight`,
+ * `Production` or `Debug`). Set once at launch. Each part is sent only in its fixed shape (a
+ * version-like word, hex digits, one of those five words); anything else is left out.
+ */
+public func setAppBuild(version: String, build: String, commit: String, config: String)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_set_app_build(
+        FfiConverterString.lower(version),
+        FfiConverterString.lower(build),
+        FfiConverterString.lower(commit),
+        FfiConverterString.lower(config),$0
+    )
+}
+}
+/**
  * A dev build's cloud data space, `dev:<slug>` (Swift `CMUXBuildSpace`),
  * set once at launch by the app's composition root before any `connect`
  * or `prewarm`: every `GET /v1/ice` and signaling upgrade then carries
@@ -8850,6 +9046,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_reset_warm_state() != 25219) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_set_app_build() != 54786) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_build_space() != 53497) {

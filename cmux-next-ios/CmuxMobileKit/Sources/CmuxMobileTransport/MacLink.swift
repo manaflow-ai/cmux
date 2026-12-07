@@ -136,11 +136,14 @@ public struct LinkReading: Equatable, Sendable {
     public var echoSamples: UInt64
     public var sendBytesPerSecond: UInt64
     public var receiveBytesPerSecond: UInt64
+    /// What a transport change should move (``LinkProofReading``).
+    public var proof: LinkProofReading
 
     public init(transport: String, path: String, localCandidate: String? = nil, remoteCandidate: String? = nil,
                 rttMillis: UInt32? = nil, rttP50Millis: UInt32? = nil, echoMillis: UInt32? = nil,
                 echoP50Millis: UInt32? = nil, echoSamples: UInt64 = 0, sendBytesPerSecond: UInt64 = 0,
-                receiveBytesPerSecond: UInt64 = 0) {
+                receiveBytesPerSecond: UInt64 = 0, proof: LinkProofReading = LinkProofReading()) {
+        self.proof = proof
         self.transport = transport
         self.path = path
         self.localCandidate = localCandidate
@@ -152,6 +155,102 @@ public struct LinkReading: Equatable, Sendable {
         self.echoSamples = echoSamples
         self.sendBytesPerSecond = sendBytesPerSecond
         self.receiveBytesPerSecond = receiveBytesPerSecond
+    }
+}
+
+/// What a transport change should move, as the Rust link measured it since the link came up
+/// (`cmux_mobile_link::link_proof::ProofReading`): a timing is its latest sample, its median and how
+/// many it has; everything is zero or nil until there is something to say.
+public struct LinkProofReading: Equatable, Sendable {
+    /// One series: the latest sample, the median, and how many were taken.
+    public struct Timing: Equatable, Sendable {
+        public var millis: UInt32?
+        public var p50Millis: UInt32?
+        public var samples: UInt64
+
+        public init(millis: UInt32? = nil, p50Millis: UInt32? = nil, samples: UInt64 = 0) {
+            self.millis = millis
+            self.p50Millis = p50Millis
+            self.samples = samples
+        }
+    }
+
+    /// A frame out on the input lane to the Mac's reply on it.
+    public var inputRoundTrip: Timing
+    /// A ping on the main stream while it carries a transfer.
+    public var busyRoundTrip: Timing
+    /// A path change to the next pong on the main stream.
+    public var afterPathChange: Timing
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there, unanswered.
+    public var probes: UInt64
+    public var probesLate: UInt64
+    public var probesOnInputLane: UInt64
+    public var probesFailed: UInt64
+    /// The rate of uploads the link held back; nil when none was.
+    public var heldUploadBytesPerSecond: UInt64?
+    public var peakSendBytesPerSecond: UInt64
+    public var peakReceiveBytesPerSecond: UInt64
+    /// The tunnel's loss repair (times Auto turned it on, datagrams rebuilt); nil off the tunnel.
+    public var repairTurnOns: UInt64?
+    public var repairRebuilt: UInt64?
+
+    public init(inputRoundTrip: Timing = Timing(), busyRoundTrip: Timing = Timing(), afterPathChange: Timing = Timing(),
+                probes: UInt64 = 0, probesLate: UInt64 = 0, probesOnInputLane: UInt64 = 0, probesFailed: UInt64 = 0,
+                heldUploadBytesPerSecond: UInt64? = nil, peakSendBytesPerSecond: UInt64 = 0,
+                peakReceiveBytesPerSecond: UInt64 = 0, repairTurnOns: UInt64? = nil, repairRebuilt: UInt64? = nil) {
+        self.inputRoundTrip = inputRoundTrip
+        self.busyRoundTrip = busyRoundTrip
+        self.afterPathChange = afterPathChange
+        self.probes = probes
+        self.probesLate = probesLate
+        self.probesOnInputLane = probesOnInputLane
+        self.probesFailed = probesFailed
+        self.heldUploadBytesPerSecond = heldUploadBytesPerSecond
+        self.peakSendBytesPerSecond = peakSendBytesPerSecond
+        self.peakReceiveBytesPerSecond = peakReceiveBytesPerSecond
+        self.repairTurnOns = repairTurnOns
+        self.repairRebuilt = repairRebuilt
+    }
+}
+
+/// The build a link's path report names (PROTOCOL.md "Link stats", `app`, `sha`, `cfg`): the app's
+/// version and build number, the commit it was built from and its configuration. Nothing here is
+/// about the phone or the person; the Rust link keeps each part only in a fixed shape.
+public struct LinkAppBuild: Equatable, Sendable {
+    public var version: String
+    public var build: String
+    public var commit: String
+    public var config: String
+
+    public init(version: String, build: String, commit: String, config: String) {
+        self.version = version
+        self.build = build
+        self.commit = commit
+        self.config = config
+    }
+
+    /// This process's build, from its bundle.
+    public static func current(bundle: Bundle = .main) -> LinkAppBuild {
+        LinkAppBuild(info: bundle.infoDictionary ?? [:], bundleIdentifier: bundle.bundleIdentifier ?? "")
+    }
+
+    public init(info: [String: Any], bundleIdentifier: String) {
+        self.init(version: info["CFBundleShortVersionString"] as? String ?? "",
+                  build: info["CFBundleVersion"] as? String ?? "",
+                  commit: info["CmuxMobileSourceCommit"] as? String ?? "",
+                  config: Self.config(bundleIdentifier: bundleIdentifier))
+    }
+
+    /// The build configuration a bundle id ships from: `AppStore`, `Beta`, `TestFlight`,
+    /// `Production` or `Debug`. cmux β (`com.cmux.app.beta`, the public TestFlight beta) is `Beta`.
+    public static func config(bundleIdentifier id: String) -> String {
+        switch id {
+        case "com.cmux.app": "AppStore"
+        case "com.cmux.app.beta": "Beta"
+        case "dev.cmux.app.internal": "TestFlight"
+        case let id where id.hasSuffix(".prod"): "Production"
+        default: "Debug"
+        }
     }
 }
 

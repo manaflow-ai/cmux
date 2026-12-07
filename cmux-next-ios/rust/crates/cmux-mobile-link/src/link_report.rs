@@ -32,6 +32,12 @@ pub const SAMPLES_KEPT: usize = 32;
 pub const ECHO_QUIET: Duration = Duration::from_millis(50);
 /// An answer later than this is not counted as the keystroke's echo.
 pub const ECHO_MAX: Duration = Duration::from_secs(1);
+/// Frame bytes in the current and the previous second that make a link one that carries a
+/// transfer ([`LinkMeter::carrying`]): more than typing and its echoes move.
+pub const CARRYING_BYTES: u64 = 32 * 1024;
+/// Frame bytes in a link's last seconds (the rate buckets) that say a transfer was in flight
+/// when it closed ([`crate::link_proof::Close`]).
+pub const CLOSE_BUSY_BYTES: u64 = 256 * 1024;
 
 /// The kind of address at one end of the route, in ICE's terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -175,6 +181,10 @@ pub struct LinkReport {
     pub echo_ms: Option<u32>,
     pub echo_p50_ms: Option<u32>,
     pub echo_samples: u64,
+    /// What a transport change should move ([`crate::link_proof`]): the lane's round trip, the
+    /// main stream's while it carries a transfer, the wait after a path change, probes, uploads
+    /// the link held back and loss repair.
+    pub proof: crate::link_proof::ProofReading,
 }
 
 pub fn transport_name(kind: TransportKind) -> &'static str {
@@ -221,6 +231,8 @@ struct Echo {
     last_output: Option<Instant>,
     samples: VecDeque<u32>,
     taken: u64,
+    /// The samples since the last [`LinkMeter::take_echo_window`].
+    window: Vec<u32>,
 }
 
 #[derive(Debug)]
@@ -229,6 +241,9 @@ struct Meters {
     buckets: [Bucket; RATE_WINDOW_SECS as usize + 2],
     rtt: VecDeque<u32>,
     echo: Echo,
+    /// The best second each way since the last [`LinkMeter::take_peaks`], and since the link opened.
+    peak: (u64, u64),
+    best: (u64, u64),
 }
 
 /// What a link feeds while it runs; [`LinkMeter::report`] reads it.
@@ -256,6 +271,8 @@ impl LinkMeter {
                 buckets: [Bucket::default(); RATE_WINDOW_SECS as usize + 2],
                 rtt: VecDeque::with_capacity(SAMPLES_KEPT),
                 echo: Echo::default(),
+                peak: (0, 0),
+                best: (0, 0),
             }),
         }
     }
@@ -280,6 +297,48 @@ impl LinkMeter {
         }
         bucket.sent += sent;
         bucket.received += received;
+        let second = (bucket.sent, bucket.received);
+        meters.peak = (meters.peak.0.max(second.0), meters.peak.1.max(second.1));
+        meters.best = (meters.best.0.max(second.0), meters.best.1.max(second.1));
+    }
+
+    /// Frame bytes both ways in the `seconds` whole seconds up to and including the current one.
+    fn recent_bytes(&self, now: Instant, seconds: u64) -> u64 {
+        let current = self.second(now);
+        self.lock()
+            .buckets
+            .iter()
+            .filter(|bucket| bucket.second <= current && bucket.second + seconds > current)
+            .map(|bucket| bucket.sent + bucket.received)
+            .sum()
+    }
+
+    /// Whether the link carries a transfer at `now`: [`CARRYING_BYTES`] in this second and the
+    /// one before.
+    pub fn carrying(&self, now: Instant) -> bool {
+        self.recent_bytes(now, 2) >= CARRYING_BYTES
+    }
+
+    /// Frame bytes both ways in the link's last seconds (every rate bucket).
+    pub fn last_seconds_bytes(&self, now: Instant) -> u64 {
+        self.recent_bytes(now, RATE_WINDOW_SECS + 2)
+    }
+
+    /// The best second each way (bytes) since the last call, which it takes: one reader, the
+    /// path report ([`crate::link_stat`]).
+    pub fn take_peaks(&self) -> (u64, u64) {
+        std::mem::take(&mut self.lock().peak)
+    }
+
+    /// The best second each way (bytes) since the link opened.
+    pub fn best_seconds(&self) -> (u64, u64) {
+        self.lock().best
+    }
+
+    /// The keystroke echoes (ms) since the last call, at most
+    /// [`crate::link_proof::WINDOW_SAMPLES`], which it takes: one reader, the path report.
+    pub fn take_echo_window(&self) -> Vec<u32> {
+        std::mem::take(&mut self.lock().echo.window)
     }
 
     /// A frame of `bytes` left (any stream).
@@ -321,6 +380,9 @@ impl LinkMeter {
             if took <= ECHO_MAX {
                 push_sample(&mut echo.samples, millis(took));
                 echo.taken += 1;
+                if echo.window.len() < crate::link_proof::WINDOW_SAMPLES {
+                    echo.window.push(millis(took));
+                }
             }
         }
     }
@@ -367,6 +429,7 @@ impl LinkMeter {
             echo_ms: meters.echo.samples.back().copied(),
             echo_p50_ms: median(&meters.echo.samples),
             echo_samples: meters.echo.taken,
+            proof: crate::link_proof::ProofReading::default(),
         }
     }
 }
@@ -564,6 +627,62 @@ mod tests {
                 .echo_samples,
             2
         );
+    }
+
+    #[test]
+    fn the_stat_window_takes_echoes_and_the_best_second_once() {
+        let origin = Instant::now();
+        let meter = LinkMeter::new(origin);
+        let ms = |n: u64| origin + Duration::from_millis(n);
+        meter.on_input(ms(100));
+        meter.on_output(ms(112));
+        meter.on_input(ms(2_000));
+        meter.on_output(ms(2_030));
+        assert_eq!(meter.take_echo_window(), vec![12, 30]);
+        assert_eq!(meter.take_echo_window(), Vec::<u32>::new(), "taken once");
+        // The person's report still has them.
+        let report = meter.report(
+            TransportKind::WireGuard,
+            LinkPath::Direct,
+            None,
+            CandidatePair::default(),
+            ms(3_000),
+        );
+        assert_eq!((report.echo_ms, report.echo_samples), (Some(30), 2));
+
+        // Second 4 moves 50 kB up in two frames, second 5 moves 20 kB up and 90 kB down.
+        meter.on_sent(30_000, ms(4_100));
+        meter.on_sent(20_000, ms(4_900));
+        meter.on_sent(20_000, ms(5_100));
+        meter.on_received(90_000, ms(5_200));
+        assert_eq!(meter.take_peaks(), (50_000, 90_000));
+        meter.on_sent(1_000, ms(9_000));
+        assert_eq!(meter.take_peaks(), (1_000, 0), "the next window starts over");
+        assert_eq!(meter.best_seconds(), (50_000, 90_000), "since the link opened");
+    }
+
+    #[test]
+    fn a_link_carries_a_transfer_while_its_last_two_seconds_moved_enough() {
+        let origin = Instant::now();
+        let meter = LinkMeter::new(origin);
+        let ms = |n: u64| origin + Duration::from_millis(n);
+        // Typing: a few hundred bytes a second is no transfer.
+        for step in 0..20u64 {
+            meter.on_sent(60, ms(step * 100));
+            meter.on_received(200, ms(step * 100 + 20));
+        }
+        assert!(!meter.carrying(ms(2_000)));
+        // Output arrives: 40 kB in second 3.
+        meter.on_received(40_000, ms(3_500));
+        assert!(meter.carrying(ms(3_600)));
+        assert!(meter.carrying(ms(4_900)), "the second after still counts");
+        assert!(!meter.carrying(ms(5_000)));
+        // The close reads every bucket: 45 kB (typing and that output) is no transfer in flight,
+        // 300 kB more is one.
+        assert_eq!(meter.last_seconds_bytes(ms(5_000)), 45_200);
+        meter.on_sent(300_000, ms(6_000));
+        assert!(meter.last_seconds_bytes(ms(8_000)) >= CLOSE_BUSY_BYTES);
+        assert_eq!(meter.last_seconds_bytes(ms(20_000)), 0, "long quiet");
     }
 
     #[test]

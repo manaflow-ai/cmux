@@ -73,7 +73,7 @@ const isHttpsUrl = (url: string) => {
   }
 }
 
-/** The most a `link_stat` frame may be (PROTOCOL.md "Link stats"; the phone's are under 768 bytes). */
+/** The most a `link_stat` frame may be (PROTOCOL.md "Link stats"; the phone's are at most 1536 bytes). */
 export const MAX_LINK_STAT_FRAME = 2048
 /** A socket's stats closer together than this are dropped silently (the phone sends one a minute). */
 export const LINK_STAT_MIN_GAP_MS = 5000
@@ -108,6 +108,12 @@ const LINK_STAT_MAX_US = 600_000_000
 /** The most slow keys a `link_stat` carries (`cmux-mobile-link` `key_echo::MAX_SPIKES`). */
 const LINK_STAT_MAX_SPIKES = 6
 const LIB_VERSION = /^[0-9A-Za-z.+-]{1,32}$/
+/** The build a stat names (`cmux-mobile-link` `link_stat::AppBuild`): `<version>+<build number>`, a commit prefix, a configuration. */
+const APP_VERSION = /^[0-9A-Za-z.-]{1,16}\+[0-9A-Za-z.-]{1,12}$/
+const SOURCE_COMMIT = /^[0-9a-f]{7,12}$/
+const LINK_STAT_CONFIGS = new Set(["AppStore", "Beta", "TestFlight", "Production", "Debug"])
+/** The most KiB a stat's transfer fields name (10 GiB; `link_stat.rs` clamps to the same). */
+const LINK_STAT_MAX_KIB = 10 * 1024 * 1024
 
 /**
  * The one log line of a phone's `link_stat` frame (PROTOCOL.md "Link stats"), or null for a malformed frame.
@@ -187,6 +193,57 @@ export function linkStatLine(f: Record<string, unknown>, kind: Attachment["kind"
     if (n && p50 !== undefined && p95 !== undefined && p99 !== undefined && max !== undefined) {
       Object.assign(line, { [`${prefix}N`]: n, [`${prefix}P50`]: p50, [`${prefix}P95`]: p95, [`${prefix}P99`]: p99, [`${prefix}Max`]: max })
     }
+  }
+  // What a transport change should move (PROTOCOL.md "Link stats", "What a build changed"). Each is absent on
+  // an older phone and when there was nothing to measure; a field of the wrong shape is dropped, not the stat.
+  if (typeof f.app === "string" && APP_VERSION.test(f.app)) line.app = f.app
+  if (typeof f.sha === "string" && SOURCE_COMMIT.test(f.sha)) line.sha = f.sha
+  const cfg = word(f.cfg, LINK_STAT_CONFIGS)
+  if (cfg) line.cfg = cfg
+  const record = (v: unknown) => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined)
+  for (const [field, prefix] of [
+    ["busyRtt", "busyRtt"],
+    ["moved", "moved"]
+  ] as const) {
+    const r = record(f[field])
+    if (!r) continue
+    const n = num(r.n, 100_000)
+    const p50 = num(r.p50, LINK_STAT_MAX_MS)
+    const p95 = num(r.p95, LINK_STAT_MAX_MS)
+    const max = num(r.max, LINK_STAT_MAX_MS)
+    if (n && p50 !== undefined && p95 !== undefined && max !== undefined) {
+      Object.assign(line, { [`${prefix}N`]: n, [`${prefix}P50`]: p50, [`${prefix}P95`]: p95, [`${prefix}Max`]: max })
+    }
+  }
+  const probes = record(f.probes)
+  if (probes) {
+    const n = num(probes.n, 100_000)
+    const late = num(probes.late, 100_000)
+    const lane = num(probes.lane, 100_000)
+    const lostProbes = num(probes.lost, 100_000)
+    if (n !== undefined && late !== undefined && lane !== undefined && lostProbes !== undefined) {
+      Object.assign(line, { probesN: n, probesLate: late, probesLane: lane, probesLost: lostProbes })
+    }
+  }
+  const repair = record(f.repair)
+  if (repair) {
+    const on = num(repair.on, 100_000)
+    const rebuilt = num(repair.rebuilt, 100_000)
+    if (on !== undefined && rebuilt !== undefined) Object.assign(line, { repairOn: on, repairRebuilt: rebuilt })
+  }
+  const held = record(f.held)
+  if (held) {
+    const heldMs = num(held.ms, LINK_STAT_MAX_MS)
+    const heldKib = num(held.kib, LINK_STAT_MAX_KIB)
+    if (heldMs && heldKib !== undefined) Object.assign(line, { heldMs, heldKib })
+  }
+  const upPeakKib = num(f.upPeakKib, LINK_STAT_MAX_KIB)
+  if (upPeakKib) line.upPeakKib = upPeakKib
+  const downPeakKib = num(f.downPeakKib, LINK_STAT_MAX_KIB)
+  if (downPeakKib) line.downPeakKib = downPeakKib
+  if (reason === "end") {
+    if (typeof f.endBusy === "boolean") line.endBusy = f.endBusy
+    if (typeof f.endProbe === "boolean") line.endProbe = f.endProbe
   }
   const spikeCount = num(f.spikeCount, 100_000)
   if (spikeCount) line.spikeCount = spikeCount
