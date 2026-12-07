@@ -20,6 +20,7 @@ import {
   ctaButtonStyle,
 } from "@/app/[locale]/components/cta-styles";
 import { NextShot } from "./next-shot";
+import { OnboardingShowcaseSection } from "@/components/immersive-onboarding/OnboardingShowcaseSection";
 
 export async function generateMetadata({
   params,
@@ -281,6 +282,14 @@ export default function NextLandingPage() {
           style={{ marginTop: 21, marginBottom: 10 }}
         >
           {download}
+          <Link
+            href="/onboarding"
+            className="inline-flex items-center whitespace-nowrap gap-2 rounded-full border border-border px-5 py-2.5 text-[15px] font-medium text-foreground hover:bg-code-bg transition-colors"
+            style={{ textDecoration: "none" }}
+          >
+            Try interactive tour
+            <span aria-hidden="true">→</span>
+          </Link>
           <GitHubButton location="next" />
         </div>
         <p className="text-[13px] text-muted mb-4">
@@ -331,6 +340,8 @@ export default function NextLandingPage() {
             ))}
           </div>
         </section>
+
+        <OnboardingShowcaseSection />
 
         <section className="mb-10">
           <SectionTitle>{t("landing.rings.title")}</SectionTitle>
