@@ -103,6 +103,14 @@ pub(super) fn handle(
     {
         return send_resource_response(writer, id, operation, Err(error));
     }
+    if operation == Op::CloudMachineChiefStart && !crate::chief_policy::multiple_chiefs_enabled() {
+        return send_resource_response(
+            writer,
+            id,
+            operation,
+            Err(crate::chief_policy::disabled_error(operation)),
+        );
+    }
     #[cfg(unix)]
     {
         // Only the verified app's own read may change the team layer: the `api` URL is the

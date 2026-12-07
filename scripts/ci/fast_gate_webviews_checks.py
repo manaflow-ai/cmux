@@ -267,7 +267,11 @@ def crash_retried(webviews: Path, check: str, code: int, output: str, fixit: boo
 
 
 def run_check_now(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str]:
-    argv = niced(["bun", "run", check], check)
+    argv = ["bun", "run", check]
+    if check == "check:bundle-matrix":
+        # Both trees have prepared dependencies. The matrix still generates strings and protocol code.
+        argv.append("--no-install")
+    argv = niced(argv, check)
     if not (fixit and check == "typecheck" and FIXIT_COMPILE.is_file()):
         result = subprocess.run(argv, cwd=webviews, capture_output=True, text=True)
         return result.returncode, result.stdout + result.stderr
