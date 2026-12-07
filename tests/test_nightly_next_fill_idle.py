@@ -13,9 +13,10 @@ NOW = dt.datetime(2026, 12, 7, 4, 0, tzinfo=dt.timezone.utc)
 HEAD = "a" * 40
 
 
-def run(rid, sha=HEAD, status="in_progress", conclusion=None, minutes_ago=30, event="workflow_dispatch"):
+def run(rid, sha=HEAD, status="in_progress", conclusion=None, minutes_ago=30, event="workflow_dispatch", title="Retry nightly-next (2 of 2)"):
     created = (NOW - dt.timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"id": rid, "head_sha": sha, "status": status, "conclusion": conclusion, "created_at": created, "event": event}
+    return {"id": rid, "head_sha": sha, "status": status, "conclusion": conclusion, "created_at": created, "event": event,
+            "display_title": title}
 
 
 def no_jobs(_):
@@ -51,13 +52,34 @@ class FillIdleTest(unittest.TestCase):
 
     def test_a_published_head_starts_nothing(self):
         runs = [run(9, status="completed", conclusion="success")]
-        go, why = self.decide(runs, jobs=lambda _: [{"name": "nightly-next-one", "conclusion": "success"}])
+        go, why = self.decide(runs, jobs=lambda _: [{"name": "published-build", "conclusion": "success"}])
         self.assertFalse(go)
         self.assertIn("published", why)
 
     def test_a_run_that_left_its_slot_is_not_a_publication(self):
         runs = [run(9, status="completed", conclusion="success")]
-        go, why = self.decide(runs, jobs=lambda _: [{"name": "nightly-next-one", "conclusion": "skipped"}])
+        go, why = self.decide(runs, jobs=lambda _: [{"name": "nightly-next-one", "conclusion": "success"},
+                                                     {"name": "published-build", "conclusion": "skipped"}])
+        self.assertTrue(go, why)
+
+    def test_a_publishing_run_still_in_its_tail_counts_as_published(self):
+        # 2026-12-07: run 47743911544 published 3b0be01 and was still running; the fill started a repeat of it.
+        runs = [run(9, minutes_ago=150), run(10, status="completed", conclusion="success", minutes_ago=25,
+                                              title="Finish a published nightly-next build (release, deltas, notes, PR comments)")]
+        go, why = self.decide(runs)
+        self.assertFalse(go)
+        self.assertIn("published", why)
+
+    def test_a_red_tail_after_publishing_still_counts_as_published(self):
+        runs = [run(9, status="completed", conclusion="failure")]
+        go, why = self.decide(runs, jobs=lambda _: [{"name": "published-build", "conclusion": "success"}])
+        self.assertFalse(go)
+        self.assertIn("published", why)
+
+    def test_a_finish_dispatch_holds_no_slot(self):
+        finish = "Finish a published nightly-next build (release, deltas, notes, PR comments)"
+        runs = [run(1, sha="b" * 40), run(2, sha="c" * 40, title=finish), run(3, sha="d" * 40, title=finish)]
+        go, why = self.decide(runs)
         self.assertTrue(go, why)
 
     def test_schedule_and_other_events_are_not_loop_runs(self):
