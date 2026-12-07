@@ -302,6 +302,14 @@ class MergeGroupCheckNamesTests(unittest.TestCase):
         self.assertFalse(excludes("always()", f"${{{{ !cancelled() && {split} }}}}"))
         self.assertFalse(excludes(f"always() && !({split})", "${{ !cancelled() }}"))
 
+    def test_required_web_status_is_published_by_the_ci_caller(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            workflows = Path(temporary)
+            for name in ("ci.yml", "ci-web.yml"):
+                (workflows / name).write_bytes((WORKFLOWS / name).read_bytes())
+            with patch.dict(merge_group_check_names.__globals__, WORKFLOWS=workflows):
+                self.assertEqual(merge_group_check_names().get("web / Web status"), ["ci.yml"])
+
 
 if __name__ == "__main__":
     tests = unittest.defaultTestLoader.loadTestsFromTestCase(MergeGroupCheckNamesTests)
