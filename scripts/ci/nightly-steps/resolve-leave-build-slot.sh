@@ -71,6 +71,19 @@ current="$(next_head)"
 if moved "$current" && [[ -n "${LOOP_RETRY:-}" || "${SUPERSEDE_SKIP:-}" == 1 ]]; then
   leave "$current"
 fi
+# Another run at this commit already published it, or is building it past its own leave step: a second build of
+# the same commit holds the signer and publishes nothing new (e32a221ab, 517fad3d8 on 2026-12-07;
+# scripts/ci/nightly_next_same_sha.py). Unread counts as not published: the run builds as before.
+if same="$(python3 "$here/../nightly_next_same_sha.py" "$REPOSITORY" "$TIP_SHA" "${GITHUB_RUN_ID:-}" --building 2>/dev/null)"; then
+  echo "superseded=true" >> "$GITHUB_OUTPUT"
+  if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
+  {
+    echo "### Same commit, built nothing"
+    echo "- run ${same##* } (${same% *}) already has \`$TIP_SHA\`; this run left the slot and published nothing."
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "::notice title=Same commit, nothing built::run ${same##* } (${same% *}) already has $TIP_SHA; this run built nothing"
+  exit 0
+fi
 minutes_since() { python3 -c 'import datetime as d,sys; print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00"))).total_seconds()//60))' "$1" 2>/dev/null; }
 # Whole minutes from ISO time $1 to ISO time $2; nothing when either is not a time.
 minutes_between() { python3 -c 'import datetime as d,sys; t=lambda v: d.datetime.fromisoformat(v.replace("Z","+00:00")); print(int((t(sys.argv[2])-t(sys.argv[1])).total_seconds()//60))' "$1" "$2" 2>/dev/null; }
