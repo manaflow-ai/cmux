@@ -235,7 +235,7 @@ struct ContextMenuEssentialsTests {
         #expect(tab.contains("renameTab") && tab.contains("palette.toggleTabPin"))
         #expect(!tab.contains("More"))
         let pane = rows(registry.makeContextMenu(for: .pane, target: ActionTargetRef(kind: .pane, id: "p")))
-        #expect(pane == ["splitRight", "splitDown", "—", "toggleSplitZoom", "equalizeSplits", "renamePane", "—", "closePane"])
+        #expect(pane == ["splitRight", "splitDown", "—", "toggleSplitZoom", "equalizeSplits", "renamePane", "—", "palette.copyPaneLink", "—", "closePane"])
     }
 
     /// Add Tab to Group opens a submenu that ends with Add Tab to New Group, so a tab with no other group to

@@ -277,14 +277,15 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
         before_more: &[A("palette.copySurfaceLink")],
         more: Some(&[]),
     }),
-    // Menu Redesign: 6 everyday pane rows with no 40-row New ▸ matrix, no Split Left/Up, no
-    // Swap/Move ▸, and no More ▸ dumpster (`more: Some(&[])`).
+    // Menu Redesign: 7 everyday pane rows with no 40-row New ▸ matrix, no Split Left/Up, no
+    // Swap/Move ▸, and no More ▸ dumpster (`more: Some(&[])`). Copy Pane Link sits inline above
+    // Close Pane, matching Copy Workspace Link and Copy Tab Link.
     ("pane", Essentials {
-        top: &[A("splitRight"), A("splitDown"), S, A("toggleSplitZoom"), A("equalizeSplits"), A("renamePane")],
+        top: &[A("splitRight"), A("splitDown"), S, A("toggleSplitZoom"), A("equalizeSplits"), A("renamePane"), S],
         group: &[],
         close: &["closePane"],
         tail: &[],
-        before_more: &[],
+        before_more: &[A("palette.copyPaneLink")],
         more: Some(&[]),
     }),
 ];

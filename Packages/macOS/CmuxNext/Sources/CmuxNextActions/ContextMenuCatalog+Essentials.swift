@@ -68,11 +68,11 @@ nonisolated enum ContextMenuEssentials {
                    group: [.action("tabGroup.create"), .choices("tabGroup.addTab"), .action("tabGroup.removeTab"), .action("tab.moveToNewWindow")],
                    close: ["closeTab", "closeOtherTabsInPane", "closeTabsToRight"],
                    beforeMore: [.action("palette.copySurfaceLink")], more: []),
-        // Menu Redesign: 6 everyday pane rows with no 40-row New ▸ matrix, no Split Left/Up, no
-        // Swap/Move ▸, and no More ▸ dumpster (`more: []`).
+        // Menu Redesign: 7 everyday pane rows with no 40-row New ▸ matrix, no Split Left/Up, no
+        // Swap/Move ▸, and no More ▸ dumpster (`more: []`). Copy Pane Link sits inline above Close Pane.
         .pane: Rows(top: [.action("splitRight"), .action("splitDown"), .separator,
-                          .action("toggleSplitZoom"), .action("equalizeSplits"), .action("renamePane")],
-                    close: ["closePane"], beforeMore: [], more: []),
+                          .action("toggleSplitZoom"), .action("equalizeSplits"), .action("renamePane"), .separator],
+                    close: ["closePane"], beforeMore: [.action("palette.copyPaneLink")], more: []),
     ]
 
     /// The workspace menu opened on one of several selected rows, as Chrome's menu on several
