@@ -22,7 +22,7 @@ struct TabTitleResolver {
     /// A subagent pane's own name (``SubagentTabTitles``), nil for any other tab.
     var subagentTitle: @MainActor (TabModel) -> String? = { SubagentTabTitles.shared.title(ofTab: $0.id) }
     /// The untitled names in the app's language, looked up once for every tab this resolver names (`TabTitleWords`).
-    let words = TabTitleWords(language: { .module.inAppLanguage }) { $0 == .terminal ? Strings.untitledTerminal : $0 == .browser ? Strings.untitledBrowser : AgentPaneModel.tabTitle }
+    var words = TabTitleWords(language: { .module.inAppLanguage }) { $0 == .terminal ? Strings.untitledTerminal : $0 == .browser ? Strings.untitledBrowser : AgentPaneModel.tabTitle }
     /// An agent chat's title before the user names it (`AgentChatTabTitle`).
     var chatTitle: @MainActor (TabModel) -> String = { AgentChatTabTitle.untitled($0.agentSession) }
     var cloudStarts: AgentCloudStartTitles? // what a Cloud chat start's page, and the chat it opened until that has a title, read as
@@ -118,6 +118,6 @@ struct TabTitleResolver {
         if let fallback = frontedFallbackTitle(tab) { return cloudStarts?.title(of: tab) ?? fallback }
         if let page = page(tab) { return page.title }
         if let incognito = incognitoTitle(tab, incognito) { return incognito ?? words(.browser) }
-        return TabItemMapping.shared.title(tab, fallbackTitle: untitled(tab))
+        return TabItemMapping.shared.title(tab, fallbackTitle: { untitled(tab) }) // only for a tab that shows it
     }
 }
