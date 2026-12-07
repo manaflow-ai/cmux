@@ -41,6 +41,11 @@ fn not_moved_text(to: MoveTo, why: Declined) -> String {
         (Declined::Stuck, _) => "the turn that was running did not stop; try again once it ends",
         (Declined::Refused, MoveTo::Cloud) => "there is no Cloud machine to run it on",
         (Declined::Refused, MoveTo::Local) => "none of your computers is standing by to take it",
+        (Declined::Expired, _) => "the move did not get there within two minutes; move it again",
+        (Declined::Unclaimed, MoveTo::Cloud) => {
+            "the Cloud machine it was given to never took it, so it came back here"
+        }
+        (Declined::Unclaimed, MoveTo::Local) => "the computer it was given to never took it",
     };
     format!("This chat was not moved to {place}: {reason}. It goes on where it is.")
 }

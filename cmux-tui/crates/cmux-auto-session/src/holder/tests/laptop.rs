@@ -524,3 +524,22 @@ fn an_idle_laptop_sends_a_failed_copy_again() {
     let (chat, _, _) = next_renewal(chat);
     assert_eq!((chat.copy, chat.copies), (CopyState::Failed, again));
 }
+
+#[test]
+fn a_handback_from_a_machine_that_never_took_the_chat_says_it_did_not_move() {
+    let (chat, _) = Chat::standby(4, 0);
+    let listed = Event::Answered { request: 1, answer: answer(Verdict::Standby, 4, 7) };
+    let (chat, _) = step(chat, listed, 100);
+    let (chat, request, now) = next_renewal(chat);
+    let mut back = answer(Verdict::Holder, 5, 8);
+    back.no_machine = true;
+    let (chat, effects) = step(chat, Event::Answered { request, answer: back }, now + 100);
+    assert_eq!(chat.state, State::ComingHome { epoch: 5, failed: false });
+    assert_eq!(
+        effects,
+        [
+            Effect::NotMoved { to: MoveTo::Cloud, why: Declined::Unclaimed },
+            Effect::Import { reason: ImportReason::Handback, epoch: 5 },
+        ]
+    );
+}

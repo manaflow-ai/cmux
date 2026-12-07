@@ -396,3 +396,58 @@ fn a_gives_answer_is_read_by_the_stores_own_word() {
     assert_eq!(failed(AutoCloudError::http(500, "internal", "broken")), unanswered);
     assert_eq!(failed(AutoCloudError::from_response(502, b"<html>502</html>")), unanswered);
 }
+
+/// A give to the Cloud as far as its ask, of a wish the person asked for at the first tick.
+/// Answers the chat and when the wish was asked.
+fn asking_since() -> (Chat, u64) {
+    let (chat, effects, now) = tick(holding(0));
+    let answer = answer(Verdict::Holder, 1, 1).wishing_since(CLOUD, now);
+    let (chat, _) = step(chat, Event::Answered { request: request(&effects), answer }, now);
+    let (chat, _) = step(chat, Event::TurnStopped, now + 1);
+    let (chat, effects) = step(chat, Event::SnapshotStored { copy: 2, snapshot: 2 }, now + 2);
+    assert_eq!(effects, [Effect::Give { epoch: 1 }]);
+    assert_eq!(chat.state, giving(GiveStep::Asking));
+    (chat, now)
+}
+
+#[test]
+fn a_wish_the_store_dropped_for_time_says_the_chat_did_not_move() {
+    // The give waited past the wish's two minutes; the store dropped it and says so.
+    let (mut chat, asked) = asking_since();
+    // The chat renews while it asks; the store keeps the wish until its two minutes are over.
+    let wish = answer(Verdict::Holder, 1, 1).wishing_since(CLOUD, asked);
+    let mut now = asked + 2;
+    let (late, effects) = loop {
+        now += 10_000;
+        let (next, effects) = step(chat, Event::Wake, now);
+        assert_eq!(next.state, giving(GiveStep::Asking), "{effects:?}");
+        if now >= asked + crate::consts::MOVE_MS {
+            chat = next;
+            break (now, effects);
+        }
+        let answered = Event::Answered { request: request(&effects), answer: wish };
+        let (next, _) = step(next, answered, now + 1);
+        chat = next;
+    };
+    let (chat, effects) = step(chat, held(&effects, None), late);
+    let not_moved = Effect::NotMoved { to: CLOUD, why: Declined::Expired };
+    assert_eq!(effects.iter().filter(|e| **e == not_moved).count(), 1, "{effects:?}");
+    assert!(effects.contains(&Effect::Stay), "{effects:?}");
+    assert!(chat.here() && chat.moving().is_none());
+}
+
+#[test]
+fn a_move_taken_back_in_time_is_not_told_as_dropped() {
+    let (chat, asked) = asking_since();
+    let (_, effects) = step(chat, give_failed(GiveFailure::NoMove), asked + 3);
+    assert!(!effects.iter().any(|e| matches!(e, Effect::NotMoved { .. })), "{effects:?}");
+    assert!(effects.contains(&Effect::Stay), "{effects:?}");
+}
+
+#[test]
+fn a_give_the_store_no_longer_wants_after_two_minutes_says_so() {
+    let (chat, asked) = asking_since();
+    let late = asked + crate::consts::MOVE_MS;
+    let (_, effects) = step(chat, give_failed(GiveFailure::NoMove), late);
+    assert!(effects.contains(&Effect::NotMoved { to: CLOUD, why: Declined::Expired }));
+}

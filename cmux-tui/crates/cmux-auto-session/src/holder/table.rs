@@ -106,6 +106,7 @@ pub fn sample_events() -> Vec<(&'static str, Event, u64)> {
         handback_due: false,
         wish: None,
         wish_at: None,
+        no_machine: false,
     };
     let holder = answer(Verdict::Holder, SAMPLE_EPOCH, SAMPLE_SNAPSHOT);
     let answered = |answer| Event::Answered { request: SAMPLE_REQUEST, answer };

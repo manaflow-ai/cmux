@@ -16,6 +16,12 @@ pub enum Declined {
     Refused,
     /// The turn that runs here did not stop.
     Stuck,
+    /// The store dropped the wish before the give got there: it waited longer than
+    /// [`crate::consts::MOVE_MS`]. The chat goes on here.
+    Expired,
+    /// The store gave the chat to a machine that never took it, and handed it back here after
+    /// [`crate::consts::ASSIGN_ACK_MS`] (the session's `blocked: no_machine`).
+    Unclaimed,
 }
 
 impl Declined {
@@ -24,6 +30,8 @@ impl Declined {
             Declined::TooLarge => "too_large",
             Declined::Refused => "refused",
             Declined::Stuck => "stuck",
+            Declined::Expired => "expired",
+            Declined::Unclaimed => "unclaimed",
         }
     }
 }

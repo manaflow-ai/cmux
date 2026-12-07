@@ -2,7 +2,9 @@
 //! `giving`. One function per state, every event written out.
 
 use super::out::Out;
-use super::{Answer, Effect, Event, GiveStep, ImportReason, MoveTo, State, Stop, Verdict, give};
+use super::{
+    Answer, Declined, Effect, Event, GiveStep, ImportReason, MoveTo, State, Stop, Verdict, give,
+};
 use crate::consts::SELF_STOP_MS;
 
 /// Another holder runs the chat: kill what ran here, keep what it wrote since the last
@@ -252,6 +254,7 @@ pub(super) fn giving(
                             out.to(State::Giving { epoch: answer.epoch, step, to });
                         }
                         None => {
+                            give::ended(out, to, sent_at);
                             out.push(Effect::Stay);
                             held_again(out, answer, false);
                         }
@@ -355,9 +358,14 @@ pub(super) fn standby(out: &mut Out, epoch: u64, event: Event, now: u64) {
         Event::Answered { request, answer } => {
             let Some(sent_at) = out.answered(request) else { return };
             match answer.verdict {
-                // The handback: import, then hold.
+                // The handback: import, then hold. One from a machine that never took the chat
+                // (the store's `no_machine`) is a move to the Cloud that did not happen: the
+                // person is told so, once.
                 Verdict::Holder => {
                     out.chat.fresh_at = sent_at;
+                    if answer.no_machine {
+                        give::decline(out, MoveTo::Cloud, Declined::Unclaimed);
+                    }
                     come_home(out, answer.epoch);
                 }
                 Verdict::Standby | Verdict::Lost => {

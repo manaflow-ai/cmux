@@ -120,6 +120,10 @@ pub struct Answer {
     /// ask. None with no wish, and from a store that does not say it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wish_at: Option<u64>,
+    /// The store says the chat waits for a machine (`blocked: no_machine`): a machine it was
+    /// given to was never heard from, and the chat came back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_machine: bool,
 }
 
 impl Answer {
@@ -132,6 +136,7 @@ impl Answer {
             handback_due: session.handback_due(),
             wish: None,
             wish_at: None,
+            no_machine: session.blocked == Some(crate::wire::Blocked::NoMachine),
         }
     }
 
@@ -144,6 +149,7 @@ impl Answer {
             handback_due: false,
             wish: None,
             wish_at: None,
+            no_machine: false,
         }
     }
 

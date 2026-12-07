@@ -38,7 +38,16 @@ fn request(effects: &[Effect]) -> u64 {
 /// A store answer with nothing pending and no wish.
 fn answer(verdict: Verdict, epoch: u64, snapshot: u64) -> Answer {
     let (inbox_pending, handback_due) = (false, false);
-    Answer { verdict, epoch, snapshot, inbox_pending, handback_due, wish: None, wish_at: None }
+    Answer {
+        verdict,
+        epoch,
+        snapshot,
+        inbox_pending,
+        handback_due,
+        wish: None,
+        wish_at: None,
+        no_machine: false,
+    }
 }
 
 /// The effects' names in order, without the schedule and the row's `blocked`.
