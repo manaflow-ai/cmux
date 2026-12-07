@@ -11,9 +11,10 @@ use prompt_order::gated;
 
 use link_wait::*;
 
-/// Optional top-level peer selection for a trust question before its chat exists. A client
-/// must see this extension on its own daemon before sending the selector to it.
+/// Optional top-level peer selection for folder trust. A client must see this extension on its
+/// own daemon before sending the selector to it.
 pub(super) const TRUST_PEER_EXTENSION: &str = "acp.trust.peer-v1";
+const TRUST_SESSION_OWNER: &str = "trustSessionOwner";
 
 /// Peer aliases belong to this daemon's local caller, not to another daemon's clients. A
 /// forwarded request has already consumed its selector; it cannot select a third machine.
@@ -340,8 +341,7 @@ fn name_peer(mut e: RpcError, peer: &str) -> RpcError {
     e
 }
 
-/// A pending chat has no session yet. Its trust question can name one existing peer instead;
-/// mixing that selector with a session is ambiguous and never chooses either machine.
+/// A pending chat names a peer. An existing chat can also confirm that route with its exact id.
 pub(super) fn trust_peer<'a>(m: &str, params: &'a Value) -> Result<Option<&'a str>, RpcError> {
     if !matches!(m, method::ACP_TRUST_GET | method::ACP_TRUST_SET) {
         return Ok(None);
@@ -351,10 +351,42 @@ pub(super) fn trust_peer<'a>(m: &str, params: &'a Value) -> Result<Option<&'a st
         .as_str()
         .filter(|name| !name.is_empty())
         .ok_or_else(|| RpcError::invalid_params("peer must be a nonempty peer name"))?;
-    if ["sessionId", "session", "name"].iter().any(|key| params.get(*key).is_some()) {
-        return Err(RpcError::invalid_params("peer trust cannot also name a session"));
+    if params.get("session").is_some() || params.get("name").is_some() {
+        return Err(RpcError::invalid_params("peer trust takes a sessionId, not a session name"));
+    }
+    if let Some(id) = params.get("sessionId")
+        && id.as_str().is_none_or(|id| id.is_empty())
+    {
+        return Err(RpcError::invalid_params("sessionId must be a nonempty session id"));
     }
     Ok(Some(peer))
+}
+
+fn trust_route_changed() -> RpcError {
+    RpcError::not_found("the chat's folder trust route changed")
+        .with_data(json!({"reason": "trust.route_changed"}))
+}
+
+/// The peer to dial and forward to. With a session id, the daemon's chat route must agree
+/// with the client's selected peer. Resolve once for the forward and use that connection.
+pub(super) fn explicit_trust_target(
+    hub: &Hub,
+    name: &str,
+    params: &Value,
+) -> Result<Arc<crate::peer::Peer>, RpcError> {
+    let Some(id) = params.get("sessionId").and_then(Value::as_str) else {
+        return hub
+            .peer_by_name(name)
+            .ok_or_else(|| RpcError::not_found(format!("no peer {name:?}")));
+    };
+    if hub.resolve(id).is_err()
+        && let Some((peer, owner_id, _)) = hub.resolve_remote(id)
+        && owner_id == id
+        && peer.name == name
+    {
+        return Ok(peer);
+    }
+    Err(trust_route_changed())
 }
 
 pub(super) async fn forward(
@@ -363,6 +395,20 @@ pub(super) async fn forward(
     m: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
+    // A scoped answer already reached its selected owner. If the chat moved or was removed
+    // in the meantime, reject it before any other peer lookup or local folder mutation.
+    if m == method::ACP_TRUST_SET
+        && conn.origin == Origin::Peer
+        && mux_meta(params).and_then(|meta| meta.get(TRUST_SESSION_OWNER)).and_then(Value::as_bool)
+            == Some(true)
+    {
+        let owns = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .and_then(|id| hub.session_get(id))
+            .is_some_and(|session| session.read_meta(|meta| meta.moved_to.is_none()));
+        return (!owns).then(|| Err(trust_route_changed()));
+    }
     // Cloud mobile forwarding is refused by the existing gated/inner path. Skip the lazy-demand
     // path first so a refused request cannot wake or dial a peer before that guard runs. A listing
     // read of any other peer left undialed is answered from its last-known row, with no dial.
@@ -504,9 +550,7 @@ async fn forward_inner(
         return Err(super::remote_guard::refuse_cloud_mobile_forward());
     }
     if let Some(name) = trust_peer(m, params)? {
-        let peer = hub
-            .peer_by_name(name)
-            .ok_or_else(|| RpcError::not_found(format!("no peer {name:?}")))?;
+        let peer = explicit_trust_target(hub, name, params)?;
         if !peer.connected.load(Ordering::SeqCst) {
             return Err(peer.unreachable_error());
         }
@@ -526,6 +570,9 @@ async fn forward_inner(
             &mut forwarded,
             super::requests::person_admitted(conn, params),
         );
+        if m == method::ACP_TRUST_SET && forwarded.get("sessionId").is_some() {
+            crate::hub::merge_mux_meta(&mut forwarded, json!({TRUST_SESSION_OWNER: true}));
+        }
         let mut result = peer.request(m, forwarded).await?;
         if let Some(object) = result.as_object_mut() {
             object.insert("peer".into(), Value::String(peer.name.clone()));
