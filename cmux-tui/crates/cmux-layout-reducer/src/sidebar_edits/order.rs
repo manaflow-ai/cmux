@@ -59,12 +59,7 @@ pub fn keyboard_target(
         Direction::Up => i.checked_sub(1)?,
         Direction::Down => i.checked_add(1)?,
     };
-    Some(creator::reorder_slot(
-        slots.get(j)?,
-        &ordered,
-        &moving,
-        sections,
-    ))
+    Some(creator::reorder_slot(slots.get(j)?, &ordered, &moving, sections))
 }
 
 /// Every insertion slot of a section, in visual order. Nested groups list
@@ -139,34 +134,23 @@ pub fn group_index(group: &str, step: GroupMove, sections: &[Section]) -> Option
     if target > count || target == current {
         return None;
     }
-    Some(wire(
-        top_level.get(target).map_or(staying.len(), |index| *index),
-    ))
+    Some(wire(top_level.get(target).map_or(staying.len(), |index| *index)))
 }
 
 /// The groups Collapse Other Groups toggles, in sidebar order: every other
 /// expanded group, and `keeping` itself when it is collapsed (it opens).
 pub fn groups_toggled_by_collapsing_others(keeping: &str, sections: &[Section]) -> Vec<String> {
     groups(sections)
-        .filter(|group| {
-            if group.id == keeping {
-                group.collapsed
-            } else {
-                !group.collapsed
-            }
-        })
+        .filter(|group| if group.id == keeping { group.collapsed } else { !group.collapsed })
         .map(|group| group.id.clone())
         .collect()
 }
 
 fn groups(sections: &[Section]) -> impl Iterator<Item = &super::Group> {
-    sections
-        .iter()
-        .flat_map(|section| &section.nodes)
-        .filter_map(|node| match node {
-            Node::Group { group } => Some(group),
-            Node::Workspace { .. } | Node::Item { .. } => None,
-        })
+    sections.iter().flat_map(|section| &section.nodes).filter_map(|node| match node {
+        Node::Group { group } => Some(group),
+        Node::Workspace { .. } | Node::Item { .. } => None,
+    })
 }
 
 /// Whether every workspace `ids` names may join `group`: the group exists
@@ -178,9 +162,7 @@ pub fn can_move(ids: &[String], group: &str, sections: &[Section]) -> bool {
         return false;
     };
     !ids.is_empty()
-        && ids
-            .iter()
-            .all(|id| workspace(id, sections).is_some_and(|ws| can_join(ws, home)))
+        && ids.iter().all(|id| workspace(id, sections).is_some_and(|ws| can_join(ws, home)))
 }
 
 /// The groups a workspace's Move to Group lists, in sidebar order: every

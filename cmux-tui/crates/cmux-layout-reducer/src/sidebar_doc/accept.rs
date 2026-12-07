@@ -63,8 +63,7 @@ struct Dragged {
 
 /// Whether `item` sits in a section of the top region.
 fn is_top(doc: &Doc, item: &Item) -> bool {
-    doc.section(&item.section)
-        .is_some_and(|section| matches!(section.region, Region::Top))
+    doc.section(&item.section).is_some_and(|section| matches!(section.region, Region::Top))
 }
 
 fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
@@ -90,11 +89,8 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
             }
             if item.body.is_group() {
                 result.group_height = result.group_height.max(doc.group_height(item));
-                let mut levels: HashSet<Option<String>> = doc
-                    .ancestors(item)
-                    .into_iter()
-                    .map(|group| Some(group.id.clone()))
-                    .collect();
+                let mut levels: HashSet<Option<String>> =
+                    doc.ancestors(item).into_iter().map(|group| Some(group.id.clone())).collect();
                 levels.insert(None);
                 result.group_levels = Some(match result.group_levels.take() {
                     Some(shared) => shared.intersection(&levels).cloned().collect(),
@@ -110,10 +106,8 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
         } else {
             // An unplaced live workspace (its row has no item yet): never pinned, whether or not its row is found.
             result.below = true;
-            if let Some(reference) = rows
-                .iter()
-                .find(|row| row.key == *key)
-                .and_then(|row| row.reference.as_ref())
+            if let Some(reference) =
+                rows.iter().find(|row| row.key == *key).and_then(|row| row.reference.as_ref())
             {
                 result.machines.insert(reference.session_id.clone());
             }
@@ -163,9 +157,7 @@ fn can_place(
     }
     if let Some(parent) = parent {
         if dragged.group_height > 0 {
-            let level = doc
-                .item(parent)
-                .map_or(MAX_GROUP_DEPTH, |group| doc.group_level(group));
+            let level = doc.item(parent).map_or(MAX_GROUP_DEPTH, |group| doc.group_level(group));
             if level + dragged.group_height > MAX_GROUP_DEPTH {
                 return Err(Refusal::Nesting);
             }
@@ -190,10 +182,7 @@ pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String,
     let mut table = BTreeMap::new();
     for row in rows {
         if dragged.keys.contains(&row.key)
-            || row
-                .parent
-                .as_ref()
-                .is_some_and(|parent| dragged.keys.contains(parent))
+            || row.parent.as_ref().is_some_and(|parent| dragged.keys.contains(parent))
         {
             table.insert(
                 row.key.clone(),
@@ -207,10 +196,7 @@ pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String,
             continue;
         }
         let (sides, into) = if row.kind == "section" {
-            (
-                Err(Refusal::InvalidTarget),
-                can_place(doc, &dragged, &row.section, None),
-            )
+            (Err(Refusal::InvalidTarget), can_place(doc, &dragged, &row.section, None))
         } else {
             let sides = beside(&dragged, row.parent.as_deref())
                 .and_then(|()| can_place(doc, &dragged, &row.section, row.parent.as_deref()));
@@ -223,23 +209,14 @@ pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String,
         };
         let refusal = match (&sides, &into) {
             (Err(side), Err(inner)) => {
-                let reason = if *side == Refusal::InvalidTarget {
-                    *inner
-                } else {
-                    *side
-                };
+                let reason = if *side == Refusal::InvalidTarget { *inner } else { *side };
                 Some(reason.as_str().to_string())
             }
             _ => None,
         };
         table.insert(
             row.key.clone(),
-            Acceptance {
-                before: sides.is_ok(),
-                into: into.is_ok(),
-                after: sides.is_ok(),
-                refusal,
-            },
+            Acceptance { before: sides.is_ok(), into: into.is_ok(), after: sides.is_ok(), refusal },
         );
     }
     table

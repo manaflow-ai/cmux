@@ -76,9 +76,7 @@ pub fn rows(sections: &[Section], indent: u32) -> Vec<TreeRow> {
                     })
                     .collect();
                 out.extend(
-                    container(&members, &section.id, Some(&group.id), indent)
-                        .into_iter()
-                        .flatten(),
+                    container(&members, &section.id, Some(&group.id), indent).into_iter().flatten(),
                 );
             }
         }
@@ -104,13 +102,8 @@ fn container(
     let Nesting { depth, end } = nesting(links, &parents(links));
     let shown: Vec<Option<usize>> = depth.iter().map(|d| d.map(|d| d.min(MAX_DEPTH))).collect();
     // A row under a collapsed shown row is hidden.
-    let collapsed = |at: usize| {
-        links
-            .get(at)
-            .copied()
-            .flatten()
-            .is_some_and(|ws| ws.collapsed_children)
-    };
+    let collapsed =
+        |at: usize| links.get(at).copied().flatten().is_some_and(|ws| ws.collapsed_children);
     let mut hidden = vec![false; count];
     let mut hide_until = 0;
     for (at, flag) in hidden.iter_mut().enumerate() {
@@ -133,14 +126,12 @@ fn container(
             && let Some(row_guides) = guides.get_mut(at)
         {
             *row_guides = (1..=d)
-                .map(
-                    |column| match (column == d, follows.get(column).copied().unwrap_or(false)) {
-                        (true, true) => Guide::Branch,
-                        (true, false) => Guide::End,
-                        (false, true) => Guide::Line,
-                        (false, false) => Guide::None,
-                    },
-                )
+                .map(|column| match (column == d, follows.get(column).copied().unwrap_or(false)) {
+                    (true, true) => Guide::Branch,
+                    (true, false) => Guide::End,
+                    (false, true) => Guide::Line,
+                    (false, false) => Guide::None,
+                })
                 .collect();
         }
         for (column, flag) in follows.iter_mut().enumerate().skip(d) {

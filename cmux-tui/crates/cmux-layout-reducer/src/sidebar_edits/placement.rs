@@ -16,26 +16,15 @@ use std::collections::{HashMap, HashSet};
 /// list yet (a new one whose own placement is in flight) is no anchor:
 /// placing before it once sent quick Cmd-N presses to the bottom.
 pub fn global_index(local_index: i64, local: &[String], global: &[String]) -> i64 {
-    let slot = usize::try_from(local_index.max(0))
-        .unwrap_or(usize::MAX)
-        .min(local.len());
+    let slot = usize::try_from(local_index.max(0)).unwrap_or(usize::MAX).min(local.len());
     let mut position: HashMap<&str, usize> = HashMap::with_capacity(global.len());
     for (index, key) in global.iter().enumerate() {
         position.entry(key.as_str()).or_insert(index);
     }
-    if let Some(anchor) = local
-        .iter()
-        .skip(slot)
-        .find_map(|key| position.get(key.as_str()))
-    {
+    if let Some(anchor) = local.iter().skip(slot).find_map(|key| position.get(key.as_str())) {
         return wire(*anchor);
     }
-    if let Some(index) = local
-        .iter()
-        .take(slot)
-        .rev()
-        .find_map(|key| position.get(key.as_str()))
-    {
+    if let Some(index) = local.iter().take(slot).rev().find_map(|key| position.get(key.as_str())) {
         return wire(index.saturating_add(1));
     }
     wire(global.len())
@@ -67,28 +56,18 @@ pub fn personal_placements(
 ) -> Vec<PersonalPlacement> {
     let mut rowed = rowed.to_vec();
     let mut positioned: HashSet<String> = rowed.iter().cloned().collect();
-    let slot = usize::try_from(local_index.max(0))
-        .unwrap_or(usize::MAX)
-        .min(shown.len());
+    let slot = usize::try_from(local_index.max(0)).unwrap_or(usize::MAX).min(shown.len());
     let mut plan = Vec::new();
     for key in shown.iter().take(slot) {
         if positioned.insert(key.clone()) {
-            plan.push(PersonalPlacement {
-                key: key.clone(),
-                index: wire(rowed.len()),
-            });
+            plan.push(PersonalPlacement { key: key.clone(), index: wire(rowed.len()) });
             rowed.push(key.clone());
         }
     }
     let index = global_index(wire(slot), shown, &rowed);
-    plan.extend(
-        moving
-            .iter()
-            .enumerate()
-            .map(|(offset, key)| PersonalPlacement {
-                key: key.clone(),
-                index: index.saturating_add(wire(offset)),
-            }),
-    );
+    plan.extend(moving.iter().enumerate().map(|(offset, key)| PersonalPlacement {
+        key: key.clone(),
+        index: index.saturating_add(wire(offset)),
+    }));
     plan
 }

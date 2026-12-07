@@ -65,10 +65,8 @@ pub(crate) fn touched(
         if same_place {
             continue;
         }
-        let places = [
-            now.map(|item| item.section.as_str()),
-            old.as_ref().map(|item| item.section.as_str()),
-        ];
+        let places =
+            [now.map(|item| item.section.as_str()), old.as_ref().map(|item| item.section.as_str())];
         for section in places.into_iter().flatten() {
             for child in doc.list(section, Some(id.as_str())) {
                 check_item(doc, child)?;
@@ -203,13 +201,7 @@ pub fn diff(before: &Doc, after: &Doc) -> Changes {
 
 /// `title` cut to the document limit (old stores allow longer names).
 pub fn fit_title(title: &str) -> String {
-    title
-        .trim()
-        .chars()
-        .take(MAX_TITLE_CHARS)
-        .collect::<String>()
-        .trim_end()
-        .to_string()
+    title.trim().chars().take(MAX_TITLE_CHARS).collect::<String>().trim_end().to_string()
 }
 
 /// Make a document read from old or stored data pass [`check`], so one bad
@@ -259,19 +251,14 @@ pub fn repair(doc: &mut Doc) -> bool {
             section.host_group = false;
         }
     }
-    if sections
-        .iter()
-        .any(|section| !order_key::is_valid(&section.order))
-    {
+    if sections.iter().any(|section| !order_key::is_valid(&section.order)) {
         let keys = order_key::spread(sections.len());
         for (section, key) in sections.iter_mut().zip(keys) {
             section.order = key;
         }
     }
-    let kinds: HashMap<String, SectionKind> = sections
-        .iter()
-        .map(|s| (s.id.clone(), s.kind.clone()))
-        .collect();
+    let kinds: HashMap<String, SectionKind> =
+        sections.iter().map(|s| (s.id.clone(), s.kind.clone())).collect();
     let mut refs: HashSet<(String, String)> = HashSet::new();
     items.retain(|item| {
         let Some(kind) = kinds.get(&item.section) else {
@@ -282,8 +269,7 @@ pub fn repair(doc: &mut Doc) -> bool {
         }
         match item.body.workspace() {
             Some(reference) => {
-                kind.machine()
-                    .is_none_or(|machine| machine == reference.session_id)
+                kind.machine().is_none_or(|machine| machine == reference.session_id)
                     && refs.insert((reference.session_id.clone(), reference.workspace_id.clone()))
             }
             None => true,
@@ -297,11 +283,7 @@ pub fn repair(doc: &mut Doc) -> bool {
     for item in &mut items {
         if let Body::Group { name, .. } = &mut item.body {
             let fitted = fit_title(name);
-            *name = if fitted.is_empty() {
-                "Group".into()
-            } else {
-                fitted
-            };
+            *name = if fitted.is_empty() { "Group".into() } else { fitted };
         }
         if item.span.is_some_and(|span| !(1..=12).contains(&span)) {
             item.span = None;
@@ -316,10 +298,8 @@ pub fn repair(doc: &mut Doc) -> bool {
     lift_deep_or_cyclic_groups(&mut items);
     // The top-level group of each grouped item, then one machine per tree:
     // a workspace that disagrees with its tree's first one is lifted out.
-    let parent_of: HashMap<String, Option<String>> = items
-        .iter()
-        .map(|item| (item.id.clone(), item.parent.clone()))
-        .collect();
+    let parent_of: HashMap<String, Option<String>> =
+        items.iter().map(|item| (item.id.clone(), item.parent.clone())).collect();
     let root_of = |id: &str| -> String {
         let mut current = id.to_string();
         for _ in 0..=MAX_GROUP_DEPTH {
@@ -336,9 +316,7 @@ pub fn repair(doc: &mut Doc) -> bool {
             continue;
         };
         let root = root_of(&item.id);
-        if *group_machine
-            .entry(root)
-            .or_insert_with(|| reference.session_id.clone())
+        if *group_machine.entry(root).or_insert_with(|| reference.session_id.clone())
             != reference.session_id
         {
             item.parent = None;
@@ -356,26 +334,16 @@ pub fn repair(doc: &mut Doc) -> bool {
     });
     let kept: HashSet<String> = items.iter().map(|item| item.id.clone()).collect();
     for item in &mut items {
-        if item
-            .parent
-            .as_ref()
-            .is_some_and(|parent| !kept.contains(parent))
-        {
+        if item.parent.as_ref().is_some_and(|parent| !kept.contains(parent)) {
             item.parent = None;
         }
     }
     let mut lists: HashMap<(String, Option<String>), Vec<usize>> = HashMap::new();
     for (index, item) in items.iter().enumerate() {
-        lists
-            .entry((item.section.clone(), item.parent.clone()))
-            .or_default()
-            .push(index);
+        lists.entry((item.section.clone(), item.parent.clone())).or_default().push(index);
     }
     for indexes in lists.values() {
-        if indexes
-            .iter()
-            .any(|&index| !order_key::is_valid(&items[index].order))
-        {
+        if indexes.iter().any(|&index| !order_key::is_valid(&items[index].order)) {
             for (&index, key) in indexes.iter().zip(order_key::spread(indexes.len())) {
                 items[index].order = key;
             }
