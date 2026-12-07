@@ -623,6 +623,8 @@ def main():
 
     # ---- the Mac app ------------------------------------------------------
     mac_bundle, tag, ls_env = step_tag(a.mac_app)
+    acpmux_root, acpmux_why, acpmux_made = choose_acpmux_root(a.hold)
+    os.environ[ACPMUX_ROOT_ENV] = acpmux_root  # every later app_acpmux_root() of this run names it
     # Read before anything is written, so nothing it decides leaves state behind.
     pairs = auto_pairs(a.bundle_id, tag)
     note(f"- pairing: {'the Mac' + chr(39) + 's dev auto-approve, phone ' + a.bundle_id + ' of its tag' if pairs else 'NO dev auto-approve for phone ' + a.bundle_id + ' on this ref (FAIL)'}")
@@ -810,7 +812,8 @@ def main():
             json.dump(settings, f)
         # Every run: the app's agent service refuses a state folder with a writable extended ACL, and an owned
         # worker's step HOME passes one down to each new folder (cmux28, step aead92fb).
-        note(f"- agent service folder: {private_acpmux_root()}")
+        note(f"- agent service folder ({acpmux_why}): "
+             f"{acpmux_root + ' (kept as it is: a hold)' if a.hold else private_acpmux_root()}")
         if read_on_phone:
             install_test_agent_harness()
         # With a session, the explicit file names no account: the app signs in from no file (not even the
@@ -1079,6 +1082,8 @@ def main():
                 collect_acpmux(a.out, tag, rig_started, note, bundle=mac_bundle)
             teardown.end()
             shutil.rmtree(rig, ignore_errors=True)  # the settings and credential files
+            if acpmux_made:
+                shutil.rmtree(acpmux_root, ignore_errors=True)  # choose_acpmux_root's folder of this run
             if read_on_phone:
                 remove_test_agent_harness()
         finally:  # the account's keychains are put back even when a step above fails
@@ -1959,7 +1964,9 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
     # The page's log count is read first: once its workspace is parked, `debug.agent_pane` finds no pane there
     # (it looks only in each window's shown workspace), so neither the chat state nor its log answers until the
     # Mac comes back. The reply is waited for on the app's acpmux instead (`acpmux wait`, the app's own binary).
-    marker = len(((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or [])
+    # The page log's last `seq`, not a position: acp_log answers a window of the last 400 entries.
+    marker = max([e.get("seq", -1) for e in ((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or []]
+                 or [-1])
     pane("send_prompt", pane=pane_id, text="ticking:20:150")
     rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
     done, why = acpmux_wait_reply(mac_app, where, session, "tick19")
@@ -1983,7 +1990,8 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
     rpc("action.run", {"action": "tab.focus", "origin": "script", "focus": True, "target": f"tab:{tab.get('id')}",
                        "args": {}}, timeout=60)
     def log_after():
-        return (((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or [])[marker:]
+        return [e for e in ((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or []
+                if isinstance(e.get("seq"), int) and e["seq"] > marker]
 
     # The page's return: its `_acpmux/view` answer comes in, then the since line is drawn or not.
     wait_for(lambda: any("_acpmux/view" in str(e.get("method") or "") and e.get("dir") == "in" for e in log_after()),
@@ -3332,8 +3340,58 @@ def app_acpmux_root(environ=None):
     to 16, 2026-12-06). One root makes them one daemon, as on a person's Mac, where HOME is the account's.
     """
     environ = os.environ if environ is None else environ
+    if environ.get(ACPMUX_ROOT_ENV):  # choose_acpmux_root's pick for this run
+        return environ[ACPMUX_ROOT_ENV]
     home = environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
     return os.path.join(home, ".acpmux")
+
+
+ACPMUX_ROOT_ENV = "CMUX_PAIR_E2E_ACPMUX_ROOT"
+# The rights acpmux's `refuse_writable_extended_acl` (config.rs) refuses in an ACL entry that allows them.
+ACL_WRITE_RIGHTS = ("write", "append", "add_file", "add_subdirectory", "delete", "delete_child", "writeattr",
+                    "writeextattr", "writesecurity", "chown")
+
+
+def writable_acl_ancestor(path, run=subprocess.run):
+    """The first existing folder at or above `path` whose extended ACL allows a write (`ls -lde`), or None. acpmux checks
+    each ancestor of a state folder for one (config.rs `validate_private_state_ancestors`) and refuses to start."""
+    probe = os.path.abspath(path)
+    while not os.path.lexists(probe) and probe != os.path.dirname(probe):
+        probe = os.path.dirname(probe)
+    folders = []
+    while True:
+        folders.append(probe)
+        if probe == os.path.dirname(probe):
+            break
+        probe = os.path.dirname(probe)
+    for folder in folders:
+        listed = run(["/bin/ls", "-lde", folder], capture_output=True, text=True)
+        for line in (listed.stdout or "").splitlines()[1:]:
+            words = set(re.split(r"[\s:,]+", line.strip().lower()))
+            if "allow" in words and words & set(ACL_WRITE_RIGHTS):
+                return folder
+    return None
+
+
+def choose_acpmux_root(hold, run=subprocess.run, platform=None, environ=None, mkdtemp=tempfile.mkdtemp):
+    """(root, why, made): the acpmux root this run's Mac app gets (CMUX_NEXT_ACPMUX_ROOT; the app hands its daemon
+    ACPMUX_HOME below it, so both use the one root). HOME's `.acpmux` (app_acpmux_root), unless a folder at or above
+    it holds a writable extended ACL: acpmux refuses every state folder below such a folder, and no clearing below
+    HOME removes an entry HOME itself holds. An owned worker's step HOME has one (cmux28, step aead92fb:
+    `.acpmux/builds has a writable extended ACL`, the daemon exited before it was ready ten times, and the app's
+    start cap said "it stopped too often"); that run then gets a new 0700 folder under /private/tmp (`made`: the
+    rig removes it). A hold keeps HOME's root: its pairs share it across holds."""
+    environ = os.environ if environ is None else environ
+    platform = sys.platform if platform is None else platform
+    home_root = app_acpmux_root({k: v for k, v in environ.items() if k != ACPMUX_ROOT_ENV})
+    if hold or platform != "darwin":
+        return home_root, "HOME's", False
+    blocked = writable_acl_ancestor(home_root, run=run)
+    if not blocked:
+        return home_root, "HOME's (no writable ACL at or above it)", False
+    root = mkdtemp(prefix="pair-acpmux-", dir="/private/tmp")
+    os.chmod(root, 0o700)
+    return root, f"a new private folder: {blocked} has a writable extended ACL", True
 
 
 def private_acpmux_root(root=None, run=subprocess.run, platform=None):
@@ -3350,12 +3408,12 @@ def private_acpmux_root(root=None, run=subprocess.run, platform=None):
     os.chmod(root, 0o700)
     if platform != "darwin":
         return f"{root} (0700)"
-    listed = run(["/bin/ls", "-lde", root], capture_output=True, text=True)
-    had = len([l for l in (listed.stdout or "").splitlines()[1:] if l.strip()])
+    listed = run(["/bin/ls", "-lRde", root], capture_output=True, text=True)
+    had = len([l for l in (listed.stdout or "").splitlines() if re.match(r"\s*\d+: ", l)])
     cleared = run(["/bin/chmod", "-R", "-N", root], capture_output=True, text=True)
     if cleared.returncode != 0:
         return f"{root} (0700; its extended ACL could not be removed: {(cleared.stderr or '').strip()[:200]})"
-    return f"{root} (0700, {had} inherited ACL entr{'y' if had == 1 else 'ies'} removed)" if had else f"{root} (0700, no ACL)"
+    return f"{root} (0700, {had} ACL entr{'y' if had == 1 else 'ies'} removed)" if had else f"{root} (0700, no ACL)"
 
 
 def acpmux_wait_reply(mac_app, where, session, text, timeout=120):
@@ -3389,7 +3447,8 @@ def acpmux_daemon_logs(root=None, bundle=None, home=None):
     if home:
         found += glob.glob(os.path.join(home, "daemon.log"))
     if bundle:
-        found += glob.glob(os.path.join(glob.escape(os.path.join(root, "builds", bundle)) + "*", "daemon.log"))
+        base = glob.escape(os.path.join(root, "builds", bundle))
+        found += glob.glob(os.path.join(base, "daemon.log")) + glob.glob(os.path.join(base + "--*", "daemon.log"))
     return sorted(set(found), key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
 
 

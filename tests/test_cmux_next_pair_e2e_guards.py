@@ -455,7 +455,7 @@ class ReadOnPhoneAgentServiceEvidence(unittest.TestCase):
             import os
             shared = Path(root, "daemon.log")
             build = Path(root, "builds", "com.x.debug.iospair.1", "daemon.log")
-            other = Path(root, "builds", "com.x.debug.iospair.2", "daemon.log")
+            other = Path(root, "builds", "com.x.debug.iospair.10", "daemon.log")
             for path in (build, other):
                 path.parent.mkdir(parents=True)
             shared.write_text("old start\n")
@@ -494,7 +494,8 @@ class ReadOnPhoneAgentServiceEvidence(unittest.TestCase):
         # always failed, and the log marker read there was 0 (review of #76754).
         source = inspect.getsource(PAIR.read_on_phone_leg)
         leave = source.index('"workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})\n    done, why')
-        self.assertLess(source.index("marker = len("), leave)
+        self.assertLess(source.index("marker = max("), leave)
+        self.assertIn("e[\"seq\"] > marker", source)
         self.assertIn('acpmux_wait_reply(mac_app, where, session, "tick19")', source)
         self.assertNotIn('"tick19" in str((chat()', source)
 
@@ -529,7 +530,7 @@ class PrivateAcpmuxRoot(unittest.TestCase):
 
         def run(argv, **_):
             calls.append(argv)
-            out = "drwx------+ 2 u g 64 .acpmux\n 0: group:everyone allow add_file,add_subdirectory,file_inherit\n" \
+            out = ".acpmux:\ndrwx------+ 2 u g 64 .acpmux\n 0: group:everyone allow add_file,add_subdirectory,file_inherit\n" \
                 if argv[0] == "/bin/ls" else ""
             return subprocess.CompletedProcess(argv, 0, out, "")
 
@@ -539,7 +540,7 @@ class PrivateAcpmuxRoot(unittest.TestCase):
             said = PAIR.private_acpmux_root(root, run=run, platform="darwin")
             self.assertEqual(os.stat(root).st_mode & 0o777, 0o700)
         self.assertIn(["/bin/chmod", "-R", "-N", root], calls)
-        self.assertIn("1 inherited ACL entry removed", said)
+        self.assertIn("1 ACL entry removed", said)
 
     def test_a_failed_removal_is_said(self):
         def run(argv, **_):
@@ -548,6 +549,47 @@ class PrivateAcpmuxRoot(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             said = PAIR.private_acpmux_root(str(Path(home, ".acpmux")), run=run, platform="darwin")
         self.assertIn("could not be removed: Operation not permitted", said)
+
+    def test_an_acl_above_home_moves_the_root_out_of_that_tree(self):
+        # acpmux checks every ancestor of its state folder; the step HOME itself held the entry (cmux28, aead92fb).
+        import os
+
+        with tempfile.TemporaryDirectory() as work:
+            home = os.path.join(os.path.realpath(work), "steps", "9", "home")
+            os.makedirs(home)
+
+            def run(argv, **_):
+                out = "drwxr-xr-x+ 3 u g 96 home\n 0: group:everyone inherited allow add_file,add_subdirectory\n" \
+                    if argv[-1] == home else "drwxr-xr-x 3 u g 96 x\n"
+                return subprocess.CompletedProcess(argv, 0, out, "")
+
+            made = []
+
+            def mkdtemp(prefix, dir):
+                made.append((prefix, dir))
+                return tempfile.mkdtemp(prefix=prefix, dir=work)
+
+            env = {"HOME": home}
+            self.assertEqual(PAIR.writable_acl_ancestor(os.path.join(home, ".acpmux"), run=run), home)
+            root, why, owned = PAIR.choose_acpmux_root(False, run=run, platform="darwin", environ=env, mkdtemp=mkdtemp)
+            self.assertTrue(owned)
+            self.assertEqual(made, [("pair-acpmux-", "/private/tmp")])
+            self.assertIn(f"{home} has a writable extended ACL", why)
+            self.assertEqual(os.stat(root).st_mode & 0o777, 0o700)
+            # No ACL: HOME's root, as before; a hold always keeps HOME's.
+            clean = lambda argv, **_: subprocess.CompletedProcess(argv, 0, "drwx------ 2 u g 64 x\n", "")
+            got = PAIR.choose_acpmux_root(False, run=clean, platform="darwin", environ=env)
+            self.assertEqual((got[0], got[2]), (os.path.join(home, ".acpmux"), False))
+            got = PAIR.choose_acpmux_root(True, run=run, platform="darwin", environ=env)
+            self.assertEqual((got[0], got[2]), (os.path.join(home, ".acpmux"), False))
+
+    def test_the_chosen_root_is_what_every_later_lookup_names(self):
+        self.assertEqual(PAIR.app_acpmux_root({"HOME": "/h", PAIR.ACPMUX_ROOT_ENV: "/private/tmp/pair-acpmux-1"}),
+                         "/private/tmp/pair-acpmux-1")
+        source = inspect.getsource(PAIR.main)
+        self.assertLess(source.index("os.environ[ACPMUX_ROOT_ENV] = acpmux_root"),
+                        source.index("CMUX_NEXT_ACPMUX_ROOT=app_acpmux_root()"))
+        self.assertIn("shutil.rmtree(acpmux_root, ignore_errors=True)", source)
 
     def test_the_rig_does_it_before_the_app_starts(self):
         source = inspect.getsource(PAIR.main)
