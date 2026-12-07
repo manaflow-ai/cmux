@@ -31,6 +31,9 @@ public final class BrowserSharedStores {
     /// Pages' screen shares in the Screen Sharing helper (the Chromium engine's, ``CEFPageCapture``); in memory-only
     /// stores it has no helper, and pages capture in cmux's process.
     package let pageCapture: CEFPageCapture
+    /// macOS's one-time code list under a page's code field, one for both engines' pages: the system
+    /// shows one list for the whole app (``SystemOneTimeCodeList``).
+    let oneTimeCodes = SystemOneTimeCodeList()
 
     /// Stores over `offTheRecord`.
     ///
