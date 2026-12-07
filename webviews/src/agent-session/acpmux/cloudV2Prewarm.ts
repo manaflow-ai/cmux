@@ -1,16 +1,22 @@
-/// Cloud v2: a standby machine while the person writes a Cloud draft, so the start that follows answers in
-/// seconds. The first Cloud does the same from the same trigger (cloudComposeReservation.ts `typed`, the host's
-/// `cloud.reserve`); with Cloud v2 on the machine is the bridge's to ask for (`cloud_prewarm <size>:<agent>`,
-/// cloud-ts/apps/cmux-bridge/src/prewarm.ts), and the backend decides whether it makes one.
+/// Cloud v2: a standby machine while the person opens or writes a Cloud draft, so the start that follows answers in
+/// seconds. The first Cloud does the same (`cloudComposeReservation.ts`, the host's `cloud.reserve`); with Cloud v2
+/// on, the machine is the bridge's to ask for (`cloud_prewarm <size>:<agent>`,
+/// cloud-ts/apps/cmux-bridge/src/prewarm.ts), and the backend decides whether it makes one (and caps unused draft
+/// standbys server-side so idle drafts never leak VMs).
 ///
-/// A hint: nothing waits for it, nothing is shown for it, and a refusal is the start's to say. Only typing asks
-/// (never a menu or a composer that merely opened), only for a new machine (a pick of one of the person's own
-/// machines needs none), and one target at most every CLOUD_V2_PREWARM_EVERY_MS: the backend keeps a standby ten
-/// minutes and a repeat renews it.
+/// A hint: nothing waits for it, nothing is shown for it, and a refusal is the start's to say. Only for a new
+/// machine (a pick of one of the person's own machines needs none), and one target at most every
+/// CLOUD_V2_PREWARM_EVERY_MS: the backend keeps a standby ten minutes and a repeat renews it.
+///
+/// Trigger hierarchy (`opened` < `focused` < `typed`):
+/// - Opening or switching to a Cloud draft (`opened`) starts warming immediately before the person types.
+/// - Focusing the composer (`focused`) or typing (`typed`) deduplicates against an in-flight or succeeded warm,
+///   and retries right away if a lower-trigger attempt failed (e.g. `opened` ran on a fresh tab before any webview
+///   click gesture existed). Repeated failures at the same trigger level are throttled by CLOUD_V2_PREWARM_RETRY_MS.
 
 /// Half the backend's hold, so a draft still being written keeps its standby.
 export const CLOUD_V2_PREWARM_EVERY_MS = 5 * 60_000;
-/// After an ask that failed (the bridge not up yet, no gesture left): the next keystroke may try again after this.
+/// After an ask that failed (the bridge not up yet, no gesture left): the same trigger may try again after this.
 export const CLOUD_V2_PREWARM_RETRY_MS = 30_000;
 
 /// How long the ask's hidden session is kept after the bridge answered: the bridge answers at once and only then
@@ -32,25 +38,33 @@ export function cloudV2PrewarmValue(target: CloudV2PrewarmTarget): string {
   return `${target.size ?? ""}:${target.agent ?? ""}`;
 }
 
+const TRIGGER_OPENED = 0;
+const TRIGGER_FOCUSED = 1;
+const TRIGGER_TYPED = 2;
+type Trigger = typeof TRIGGER_OPENED | typeof TRIGGER_FOCUSED | typeof TRIGGER_TYPED;
+
 export class CloudV2Prewarm {
-  private last?: { value: string; at: number; pending: boolean; failed: boolean };
+  private last?: { value: string; at: number; pending: boolean; failed: boolean; trigger: Trigger };
 
   constructor(
     private readonly port: CloudV2PrewarmPort,
     private readonly now: () => number = Date.now,
   ) {}
 
-  /// The person typed `text` in a Cloud draft that would start on a new machine of `target`.
-  typed(text: string, target: CloudV2PrewarmTarget): void {
-    if (!text.trim() || !this.port.on()) return;
+  private warm(target: CloudV2PrewarmTarget, trigger: Trigger): void {
+    if (!this.port.on()) return;
     const value = cloudV2PrewarmValue(target);
     const at = this.now();
     const last = this.last;
     if (last && last.value === value) {
       if (last.pending) return;
-      if (at - last.at < (last.failed ? CLOUD_V2_PREWARM_RETRY_MS : CLOUD_V2_PREWARM_EVERY_MS)) return;
+      if (!last.failed) {
+        if (at - last.at < CLOUD_V2_PREWARM_EVERY_MS) return;
+      } else if (trigger <= last.trigger && at - last.at < CLOUD_V2_PREWARM_RETRY_MS) {
+        return;
+      }
     }
-    const attempt = { value, at, pending: true, failed: false };
+    const attempt = { value, at, pending: true, failed: false, trigger };
     this.last = attempt;
     let asked: Promise<unknown>;
     try {
@@ -67,6 +81,22 @@ export class CloudV2Prewarm {
         attempt.failed = true;
       },
     );
+  }
+
+  /// A visible Cloud draft opened, switched to Cloud, or changed its size/agent target: start warming right away.
+  opened(target: CloudV2PrewarmTarget | false): void {
+    if (target) this.warm(target, TRIGGER_OPENED);
+  }
+
+  /// The person focused/clicked the composer in a Cloud draft: warms immediately (and retries if `opened` had no gesture).
+  focused(target: CloudV2PrewarmTarget | false): void {
+    if (target) this.warm(target, TRIGGER_FOCUSED);
+  }
+
+  /// The person typed `text` in a Cloud draft that would start on a new machine of `target`.
+  typed(text: string, target: CloudV2PrewarmTarget): void {
+    if (!text.trim()) return;
+    this.warm(target, TRIGGER_TYPED);
   }
 
   /// A key in the composer, whatever chat it shows: `target` is the Cloud draft's new machine, false when the

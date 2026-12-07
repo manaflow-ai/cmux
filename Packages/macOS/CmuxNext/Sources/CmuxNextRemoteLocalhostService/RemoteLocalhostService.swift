@@ -103,7 +103,7 @@ public final class RemoteLocalhostService {
     /// then cmux.json `browser.remoteLocalhost*`.
     public func isEnabled(workspace id: String?) -> Bool {
         if let id, let address = machines.personalAddress(ofWorkspace: id),
-           let choice = machines.local.store.personal.workspace(session: address.session, key: address.key)?.remoteLocalhost {
+           let choice = machines.local.store.personal.choices(session: address.session, key: address.key)?.remoteLocalhost {
             return choice
         }
         return setting.isEnabled(workspace: id)

@@ -192,14 +192,14 @@ nonisolated struct CloudBrowserEgressTests {
 // MARK: Fakes
 
 /// True on the first call only.
-private final class Once: @unchecked Sendable {
+private nonisolated final class Once: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
     func first() -> Bool { lock.withLock { defer { done = true }; return !done } }
 }
 
 /// A machine that answers every tunnel with a fixed "cloud" response, recording the hosts asked for.
-private final class RecordingOpener: LoopbackTunnelOpening, @unchecked Sendable {
+private nonisolated final class RecordingOpener: LoopbackTunnelOpening, @unchecked Sendable {
     private let lock = NSLock()
     private var asked: [String] = []
     private let holdsOpen: Bool
@@ -214,7 +214,7 @@ private final class RecordingOpener: LoopbackTunnelOpening, @unchecked Sendable 
     }
 }
 
-private final class FixedTunnel: LoopbackTunnel, @unchecked Sendable {
+private nonisolated final class FixedTunnel: LoopbackTunnel, @unchecked Sendable {
     let events: AsyncStream<LoopbackTunnelEvent>
     private let continuation: AsyncStream<LoopbackTunnelEvent>.Continuation
     private let reply: Data?
@@ -243,7 +243,7 @@ private final class FixedTunnel: LoopbackTunnel, @unchecked Sendable {
 }
 
 /// Thread-safe counter for test listeners.
-private final class Counter: @unchecked Sendable {
+private nonisolated final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var n = 0
     func bump() { lock.withLock { n += 1 } }
@@ -252,7 +252,7 @@ private final class Counter: @unchecked Sendable {
 
 /// The proxy's credential listener with a fake machine, and an HTTP server on this Mac's loopback. `rebind.example`
 /// resolves to that loopback (DNS rebinding toward this Mac).
-private final class Harness: @unchecked Sendable {
+private nonisolated final class Harness: @unchecked Sendable {
     let proxy: RemoteLocalhostProxy
     let opener = RecordingOpener()
     let server: NWListener
