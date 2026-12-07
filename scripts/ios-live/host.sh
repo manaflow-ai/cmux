@@ -2614,7 +2614,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     if [[ "${IOS_LIVE_LOCKED:-}" != "$drive_lock" ]]; then with_lock wait "$drive_lock" bash "$self" pair-up "$@"; fi
     t0=$(now_ms); tag="$(pair_tag "$pair")"
     base="$(checkout "$ref" "$patch")"; pick_xcode; ensure_xcodegen; keep_pair_runtimes || true
-    build_ffi; gen_project; build_app; ensure_device --model; t1=$(now_ms)
+    build_ffi; gen_project; build_app; ensure_device; t1=$(now_ms)
     (ensure_axe_set) || echo "ios-live: the device-set AXe is missing; pair tap/tree/type build it at first use" >&2
     state_set base="$base" patch="${patch:+$(shasum -a 256 "$patch" | cut -c1-12)}" owner="$owner" udid="$udid" \
       bundle_id="$bundle_id" app="$app" build_kind=plain last_kind=pair-up phone_build_ms=$((t1-t0)) >/dev/null
@@ -2641,6 +2641,10 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     fi
     state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= heal_base= \
       mac_build_ms=$(( $(now_ms) - t1 )) total_ms=$(( $(now_ms) - t0 )) >/dev/null
+    # The phone of another model or runtime is made again only here, as the hold restarts and pairs it. Made before
+    # the Mac build, it left the running hold paired to a deleted phone, the new one without the app, and `pair list`
+    # saying up, for the whole build (cmux25/1, 2026-12-07 01:44Z-02:3xZ).
+    ensure_device --model; state_set udid="$udid" >/dev/null
     bash "$self" pair-install
     cat "$root/state.json" ;;
   _pair-mac-build)  # _pair-mac-build TAG: the tagged DEBUG Mac app into mac-dd/ (incremental after the first)
