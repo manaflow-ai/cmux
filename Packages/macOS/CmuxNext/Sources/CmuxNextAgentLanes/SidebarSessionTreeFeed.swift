@@ -119,6 +119,8 @@ public final class SidebarSessionTreeFeed {
                     pass.lanesLive = false
                     return pass
                 }
+                // Every listed workspace is walked below (``ObservationWork`` counts them for a test).
+                ObservationWork.visited(listed.count, "SidebarSessionTree.pass")
                 // Each local session's links only (`AgentLaneStore.links(_:)`): an agent's new step or state passes nothing
                 // again; with the badges on this pass ran over every workspace on every agent event.
                 let chats = listed.map { ($0.id, $0.refs) }
