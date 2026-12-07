@@ -289,6 +289,8 @@ pub struct Gateway {
 #[derive(Default)]
 struct Shared {
     by_shape: Mutex<HashMap<String, (Instant, Answers)>>,
+    /// The starts under way ([`one_start`]).
+    starts: one_start::Starts,
 }
 
 /// How long another chat's answers stand for a new chat's ([`Shared`]): a list can change
@@ -873,7 +875,7 @@ impl Gateway {
         else {
             return;
         };
-        if chat.has_start_list() {
+        if chat.has_start_list() || chat.prestart_covered() {
             return;
         }
         let scope = chat.scope.clone();
@@ -1061,18 +1063,6 @@ impl Chat {
             shared: gateway.shared.clone(),
             list_gen: AtomicU64::new(0),
         }
-    }
-
-    /// Its launch with its session id taken out, and the binary's [`stamp`]: chats of one shape
-    /// start the same server but for the session ([`Shared`]).
-    fn shape(&self, launch: &Launch) -> String {
-        let mut text = serde_json::to_string(launch).unwrap_or_default();
-        // Each chat's own secrets: equal launches differ only by them and by the session id.
-        for secret in launch_secrets(launch, &self.id) {
-            text = text.replace(&secret, TOKEN_MARK);
-        }
-        let shape = if self.id.is_empty() { text } else { text.replace(&self.id, SESSION_MARK) };
-        format!("{}\n{shape}", stamp(launch))
     }
 
     /// What a shared answer for `method` asked with `params` is matched on: the params, and for
@@ -1774,12 +1764,17 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
         let _ = crate::agent_tools::write_private(&chat.file, &bytes);
     }
     let params = message.get("params").cloned().unwrap_or(Value::Null);
+    // Held to the end: the answer is shared before the chats waiting for it go on.
+    let mut _lead = None;
     if method == "ping" || answered_from_kept(&method) {
         let kept =
-            if method == "ping" { Some(json!({})) } else { chat.start_answer(&method, &params) };
-        if let Some(result) = kept {
-            asked.note(&chat.id, "cmux", "kept", Some(&result));
-            return Reply::Json(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+            if method == "ping" { Ok(json!({})) } else { chat.one_start(&method, &params).await };
+        match kept {
+            Ok(result) => {
+                asked.note(&chat.id, "cmux", "kept", Some(&result));
+                return Reply::Json(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+            }
+            Err(lead) => _lead = lead,
         }
     }
     let list_gen = chat.list_gen.load(Ordering::SeqCst);
@@ -1941,6 +1936,8 @@ fn valid_session(s: &str) -> bool {
 
 #[path = "mcp_gateway_hex.rs"]
 mod hex;
+#[path = "mcp_gateway_one_start.rs"]
+mod one_start;
 #[path = "mcp_gateway_per_server.rs"]
 mod per_server;
 pub(crate) use per_server::for_server;
@@ -1949,6 +1946,9 @@ pub(crate) use per_server::for_server;
 mod pool_route;
 use hex::{decode_hex, encode_hex};
 
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "mcp_gateway_one_start_tests.rs"]
+mod one_start_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "mcp_gateway_tests.rs"]
 mod tests;
