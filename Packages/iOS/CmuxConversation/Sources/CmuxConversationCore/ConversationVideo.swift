@@ -38,7 +38,8 @@ public struct ConversationVideoInfo: Sendable, Hashable, Codable {
 /// 100 MB a file, and a JPEG poster of at most 2 MB. A video over the file limit is made again once at
 /// 720p (an agent reads a video's frames, not its bit rate); one still over it is refused with a
 /// message that says so, never cut short.
-public enum ConversationVideoPolicy {
+public struct ConversationVideoPolicy {
+    public init() {}
     /// 100 MB (decimal, as the owners count).
     public static let ownerMaxBytes: Int64 = 100_000_000
 
