@@ -1,10 +1,8 @@
-// Cloud options > Environment variables: a quick look at, and quick setup of, the variables a new Cloud chat's
-// machine gets. They live on the Cloud environment the chat starts in (its pick, else a Cloud environment matching
-// the selected folder, else the Default Auto runs in, cloudEnvironmentChoice.ts `autoEnvironment`), the exact same
-// store Settings > Projects & Setup edits. A paste of `.env` text saves plain variables to `env_vars` and
-// key-shaped credentials (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, ...) directly as write-only `set_secrets` (with
-// well-known hosts pre-filled when host-routed secrets are enabled; unknown-host secrets on routed deployments stay
-// out of the save and send the person to Projects & Setup).
+// Cloud options > Environment variables: Vercel-style KEY/VALUE editor synced to the Cloud environment the chat
+// starts in (its explicit pick, else a Cloud environment matching the selected folder/repo, else the Default Auto
+// runs in). Pasting a `.env` into any Key input (or multi-line / blank Value input) fills rows immediately; Save
+// writes plain variables to `env_vars`, key-shaped credentials to write-only `set_secrets` (with well-known hosts
+// pre-filled when host-routed secrets are enabled), and removed secrets to `remove_secrets`.
 
 import {
   secretHosts,
@@ -14,7 +12,7 @@ import {
   type EnvironmentVariable,
   type SecretWrite,
 } from "../../../pages/cloud/environmentModel";
-import { KEY_SHAPED, parseDotenv } from "../../../pages/shared/dotenv";
+import { KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../../../pages/shared/dotenv";
 import { AUTO_ENVIRONMENT, autoEnvironment } from "../cloudEnvironmentChoice";
 
 /// The platform's rule for a variable's name (environmentModel.ts `validateEnvironment`).
@@ -54,6 +52,19 @@ export const KNOWN_SECRET_HOSTS: Readonly<Record<string, string>> = {
   SENTRY_AUTH_TOKEN: "sentry.io",
 };
 
+/// One editable row in the popover's KEY / VALUE table.
+export type QuickEnvRow = {
+  id: string;
+  name: string;
+  value: string;
+  /** True for secrets already stored write-only on the server (empty value keeps the sealed secret). */
+  storedSecret?: boolean;
+};
+
+let nextRowSeq = 0;
+export const quickRowId = () => `envq-${++nextRowSeq}`;
+export const BLANK_ROW_ID = "envq-blank";
+
 /// The selected folder's base name (`/Users/me/cmuxterm-hq/` -> `cmuxterm-hq`).
 export function folderDisplayName(cwd: string | undefined): string | undefined {
   if (!cwd) return undefined;
@@ -63,32 +74,72 @@ export function folderDisplayName(cwd: string | undefined): string | undefined {
   return last || undefined;
 }
 
-/// The Cloud environment whose name matches the selected folder (case-insensitive; personal first).
+/// The Cloud environment whose name matches the selected folder or repo (case-insensitive; personal first).
 export function matchingFolderEnvironment(
   environments: readonly CloudEnvironment[],
   cwd: string | undefined,
+  repo?: string,
 ): CloudEnvironment | undefined {
-  const folder = folderDisplayName(cwd)?.toLowerCase();
-  if (!folder) return undefined;
-  const matches = environments.filter((environment) => environment.name.trim().toLowerCase() === folder);
-  return matches.find((environment) => environment.scope === "personal") ?? matches[0];
+  const candidates = [folderDisplayName(cwd), repo, repo?.split("/").at(-1)]
+    .map((item) => item?.trim().toLowerCase())
+    .filter((item): item is string => !!item);
+  for (const target of candidates) {
+    const matches = environments.filter((environment) => environment.name.trim().toLowerCase() === target);
+    if (matches.length > 0) return matches.find((environment) => environment.scope === "personal") ?? matches[0];
+  }
+  return undefined;
 }
 
 /// The environment the chat starts in: its own pick when the account still has it, else an environment matching
-/// the selected folder (`cwd`), else the Default.
+/// the selected folder/repo, else the Default.
 export function quickEnvironment(
   environments: readonly CloudEnvironment[],
   pick: string | undefined,
   cwd?: string,
+  repo?: string,
 ): CloudEnvironment | undefined {
   if (pick && pick !== AUTO_ENVIRONMENT) {
     const picked = environments.find((environment) => environment.id === pick);
     if (picked) return picked;
   }
-  const matched = matchingFolderEnvironment(environments, cwd);
+  const matched = matchingFolderEnvironment(environments, cwd, repo);
   if (matched) return matched;
   const auto = autoEnvironment(environments);
   return auto ? environments.find((environment) => environment.id === auto.id) : undefined;
+}
+
+/// Builds editable rows from a Cloud environment (plain variables first, then stored write-only secrets).
+export function quickRowsFromEnvironment(environment: CloudEnvironment): QuickEnvRow[] {
+  return [
+    ...environment.env_vars.map((item): QuickEnvRow => ({ id: quickRowId(), name: item.name, value: item.value })),
+    ...environment.secrets.map((item): QuickEnvRow => ({
+      id: quickRowId(),
+      name: item.name,
+      value: "",
+      storedSecret: true,
+    })),
+  ];
+}
+
+/// Merges pasted `.env` pairs into the editable rows at `index` (same Vercel semantics as `EnvironmentFields`).
+export function mergeQuickRows(
+  rows: readonly QuickEnvRow[],
+  index: number,
+  pairs: readonly DotenvPair[],
+  replaceAt: boolean,
+): QuickEnvRow[] {
+  const target = rows[index];
+  const canReplace = replaceAt && !target?.storedSecret;
+  const merged = mergeDotenv(
+    rows,
+    index,
+    pairs,
+    (pair): QuickEnvRow => ({ id: quickRowId(), name: pair.name, value: pair.value }),
+    canReplace,
+  );
+  return merged
+    .filter((row) => row.id !== BLANK_ROW_ID || row.name !== "" || row.value !== "")
+    .map((row) => (row.id === BLANK_ROW_ID ? { ...row, id: quickRowId() } : row));
 }
 
 /// What a paste added: the plain variables (`set`), key-shaped secret pairs (`secretPairs`, plus their `secret`
@@ -126,37 +177,70 @@ export function withPasted(
   return next.map(({ name, value }) => ({ name, value }));
 }
 
-/// Builds a `cloud.environment.update` patch from a quick `.env` paste. Plain variables merge into `env_vars`;
-/// key-shaped credentials route directly into `set_secrets` (auto-filling known hosts when host routing is
-/// enabled, and returning any unknown-host secret names in `heldSecrets` so the panel can point to Projects & Setup).
-export function buildQuickPastePatch(
-  environment: CloudEnvironment,
-  paste: QuickPaste,
-): { patch: EnvironmentPatch; heldSecrets: string[] } {
-  const routes = secretRoutesSupported(environment);
-  const patch: EnvironmentPatch = {};
-  const setSecrets: SecretWrite[] = [];
-  const heldSecrets: string[] = [];
+export type QuickDraftBuild = {
+  patch: EnvironmentPatch;
+  hasChanges: boolean;
+  invalid: string[];
+  heldSecrets: string[];
+};
 
-  for (const entry of paste.secretPairs) {
-    if (routes) {
-      const known = KNOWN_SECRET_HOSTS[entry.name];
-      const hosts = known ? secretHosts(known) : [];
-      if (hosts.length > 0) setSecrets.push({ name: entry.name, value: entry.value, hosts });
-      else heldSecrets.push(entry.name);
+/// Computes the `cloud.environment.update` patch from the editable KEY / VALUE rows.
+export function buildQuickDraftPatch(
+  environment: CloudEnvironment,
+  draftRows: readonly QuickEnvRow[],
+): QuickDraftBuild {
+  const routes = secretRoutesSupported(environment);
+  const invalid: string[] = [];
+  const heldSecrets: string[] = [];
+  const nonEmpty = draftRows.filter((row) => row.name.trim() !== "" || row.value !== "");
+
+  // Deduplicate by trimmed name (last row wins, matching dotenv semantics).
+  const ordered = new Map<string, QuickEnvRow>();
+  for (const row of nonEmpty) {
+    const name = row.name.trim();
+    if (!NAME.test(name)) {
+      if (name) invalid.push(name);
+      else invalid.push("(empty)");
+      continue;
+    }
+    ordered.delete(name);
+    ordered.set(name, { ...row, name });
+  }
+
+  const nextEnvVars: EnvironmentVariable[] = [];
+  const setSecrets: SecretWrite[] = [];
+  const keptSecretNames = new Set<string>();
+
+  for (const [name, row] of ordered) {
+    const isSecret = row.storedSecret === true || KEY_SHAPED.test(name);
+    if (isSecret) {
+      keptSecretNames.add(name);
+      if (row.storedSecret && row.value === "") continue;
+      if (row.value === "") continue;
+      if (routes) {
+        const known = KNOWN_SECRET_HOSTS[name];
+        const hosts = known ? secretHosts(known) : [];
+        if (hosts.length > 0) setSecrets.push({ name, value: row.value, hosts });
+        else heldSecrets.push(name);
+      } else {
+        setSecrets.push({ name, value: row.value });
+      }
     } else {
-      setSecrets.push({ name: entry.name, value: entry.value });
+      nextEnvVars.push({ name, value: row.value });
     }
   }
 
-  const savedSecretNames = new Set(setSecrets.map((entry) => entry.name));
-  if (paste.set.length > 0 || environment.env_vars.some((item) => savedSecretNames.has(item.name))) {
-    const base = environment.env_vars.filter((item) => !savedSecretNames.has(item.name));
-    patch.env_vars = withPasted(base, paste.set);
-  }
-  if (setSecrets.length > 0) patch.set_secrets = setSecrets;
+  const removeSecrets = environment.secrets
+    .filter((secret) => !keptSecretNames.has(secret.name))
+    .map((secret) => secret.name);
 
-  return { patch, heldSecrets };
+  const patch: EnvironmentPatch = {};
+  const storedVars = environment.env_vars.map(({ name, value }) => ({ name, value }));
+  if (JSON.stringify(nextEnvVars) !== JSON.stringify(storedVars)) patch.env_vars = nextEnvVars;
+  if (setSecrets.length > 0) patch.set_secrets = setSecrets;
+  if (removeSecrets.length > 0) patch.remove_secrets = removeSecrets;
+
+  return { patch, hasChanges: Object.keys(patch).length > 0, invalid, heldSecrets };
 }
 
 /// Whether the draft differs from what the environment has: Save is offered only then.
@@ -165,5 +249,5 @@ export function quickChanged(environment: CloudEnvironment, draft: readonly Envi
   return JSON.stringify(stored) !== JSON.stringify(draft.map(({ name, value }) => ({ name, value })));
 }
 
-/// Masks a value for the row: the same dots for every value, so its length says nothing about it.
+/// Masks a value for placeholders: fixed-length dots so length reveals nothing.
 export const MASKED_VALUE = "••••••••";

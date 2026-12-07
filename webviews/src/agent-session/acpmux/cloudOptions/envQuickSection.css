@@ -1,12 +1,14 @@
-/* Cloud options > Environment variables (EnvQuickSection.tsx): the environment's variables, masked, and the paste
-   field, in the pane's text tokens, as the MCP servers panel beside it. */
+/* Cloud options > Environment variables (EnvQuickSection.tsx): wider Vercel-style KEY / VALUE grid with
+   password-masked values, a global eye reveal toggle, and viewport-adaptive vertical scrolling. */
 
 .cloud-options-envq {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-fixed-1);
-  width: 280px;
+  gap: var(--ds-space-fixed-2);
+  width: min(440px, calc(100vw - 32px));
   max-width: 100%;
+  padding: var(--ds-space-fixed-2);
+  box-sizing: border-box;
   color: var(--agent-text);
 }
 
@@ -15,7 +17,21 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-fixed-2);
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2) 0;
+  min-width: 0;
+}
+
+.cloud-options-envq-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cloud-options-envq-target-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--agent-muted);
 }
 
 .cloud-options-envq-name {
@@ -25,95 +41,70 @@
   font-weight: 600;
 }
 
-.cloud-options-envq-vault {
-  display: inline-flex;
-  flex: none;
+.cloud-options-envq-cols,
+.cloud-options-envq-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) 26px;
   align-items: center;
-  gap: 4px;
-  color: var(--agent-muted);
+  gap: 6px;
 }
 
-.cloud-options-envq-hint,
-.cloud-options-envq-note {
-  margin: 0;
-  padding: 0 var(--ds-space-fixed-2);
+.cloud-options-envq-cols {
   color: var(--agent-muted);
+  font-size: var(--text-caption);
+  padding: 0 2px;
+}
+
+.cloud-options-envq-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(260px, 42vh);
+  margin: 0;
+  padding: 0 2px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.cloud-options-envq-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-caption);
+}
+
+.cloud-options-envq-action,
+.cloud-options-envq-spacer {
+  flex: none;
+  width: 26px;
 }
 
 .cloud-options-envq-status {
   display: flex;
   flex-direction: column;
+  gap: 2px;
+}
+
+.cloud-options-envq-note {
+  margin: 0;
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
 }
 
 .cloud-options-envq-note[data-tone="error"] {
   color: var(--agent-danger);
 }
 
-.cloud-options-envq-rows {
-  display: flex;
-  flex-direction: column;
-  max-height: 180px;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-
-.cloud-options-envq-row {
+.cloud-options-envq-footer {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
-  min-height: 26px;
-  padding: 0 var(--ds-space-fixed-1) 0 var(--ds-space-fixed-2);
-}
-
-.cloud-options-envq-key,
-.cloud-options-envq-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono, ui-monospace, monospace);
-}
-
-.cloud-options-envq-key {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.cloud-options-envq-value {
-  flex: 1 1 0;
-  min-width: 0;
-  color: var(--agent-muted);
-}
-
-.cloud-options-envq-tag {
-  flex: none;
-  margin-inline-start: auto;
-  padding-inline-end: var(--ds-space-fixed-1);
-  color: var(--agent-muted);
-}
-
-.cloud-options-envq-action {
-  flex: none;
-}
-
-.cloud-options-envq-add {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 0 var(--ds-space-fixed-2);
-}
-
-.cloud-options-envq-label {
-  color: var(--agent-muted);
-}
-
-.cloud-options-envq-field {
-  width: 100%;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  justify-content: space-between;
+  gap: var(--ds-space-fixed-2);
+  padding-top: var(--ds-space-fixed-1);
+  border-top: 1px solid var(--agent-border);
 }
 
 .cloud-options-envq-open {
-  align-self: flex-start;
-  margin: 0 var(--ds-space-fixed-2) var(--ds-space-fixed-1);
+  margin: 0;
 }

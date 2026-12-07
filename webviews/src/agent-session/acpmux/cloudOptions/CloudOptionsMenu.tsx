@@ -55,8 +55,9 @@ export function CloudOptionsMenu({
   onChange,
   disabled = false,
   cwd,
+  repo,
   call = postNative,
-}: CloudOptionsPick & { disabled?: boolean; cwd?: string; call?: Call }) {
+}: CloudOptionsPick & { disabled?: boolean; cwd?: string; repo?: string; call?: Call }) {
   const t = useT();
   const newTab = useContext(OnNewTab);
   const [open, setOpen] = useState(false);
@@ -215,6 +216,7 @@ export function CloudOptionsMenu({
             <EnvQuickSection
               {...section}
               cwd={cwd}
+              repo={repo}
               call={call}
               onOpenSetup={(environment) => openSettings("projects", environment)}
             />

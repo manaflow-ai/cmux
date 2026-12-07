@@ -1,41 +1,43 @@
-// Cloud options > Environment variables: the variables a new Cloud chat's machine gets, at a glance, and the quick
-// way to add them (envQuick.ts). Values stay masked until the person shows one; a paste of `.env` text saves at
-// once, as the person's own key press (AgentPaneModel's `cloud.environment` gesture gate). Open Projects & Setup
-// opens Settings on the same environment for everything else (secrets, setup script, network).
-import { useEffect, useId, useState } from "react";
+// Cloud options > Environment variables: Vercel-style KEY / VALUE editor synced to the Cloud environment the chat
+// starts in (its pick, else the selected folder/repo's environment, else Default). Pasting a `.env` file into any
+// Key input (or multi-line / empty Value input) immediately fills in the rows; values are password-masked by default
+// with a header Eye button to reveal or hide all of them at once.
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/environmentModel";
+import { parseDotenv } from "../../../pages/shared/dotenv";
 import { Button } from "../../../ui/Button";
+import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import {
-  buildQuickPastePatch,
+  buildQuickDraftPatch,
+  folderDisplayName,
   MASKED_VALUE,
   matchingFolderEnvironment,
+  mergeQuickRows,
   quickEnvironment,
-  readQuickPaste,
+  quickRowId,
+  quickRowsFromEnvironment,
+  type QuickEnvRow,
 } from "./envQuick";
-import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
 import type { CloudOptionsSectionProps } from "./types";
 import "./envQuickSection.css";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
-/// Keys the paste field passes on to its menu: Tab, Escape and the arrows out of the field.
-const PASSES = new Set(["ArrowDown", "ArrowUp", "Tab", "Escape"]);
+/// Keys that pass on to the menu: Tab and Escape only, so typing/editing inside inputs never triggers menu typeahead.
+const PASSES = new Set(["Tab", "Escape"]);
 
-type Status =
-  | { kind: "idle" }
-  | { kind: "saving" }
-  | { kind: "saved" }
-  | { kind: "failed"; reason: "save" | "click" }
-  | { kind: "typed" };
+type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "failed"; reason: "save" | "click" };
 
 type Listing = { state: "loading" } | { state: "failed" } | { state: "ready"; environments: CloudEnvironment[] };
 
 export type EnvQuickSectionProps = CloudOptionsSectionProps & {
-  /// The selected local folder (used to target a matching Cloud environment on Auto).
+  /// The selected local folder (shown at the top with a folder icon, and matched to a Cloud environment on Auto).
   cwd?: string;
+  /// The selected GitHub repository (`owner/name`), shown when a repo is picked instead of a local folder.
+  repo?: string;
   /// The host call; the app's by default.
   call?: Call;
   /// Opens Settings > Projects & Setup on the environment shown (its id; none: the page's own pick).
@@ -59,21 +61,28 @@ function applyPatchFallback(environment: CloudEnvironment, patch: EnvironmentPat
   return { ...environment, env_vars: envVars, secrets };
 }
 
+function ensureTrailingBlank(list: QuickEnvRow[]): QuickEnvRow[] {
+  const last = list.at(-1);
+  if (last && last.name === "" && last.value === "" && !last.storedSecret) return list;
+  return [...list, { id: quickRowId(), name: "", value: "" }];
+}
+
 export function EnvQuickSection({
   value,
   onChange,
   disabled,
   cwd,
+  repo,
   call = postNative,
   onOpenSetup,
 }: EnvQuickSectionProps) {
   const t = useT();
-  const fieldId = useId();
   const [listing, setListing] = useState<Listing>({ state: "loading" });
-  const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
-  const [typed, setTyped] = useState("");
+  const [rows, setRows] = useState<QuickEnvRow[]>([]);
+  const [revealAll, setRevealAll] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [held, setHeld] = useState<{ secret: string[]; invalid: string[] }>({ secret: [], invalid: [] });
+  const syncedKey = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     let live = true;
@@ -86,81 +95,129 @@ export function EnvQuickSection({
   }, [call]);
 
   const environments = listing.state === "ready" ? listing.environments : [];
-  const matchedFolder = matchingFolderEnvironment(environments, cwd);
-  const environment = quickEnvironment(environments, value.environment, cwd);
+  const matchedFolder = matchingFolderEnvironment(environments, cwd, repo);
+  const environment = quickEnvironment(environments, value.environment, cwd, repo);
   const saving = status.kind === "saving";
   const readOnly = disabled || !environment;
 
-  const save = async (patch: EnvironmentPatch) => {
-    if (!environment) return;
+  // Sync editable rows when the target environment loads or switches.
+  const envSignature = environment
+    ? `${environment.id}:${environment.updated_at}:${environment.env_vars.length}:${environment.secrets.length}`
+    : undefined;
+  useEffect(() => {
+    if (!environment || envSignature === syncedKey.current) return;
+    syncedKey.current = envSignature;
+    const base = quickRowsFromEnvironment(environment);
+    setRows(disabled ? base : ensureTrailingBlank(base));
+    setHeld({ secret: [], invalid: [] });
+  }, [disabled, environment, envSignature]);
+
+  const draft = useMemo(() => (environment ? buildQuickDraftPatch(environment, rows) : undefined), [environment, rows]);
+  const canSave = !readOnly && !saving && !!draft && draft.hasChanges && draft.invalid.length === 0;
+
+  const renderedRows: QuickEnvRow[] = readOnly
+    ? rows.filter((row) => row.name !== "" || row.value !== "" || row.storedSecret)
+    : ensureTrailingBlank(rows);
+
+  const updateRow = (id: string, patch: Partial<Pick<QuickEnvRow, "name" | "value">>) => {
+    setStatus({ kind: "idle" });
+    setHeld({ secret: [], invalid: [] });
+    setRows((current) => {
+      const list = ensureTrailingBlank(current);
+      const next = list.map((row) => (row.id === id ? { ...row, ...patch } : row));
+      return ensureTrailingBlank(next);
+    });
+  };
+
+  const removeRow = (id: string) => {
+    setStatus({ kind: "idle" });
+    setHeld({ secret: [], invalid: [] });
+    setRows((current) => ensureTrailingBlank(current.filter((row) => row.id !== id)));
+  };
+
+  const pasteInto = (index: number, text: string, replaceAt: boolean): boolean => {
+    const pairs = parseDotenv(text);
+    if (!pairs) return false;
+    setStatus({ kind: "idle" });
+    setHeld({ secret: [], invalid: [] });
+    setRows(ensureTrailingBlank(mergeQuickRows(renderedRows, index, pairs, replaceAt)));
+    return true;
+  };
+
+  const save = async () => {
+    if (!environment || !draft) return;
+    if (draft.invalid.length > 0) {
+      setHeld({ secret: draft.heldSecrets, invalid: draft.invalid });
+      return;
+    }
+    setHeld({ secret: draft.heldSecrets, invalid: [] });
+    if (!draft.hasChanges) return;
     setStatus({ kind: "saving" });
     try {
       const reply = (await call("cloud.environment.update", {
         id: environment.id,
-        patch,
+        patch: draft.patch,
       })) as CloudEnvironment | undefined;
-      const saved = reply && Array.isArray(reply.env_vars) ? reply : applyPatchFallback(environment, patch);
+      const saved = reply && Array.isArray(reply.env_vars) ? reply : applyPatchFallback(environment, draft.patch);
+      syncedKey.current = `${saved.id}:${saved.updated_at}:${saved.env_vars.length}:${saved.secrets.length}`;
       setListing((now) =>
         now.state === "ready"
           ? { state: "ready", environments: now.environments.map((row) => (row.id === saved.id ? saved : row)) }
           : now,
       );
+      setRows(ensureTrailingBlank(quickRowsFromEnvironment(saved)));
       if ((!value.environment || value.environment === AUTO_ENVIRONMENT) && matchedFolder?.id === environment.id) {
         onChange({ environment: environment.id });
       }
       setStatus({ kind: "saved" });
-      return true;
     } catch (error) {
       const code = (error as { code?: string } | undefined)?.code;
       setStatus({ kind: "failed", reason: code === "transport.gesture_required" ? "click" : "save" });
-      return false;
     }
   };
 
-  /// Adds what `text` holds; true when it held a `KEY=` line (so the field is cleared).
-  const add = (text: string): boolean => {
-    const paste = readQuickPaste(text);
-    if (!paste || !environment) return false;
-    const { patch, heldSecrets } = buildQuickPastePatch(environment, paste);
-    setHeld({ secret: heldSecrets, invalid: paste.invalid });
-    if (Object.keys(patch).length > 0) void save(patch);
-    else setStatus({ kind: "idle" });
-    return true;
+  const stopMenuKeys = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!PASSES.has(event.key)) event.stopPropagation();
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && canSave) {
+      event.preventDefault();
+      void save();
+    }
   };
 
-  const remove = (name: string) => {
-    if (!environment) return;
-    void save({ env_vars: environment.env_vars.filter((variable) => variable.name !== name) });
-  };
-
-  const removeSecret = (name: string) => {
-    if (!environment) return;
-    void save({ remove_secrets: [name] });
-  };
-
-  const toggleShown = (name: string) =>
-    setShown((now) => {
-      const next = new Set(now);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      return next;
-    });
+  const folderName = folderDisplayName(cwd);
+  const headerTitle = folderName ?? repo ?? environment?.name ?? t("cloudOptions.env.title");
+  const headerIcon = !folderName && repo ? "git.branch" : "folder";
 
   return (
     <section
       className="cloud-options-envq"
+      data-cmux-sensitive=""
       aria-label={t("cloudOptions.env.title")}
       data-cloud-options-section="envQuick"
       data-envq-environment={environment?.id}
     >
       <div className="cloud-options-envq-head">
-        <span className="cloud-options-envq-name">{environment?.name ?? t("cloudOptions.env.title")}</span>
-        <span className="cloud-options-envq-vault" data-envq-vault="">
-          <Icon name="security.lock" size={12} />
-          {t("cloudOptions.envQuick.vault")}
+        <span className="cloud-options-envq-target" title={headerTitle}>
+          <span className="cloud-options-envq-target-icon" aria-hidden="true">
+            <Icon name={headerIcon} size={14} />
+          </span>
+          <span className="cloud-options-envq-name">{headerTitle}</span>
         </span>
+        {environment && (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon
+            className="cloud-options-envq-action"
+            aria-label={t(revealAll ? "cloudOptions.envQuick.hideAll" : "cloudOptions.envQuick.showAll")}
+            aria-pressed={revealAll}
+            data-envq-toggle-all=""
+            onClick={() => setRevealAll((now) => !now)}
+          >
+            <Icon name={revealAll ? "action.hide" : "action.show"} size={14} />
+          </Button>
+        )}
       </div>
-      <p className="cloud-options-envq-hint">{t("cloudOptions.envQuick.vaultHint")}</p>
 
       {listing.state === "loading" && (
         <p className="cloud-options-envq-note" data-envq-loading="">
@@ -179,126 +236,128 @@ export function EnvQuickSection({
       )}
 
       {environment && (
-        <ul className="cloud-options-envq-rows" aria-label={t("cloudOptions.env.title")}>
-          {environment.env_vars.map((variable) => {
-            const visible = shown.has(variable.name);
-            return (
-              <li className="cloud-options-envq-row" key={variable.name} data-envq-row={variable.name}>
-                <span className="cloud-options-envq-key">{variable.name}</span>
-                <span className="cloud-options-envq-value" data-envq-masked={visible ? undefined : ""}>
-                  {visible ? variable.value : MASKED_VALUE}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon
-                  className="cloud-options-envq-action"
-                  aria-label={t(visible ? "cloudOptions.envQuick.hide" : "cloudOptions.envQuick.reveal", {
-                    name: variable.name,
-                  })}
-                  aria-pressed={visible}
-                  data-envq-reveal={variable.name}
-                  onClick={() => toggleShown(variable.name)}
-                >
-                  <Icon name={visible ? "action.hide" : "action.show"} size={14} />
-                </Button>
-                {!readOnly && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon
-                    className="cloud-options-envq-action"
-                    aria-label={t("cloudOptions.envQuick.remove", { name: variable.name })}
-                    data-envq-remove={variable.name}
-                    disabled={saving}
-                    onClick={() => remove(variable.name)}
-                  >
-                    <Icon name="action.close" size={12} />
-                  </Button>
-                )}
-              </li>
-            );
-          })}
-          {environment.secrets.map((secret) => (
-            <li className="cloud-options-envq-row" key={`secret:${secret.name}`} data-envq-secret={secret.name}>
-              <span className="cloud-options-envq-key">{secret.name}</span>
-              <span className="cloud-options-envq-tag">{t("cloudOptions.env.secret")}</span>
-              {!readOnly && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon
-                  className="cloud-options-envq-action"
-                  aria-label={t("cloudOptions.envQuick.remove", { name: secret.name })}
-                  data-envq-remove-secret={secret.name}
-                  disabled={saving}
-                  onClick={() => removeSecret(secret.name)}
-                >
-                  <Icon name="action.close" size={12} />
-                </Button>
-              )}
-            </li>
-          ))}
-          {environment.env_vars.length === 0 && environment.secrets.length === 0 && (
-            <li className="cloud-options-envq-note" data-envq-empty="">
-              {t("cloudOptions.envQuick.empty")}
-            </li>
-          )}
-        </ul>
-      )}
+        <>
+          <div className="cloud-options-envq-cols" aria-hidden="true">
+            <span>{t("cloudOptions.envQuick.key")}</span>
+            <span>{t("cloudOptions.envQuick.value")}</span>
+            <span />
+          </div>
 
-      {environment && !readOnly && (
-        <div className="cloud-options-envq-add">
-          <label className="cloud-options-envq-label" htmlFor={fieldId}>
-            {t("cloudOptions.envQuick.addLabel")}
-          </label>
-          {/* A password field: what is typed or pasted is never drawn. A paste is read from the clipboard event
-              (with its line breaks, which a one-line field would drop) and saved at once. */}
-          <input
-            id={fieldId}
-            className="ui-field cloud-options-envq-field"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={t("cloudOptions.envQuick.placeholder")}
-            aria-label={t("cloudOptions.envQuick.addLabel")}
-            value={typed}
-            disabled={saving}
-            data-envq-field=""
-            onChange={(event) => {
-              setTyped(event.target.value);
-              if (status.kind === "typed") setStatus({ kind: "idle" });
-            }}
-            onPaste={(event) => {
-              const text = event.clipboardData.getData("text/plain");
-              if (!text.includes("=")) return;
-              event.preventDefault();
-              if (add(text)) setTyped("");
-            }}
-            onKeyDown={(event) => {
-              if (!PASSES.has(event.key)) event.stopPropagation();
-              if (event.key !== "Enter") return;
-              event.preventDefault();
-              if (add(typed)) setTyped("");
-              else if (typed.trim()) setStatus({ kind: "typed" });
-            }}
-          />
-        </div>
+          <ul className="cloud-options-envq-rows" aria-label={t("cloudOptions.env.title")}>
+            {renderedRows.map((row, index) => {
+              const isBlank =
+                !readOnly &&
+                index === renderedRows.length - 1 &&
+                row.name === "" &&
+                row.value === "" &&
+                !row.storedSecret;
+              const isSecret = row.storedSecret === true;
+              return (
+                <li
+                  className="cloud-options-envq-row"
+                  key={row.id}
+                  data-envq-row={!isBlank && !isSecret ? row.name : undefined}
+                  data-envq-secret={isSecret ? row.name : undefined}
+                  data-envq-blank={isBlank ? "" : undefined}
+                >
+                  <input
+                    className="ui-field cloud-options-envq-input"
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    readOnly={readOnly || isSecret}
+                    disabled={saving}
+                    placeholder={t("cloudOptions.envQuick.key")}
+                    aria-label={t("cloudOptions.envQuick.key")}
+                    data-envq-key={isBlank ? "blank" : row.name}
+                    value={row.name}
+                    onKeyDown={stopMenuKeys}
+                    onPaste={(event) => {
+                      if (readOnly) return;
+                      const text = event.clipboardData.getData("text/plain");
+                      if (pasteInto(index, text, true)) event.preventDefault();
+                    }}
+                    onChange={(event) => updateRow(row.id, { name: event.target.value })}
+                  />
+                  <input
+                    className="ui-field cloud-options-envq-input"
+                    type={revealAll ? "text" : "password"}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    readOnly={readOnly}
+                    disabled={saving}
+                    placeholder={isSecret ? MASKED_VALUE : t("cloudOptions.envQuick.value")}
+                    aria-label={t("cloudOptions.envQuick.value")}
+                    data-envq-value={isBlank ? "blank" : row.name}
+                    value={row.value}
+                    onKeyDown={stopMenuKeys}
+                    onPaste={(event) => {
+                      if (readOnly) return;
+                      const text = event.clipboardData.getData("text/plain");
+                      // Multi-line .env paste or paste into a blank row's value fills rows; single-line values with `=` stay intact.
+                      if ((/\r?\n/.test(text.trim()) || (isBlank && !row.name)) && pasteInto(index, text, isBlank)) {
+                        event.preventDefault();
+                      }
+                    }}
+                    onChange={(event) => updateRow(row.id, { value: event.target.value })}
+                  />
+                  {!readOnly && !isBlank ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon
+                      className="cloud-options-envq-action"
+                      aria-label={t("cloudOptions.envQuick.remove", {
+                        name: row.name || t("cloudOptions.envQuick.key"),
+                      })}
+                      data-envq-remove={isSecret ? undefined : row.name}
+                      data-envq-remove-secret={isSecret ? row.name : undefined}
+                      disabled={saving}
+                      onClick={() => removeRow(row.id)}
+                    >
+                      <Icon name="action.close" size={12} />
+                    </Button>
+                  ) : (
+                    <span className="cloud-options-envq-spacer" aria-hidden="true" />
+                  )}
+                </li>
+              );
+            })}
+            {readOnly && rows.length === 0 && (
+              <li className="cloud-options-envq-note" data-envq-empty="">
+                {t("cloudOptions.envQuick.empty")}
+              </li>
+            )}
+          </ul>
+        </>
       )}
 
       <StatusLine status={status} held={held} />
 
-      {onOpenSetup && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="cloud-options-envq-open"
-          data-envq-open-setup=""
-          onClick={() => onOpenSetup(environment?.id)}
-        >
-          {t("cloudOptions.envQuick.openSetup")}
-        </Button>
-      )}
+      <div className="cloud-options-envq-footer">
+        {onOpenSetup ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="cloud-options-envq-open"
+            data-envq-open-setup=""
+            onClick={() => onOpenSetup(environment?.id)}
+          >
+            {t("cloudOptions.envQuick.openSetup")}
+          </Button>
+        ) : (
+          <span />
+        )}
+        {environment && !readOnly && (
+          <Button variant="solid" size="sm" data-envq-save="" disabled={!canSave} onClick={() => void save()}>
+            {t("artifact.save")}
+          </Button>
+        )}
+      </div>
     </section>
   );
 }
@@ -314,7 +373,6 @@ function StatusLine({ status, held }: { status: Status; held: { secret: string[]
       text: t(status.reason === "click" ? "cloudOptions.envQuick.needsClick" : "cloudOptions.envQuick.saveFailed"),
       tone: "error",
     });
-  if (status.kind === "typed") lines.push({ key: "typed", text: t("cloudOptions.envQuick.typedHint"), tone: "error" });
   if (held.secret.length)
     lines.push({ key: "secret", text: t("cloudOptions.envQuick.looksSecret", { names: held.secret.join(", ") }) });
   if (held.invalid.length)

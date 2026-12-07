@@ -7,7 +7,7 @@ import { UiProvider } from "../../../ui/UiProvider";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { translate } from "../i18n";
 import { EnvQuickSection } from "./EnvQuickSection";
-import { buildQuickPastePatch, quickEnvironment, readQuickPaste, withPasted } from "./envQuick";
+import { buildQuickDraftPatch, quickEnvironment, readQuickPaste, withPasted } from "./envQuick";
 import type { CloudOptionsState } from "./types";
 
 let dom: JSDOM | undefined;
@@ -102,7 +102,12 @@ function host(environments: CloudEnvironment[], { refuse }: { refuse?: string } 
           });
         }
       }
-      const next = { ...prev, env_vars: patch.env_vars ?? prev.env_vars, secrets };
+      const next = {
+        ...prev,
+        env_vars: patch.env_vars ?? prev.env_vars,
+        secrets,
+        updated_at: `2026-12-07T00:00:${String(calls.length).padStart(2, "0")}Z`,
+      };
       store.set(id, next);
       return next;
     }
@@ -115,7 +120,12 @@ async function render(
   call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
   value: CloudOptionsState = {},
   opened: (string | undefined)[] = [],
-  options: { cwd?: string; onChange?: (patch: Partial<CloudOptionsState>) => void } = {},
+  options: {
+    cwd?: string;
+    repo?: string;
+    disabled?: boolean;
+    onChange?: (patch: Partial<CloudOptionsState>) => void;
+  } = {},
 ) {
   const container = installDom();
   await act(async () => {
@@ -125,7 +135,9 @@ async function render(
         <EnvQuickSection
           value={value}
           onChange={options.onChange ?? (() => undefined)}
+          disabled={options.disabled}
           cwd={options.cwd}
+          repo={options.repo}
           call={call}
           onOpenSetup={(id) => opened.push(id)}
         />
@@ -136,37 +148,44 @@ async function render(
   return container;
 }
 
-/// A paste as the clipboard event carries it, with its line breaks.
-async function paste(field: HTMLInputElement, text: string) {
+async function paste(input: HTMLInputElement, text: string) {
   const event = new dom!.window.Event("paste", { bubbles: true, cancelable: true }) as Event & {
     clipboardData: { getData(type: string): string };
   };
   event.clipboardData = { getData: (type) => (type === "text/plain" ? text : "") };
   await act(async () => {
-    field.dispatchEvent(event);
+    input.dispatchEvent(event);
   });
   await settleReact();
   return event;
 }
 
-const field = (container: HTMLElement) => container.querySelector<HTMLInputElement>("[data-envq-field]")!;
+async function typeInto(input: HTMLInputElement, text: string) {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(dom!.window.HTMLInputElement.prototype, "value")!.set!;
+    setter.call(input, text);
+    input.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  await settleReact();
+}
+
+const blankKey = (container: HTMLElement) => container.querySelector<HTMLInputElement>("[data-envq-key='blank']")!;
+const saveButton = (container: HTMLElement) => container.querySelector<HTMLButtonElement>("[data-envq-save]")!;
 const rowNames = (container: HTMLElement) =>
   [...container.querySelectorAll("[data-envq-row]")].map((row) => row.getAttribute("data-envq-row"));
 
-test("the panel shows the start's environment: its pick, else the folder's match, else the team's Default, else the personal one", () => {
+test("the panel shows the start's environment: its pick, else the folder/repo match, else the team's Default, else the personal one", () => {
   expect(quickEnvironment([personal, team, other], undefined)?.id).toBe("env_team");
   expect(quickEnvironment([personal, other], "auto")?.id).toBe("env_personal");
   expect(quickEnvironment([personal, team, other], "env_other")?.id).toBe("env_other");
-  // A selected folder matches a Cloud environment of the same name when Auto is active.
   expect(quickEnvironment([personal, team, other], undefined, "/Users/dev/api")?.id).toBe("env_other");
-  // An explicit pick still wins over folder matching.
+  expect(quickEnvironment([personal, team, other], undefined, undefined, "manaflow-ai/api")?.id).toBe("env_other");
   expect(quickEnvironment([personal, team, other], "env_team", "/Users/dev/api")?.id).toBe("env_team");
-  // A pick the account no longer has falls back to the Default, as the start does.
   expect(quickEnvironment([personal], "env_gone")?.id).toBe("env_personal");
   expect(quickEnvironment([], undefined)).toBeUndefined();
 });
 
-test("a paste sorts plain variables from key-shaped and invalid names, and replaces a name in place", () => {
+test("a paste sorts plain variables from key-shaped and invalid names, and builds host-aware secret patches", () => {
   const read = readQuickPaste(
     "# local\nexport NODE_ENV=production\nOPENAI_API_KEY=sk-1\nBAD.NAME=1\nDATABASE_URL='postgres://new'\n",
   );
@@ -185,36 +204,62 @@ test("a paste sorts plain variables from key-shaped and invalid names, and repla
     { name: "NODE_ENV", value: "production" },
   ]);
   const routed = environment({ secret_routes: true });
-  expect(buildQuickPastePatch(routed, readQuickPaste("OPENAI_API_KEY=sk-1\nCUSTOM_SECRET=xyz\n")!)).toEqual({
+  expect(
+    buildQuickDraftPatch(routed, [
+      { id: "1", name: "OPENAI_API_KEY", value: "sk-1" },
+      { id: "2", name: "CUSTOM_SECRET", value: "xyz" },
+    ]),
+  ).toEqual({
     patch: { set_secrets: [{ name: "OPENAI_API_KEY", value: "sk-1", hosts: ["api.openai.com"] }] },
+    hasChanges: true,
+    invalid: [],
     heldSecrets: ["CUSTOM_SECRET"],
   });
 });
 
-test("values are masked until shown, and a Vault label says where they live", async () => {
-  const { call } = host([personal]);
-  const container = await render(call);
-  expect(container.querySelector("[data-envq-vault]")?.textContent).toContain(translate("cloudOptions.envQuick.vault"));
-  const row = container.querySelector<HTMLElement>("[data-envq-row='DATABASE_URL']")!;
-  expect(row.textContent).not.toContain("postgres://");
-  expect(row.querySelector("[data-envq-masked]")).not.toBeNull();
-  await act(async () => row.querySelector<HTMLButtonElement>("[data-envq-reveal]")!.click());
-  expect(row.textContent).toContain("postgres://db.internal/app");
-  await act(async () => row.querySelector<HTMLButtonElement>("[data-envq-reveal]")!.click());
-  expect(row.textContent).not.toContain("postgres://");
+test("header shows the selected folder name without a Vault label, and the global eye button toggles all values", async () => {
+  const hq = environment({
+    id: "env_hq",
+    name: "cmuxterm-hq",
+    is_default: false,
+    env_vars: [
+      { name: "DATABASE_URL", value: "postgres://db.internal/app" },
+      { name: "APP_ENV", value: "staging" },
+    ],
+  });
+  const { call } = host([personal, hq]);
+  const container = await render(call, {}, [], { cwd: "/Users/cmux/manaflow/cmuxterm-hq" });
+  expect(container.querySelector(".cloud-options-envq-name")?.textContent).toBe("cmuxterm-hq");
+  expect(container.querySelector("[data-envq-vault]")).toBeNull();
+
+  const valInputs = () => [...container.querySelectorAll<HTMLInputElement>("[data-envq-value]")];
+  expect(valInputs().every((input) => input.type === "password")).toBe(true);
+
+  const eye = container.querySelector<HTMLButtonElement>("[data-envq-toggle-all]")!;
+  await act(async () => eye.click());
+  expect(valInputs().every((input) => input.type === "text")).toBe(true);
+
+  await act(async () => eye.click());
+  expect(valInputs().every((input) => input.type === "password")).toBe(true);
 });
 
-test("the paste field is a password field: nothing typed or pasted is drawn", async () => {
-  const { call } = host([personal]);
-  const container = await render(call);
-  expect(field(container).type).toBe("password");
-});
-
-test("a pasted .env saves its plain variables to the environment at once and lists them masked", async () => {
+test("pasting a .env into the blank Key input fills KEY/VALUE rows and Save persists both plain vars and secrets", async () => {
   const { calls, call, store } = host([personal]);
   const container = await render(call);
-  const event = await paste(field(container), "NODE_ENV=production\nDATABASE_URL=postgres://new\n");
+  const event = await paste(
+    blankKey(container),
+    "NODE_ENV=production\nDATABASE_URL=postgres://new\nGITHUB_TOKEN=ghp_1\n",
+  );
   expect(event.defaultPrevented).toBe(true);
+  expect(rowNames(container)).toEqual(["DATABASE_URL", "NODE_ENV", "GITHUB_TOKEN"]);
+  expect(container.querySelector<HTMLInputElement>("[data-envq-value='NODE_ENV']")!.type).toBe("password");
+  expect(container.querySelector<HTMLInputElement>("[data-envq-value='GITHUB_TOKEN']")!.type).toBe("password");
+  // Not saved yet until Save is clicked (Vercel flow).
+  expect(calls.some((c) => c.method === "cloud.environment.update")).toBe(false);
+  expect(saveButton(container).disabled).toBe(false);
+
+  await act(async () => saveButton(container).click());
+  await settleReact();
   expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
     {
       id: "env_personal",
@@ -223,38 +268,41 @@ test("a pasted .env saves its plain variables to the environment at once and lis
           { name: "DATABASE_URL", value: "postgres://new" },
           { name: "NODE_ENV", value: "production" },
         ],
+        set_secrets: [{ name: "GITHUB_TOKEN", value: "ghp_1" }],
       },
     },
   ]);
   expect(store.get("env_personal")!.env_vars.map((v) => v.name)).toEqual(["DATABASE_URL", "NODE_ENV"]);
-  expect(rowNames(container)).toEqual(["DATABASE_URL", "NODE_ENV"]);
-  expect(container.textContent).not.toContain("production");
+  expect(container.querySelector("[data-envq-secret='GITHUB_TOKEN']")).not.toBeNull();
   expect(container.querySelector("[data-envq-status='saved']")).not.toBeNull();
-  expect(field(container).value).toBe("");
 });
 
-test("a key-shaped name saves directly as a secret (write-only); unknown-host secrets on routed environments point to Projects & Setup", async () => {
+test("typing into the blank row adds a new trailing blank row and Save persists it", async () => {
   const { calls, call } = host([personal]);
   const container = await render(call);
-  await paste(field(container), "GITHUB_TOKEN=ghp_1\n");
-  expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
-    { id: "env_personal", patch: { set_secrets: [{ name: "GITHUB_TOKEN", value: "ghp_1" }] } },
-  ]);
-  expect(container.querySelector("[data-envq-secret='GITHUB_TOKEN']")).not.toBeNull();
-  expect(container.textContent).not.toContain("ghp_1");
+  await typeInto(blankKey(container), "PORT");
+  const portVal = container.querySelector<HTMLInputElement>("[data-envq-value='PORT']")!;
+  await typeInto(portVal, "3000");
+  // A fresh trailing blank row is ready below it.
+  expect(blankKey(container)).not.toBeNull();
+
+  await act(async () => saveButton(container).click());
+  await settleReact();
+  expect(calls.filter((c) => c.method === "cloud.environment.update")).toHaveLength(1);
+  expect(rowNames(container)).toEqual(["DATABASE_URL", "PORT"]);
 });
 
 test("on a host-routed environment, unknown-host secrets stay out of the save and point to Projects & Setup", async () => {
   const routed = environment({ secret_routes: true });
   const { calls, call } = host([routed]);
   const container = await render(call);
-  await paste(field(container), "CUSTOM_API_KEY=secret_1\n");
+  await paste(blankKey(container), "CUSTOM_API_KEY=secret_1\n");
+  // Save has no valid routed changes; clicking Save or checking draft leaves unknown secret out.
+  expect(saveButton(container).disabled).toBe(true);
   expect(calls.some((c) => c.method === "cloud.environment.update")).toBe(false);
-  expect(container.querySelector("[data-envq-status='secret']")?.textContent).toContain("CUSTOM_API_KEY");
-  expect(container.textContent).not.toContain("secret_1");
 });
 
-test("targets a folder-matching Cloud environment and selects it on save", async () => {
+test("targets a folder-matching Cloud environment and selects it on Save", async () => {
   const hq = environment({ id: "env_hq", name: "cmuxterm-hq", is_default: false, env_vars: [] });
   const { calls, call } = host([personal, hq]);
   const changes: Partial<CloudOptionsState>[] = [];
@@ -263,111 +311,67 @@ test("targets a folder-matching Cloud environment and selects it on save", async
     onChange: (patch) => changes.push(patch),
   });
   expect(container.querySelector("[data-envq-environment='env_hq']")).not.toBeNull();
-  await paste(field(container), "APP_ENV=staging\n");
+  await paste(blankKey(container), "APP_ENV=staging\n");
+  await act(async () => saveButton(container).click());
+  await settleReact();
   expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
     { id: "env_hq", patch: { env_vars: [{ name: "APP_ENV", value: "staging" }] } },
   ]);
   expect(changes).toEqual([{ environment: "env_hq" }]);
 });
 
-test("removing a secret sends remove_secrets and updates the list", async () => {
-  const withSecret = environment({ secrets: [{ name: "STRIPE_KEY", updated_at: "2026-12-01T00:00:00Z" }] });
-  const { calls, call } = host([withSecret]);
+test("removing a variable or secret and clicking Save updates the environment", async () => {
+  const withBoth = environment({
+    env_vars: [{ name: "DATABASE_URL", value: "postgres://db.internal/app" }],
+    secrets: [{ name: "STRIPE_KEY", updated_at: "2026-12-01T00:00:00Z" }],
+  });
+  const { calls, call } = host([withBoth]);
   const container = await render(call);
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-envq-remove='DATABASE_URL']")!.click());
   await act(async () => container.querySelector<HTMLButtonElement>("[data-envq-remove-secret='STRIPE_KEY']")!.click());
+  await act(async () => saveButton(container).click());
   await settleReact();
   expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
-    { id: "env_personal", patch: { remove_secrets: ["STRIPE_KEY"] } },
+    { id: "env_personal", patch: { env_vars: [], remove_secrets: ["STRIPE_KEY"] } },
   ]);
+  expect(rowNames(container)).toEqual([]);
   expect(container.querySelector("[data-envq-secret='STRIPE_KEY']")).toBeNull();
 });
 
-test("typing KEY=value and Return saves it; Return on anything else says what to type", async () => {
-  const { calls, call } = host([personal]);
-  const container = await render(call);
-  const input = field(container);
-  const type = async (text: string) => {
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(dom!.window.HTMLInputElement.prototype, "value")!.set!;
-      setter.call(input, text);
-      input.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
-    });
-    await act(async () => {
-      input.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    });
-    await settleReact();
-  };
-  await type("PORT");
-  expect(container.querySelector("[data-envq-status='typed']")).not.toBeNull();
-  await type("PORT=3000");
-  expect(calls.filter((c) => c.method === "cloud.environment.update")).toHaveLength(1);
-  expect(rowNames(container)).toEqual(["DATABASE_URL", "PORT"]);
-});
-
-test("the field keeps its keys from the menu's typeahead, but passes Escape and Tab on", async () => {
+test("inputs keep keys from menu typeahead, while Escape and Tab pass through", async () => {
   const { call } = host([personal]);
   const container = await render(call);
   const heard: string[] = [];
-  // The menu listens above the pane root; React stops the native event there for a key the field keeps.
   dom!.window.document.addEventListener("keydown", (event) => heard.push(event.key));
   for (const key of ["a", "Escape", "Tab"])
-    field(container).dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key, bubbles: true }));
+    blankKey(container).dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key, bubbles: true }));
   expect(heard).toEqual(["Escape", "Tab"]);
 });
 
-test("removing a variable saves the environment without it", async () => {
-  const { calls, call } = host([personal]);
-  const container = await render(call);
-  await act(async () => container.querySelector<HTMLButtonElement>("[data-envq-remove='DATABASE_URL']")!.click());
-  await settleReact();
-  expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
-    { id: "env_personal", patch: { env_vars: [] } },
-  ]);
-  expect(rowNames(container)).toEqual([]);
-  expect(container.querySelector("[data-envq-empty]")).not.toBeNull();
-});
-
-test("a save the app refuses for want of the person's own gesture says so, and lists nothing new", async () => {
+test("a save refused for want of the person's gesture shows the gesture message", async () => {
   const { call } = host([personal], { refuse: "transport.gesture_required" });
   const container = await render(call);
-  await paste(field(container), "NODE_ENV=production\n");
+  await paste(blankKey(container), "NODE_ENV=production\n");
+  await act(async () => saveButton(container).click());
+  await settleReact();
   expect(container.querySelector("[data-envq-status='failed']")?.textContent).toBe(
     translate("cloudOptions.envQuick.needsClick"),
   );
-  expect(rowNames(container)).toEqual(["DATABASE_URL"]);
 });
 
-test("secrets are listed by name only, and Open Projects & Setup names the environment shown", async () => {
-  const withSecret = environment({ secrets: [{ name: "STRIPE_KEY", updated_at: "2026-12-01T00:00:00Z" }] });
-  const { call } = host([withSecret]);
-  const opened: (string | undefined)[] = [];
-  const container = await render(call, {}, opened);
-  expect(container.querySelector("[data-envq-secret='STRIPE_KEY']")).not.toBeNull();
-  await act(async () => container.querySelector<HTMLButtonElement>("[data-envq-open-setup]")!.click());
-  expect(opened).toEqual(["env_personal"]);
-});
-
-test("with no Cloud environment the panel says where to make one, and offers no paste field", async () => {
+test("with no Cloud environment the panel says where to make one, and offers no inputs or Save", async () => {
   const { call } = host([]);
   const container = await render(call);
   expect(container.querySelector("[data-envq-none]")).not.toBeNull();
-  expect(container.querySelector("[data-envq-field]")).toBeNull();
+  expect(container.querySelector("[data-envq-key='blank']")).toBeNull();
+  expect(saveButton(container)).toBeNull();
   expect(container.querySelector("[data-envq-open-setup]")).not.toBeNull();
 });
 
-test("a locked plan shows the variables but no paste field or remove", async () => {
-  const container = installDom();
+test("a locked plan shows read-only rows with no Save or remove buttons", async () => {
   const { call } = host([personal]);
-  await act(async () => {
-    root = createRoot(container);
-    root.render(
-      <UiProvider container={container}>
-        <EnvQuickSection value={{}} onChange={() => undefined} disabled call={call} />
-      </UiProvider>,
-    );
-  });
-  await settleReact();
+  const container = await render(call, {}, [], { disabled: true });
   expect(rowNames(container)).toEqual(["DATABASE_URL"]);
-  expect(container.querySelector("[data-envq-field]")).toBeNull();
+  expect(saveButton(container)).toBeNull();
   expect(container.querySelector("[data-envq-remove]")).toBeNull();
 });

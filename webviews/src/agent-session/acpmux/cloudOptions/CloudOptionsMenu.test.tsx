@@ -308,16 +308,17 @@ const ENVIRONMENTS = [
   },
 ];
 
-test("Environment variables opens a panel of the start's variables, masked, beside a Vault label", async () => {
+test("Environment variables opens a KEY/VALUE panel of the start's variables with masked values and a global eye toggle", async () => {
   await openMenu();
   await openSubmenu(translate("cloudOptions.env.title"));
   await settle();
   const panel = document.querySelector<HTMLElement>("[data-cloud-options-section='envQuick']")!;
   expect(panel).not.toBeNull();
   expect(panel.getAttribute("data-envq-environment")).toBe("env_default");
-  expect(panel.querySelector("[data-envq-vault]")?.textContent).toContain(translate("cloudOptions.envQuick.vault"));
-  const row = panel.querySelector<HTMLElement>("[data-envq-row='DATABASE_URL']")!;
-  expect(row.textContent).not.toContain("postgres://");
+  expect(panel.querySelector("[data-envq-toggle-all]")).not.toBeNull();
+  const valInput = panel.querySelector<HTMLInputElement>("[data-envq-value='DATABASE_URL']")!;
+  expect(valInput.type).toBe("password");
+  expect(valInput.value).toBe("postgres://db.internal/app");
 });
 
 test("Open Projects & Setup asks the app to open Settings > Projects & Setup on the start's environment", async () => {
