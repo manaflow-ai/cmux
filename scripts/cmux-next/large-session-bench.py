@@ -1309,11 +1309,18 @@ class Arm:
         }
         if self.report["agents"].get("chats") and far != bench:
             tabs: list = []
+            far_base = self.tab_ids(far)  # the far workspace's own tabs: settled long ago, their ids do not change
 
             def close_chat():
                 if not tabs:
                     return {"error": "no chat tab to close"}
-                return self.close_tab(tabs.pop())
+                reply = self.close_tab(tabs.pop())
+                if not refusal(reply):
+                    return reply
+                # The app re-keys a tab it made ahead of the daemon: the id the CLI answered may be gone a moment
+                # later. The tab is then the one the far workspace holds beyond its own.
+                extra = sorted(self.tab_ids(far) - far_base)
+                return self.close_tab(extra[0]) if extra else reply
             keys["chat_tab"] = [("new_chat_tab", lambda: self.new_chat_tab(far, 0, tabs)), ("close_chat_tab", close_chat)]
 
         def wheel(dy, count):
@@ -1322,7 +1329,16 @@ class Arm:
                    "jump": [("sidebar_jump", wheel(-4000, 40)), ("sidebar_jump", wheel(4000, 40))],
                    "scroll": [("sidebar_scroll", wheel(-40, 3))] * 8 + [("sidebar_scroll", wheel(40, 3))] * 8}
         import large_session_kinds
-        keys.update(large_session_kinds.combos(self))  # pin, zoom, dock, and the pages the kinds phase made
+        # Pin, zoom, dock, and the pages the kinds phase made. Each is tried once here, unmeasured: one whose steps
+        # this session refuses (a dock with no column shown) is left out of the bursts and named, not counted as a
+        # burst's refusals.
+        left_out = self.report.setdefault("bursts_not_run", {})
+        for name, combo in large_session_kinds.combos(self).items():
+            refused = [f"{step}: {refusal(reply)[:200]}" for step, reply in ((step, call() or {}) for step, call in combo) if refusal(reply)]
+            if refused:
+                left_out[name] = refused[0]
+            else:
+                keys[name] = combo
         return keys, sidebar
 
     def ensure_split(self) -> bool:
