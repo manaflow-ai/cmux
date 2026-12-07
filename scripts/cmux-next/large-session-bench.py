@@ -182,6 +182,12 @@ def ratios(small: dict, large: dict) -> dict:
              "churn_disk_write_bytes_per_s": ("churn", "disk_write_bytes_per_s")}
     out = {name: {"small": at(small, *path), "large": at(large, *path), "ratio": ratio(at(large, *path), at(small, *path))}
            for name, path in paths.items()}
+    for burst in ("keys", "resize", "sidebar", "mixed"):
+        for key in ("steps_per_s", "stall_ms_per_min", "over_250ms", "frame_p95_ms", "max_gap_ms"):
+            a, b = at(small, "bursts", burst, key), at(large, "bursts", burst, key)
+            out[f"burst_{burst}.{key}"] = {"small": a, "large": b, "ratio": ratio(b, a)}
+        a, b = at(small, "bursts", burst, "call_ms", "p95"), at(large, "bursts", burst, "call_ms", "p95")
+        out[f"burst_{burst}.call_ms_p95"] = {"small": a, "large": b, "ratio": ratio(b, a)}
     for action in ACTIONS:
         for key in ("call_ms_p95", "max_gap_ms"):
             a, b = at(small, "actions", action, key), at(large, "actions", action, key)
@@ -238,6 +244,37 @@ def build_mock(out: str, given: str | None) -> tuple[str | None, dict]:
     except OSError:
         pass
     return None, {"error": f"cargo build -p {MOCK_NAME} failed ({code}) in {seconds} s", "log_tail": tail}
+
+
+class LocalPages:
+    """Distinct small pages on 127.0.0.1 for the browser tabs: no page of the run needs the internet."""
+
+    def __init__(self):
+        import http.server
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                body = (f"<!doctype html><title>bench {self.path}</title><h1>bench page {self.path}</h1>"
+                        + "".join(f"<p>row {i} of {self.path}</p>" for i in range(200))).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.count = 0
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def url(self):
+        self.count += 1
+        return f"http://127.0.0.1:{self.server.server_address[1]}/page/{self.count}"
+
+    def close(self):
+        self.server.shutdown()
 
 
 def process_rows():
@@ -390,22 +427,24 @@ class Arm:
         started = time.monotonic()
         if self.agents:
             reply = self.cli("dev", "stress-mock", "seed", "--tag", self.bench.tag, "--count", str(self.agents),
-                             "--groups", "8", "--mock", self.mock, "--json", timeout=self.opts.seed_timeout)
-            seed["mock"] = {k: reply.get(k) for k in ("ok", "chats", "made", "failed", "firstFailure", "error")}
+                             "--groups", "8", "--terminals", str(min(200, max(2, self.agents // 3))), "--mock", self.mock, "--json",
+                             timeout=self.opts.seed_timeout)
+            seed["mock"] = {k: reply.get(k) for k in ("ok", "chats", "terminals", "made", "failed", "firstFailure", "error")}
             seed["mock"]["seconds"] = round(time.monotonic() - started, 1)
             self.say(f"mock chats: {json.dumps(seed['mock'])}")
         mock_chats = int((seed.get("mock") or {}).get("chats") or 0)
         self.report["agents"]["chats"] = mock_chats
-        lanes = max(0, self.workspaces - mock_chats - 1)
+        lanes = max(0, self.workspaces - mock_chats - int((seed.get("mock") or {}).get("terminals") or 0) - 1)
         sessions = [str(uuid.uuid4()) for _ in range(lanes)]
         self.sessions = sessions
+        self.pages = LocalPages()
         seed["lanes"] = self.call("debug.scale_fixture", {"chiefs": self.opts.chiefs, "sessions": sessions})
         began = time.monotonic()
         created, errors = self.fixture.open_workspaces(self.app, sessions, began + self.opts.seed_timeout, threads=8)
         self.created = created
         self.call("debug.scale_fixture", {"chiefs": self.opts.chiefs, "sessions": sessions})
         seed["lane_workspaces"] = {"created": len(created), "seconds": round(time.monotonic() - began, 1), "errors": errors}
-        seed["workspaces"] = len(created) + mock_chats + 1
+        seed["workspaces"] = len(created) + mock_chats + int((seed.get("mock") or {}).get("terminals") or 0) + 1
         seed["seconds"] = round(time.monotonic() - started, 1)
         seed["s_per_workspace"] = round(seed["seconds"] / max(1, seed["workspaces"] - 1), 4)
         self.report["seed"] = seed
@@ -497,6 +536,7 @@ class Arm:
         go(bench)
         time.sleep(2)
         far = self.created[len(self.created) // 2] if self.created else bench
+        self.bench_ws, self.far_ws = bench, far
         new: list = []
 
         def new_workspace(_):
@@ -550,18 +590,278 @@ class Arm:
                                  "frame_p95_ms": frames.get("p95_ms"), "main_p95_ms": frames.get("main_p95_ms")}
         self.note_agents("actions")
 
+    def start_turns(self, seconds, name):
+        """`stress-mock run` for `seconds`: the mock chats take turns. (the process this script started, its log) or
+        (None, None) with no mock chat."""
+        if not self.report["agents"].get("chats"):
+            return None, None
+        import bench_launch
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CMUX_", "ACPMUX_"))}
+        env["HOME"] = bench_launch.account_home()
+        log = open(os.path.join(self.out, f"stress-mock-run-{name}.log"), "w")
+        driver = subprocess.Popen([self.bench.cli, "dev", "stress-mock", "run", "--tag", self.bench.tag, "--rate",
+                                   str(self.opts.rate), "--active", str(max(1, self.report["agents"]["chats"] * 4 // 5)),
+                                   "--seconds", str(int(seconds)), "--json"], stdout=log, stderr=subprocess.STDOUT, env=env)
+        return driver, log
+
+    def end_turns(self, driver, log, wait=60):
+        """Ends the driver this script started (its own PID) and reads its summary line."""
+        if not driver:
+            return None
+        try:
+            driver.wait(wait)
+        except subprocess.TimeoutExpired:
+            driver.terminate()  # the PID this script started
+            try:
+                driver.wait(20)
+            except subprocess.TimeoutExpired:
+                driver.kill()
+        log.close()
+        try:
+            with open(log.name) as handle:
+                lines = handle.read().splitlines()
+            done = next((json.loads(l) for l in reversed(lines) if l.startswith("{")), {})
+            return dict({k: done.get(k) for k in ("turns", "failed", "cut", "reconnects", "error")}, exit=driver.returncode)
+        except (OSError, ValueError):
+            return {"exit": driver.returncode}
+
+    def kinds(self):
+        """Every kind of tab and surface the app itself lists (`action.list`: each `new.<kind>.tab`, and a kind's other
+        places), created, switched to and closed in the bench workspace: a row per kind, and the kinds not made, with why."""
+        listed = self.call("action.list", timeout=60)
+        entries = listed.get("actions") or listed.get("result") or []
+        ids = sorted({str(e.get("id") if isinstance(e, dict) else e) for e in entries} - {"None"})
+        out = self.report["kinds"] = {"actions_listed": len(ids), "rows": {}, "not_created": {}}
+        if not ids:
+            out["error"] = f"action.list named no action: {str(listed)[:200]}"
+            return
+        self.act("goToWorkspace", workspace=self.bench_ws)
+        time.sleep(1)
+        rounds = max(2, self.opts.rounds // 2)
+        made = {i.split(".")[1]: {"create": i} for i in ids if i.startswith("new.") and i.endswith(".tab") and i.count(".") == 2}
+        for name, action in (("browser.chromium", "openBrowser.chromium"), ("browser.webkit", "openBrowser.webkit")):
+            if action in ids:
+                made[name] = {"create": action, "url": True}
+        out["tab_kinds"] = sorted(made)
+        for kind, how in sorted(made.items()):
+            if kind == "agentChat" and not self.report["agents"].get("chats"):
+                out["not_created"][kind] = "no mock agent in this run: a real agent chat would need an account"
+                continue
+            create = lambda _i, how=how: self.act(how["create"], **({"url": self.pages.url()} if how.get("url") else {}))  # noqa: E731
+            row = {"create": self.one_action(f"kind {kind} create", create, rounds)}
+            if row["create"].get("error"):
+                out["not_created"][kind] = row["create"]["error"]
+                continue
+            row["switch"] = self.one_action(f"kind {kind} switch", lambda i: self.act("nextSurface"), rounds * 2)
+            row["close"] = self.one_action(f"kind {kind} close", lambda i: self.act("closeTab"), rounds)
+            out["rows"][kind] = row
+        # Places and structures: one of each the app lists, made and taken away again.
+        structures = (("split_right", "new.terminal.right", "closePane"), ("split_down", "new.terminal.down", "closePane"),
+                      ("column", "newColumn", "closePane"), ("row", "newRow", "closePane"),
+                      ("floating_pane", "newFloatingPane", "closePane"), ("window", "new.terminal.window", "closeWindow"),
+                      ("workspace", "new.terminal.workspace", None))
+        for name, create, close in structures:
+            if create not in ids:
+                out["not_created"][name] = f"{create} is not in action.list"
+                continue
+            before = self.shape()
+            made_ws: list = []
+
+            def make(_i, create=create):
+                reply = self.act(create)
+                made_ws.extend(str(r) for r in reply.get("created") or [] if str(r).startswith("ws_"))
+                return reply
+            row = {"create": self.one_action(f"structure {name} create", make, rounds)}
+            if close:
+                row["close"] = self.one_action(f"structure {name} close", lambda i, close=close: self.act(close), rounds)
+            for ref in made_ws:
+                self.act("goToWorkspace", workspace=ref)
+                self.act("closeWorkspace", confirm=True)
+            self.act("goToWorkspace", workspace=self.bench_ws)
+            time.sleep(1)
+            row["correct"] = self.shape() == before
+            if row["create"].get("error"):
+                out["not_created"][name] = row["create"]["error"]
+            else:
+                out["rows"][name] = row
+        # Named here so the report says what this run did not make, never silently.
+        for name, why in (("settings, markdown, diff, file viewer pages", "no `new.<kind>.tab` action lists them; each needs its own open action and a file or repo"),
+                          ("extension panes", "need an installed extension"), ("cloud and remote machine tabs", "need a signed-in account"),
+                          ("tab groups, pinned tabs, pinned and archived workspaces, zoomed panes, docked columns, a second screen",
+                           "not driven yet: the seed makes sidebar groups only")):
+            out["not_created"][name] = why
+        self.note_agents("kinds")
+
+    # ----- bursts: a power user's actions back to back, no waits
+
+    def shape(self):
+        """What must be the same after a burst as before it: the workspaces, and the bench workspace's panes and tabs."""
+        snap = self.call("snapshot.get", timeout=180)
+        workspaces = ((snap.get("topology") or snap).get("workspaces")) or []
+        bench = next((w for w in workspaces if w.get("id") == self.bench_ws), {})
+        panes = [p for screen in bench.get("screens") or [bench] for p in screen.get("panes") or []]
+        return {"workspaces": len(workspaces), "bench_panes": len(panes), "bench_tabs": sum(len(p.get("tabs") or []) for p in panes)}
+
+    def combos(self):
+        """Each combo is a list of steps that leaves the session as it found it; a step is (name, call)."""
+        go = lambda ref: self.act("goToWorkspace", workspace=ref)  # noqa: E731
+        bench, far = self.bench_ws, self.far_ws
+        made: list = []
+
+        def new_ws():
+            reply = self.act("workspace.newAtBottom")
+            made[:] = [str(r) for r in reply.get("created") or [] if str(r).startswith("ws_")][:1]
+            return reply
+
+        def close_ws():
+            if not made:
+                return {"error": "no workspace was made"}
+            go(made[0])
+            return self.act("closeWorkspace", confirm=True)
+
+        keys = {
+            "split_right": [("split_right", lambda: self.act("splitRight")), ("close_pane", lambda: self.act("closePane"))],
+            "split_down": [("split_down", lambda: self.act("splitDown")), ("close_pane", lambda: self.act("closePane"))],
+            "tab": [("new_tab", lambda: self.act("newSurface")), ("close_tab", lambda: self.act("closeTab"))],
+            "tabs": [("new_tab", lambda: self.act("newSurface")), ("new_tab", lambda: self.act("newSurface")),
+                     ("tab_switch", lambda: self.act("nextSurface")), ("tab_switch", lambda: self.act("selectSurfaceByNumber", index=1)),
+                     ("close_tab", lambda: self.act("closeTab")), ("tab_switch", lambda: self.act("nextSurface")),
+                     ("close_tab", lambda: self.act("closeTab"))],
+            "workspace_switch": [("workspace_switch", lambda: go(far)), ("workspace_switch", lambda: go(bench))],
+            "workspace_next": [("workspace_switch", lambda: self.act("nextSidebarTab")), ("workspace_switch", lambda: go(bench))],
+            "workspace_number": [("workspace_switch", lambda: self.act("selectWorkspaceByNumber", index=3)),
+                                 ("workspace_switch", lambda: go(bench))],
+            "rename": [("rename", lambda: self.act("renameWorkspace", name=f"bench {uuid.uuid4().hex[:6]}"))],
+            "workspace": [("new_workspace", new_ws), ("close_workspace", close_ws), ("workspace_switch", lambda: go(bench))],
+        }
+        if self.report["agents"].get("chats") and far != bench:
+            tabs: list = []
+
+            def close_chat():
+                if not tabs:
+                    return {"error": "no chat tab to close"}
+                tab = tabs.pop()
+                return self.act("closeTab", target=tab if tab.startswith("tab") else f"tab:{tab}", focus=False)
+            keys["chat_tab"] = [("new_chat_tab", lambda: self.new_chat_tab(far, 0, tabs)), ("close_chat_tab", close_chat)]
+
+        def wheel(dy, count):
+            return lambda: self.call("debug.sidebar_wheel", {"x": 120, "y": 400, "dy": dy, "count": count})
+        sidebar = {"fling_down": [("sidebar_fling", wheel(-400, 12))] * 6, "fling_up": [("sidebar_fling", wheel(400, 12))] * 6,
+                   "jump": [("sidebar_jump", wheel(-4000, 40)), ("sidebar_jump", wheel(4000, 40))],
+                   "scroll": [("sidebar_scroll", wheel(-40, 3))] * 8 + [("sidebar_scroll", wheel(40, 3))] * 8}
+        return keys, sidebar
+
+    def resize_combo(self):
+        """A divider dragged out and back in many small steps (`debug.mouse`: events in the app, no system input),
+        then Equalize Splits. The split it drags is made before the burst and closed after it."""
+        def drag():
+            layers = self.call("debug.layers")
+            window = (layers.get("windows") or [{}])[0]
+            height = (window.get("frame") or [0, 0, 0, 900])[3]
+            areas = sorted((x + w / 2, height - (y + h / 2)) for x, y, w, h in window.get("divider_areas_in_window") or [] if h > w)
+            if not areas:
+                return {"error": "no vertical divider to drag"}
+            x, y = areas[0]
+            self.call("debug.mouse", {"action": "down", "x": x, "y": y})
+            for delta in [3.0] * 40 + [-3.0] * 40:
+                self.call("debug.mouse", {"action": "drag", "x": x, "y": y, "to_x": x + delta, "to_y": y, "steps": 1,
+                                          "press": False, "release": False})
+                x += delta
+            return self.call("debug.mouse", {"action": "up", "x": x, "y": y})
+        return {"drag": [("divider_drag", drag)], "equalize": [("equalize", lambda: self.act("equalizeSplits"))],
+                "key_resize": [("key_resize", lambda: self.act("resizePaneRight"))] * 4 + [("key_resize", lambda: self.act("resizePaneLeft"))] * 4}
+
+    def burst(self, name, combos, seconds, rng=None):
+        """The combos back to back for `seconds`, each step sent the moment the one before it answered: steps per
+        second, each step's wall time, the frames, the stalls, the counted work, and the session's shape after."""
+        before = self.shape()
+        order = list(combos)
+        self.call("debug.sidebar_perf", {"reset": True})
+        self.call("perf.record", {"action": "start"})
+        public = self.call("app.hangs", {"limit": 1}, timeout=30)
+        self.call("debug.hangs", {"clear": True, "limit": 0})
+        self.call("debug.frames", {"action": "start"})
+        times: dict = {}
+        errors: list = []
+        began, steps, rounds = time.monotonic(), 0, 0
+        while time.monotonic() - began < seconds:
+            combo = combos[rng.choice(order) if rng else order[rounds % len(order)]]
+            rounds += 1
+            for step, call in combo:  # a combo always runs to its end: it leaves the session as it found it
+                at = time.monotonic()
+                try:
+                    reply = call() or {}
+                except Exception as error:  # noqa: BLE001
+                    reply = {"error": f"{type(error).__name__}: {error}"}
+                times.setdefault(step, []).append(round((time.monotonic() - at) * 1000, 2))
+                steps += 1
+                if isinstance(reply, dict) and reply.get("error") and len(errors) < 8:
+                    errors.append(f"{step}: {str(reply['error'])[:160]}")
+        elapsed = time.monotonic() - began
+        frames = self.call("debug.frames", {"action": "stop"})
+        hangs = self.call("debug.hangs", {"limit": 0}, timeout=120)
+        public_after = self.call("app.hangs", {"limit": 1}, timeout=30)
+        record = self.call("perf.record", {"action": "stop"}, timeout=120)
+        counters = self.call("debug.sidebar_perf", {"reset": False})
+        time.sleep(2)  # the last step's follow-up work lands before the shape is read
+        after = self.shape()
+        runs = main_task_runs(record)
+        every = [t for values in times.values() for t in values]
+        refresh = number(frames.get("refresh_ms")) or 0
+        delta = lambda key: int((number(public_after.get(key)) or 0) - (number(public.get(key)) or 0))  # noqa: E731
+        row = {"seconds": round(elapsed, 1), "steps": steps, "steps_per_s": round(steps / max(0.1, elapsed), 2),
+               "call_ms": {"p50": pct(every, .5), "p95": pct(every, .95), "max": pct(every, 1)},
+               "by_step": {k: {"n": len(v), "p50": pct(v, .5), "p95": pct(v, .95), "max": pct(v, 1)} for k, v in times.items()},
+               "frames": frames.get("frames"), "frames_expected": round(elapsed * 1000 / refresh) if refresh else None,
+               "frames_missed": frames.get("missed"), "frame_p95_ms": frames.get("p95_ms"), "frame_max_ms": frames.get("max_ms"),
+               "main_p95_ms": frames.get("main_p95_ms"),
+               "stalls": hangs.get("count"), "stall_ms": round(number(hangs.get("total_ms")) or 0, 1),
+               "stall_ms_per_min": round((number(hangs.get("total_ms")) or 0) * 60 / max(0.1, elapsed), 1),
+               "max_gap_ms": max(number(hangs.get("max_gap_ms")) or 0, number(hangs.get("max_ms")) or 0),
+               "over_100ms": delta("over_100ms"), "over_250ms": delta("over_250ms"),
+               "counts": per_action(counters, steps), "main_task_runs": round(runs["total"] / max(1, steps), 2),
+               "watched_owner_runs": watched_runs(runs["owners"], steps), "main_task_owners": dict(list(runs["owners"].items())[:12]),
+               "shape_before": before, "shape_after": after, "correct": before == after, "errors": errors}
+        self.say(f"burst {name}: {row['steps_per_s']} steps/s, call p95 {row['call_ms']['p95']} ms max {row['call_ms']['max']} ms, "
+                 f"frames {row['frames']}/{row['frames_expected']}, stall {row['stall_ms_per_min']} ms/min "
+                 f"(>100 ms {row['over_100ms']}, >250 ms {row['over_250ms']}, gap {row['max_gap_ms']:.0f} ms), "
+                 f"rows_walked/step {row['counts'].get('rows_walked')}, correct {row['correct']}"
+                 + (f" {before} -> {after}" if not row["correct"] else "") + (f" errors {errors[:2]}" if errors else ""))
+        return row
+
+    def bursts(self):
+        import random
+        seconds = self.opts.burst_seconds
+        if seconds <= 0 or not getattr(self, "bench_ws", None):
+            return
+        go = lambda ref: self.act("goToWorkspace", workspace=ref)  # noqa: E731
+        go(self.bench_ws)
+        time.sleep(1)
+        keys, sidebar = self.combos()
+        rows = self.report["bursts"] = {}
+        driver, log = self.start_turns(seconds * 4 + 120, "bursts")  # the mock chats stream through every pattern
+        try:
+            rows["keys"] = self.burst("keys", keys, seconds)
+            self.act("splitRight")  # the divider the resize pattern drags
+            time.sleep(1)
+            rows["resize"] = self.burst("resize", self.resize_combo(), seconds)
+            self.act("closePane")
+            time.sleep(1)
+            rows["sidebar"] = self.burst("sidebar", sidebar, seconds)
+            go(self.bench_ws)
+            self.act("splitRight")
+            time.sleep(1)
+            mixed = dict(keys, **sidebar, **self.resize_combo())
+            rows["mixed"] = self.burst("mixed", mixed, seconds, rng=random.Random(self.opts.seed))
+            self.act("closePane")
+        finally:
+            self.report["burst_turns"] = self.end_turns(driver, log, wait=5)
+        self.note_agents("bursts")
+
     def churn(self):
         seconds = self.opts.churn_seconds
         stop = threading.Event()
-        driver, log = None, None
-        if self.report["agents"].get("chats"):
-            import bench_launch
-            env = {k: v for k, v in os.environ.items() if not k.startswith(("CMUX_", "ACPMUX_"))}
-            env["HOME"] = bench_launch.account_home()
-            log = open(os.path.join(self.out, "stress-mock-run.log"), "w")
-            driver = subprocess.Popen([self.bench.cli, "dev", "stress-mock", "run", "--tag", self.bench.tag, "--rate",
-                                       str(self.opts.rate), "--active", str(max(1, self.report["agents"]["chats"] * 4 // 5)),
-                                       "--seconds", str(int(seconds + 20)), "--json"], stdout=log, stderr=subprocess.STDOUT, env=env)
+        driver, log = self.start_turns(seconds + 20, "churn")
 
         def background():
             while not stop.is_set():
@@ -580,24 +880,7 @@ class Arm:
         finally:
             stop.set()
             worker.join(15)
-        if driver:
-            try:
-                driver.wait(60)
-            except subprocess.TimeoutExpired:
-                driver.terminate()  # the PID this script started
-                try:
-                    driver.wait(20)
-                except subprocess.TimeoutExpired:
-                    driver.kill()
-            log.close()
-            try:
-                with open(log.name) as handle:
-                    lines = handle.read().splitlines()
-                done = next((json.loads(l) for l in reversed(lines) if l.startswith("{")), {})
-                out["turns"] = {k: done.get(k) for k in ("turns", "failed", "cut", "reconnects", "error")}
-                out["turns"]["exit"] = driver.returncode
-            except (OSError, ValueError):
-                out["turns"] = {"exit": driver.returncode}
+        out["turns"] = self.end_turns(driver, log)
         self.report["churn"] = out
         self.say(f"churn: {json.dumps({k: out.get(k) for k in ('stall_ms_per_min', 'over_250ms', 'frame_p95_ms', 'app_cpu_pct', 'daemon_cpu_pct', 'disk_write_bytes_per_s', 'turns')})}")
         self.note_agents("churn")
@@ -652,6 +935,9 @@ class Arm:
             self.say(f"idle: {json.dumps({k: self.report['idle'].get(k) for k in ('app_cpu_pct', 'daemon_cpu_pct', 'disk_write_bytes_per_s', 'stall_ms_per_min', 'processes')})}")
             self.note_agents("idle")
             self.actions()
+            if getattr(self, "bench_ws", None):
+                self.kinds()
+            self.bursts()
             self.churn()
             if not self.opts.no_relaunch:
                 self.relaunch()
@@ -665,6 +951,8 @@ class Arm:
     def end(self):
         """The mock chats cleared (the build's Codex profile is its own again), then the app and its daemons end
         (bench_launch's teardown: exact PIDs of this bundle)."""
+        if getattr(self, "pages", None):
+            self.pages.close()
         if self.bench is None:
             return
         try:
@@ -688,7 +976,8 @@ def run(opts) -> dict:
     mock, built = build_mock(opts.out, opts.mock)
     report["mock"] = built
     print(f"large-session: mock agent: {json.dumps(built)}", flush=True)
-    sizes = {"small": (opts.small_workspaces, opts.small_agents), "large": (opts.large_workspaces, opts.large_agents)}
+    sizes = {"small": (opts.small_workspaces, opts.small_agents), "large": (opts.large_workspaces, opts.large_agents),
+             "huge": (opts.huge_workspaces, opts.large_agents)}
     for name in [a for a in opts.arms.split(",") if a in sizes]:
         began = time.monotonic()
         arm = Arm(name, opts, fixture, mock, *sizes[name]).run()
@@ -712,12 +1001,16 @@ def main(argv=None) -> int:
     ap.add_argument("--small-agents", type=int, default=4)
     ap.add_argument("--large-workspaces", type=int, default=1500)
     ap.add_argument("--large-agents", type=int, default=100)
+    ap.add_argument("--huge-workspaces", type=int, default=15000, help="the `huge` arm (--arms small,large,huge): seeded live, "
+                    "so it takes as long as --seed-timeout allows; the report says how many it reached")
     ap.add_argument("--chiefs", type=int, default=5)
     ap.add_argument("--config-bytes", type=int, default=160_000)
     ap.add_argument("--seed-timeout", type=float, default=1500)
     ap.add_argument("--idle-seconds", type=int, default=30)
     ap.add_argument("--churn-seconds", type=int, default=60)
     ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("--burst-seconds", type=float, default=60, help="seconds per burst pattern (keys, resize, sidebar, mixed); 0: none")
+    ap.add_argument("--seed", type=int, default=1, help="the mixed burst's fixed seed")
     ap.add_argument("--rate", type=float, default=2.0)
     ap.add_argument("--tick-lanes", type=int, default=20)
     ap.add_argument("--mock", help=f"a built {MOCK_NAME} (default: cargo build of the crate at this checkout)")
@@ -733,8 +1026,17 @@ def main(argv=None) -> int:
     arms = report.get("arms") or {}
     if arms.get("small") and arms.get("large"):
         report["ratios"] = ratios(arms["small"], arms["large"])
+    if arms.get("large") and arms.get("huge"):
+        # The third point of the curve: what grows from the large session to the huge one grows with the session.
+        report["ratios_huge"] = ratios(arms["large"], arms["huge"])
+        report["count_rows_huge"] = count_rows(arms["large"].get("actions") or {}, arms["huge"].get("actions") or {})
+    report["sizes"] = {name: {"wanted": a.get("workspaces_wanted"), "reached": (a.get("seed") or {}).get("workspaces"),
+                              "seed_s": (a.get("seed") or {}).get("seconds"), "memory_mb_idle": (a.get("idle") or {}).get("memory_mb"),
+                              "processes_idle": (a.get("idle") or {}).get("processes")} for name, a in arms.items()}
     report["warnings"] = [f"{arm}: {len(a['agents']['died'])} mock agent processes died mid-run"
                           for arm, a in arms.items() if (a.get("agents") or {}).get("died")]
+    report["warnings"] += [f"{arm}: the session was not as before after the {name} burst: {b.get('shape_before')} -> {b.get('shape_after')}"
+                           for arm, a in arms.items() for name, b in (a.get("bursts") or {}).items() if b.get("correct") is False]
     if name == "skipped":
         report["warning"] = f"large-session measured nothing (fail open): {reasons[0]}"
     with open(opts.json, "w") as handle:
