@@ -239,8 +239,7 @@ reason = "Lawrence 2026-10-23: no new CI gates (lifted 2026-11-18). guardrails.p
 
 [[test]]
 path = "tests/test_cmux_next_guardrails_perf_classes.py"
-lane = "manual"
-reason = "Lawrence 2026-10-23: no new CI gates (lifted 2026-11-18). guardrails.py's session-scale wake rules (quiet-write, observable-generic, per-call-formatter, hot-path-ffi, store-scan, item-shared-read, nested-tracking, main-hop-per-item) run only in the local pre-push hook; run python3 -I tests/test_cmux_next_guardrails_perf_classes.py yourself after changing them (about 40 s, git only, no build)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_guardrails_qos.py"
@@ -277,6 +276,10 @@ lane = "linux-guard"
 path = "tests/test_cmux_next_main_thread_large_session.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). A GUI regression test (plans/cmux-next/main-thread-scheduling.md 1.5): it builds the LARGE session in a bench app and types real keys, so it needs a quiet fleet mini with the input grant; each step's author runs scripts/measure/main-thread-large-session.sh --mode=test on the fleet before and after the step. --self-test checks its judge with no app."
+
+[[test]]
+path = "tests/test_cmux_next_main_thread_ratchet.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_media_base_build_keeps_afters.py"

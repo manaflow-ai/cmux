@@ -6,8 +6,8 @@ main-hop-per-item (a warning).
 Each rule judges only what a push adds (base debt never refuses); `guardrails.py --tree-hits RULE` lists the debt
 the tree has. Every false-positive shape found in the tree when the rules were written has a case here.
 
-Not on CI (Lawrence 2026-10-23: no new CI gates, lifted 2026-11-18): run it yourself after a change to these rules:
-python3 -I tests/test_cmux_next_guardrails_perf_classes.py
+Lane linux-guard (2026-12-06): CI runs these rules over the whole tree through scripts/cmux-next/main-thread-ratchet.py,
+so a change to them runs this suite. By hand: python3 -I tests/test_cmux_next_guardrails_perf_classes.py
 """
 import importlib.util
 from pathlib import Path
