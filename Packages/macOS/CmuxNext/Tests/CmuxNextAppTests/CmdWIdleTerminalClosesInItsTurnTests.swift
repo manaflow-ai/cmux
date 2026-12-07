@@ -393,7 +393,7 @@ struct CmdWIdleTerminalClosesInItsTurnTests {
             try await Self.input("printf '\\033]133;C\\007\\033[?1049h'; sleep 600\r", t)
             try await Self.waitRunning("sleep", t)
             try await PinnedPageTests.until({ t.tab.inUseSinceMs != nil }, report: { "the interactive command never reached the store" })
-            #expect(t.tab.commandSinceMs == nil, "an interactive command counts as work in progress")
+            #expect(t.tab.commandSinceMs == nil, "an interactive command must not count as work in progress (commandSinceMs set)")
             t.pane.select(TabID(t.tab.id))
             try await PinnedPageTests.until({ t.pane.stripModel.selectedID?.rawValue == t.tab.id })
             let hold = t.services.daemon.closeReadHold
