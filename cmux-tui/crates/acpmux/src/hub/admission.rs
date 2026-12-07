@@ -453,7 +453,7 @@ fn idle_dead_lane(status: SessionStatus, lane_failed: impl FnOnce() -> bool) -> 
 /// Whether a session's lane failed: its summary's `lane.state` is `failed` (`views::lane`), as
 /// every session list shows it.
 fn lane_failed(summary: &Value) -> bool {
-    super::views::lane(summary)["state"] == "failed"
+    super::views::lane(summary).get("state").and_then(Value::as_str) == Some("failed")
 }
 
 /// The live sessions `live` plus the admitted creates whose session is not one of
@@ -494,8 +494,11 @@ impl Hub {
             .filter(|s| super::residency::costs_for_cap(s, s.status(), hosted.contains(&s.id)))
             .filter(|s| {
                 !idle_dead_lane(s.status(), || {
-                    s.read_meta(|m| m.last_turn.as_ref().is_some_and(|t| t["status"] == "failed"))
-                        && lane_failed(&self.session_summary(s))
+                    s.read_meta(|m| {
+                        m.last_turn.as_ref().is_some_and(|t| {
+                            t.get("status").and_then(Value::as_str) == Some("failed")
+                        })
+                    }) && lane_failed(&self.session_summary(s))
                 })
             })
             .collect();
