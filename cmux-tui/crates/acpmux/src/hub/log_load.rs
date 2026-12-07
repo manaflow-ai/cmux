@@ -24,6 +24,23 @@ use super::*;
 #[path = "auto_import.rs"]
 mod auto_import;
 
+/// How long the background log pass waits before each chat while the host is overloaded.
+const OVERLOAD_PAUSE: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// Threads for the background log pass: one on an overloaded host, else up to `cores`.
+pub(crate) fn background_workers(overloaded: bool, cores: usize) -> usize {
+    if overloaded { 1 } else { cores.clamp(1, 8) }
+}
+
+#[cfg(test)]
+#[test]
+fn background_pass_is_one_thread_when_overloaded() {
+    assert_eq!(background_workers(true, 32), 1);
+    assert_eq!(background_workers(false, 32), 8);
+    assert_eq!(background_workers(false, 0), 1);
+    assert_eq!(background_workers(false, 4), 4);
+}
+
 /// What a deferred start read before its ready line, for the chat logs read after it.
 #[derive(Default)]
 pub(crate) struct LoadPlan {
@@ -102,7 +119,7 @@ impl Hub {
             let m = s.meta();
             (m.status == SessionStatus::Closed, std::cmp::Reverse(m.updated_at))
         });
-        self.load_session_logs(&sessions);
+        self.load_session_logs_background(&sessions);
         if self.shutting_down() {
             return;
         }
@@ -139,6 +156,34 @@ impl Hub {
         self.on_every_core(sessions, |session| {
             let _entered = runtime.as_ref().map(tokio::runtime::Handle::enter);
             self.load_session_log(session);
+        });
+    }
+
+    /// [`Self::load_session_logs`] for the background pass over every chat: on an overloaded host
+    /// (1-minute load at or over its cores) it reads on one thread and pauses between chats, so
+    /// a restart does not add up to 8 busy readers to a box that already has none to spare. A
+    /// request for one chat reads that chat's log itself (`session_log`), never waiting on this
+    /// pass's pace. Each chat re-checks the load, so the pass speeds up once the host recovers.
+    fn load_session_logs_background(self: &Arc<Self>, sessions: &[Arc<Session>]) {
+        let runtime = tokio::runtime::Handle::try_current().ok();
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+        let workers = background_workers(crate::gauges::host_overloaded(), cores);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let work = |session: &Arc<Session>| {
+            let _entered = runtime.as_ref().map(tokio::runtime::Handle::enter);
+            if crate::gauges::host_overloaded() {
+                std::thread::sleep(OVERLOAD_PAUSE);
+            }
+            self.load_session_log(session);
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..workers.min(sessions.len()) {
+                scope.spawn(|| {
+                    while let Some(s) = sessions.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        work(s);
+                    }
+                });
+            }
         });
     }
 
