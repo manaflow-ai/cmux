@@ -11,11 +11,11 @@ public struct PaneVerticalTabs: Equatable {
         self.expandsOnHover = expandsOnHover
     }
 
-    /// How a pane of workspace `id` shows vertical tabs; nil (the strip) unless the workspace shows them.
+    /// How a pane shows vertical tabs; nil (the strip) unless `tabs.verticalTabs` is on.
     /// A pane that shows no strip (`hidden`: Hide Tab Bar, an app, the Home dock) shows no list either.
-    @MainActor public static func shown(in id: String?, unless hidden: Bool, store: WorkspaceVerticalTabs,
+    @MainActor public static func shown(unless hidden: Bool, store: WorkspaceVerticalTabs,
                              design: DesignSettings = .shared) -> PaneVerticalTabs? {
-        guard !hidden, store.isVertical(id, allWorkspaces: design.verticalTabs) else { return nil }
+        guard !hidden, design.verticalTabs else { return nil }
         return PaneVerticalTabs(collapsed: store.isCollapsed, expandsOnHover: design.verticalTabsExpandOnHover)
     }
 }

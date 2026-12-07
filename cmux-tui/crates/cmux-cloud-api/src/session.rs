@@ -229,7 +229,7 @@ pub fn checked_session(
 /// The cmux API's client-session refusal codes. `known_code` prints only these and the codes of
 /// cmux-platform's Cloud refusal table ([`cmux_cloud_machine::refusals::PLATFORM`]: the VM limit,
 /// a rate limit, a machine's state), each from its own table.
-const KNOWN_CODES: [&str; 19] = [
+const KNOWN_CODES: [&str; 27] = [
     // The machine exec route's refusals (cmux-platform MachineGuest.ts GUEST_REFUSAL).
     "vm_not_found",
     "vm_forbidden",
@@ -250,6 +250,16 @@ const KNOWN_CODES: [&str; 19] = [
     "validation.invalid",
     "team.not_member",
     "auth.sso_required",
+    // The keyed acpmux start's refusals (cmux-platform AcpmuxRoute.ts ACPMUX_REFUSAL): fixed codes the
+    // app reads (CloudApprovalsFailure.swift), and the one a start keys the machine as before on.
+    "cloud.acpmux.not_single_owner",
+    "cloud.acpmux.team_vm",
+    "cloud.acpmux.busy",
+    "cloud.acpmux.unsupported",
+    "cloud.acpmux.timeout",
+    "cloud.acpmux.start_failed",
+    "cloud.acpmux.holds_failed",
+    "cloud.acpmux.needs_restart",
 ];
 
 /// The table's copy of `code` when the code is one this command knows, else nothing.

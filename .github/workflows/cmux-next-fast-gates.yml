@@ -89,7 +89,7 @@ jobs:
     # An explicit rerun replaces the queued run in this PR-only concurrency group.
     # A light job: the persistent cmux-linux pool on every attempt, never GitHub-hosted Ubuntu (it left light
     # jobs queued for hours, cmux#45735).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || 'cmux-linux' }}
     # Five minutes for resolve and the route, three more for the receipt steps (their own bound below).
     timeout-minutes: 8
     env:
@@ -600,7 +600,7 @@ jobs:
       ratchet: ${{ steps.prepare.outputs.ratchet }}
       # A pull request that does not merge cleanly into the base: post reports no verdict, not failure.
       unmergeable: ${{ steps.prepare.outputs.unmergeable }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Dispatches took 2.5 to 7.1 min on 11-08 and 11-09; cmux#38640's web lint alone took 302 s and its webviews
     # checks ran past 10 min twice, each a stopped run with no verdict. The gates get --budget-seconds 1260 (21 min)
     # below, more than the 15 minutes the whole job had before, so a slow runner never turns a passing run red; the
@@ -894,7 +894,7 @@ jobs:
   compile-route:
     name: compile route
     if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_COMPILE) != '0' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -911,6 +911,7 @@ jobs:
         timeout-minutes: 3
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          path: .ci-sparse/fast-gates-compile-route
           persist-credentials: false
           fetch-depth: 2
           filter: blob:none
@@ -936,6 +937,7 @@ jobs:
         run: *pool-checkout
 
       - name: Route the change to the compile checks
+        working-directory: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}
         id: route
         timeout-minutes: 1
         run: |
@@ -975,7 +977,7 @@ jobs:
   static-checks:
     name: static checks (changed inputs)
     if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_STATIC_CHECKS) != '0' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -998,7 +1000,32 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      # Controller-placed static checks: read the verdict the build controller ran on the fleet pool before
+      # running the guards on this runner; any missing or unavailable answer falls back to Actions below.
+      - name: Read controller static checks verdict
+        id: controller
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0' }}
+        timeout-minutes: 8
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA"             --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 60)" || word=none
+          case "$word" in
+            pass)
+              echo "verdict=pass" >> "$GITHUB_OUTPUT"
+              echo "- static checks (changed inputs): passed on controller placement at \`$HEAD_SHA\`" >> "$GITHUB_STEP_SUMMARY" ;;
+            fail)
+              echo "::error title=Static checks (controller)::static checks failed at $HEAD_SHA on controller placement (see the controller log above)"
+              exit 1 ;;
+            *)
+              echo "::notice title=Static checks::no controller verdict ($word); running on Actions fallback" ;;
+          esac
+
       - name: Run the checks job's guards the change reaches
+        if: ${{ steps.controller.outputs.verdict != 'pass' }}
         timeout-minutes: 12
         run: |
           set -euo pipefail
@@ -1023,7 +1050,7 @@ jobs:
     needs: [compile-route, resolve]
     # A pull request does not ask the fleet to compile the Mac app. A dispatch still reads the verdict.
     if: ${{ github.event_name != 'pull_request' && !cancelled() && (needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 25
     permissions:
       contents: read
@@ -1100,7 +1127,7 @@ jobs:
   # the app's. The app compile links no test target, and fleet-test-compile.yml reads this compile only at the
   # ready-to-land label, where its 120 s no-record bound read green: #67167 (2026-11-29) landed a CmuxNext test that
   # did not compile (UnpinInEveryMenuTests.swift, a missing `await`) and every CmuxNext test compile after it was red.
-  # Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge". A
+  # Leo, 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". A
   # `fail` is red at once with the fleet's reason; no verdict (none, down, still running at the deadline) is a
   # warning. vars.CI_FAST_SWIFT_TEST_COMPILE=0 turns it off.
   # On a dispatch (the landing verdict) it reads the same fleet check for the pull request's head and packages, which
@@ -1113,7 +1140,7 @@ jobs:
     needs: [compile-route, resolve]
     # A pull request does not ask the fleet to compile Swift test targets. A dispatch still reads the verdict.
     if: ${{ github.event_name != 'pull_request' && !cancelled() && format('{0}', vars.CI_FAST_SWIFT_TEST_COMPILE) != '0' && (needs.compile-route.outputs.swift_test_packages != '' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -1223,7 +1250,7 @@ jobs:
   # the required clippy check's own script and rules, with its base-red skips), on the warm target the clippy job
   # reads: the pool's warm clippy target, else the shared rust-cache, never saved here. Lints on lines the change does
   # not touch are the base's and stay warnings. Leo, 2026-11-29: "a lot of these should be deterministic/should
-  # honestly block changes from going in, like this is lint level shit you would've seen block scompiles and
+  # honestly block changes from going in, like this is lint level stuff you would've seen block scompiles and
   # thereforeshouldnt merge": with the clippy job skipped on feat-cmux-next pull requests, eight (#65983, #66818,
   # #68807, #68452, #68993, #68105, #68642, #68475) merged lints in their own new lines and `lint (linux)` went red.
   # The panic ratchet and the frame work contracts stay in that job.
@@ -1244,7 +1271,7 @@ jobs:
     name: compile (changed cmux-tui crates)
     needs: [compile-route, resolve]
     if: ${{ !cancelled() && (needs.compile-route.outputs.rust == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'ready-to-land') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && format('{0}', vars.CI_COMPILE_RUST_LAND_TIER) != '0') || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.rust == 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 70
     permissions:
       contents: read
@@ -1324,23 +1351,50 @@ jobs:
           job: compile-rust
           key: ${{ steps.tree-key.outputs.key }}
 
+      # Controller-placed Rust compile: read the verdict the build controller ran on the fleet pool before
+      # installing toolchains or compiling on this runner; any missing or unavailable answer falls back to Actions below.
+      # A dispatch (the landing verdict, on the head merged with the current tip) reads it too: before, only a
+      # pull_request event did, and every dispatch compiled on Actions (RFD 0265 step 5, 2026-12-06: all 4 fast gates
+      # runs 12:45-13:30Z after the controller fix were dispatches with this step skipped).
+      - name: Read controller Rust compile verdict
+        id: controller
+        if: ${{ steps.tree.outputs.hit != 'true' && ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'workflow_dispatch') && format('{0}', vars.CI_FAST_COMPILE_RUST_CONTROLLER) != '0' }}
+        timeout-minutes: 25
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || needs.resolve.outputs.head_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || needs.resolve.outputs.base }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          set -uo pipefail
+          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA"             --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-compile-rust --wait 1200 --no-record 60)" || word=none
+          case "$word" in
+            pass)
+              echo "verdict=pass" >> "$GITHUB_OUTPUT"
+              echo "- compile (changed cmux-tui crates): passed on controller placement at \`$HEAD_SHA\`" >> "$GITHUB_STEP_SUMMARY" ;;
+            fail)
+              echo "::error title=Rust compile (controller)::compile (changed cmux-tui crates) failed at $HEAD_SHA on controller placement (see the controller log above)"
+              exit 1 ;;
+            *)
+              echo "::notice title=Rust compile::no controller verdict ($word); running on Actions fallback" ;;
+          esac
+
       - name: Install Linux build dependencies
-        if: ${{ steps.tree.outputs.hit != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' }}
         timeout-minutes: 5
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
       - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
-        if: ${{ steps.tree.outputs.hit != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' }}
         timeout-minutes: 5
         run: bash scripts/ci/init-submodule.sh ghostty-next
 
       - name: Install zig
-        if: ${{ steps.tree.outputs.hit != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' }}
         timeout-minutes: 5
         run: ./scripts/install-zig-ci.sh
 
       - name: Set up pinned Rust
-        if: ${{ steps.tree.outputs.hit != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' }}
         timeout-minutes: 5
         uses: ./.github/actions/setup-cmux-tui-rust
 
@@ -1354,7 +1408,7 @@ jobs:
       # push to the base compiles. CI_COMPILE_RUST_INPUTS_REUSE=0 turns it off. (tests/test_ci_compile_rust_inputs_key.py)
       - name: Key this compile by what it reads
         id: inputs-key
-        if: ${{ steps.tree.outputs.hit != 'true' && github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_RUST_INPUTS_REUSE) != '0' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_RUST_INPUTS_REUSE) != '0' }}
         timeout-minutes: 3
         continue-on-error: true
         run: |
@@ -1368,7 +1422,7 @@ jobs:
 
       - name: Reuse a green compile of the same inputs
         id: inputs
-        if: ${{ steps.inputs-key.outputs.key != '' }}
+        if: ${{ steps.controller.outputs.verdict != 'pass' && steps.inputs-key.outputs.key != '' }}
         timeout-minutes: 3
         continue-on-error: true
         uses: ./.github/actions/tree-result
@@ -1378,7 +1432,7 @@ jobs:
           key: ${{ steps.inputs-key.outputs.key }}
 
       - name: Cap cargo jobs at this runner's memory
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' }}
         timeout-minutes: 1
         shell: bash
         run: |
@@ -1391,7 +1445,7 @@ jobs:
 
       - name: Link the pool warm clippy target
         id: pool-link
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-')) }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-')) }}
         timeout-minutes: 4
         continue-on-error: true
         run: |
@@ -1407,7 +1461,7 @@ jobs:
 
       - name: Restore the cargo build cache
         id: rust-cache
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.linked != 'true') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.linked != 'true') }}
         timeout-minutes: 6
         continue-on-error: true
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -1423,7 +1477,7 @@ jobs:
       # failed: "failed to create directory `.../cmux-tui/target`: Not a directory (os error 20)" (job 141509345167).
       # The pool link above is not taken on this path, so any link here came from the cache.
       - name: Drop a cmux-tui/target link the cargo cache restored
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.linked != 'true') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.linked != 'true') }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -1433,7 +1487,7 @@ jobs:
       # crate by its absolute source path: under ~/.cargo the seed's registry units would all recheck, so read it under
       # the seed's path (the seed writer's step, cmux-tui-clippy-seed.yml). Before the R2 key: the registry lands there.
       - name: Build under the clippy seed's CARGO_HOME
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -1455,7 +1509,7 @@ jobs:
       # changed since.
       - name: Key the cargo build in R2
         id: r2-cargo-key
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' && steps.rust-cache.outputs.cache-hit != 'true') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' && steps.rust-cache.outputs.cache-hit != 'true') }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -1480,7 +1534,7 @@ jobs:
       # its dependents. A miss leaves the compile on cmux-tui/target as before.
       - name: Seed the compile target from the base's clippy build
         id: clippy-seed
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
         timeout-minutes: 6
         continue-on-error: true
         run: |
@@ -1499,7 +1553,7 @@ jobs:
       # same R2 bucket, and a host too slow for it spent this step's 4 min too before compiling cold anyway (job
       # 141812822503, 2026-11-30: seed 6 min, this restore 4 min, then the cold compile; 38 min red).
       - name: Restore the cargo build from R2
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' && steps.clippy-seed.outcome != 'failure') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' && steps.clippy-seed.outcome != 'failure') }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -1512,7 +1566,7 @@ jobs:
           restore-keys: ${{ steps.r2-cargo-key.outputs.target-prefix }}
 
       - name: Restore the cargo registry from R2
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '') }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -1532,7 +1586,7 @@ jobs:
       # cmux-tui/target moves into it) and records after the compile, so the slot's next job rechecks only what changed.
       - name: Seed the pool warm clippy target from the restores
         id: pool-seed
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.disk != '' && steps.pool-link.outputs.linked != 'true' && steps.clippy-seed.outputs.dir == '') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.disk != '' && steps.pool-link.outputs.linked != 'true' && steps.clippy-seed.outputs.dir == '') }}
         timeout-minutes: 4
         continue-on-error: true
         env:
@@ -1557,7 +1611,7 @@ jobs:
       # ~15 failures an hour before it, and each failure drew a rerun or a fresh push of the same head.
       - name: Read the base's clippy verdict
         id: base-verdict
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && github.repository == 'manaflow-ai/cmux' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && github.repository == 'manaflow-ai/cmux' }}
         timeout-minutes: 2
         continue-on-error: true
         env:
@@ -1569,7 +1623,7 @@ jobs:
           if [[ -s "$dir/verdict.json" ]]; then echo "file=$dir/verdict.json" >> "$GITHUB_OUTPUT"; fi
 
       - name: Size the compile step's time bound
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' }}
         id: compile-size
         timeout-minutes: 2
         continue-on-error: true
@@ -1600,7 +1654,7 @@ jobs:
           echo "- cmux-tui compile: $n package(s) selected, target $warmth, step bound $minutes min, $gib GiB a rustc" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Compile the changed cmux-tui crates and their dependents
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' }}
         id: compile
         timeout-minutes: ${{ fromJSON(steps.compile-size.outputs.minutes || 25) }}
         env:
@@ -1649,7 +1703,7 @@ jobs:
       # 3-5 units (acpmux, cmux-tui-lib, cmux-tui and their lib tests), 3-10 min in the jobs above. The bound is the
       # sized one again (25 min floor), not what the first pass left.
       - name: Finish the compile at -j1 after a memory kill
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile.outputs.killed == 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile.outputs.killed == 'true' }}
         id: compile-serial
         timeout-minutes: ${{ fromJSON(steps.compile-size.outputs.minutes || 25) }}
         env:
@@ -1666,7 +1720,7 @@ jobs:
           exit $rc
 
       - name: Record this merged tree's green compile
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile-serial.outcome != 'failure' && steps.compile-serial.outcome != 'cancelled' && github.event_name == 'pull_request' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile-serial.outcome != 'failure' && steps.compile-serial.outcome != 'cancelled' && github.event_name == 'pull_request' }}
         timeout-minutes: 3
         continue-on-error: true
         uses: ./.github/actions/tree-result
@@ -1676,7 +1730,7 @@ jobs:
           key: ${{ steps.tree-key.outputs.key }}
 
       - name: Record this compile's inputs as green
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile-serial.outcome != 'failure' && steps.compile-serial.outcome != 'cancelled' && github.event_name == 'pull_request' && steps.inputs-key.outputs.key != '' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile-serial.outcome != 'failure' && steps.compile-serial.outcome != 'cancelled' && github.event_name == 'pull_request' && steps.inputs-key.outputs.key != '' }}
         timeout-minutes: 3
         continue-on-error: true
         uses: ./.github/actions/tree-result
@@ -1688,7 +1742,7 @@ jobs:
       # Red or green, as cmux-tui-spec.yml's clippy job: the tree is the slot's own and restore trusts a recorded mtime
       # only for a source whose content still matches.
       - name: Record the pool warm clippy target
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (!cancelled() && (steps.pool-link.outputs.linked == 'true' || steps.pool-seed.outputs.linked == 'true')) }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (!cancelled() && (steps.pool-link.outputs.linked == 'true' || steps.pool-seed.outputs.linked == 'true')) }}
         timeout-minutes: 5
         continue-on-error: true
         env:
@@ -1696,7 +1750,7 @@ jobs:
         run: bash scripts/ci/machine-channel-warm-target.sh record "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
 
       - name: Release the pool warm clippy target
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (always() && steps.pool-link.outputs.disk != '') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.controller.outputs.verdict != 'pass' && steps.inputs.outputs.hit != 'true' && (always() && steps.pool-link.outputs.disk != '') }}
         timeout-minutes: 2
         continue-on-error: true
         env:
@@ -1718,7 +1772,7 @@ jobs:
     # receipt skipped the only iPhone Rust compile and #69204 merged an E0027 into the base (main's App Review gate,
     # run 46374941196; fixed by #69489). The reach step below keeps a change outside the workspace's inputs cheap.
     if: ${{ (!cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.fast_gates != 'false') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -1807,14 +1861,14 @@ jobs:
   # warm). Only a lock the merge makes stale fails; one the base already has stale warns as the base's red. Before it
   # a feat-cmux-next pull request reached this check only through rust-workspaces.yml, a post-merge-tier workflow it
   # skips, so a stale lock was first seen by every --locked cargo step on the base. Leo, 2026-11-29: "this is lint
-  # level shit you would've seen block scompiles and thereforeshouldnt merge".
+  # level stuff you would've seen block scompiles and thereforeshouldnt merge".
   cargo-locks:
     name: cargo locks (every Cargo.lock matches its manifests)
     needs: [compile-route, resolve]
     # A pull request push routes it on its merge ref; the landing dispatch on the head merged with the current tip, and
     # post folds its result into cmux-next/fast-gates (Leo, 2026-11-29: "thereforeshouldnt merge").
     if: ${{ !cancelled() && (needs.compile-route.outputs.locks == 'true' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.locks == 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1870,7 +1924,7 @@ jobs:
     name: compile typescript (the routed workspaces typecheck)
     needs: [compile-route, resolve]
     if: ${{ !cancelled() && (needs.compile-route.outputs.ts_workspaces != '' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.ts_workspaces != '') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -1979,7 +2033,7 @@ jobs:
     needs: [resolve, fast-gates]
     # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
     if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && ((!cancelled() && needs.fast-gates.outputs.ratchet == 'true') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40
     permissions:
       contents: read
@@ -2064,7 +2118,7 @@ jobs:
     if: ${{ (always() && !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.post == 'true' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # A light job that holds a write token (statuses), so the ephemeral-only linux_4 pool on every attempt, never
     # GitHub-hosted Ubuntu (it left light jobs queued for hours, cmux#45735).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-gcp-gate-jit-x64' || 'cmux-linux' }}
     # 15 (the light jobs' limit): the post may wait up to POST_WAIT_SECONDS (14 min) for a spent budget's reset, only
     # when every token is spent.
     timeout-minutes: 15
@@ -2255,6 +2309,10 @@ jobs:
           # failed job posts it instead of a green run that posted nothing. Other API failures stay red at once,
           # except on a pool token, which is passed over.
           throttled='rate limit exceeded|secondary rate limit|too many requests|HTTP 429'
+          # An empty pool is the key home's push not setting CI_POOL_TOKEN_1/2 (leo-workspace gh-app-roles.json
+          # push.actions_secrets), not this job's: 2026-11-25 to 11-27 they were never set and every post ran on two
+          # budgets, waiting 7.7 min p90 or failing (job 140219559972). Said on every run, so it is seen.
+          [[ "${POOL_TOKENS:-}" =~ [^[:space:]] ]] || echo "::warning title=CI pool tokens::POOL_TOKENS is empty: secrets.CI_POOL_TOKEN_1/2 are unset, so $CONTEXT posts on the App token and GITHUB_TOKEN only"
           deadline=$((SECONDS + ${POST_WAIT_SECONDS:-480}))
           tries=0
           while :; do

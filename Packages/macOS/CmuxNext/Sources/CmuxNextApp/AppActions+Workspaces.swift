@@ -272,8 +272,8 @@ extension AppActions {
             mayAsk: { !pinned.isEmpty || WorkspaceClose.mayAsk([(workspace, daemon)], warn: warn) },
             // The question, when it is pinned or a terminal runs a program: on the window that lists the workspace, above its pages.
             question: {
-                guard var prompt = await WorkspaceBulkClose.prompt([(workspace, daemon)], warn: warn, pinned: pinned) else { return nil }
-                prompt.returnConfirms = false
+                // Return closes (#74398): a Return typed into the terminal before the question showed presses nothing (CmuxDialogPresentation.isTypedAheadReturn).
+                guard let prompt = await WorkspaceBulkClose.prompt([(workspace, daemon)], warn: warn, pinned: pinned) else { return nil }
                 return {
                     await withCheckedContinuation { answer in
                         DestructiveConfirmation.present(prompt, in: controller?.window ?? services.windows.active?.window,
@@ -316,7 +316,8 @@ extension AppActions {
                 if shownAtPress, services.workspace(id: id) != nil, let controller, controller.state.workspaceID == selected.afterPress {
                     services.windows.registry.closeSelection.repairing { services.windows.show(workspaceID: id, in: controller.state) } // the close's selection, no gesture
                 }
-            })
+            },
+            closeTarget: offline ? nil : (daemon, !workspace.ephemeral, services.machines.reopenCoordinator))
         return flow.effect(id, asks: invocation.asksIfRunning) { ClosingWorkspaces.shared.end(id, refused: true, reason: WorkspaceClose.shownReason($0), in: controller?.window) }
     }
 

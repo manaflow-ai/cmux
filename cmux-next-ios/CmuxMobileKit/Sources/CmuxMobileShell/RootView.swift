@@ -35,6 +35,8 @@ public struct RootView: View {
     @State private var sidebar = SidebarModel()
     /// The app's keyboard notifications, for every keyboard-pinned composer.
     @State private var keyboard = MobileKeyboardFrameTracker()
+    /// The window's layout class: a fold or unfold changes it, and the orientations follow.
+    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
     @State private var launchFinished = false
     @State private var previewSweepStarted = false
     /// Live data from sign-in on (setup included); nil in mock mode.
@@ -116,6 +118,10 @@ public struct RootView: View {
     public var body: some View {
         ZStack {
             theme.colors.bg.color.ignoresSafeArea()
+            #if DEBUG
+            // `-cmux-scroll-edge-probe`: the scroll edge effects on screen, for UI tests.
+            if ScrollEdgeProbe.enabled { ScrollEdgeProbeAnchor().frame(width: 1, height: 1).accessibilityHidden(true) }
+            #endif
             if launchFinished {
                 Group {
                     switch destination {
@@ -167,15 +173,9 @@ public struct RootView: View {
         }
         .animation(theme.motion.gentle.animation.unlessReduceMotion, value: destination)
         .environment(\.mobileKeyboardFrameTracker, keyboard)
-        // A fold or unfold resizes the window with no rotation: the app's orientations follow it.
-        .onGeometryChange(for: Bool.self) { proxy in
-            let insets = proxy.safeAreaInsets
-            return ScreenSharingOrientation.isUnfolded(windowSize: CGSize(
-                width: proxy.size.width + insets.leading + insets.trailing,
-                height: proxy.size.height + insets.top + insets.bottom))
-        } action: { _ in
-            ScreenSharingOrientation.shared.foldChanged()
-        }
+        // A fold or unfold changes the window's size classes with no rotation: the app's
+        // orientations follow its layout class.
+        .onChange(of: layoutClass) { _, _ in ScreenSharingOrientation.shared.layoutChanged() }
         .environment(offeredBilling)
         // Plans follow the account: a purchase StoreKit still holds is delivered
         // for whoever signs in; sign-out forgets the old account's plan.
@@ -236,6 +236,14 @@ public struct RootView: View {
             }
             // The hand-off's --no-auth proof (DogfoodReadiness): this launch resolved signed out.
             if !auth.isSignedIn, !auth.isMock { DogfoodReadiness(auth: auth).writeSignedOut(apiBase: auth.apiBaseURL) }
+            // A second link opened by the app itself a while after launch (pair-e2e's start-on-send:
+            // the first message once the tab's chat is open). `simctl openurl` of a custom scheme on a
+            // running app stops at the system's "Open in cmux?" alert, which no driver here can answer.
+            let env = ProcessInfo.processInfo.environment
+            if let text = env["CMUX_MOBILE_THEN_OPEN_URL"], let url = URL(string: text), let then = OpenedURL(url: url) {
+                try? await Task.sleep(for: .seconds(Double(env["CMUX_MOBILE_THEN_AFTER_S"] ?? "") ?? 20))
+                if !Task.isCancelled { open(then) }
+            }
             #endif
         }
         // Signed in (or out): live data and the team list follow the account.
@@ -283,6 +291,8 @@ public struct RootView: View {
                 MachineInviteSheet(invite: invite) { machineInvite = nil }
             }
         }
+        // Over every page: the terminals give their sizes back to their Macs (ShellModel).
+        .onChange(of: machineInvite != nil) { _, shown in shellModel.current?.machineInviteShown = shown }
         .onChange(of: auth.teamList.phase, initial: true) { _, _ in planSetup() }
         .onChange(of: asksNotifications) { _, _ in planSetup() }
         .task(id: auth.isSignedIn) {
@@ -311,6 +321,21 @@ public struct RootView: View {
             log.notice("dev switch: \(String(describing: outcome), privacy: .public)")
             #else
             _ = command
+            #endif
+        case .devChatSend(let text):
+            // The open chat types it and sends it through its own composer (AgentChatScreen `run`).
+            #if DEBUG
+            log.notice("dev chat send: \(text.count, privacy: .public) characters")
+            DemoDirector.shared.post(.chatSend(text))
+            #else
+            _ = text
+            #endif
+        case .devPerf(let host, let query):
+            #if DEBUG
+            log.notice("dev perf link: \(host, privacy: .public)")
+            PerfTools.shared.open(host: host, query: query)
+            #else
+            _ = (host, query)
             #endif
         }
     }
@@ -348,12 +373,16 @@ public struct RootView: View {
         #if DEBUG
         // Captures of one page: every page, in setup's order, so Back walks them all.
         // The plans page only with a billing model (BillingDemo in captures), as in a real plan.
-        if options.setupStep != nil { return SetupFlow.order.filter { $0 != .createTeam && ($0 != .plan || offeredBilling != nil) } }
+        if let step = options.setupStep {
+            return SetupFlow.captureSteps(sellsPlans: offeredBilling != nil,
+                                          permissions: PermissionsOnboardingVariant.current() != nil || step == SetupFlow.Step.permissions.rawValue)
+        }
         #endif
         // Until the team list loads, the team step shows its loading state
         // (and a failed list still lets the user choose Personal). The intro
         // is the root from the first frame, so the plan never swaps it.
-        return setupPlan ?? SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: asksNotifications == true)
+        return setupPlan ?? SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: asksNotifications == true,
+                                           permissions: PermissionsOnboardingVariant.current())
     }
 
     /// Setup's plans page over this account's billing model; none (and no page) without one
@@ -448,14 +477,17 @@ public struct RootView: View {
     /// Fixes setup's steps once the account's teams are known.
     private func planSetup() {
         // The review demo's space is local: setup never waits on the Stack team list for it. Its
-        // demo Mac has no live link, so it counts as allowed (`setupApprovals`) and Connect your
-        // Mac is planned only when it is offline, as before.
+        // demo Mac has no live link, so it counts as allowed (`setupApprovals`). Connect your Mac
+        // is still planned for it, already showing "MacBook Pro is ready" with Continue
+        // (`SetupFlow`), as the review notes tell the reviewer (Aziz 2026-12-06). Presentation
+        // only: nothing dials, pairs or asks a Mac for that account.
         guard auth.teamList.isLoaded || auth.isReviewDemo, setupPlan == nil, let asksNotifications else { return }
         let count = auth.isMock || auth.isReviewDemo ? store.teams.count : auth.teamList.teams.count
         let steps = SetupFlow.plan(teamCount: count,
-                                   macReady: MacApproval.anyAllowed(setupApprovals()),
+                                   macReady: !auth.isReviewDemo && MacApproval.anyAllowed(setupApprovals()),
                                    asksNotifications: asksNotifications,
-                                   sellsPlans: offeredBilling != nil)
+                                   sellsPlans: offeredBilling != nil,
+                                   permissions: PermissionsOnboardingVariant.current())
         setupPlan = steps
         log.info("setup plan: \(String(describing: steps), privacy: .public)")
         // Nothing to set up (one team, a Mac online, notifications decided).
@@ -514,7 +546,7 @@ public struct RootView: View {
         ChiefCallLauncher.shared.cancelPending()
         AgentChatLauncher.shared.cancelPending()
         AgentSessionDirectory.shared.newChatDraft = nil
-        // Send Message… needs a signed-in shell's Chief.
+        // Mention in Chief… needs a signed-in shell's Chief.
         ChiefMessenger.shared.compose = nil
         // A pending approval/reply or notification route belongs to the old
         // account, including if sign-out came from an expired server session.
@@ -538,6 +570,11 @@ public struct RootView: View {
             accountUserID = nil
         }
         store.resetForSignOut()
+        // Every Mac's sign-ins on this iPhone (their pages' web data) and every Mac's choice go.
+        // task-owner: one removal per sign-out; nothing waits on it
+        Task { await MacSignIns.shared.forgetAll() }
+        // Folders on Macs: the next account asks again for each Mac.
+        MacFolderAccess.shared.forgetAll()
         // The chats loaded in this launch go too: the next background would save them again.
         AgentSessionDirectory.shared.removeAll()
         // A shared thumbnail cache can still hold this account's file
@@ -577,6 +614,8 @@ public struct RootView: View {
                 }
                 reviewDemoChief = true
             }
+            // The demo Mac's Chief answers in the phone, as its terminals do (no Cloud, no Mac, no AI).
+            ChiefSources.shared.useReviewDemo(macName: store.teams.first?.macs.first?.name ?? "MacBook Pro")
             planSetup()
             return
         }
