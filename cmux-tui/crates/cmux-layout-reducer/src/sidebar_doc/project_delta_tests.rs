@@ -3,9 +3,9 @@
 
 use super::doc::Doc;
 use super::model::*;
+use super::node_diff::NodeEdit;
 use super::order_key;
 use super::project::{Projection, project};
-use super::node_diff::NodeEdit;
 use super::project_delta::{apply, diff, normalized};
 use super::reduce::apply_in_place;
 use super::view::{LiveWorkspace, ViewRequest, view};
@@ -123,6 +123,11 @@ fn an_edit_on_another_base_does_not_fit() {
     let delta = diff(&before, &projected(&doc, &live));
     let mut other = Projection::default();
     other.machines.insert(S.into(), vec![]);
-    assert!(delta.machines.iter().any(|edit| edit.edits.iter().any(|e| matches!(e, NodeEdit::Remove { .. }))));
+    assert!(
+        delta
+            .machines
+            .iter()
+            .any(|edit| edit.edits.iter().any(|e| matches!(e, NodeEdit::Remove { .. })))
+    );
     assert!(!apply(&mut other, &delta));
 }
