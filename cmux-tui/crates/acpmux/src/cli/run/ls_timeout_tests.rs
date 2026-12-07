@@ -62,6 +62,11 @@ async fn a_read_that_is_answered_request_by_request_outlasts_one_steps_bound() {
     assert!(from.elapsed() > LS_STEP_DEADLINE * 2);
 
     // Two requests answered, then none: stalled a step's bound after the last.
+    let budget = ListBudget {
+        deadline: tokio::time::Instant::now() + LS_TOTAL_DEADLINE,
+        machine: "local".to_owned(),
+        route: LOCAL_ROUTE,
+    };
     let stuck = async {
         for _ in 0..2 {
             tokio::time::sleep(Duration::from_millis(600)).await;

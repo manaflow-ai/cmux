@@ -184,9 +184,11 @@ async fn bounded_answering<T>(
         }
         match tokio::time::timeout(left.min(LS_STEP_DEADLINE), &mut future).await {
             Ok(read) => return Ok(read),
+            // The budget ended inside this wait: the next turn of the loop says so.
+            Err(_) if left < LS_STEP_DEADLINE => {}
             // A whole step's bound with no request answered: one of them got no reply.
             Err(_) if count() == before => {
-                return Err(timeout_error(budget, step, left.min(LS_STEP_DEADLINE)));
+                return Err(timeout_error(budget, step, LS_STEP_DEADLINE));
             }
             Err(_) => {}
         }

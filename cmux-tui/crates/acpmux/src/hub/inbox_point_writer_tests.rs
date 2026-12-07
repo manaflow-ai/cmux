@@ -10,7 +10,8 @@ use super::*;
 use std::collections::HashMap;
 
 /// A memory store that keeps inbox points, shared by every hub a test starts over it. It notes
-/// the thread of each save, and each read back of the log (the read a point's record takes).
+/// the thread of each save, and each read back of the log the disk writer makes (the read a
+/// new point's record takes).
 #[derive(Clone)]
 struct Counted {
     inner: Arc<dyn Store>,
@@ -96,7 +97,10 @@ impl Store for Counted {
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> anyhow::Result<()> {
-        self.reads_back.fetch_add(1, Ordering::SeqCst);
+        // Only the disk writer's reads: a save's read of its point's record.
+        if std::thread::current().name() == Some("acpmux-disk-writer") {
+            self.reads_back.fetch_add(1, Ordering::SeqCst);
+        }
         self.inner.scan_back(id, after, before, skip, visit)
     }
     fn delete(&self, id: &str) -> anyhow::Result<()> {
@@ -138,7 +142,7 @@ async fn written() {
 
 /// What a start's inbox reads cost beside `chats` chats: (the threads its first start's saves
 /// ran on, the saves of a second start whose logs did not move, the reads back of the log that
-/// start's restores and saves took).
+/// start's saves took).
 async fn start_costs(chats: usize) -> (Vec<String>, usize, u64) {
     let store = Counted::new(chats);
     let (hub, sessions) = store.start(chats);
@@ -160,26 +164,28 @@ async fn start_costs(chats: usize) -> (Vec<String>, usize, u64) {
     drop((hub, sessions));
     // Nothing of the hub that wrote the messages still waits to be saved.
     written().await;
+    store.saves();
 
-    // The first start after the messages: every chat's restore reads its whole log and saves.
+    // The first start after the messages: every chat's restore reads its whole log and saves
+    // (its log load warms the inbox, or the read below is its first reader).
     let (hub, sessions) = store.start(chats);
     for session in &sessions {
         hub.load_session_log(session);
     }
-    store.saves();
     read_every_inbox(&sessions).await;
     let mut threads = store.saves();
     assert_eq!(threads.len(), chats, "the first start saves each chat's point once");
     threads.sort();
     threads.dedup();
     drop((hub, sessions));
+    written().await;
 
     // A second start, no log moved: each restore makes the point its file holds.
+    let before = store.reads_back.load(Ordering::SeqCst);
     let (hub, sessions) = store.start(chats);
     for session in &sessions {
         hub.load_session_log(session);
     }
-    let before = store.reads_back.load(Ordering::SeqCst);
     read_every_inbox(&sessions).await;
     let again = store.saves().len();
     let reads = store.reads_back.load(Ordering::SeqCst) - before;
@@ -205,8 +211,6 @@ async fn a_point_its_file_already_holds_is_not_written_again_beside_2_chats_or_2
     for chats in [2, 200] {
         let (_, again, reads) = start_costs(chats).await;
         assert_eq!(again, 0, "beside {chats} chats a restore of an unmoved log writes no point");
-        // One a chat: the restore's own check of the point it read (`read_inbox_point`). A save
-        // read the log once more for each before.
-        assert_eq!(reads, chats as u64, "beside {chats} chats no save reads the log again");
+        assert_eq!(reads, 0, "beside {chats} chats no save reads the log for its point's record");
     }
 }
