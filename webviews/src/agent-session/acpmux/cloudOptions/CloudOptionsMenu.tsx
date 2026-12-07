@@ -7,13 +7,14 @@ import { cloudCatalogHost } from "../cloudV2Catalog";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
-import { settingsLink } from "../links";
+import { openAppLink, settingsLink } from "../links";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
 import { cloudOptionsFace, cloudSizeCompact, type CloudSnapshotRow } from "./cloudOptionsModel";
 import { useDefaultCloudSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
+import { EnvQuickSection } from "./EnvQuickSection";
 import { McpSection } from "./McpSection";
 import { setMcpSettingsOpener } from "./mcpSettingsOpener";
 import { SnapshotSection } from "./SnapshotSection";
@@ -85,13 +86,12 @@ export function CloudOptionsMenu({
   // The app's own Open Settings on the named page (`action.run` openSettings, on the person's click in the pane: a
   // pick in the popup panel counts too, AgentPaneView+Popup). A script-made `<scheme>://settings/…` link is only the
   // fallback for a page with no app (the gallery, the mock).
-  const openSettings = (section: SettingsSection) => {
+  // `environment`: Projects & Setup opens on that Cloud environment (the page's `?focus=<id>`).
+  const openSettings = (section: SettingsSection, environment?: string) => {
     setOpen(false);
-    call("action.run", { id: "openSettings", section }).catch(() => {
-      const link = document.createElement("a");
-      link.href = settingsLink(SETTINGS_PATHS[section]);
-      link.click();
-    });
+    call("action.run", { id: "openSettings", section, ...(environment ? { environment } : {}) }).catch(() =>
+      openAppLink(settingsLink(environment ? `${SETTINGS_PATHS[section]}/${environment}` : SETTINGS_PATHS[section])),
+    );
   };
   const openSettingsRef = useRef(openSettings);
   useEffect(() => {
@@ -206,14 +206,17 @@ export function CloudOptionsMenu({
               onOpenSettings={() => openSettings("cloud")}
             />
           </Submenu>
-          <MenuItem
+          <Submenu
             className="acpmux-cloud-options-sub"
-            data-value="cloudOptions.env"
-            disabled={section.disabled}
-            onSelect={() => openSettings("projects")}
+            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
+            label={<SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />}
           >
-            <SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />
-          </MenuItem>
+            <EnvQuickSection
+              {...section}
+              call={call}
+              onOpenSetup={(environment) => openSettings("projects", environment)}
+            />
+          </Submenu>
           <Submenu
             className="acpmux-cloud-options-sub"
             popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
