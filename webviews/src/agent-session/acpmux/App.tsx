@@ -4202,7 +4202,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const queuedMessageActionsRef = useRef<QueuedMessageActionsValue | undefined>(undefined);
   // The chat's Codex skills, for sent prompts' `/$name` (conversation/skillWords.ts).
   const skillWords = useSkillWords(snapshot.commands);
-  const queueRunsNext = snapshot.queue.some((entry) => !entry.heldByStop && !entry.held && !entry.awaitingOwner);
+  const firstReadyPrompt = snapshot.queue.find((entry) => !entry.heldByStop && !entry.held && !entry.awaitingOwner);
+  const queueRunsNext = firstReadyPrompt !== undefined;
+  const queueNextPromptId =
+    snapshot.summary?.queuePaused || snapshot.summary?.rateLimitedUntil ? undefined : firstReadyPrompt?.id;
   // The waiting tagged-ask card's first answer, sent by the composer's ⌘↩ on an empty prompt
   // (NextStepCard.tsx, TurnActions `nextStepKey`).
   const [nextStepFire, setNextStepFire] = useState<{ fire: () => void }>();
@@ -4368,6 +4371,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         answerBlock: answerBlocked,
         queuedMessageActionsRef,
         queueRunning: snapshot.isWorking === true,
+        queueNextPromptId,
         turnForkable,
         forkAny,
         stablePromptSeqs,
@@ -4416,6 +4420,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       chatSignIns,
       snapshot.sessionId,
       snapshot.isWorking,
+      queueNextPromptId,
       turnForkable,
       forkSeq,
       forkAny,
@@ -8001,7 +8006,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const queueApproval = snapshot.queueApproval === true;
   const queuedMessageActions = useMemo<QueuedMessageActionsValue>(
     () => ({
-      steer: (promptId) => editQueued(promptId, { op: "send_now" }),
+      steer: (promptId, stopActive) => editQueued(promptId, { op: stopActive ? "steer" : "send_now" }),
       remove: removeQueued,
       edit: async (promptId, text, images) => {
         const attachments = await queuedAttachments(images, readQueuedImage);
