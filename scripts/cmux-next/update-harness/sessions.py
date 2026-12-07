@@ -214,7 +214,11 @@ class Terminal:
         self.term = terms[0]
         self.run("terminal", self.term, "write", "--text", f"perl {self.script} {self.file}\n")
         if not wait_path(self.file, lambda p: os.path.exists(p) and os.path.getsize(p) > 0, 30):
-            raise SystemExit("the counter did not start")
+            try:
+                screen = self.run("terminal", self.term, "screen", "read", "--lines", "30")
+            except SystemExit as error:
+                screen = str(error)
+            raise SystemExit(f"the counter did not start in {self.term}; tab create: {created[:800]}; screen: {screen[:2000]}")
         self.pid = self.process_pid()
         daemons = self.daemons(root)
         self.daemon_pids = [pid for pid, _, _ in daemons]
