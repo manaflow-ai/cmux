@@ -1119,6 +1119,10 @@ path = "tests/test_react_doctor_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_real_app_proof.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_rebuild_mirror.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_rebuild_mirror.py"
