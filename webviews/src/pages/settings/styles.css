@@ -165,9 +165,29 @@ mark {
   gap: var(--ds-space-1);
 }
 
-/* Hidden while a search shows its results in its place (SettingsApp): no box, no reachable link. */
+/* Hidden while a search shows its results in its place (SettingsApp): its rendering is skipped and its
+   boxes and layout are kept, so neither the first letter nor the key that ends the search tears down
+   or lays out every category link again, as display: none made them (searchKeepsList.test). Its size
+   is contained, as if it had no content: it takes no room. Inert (SectionList): no link is reachable
+   or read out. Not a scroller meanwhile: the narrow pane's strip (layout.css) shows no bar of its own. */
 .section-list[hidden] {
-  display: none;
+  content-visibility: hidden;
+  overflow: hidden;
+}
+
+/* A WebKit without content-visibility (before Safari 18, on macOS 14) hides it with no box, as before. */
+@supports not (content-visibility: hidden) {
+  .section-list[hidden] {
+    display: none;
+  }
+}
+
+/* The frames the list shows again in (SectionList `data-shown-again`): what changed while it was
+   hidden takes its new look at once, as a list drawn fresh did, with no transition in the frame of the
+   key that ends the search. Important: the looks' own transitions (look.css, layout.css) are more
+   specific. */
+.section-list[data-shown-again] :is(.section-link, .sidebar-more, .sidebar-more-chevron, .sidebar-more-links) {
+  transition: none !important;
 }
 
 /* The search rehearsal (SearchRehearsal): laid out and styled like the results, never painted, no
