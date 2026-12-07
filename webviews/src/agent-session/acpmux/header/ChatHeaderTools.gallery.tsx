@@ -71,7 +71,7 @@ const menuRows = (): ChatMenuItem[] => [
     onSelect: () => undefined,
   },
   "separator",
-  { key: "sideChat", label: "New side chat", icon: "agent.chat.new", onSelect: () => undefined },
+  { key: "sideChat", label: "New Side Chat", icon: "agent.chat.new", onSelect: () => undefined },
   { key: "fork", label: "Fork", icon: FORK_ICON, onSelect: () => undefined },
   { key: "forkTo", label: "Fork to…", icon: FORK_ICON, onSelect: () => undefined },
   "separator",
@@ -90,7 +90,12 @@ const menuRows = (): ChatMenuItem[] => [
     label: "Copy",
     icon: "action.copy",
     children: [
-      { key: "copyLink", label: "Copy link", shortcutAction: "palette.copySurfaceLink", onSelect: () => undefined },
+      {
+        key: "copyLink",
+        label: "Copy Chat Link",
+        shortcutAction: "palette.copySurfaceLink",
+        onSelect: () => undefined,
+      },
       { key: "copyResponse", label: "Copy last response", onSelect: () => undefined },
       { key: "copyMarkdown", label: "Copy as Markdown", onSelect: () => undefined },
       { key: "saveMarkdown", label: "Save as Markdown…", onSelect: () => undefined },

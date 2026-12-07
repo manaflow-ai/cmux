@@ -1866,127 +1866,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy Link"
+            "value": "Copy Message Link"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "نسخ الرابط"
+            "value": "نسخ رابط الرسالة"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Kopiraj link"
+            "value": "Kopiraj link poruke"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Kopiér link"
+            "value": "Kopiér beskedlink"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Link kopieren"
+            "value": "Nachrichtenlink kopieren"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Copiar enlace"
+            "value": "Copiar enlace del mensaje"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Copier le lien"
+            "value": "Copier le lien du message"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Copia link"
+            "value": "Copia link del messaggio"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "リンクをコピー"
+            "value": "メッセージのリンクをコピー"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ចម្លងតំណ"
+            "value": "ចម្លងតំណសារ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "링크 복사"
+            "value": "메시지 링크 복사"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Kopier lenke"
+            "value": "Kopier meldingslenke"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Kopiuj link"
+            "value": "Kopiuj link do wiadomości"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Copiar link"
+            "value": "Copiar link da mensagem"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Копировать ссылку"
+            "value": "Копировать ссылку на сообщение"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "คัดลอกลิงก์"
+            "value": "คัดลอกลิงก์ข้อความ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bağlantıyı Kopyala"
+            "value": "Mesaj bağlantısını kopyala"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Копіювати посилання"
+            "value": "Копіювати посилання на повідомлення"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Sao chép liên kết"
+            "value": "Sao chép liên kết tin nhắn"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "拷贝链接"
+            "value": "复制消息链接"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "拷貝連結"
+            "value": "複製訊息連結"
           }
         }
       }

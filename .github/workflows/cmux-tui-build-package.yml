@@ -1527,7 +1527,7 @@ jobs:
           if-no-files-found: error
 
       # What this leg built on top of the dependency entry, packed before the strip below removes it;
-      # every run prints its size, feat-cmux-next pushes save it. Why: docs/ci/cmux-next-workflow-notes/2026-11-26-cargo-target-delta.md
+      # Only jobs that can save to R2 pack it. Why: docs/ci/cmux-next-workflow-notes/2026-11-26-cargo-target-delta.md
       # On an exact dependency hit nothing after the pack reads cmux-tui/target (the strip and the
       # dependency save run only on a miss), so the build tree goes once the pack has hard-linked what
       # it keeps: the leg holds the delta, not the delta plus every group's unpacked output, while the
@@ -1536,7 +1536,7 @@ jobs:
       # without room for its archive.
       - name: Pack the workspace delta
         id: r2-cargo-ws-pack
-        if: ${{ success() && steps.r2-cargo-ws-apply.outcome == 'success' }}
+        if: ${{ success() && steps.r2-cargo-ws-apply.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
         continue-on-error: true
         env:
           TARGET_HIT: ${{ steps.r2-cargo-target.outputs.cache-hit }}
