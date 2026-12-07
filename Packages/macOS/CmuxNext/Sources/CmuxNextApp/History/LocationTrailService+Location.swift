@@ -59,9 +59,8 @@ extension LocationTrailService {
         return services.locateTab(location.key.tab, onMachine: location.key.machine) != nil || isOpenWorkspaceStep(location, shown: shown)
     }
 
-    func isOpenWorkspaceStep(_ location: HistoryLocation, shown: HistoryLocation?) -> Bool {
-        location.isOpenWorkspaceStep(scope: stepScope, openOn: services.machines.workspace(id: location.workspace)?.1.machineID, shown: shown)
-    }
+    func isOpenWorkspaceStep(_ step: HistoryLocation, shown: HistoryLocation?) -> Bool {
+        step.isOpenWorkspaceStep(scope: stepScope, openOn: services.machines.workspace(id: step.workspace)?.1.machineID, shown: shown) }
 
     /// Whether the location's tab is an agent chat now (Go Back One Session's steps).
     func isAgentSession(_ location: HistoryLocation) -> Bool {

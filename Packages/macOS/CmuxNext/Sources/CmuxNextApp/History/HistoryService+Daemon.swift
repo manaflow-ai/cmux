@@ -71,9 +71,9 @@ extension HistoryService {
         row.historyEntry(untitled: Strings.untitledTerminal, untitledChat: AgentPaneModel.tabTitle)
     }
 
-    /// A location row greyed while its tab is not reachable (the daemon cannot know).
+    /// A location row greyed while its tab is not reachable (the daemon cannot know); `shown: $0`: no open-workspace fallback.
     private func reachable(_ entry: HistoryEntry) -> HistoryEntry {
-        entry.reachable { services.locationTrail.isAvailable($0) }
+        entry.reachable { services.locationTrail.isAvailable($0, shown: $0) }
     }
 
     /// Queues a daemon mutation behind every earlier visit and mutation (``writes``; a clear made while it

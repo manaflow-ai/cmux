@@ -37,8 +37,9 @@ extension AppServices {
         return showRevealed(tab.id, in: pane, workspace: workspace, intent: intent)
     }
 
-    /// Shows workspace `id` with the tab it has selected, as ``revealTab(_:intent:)`` shows a tab (a Go Back step whose tab closed).
+    /// Shows workspace `id` with its selected tab, as ``revealTab(_:intent:)`` shows a tab; false when the active window shows it.
     func revealWorkspace(_ id: String, intent: WindowActivation.Intent = .raise) -> Bool {
+        if let shown = windows.active?.state, shown.workspaceID == id, shown.page == nil { return false }
         guard let workspace = machines.workspace(id: id)?.0, let window = windows.reveal(workspaceID: id) else { return false }
         show(in: window, workspace: workspace, pane: nil, tab: nil)
         if let nsWindow = window.window { showJumpWindow(nsWindow, intent) }

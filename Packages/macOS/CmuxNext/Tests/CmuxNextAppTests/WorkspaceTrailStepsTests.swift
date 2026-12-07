@@ -41,6 +41,18 @@ struct WorkspaceTrailStepsTests {
         #expect(try #require(trail.forward(scope: .window)).location.workspace == "C", "Forward lost C")
     }
 
+    /// The rule Back, Forward and their menus use, and what History rows leave out (`shown:` the row itself).
+    @Test func anOpenWorkspaceIsAStepOnlyFromAnotherItemWithWorkspaceSteps() {
+        let a = Self.place("A", "a2")
+        #expect(a.isOpenWorkspaceStep(scope: .workspaces, openOn: "m", shown: Self.place("B", "b1")))
+        #expect(a.isOpenWorkspaceStep(scope: .workspaces, openOn: "m", shown: nil))
+        #expect(!a.isOpenWorkspaceStep(scope: .workspaces, openOn: "m", shown: Self.place("A", "a1")), "the workspace shown now")
+        #expect(!a.isOpenWorkspaceStep(scope: .workspaces, openOn: "m", shown: a), "a History row is its tab")
+        #expect(!a.isOpenWorkspaceStep(scope: .workspaces, openOn: nil, shown: nil), "a closed workspace")
+        #expect(!a.isOpenWorkspaceStep(scope: .workspaces, openOn: "other", shown: nil), "the workspace is on another machine")
+        #expect(!a.isOpenWorkspaceStep(scope: .everything, openOn: "m", shown: nil), "every-focus steps are tabs")
+    }
+
     // MARK: The app (a real window, real settles)
 
     /// Three workspaces in one window: A has tabs a1 and a2, B has b1, C has c1.
@@ -99,8 +111,8 @@ struct WorkspaceTrailStepsTests {
                               until key: String) async throws -> String? {
         _ = services.registry.perform(action, invocation: ActionInvocation(origin: .user))
         for _ in 0..<300 where workspaceKey(controller, services) != key { try await Task.sleep(for: .milliseconds(10)) }
-        // Let the landing settle reach the trail.
-        for _ in 0..<30 { try await Task.sleep(for: .milliseconds(10)) }
+        // The landing settle reaches the trail: the step is no longer pending.
+        for _ in 0..<300 where services.locationTrail.trail.pending != nil { try await Task.sleep(for: .milliseconds(10)) }
         return workspaceKey(controller, services)
     }
 
