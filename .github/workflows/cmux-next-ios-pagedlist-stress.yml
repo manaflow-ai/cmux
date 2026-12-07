@@ -93,9 +93,9 @@ jobs:
     if: github.event_name != 'pull_request'
     name: PagedList under load (iPhone simulator)
     # No secret in this job: the lab's mock data drives the list.
-    # CI v2 (RFD 0106 steps 8/9): the job names only what it needs, one simulator, 6 cores and 16 GiB, and its
-    # own per-run label; the CI controller grants an owned Mac with that much free a one-job runner carrying it.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g"]', github.run_id, github.run_attempt)) }}
+    # CI v2 grants one simulator, 6 cores and 16 GiB on a Mac with the Xcode required by Select Xcode.
+    # A simulator slot alone can still be on a host with only Xcode 26.6.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g","xcode-27.2"]') }}
     timeout-minutes: 150
     env:
       # Both suites build for the simulator. A cold Mac needs only the simulator slice and bindings.
