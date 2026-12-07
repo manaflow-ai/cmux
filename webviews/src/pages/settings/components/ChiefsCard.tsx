@@ -61,6 +61,7 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
   const character = useRowState(CHIEF_PET_MASCOT).value;
   const mascot = chiefPetMascot(character).art;
   const [chiefs, setChiefs] = useState<HomeChief[] | undefined>();
+  const [canCreate, setCanCreate] = useState(false);
   const [pictures, setPictures] = useState<ReadonlyMap<string, string>>(new Map());
   const [unavailable, setUnavailable] = useState(false);
   // The harnesses' model catalogs, for the rows' model names; none yet (or none listed) reads ids.
@@ -69,8 +70,10 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
   const [open, setOpen] = useState<Open>(null);
   const load = useCallback(async () => {
     try {
-      const list = await host.list();
+      const { chiefs: list, canCreate: allowed } = await host.listWithPolicy();
       setChiefs(list);
+      setCanCreate(allowed);
+      if (!allowed) setOpen((current) => (current?.kind === "new" ? null : current));
       setUnavailable(false);
       const read = await Promise.all(
         list
@@ -86,6 +89,7 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
       );
     } catch {
       setChiefs([]);
+      setCanCreate(false);
       setUnavailable(true);
     }
   }, [host]);
@@ -125,6 +129,7 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
           chief={editing}
           picture={editing ? pictures.get(editing.id) : undefined}
           chiefName={(id) => chiefs?.find((chief) => chief.id === id)?.name}
+          allowChiefsTool={canCreate}
         />
         {error && (
           <p className="row-error" role="alert">
@@ -137,17 +142,19 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
     <section className="group chiefs-card ui-glass ui-glass-content" data-card="chiefs">
       <div className="accounts-header">
         <h3 className="group-title m-0 flex-1">{t("chief.settings.title")}</h3>
-        <button
-          type="button"
-          className="button"
-          disabled={unavailable}
-          onClick={() => {
-            setError(undefined);
-            setOpen({ kind: "new" });
-          }}
-        >
-          {t("chief.settings.new")}
-        </button>
+        {canCreate && (
+          <button
+            type="button"
+            className="button"
+            disabled={unavailable}
+            onClick={() => {
+              setError(undefined);
+              setOpen({ kind: "new" });
+            }}
+          >
+            {t("chief.settings.new")}
+          </button>
+        )}
       </div>
       <p className="row-help" data-intro="">
         {t(unavailable ? "chief.settings.unavailable" : "chief.settings.intro")}

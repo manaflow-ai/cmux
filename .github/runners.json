@@ -767,10 +767,6 @@
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cloud-mvp-nightly-readback.yml#readback-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-crash-notice.yml#notice": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
@@ -819,7 +815,7 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "ios-fast-verdict-seed.yml#seed": {
+    "ios-link-ffi-cache-seed.yml#seed": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
