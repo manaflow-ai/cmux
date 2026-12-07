@@ -10,7 +10,7 @@ import {
   viewerAnnotationChange,
   viewerAnnotations,
   annotationsBlock,
-  annotationHeading,
+  annotationTag,
   clearAnnotations,
   flushAnnotationDrafts,
   openAnnotationEditor,
@@ -209,6 +209,24 @@ test("a host change parses only a viewer's annotation", () => {
   expect(viewerAnnotationChange({ op: "drop", id: "file-1" })).toBeUndefined();
 });
 
+// The browser dock's Send (Lucas, 2026-12-06): every pick in one message, the last one's send
+// naming the others the host put just before.
+test("a send keeps the ids it goes with, and only strings", () => {
+  expect(viewerAnnotationChange({ op: "send", annotation: fileAnnotation, with: ["a", 3, "", "b"] })).toEqual({
+    op: "send",
+    annotation: fileAnnotation,
+    with: ["a", "b"],
+  });
+  expect(viewerAnnotationChange({ op: "send", annotation: fileAnnotation })).toEqual({
+    op: "send",
+    annotation: fileAnnotation,
+  });
+  expect(viewerAnnotationChange({ op: "put", annotation: fileAnnotation, with: ["a"] })).toEqual({
+    op: "put",
+    annotation: fileAnnotation,
+  });
+});
+
 test("the block names a file annotation's file and lines, and its parse keeps where it was made", () => {
   const block = annotationsBlock([fileAnnotation]);
   expect(block).toContain('"file":"/repo/README.md","lines":"3-4"');
@@ -276,9 +294,12 @@ test("a pick's crop stays in the chat: kept by the parse, left out of the block 
   expect(viewerAnnotationChange({ op: "put", annotation: gif })).toEqual({ op: "put", annotation: browserPick });
 });
 
-test("the list heads a browser pick as a page element and other annotations as selected text", () => {
+test("the list tags a browser pick by its selector and a file or a diff by its name and lines", () => {
   const browser = { kind: "browser", tab: "t", url: "https://example.com/", selector: "h1" } as const;
-  expect(annotationHeading({ where: browser })).toBe("annotation.pageElement");
-  expect(annotationHeading({ where: { kind: "file", path: "/a.md" } })).toBe("annotation.selectedText");
-  expect(annotationHeading({})).toBe("annotation.selectedText");
+  expect(annotationTag({ where: browser })).toBe("h1");
+  expect(annotationTag({ where: { kind: "file", path: "/docs/a.md" } })).toBe("a.md");
+  expect(annotationTag({ where: { kind: "file", path: "/docs/a.md", startLine: 4, endLine: 4 } })).toBe("a.md:4");
+  const diff = { kind: "diff", root: "/r", path: "src/b.ts", side: "additions", startLine: 4, endLine: 6 } as const;
+  expect(annotationTag({ where: diff })).toBe("b.ts:4-6");
+  expect(annotationTag({})).toBeNull();
 });
