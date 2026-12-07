@@ -439,5 +439,44 @@ class ReadOnPhoneTestAgent(unittest.TestCase):
         self.assertNotIn('harness="claude"', source)
 
 
+class ReadOnPhoneAgentServiceEvidence(unittest.TestCase):
+    """Step a49d3275's chat said "cmux couldn't start its agent service: it stopped too often" and its evidence had no
+    acpmux log: the rig keeps each daemon.log below the run's acpmux root, and a chat that never connected names
+    the daemon log's tail in SUMMARY.md."""
+
+    def test_daemon_logs_are_kept_newest_first_and_redacted(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as out:
+            shared = Path(root, "daemon.log")
+            build = Path(root, "builds", "b1", "daemon.log")
+            build.parent.mkdir(parents=True)
+            shared.write_text("old start\n")
+            build.write_text("ready\nlink t=SECRETTOKEN\nexit: profile error\n")
+            import os
+            os.utime(shared, (1, 1))
+            self.assertEqual(PAIR.acpmux_daemon_logs(root), [str(build), str(shared)])
+            notes = []
+            PAIR.collect_acpmux(out, "", None, notes.append, root=root)
+            first = Path(out, "acpmux-daemon.log").read_text()
+            self.assertIn("builds/b1/daemon.log", first)
+            self.assertIn("exit: profile error", first)
+            self.assertNotIn("SECRETTOKEN", first)
+            self.assertTrue(Path(out, "acpmux-daemon1.log").is_file())
+            self.assertIn("acpmux-daemon.log, acpmux-daemon1.log", notes[0])
+            tail = PAIR.acpmux_daemon_tail(root=root)
+            self.assertIn("exit: profile error", tail)
+            self.assertNotIn("SECRETTOKEN", tail)
+
+    def test_no_log_is_said(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as out:
+            notes = []
+            PAIR.collect_acpmux(out, "", None, notes.append, root=root)
+            self.assertIn("no acpmux daemon.log", notes[0])
+            self.assertEqual(PAIR.acpmux_daemon_tail(root=root), "no acpmux daemon.log")
+
+    def test_the_leg_and_the_rig_report_the_agent_service(self):
+        self.assertIn("acpmux_daemon_tail()", inspect.getsource(PAIR.read_on_phone_leg))
+        self.assertIn("collect_acpmux(a.out, tag, rig_started, note)", inspect.getsource(PAIR.main))
+
+
 if __name__ == "__main__":
     unittest.main()

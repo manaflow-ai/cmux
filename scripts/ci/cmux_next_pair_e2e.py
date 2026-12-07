@@ -631,6 +631,7 @@ def main():
     # The app's Application Support is the account's home (NSHomeDirectory), not a step's $HOME.
     support = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "Library/Application Support", mac_bundle)
     rig = os.path.join(a.work, "pair-rig")  # written only once cleanup is armed (below)
+    rig_started = time.time()  # the start of collect_acpmux's unified-log window
     config = os.path.join(rig, "cmux-next.json")
     account = dev_credential()
     email = account["email"]
@@ -1071,6 +1072,8 @@ def main():
             for s in streams:
                 s.stop()
             collect(support, a.out, note)
+            if read_on_phone:
+                collect_acpmux(a.out, tag, rig_started, note)
             teardown.end()
             shutil.rmtree(rig, ignore_errors=True)  # the settings and credential files
             if read_on_phone:
@@ -1922,7 +1925,8 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
         st = chat()
         note(f"- read-on-phone: first reply not at rest in 120 s (link id {'yes' if link_id else 'NO'}; "
              f"new_chat {redact(json.dumps(made))[:200]}; send {redact(json.dumps(sent))[:200]}; "
-             f"state {redact(json.dumps({k: st.get(k) for k in ('connection', 'isWorking', 'sessionId', 'error', 'lastAssistant')}))[:300]}) -> FAIL")
+             f"state {redact(json.dumps({k: st.get(k) for k in ('connection', 'isWorking', 'sessionId', 'error', 'lastAssistant')}))[:300]}; "
+             f"acpmux daemon.log: {acpmux_daemon_tail()[:1500]}) -> FAIL")
         return False
     # The Mac's person goes to another workspace; the next reply arrives while the Mac does not show the chat.
     pane("send_prompt", pane=pane_id, text="ticking:20:150")
@@ -3300,6 +3304,63 @@ def app_acpmux_root(environ=None):
     environ = os.environ if environ is None else environ
     home = environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
     return os.path.join(home, ".acpmux")
+
+
+def acpmux_daemon_logs(root=None):
+    """Every acpmux `daemon.log` below the rig Mac's acpmux root (app_acpmux_root: the shared home's, and each
+    build home's below `builds/`), newest first."""
+    root = app_acpmux_root() if root is None else root
+    found = glob.glob(os.path.join(root, "daemon.log")) + glob.glob(os.path.join(root, "**", "daemon.log"),
+                                                                     recursive=True)
+    return sorted(set(found), key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
+
+
+def acpmux_daemon_tail(lines=12, root=None):
+    """The last lines of the newest acpmux daemon log, redacted, for a leg's note (a chat that never connected
+    names why in SUMMARY.md, not only in the evidence)."""
+    for path in acpmux_daemon_logs(root):
+        try:
+            with open(path, errors="replace") as f:
+                tail = [redact(l.rstrip("\n")) for l in f.readlines()[-lines:]]
+        except OSError:
+            continue
+        return " | ".join(tail)
+    return "no acpmux daemon.log"
+
+
+def collect_acpmux(out, tag, since, note, root=None, keep=600):
+    """The rig Mac's agent service evidence: each acpmux daemon log's last `keep` lines (acpmux-daemon*.log) and the
+    tagged app's own agent-pane lines from the unified log (mac-acpmux-oslog.log: each daemon start, exit and the
+    start cap). Step a49d3275's chat said "cmux couldn't start its agent service: it stopped too often" and its
+    evidence held neither, so why the daemon stopped was unknown."""
+    root = app_acpmux_root() if root is None else root
+    kept = []
+    for i, path in enumerate(acpmux_daemon_logs(root)):
+        try:
+            with open(path, errors="replace") as f:
+                tail = f.readlines()[-keep:]
+        except OSError:
+            continue
+        name = f"acpmux-daemon{i or ''}.log"
+        with open(os.path.join(out, name), "w") as f:
+            f.write(f"# {os.path.relpath(path, root)} (last {len(tail)} lines)\n")
+            f.writelines(redact(l) for l in tail)
+        kept.append(name)
+    oslog = "no unified log"
+    if tag and since:
+        start = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since))
+        predicate = (f'subsystem == "com.cmuxterm.app.next" AND category BEGINSWITH "agent-pane" '
+                     f'AND processImagePath CONTAINS "{tag}"')
+        try:
+            r = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--info", "--start", start,
+                                "--predicate", predicate], capture_output=True, text=True, timeout=180)
+            lines = [redact(l) + "\n" for l in r.stdout.splitlines()[-4000:]]
+            with open(os.path.join(out, "mac-acpmux-oslog.log"), "w") as f:
+                f.writelines(lines)
+            oslog = f"mac-acpmux-oslog.log ({len(lines)} lines)"
+        except (OSError, subprocess.SubprocessError) as error:
+            oslog = f"no unified log ({type(error).__name__})"
+    note(f"- evidence, agent service: {', '.join(kept) or 'no acpmux daemon.log'}; {oslog}")
 
 
 def collect(support, out, note):
