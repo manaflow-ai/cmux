@@ -10,6 +10,7 @@ final class LinkPreviewPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         configuration.websiteDataStore = .nonPersistent()
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // webview-allow: ephemeral non-persistent hover preview card with no cookies, history, or bridge; not a browser tab or cmux page
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: LinkPreviewCardView.size.width, height: LinkPreviewCardView.pageHeight),
                              configuration: configuration)
         view.navigationDelegate = self

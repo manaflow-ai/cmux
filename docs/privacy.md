@@ -522,6 +522,12 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `api.perplexity.ai` | identifier | the host a Cloud chat's `PERPLEXITY_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
 | `api.together.xyz` | identifier | the host a Cloud chat's `TOGETHER_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
 | `api.vercel.com` | identifier | the host a Cloud chat's `VERCEL_TOKEN` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
+| `chat.openai.com` | identifier | an AI chat site host name matched against a browser tab's page to show its working mark while it answers; never fetched by the app |
+| `gemini.google.com` | identifier | an AI chat site host name matched against a browser tab's page to show its working mark while it answers; never fetched by the app |
+| `perplexity.ai` | identifier | an AI chat site host name matched against a browser tab's page to show its working mark while it answers; never fetched by the app |
+| `chat.mistral.ai` | identifier | an AI chat site host name matched against a browser tab's page to show its working mark while it answers; never fetched by the app |
+| `chat.deepseek.com` | identifier | an AI chat site host name matched against a browser tab's page to show its working mark while it answers; never fetched by the app |
+| `copilot.microsoft.com` | identifier | an AI chat site host name matched against a browser tab's page to show its working mark while it answers; never fetched by the app |
 
 ### Samples and placeholders
 
