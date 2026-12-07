@@ -236,3 +236,108 @@ fn frame_state_fills_pins() {
     );
     assert!(matches!(call("tokens.frame_tone_nope", &json!({})), Err(OpError::Unknown)));
 }
+
+fn backing_input(
+    surface: u32,
+    label: u32,
+    selected: u32,
+    tint: f64,
+    shade: f64,
+) -> RowBackingInput {
+    // Through serde, as the op takes it, so a field another change adds fails here by name.
+    let hex = |h: u32| serde_json::to_value(Color::from(Rgb::hex(h))).expect("a colour");
+    serde_json::from_value(json!({
+        "surface": hex(surface), "ink": hex(selected), "label": hex(label), "selectedLabel": hex(selected),
+        "windowTint": tint, "frameShade": shade, "minimum": 3.0, "selectedMinimum": 4.5,
+    }))
+    .expect("a row backing input")
+}
+
+fn reads(input: &RowBackingInput, coverage: f64, b: &RowBacking) -> bool {
+    let (unselected, selected) = row_label_contrasts(input, coverage);
+    unselected >= b.target && selected >= b.selected_target
+}
+
+const THEMES: [(u32, u32, u32); 3] = [
+    (0x282C34, 0x9DA5B4, 0xFFFFFF),
+    (0xFFFFFF, 0x5C5C5C, 0x1F1F1F),
+    (0x1E1E1E, 0x9D9D9D, 0xD4D4D4),
+];
+
+#[test]
+fn row_backing_is_zero_in_an_opaque_window() {
+    let b = row_backing(&backing_input(0x282C34, 0x9DA5B4, 0xFFFFFF, 1.0, 0.04));
+    assert_eq!((b.alpha, b.coverage), (0.0, 1.0));
+    assert!(close(b.before, b.after) && close(b.before_selected, b.after_selected));
+}
+
+#[test]
+fn row_backing_lifts_a_see_through_window_to_the_minimum_and_no_further() {
+    for (surface, label, selected) in THEMES {
+        for tint in [0.0, 0.3, 0.6] {
+            let input = backing_input(surface, label, selected, tint, 0.02);
+            let b = row_backing(&input);
+            assert!(
+                !reads(&input, tint, &b),
+                "{surface:06X} at {tint}: the bare tint already reads ({b:?})"
+            );
+            assert!(reads(&input, b.coverage, &b), "{surface:06X} at {tint}: {b:?}");
+            // The least on the 1% grid: one step less no longer reads.
+            let less = b.coverage - ROW_BACKING_STEP;
+            if less > tint {
+                assert!(!reads(&input, less, &b), "{surface:06X} at {tint}: {less} reads too");
+            }
+            // Still see-through: the row never goes opaque on these themes.
+            assert!(b.coverage <= 0.9, "{surface:06X} at {tint}: {b:?}");
+            assert!(close(b.alpha, wash(b.coverage, tint)));
+        }
+    }
+}
+
+#[test]
+fn row_backing_never_asks_more_than_the_theme_has_opaque() {
+    // A low-contrast theme (its secondary text under 3 even opaque): the fit stops at its own contrast.
+    let input = backing_input(0x3A3A3A, 0x6A6A6A, 0xE0E0E0, 0.5, 0.02);
+    let opaque = row_label_contrasts(&input, 1.0);
+    assert!(opaque.0 < 3.0);
+    let b = row_backing(&input);
+    assert!(close(b.target, opaque.0));
+    assert!(b.after >= b.target - 1e-9 && b.after_selected >= b.selected_target - 1e-9);
+}
+
+#[test]
+fn row_backing_needs_nothing_when_the_tint_already_reads() {
+    let b = row_backing(&backing_input(0x000000, 0xC0C0C0, 0xFFFFFF, 0.95, 0.0));
+    assert!(b.before >= 3.0 && b.before_selected >= 4.5);
+    assert_eq!(b.alpha, 0.0);
+}
+
+#[test]
+fn row_backing_op() {
+    let reply = op(
+        "frame_tone_row_backing",
+        json!({"surface": {"r": 1, "g": 1, "b": 1}, "ink": {"r": 0.12, "g": 0.12, "b": 0.12},
+               "label": {"r": 0.36, "g": 0.36, "b": 0.36}, "selectedLabel": {"r": 0.12, "g": 0.12, "b": 0.12},
+               "windowTint": 0.6, "frameShade": 0.02, "minimum": 3.0, "selectedMinimum": 4.5}),
+    );
+    let alpha = reply["alpha"].as_f64().unwrap();
+    assert!(alpha > 0.0 && alpha < 1.0, "{reply}");
+    assert!(
+        reply["after"].as_f64().unwrap() >= 3.0 && reply["afterSelected"].as_f64().unwrap() >= 4.5,
+        "{reply}"
+    );
+}
+
+#[test]
+fn row_backing_stress_numbers() {
+    // The PR's table: before and after for each theme and tint.
+    for (surface, label, selected) in THEMES {
+        for tint in [0.3, 0.6, 0.85] {
+            let b = row_backing(&backing_input(surface, label, selected, tint, 0.02));
+            println!(
+                "{surface:06X} tint {tint}: label {:.2}->{:.2} selected {:.2}->{:.2} coverage {:.2} alpha {:.3}",
+                b.before, b.after, b.before_selected, b.after_selected, b.coverage, b.alpha
+            );
+        }
+    }
+}
