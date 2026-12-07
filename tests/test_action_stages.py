@@ -39,6 +39,11 @@ class Summary(unittest.TestCase):
         self.assertFalse(row["target"]["ok"])
         self.assertIn("waited for something", row["target"]["why"][0])
 
+    def test_a_change_left_to_a_block_of_the_same_pass_is_no_wait(self):
+        row = stages.summary([dict(reply(local_in_turn=False, local=5.0, commit=5.0), local_in_pass=True)] * 2)
+        self.assertEqual((row["local_in_turn"], row["local_in_pass"]), (0, 2))
+        self.assertTrue(row["target"]["ok"], row["target"])
+
     def test_a_long_turn_and_a_late_chrome_miss_the_target(self):
         row = stages.summary([reply(commit=64.0, chrome=80.0, frames=5)] * 3)
         why = " ".join(row["target"]["why"])

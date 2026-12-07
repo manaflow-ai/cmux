@@ -18,7 +18,9 @@ import Foundation
 /// - `dispatched`: the registry started the action (the key router's decision is before it);
 /// - `handler`: the synchronous dispatch returned;
 /// - `local`: the app's own state held the result (``Probes/changed``). `local_in_turn` says it held when the
-///   handler returned: the action applied locally first, it did not wait for the daemon;
+///   handler returned, `local_in_pass` that it held by the end of the action's own main run loop pass (a handler may
+///   leave the swap to a block of the same pass, before its commit): either way the action applied locally first, it
+///   did not wait for the daemon;
 /// - `commit`: the end of the first main run loop pass after which the state held the result: a lower bound for the
 ///   result's Core Animation commit, and with `local_in_turn` the main thread's whole time for the action's own turn;
 /// - `chrome`: the first display frame at which the state held the result: the frame that shows the new chrome;
@@ -82,6 +84,8 @@ public final class ActionStageRun {
     private var start: UInt64 = 0
     private var marks: [Stage: UInt64] = [:]
     private var localInTurn = false
+    private var localInPass = false
+    private var passCount = 0
     private var workPending = false
     private var workFailure: String?
     private var ticks = 0
@@ -108,13 +112,14 @@ public final class ActionStageRun {
     ///   - timeoutMilliseconds: The wait for the stages after the handler returned.
     ///   - probes: What to read.
     ///   - perform: The action.
-    /// - Returns: `{id, ok, timed_out, input_wait_ms, local_in_turn, stages_ms, frames_to_chrome, refresh_ms,
+    /// - Returns: `{id, ok, timed_out, input_wait_ms, local_in_turn, local_in_pass, stages_ms, frames_to_chrome, refresh_ms,
     ///   work_failure, stand_in_at_chrome, stand_in_at_end, missing}`; `ok` is false when a stage the probes have was not reached.
     public func run(id: String, sentAt: Double?, timeoutMilliseconds: Double, probes: Probes,
                     perform: @MainActor () -> [ActionWork]?) async -> JSONValue {
         guard self.probes == nil else { return .object(["error": .string("a staged run is already running")]) }
         let begun = ActionBudgetMonitor.now()
         (start, marks, localInTurn, workFailure, ticks, framesToChrome, standInAtChrome) = (begun, [:], false, nil, 0, nil, nil)
+        (localInPass, passCount) = (false, 0)
         self.probes = probes
         let signposter = Signposter.action
         let interval = signposter.begin(.actionStages, "id=\(id)")
@@ -188,11 +193,14 @@ public final class ActionStageRun {
     /// The end of a main run loop pass, after its commit.
     private func afterPass() {
         guard let probes else { return }
+        passCount += 1
         if marks[.local] == nil {
             guard probes.changed() else { return }
-            // The pass that made the change is the one that committed it.
+            // The pass that made the change is the one that committed it. The first pass is the action's own: a
+            // handler that leaves the change to a block of the same pass (before its commit) did not wait.
             mark(.local)
             marks[.commit] = marks[.local]
+            localInPass = passCount == 1
         } else {
             mark(.commit)
         }
@@ -258,7 +266,7 @@ public final class ActionStageRun {
         return .object([
             "id": .string(id), "ok": .bool(unreached.isEmpty), "timed_out": .bool(timedOut),
             "input_wait_ms": waited.map { .number(($0 * 1_000).rounded() / 1_000) } ?? .null,
-            "local_in_turn": .bool(localInTurn), "stages_ms": .object(stages),
+            "local_in_turn": .bool(localInTurn), "local_in_pass": .bool(localInTurn || localInPass), "stages_ms": .object(stages),
             "frames_to_chrome": framesToChrome.map { .number(Double($0)) } ?? .null,
             "refresh_ms": refresh.map { .number($0 * 1_000) } ?? .null,
             "work_failure": workFailure.map(JSONValue.string) ?? .null,

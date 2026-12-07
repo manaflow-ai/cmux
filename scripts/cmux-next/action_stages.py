@@ -8,7 +8,8 @@ the stages inside one action with the app's own `debug.action_stages` (bench bui
   input_wait  the request's wait for the main thread (what a key pressed during a stall waits in the event queue)
   dispatched  the registry started the action
   handler     the synchronous dispatch returned
-  local       the app's own state held the result (`local_in_turn`: when the handler returned, so nothing was awaited)
+  local       the app's own state held the result (`local_in_turn`: when the handler returned; `local_in_pass`: by the
+              end of the action's own run loop pass; either way nothing was awaited)
   commit      the end of the first main run loop pass after which the state held it (the action's own turn)
   chrome      the first display frame at which the state held it: the frame that shows the new pane, tab or workspace
   work_done   the tasks the handlers reported ended (the daemon answered)
@@ -20,7 +21,7 @@ the stages inside one action with the app's own `debug.action_stages` (bench bui
 
 `measure(arm, phase)` runs every row of ROWS in the bench workspace of a large-session arm and returns
 {row: summary}; `summary` holds each stage's p50, p95 and max over the rounds, the stage the time went to, and the
-target's check. The target (stated, never a gate): the chrome of every layout action shows in the next frame, with at
+target's check. The target (stated, never a gate): the result applied in the action's own pass, the chrome of every layout action shows in the next frame, with at
 most TARGET_MAIN_MS of main-thread time for the action's own turn, whatever the session's size and whether agents
 stream. Content-ready times are reported apart, with the terminal's own marks (`terminal_ms`) where it is a terminal.
 
@@ -107,6 +108,8 @@ def summary(replies: list, at_frame: bool = False) -> dict:
     out["action_commit_ms"] = spread([r.get("action_commit_ms") for r in ran])
     out["frames_to_chrome"] = spread([r.get("frames_to_chrome") for r in ran])
     out["local_in_turn"] = sum(1 for r in ran if r.get("local_in_turn") is True)
+    # In the action's own run loop pass (the handler, or a block it left for the same pass): an older app says only in_turn.
+    out["local_in_pass"] = sum(1 for r in ran if r.get("local_in_pass", r.get("local_in_turn")) is True)
     out["missed"] = sorted({name for r in ran for name in r.get("missing") or []})
     out["timed_out"] = sum(1 for r in ran if r.get("timed_out"))
     kinds = sorted({str(r.get("content_kind")) for r in ran if r.get("content_kind")})
@@ -139,8 +142,9 @@ def target(row: dict, at_frame: bool = False) -> dict:
     TARGET_MAIN_MS (p95), the chrome within TARGET_FRAMES display frames (p95). {"ok", "why": [...]} (pure)."""
     why = []
     ran = row.get("ran") or 0
-    if ran and row.get("local_in_turn", 0) < ran and not at_frame:
-        why.append(f"applied after the handler returned in {ran - row.get('local_in_turn', 0)} of {ran} rounds (it waited for something)")
+    held = row.get("local_in_pass", row.get("local_in_turn", 0))
+    if ran and held < ran and not at_frame:
+        why.append(f"applied after the action's own pass in {ran - held} of {ran} rounds (it waited for something)")
     commit = ((row.get("stages_ms") or {}).get("commit") or {}).get("p95")
     if commit is None:
         why.append("the result never held (no commit)")
