@@ -8,7 +8,7 @@
 #
 # BASE and HEAD are commits or branches of manaflow-ai/cmux (the same one twice: that commit alone, N times, for a
 # repro or a noise measurement). For each side it builds the app in the bench configuration (Release optimization, the
-# debug.* verbs kept; scripts/measure/split-spring.sh --build-only, cached by the app's sources, so two commits that
+# debug.* verbs kept; scripts/reload.sh --config bench under this runner's own tag, cached by the app's sources, so two commits that
 # differ only in scripts share one build), then runs scripts/cmux-next/large-session-bench.py on each app, the sides
 # interleaved (base, head, head, base, ...), and writes one report.json per run plus summary.json and summary.html
 # (large_session_summary.py). The bench script, the mock agent and the lanes come from one commit for both sides
@@ -45,7 +45,9 @@ set -euo pipefail
 ROOT="${LARGE_SESSION_ROOT:-$HOME/large-session}"
 REPO_URL="${LARGE_SESSION_REPO:-https://github.com/manaflow-ai/cmux.git}"
 LABEL="ai.manaflow.large-session.run"
-TAG="split-spring"
+# The app's tag is this runner's own: its DerivedData (cmux-<tag>) and its state are shared with no other build on the
+# Mac (a hand-run split-spring build of another task held cmux-split-spring's build database, mini-cmux15 2026-12-07).
+TAG="${LARGE_SESSION_TAG:-lsbench}"
 UID_NOW="$(id -u)"
 DOMAIN="gui/$UID_NOW"
 SUITE="scripts/cmux-next/large-session-bench.py"
@@ -61,7 +63,11 @@ die() { printf 'large-session-run: %s\n' "$*" >&2; exit "${2:-1}"; }
 
 # A job launchd holds whose process is alive. One whose process is gone (it was killed before it could clean up) is
 # no run: its label is taken away before the next start.
-job_running() { launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -q 'state = running'; }
+job_running() {
+  local printed
+  printed="$(launchctl print "$DOMAIN/$LABEL" 2>/dev/null || true)"  # read whole: a pipe into grep -q fails under pipefail
+  [[ "$printed" == *"state = running"* ]]
+}
 
 holder() {
   if [[ -f "$ROOT/lock/owner" ]]; then cat "$ROOT/lock/owner"; else echo "(no owner file)"; fi
@@ -210,39 +216,55 @@ resolve() {
   git -C "$ROOT/src" rev-parse --verify -q 'FETCH_HEAD^{commit}'
 }
 
-# app_key WORKTREE: split-spring.sh's cache key of the app built there in the bench configuration (the app's sources:
-# every path but scripts/cmux-next and scripts/measure). Kept equal to that script's `key=` line.
+# app_key WORKTREE: the key of the app built there: the app's sources, which is every path but scripts/cmux-next and
+# scripts/measure (the bench's own scripts build nothing), as split-spring.sh keys its cache.
 app_key() {
   ( cd "$1" && printf '%s-bench\n' "$( { git ls-tree HEAD | grep -v $'\tscripts$'; git ls-tree HEAD:scripts | grep -v -E $'\t(cmux-next|measure)$'; } | git hash-object --stdin)" )
 }
 
-# build SHA: builds (or finds) the bench app of the commit; prints its path as the last line.
+# build SHA: builds (or finds) the bench app of the commit (reload.sh --config bench: Release optimization, the debug.*
+# verbs kept), keeps it in $ROOT/cache/apps/<key>; prints its path as the last line.
 build() {
-  local sha="$1" tree key app free log="$RUN/build-$1.log"
+  local sha="$1" tree key app built free log="$RUN/build-$1.log" sub
   tree="$(worktree "$sha")"
   key="$(app_key "$tree")"
-  app="$ROOT/cache/split-spring-apps/$key/cmux DEV $TAG.app"
-  if [[ -f "$ROOT/cache/split-spring-apps/$key/ok" && -d "$app" ]]; then
-    touch "$ROOT/cache/split-spring-apps/$key/pin"
+  app="$ROOT/cache/apps/$key/cmux DEV $TAG.app"
+  if [[ -f "$ROOT/cache/apps/$key/ok" && -d "$app" ]]; then
+    touch "$ROOT/cache/apps/$key/ok"
     say "build ${sha:0:12}: cached (key $key)" >&2
     printf '%s\n' "$app"
     return 0
   fi
   free="$(df -Pk "$ROOT" | awk 'NR==2 { print int($4 / 1048576) }')"
-  (( free >= MIN_FREE_GIB )) || { say "build ${sha:0:12}: only $free GiB free under $ROOT (needs $MIN_FREE_GIB): remove old folders of $ROOT/wt and $ROOT/cache/split-spring-apps" >&2; return 1; }
+  (( free >= MIN_FREE_GIB )) || { say "build ${sha:0:12}: only $free GiB free under $ROOT (needs $MIN_FREE_GIB): remove old folders of $ROOT/wt and $ROOT/cache/apps" >&2; return 1; }
   say "build ${sha:0:12}: building the bench app (log $log)" >&2
-  # --build-only keeps the app in the cache and pins it for 13 h; the free-space floor is this script's, not the fleet's.
   # This Mac's architecture only: a Release-optimized build asks for a universal acpmux, which is published for merged
   # commits alone, so the build of an unmerged commit stopped there (mini-cmux15, 2026-12-07).
-  if ! ( cd "$tree" && CI_SHARED_CACHE_DIR="$ROOT/cache" SPLIT_SPRING_CACHE_MIN_FREE_GIB=0 BUILD_HEARTBEAT_EVERY=300 \
-         CMUX_NEXT_ACPMUX_ARCHS="${CMUX_NEXT_ACPMUX_ARCHS:-$(uname -m)}" \
-         ./scripts/measure/split-spring.sh --build-only --config=bench ) > "$log" 2>&1; then
-    say "build ${sha:0:12}: FAILED; the last lines of $log:" >&2
-    tail -n 40 "$log" >&2
+  if ! ( cd "$tree"
+         for sub in ghostty ghostty-next; do
+           [[ -e "$sub/.git" ]] || git submodule update --init --depth 1 "$sub"
+         done
+         if [[ ! -f GhosttyKit.xcframework/Info.plist ]]; then
+           rm -rf GhosttyKit.xcframework
+           GHOSTTYKIT_ARCHIVE_CACHE_DIR="$ROOT/cache/ghosttykit-archives" ./scripts/download-prebuilt-ghosttykit.sh
+         fi
+         CMUX_DEV_BACKEND_MODE=local CMUX_NEXT_ACPMUX_ARCHS="${CMUX_NEXT_ACPMUX_ARCHS:-$(uname -m)}" \
+           ./scripts/reload.sh --tag "$TAG" --config bench ) > "$log" 2>&1; then
+    say "build ${sha:0:12}: FAILED; the errors of $log:" >&2
+    { grep -E "error:|BUILD FAILED|reload FAILED" "$log" | head -n 30; tail -n 6 "$log"; } | cut -c1-400 >&2
     return 1
   fi
-  [[ -d "$app" ]] || { say "build ${sha:0:12}: split-spring.sh left no app at $app (its cache key changed?)" >&2; return 1; }
-  say "build ${sha:0:12}: built ($(grep -o '"seconds": [0-9]*' "$log" | tail -n 1 || true))" >&2
+  built="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$log" | tail -n 1)"
+  [[ -n "$built" && -d "$built" ]] || { say "build ${sha:0:12}: reload.sh printed no app path (see $log)" >&2; return 1; }
+  rm -rf "${ROOT:?}/cache/apps/$key.tmp" "${ROOT:?}/cache/apps/$key"
+  mkdir -p "$ROOT/cache/apps/$key.tmp"
+  ditto "$built" "$ROOT/cache/apps/$key.tmp/cmux DEV $TAG.app"
+  mv "$ROOT/cache/apps/$key.tmp" "$ROOT/cache/apps/$key"
+  touch "$ROOT/cache/apps/$key/ok"
+  # The six apps used last stay; older ones go (a few GiB each).
+  # shellcheck disable=SC2012 # the folder names are hashes
+  ls -1t "$ROOT/cache/apps"/*/ok 2>/dev/null | tail -n +7 | while read -r old; do rm -rf "$(dirname "$old")"; done
+  say "build ${sha:0:12}: built and kept (key $key)" >&2
   printf '%s\n' "$app"
 }
 
