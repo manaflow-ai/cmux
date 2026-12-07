@@ -184,13 +184,11 @@ class SupersededGateTest(unittest.TestCase):
 
     def test_no_other_job_starts_before_preflight(self) -> None:
         for name, job in jobs().items():
-            # supersede-feat-runs is a gate of the same kind for feat-cmux-next pushes: it runs beside the
-            # preflight on the one-minute control pool and only cancels older never-started runs
-            # (tests/test_cmux_tui_feat_latest_wins.py). coalesce (base-coalesce.yml) is the other upfront gate.
+            # coalesce (base-coalesce.yml) is the other upfront gate.
             # keep-feat-channel (#62425) is independent of coalesce on purpose: it advances the feat-cmux-next channel to
             # an earlier run's tested tree while this window's publisher still builds; its concurrency group keeps
             # one job running and one pending.
-            if name in ("push-gate", "coalesce", "tree-preflight", "reject-untrusted-pin-ref", "supersede-feat-runs",
+            if name in ("push-gate", "coalesce", "tree-preflight", "reject-untrusted-pin-ref",
                         "keep-feat-channel"):
                 continue
             with self.subTest(job=name):
