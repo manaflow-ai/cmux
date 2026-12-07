@@ -33,7 +33,7 @@ impl AsyncChild {
         kill_on_drop: bool,
         detach_reason: &'static str,
     ) -> io::Result<Self> {
-        let mut child = cmd.spawn()?;
+        let mut child = cmux_process::Command::spawn(cmd)?;
         let stdin = match child.stdin.take() {
             Some(pipe) => Some(into_async_sender(OwnedFd::from(pipe))?),
             None => None,

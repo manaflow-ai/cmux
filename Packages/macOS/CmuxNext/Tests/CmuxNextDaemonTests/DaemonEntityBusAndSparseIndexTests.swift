@@ -81,4 +81,36 @@ import Testing
         #expect(store.sparse.faviconTabs.count == 1)
         #expect(store.sparse.browserTabsRevision == browserRevBefore)
     }
+
+    @Test func sparseIndexCoalescesNoOpOverlayLiftAndRestoreToZeroBumps() {
+        let store = Self.makeStore(workspaces: 20)
+        // Queue a pending provisional conversation tab on workspace 0, then apply an unrelated background terminal tab.
+        let pane0 = PaneID(rawValue: 100)
+        let provisional = ProvisionalTab().conversation(ConversationTabRef(agentSession: AgentSessionRef(host: "install:test", hostName: nil)))
+        store.intend(.createTab(pane: pane0, provisional: provisional), transaction: .generate())
+
+        let browserRev = store.sparse.browserTabsRevision
+        let sessionRev = store.sparse.agentSessionRevision
+        let glanceRev = store.sparse.agentGlanceRevision
+        let faviconRev = store.sparse.faviconsRevision
+
+        // Unrelated background workspace event lifts + restores the provisional conversation tab identically:
+        // zero spurious bumps on unrelated sparse slices.
+        let bgSurface = SurfaceID(rawValue: 9999)
+        let delta = TabDelta(
+            workspace: WorkspaceHandle(rawValue: 105),
+            screen: ScreenID(rawValue: 105),
+            pane: PaneID(rawValue: 105),
+            surface: bgSurface,
+            index: 1,
+            entity: TabSnapshot(surface: bgSurface, kind: .pty, title: "New Term"),
+            clientTransactionID: nil
+        )
+        _ = store.apply(batch: [DaemonEventEnvelope(sequence: 1, event: .tabAdded(delta))])
+
+        #expect(store.sparse.browserTabsRevision == browserRev)
+        #expect(store.sparse.agentSessionRevision == sessionRev)
+        #expect(store.sparse.agentGlanceRevision == glanceRev)
+        #expect(store.sparse.faviconsRevision == faviconRev)
+    }
 }

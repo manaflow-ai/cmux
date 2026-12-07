@@ -37,10 +37,8 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
 
     public func row(for key: SidebarRowKey) -> SidebarRow? {
         guard let i = index.position(of: key) else { return nil }
-        var r = rows[i]; if let p = projectedGeometry, let f = p.tree.frame(at: i, metrics: p.metrics) { r.y = f.y; r.height = f.height }; return r
+        var r = rows[i]; if let p = projectedGeometry, let f = p.tree.frame(at: i, metrics: p.metrics) { (r.y, r.height) = (f.y, f.height) }; return r
     }
-
-    /// The position of `key`'s row in `rows`, or nil.
     func position(of key: SidebarRowKey) -> Int? { index.position(of: key) }
 
     /// Replaces `rows[range]` with `new` and moves every row after them by `dy` (a group's fold,

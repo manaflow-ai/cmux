@@ -22,6 +22,7 @@ public final class SettingsPrefToken: Sendable {
             return state
         }
         guard wasActive, let onCancel else { return }
+        // task-owner: token cancellation removes one handler map entry on main actor
         Task { @MainActor in onCancel() }
     }
 

@@ -66,6 +66,18 @@ public nonisolated struct CEFRendererReport: Sendable, Encodable {
         encoder.keyEncodingStrategy = .convertToSnakeCase
         return try encoder.encode(report)
     }
+
+    @MainActor
+    static func withParity(intervalMs: Int, pages: [Page], helpers: [Helper]) -> CEFRendererReport {
+        let runtime = CEFRuntime.shared
+        return CEFRendererReport(
+            intervalMs: intervalMs, pages: pages, helpers: helpers,
+            shimLiveBrowsers: runtime.shim.map { Int($0.liveBrowserCount()) },
+            tabsByBrowser: runtime.tabsByBrowser.count,
+            unplacedOrphans: runtime.orphans.unplaced.count,
+            hasSparePage: runtime.spareWindow.page != nil
+        )
+    }
 }
 
 extension CEFEngine {
@@ -90,14 +102,7 @@ extension CEFEngine {
             if let before = sampled.usage, let after { out.cpuPercent = (after.cpuShare(since: before) * 1000).rounded() / 10 }
             return out
         }
-        let runtime = CEFRuntime.shared
-        let shimLive = runtime.shim.map { Int($0.liveBrowserCount()) }
-        let tabsCount = runtime.tabsByBrowser.count
-        let unplacedCount = runtime.orphans.unplaced.count
-        let sparePage = runtime.spareWindow.page != nil
-        return CEFRendererReport(intervalMs: intervalMs, pages: pages, helpers: helpers,
-                                 shimLiveBrowsers: shimLive, tabsByBrowser: tabsCount,
-                                 unplacedOrphans: unplacedCount, hasSparePage: sparePage)
+        return CEFRendererReport.withParity(intervalMs: intervalMs, pages: pages, helpers: helpers)
     }
 
     /// This app's renderer helpers (or just `pids` again, for the second sample) and their counters.

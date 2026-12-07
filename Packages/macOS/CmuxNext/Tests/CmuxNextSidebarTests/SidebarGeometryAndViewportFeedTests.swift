@@ -92,5 +92,9 @@ import Testing
         feed.setViewport(scrolled)
         #expect(feed.armedRowCount == 30)
         #expect(delivered.last?.contains(where: { $0.id == WorkspaceID("ws-200") && $0.title == "Offscreen Tick" }) == true)
+
+        // Clearing viewport virtualization re-arms every listed row.
+        feed.setViewport(nil)
+        #expect(feed.armedRowCount == count)
     }
 }

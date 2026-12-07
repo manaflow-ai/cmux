@@ -176,7 +176,7 @@ public final class SidebarRowFeed {
     private let listingFlips = SidebarListingFlips()
     var dirty: Set<WorkspaceID> = []
     private var flushScheduled = false
-    private var pass: UInt64 = 0; var contentVersionSeq: UInt64 = 1; var viewportIDs: Set<WorkspaceID>?
+    private var pass: UInt64 = 0; var contentVersionSeq: UInt64 = 1; var viewportIDs: Set<WorkspaceID>?; var armedIDs: Set<WorkspaceID> = []
     /// The by-value inputs of the last pass, and whether a pass since the last `fill` changed them.
     private var inputs: AnyHashable?
     private var inputsChanged = false
@@ -232,8 +232,7 @@ public final class SidebarRowFeed {
     public func reset() {
         onChange = nil
         for entry in entries.values { disarm(entry) }
-        entries.removeAll()
-        dirty.removeAll()
+        entries.removeAll(); dirty.removeAll(); armedIDs.removeAll()
         for listing in listings.values { disarm(listing) }
         listings.removeAll()
         unarmedListings.removeAll()
@@ -311,12 +310,9 @@ public final class SidebarRowFeed {
     private func fillNow(_ sections: [SidebarSection]) -> [SidebarSection] {
         var parkedNow = false
         for (id, entry) in entries where entry.pass != pass {
-            entries[id] = nil
+            entries[id] = nil; armedIDs.remove(id)
             // A row mapped with the inputs this pass replaced is not kept: no later pass would map it again.
-            guard !inputsChanged, keeps(id) else {
-                disarm(entry)
-                continue
-            }
+            guard !inputsChanged, keeps(id) else { disarm(entry); continue }
             // Its pending patch has no row to land on; it maps when a pass names it again (`armed` is false).
             (entry.parked, parkedNow) = (true, true)
             dirty.remove(id)
@@ -332,7 +328,7 @@ public final class SidebarRowFeed {
         // a sidebar reload and an anchored offset shift every 1-2 s under 50 ticking terminals).
         let vp = entries.count > Self.virtualizationThreshold ? viewportIDs : nil
         let due = named.filter { id in entries[id].map { (remap || (!$0.armed && !dirty.contains(id))) && ((vp?.contains(id) ?? true) || $0.namedRevision == .max) } ?? false }
-        for (entry, var row) in map(due) { row.contentVersion = .init(contentVersionSeq); contentVersionSeq &+= 1; entry.row = row; if let vp, !vp.contains(row.id) { disarm(entry) } }
+        for (entry, var row) in map(due) { row.contentVersion = .init(contentVersionSeq); contentVersionSeq &+= 1; entry.row = row; if let vp, !vp.contains(row.id) { disarm(entry); armedIDs.remove(row.id) } }
         for id in named { guard let entry = entries[id] else { continue }; if entry.revision != entry.namedRevision { rows.append(entry.row) }; entry.namedRevision = entry.revision }
         if remap { dirty.subtract(named) }
         return SidebarRowIndex.patching(rows, in: sections)
@@ -348,7 +344,7 @@ public final class SidebarRowFeed {
         for id in ids where seen.insert(id).inserted {
             guard let entry = entries[id] else { continue }
             disarm(entry)
-            entry.armed = true
+            entry.armed = true; armedIDs.insert(id)
             SidebarPerfCounters.add(.rowMaps)
             picked.append((id, entry))
         }
@@ -430,6 +426,7 @@ public final class SidebarRowFeed {
         guard let entry = parkedEntries.removeValue(forKey: id) else { return nil }
         entry.parked = false
         if entry.unmapped { disarm(entry) } // the pass that names it maps it again, as it did before rows parked
+        if entry.armed { armedIDs.insert(id) }
         entries[id] = entry
         return entry
     }
@@ -493,8 +490,7 @@ public final class SidebarRowFeed {
     private func markDirty(_ id: WorkspaceID, generation: UInt64) {
         // A batched row's other observation firing on the same change finds it already dirty.
         guard let entry = entries[id] ?? parkedEntries[id], entry.generation == generation, entry.armed else { return }
-        entry.armed = false
-        entry.lingering = true
+        entry.armed = false; armedIDs.remove(id); entry.lingering = true
         SidebarPerfCounters.add(.rowInvalidations)
         // Nothing draws a parked row: it maps when a pass names it again, and sends no patch before.
         guard !entry.parked else { return scheduleParkedCheck() }

@@ -52,6 +52,7 @@ public final class DaemonBusToken: Sendable {
             return state
         }
         guard wasActive, let onCancel else { return }
+        // task-owner: token cancellation removes one listener map entry on main actor
         Task { @MainActor in onCancel() }
     }
 

@@ -89,7 +89,7 @@ pub(super) fn run_for(
         if crate::background_cli::on_background_thread() {
             crate::background_cli::lower_at_exec(&mut cmux_cmd);
         }
-        cmux_cmd.spawn().map_err(|e| format!("{program}: {e}"))?
+        cmux_process::Command::spawn(&mut cmux_cmd).map_err(|e| format!("{program}: {e}"))?
     };
     #[cfg(not(unix))]
     let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;

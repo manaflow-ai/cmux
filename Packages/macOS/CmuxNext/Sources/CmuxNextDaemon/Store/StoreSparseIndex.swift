@@ -9,7 +9,7 @@ public import Observation
 /// While `DaemonStore.overlayLifted == true`, revision bumps are held and flushed once on restore.
 @Observable @MainActor
 public final class StoreSparseIndex {
-    private struct TabFacts {
+    private struct TabFacts: Equatable {
         weak var tab: TabModel?
         var workspaceID: String?
         var isBrowser: Bool
@@ -20,6 +20,14 @@ public final class StoreSparseIndex {
         var isActiveWork: Bool
         var agentSessionKey: String? // "\(host)\t\(session ?? "")"
         var hasGlance: Bool
+
+        static func == (lhs: TabFacts, rhs: TabFacts) -> Bool {
+            lhs.workspaceID == rhs.workspaceID && lhs.isBrowser == rhs.isBrowser
+                && lhs.terminalResource == rhs.terminalResource && lhs.faviconKey == rhs.faviconKey
+                && lhs.absFolder == rhs.absFolder && lhs.hasAttention == rhs.hasAttention
+                && lhs.isActiveWork == rhs.isActiveWork && lhs.agentSessionKey == rhs.agentSessionKey
+                && lhs.hasGlance == rhs.hasGlance
+        }
     }
 
     /// Bumped only when browser tabs (or their workspace ownership) change.
@@ -50,7 +58,8 @@ public final class StoreSparseIndex {
     @ObservationIgnored private var agentGlanceMap: [ObjectIdentifier: TabModel] = [:]
 
     @ObservationIgnored private var heldDepth = 0
-    @ObservationIgnored private var dirtyMask: UInt16 = 0
+    @ObservationIgnored private var heldBefore: [ObjectIdentifier: TabFacts?] = [:]
+    @ObservationIgnored private var heldForcedBits: UInt16 = 0
     @ObservationIgnored weak var store: DaemonStore?
 
     private static let bitBrowser: UInt16 = 1 << 0
@@ -145,19 +154,49 @@ public final class StoreSparseIndex {
         if heldDepth == 0 { flushDirty() }
     }
 
-    private func markDirty(_ bits: UInt16) {
+    private func recordBeforeHold(_ oid: ObjectIdentifier, old: TabFacts?) {
+        guard heldDepth > 0, heldBefore[oid] == nil else { return }
+        heldBefore[oid] = old
+    }
+
+    private func markDirty(_ bits: UInt16, forced: Bool = false) {
         guard bits != 0 else { return }
         if heldDepth > 0 {
-            dirtyMask |= bits
+            if forced { heldForcedBits |= bits }
             return
         }
         bump(bits)
     }
 
     private func flushDirty() {
-        let bits = dirtyMask
-        dirtyMask = 0
-        if bits != 0 { bump(bits) }
+        var netBits = heldForcedBits
+        heldForcedBits = 0
+        if !heldBefore.isEmpty {
+            let touched = heldBefore
+            heldBefore.removeAll(keepingCapacity: true)
+            for (oid, before) in touched {
+                let after = facts[oid]
+                guard before != after else { continue }
+                netBits |= Self.diffBits(from: before, to: after)
+            }
+        }
+        if netBits != 0 { bump(netBits) }
+    }
+
+    private static func diffBits(from old: TabFacts?, to new: TabFacts?) -> UInt16 {
+        var bits: UInt16 = 0
+        let oldB = old?.isBrowser ?? false, newB = new?.isBrowser ?? false
+        if oldB != newB || (newB && old?.workspaceID != new?.workspaceID) { bits |= bitBrowser }
+        if old?.terminalResource != new?.terminalResource { bits |= bitTerminal }
+        if old?.faviconKey != new?.faviconKey || (new?.faviconKey != nil && old?.workspaceID != new?.workspaceID) { bits |= bitFavicon }
+        if old?.absFolder != new?.absFolder { bits |= bitFolder }
+        let oldA = old?.hasAttention ?? false, newA = new?.hasAttention ?? false
+        if oldA != newA || (newA && old?.workspaceID != new?.workspaceID) { bits |= bitAttention }
+        if (old?.isActiveWork ?? false) != (new?.isActiveWork ?? false) { bits |= bitActiveWork }
+        if old?.agentSessionKey != new?.agentSessionKey || (new?.agentSessionKey != nil && old?.workspaceID != new?.workspaceID) { bits |= bitAgentSession }
+        let oldG = old?.hasGlance ?? false, newG = new?.hasGlance ?? false
+        if oldG != newG || (newG && old?.workspaceID != new?.workspaceID) { bits |= bitAgentGlance }
+        return bits
     }
 
     private func bump(_ bits: UInt16) {
@@ -185,14 +224,16 @@ public final class StoreSparseIndex {
         if !activeWorkMap.isEmpty { activeWorkMap.removeAll(keepingCapacity: true); dirty |= Self.bitActiveWork }
         if !agentSessionMap.isEmpty { agentSessionMap.removeAll(keepingCapacity: true); dirty |= Self.bitAgentSession }
         if !agentGlanceMap.isEmpty { agentGlanceMap.removeAll(keepingCapacity: true); dirty |= Self.bitAgentGlance }
-        markDirty(dirty)
+        markDirty(dirty, forced: true)
     }
 
     func indexTab(_ tab: TabModel, workspaceID: String?) {
         tab.sparseIndex = self
         let oid = ObjectIdentifier(tab)
+        let old = facts[oid]
+        recordBeforeHold(oid, old: old)
         let next = Self.extract(tab, workspaceID: workspaceID)
-        applyTransition(oid: oid, tab: tab, old: facts[oid], new: next)
+        applyTransition(oid: oid, tab: tab, old: old, new: next)
         facts[oid] = next
     }
 
@@ -200,6 +241,7 @@ public final class StoreSparseIndex {
         let oid = ObjectIdentifier(tab)
         if tab.sparseIndex === self { tab.sparseIndex = nil }
         guard let old = facts.removeValue(forKey: oid) else { return }
+        recordBeforeHold(oid, old: old)
         applyTransition(oid: oid, tab: tab, old: old, new: nil)
     }
 
@@ -208,7 +250,7 @@ public final class StoreSparseIndex {
     func workspaceDidRename(_ workspace: WorkspaceModel) {
         guard !attentionMap.isEmpty else { return }
         if attentionMap.values.contains(where: { unobservedWorkspace(holding: $0) === workspace }) {
-            markDirty(Self.bitAttention)
+            markDirty(Self.bitAttention, forced: true)
         }
     }
 
@@ -216,11 +258,16 @@ public final class StoreSparseIndex {
     func tabDidMutate(_ tab: TabModel, notifyAttentionContent: Bool = false, notifyActiveWorkContent: Bool = false) {
         let oid = ObjectIdentifier(tab)
         guard let old = facts[oid] else { return }
+        recordBeforeHold(oid, old: old)
         let wsID = unobservedWorkspace(holding: tab)?.id ?? old.workspaceID
         let next = Self.extract(tab, workspaceID: wsID)
-        applyTransition(oid: oid, tab: tab, old: old, new: next,
-                        forceAttention: notifyAttentionContent && (old.hasAttention || next.hasAttention),
-                        forceActiveWork: notifyActiveWorkContent && (old.isActiveWork || next.isActiveWork))
+        let forceAtt = notifyAttentionContent && (old.hasAttention || next.hasAttention)
+        let forceWork = notifyActiveWorkContent && (old.isActiveWork || next.isActiveWork)
+        applyTransition(oid: oid, tab: tab, old: old, new: next, forceAttention: forceAtt, forceActiveWork: forceWork)
+        if heldDepth > 0 {
+            if forceAtt { heldForcedBits |= Self.bitAttention }
+            if forceWork { heldForcedBits |= Self.bitActiveWork }
+        }
         facts[oid] = next
         if let store {
             let pane = store.index.pane(holding: tab)?.handle
