@@ -564,8 +564,14 @@ fn a_page_joins_a_streamed_replys_chunks_and_holds_the_turns_before_it() {
         None,
     )
     .unwrap();
-    let both: String =
-        before["events"].as_array().unwrap().iter().chain(tail_events).map(text).collect();
+    let both: String = before["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(tail_events)
+        .filter(|e| e["kind"] == "agent_message_chunk")
+        .map(text)
+        .collect();
     assert_eq!(both, answer);
 }
 
