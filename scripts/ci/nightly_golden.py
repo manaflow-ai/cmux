@@ -20,7 +20,11 @@ failed at 03:34Z on a Swift error, and nobody knew until 03:40Z.
       annotation "nightly compile error"), 1 when it has not. app-build-release.sh polls it and ends the hedge.
 
 Needs `gh` and GH_TOKEN. Every network step is best effort: an alert that cannot post prints its annotation and
-exits 0, so it never turns a compile failure into a different failure.
+exits 0, so it never turns a compile failure into a different failure. The verdict itself is not: a status write
+refused by the installation's rate limit waits for the reset (NIGHTLY_GOLDEN_RATE_WAIT_SECONDS, default 1200)
+and tries again, and a verdict that still cannot be written exits 1, so the run is red instead of a green run
+whose commit the promote never sees (12-06: aeeaaea978 compiled green at 17:47Z, its status write hit the
+rate limit, the step exited 0, and the promote refused every commit for want of the status).
 """
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 STATUS_CONTEXT = "nightly-golden/compile"
 GOLDEN_REF = "refs/golden/compile"
@@ -82,11 +87,36 @@ def gh_json(*args: str):
     return json.loads(out.stdout) if out.stdout.strip() else None
 
 
-def gh_call(*args: str, stdin: str | None = None) -> bool:
-    out = subprocess.run(["gh", "api", *args], input=stdin, capture_output=True, text=True, timeout=60)
-    if out.returncode != 0:
+def rate_limited(stderr: str) -> bool:
+    s = stderr.lower()
+    return "rate limit" in s or "http 429" in s
+
+
+def rate_reset_in() -> int:
+    """Seconds to the core limit's reset (the rate_limit endpoint costs nothing); 60 when unknown."""
+    try:
+        out = subprocess.run(["gh", "api", "rate_limit", "--jq", ".resources.core.reset"], capture_output=True,
+                             text=True, timeout=30)
+        return max(5, int(out.stdout.strip()) - int(time.time()) + 5)
+    except Exception:  # noqa: BLE001
+        return 60
+
+
+def gh_call(*args: str, stdin: str | None = None, wait_s: int | None = None) -> bool:
+    """One `gh api` write. A rate-limit refusal waits for the reset, up to wait_s in all, and tries again."""
+    budget = int(os.environ.get("NIGHTLY_GOLDEN_RATE_WAIT_SECONDS", "1200")) if wait_s is None else wait_s
+    deadline = time.monotonic() + budget
+    while True:
+        out = subprocess.run(["gh", "api", *args], input=stdin, capture_output=True, text=True, timeout=60)
+        if out.returncode == 0:
+            return True
         print(f"nightly_golden: gh api {args[0]} failed: {out.stderr.strip()[:200]}", file=sys.stderr)
-    return out.returncode == 0
+        left = deadline - time.monotonic()
+        if not rate_limited(out.stderr) or left <= 0:
+            return False
+        nap = min(rate_reset_in(), left)
+        print(f"nightly_golden: rate limited; trying again in {int(nap)}s", file=sys.stderr)
+        time.sleep(nap)
 
 
 def last_golden(repo: str) -> str:
@@ -165,11 +195,16 @@ def record(repo: str, sha: str, result: str, log_text: str, run_url: str) -> int
         # A failure with no compiler error is the machine, the cache or the network, not the commit: it stays
         # uncompiled (never golden, never red), and the next push compiles on.
         state, desc = "pending", "inconclusive: the compile failed with no compiler error (see the run)"
-    gh_call(f"repos/{repo}/statuses/{sha}", "-f", f"state={state}", "-f", f"context={STATUS_CONTEXT}",
-            "-f", f"description={desc}", "-f", f"target_url={run_url}")
+    posted = gh_call(f"repos/{repo}/statuses/{sha}", "-f", f"state={state}", "-f", f"context={STATUS_CONTEXT}",
+                     "-f", f"description={desc}", "-f", f"target_url={run_url}")
+    if not posted:
+        print(f"::error title=nightly golden verdict lost::{STATUS_CONTEXT}={state} on {sha} could not be "
+              "written; the promote cannot see this compile. Re-run this step or post the status.")
     if state == "success":
         move_golden(repo, sha)
-        return 0
+        return 0 if posted else 1
+    if not posted:
+        return 1
     return alert(repo, sha, log_text, "golden compile", run_url) if state == "failure" else 0
 
 

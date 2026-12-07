@@ -42352,6 +42352,10 @@
       "/data/lastReturn/turns": {
         "ty": "uint64",
         "required": true
+      },
+      "/data/readThrough": {
+        "ty": "uint64",
+        "nullable": true
       }
     },
     "response:_acpmux/vm_host": {

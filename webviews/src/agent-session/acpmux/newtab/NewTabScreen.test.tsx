@@ -5,7 +5,8 @@ import { JSDOM } from "jsdom";
 import { noChat, session } from "../../../gallery/fixtures/acpmux";
 import { translateNewTab } from "./strings";
 import { ClosedList } from "./ClosedList";
-import { NewTabScreen, pickedFolderPath } from "./NewTabScreen";
+import { NewTabScreen } from "./NewTabScreen";
+import { pickedFolderPath } from "./launchRows";
 import { newProjectPrompt, takeProjectPreview } from "./newProject";
 import { CloudStartView } from "../CloudStartView";
 import { registerHarnessesPage } from "../harnesses/harnessesPage";
@@ -1337,12 +1338,7 @@ test("an Escape on the list is forgotten once the text changes: the same word ty
   expect(menu()).not.toBeNull();
 });
 
-test("a lone GitHub issue URL offers an explicit fix worktree action", async () => {
-  const fixes: Array<{ url: string; cwd?: string }> = [];
-  let finish!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
+test("a lone GitHub issue URL is a plain address: no fix action, Return opens it", async () => {
   const asks: unknown[][] = [];
   const opened: string[] = [];
   await act(async () => {
@@ -1356,47 +1352,17 @@ test("a lone GitHub issue URL offers an explicit fix worktree action", async () 
         onJump={() => {}}
         onOpenSession={() => {}}
         onShowAll={() => {}}
-        onFixFromLink={(url, cwd) => {
-          fixes.push({ url, cwd });
-          return pending;
-        }}
         lastAgent="claude"
         cwd="/tmp/picked-checkout"
       />,
     );
   });
   const field = await typePrompt("https://github.com/manaflow-ai/cmux/issues/123");
-  const chip = container.querySelector<HTMLButtonElement>(".nt-fix-chip");
-  expect(chip?.textContent).toContain("Fix in a new worktree");
-  await act(async () => chip!.click());
-  await act(async () => chip!.click());
-  expect(fixes).toEqual([{ url: "https://github.com/manaflow-ai/cmux/issues/123", cwd: "/tmp/picked-checkout" }]);
-  expect(chip!.disabled).toBe(true);
-  await act(async () => finish());
-  expect(chip!.disabled).toBe(false);
+  expect(container.textContent).not.toContain("Fix in a new worktree");
   await press(field, "Enter");
   expect(asks).toEqual([]);
   expect(opened).toEqual(["https://github.com/manaflow-ai/cmux/issues/123"]);
 });
-
-for (const mode of ["sandboxed", "cloud"] as const) {
-  test(`an issue URL never offers a local fix in ${mode} mode`, async () => {
-    await act(async () => {
-      root!.render(
-        <NewTabScreen
-          {...firstRunProps}
-          snapshot={noChat()}
-          onFixFromLink={() => {
-            throw new Error("local fix must not run");
-          }}
-          runMode={{ mode, onMode: () => {} }}
-          location="https://github.com/manaflow-ai/cmux/issues/123"
-        />,
-      );
-    });
-    expect(container.querySelector(".nt-fix-chip")).toBeNull();
-  });
-}
 
 test("a chosen document uses the New Tab upload path and becomes sendable", async () => {
   const uploaded: File[][] = [];

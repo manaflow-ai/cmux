@@ -331,12 +331,12 @@ public final class ConversationComposeViewController: UIViewController {
     }
 
     /// The native scroll edge effect under the sheet's bars (iOS 26): To: is the list's top edge
-    /// element and the message bar its bottom one (through a shelf behind the bar's glass,
-    /// `ConversationComposerView.addBottomEdge(for:)`), as the conversation's header and composer
+    /// element and the message bar its bottom one (on iOS 26 through a shelf behind the bar's glass,
+    /// `ConversationComposerView.addBottomEdge(for:host:)`), as the conversation's header and composer
     /// are for its transcript.
     private func installEdgeEffects() {
         if #available(iOS 26.0, *) {
-            composer.addBottomEdge(for: suggestionsTable)
+            composer.addBottomEdge(for: suggestionsTable, host: composerContainer)
         }
         updateEdgeEffects()
     }

@@ -848,20 +848,33 @@ elif head.group(1) == "shots" and not re.search(r"^- screens: \d+ s$", text, re.
 test_device="iPhone,17,Pro"
 # device_say DEVICE: "iPhone 17 Pro, iOS 27.2 (24B8117)", the device type and runtime the run gets, by
 # scripts/ci/ios_sim_runtime.py of this slot's test tree (else its app checkout); the bare name when neither is there.
+# With CMUX_CI_IOS_SIM_RUNTIME (the run's runtime, `ios-live test --runtime BUILD`) it names that runtime, as the step
+# picks it; when the host has none of those builds it prints the ones it has and returns 3. Before, it always named the
+# newest runtime: a run asked for iOS 26.5 (23F77) said "iOS 27.2 (24B8117)" and booted 26.5 (2026-12-06).
 device_say() {
-  local py="" d
-  [[ "$1" != appstore ]] || { echo "the 6.9-inch iPhone the appstore= scene takes"; return 0; }
+  local py="" d out rc=0
+  [[ "$1" != appstore ]] || { echo "the 6.9-inch iPhone the appstore= scene takes${CMUX_CI_IOS_SIM_RUNTIME:+, iOS runtime $CMUX_CI_IOS_SIM_RUNTIME}"; return 0; }
   for d in "$root/test-src" "$root/src"; do
     if [[ -f "$d/scripts/ci/ios_sim_runtime.py" ]]; then py="$d/scripts/ci/ios_sim_runtime.py"; break; fi
   done
-  [[ -n "$py" ]] && bounded 30 xcrun simctl list -j runtimes devicetypes 2>/dev/null | python3 -I -c '
-import importlib.util, json, sys
+  if [[ -n "$py" ]]; then
+    out="$(bounded 30 xcrun simctl list -j runtimes devicetypes 2>/dev/null | python3 -I -c '
+import importlib.util, json, os, re, sys
 spec = importlib.util.spec_from_file_location("ios_sim_runtime", sys.argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 listing = json.load(sys.stdin)
-rt, _, name = m.select(listing, [], sys.argv[2])
+declared = [b for b in re.split(r"[\s,]+", os.environ.get("CMUX_CI_IOS_SIM_RUNTIME", "").strip()) if b]
+ios = [x for x in listing.get("runtimes", []) if x.get("isAvailable") and x.get("platform") == "iOS"]
+if declared and not any(x.get("buildversion") in declared for x in ios):
+    have = ", ".join("%s (%s)" % (x.get("name", x.get("identifier")), x.get("buildversion")) for x in ios) or "none"
+    print("iOS runtime %s is not on this host; it has %s" % (" or ".join(declared), have)); sys.exit(3)
+rt, _, name = m.select(listing, declared, sys.argv[2])
 r = next(x for x in listing["runtimes"] if x["identifier"] == rt)
-print("%s, %s (%s)" % (name, r.get("name", rt), r.get("buildversion", "?")))' "$py" "$1" 2>/dev/null || echo "${1//,/ }"
+print("%s, %s (%s)" % (name, r.get("name", rt), r.get("buildversion", "?")))' "$py" "$1" 2>/dev/null)" || rc=$?
+    [[ "$rc" != 3 ]] || { echo "$out"; return 3; }
+    [[ "$rc" != 0 || -z "$out" ]] || { echo "$out"; return 0; }
+  fi
+  echo "${1//,/ }${CMUX_CI_IOS_SIM_RUNTIME:+, iOS runtime $CMUX_CI_IOS_SIM_RUNTIME}"
 }
 
 # The Rust FFI is the slow part (about 5 min cold). It is rebuilt only when its inputs change: from
@@ -1086,6 +1099,8 @@ app_cache_install() {
 # for days can lose a runtime it still lists as available: every create in a device set says "runtime path not found"
 # with the runtime mounted and Ready (cmux25 pair 1, 2026-12-05: this user's service up 4d11h; a restart fixed it).
 # Only when no simulator of this user runs (no launchd_sim), so no booted device of another slot or pair goes down.
+# The service is signalled through launchd by its job label in this user's domain, never by a name or pattern:
+# a pattern also matches any other process whose arguments name the service (the fleet rule lint).
 sim_create() {
   local err out
   err="$(mktemp -t sim-create)"
@@ -1096,7 +1111,7 @@ sim_create() {
   fi
   rm -f "$err"
   echo "ios-live: $(date -u +%FT%TZ) simctl create: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and creating again" >&2
-  pkill -u "$(id -u)" -f com.apple.CoreSimulator.CoreSimulatorService || true
+  launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" || true
   sleep 2
   simctl create "$@"
 }
@@ -1272,6 +1287,26 @@ try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except OSError: sys.exit(0)
 sys.exit(1)' "$1"; }
 
+# hold_heal: the hold of a pair whose apps are gone builds the pair again at the tip, detached (pair-start), when nobody
+# holds it and no pair-up runs, once per tip: never at the base whose Mac build failed twice (failed_base, pair-up),
+# nor again at a tip this heal already tried (heal_base; a pair-up that ends well clears it). Before, only a failed_base
+# started a build, so a Mac app that vanished with none waited forever: a pair-up's retry clears mac-dd
+# (clear-stale-scheme-build-state.sh) under the running hold, and a pair-up cut short then, or one that fails before
+# its Mac build (its FFI build), sets no failed_base (cmux12s-mac-mini pair 1, 2026-12-06: "not built; waiting" from
+# 14:20Z for 10 h, with no holder).
+hold_heal() {
+  local failed tried holder tip
+  failed="$(state_get failed_base)"; tried="$(state_get heal_base)"
+  holder="$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)" || true
+  [[ -z "$holder" ]] && ! lock_busy "$drive_lock" || return 0
+  git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
+  tip="$(git -C "$src" rev-parse -q --verify "origin/$branch^{commit}" 2>/dev/null)" || true
+  [[ -n "$tip" && "$tip" != "$failed" && "$tip" != "$tried" ]] || return 0
+  echo "$(date -u +%FT%TZ) pair $pair: not built${failed:+ (failed at ${failed:0:12})}; building at the tip ${tip:0:12}"
+  state_set heal_base="$tip" >/dev/null
+  bash "$self" pair-start
+}
+
 # --- live patches that survive a relaunch ---------------------------------------------------------
 # A relaunched app runs the code as built: its engine ignores the dylibs already in its live folder.
 # Every `swift` patch is the whole change against the base, so the newest one is all there is to
@@ -1295,9 +1330,31 @@ for devs in json.load(sys.stdin)["devices"].values():
     for d in devs:
         if d["name"] == sys.argv[1] and d.get("isAvailable", True): print(d["udid"], d["state"]); raise SystemExit' "$device_name"; }
 device_state() { local u s; read -r u s < <(find_udid) || true; echo "${s:-missing}"; }
-app_running() {  # the app has a live process in the device's launchd
-  bounded 20 xcrun simctl --set "$sims" spawn "$udid" launchctl list 2>/dev/null \
-    | awk -v b="UIKitApplication:$bundle_id" 'index($3, b) == 1 && $1 ~ /^[0-9]+$/ { f = 1 } END { exit !f }'
+# app_running: 0 when this device's app runs, 1 when it does not, 2 when this pass cannot tell (app_unknown says why).
+# A simulator app is a process of this Mac whose executable lies in its own device's data folder
+# (SIMS/UDID/data/Containers/Bundle/Application/UUID/NAME.app/EXE), so the host's process list shows it at once, and the
+# UDID in that path is this device's alone: another slot's or pair's app never counts. Only when the list shows none
+# does it ask the device's launchd (`simctl spawn launchctl list`), and a listing that times out or fails is "cannot
+# tell", never "not running". That listing alone was the check before supervisor_version 11: it took 22-24 s on cmux29
+# (2026-12-06, at load 3 as at load 20), its 20 s bound read as "not running", and supervise relaunched pair 1's running
+# app every ~3 min (~130 s each), which blocked every phone leg run on that pair.
+# app_name (the built app's NAME.app, from state.json's app) narrows the list to that app; empty, any app counts.
+app_running() {
+  local mark="/$udid/data/Containers/Bundle/Application/" line rest bundle listing rc=0
+  app_unknown=""
+  while IFS= read -r line; do
+    # In the executable's own path (argv[0], before any space), not in another command's arguments.
+    [[ "$line" == /*"$mark"* && "${line%%"$mark"*}" != *" "* ]] || continue
+    rest="${line#*"$mark"}"; rest="${rest#*/}"; bundle="${rest%%/*}"
+    [[ "$bundle" == *.app && "$rest" == "$bundle"/* ]] || continue
+    if [[ -z "${app_name:-}" || "$bundle" == "$app_name" ]]; then return 0; fi
+  done < <(ps -A -ww -o command= 2>/dev/null | grep -F -- "$mark")  # grep first: bash reads a pipe a byte at a time
+  listing="$(bounded 20 xcrun simctl --set "$sims" spawn "$udid" launchctl list 2>/dev/null)" || rc=$?
+  if (( rc != 0 )); then
+    app_unknown="no app process, and the device's launchctl list $( ((rc == 124)) && echo "timed out after 20 s" || echo "failed (exit $rc)")"
+    return 2
+  fi
+  awk -v b="UIKitApplication:$bundle_id" 'index($3, b) == 1 && $1 ~ /^[0-9]+$/ { f = 1 } END { exit !f }' <<<"$listing"
 }
 # device_tree: "PID RSS_KB" of this device's launchd_sim and everything under it (every process the
 # device runs). Matched by the device's UDID in launchd_sim's arguments, so never another device's.
@@ -1346,7 +1403,8 @@ json.dump(s, open(path + ".tmp", "w"), indent=1); os.replace(path + ".tmp", path
 # the drive lock (`try`), so it never races a swap. A slot nobody has built yet is left alone.
 supervise_one() {
   bundle_id="$(state_get bundle_id)"; [[ -n "$bundle_id" ]] || return 0
-  local st cause="" t0 result=ok top
+  local st cause="" t0 result=ok top running=0
+  app_name="$(state_get app)"; app_name="${app_name%/}"; app_name="${app_name##*/}"
   read -r udid st < <(find_udid) || true
   [[ -n "${udid:-}" ]] || { echo "ios-live supervise: $device_name is missing; the next up recreates it" >&2; return 0; }
   t0=$(now_ms); how=""
@@ -1354,7 +1412,10 @@ supervise_one() {
     cause="device $st"
     recover_device || result="device did not boot"
   fi
-  if [[ "$result" == ok ]] && ! app_running; then
+  [[ "$result" != ok ]] || app_running || running=$?
+  # Cannot tell (no app process, and the device's listing timed out or failed): no relaunch this pass, the next looks again.
+  (( running != 2 )) || echo "ios-live supervise: $(date -u +%FT%TZ) $device_name: cannot tell whether the app runs ($app_unknown); no relaunch this pass"
+  if (( running == 1 )); then
     # A pair's hold owns its phone's first launch: a hold that started after supervise_all saw pair.json has moved
     # it aside and stopped the phone (cmux_next_pair_e2e.py quiet_phone), and a launch now pairs the phone before the
     # hold asks, so the hold never sees it pair and starts again (cmux13s-mac-mini pair 1, 2026-12-05).
@@ -1843,7 +1904,9 @@ plist_label=com.cmux.ios-live.supervise
 # simulators on disk-cap or unleased slots above warm_cap_slots (fill_tick skips disk-cap slots).
 # 10: warm builds give way to real ones (_warm-one's legs run as IOS_LIVE_WARM=1 at nice 10; build_slot_py), and the
 # disk trim removes pair-e2e's kept Mac DerivedData (test-dd/mac-dd) first.
-supervisor_version=10
+# 11: app_running reads the app from the host's process list (by the device's UDID in its path), asks the device's
+# launchctl only when that shows none, and a listing that times out skips the pass instead of relaunching a live app.
+supervisor_version=11
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -2100,8 +2163,17 @@ except Exception: print(0)' "$root/state.json")" ;;
     dev=""
     for a in ${args[@]+"${args[@]}"}; do case "$a" in device=*) dev="${a#device=}" ;; appstore=*) dev=appstore ;; esac; done
     dev_how=""; [[ -n "$dev" ]] || { dev="$test_device"; args+=("device=$dev"); dev_how=" (the default; device=NAME for another)"; }
-    echo "device: $(device_say "$dev")$dev_how"
+    # The runtime: CMUX_CI_IOS_SIM_RUNTIME (`ios-live test --runtime BUILD` sends it), else the newest that has the
+    # device. Kept in TDIR/runtime, which _test-run hands the step; a host without that build starts no run.
+    runtime="${CMUX_CI_IOS_SIM_RUNTIME:-}"
+    [[ -z "$runtime" || "$runtime" =~ ^[0-9]{2}[A-Z][0-9]{1,5}[a-z]?([ ,]+[0-9]{2}[A-Z][0-9]{1,5}[a-z]?)*$ ]] \
+      || die "CMUX_CI_IOS_SIM_RUNTIME wants simulator runtime builds such as 23F77, got '$runtime'"
+    [[ -z "$runtime" ]] || dev_how+=" (runtime $runtime, as asked)"
+    rc=0; said="$(device_say "$dev")" || rc=$?
+    [[ "$rc" != 3 ]] || die "no test run here: $said"
+    echo "device: $said$dev_how"
     id="$(date -u +%Y%m%dT%H%M%SZ)-$$"; tdir="$root/tests/$id"; mkdir -p "$tdir"
+    [[ -z "$runtime" ]] || echo "$runtime" >"$tdir/runtime"
     [[ -z "$patch" ]] || cp "$patch" "$tdir/patch"
     printf '%q ' "${args[@]}" >"$tdir/args"
     echo "$ref" >"$tdir/ref"; echo "$owner" >"$tdir/owner"; now_ms >"$tdir/queued_ms"
@@ -2166,6 +2238,8 @@ p = int(sys.argv[1]); os.setpriority(os.PRIO_PROCESS, p, max(10, os.getpriority(
     [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
     [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
     [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
+    # The runtime test-start took (TDIR/runtime), and no other: ios_sim_runtime.py picks only that build.
+    if [[ -s "$tdir/runtime" ]]; then export CMUX_CI_IOS_SIM_RUNTIME="$(cat "$tdir/runtime")"; else unset CMUX_CI_IOS_SIM_RUNTIME; fi
     ffi_cache_env; build_shims "$tdir"
     rm -rf "$src/cmux-next-ios/rust/target"  # the FFI builds in the cache's warm cargo targets (ffi_cache_env)
     (cd "$src" && env PATH="$tdir/bin:$PATH" ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
@@ -2390,7 +2464,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
         die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
-    state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= \
+    state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= heal_base= \
       mac_build_ms=$(( $(now_ms) - t1 )) total_ms=$(( $(now_ms) - t0 )) >/dev/null
     bash "$self" pair-install
     cat "$root/state.json" ;;
@@ -2457,18 +2531,9 @@ PLIST
   _pair-hold)  # launchd's: one hold of the pair (cmux_next_pair_e2e.py --hold); it returns when the Mac app exits
     [[ -n "$pair" ]] || die "_pair-hold needs IOS_LIVE_PAIR"
     mac_app="$(state_get mac_app)"; bundle_id="$(state_get bundle_id)"; app="$(state_get app)"
-    if [[ ! -d "$mac_app" || ! -d "$app" ]]; then
-      # Heal: a pair whose last build failed is built again at the tip once the tip moves past the base that failed,
-      # with no holder and no build running, so a broken tip does not leave it down until someone runs `pair setup`.
-      failed="$(state_get failed_base)"; holder="$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)"
-      if [[ -n "$failed" && -z "$holder" ]] && ! lock_busy "$drive_lock"; then
-        git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
-        tip="$(git -C "$src" rev-parse -q --verify "origin/$branch^{commit}" 2>/dev/null)"
-        if [[ -n "$tip" && "$tip" != "$failed" ]]; then
-          echo "$(date -u +%FT%TZ) pair $pair: not built (failed at ${failed:0:12}); building at the tip ${tip:0:12}"
-          bash "$self" pair-start
-        fi
-      fi
+    # Built means the bundle's Info.plist, not only its folder: a rebuild that stops mid-copy leaves the folder.
+    if [[ ! -f "$mac_app/Contents/Info.plist" || ! -d "$app" ]]; then
+      hold_heal  # with no holder and no build running, a pair-start at the tip (once per tip)
       echo "$(date -u +%FT%TZ) pair $pair: not built; waiting"; sleep 300; exit 1
     fi
     ensure_device
