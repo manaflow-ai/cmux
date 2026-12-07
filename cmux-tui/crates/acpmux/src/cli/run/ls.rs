@@ -311,13 +311,13 @@ pub(crate) async fn scoped_output(
 #[cfg(test)]
 pub(crate) async fn scoped_output_with_test_budget(
     args: LsArgs,
-    json_out: bool,
     client: &Arc<Client>,
     via: Via,
     now: u64,
+    far: crate::cli::ls_far::FarRead,
 ) -> Result<(String, Option<String>)> {
     let budget = ListBudget::new(None);
-    scoped_output_with_budget(args, json_out, client, via, now, Some(&budget), None).await
+    scoped_output_with_budget(args, false, client, via, now, Some(&budget), Some(far)).await
 }
 
 /// [`scoped_output`] with the far reads given (a stub relay in the tests).
