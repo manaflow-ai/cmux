@@ -8,25 +8,25 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "متوسط"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Srednji"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Mellem"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Mittel"
           }
         },
         "en" : {
@@ -38,97 +38,97 @@
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Mediana"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Moyenne"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Media"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "中"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "មធ្យម"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "중형"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Middels"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Średnia"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Média"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Средняя"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "กลาง"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Orta"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Середня"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "Vừa"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "中型"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Medium"
+            "value" : "中型"
           }
         }
       }

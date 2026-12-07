@@ -9,6 +9,7 @@
     "agent.avatar.set": "agent.avatar.set",
     "agent.mini": "agent.mini",
     "agent.mini.show": "agent.mini.show",
+    "annotations.changed": "annotations.changed",
     "app.action": "app.action",
     "attachment.sourceIcon": "attachment.sourceIcon",
     "browser.list": "browser.list",
@@ -81,6 +82,7 @@
     "cloud.folderEnv.read": "cloud.folderEnv.read",
     "cloud.forkFirst": "cloud.forkFirst",
     "cloud.handoffTurn": "cloud.handoffTurn",
+    "cloud.inference.consent": "cloud.inference.consent",
     "cloud.plan.subscribe": "cloud.plan.subscribe",
     "cloud.preview.open": "cloud.preview.open",
     "cloud.releaseReservation": "cloud.releaseReservation",
@@ -189,6 +191,7 @@
     "newTab.setTemplate": "newTab.setTemplate",
     "newTab.toolbarMenu": "newTab.toolbarMenu",
     "newTab.touched": "newTab.touched",
+    "newTab.viewShown": "newTab.viewShown",
     "newTab.warm": "newTab.warm",
     "nowPlaying.command": "nowPlaying.command",
     "pane.action": "pane.action",
@@ -359,6 +362,7 @@
       "path"
     ],
     "media.load": [
+      "auto",
       "src"
     ],
     "pr.inspect": [

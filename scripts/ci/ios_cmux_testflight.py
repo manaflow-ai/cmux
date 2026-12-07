@@ -8,24 +8,27 @@ group. Aziz, 2026-12-05: "set up the `cmux` (plain, not INTERNAL) to now receive
 way that INTERNAL receives them. This will allow us to verify everything works in the prod bundle id and
 entitlements etc."
 
-The rule, so these builds never get in the way of an App Store upload (ios-appstore-next-review.yml on
-rc/cnx-ios-appstore-review, which picks yyyymmddHHMMSS build numbers by hand):
+The rule: these builds are the newest TestFlight build of the record (TestFlight lists the highest version
+first, then the highest build number), and they never get in the way of an App Store upload
+(ios-appstore-next-review.yml on rc/cnx-ios-appstore-review, which picks yyyymmddHHMMSS build numbers by hand):
 
-- Marketing version: one patch above the newest version the App Store lane works on, the highest of the
-  AppStore configuration's MARKETING_VERSION in cmux-next-ios/project.yml and every App Store version in the
-  record, whatever its state. With 1.0.0 being prepared, in review or approved, these builds are 1.0.1; once
-  an App Store version 1.0.1 exists they are 1.0.2, with no change anywhere. App Store Connect wants the build
-  numbers of one version (one build train) in ascending order, so a train of their own means a TestFlight
-  build uploaded first can never refuse a later App Store upload with a lower hand-picked number, and an App
-  Store version's build picker never lists them.
+- Marketing version: one patch above the highest version anything else holds on the record: the AppStore
+  configuration's MARKETING_VERSION and the base MARKETING_VERSION (cmux INTERNAL's) in
+  cmux-next-ios/project.yml, every App Store version whatever its state, and every TestFlight train with a
+  build another lane uploaded (an all-digit build number). The record keeps the retired app's train 1.2.0 above
+  the App Store version 1.0.0, so these builds are 1.2.1 (2026-12-05: a 1.0.1 build sat under 1.2.0 and
+  TestFlight showed the old app first). This lane's own train counts only as itself, so the version holds
+  until something else moves above it. App Store Connect orders build numbers within one train, so a train of
+  their own means a build of this lane never refuses an App Store upload's hand-picked lower number, and an
+  App Store version's build picker never lists them.
 - Build number: the UTC time yyyymmddHHMMSS (or one second above the record's newest build, if that is
   later), then `.1`, e.g. 20261205031500.1 (16 characters; App Store Connect allows 18). testflight-build.sh
-  floors a new build only on the record's all-digit builds, which a dotted number never is, so the App Store
-  lane's floor never counts these builds; TestFlight compares the parts in order, so both lanes still sort
-  by time.
+  floors an all-digit build on the record's all-digit builds, which a dotted number never is, and a dotted
+  build on its own train's builds, so neither lane's floor counts the other's builds; TestFlight compares the
+  parts in order, so both lanes still sort by time.
 
     ios_cmux_testflight.py stamp --project-yml cmux-next-ios/project.yml
-        writes marketing= and build_number= to $GITHUB_OUTPUT (read only: two App Store Connect lists)
+        writes marketing= and build_number= to $GITHUB_OUTPUT (read only: App Store Connect lists)
     ios_cmux_testflight.py distribute --build-number N --group "cmux-next continuous"
         after the upload processed: the build's export compliance (usesNonExemptEncryption false, set when
         App Store Connect left it empty) and its internal group, both read back. Refuses a group that is not
@@ -91,14 +94,43 @@ def appstore_marketing(project_yml: str) -> str:
     raise ValueError("project.yml's AppStore configuration sets no MARKETING_VERSION")
 
 
-def marketing_for(base: str, store_versions: list[str]) -> tuple[str, str]:
-    """(this lane's marketing version, why): one patch above the highest of BASE and the App Store versions."""
+def internal_marketing(project_yml: str) -> str | None:
+    """project.yml's base MARKETING_VERSION (`settings: base:`, what cmux INTERNAL ships), as testflight-build.sh
+    reads it."""
+    match = re.search(r"^    MARKETING_VERSION:\s*(\S+)", project_yml, re.M)
+    return match.group(1) if match else None
+
+
+def lane_build(number: str) -> bool:
+    """A build number this lane stamps: <digits>.1."""
+    match = BUILD.match(number or "")
+    return bool(match) and match.group(2) == LANE_SUFFIX
+
+
+def marketing_for(base: str, store_versions: list[str], trains: dict[str, list[str]] | None = None,
+                  internal: str | None = None) -> tuple[str, str]:
+    """(this lane's marketing version, why): one patch above the highest version anything else holds: BASE (the
+    AppStore MARKETING_VERSION), INTERNAL (the base MARKETING_VERSION), the App Store versions and every TestFlight
+    train (version -> its build numbers) with a build another lane uploaded; never below this lane's own train."""
     top, source = parse(base), f"project.yml's AppStore MARKETING_VERSION {base}"
-    for version in store_versions:
+    others = [(v, f"App Store version {v}") for v in store_versions]
+    if internal:
+        others.append((internal, f"project.yml's MARKETING_VERSION {internal} (cmux INTERNAL's)"))
+    own: tuple[int, int, int] | None = None
+    for version, builds in (trains or {}).items():
+        if not VERSION.match(version or "") or not builds:
+            continue
+        if all(lane_build(b) for b in builds):
+            own = max(own or parse(version), parse(version))
+        else:
+            others.append((version, f"TestFlight train {version}"))
+    for version, why in others:
         if VERSION.match(version or "") and parse(version) > top:
-            top, source = parse(version), f"App Store version {version}"
+            top, source = parse(version), why
     lane = (top[0], top[1], top[2] + 1)
-    return show(lane), f"one patch above {source}, so the App Store lane's build train is never shared"
+    if own and own >= lane:
+        return show(own), f"this lane's own train {show(own)}, above {source}"
+    return show(lane), f"one patch above {source}, the highest version on the record"
 
 
 def build_number(now: dt.datetime, recent: list[str]) -> str:
@@ -169,18 +201,31 @@ def _summary(line: str) -> None:
 
 
 def cmd_stamp(project_yml: Path, app_id: str, asc: Asc | None = None, now: dt.datetime | None = None) -> int:
-    base = appstore_marketing(project_yml.read_text())
+    text = project_yml.read_text()
+    base, internal = appstore_marketing(text), internal_marketing(text)
     asc = asc or asc_from_env()
     check_record(asc, app_id)
     versions = asc.get(f"/v1/apps/{app_id}/appStoreVersions", **{
         "filter[platform]": "IOS", "limit": "200", "fields[appStoreVersions]": "versionString"})["data"]
     store = [v["attributes"].get("versionString", "") for v in versions]
+    # Only a train above every other floor can decide the version; read the builds of those alone.
+    floor = max([parse(v) for v in [base, internal, *store] if v and VERSION.match(v)])
+    listed = asc.get("/v1/preReleaseVersions", **{"filter[app]": app_id, "filter[platform]": "IOS", "limit": "200",
+                                                  "fields[preReleaseVersions]": "version"})["data"]
+    trains = {}
+    for train in listed:
+        version = train["attributes"].get("version", "")
+        if VERSION.match(version or "") and parse(version) >= floor:
+            trains[version] = [b["attributes"].get("version", "") for b in asc.get("/v1/builds", **{
+                "filter[app]": app_id, "filter[preReleaseVersion.version]": version, "limit": "200",
+                "fields[builds]": "version"})["data"]]
     recent = asc.get("/v1/builds", **{"filter[app]": app_id, "sort": "-uploadedDate", "limit": "50",
                                       "fields[builds]": "version"})["data"]
-    marketing, why = marketing_for(base, store)
+    marketing, why = marketing_for(base, store, trains, internal)
     number = build_number(now or dt.datetime.now(dt.timezone.utc), [b["attributes"].get("version", "") for b in recent])
     _output(marketing=marketing, build_number=number)
-    _summary(f"cmux ({BUNDLE_ID}) TestFlight build {marketing} ({number}): {why}; App Store versions: {', '.join(store) or 'none'}")
+    _summary(f"cmux ({BUNDLE_ID}) TestFlight build {marketing} ({number}): {why}; App Store versions: "
+             f"{', '.join(store) or 'none'}; TestFlight trains: {', '.join(sorted(v['attributes'].get('version', '') for v in listed)) or 'none'}")
     return 0
 
 

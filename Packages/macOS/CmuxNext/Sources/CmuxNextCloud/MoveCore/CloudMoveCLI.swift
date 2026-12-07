@@ -327,10 +327,13 @@ public nonisolated struct CloudMoveCLI: Sendable {
     }
 
     /// `cmux link agent preflight`, before any update, copy or freeze: the machine's refusal in its own words (Rust's
-    /// `moves::target_ask`; the chip reads it as Not moved, cmux#73318), nil when the move goes on (Leo's 40+ s, 2026-12-03).
-    public func refusalBeforeMove(from: String, surface: UInt64, to: String, vmKind: String?) async -> String? {
+    /// `moves::target_ask`; the chip reads it as Not moved, cmux#73318; Leo's 40+ s, 2026-12-03), with the chat's agent: a
+    /// move picks the login it carries by that agent, since a chat started from the CLI records none on its tab (a Codex
+    /// chat carried a Claude login, 2026-12-05).
+    public func askBeforeMove(from: String, surface: UInt64, to: String, vmKind: String?) async -> Preflight {
         struct Call: Encodable { var verb = "agent-move-preflight"; var from: String, surface: UInt64, to: String, vmKind: String? }
-        return try? await run(Call(from: from, surface: surface, to: to, vmKind: vmKind), reading: "agent-move-preflight").refusal
+        guard let read = try? await run(Call(from: from, surface: surface, to: to, vmKind: vmKind), reading: "agent-move-preflight") else { return Preflight(vmKind: vmKind) }
+        return Preflight(refusal: read.refusal, agent: read.agent, vmKind: vmKind)
     }
 
     /// `cmux link machine update`: updates the machine's cmux-tui to this app's own pinned build when it is outdated;
@@ -681,10 +684,12 @@ public nonisolated struct CloudMoveCLI: Sendable {
         var copy: Copy?
         var trust: Trust?
         var refusal: String?
+        /// `link agent preflight`: the chat's agent as this Mac's acpmux reports it.
+        var agent: String?
         /// The reservation's answer object, as JSON.
         var object: Data?
 
-        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, refusal, object }
+        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, refusal, agent, object }
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             answer = try container.decode(Answer.self, forKey: .answer)
@@ -692,6 +697,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
             copy = try container.decodeIfPresent(Copy.self, forKey: .copy)
             trust = try container.decodeIfPresent(Trust.self, forKey: .trust)
             refusal = try container.decodeIfPresent(String.self, forKey: .refusal)
+            agent = try container.decodeIfPresent(String.self, forKey: .agent)
             object = try container.decodeIfPresent(JSONValue.self, forKey: .object).flatMap { try? JSONEncoder().encode($0) }
         }
 

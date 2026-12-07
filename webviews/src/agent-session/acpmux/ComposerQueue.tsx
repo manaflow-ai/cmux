@@ -67,12 +67,14 @@ import { answerPreview } from "./conversation/nextStepAsk";
 import { withSkillWords } from "./conversation/withSkillWords";
 import { claimedReply } from "./conversation/waitingAskStore";
 import { type QueuedEntry, shownText, heldReason, uniqueById } from "./composerQueueModel";
+import { withRequest, withoutAnnotationsBlock } from "./annotations/annotationModel";
 import { acpmuxPerf } from "./perf";
 import { rovingTabStopProps } from "../../ui/listRowKeyboard";
 import { watchPress } from "../../ui/pressRelease";
 import { revealControls } from "../../ui/revealCover";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
+import { Tooltip } from "../../ui/Tooltip";
 import { noteUnpopOrigin } from "./conversation/unpopMorph";
 /** A queue longer than this folds; folded, it shows `FOLD_SHOWS` prompts. */
 const FOLD_AT = 3;
@@ -862,7 +864,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     focusRow(shown.indexOf(entry));
     // The editor shows a Codex skill as `/name` (withoutSkillDollars): each returns as `/$name`, a
     // skill the prompt named keeping its name where a command shares it.
-    const next = withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills));
+    // Its response annotations block (annotationModel.ts) is kept: the editor showed the words alone.
+    const next = withRequest(entry.prompt, withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills)));
     // Text alone keeps every image; a removed image sends the rest.
     const removed = kept.length < images.length;
     if (!next || (next === entry.prompt && !removed) || !onChange) return;
@@ -1044,18 +1047,22 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     return (
       <span className="acpmux-queued-actions" ref={revealControls}>
         {canSendNow(entry) && (
-          <button
-            type="button"
-            className="acpmux-queued-action acpmux-queued-steer"
-            data-action="steer"
-            data-interrupt={willStopTurn || undefined}
-            aria-label={sendNowLabel}
-            title={sendNowTitle}
-            onClick={() => sendNow?.(entry)}
-          >
-            <Icon name="composer.steer" size={14} />
-            <span>{sendNowLabel}</span>
-          </button>
+          // Stop & send says what it stops (ui/Tooltip); Steer and Send now need no tooltip. Disabled, not
+          // dropped, so the button stays mounted as a turn starts or ends under the pointer.
+          // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
+          <Tooltip label={sendNowTitle} disabled={sendNowTitle === undefined}>
+            <button
+              type="button"
+              className="acpmux-queued-action acpmux-queued-steer"
+              data-action="steer"
+              data-interrupt={willStopTurn || undefined}
+              aria-label={sendNowLabel}
+              onClick={() => sendNow?.(entry)}
+            >
+              <Icon name="composer.steer" size={14} />
+              <span>{sendNowLabel}</span>
+            </button>
+          </Tooltip>
         )}
         {cancelEdit && (
           <button
@@ -1101,7 +1108,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         <QueuedEdit
           entry={entry}
           label={t("composer.queueEdit")}
-          initial={draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(entry.prompt, skills)}
+          initial={
+            draft.current?.id === entry.id
+              ? draft.current.text
+              : withoutSkillDollars(withoutAnnotationsBlock(entry.prompt), skills)
+          }
           onInput={(text) => (draft.current = { id: entry.id, original: entry.prompt, text })}
           onDone={(text) => (text === undefined ? cancel(index) : save(entry, text))}
         />
@@ -1134,7 +1145,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 )}
               </>
             ) : (
-              <QueuedPromptWords prompt={entry.prompt} skills={skills} />
+              <QueuedPromptWords prompt={withoutAnnotationsBlock(entry.prompt)} skills={skills} />
             )}
           </span>
         </button>
