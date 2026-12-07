@@ -1,7 +1,7 @@
 // Settings > Accounts: cmux Account, unified GitHub card (App + CLI), Teams, and Team agent keys.
 // AI model providers (ChatGPT/Codex, Claude, Anthropic, Other providers, Local Models) are
 // intentionally excluded from Accounts so this page stays focused on personal & workspace accounts.
-import { memo, useCallback, useEffect, useId } from "react";
+import { memo, useCallback, useEffect, useId, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useSettingsSelector, useStore } from "../context";
 import type { SettingsState } from "../store";
@@ -14,9 +14,48 @@ import { useSettingsSignIn } from "./useSettingsSignIn";
 
 const accountsOf = (state: SettingsState) => state.accounts;
 
-function CmuxMark() {
+function isInlineImage(src: string | null | undefined): src is string {
+  return typeof src === "string" && src.startsWith("data:image/");
+}
+
+function CmuxAvatar({ cmux }: { cmux: AccountsCmux }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const avatar = isInlineImage(cmux.avatar) && cmux.avatar !== failedSrc ? cmux.avatar : null;
+  if (avatar) {
+    return (
+      <span
+        className="accounts-service-icon accounts-service-icon-cmux accounts-avatar accounts-avatar-photo"
+        data-account-avatar="photo"
+        aria-hidden="true"
+      >
+        <img
+          className="accounts-avatar-img"
+          src={avatar}
+          alt=""
+          draggable={false}
+          onError={() => setFailedSrc(avatar)}
+        />
+      </span>
+    );
+  }
+  const initials = cmux.initials?.trim();
+  if (initials) {
+    return (
+      <span
+        className="accounts-service-icon accounts-service-icon-cmux accounts-avatar accounts-avatar-initials"
+        data-account-avatar="initials"
+        aria-hidden="true"
+      >
+        {initials}
+      </span>
+    );
+  }
   return (
-    <span className="accounts-service-icon accounts-service-icon-cmux" aria-hidden="true">
+    <span
+      className="accounts-service-icon accounts-service-icon-cmux"
+      data-account-avatar="placeholder"
+      aria-hidden="true"
+    >
       <svg viewBox="0 0 18 18" width="20" height="20" fill="none">
         <circle cx="9" cy="6.25" r="2.75" stroke="currentColor" strokeWidth="1.45" />
         <path
@@ -122,15 +161,17 @@ function ActiveTeam({ teams }: { teams: AccountsTeams }) {
 function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
   const store = useStore();
   const showStatus = cmux.busy;
+  const displayTitle = cmux.name?.trim() || cmux.title;
   const subtitle =
-    cmux.detail ?? (cmux.statusKind !== "success" ? "Sign in to sync GitHub, teams, and Cloud machines" : null);
+    cmux.detail ??
+    (cmux.statusKind !== "success" && !cmux.name?.trim() ? "Sign in to sync GitHub, teams, and Cloud machines" : null);
   return (
     <div className="row accounts-row" data-account="cmux">
       <div className="row-main">
-        <CmuxMark />
+        <CmuxAvatar cmux={cmux} />
         <div className="row-label">
           <div className="accounts-title-line">
-            <span className="row-title">{cmux.title}</span>
+            <span className="row-title">{displayTitle}</span>
             {showStatus && (
               <span
                 className="accounts-status"

@@ -144,15 +144,71 @@ test("cmux's row shows the signed-in account and Sign Out runs cmux.signOut", as
   const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
   expect(row().querySelector(".accounts-status")).toBeNull();
   expect(row().textContent).not.toContain("Signed in");
+  expect(row().querySelector(".row-title")?.textContent).toBe("Sam Okafor");
   expect(row().textContent).toContain("sam@example.com");
+  expect(row().querySelector('[data-account-avatar="initials"]')?.textContent).toBe("SO");
   expect(page.container.querySelector('[data-card="slack-connection"]')).toBeNull();
   await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.signOut"]')!.click());
   await settle();
   expect(page.provider.accountRuns.at(-1)).toEqual({ action: "cmux.signOut" });
   expect(row().querySelector(".accounts-status")).toBeNull();
+  expect(row().querySelector(".row-title")?.textContent).toBe("cmux Account");
+  expect(row().querySelector('[data-account-avatar="placeholder"]')).not.toBeNull();
   expect(row().textContent).toContain("Sign in to sync GitHub, teams, and Cloud machines");
   expect(row().querySelector('[data-account-button="cmux.signIn"]')).not.toBeNull();
   page.unmount();
+});
+
+test("cmux's row shows the signed-in user's name and circular profile picture, falling back to initials", async () => {
+  const avatarDataURL =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const page = await renderPage({
+    path: "/settings/accounts",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        cmux: {
+          ...provider.accounts.cmux,
+          name: "Austin Wang",
+          detail: "austin@manaflow.ai",
+          avatar: avatarDataURL,
+          initials: "AW",
+        },
+      };
+    },
+  });
+  const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
+  expect(row().querySelector(".row-title")?.textContent).toBe("Austin Wang");
+  expect(row().querySelector(".row-help")?.textContent).toBe("austin@manaflow.ai");
+  const photo = row().querySelector<HTMLImageElement>('[data-account-avatar="photo"] img');
+  expect(photo?.getAttribute("src")).toBe(avatarDataURL);
+  // If decoding the image fails, fall back cleanly to the signed-in user's initials circle.
+  await act(async () => photo!.dispatchEvent(new window.Event("error")));
+  await settle();
+  expect(row().querySelector('[data-account-avatar="photo"]')).toBeNull();
+  expect(row().querySelector('[data-account-avatar="initials"]')?.textContent).toBe("AW");
+  page.unmount();
+
+  // Remote https URLs are ignored by the inline-only CSP guard and fall back to initials.
+  const remote = await renderPage({
+    path: "/settings/accounts",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        cmux: {
+          ...provider.accounts.cmux,
+          name: "Austin Wang",
+          detail: "austin@manaflow.ai",
+          avatar: "https://example.com/austin.png",
+          initials: "AW",
+        },
+      };
+    },
+  });
+  const remoteRow = remote.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
+  expect(remoteRow.querySelector("img")).toBeNull();
+  expect(remoteRow.querySelector('[data-account-avatar="initials"]')?.textContent).toBe("AW");
+  remote.unmount();
 });
 
 test("a cmux sign-in in progress offers Open in Browser and Cancel", async () => {
