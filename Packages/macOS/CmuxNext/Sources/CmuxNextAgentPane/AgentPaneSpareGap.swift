@@ -34,7 +34,7 @@ public nonisolated enum AgentPaneSpareGap: String, Sendable, Equatable, CaseIter
 
 extension AgentPaneSpareReadiness {
     /// What keeps this parked page from serving a chat (``servesChat``), the first that holds; nil when it serves.
-    public var gap: AgentPaneSpareGap? {
+    public nonisolated var gap: AgentPaneSpareGap? {
         !handshake ? .noHandshake : !painted ? .notPainted : !clientReady ? .clientConnecting
             : lowPower ? .lowPower : thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? .thermal : nil
     }

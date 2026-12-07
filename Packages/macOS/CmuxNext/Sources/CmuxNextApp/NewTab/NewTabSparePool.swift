@@ -136,11 +136,11 @@ final class NewTabSparePool {
                 AgentPaneSpareOutcome.empty.trace(gap: .empty(pressured: pressured, held: held, webKitReady: webKit.state == .ready), into: services.agentTabs.retirer.sources); scheduleWarm()
                 return nil
             }
-            guard slot.all.contains(where: \.model.servesExistingChat) else {
+            guard slot.all.contains(where: { $0.model.servesExistingChat }) else {
                 AgentPaneSpareOutcome.unready.trace(gap: slot.peek?.model.spareReadiness.gap, into: services.agentTabs.retirer.sources)
                 return nil
             }
-            return take(for: window, size: services.agentTabs.pendingSpareTargetSize, refill: .afterPaint, serving: \.model.servesExistingChat)?.view
+            return take(for: window, size: services.agentTabs.pendingSpareTargetSize, refill: .afterPaint, serving: { $0.model.servesExistingChat })?.view
         }
         observeWindows()
         if let window = services.keyWindowSource().flatMap(mainWindow) ?? services.windows.controllers.compactMap(\.window).first(where: \.isVisible) {
@@ -239,7 +239,7 @@ final class NewTabSparePool {
         observeWindows()
         if target == nil, let window { retarget(window) }
         let fits: (AgentPaneView) -> Bool = { view in size.map { abs(view.frame.width - $0.width) <= 1 && abs(view.frame.height - $0.height) <= 1 } ?? false }
-        guard let view = serving.map({ slot.take(serving: $0, preferring: fits) }) ?? slot.take(preferring: fits) else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
+        guard let view = (serving.map { serves in slot.take(serving: serves, preferring: fits) } ?? slot.take(preferring: fits)) as AgentPaneView? else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
         spareFrames.cancel()
         // Hand the parked page out now; its replacement comes once this open settled (`still`), the quiet-input warm
         // as the backstop. The next spare already has its own cover: the key's turn captures nothing.

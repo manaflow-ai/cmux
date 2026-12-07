@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A prewarmed New Tab page opens a new chat that has a seed (New Agent Chat's folder, a draft another tab handed
 /// over, a prompt): the page is loaded, mounted and connected to acpmux already, so it becomes that chat in place
