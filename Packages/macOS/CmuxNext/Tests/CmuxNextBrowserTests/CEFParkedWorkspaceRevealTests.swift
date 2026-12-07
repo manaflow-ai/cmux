@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextBrowser
 import CmuxNextDesign
+import CmuxNextTestSupport
 import Testing
 
 /// A prewarmed workspace mounts its views in the window with `isHidden == false` and
@@ -12,7 +13,7 @@ import Testing
 /// must present the tab on unpark (and conceal it on park) so a cold prewarmed chat
 /// never renders blank until a tab switch.
 @MainActor
-@Suite(.serialized) struct CEFParkedWorkspaceRevealTests {
+@Suite(.serialized, .closesItsWindows) struct CEFParkedWorkspaceRevealTests {
     final class MockParkedWorkspace: NSView, ParkingContainer {
         var isParkedOffScreen = false
 
@@ -32,6 +33,8 @@ import Testing
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1289, height: 850),
                               styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.closeAfterTest() }
         let workspace = MockParkedWorkspace(frame: NSRect(x: 0, y: 0, width: 1289, height: 850))
         workspace.setParked(true)
         window.contentView?.addSubview(workspace)
@@ -46,6 +49,7 @@ import Testing
         #expect(container.isParkedOrHasParkedAncestor == true)
         #expect(host.hostView.superview == nil)
         #expect(host.visibleTab == nil)
+        #expect(!tab.isShown)
 
         // Unpark the workspace without changing `isHidden` (it was already false, so viewDidUnhide never runs).
         workspace.setParked(false)
@@ -55,10 +59,47 @@ import Testing
         #expect(host.visibleTab === tab)
         #expect(host.hostView.isHidden == false)
         #expect(host.hostView.frame.size == container.bounds.size)
+        #expect(tab.isShown)
+
+        // Even while visibleTab is set, a parked ancestor keeps isShown false so it cannot steal keyboard focus.
+        workspace.isParkedOffScreen = true
+        #expect(!tab.isShown)
+        workspace.isParkedOffScreen = false
+        #expect(tab.isShown)
 
         // Re-parking conceals the tab again.
         workspace.setParked(true)
         #expect(host.visibleTab == nil)
+        #expect(!tab.isShown)
+    }
+
+    @Test func hiddenSiblingTabStaysConcealedWhenParkedWorkspaceUnparks() {
+        let runtime = CEFRuntime(libraryLoader: { _ in .failure(.notEmbedded) })
+        let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: "parked-sibling-pane"), profile: .default),
+                               runtime: runtime)
+        let active = CEFTab(id: BrowserTabID(rawValue: "parked-active"), profile: .default, host: host, runtime: runtime)
+        let background = CEFTab(id: BrowserTabID(rawValue: "parked-bg"), profile: .default, host: host, runtime: runtime)
+        host.add(active)
+        host.add(background)
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.closeAfterTest() }
+        let workspace = MockParkedWorkspace(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        workspace.setParked(true)
+        window.contentView?.addSubview(workspace)
+
+        active.container.frame = workspace.bounds
+        background.container.frame = workspace.bounds
+        background.container.isHidden = true
+        workspace.addSubview(active.container)
+        workspace.addSubview(background.container)
+
+        workspace.setParked(false)
+        #expect(host.visibleTab === active)
+        #expect(host.hostView.superview === active.container)
+        #expect(!background.isShown)
     }
 
     @Test func setContentVisibleTrueBackstopPresentsMissingHostViewWhenContainerIsVisible() {
@@ -70,6 +111,8 @@ import Testing
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                               styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.closeAfterTest() }
         let container = tab.container
         container.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
         window.contentView?.addSubview(container)
