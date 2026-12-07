@@ -96,6 +96,8 @@ PRODUCTION_FEED_FRAGMENTS = (
     "files-next.cmux.com/",
 )
 DEFAULT_LAB_DIR = Path.home() / "Library" / "Application Support" / "cmux-classic-upgrade-lab"
+DEFAULT_FEED_PORT = 17412
+SPARKLE_CACHE_DIR = Path.home() / "Library" / "Caches" / STABLE_BUNDLE_ID / "org.sparkle-project.Sparkle"
 
 
 def classic_support_dir(home: Path | None = None) -> Path:
@@ -802,12 +804,46 @@ def ensure_classic_source(lab_dir: Path, classic_app: str | None, classic_versio
     return cache_dmg
 
 
-def pick_free_port(requested: int) -> int:
+def _port_is_bindable(port: int) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            return True
+    except OSError:
+        return False
+
+
+def pick_free_port(requested: int, lab_dir: Path | None = None) -> int:
     if requested > 0:
         return requested
+    candidates: list[int] = []
+    if lab_dir is not None:
+        state_path = lab_dir / "state.json"
+        if state_path.is_file():
+            try:
+                prev = int(json.loads(state_path.read_text(encoding="utf-8")).get("port") or 0)
+                if prev > 0:
+                    candidates.append(prev)
+            except (OSError, ValueError, TypeError):
+                pass
+    if DEFAULT_FEED_PORT not in candidates:
+        candidates.append(DEFAULT_FEED_PORT)
+    for cand in candidates:
+        if _port_is_bindable(cand):
+            return cand
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def rewrite_appcast_port(xml_text: str, port: int) -> str:
+    """Ensure local loopback enclosure URLs match the listening server port."""
+    return re.sub(
+        r"http://(127\.0\.0\.1|localhost):\d+/",
+        rf"http://\1:{port}/",
+        xml_text,
+    )
 
 
 def generate_throwaway_keys(keys_dir: Path) -> str:
@@ -815,7 +851,9 @@ def generate_throwaway_keys(keys_dir: Path) -> str:
         shutil.rmtree(keys_dir)
     keys_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(keys_dir, 0o700)
-    return run_cmd(["swift", str(KEYS_SWIFT), "generate", str(keys_dir)]).stdout.strip()
+    public_key = run_cmd(["swift", str(KEYS_SWIFT), "generate", str(keys_dir)]).stdout.strip()
+    (keys_dir / "public.key").write_text(public_key + "\n", encoding="utf-8")
+    return public_key
 
 
 def sign_archive(keys_dir: Path, archive_path: Path) -> str:
@@ -935,7 +973,7 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
     if not next_src.exists():
         raise FileNotFoundError(f"--next-app not found: {next_src}")
 
-    port = pick_free_port(args.port)
+    port = pick_free_port(args.port, lab_dir)
     feed_base = f"http://127.0.0.1:{port}"
     feed_url = f"{feed_base}/appcast.xml"
 
@@ -1011,6 +1049,7 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
         "feed_dir": str(feed_dir),
         "port": port,
         "feed_url": feed_url,
+        "public_key": public_key,
         "classic_version": classic_short,
         "classic_build": classic_build,
         "next_version": next_version,
@@ -1105,6 +1144,35 @@ def seed_classic_session(lab_dir: Path, *, fresh_next_state: bool = True) -> dic
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         print(f"  [local-feed] {self.address_string()} {format % args}", flush=True)
+
+    def _serve_rewritten_appcast(self, head_only: bool) -> bool:
+        req_path = urllib.parse.urlsplit(self.path).path
+        if req_path not in ("/appcast.xml", "/appcast-arm64.xml"):
+            return False
+        fs_path = Path(self.translate_path(req_path))
+        if not fs_path.is_file():
+            return False
+        raw = fs_path.read_text(encoding="utf-8")
+        bound_port = int(self.server.server_address[1])
+        body = rewrite_appcast_port(raw, bound_port).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/xml; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(body)
+        return True
+
+    def do_GET(self) -> None:
+        if self._serve_rewritten_appcast(head_only=False):
+            return
+        super().do_GET()
+
+    def do_HEAD(self) -> None:
+        if self._serve_rewritten_appcast(head_only=True):
+            return
+        super().do_HEAD()
 
     def handle(self) -> None:
         try:
@@ -1347,6 +1415,21 @@ def switch_lab_bundle(lab_dir: Path, target: str, *, fresh: bool = False, launch
         reset_fresh_upgrade_state(lab_dir)
     else:
         stop_stable_cmux_instances()
+
+    if target == "classic":
+        staged_info = read_info_plist(staged)
+        want_key = state.get("public_key")
+        want_feed = state.get("feed_url")
+        if want_key and staged_info.get("SUPublicEDKey") != want_key:
+            raise RuntimeError(
+                "staged Classic bundle SUPublicEDKey does not match current feed keypair; re-run `prepare`."
+            )
+        if want_feed and staged_info.get("SUFeedURL") != want_feed:
+            raise RuntimeError(
+                f"staged Classic bundle SUFeedURL ({staged_info.get('SUFeedURL')}) != {want_feed}; re-run `prepare`."
+            )
+        if SPARKLE_CACHE_DIR.exists():
+            shutil.rmtree(SPARKLE_CACHE_DIR, ignore_errors=True)
 
     extract_app_from_source(staged, lab_app)
     sess_path = classic_session_path()
@@ -1651,6 +1734,66 @@ def cmd_restore(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_local_build(args: argparse.Namespace) -> int:
+    """Build cmux NEXT locally via scripts/reload.sh (no CI/CD) and re-prepare the local upgrade lab."""
+    guard_role = Path.home() / ".local" / "lib" / "cmux-local-build-guards" / "build-role"
+    if guard_role.is_file() and guard_role.read_text(encoding="utf-8").strip() == "submitter-only":
+        print(
+            "Local builds are currently blocked because this Mac's guard role is `submitter-only`.\n"
+            "To enable local builds on your Mac, run once in your own terminal:\n"
+            "  python3 /Users/cmux/manaflow/cmuxterm-hq/tools/local-build-guards/install.py --dev-peer\n"
+            "Then re-run this `local-build` command.",
+            file=sys.stderr,
+        )
+        return 2
+
+    repo = Path(args.repo).expanduser().resolve() if args.repo else REPO_ROOT
+    reload_sh = repo / "scripts" / "reload.sh"
+    if not reload_sh.is_file():
+        raise FileNotFoundError(f"scripts/reload.sh not found under {repo}")
+
+    lab_dir = Path(args.lab_dir).expanduser().resolve()
+    local_dir = lab_dir / "local-build"
+    local_dir.mkdir(parents=True, exist_ok=True)
+    out_app = local_dir / "cmux.app"
+    derived_data = local_dir / "DerivedData"
+
+    cmd = [
+        str(reload_sh),
+        "--tag",
+        args.tag,
+        "--native-arch",
+        "--build-only",
+        "--no-global-cli-links",
+        "--derived-data",
+        str(derived_data),
+        "--keep-app",
+        str(out_app),
+    ]
+    if args.release:
+        cmd.append("--release")
+
+    print(f"[local-build] Building cmux NEXT locally from {repo} -> {out_app} ...", flush=True)
+    res = subprocess.run(cmd, cwd=str(repo))
+    if res.returncode != 0:
+        return res.returncode
+
+    prepare_args = argparse.Namespace(
+        lab_dir=str(lab_dir),
+        next_app=str(out_app),
+        classic_app=args.classic_app,
+        classic_version=args.classic_version,
+        next_version=args.next_version,
+        next_build=args.next_build,
+        port=args.port,
+        universal=args.universal,
+    )
+    prepare_lab(prepare_args)
+    if args.fresh:
+        switch_lab_bundle(lab_dir, "classic", fresh=True, launch=not args.no_launch)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="Local zero-GitHub Sparkle upgrade & terminal/browser migration tester (classic -> cmux NEXT)."
@@ -1669,6 +1812,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp_prep = sub.add_parser("prepare", help="Prepare isolated classic app + local signed NEXT zip & appcast")
     add_build_flags(sp_prep)
+
+    sp_lb = sub.add_parser("local-build", help="Build cmux NEXT locally (no CI/CD) and re-prepare the local upgrade lab")
+    sp_lb.add_argument("--repo", help="cmux worktree path (default: this script's repo)")
+    sp_lb.add_argument("--classic-app", default="/Applications/cmux.app", help="Path to classic cmux .app or .dmg")
+    sp_lb.add_argument("--classic-version", default=CLASSIC_RELEASE_VERSION)
+    sp_lb.add_argument("--next-version", default="2.0.0")
+    sp_lb.add_argument("--next-build", type=int)
+    sp_lb.add_argument("--port", type=int, default=0)
+    sp_lb.add_argument("--tag", default="v2-upgrade-local", help="Reload tag for warm local builds")
+    sp_lb.add_argument("--release", action="store_true", help="Build Release instead of Debug (slower)")
+    sp_lb.add_argument("--universal", action="store_true")
+    sp_lb.add_argument("--fresh", action="store_true", help="Also reset onboarding/ledger and launch Classic")
+    sp_lb.add_argument("--no-launch", action="store_true", help="With --fresh: swap bundle without launching")
 
     sp_run = sub.add_parser("run", help="Prepare, serve local feed, launch classic, and verify migration after menu-bar update")
     add_build_flags(sp_run)
@@ -1722,6 +1878,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "prepare":
         prepare_lab(args)
         return 0
+    if args.command == "local-build":
+        return cmd_local_build(args)
     if args.command == "switch-classic":
         switch_lab_bundle(
             Path(args.lab_dir).expanduser().resolve(),

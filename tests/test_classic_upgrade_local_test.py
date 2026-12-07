@@ -290,6 +290,48 @@ class MigrationVerificationTests(unittest.TestCase):
             [{"CFBundleURLName": "com.cmuxterm.app.auth", "CFBundleURLSchemes": ["cmux"]}],
         )
 
+    def test_rewrite_appcast_port_keeps_enclosure_aligned_with_server_port(self):
+        mod = load_module()
+        xml_text = mod.build_local_appcast_xml(
+            archive_url="http://127.0.0.1:59379/cmux-next-2.0.0-b117.zip",
+            archive_size=123456,
+            ed_signature="TESTSIG==",
+            short_version="2.0.0",
+            build_version="117",
+        )
+        rewritten = mod.rewrite_appcast_port(xml_text, 17412)
+        root = ET.fromstring(rewritten)
+        enc = root.find("channel/item/enclosure")
+        self.assertIsNotNone(enc)
+        self.assertEqual(enc.get("url"), "http://127.0.0.1:17412/cmux-next-2.0.0-b117.zip")
+
+    def test_local_feed_server_serves_rewritten_appcast_port(self):
+        import urllib.request
+
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            feed_dir = Path(tmp)
+            xml_text = mod.build_local_appcast_xml(
+                archive_url="http://127.0.0.1:59379/cmux-next-2.0.0-b117.zip",
+                archive_size=12,
+                ed_signature="TESTSIG==",
+                short_version="2.0.0",
+                build_version="117",
+            )
+            (feed_dir / "appcast.xml").write_text(xml_text, encoding="utf-8")
+            server = mod.start_local_feed_server(feed_dir, 0)
+            try:
+                bound_port = int(server.server_address[1])
+                with urllib.request.urlopen(f"http://127.0.0.1:{bound_port}/appcast.xml", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    body = resp.read().decode("utf-8")
+                root = ET.fromstring(body)
+                enc = root.find("channel/item/enclosure")
+                self.assertEqual(enc.get("url"), f"http://127.0.0.1:{bound_port}/cmux-next-2.0.0-b117.zip")
+            finally:
+                server.shutdown()
+                server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

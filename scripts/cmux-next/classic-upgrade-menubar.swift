@@ -43,6 +43,7 @@ struct LabStatus: Decodable {
         let next_version: String?
         let next_build: Int?
         let next_src: String?
+        let prepared_at: String?
     }
     struct Installed: Decodable {
         let version: String
@@ -85,6 +86,8 @@ final class SwitcherDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
     private var feedProcess: Process?
+    private var feedPort: Int?
+    private var feedPreparedAt: String?
     private var pollTimer: Timer?
     private var cachedStatus: LabStatus?
     private var busyLabel: String?
@@ -136,9 +139,15 @@ final class SwitcherDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func startFeedProcessIfNeeded() {
-        if let proc = feedProcess, proc.isRunning { return }
-        if cachedStatus?.feed_reachable == true { return }
+    private func startFeedProcessIfNeeded(forceRestart: Bool = false) {
+        let wantPort = cachedStatus?.state?.port
+        let wantPreparedAt = cachedStatus?.state?.prepared_at
+        if let proc = feedProcess, proc.isRunning {
+            let stale = forceRestart || (wantPort != nil && feedPort != wantPort) || (wantPreparedAt != nil && feedPreparedAt != wantPreparedAt)
+            if !stale { return }
+            stopFeedProcess()
+        }
+        if !forceRestart, cachedStatus?.feed_reachable == true { return }
         guard cachedStatus?.prepared == true else { return }
 
         let proc = Process()
@@ -154,8 +163,12 @@ final class SwitcherDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             try proc.run()
             feedProcess = proc
+            feedPort = wantPort
+            feedPreparedAt = wantPreparedAt
         } catch {
             feedProcess = nil
+            feedPort = nil
+            feedPreparedAt = nil
         }
     }
 
@@ -165,6 +178,8 @@ final class SwitcherDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             proc.terminate()
         }
         feedProcess = nil
+        feedPort = nil
+        feedPreparedAt = nil
     }
 
     private func fetchStatusSync() -> LabStatus? {
@@ -179,8 +194,12 @@ final class SwitcherDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let status = self.fetchStatusSync()
             DispatchQueue.main.async {
                 self.cachedStatus = status
-                if autoStartFeed, status?.prepared == true, status?.feed_reachable == false {
-                    self.startFeedProcessIfNeeded()
+                if status?.prepared == true {
+                    let portChanged = self.feedProcess?.isRunning == true && status?.state?.port != self.feedPort
+                    let prepChanged = self.feedProcess?.isRunning == true && status?.state?.prepared_at != self.feedPreparedAt
+                    if autoStartFeed || portChanged || prepChanged {
+                        self.startFeedProcessIfNeeded(forceRestart: portChanged || prepChanged)
+                    }
                 }
                 self.updateTitle()
             }
@@ -313,6 +332,7 @@ final class SwitcherDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Feed & restore
         if feedOn {
+            menu.addItem(actionItem("Restart Local Sparkle Feed", action: #selector(onRestartFeed), enabled: prepared))
             menu.addItem(actionItem("Stop Local Sparkle Feed", action: #selector(onStopFeed), enabled: feedProcess?.isRunning == true))
         } else {
             menu.addItem(actionItem("Start Local Sparkle Feed (127.0.0.1)", action: #selector(onStartFeed), enabled: prepared))
@@ -394,6 +414,13 @@ final class SwitcherDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func onStartFeed() {
         startFeedProcessIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.refreshStatusAsync(autoStartFeed: false)
+        }
+    }
+
+    @objc private func onRestartFeed() {
+        startFeedProcessIfNeeded(forceRestart: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             self?.refreshStatusAsync(autoStartFeed: false)
         }
