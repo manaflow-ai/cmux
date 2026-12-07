@@ -105,7 +105,8 @@ struct SeedSpareAdoptionTests {
         #expect(view.model.hasPainted)
         #expect(!view.holdsPageAway)
         #expect(view.pageContent.frame.minX >= 0 && view.pageContent.frame.minY >= 0, "\(view.pageContent.frame)")
-        #expect(view.loadingView.superview == nil, "the loading state stayed over the drawn chat")
+        // The loading state leaves as it leaves a new chat's own page (it fades over a page that drew no kept tail).
+        #expect(view.loadingView.leftFading != nil, "the loading state stayed over the drawn chat")
         #expect(view.model.seedAdoptionPaint.phase == .none)
 
         // The seed handed its draft and prompt out once: a page that loads again gets the folder, never those.
