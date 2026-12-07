@@ -12,7 +12,7 @@ type Props = { ask: AcpmuxSecretAsk; fails?: boolean; look?: Look };
 
 const LOOKS = `
 [data-look="wrap"] .acpmux-elevation-card-word[data-line]{min-width:0;padding-left:0}
-[data-look="quiet"] .ui-surface-title{font-size:calc(var(--text-body) + 2px)}
+[data-look="quiet"] .ui-surface-title{font:var(--weight-emphasis) var(--text-title)/var(--text-title--line-height) var(--font-ui)}
 [data-look="quiet"] .ui-surface-body{color:var(--ds-color-muted)}
 `;
 
@@ -33,39 +33,24 @@ const duPaths = (): AcpmuxSecretAsk =>
     600,
   );
 
-const ask = (
-  argv: string[],
-  reason: string,
-  timeoutSecs?: number,
-): AcpmuxSecretAsk => ({
+const ask = (argv: string[], reason: string, timeoutSecs?: number): AcpmuxSecretAsk => ({
   secretId: "s1",
   name: "sudo",
   reason,
-  elevation: {
-    argv,
-    host: "leos-mbp",
-    ...(timeoutSecs ? { timeoutSecs } : {}),
-  },
+  elevation: { argv, host: "leos-mbp", ...(timeoutSecs ? { timeoutSecs } : {}) },
 });
 
 function GalleryElevationCard({ ask, fails, look }: Props) {
   return (
     // Where App.tsx draws it: the asks stack above the composer, as the permission card's gallery does.
-    <div
-      className="acpmux-shell"
-      data-elevation-fixture
-      data-look={look}
-      style={{ paddingTop: 12 }}
-    >
+    <div className="acpmux-shell" data-elevation-fixture data-look={look} style={{ paddingTop: 12 }}>
       {look && <style>{LOOKS}</style>}
       <div className="acpmux-main">
         <div className="acpmux-permission acpmux-asks-stack">
           <ElevationCard
             ask={ask}
             agent="Claude Code"
-            onAnswer={(value) =>
-              value && fails ? Promise.reject(new Error("offline")) : undefined
-            }
+            onAnswer={(value) => (value && fails ? Promise.reject(new Error("offline")) : undefined)}
           />
         </div>
       </div>
@@ -76,11 +61,7 @@ function GalleryElevationCard({ ask, fails, look }: Props) {
 const typed: Play = async (ctx) => {
   await ctx.type("correct horse", { selector: ".acpmux-elevation-card-field" });
   await ctx.click({ role: "button", name: "Approve" });
-  await ctx.waitFor(() =>
-    ctx.document.querySelector(
-      ".acpmux-elevation-card-field[aria-invalid=true]",
-    ),
-  );
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-elevation-card-field[aria-invalid=true]"));
 };
 
 export default componentEntry<Props>({
@@ -126,13 +107,7 @@ export default componentEntry<Props>({
       note: "Arguments with spaces and quotes are drawn quoted, as sudo gets them (no shell).",
       props: {
         ask: ask(
-          [
-            "launchctl",
-            "kickstart",
-            "-k",
-            "system/com.apple.mDNSResponder",
-            "it's a test",
-          ],
+          ["launchctl", "kickstart", "-k", "system/com.apple.mDNSResponder", "it's a test"],
           "Restart DNS, as you asked, after the resolver hung.",
         ),
       },
@@ -172,13 +147,7 @@ export default componentEntry<Props>({
     },
     "typed-send-failed": {
       note: "A send that failed puts the password back and marks the field.",
-      props: {
-        ask: ask(
-          ["powermetrics", "-n", "1"],
-          "One sample of CPU power to find the hot process.",
-        ),
-        fails: true,
-      },
+      props: { ask: ask(["powermetrics", "-n", "1"], "One sample of CPU power to find the hot process."), fails: true },
       play: typed,
     },
   },

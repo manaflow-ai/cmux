@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Input } from "../../ui/Input";
+import { motionToken } from "../../ui/motion/motionTokens";
+import { cssTimeMs } from "../../ui/spinnerClock";
 import { Surface } from "../../ui/surface/Surface";
 import { toolIcon } from "./conversation/toolRowModel";
 import { usePaneLanguage, useT } from "./i18n";
@@ -16,10 +18,9 @@ import { commandWords, limitText } from "./elevationCommand";
 /// chat never shows it, and the field empties as it is sent. Deny is final for the request.
 ///
 /// An answer closes the card at once (Leo, 2026-12-07: "after i did it it was kinda slow to fade
-/// away"): it fades out as it is sent (`--cmux-motion-quick`) and is gone after `CLOSE_MS`, without waiting for the
-/// daemon's `elevation_decision` (acpmux writes that as the answer lands, `hub/secrets.rs`). A send
+/// away"): it fades out as it is sent and is gone after `--cmux-motion-quick` (no motion: at once),
+/// without waiting for the daemon's `elevation_decision` (acpmux writes that as the answer lands, `hub/secrets.rs`). A send
 /// that fails brings it back with the password still in the field.
-const CLOSE_MS = 120;
 
 /// An argument drawn on its own indented line: a long whole word (a path) when the command has
 /// two or more, so `sudo du -xgd 1 /a/long/path /another/path` reads as the program then its list.
@@ -44,21 +45,18 @@ export function ElevationCard({
   const [hidden, setHidden] = useState(false);
   useEffect(() => {
     if (!closing) return;
-    const timer = setTimeout(() => setHidden(true), CLOSE_MS);
+    const root = document.documentElement;
+    const ms = cssTimeMs(motionToken(root, "--cmux-motion-quick")) ?? 0;
+    const timer = setTimeout(() => setHidden(true), ms);
     return () => clearTimeout(timer);
   }, [closing]);
   const elevation = ask.elevation;
   if (!elevation || hidden) return null;
   const words = commandWords(elevation.argv);
-  const listed =
-    words.filter((word, index) => index > 1 && isLineWord(word)).length >= 2;
+  const listed = words.filter((word, index) => index > 1 && isLineWord(word)).length >= 2;
   const title = t("elevation.ask", { agent, host: elevation.host });
   const note = [
-    elevation.timeoutSecs
-      ? t("elevation.limit", {
-          duration: limitText(elevation.timeoutSecs, language),
-        })
-      : "",
+    elevation.timeoutSecs ? t("elevation.limit", { duration: limitText(elevation.timeoutSecs, language) }) : "",
     t("elevation.private"),
   ]
     .filter(Boolean)
@@ -80,13 +78,11 @@ export function ElevationCard({
       },
     );
   };
-  const approve = (event: React.FormEvent<HTMLFormElement>) => {
+  const approve = (event: React.FormEvent<HTMLElement>) => {
     event.preventDefault();
     if (sending) return;
     if (!value) {
-      event.currentTarget
-        .querySelector<HTMLInputElement>(".acpmux-elevation-card-field")
-        ?.focus();
+      event.currentTarget.querySelector<HTMLInputElement>(".acpmux-elevation-card-field")?.focus();
       return;
     }
     const sent = value;
@@ -106,30 +102,17 @@ export function ElevationCard({
     >
       <Surface.Header icon={toolIcon("execute")}>{title}</Surface.Header>
       {ask.reason && <Surface.Body>{ask.reason}</Surface.Body>}
-      <Surface.Inset
-        as="pre"
-        mono
-        scroll
-        className="acpmux-elevation-card-command"
-      >
+      <Surface.Inset as="pre" mono scroll className="acpmux-elevation-card-command">
         {/* Lines break only at spaces, never inside a word that fits (not after a flag's `-`). */}
         <code>
           {words
             .flatMap((word, at) =>
-              word
-                .split(" ")
-                .map((part) => ({
-                  part,
-                  line: listed && at > 1 && isLineWord(word),
-                })),
+              word.split(" ").map((part) => ({ part, line: listed && at > 1 && isLineWord(word) })),
             )
             .map(({ part, line }, index) => (
               <React.Fragment key={index}>
                 {index > 0 && " "}
-                <span
-                  className="acpmux-elevation-card-word"
-                  data-line={line || undefined}
-                >
+                <span className="acpmux-elevation-card-word" data-line={line || undefined}>
                   {part}
                 </span>
               </React.Fragment>
@@ -153,11 +136,7 @@ export function ElevationCard({
           }}
         />
         <Surface.Trailing>
-          <Surface.Action
-            kind="secondary"
-            disabled={sending}
-            onClick={() => send()}
-          >
+          <Surface.Action kind="secondary" disabled={sending} onClick={() => send()}>
             {t("elevation.deny")}
           </Surface.Action>
           <Surface.Action kind="primary" type="submit" disabled={sending}>
