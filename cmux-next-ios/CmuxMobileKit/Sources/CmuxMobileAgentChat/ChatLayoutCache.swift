@@ -18,21 +18,22 @@ enum ChatLayoutCache {
     /// Inline text longer than this (UTF-8 bytes) is not kept by itself: a paragraph that streams
     /// in is a new text each time, and the block's own entry covers a long one that is done.
     static let textLimit = 4096
-    /// A block larger than this (characters, about) is not kept: its layout is megabytes.
-    static let blockLimit = 100_000
+    /// A block larger than this (characters, about) is not kept: its layout is megabytes. Both
+    /// stores let go under memory pressure (`NSCache`), and hold a few megabytes at most.
+    static let blockLimit = 60_000
 
     // concurrency-allow: NSCache is documented thread-safe; layouts are made off the main thread.
     nonisolated(unsafe) private static let texts: NSCache<TextKey, NSAttributedString> = {
         let cache = NSCache<TextKey, NSAttributedString>()
-        cache.countLimit = 6000
-        cache.totalCostLimit = 1_500_000
+        cache.countLimit = 4000
+        cache.totalCostLimit = 600_000
         return cache
     }()
     // concurrency-allow: NSCache is documented thread-safe; layouts are made off the main thread.
     nonisolated(unsafe) private static let blocks: NSCache<BlockKey, BlockBox> = {
         let cache = NSCache<BlockKey, BlockBox>()
-        cache.countLimit = 1500
-        cache.totalCostLimit = 1_000_000
+        cache.countLimit = 600
+        cache.totalCostLimit = 400_000
         return cache
     }()
     // concurrency-allow: the address is the key of an associated object, never read or written.
