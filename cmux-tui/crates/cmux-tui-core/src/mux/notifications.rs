@@ -8,22 +8,24 @@ pub(super) use staged::StagedNotification;
 
 impl Mux {
     pub fn surface_notification(&self, surface: SurfaceId) -> Option<SurfaceNotification> {
-        let state = self.state.lock().unwrap();
-        let terminal_id =
-            match state.surfaces.get(&surface).or_else(|| state.terminal_runtime_by_id(surface)) {
-                Some(runtime) => runtime.terminal_public_id().cloned(),
-                // A terminal tab whose host still adopts: its content binding.
-                None => match state.resource_indexes.content_ids.get(&surface) {
-                    Some(ContentPublicId::Terminal(terminal_id)) => Some(terminal_id.clone()),
-                    _ => None,
-                },
-            };
-        drop(state);
-        match terminal_id {
+        match self.terminal_of_surface(surface) {
             Some(terminal_id) => {
                 self.terminal_notifications.lock().unwrap().get(&terminal_id).copied()
             }
             None => self.placement_notifications.lock().unwrap().get(&surface).copied(),
+        }
+    }
+
+    /// The terminal `surface` shows (a tab or its runtime), or the content
+    /// binding of a terminal tab whose host still adopts.
+    fn terminal_of_surface(&self, surface: SurfaceId) -> Option<TerminalPublicId> {
+        let state = self.state.lock().unwrap();
+        match state.surfaces.get(&surface).or_else(|| state.terminal_runtime_by_id(surface)) {
+            Some(runtime) => runtime.terminal_public_id().cloned(),
+            None => match state.resource_indexes.content_ids.get(&surface) {
+                Some(ContentPublicId::Terminal(terminal_id)) => Some(terminal_id.clone()),
+                _ => None,
+            },
         }
     }
 
@@ -117,12 +119,11 @@ impl Mux {
     /// Whether an agent's hooks report a session on `surface`'s terminal
     /// that has not ended (the hook fence of its terminal).
     fn terminal_has_live_hook_session(&self, surface: SurfaceId) -> bool {
-        let Some(surface) = self.surface(surface) else { return false };
-        let Some(terminal) = surface.terminal_public_id() else { return false };
+        let Some(terminal) = self.terminal_of_surface(surface) else { return false };
         self.agent_hook_fences
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(terminal)
+            .get(&terminal)
             .is_some_and(|fence| !fence.ended)
     }
 
