@@ -6,11 +6,12 @@
    item's font size (14 px at 16 px text, never smaller than 14 px), so a larger markdown text size
    or a smaller chat size keeps the same proportions. Each surface places it with
    `top: var(--cmux-markdown-checkbox-top)`: the box is centered on the item's first line box
-   (`1lh` is the line height the box inherits from its item), which puts it on the text's
-   cap-height center for the system font, at any line height. */
+   (`1lh` is the line height the box inherits from its item), plus 0.03em: the system font's
+   cap-height center sits that far below the line box's center (measured in WebKit at 13-24 px
+   text, within 0.6 px without it). */
 .cmux-markdown-checkbox {
   --cmux-markdown-checkbox-size: max(14px, 0.875em);
-  --cmux-markdown-checkbox-top: calc((1lh - var(--cmux-markdown-checkbox-size)) / 2);
+  --cmux-markdown-checkbox-top: calc((1lh - var(--cmux-markdown-checkbox-size)) / 2 + 0.03em);
   display: inline-flex;
   flex: none;
   align-items: center;
