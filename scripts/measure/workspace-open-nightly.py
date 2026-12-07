@@ -180,6 +180,21 @@ def streaming_control(pid, bundle, window_ms):
     return cpu_delta(before, cpu_sample(pid, bundle), started)
 
 
+def app_daemon_socket(app):
+    path = app.call("agent.acpmux", timeout=10).get("socket_path")
+    if not isinstance(path, str) or not path:
+        raise RuntimeError("the benchmark app did not report its chat daemon socket")
+    return os.path.realpath(path)
+
+
+def chat_daemon_identity(socket):
+    status = load.rpc(socket, "_acpmux/status", {}, timeout=15)
+    pid, started_at = status.get("pid"), status.get("startedAt")
+    if not isinstance(pid, int) or pid <= 1 or not started_at:
+        raise RuntimeError("the app’s chat daemon did not report its PID and start time")
+    return pid, started_at
+
+
 def history_probe(socket, session):
     start = time.monotonic()
     page = load.rpc(socket, "_acpmux/events", {"sessionId": session, "beforeSeq": 2**53 - 1, "limit": HISTORY_LIMIT},
@@ -278,7 +293,8 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
             samples = []
             for index, (local_id, remote_id) in enumerate(sessions, 1):
                 routes = [("local", local_id), ("peer", mirrors[remote_id])]
-                if index % 2 == 0:
+                # Relaunch into the final local target. Its open event is emitted once per pane.
+                if index % 2 == 0 or (relaunch_app and index == pairs):
                     routes.reverse()
                 for route, session in routes:
                     name = f"Workspace open benchmark {index} {route}"
@@ -336,17 +352,19 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                             sample["streaming_only_cpu"] = streaming_control(pid, bundle, sample["cpu_window_ms"])
                         report["samples"].append({"pair": index, "route": route, **sample})
                         print(f"workspace-open pair={index} route={route} {sample['status']} "
-                              f"selection_ms={sample.get('selection_ms')} app_cpu_ms={sample.get('app_cpu_ms')}",
-                              flush=True)
+                              f"selection_ms={sample.get('selection_ms')} app_cpu_ms={sample.get('app_cpu_ms')} "
+                              f"last_mark={sample.get('mark')}", flush=True)
 
                     if relaunch_app:
-                        _, _, local_session, _, local_workspace = next(item for item in reversed(samples) if item[1] == "local")
-                        if session != local_session:
-                            selected = select_workspace(app, events, local_session, local_workspace, timeout)
-                            if selected["status"] != "painted":
-                                raise RuntimeError("could not paint the local workspace before relaunch")
-                        report["relaunch"] = measure_relaunch(side, bundle, socket, pid, local_session, events,
-                                                            relaunch_app, local_socket, live_sessions, expected_source)
+                        if sample["status"] != "painted":
+                            report["relaunch"] = {"status": "target_not_painted"}
+                        else:
+                            try:
+                                report["relaunch"] = measure_relaunch(side, bundle, socket, pid, session, events,
+                                                                    relaunch_app, local_socket, live_sessions, expected_source)
+                            except (OSError, RuntimeError) as error:
+                                report["relaunch"] = {"status": "invalid", "reason": str(error)}
+                                print(f"workspace-open relaunch invalid: {error}", flush=True)
                     if live_sessions:
                         later = stream_latest(local_socket, live_sessions)
                         advancing = sum(old != new for old, new in zip(earlier, later))
@@ -376,13 +394,17 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
 
 def measure_relaunch(side, bundle, socket, pid, session, events, launch, daemon_socket, live_sessions, source):
     # Restore the last selected target’s transcript while its daemon and other chats keep running.
-    before = relaunch.daemon_pids(str(bundle))
+    app = bm.App(str(bundle), str(socket))
+    daemon_socket = os.path.realpath(daemon_socket)
+    if app_daemon_socket(app) != daemon_socket:
+        raise RuntimeError("the app is not attached to the daemon carrying the benchmark streams")
+    before = chat_daemon_identity(daemon_socket)
     stream_before = stream_latest(daemon_socket, live_sessions)
     relaunch.quit_app(str(socket), str(bundle))
-    after_quit = relaunch.daemon_pids(str(bundle))
-    problem = relaunch.kept_daemon("warm", sorted(after_quit), bm.dev_reapers(str(bundle)))
+    after_quit = chat_daemon_identity(daemon_socket)
+    problem = relaunch.kept_daemon("warm", [after_quit[0]], bm.dev_reapers(str(bundle)))
     if problem or before != after_quit:
-        raise RuntimeError(problem or "the daemon PID changed when the app quit")
+        raise RuntimeError(problem or f"the chat daemon PID or start time changed on quit: {before} -> {after_quit}")
     started, begin = time.monotonic(), time.time()
     with launch() as launcher:
         try:
@@ -407,8 +429,11 @@ def measure_relaunch(side, bundle, socket, pid, session, events, launch, daemon_
         finally:
             if launcher.poll() is None:
                 launcher.terminate()
-    if relaunch.daemon_pids(str(bundle)) != before:
-        raise RuntimeError("the daemon PID changed on app reconnect")
+    if app_daemon_socket(app) != daemon_socket:
+        raise RuntimeError("the restarted app attached to a different chat socket")
+    after_launch = chat_daemon_identity(daemon_socket)
+    if after_launch != before:
+        raise RuntimeError(f"the chat daemon PID or start time changed on reconnect: {before} -> {after_launch}")
     stream_after = stream_latest(daemon_socket, live_sessions)
     advanced = sum(old != new for old, new in zip(stream_before, stream_after))
     if advanced != len(live_sessions):
@@ -422,7 +447,8 @@ def measure_relaunch(side, bundle, socket, pid, session, events, launch, daemon_
     zero = timings.get("process_start_epoch_ms")
     if sample["status"] == "painted" and isinstance(zero, (int, float)):
         sample["process_start_to_paint_ms"] = round(painted * 1000 - zero, 2)
-    sample.update(target_route="local", daemon_pids=sorted(before), verified_advancing_streams=advanced)
+    sample.update(target_route="local", daemon_pids=[before[0]], daemon_started_at=before[1],
+                  verified_advancing_streams=advanced)
     return sample
 
 
@@ -482,9 +508,12 @@ def measure_copy(args):
                 raise RuntimeError("the app zip does not carry the requested source commit")
             subprocess.run([side, "make", name, "--from", source, "--neutral-shell"], env=env, check=True)
 
+        launch_env = ["--env", "CMUX_DEV_KEEP_HELPERS=1"]
+        if args.relaunch:
+            launch_env += ["--env", f"ACPMUX_HOME={root / 'acpmux'}"]
+
         def launch():
-            return subprocess.Popen([side, "launch", name, "--env", "CMUX_DEV_KEEP_HELPERS=1",
-                                     "--", "--skip-onboarding"], env=env)
+            return subprocess.Popen([side, "launch", name, *launch_env, "--", "--skip-onboarding"], env=env)
 
         try:
             with launch() as launcher:
