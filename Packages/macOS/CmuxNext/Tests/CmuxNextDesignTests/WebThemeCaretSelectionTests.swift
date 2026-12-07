@@ -1,4 +1,5 @@
 import CmuxTheme
+import Foundation
 @testable import CmuxNextDesign
 import Testing
 import CmuxNextDesignTokens
@@ -41,9 +42,11 @@ struct WebThemeCaretSelectionTests {
         let configured = WebTheme(ThemeTokens.derive(from: ThemeInput(background: background, foreground: foreground,
                                                                       selectionBackground: ThemeRGB(hex: 0x335577))))
         #expect(configured.terminal.selectionBackground == "#335577")
-        #expect(configured.terminal.json["selectionBackground"] as? String == "#335577")
         let derived = ThemeTokens.derive(from: ThemeInput(background: background, foreground: foreground))
-        #expect(WebTheme(derived).terminal.selectionBackground == WebTheme.hex(derived.textSelection))
+        let selection = derived.textSelection
+        func channel(_ value: Double) -> Int { min(max(Int((value * 255).rounded()), 0), 255) }
+        let hex = String(format: "#%02x%02x%02x", channel(selection.red), channel(selection.green), channel(selection.blue))
+        #expect(WebTheme(derived).terminal.selectionBackground == hex)
     }
 
     @Test @MainActor func theCaretDefaultsToTheTextColor() {

@@ -132,6 +132,7 @@ jobs:
             /Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift
+            /cmux-tui/crates/cmux-design-core/src/theme/web/scripts.rs
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
@@ -262,6 +263,7 @@ jobs:
             /Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift
+            /cmux-tui/crates/cmux-design-core/src/theme/web/scripts.rs
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
@@ -519,6 +521,7 @@ jobs:
             /Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift
+            /cmux-tui/crates/cmux-design-core/src/theme/web/scripts.rs
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
