@@ -55,6 +55,9 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject {
     func reconcileWindowMembership()
 
     func realAppWindow() -> NSWindow?
+    func isAppAndDaemonReady() -> Bool
+    func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary]
+    func closeWorkspaces(_ ids: [String]) async
     func focusRealWindow()
     func sidebarWidth() -> CGFloat
     func splashSidebarMetricsData() -> Data?
@@ -130,6 +133,9 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject {
 
     func sendCursorStep(action: String, session: String, target: String, x: Double?, y: Double?)
     func markCursorCompletedAndFadeOut(session: String)
+
+    func probeClassicImport() async -> ImmersiveClassicImportAvailability
+    func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult
 }
 
 /// Exact `1.00x` window-local CSS geometry of the real macOS sidebar + titlebar toolbar band
@@ -248,6 +254,8 @@ public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
 
 @MainActor
 public extension ImmersiveOnboardingAppAdapter {
+    func probeClassicImport() async -> ImmersiveClassicImportAvailability { .unavailable }
+    func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult { .nothingSaved }
     func splashSidebarMetricsData() -> Data? { nil }
     func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] {
         daemon.store.workspaces.map { ImmersiveWorkspaceSummary(id: $0.id, displayName: $0.displayName) }

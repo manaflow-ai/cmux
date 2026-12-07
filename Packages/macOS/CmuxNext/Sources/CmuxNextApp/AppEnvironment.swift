@@ -22,6 +22,8 @@ struct AppEnvironment: Sendable {
     let showcase: Bool
     /// First-run onboarding is off (Lawrence 2026-11-09) unless `--onboarding`; the showcase and `--skip-onboarding` show nothing (``OnboardingWindowPresenter/LaunchSteps``).
     let launchSteps: OnboardingWindowPresenter.LaunchSteps
+    /// The immersive onboarding opens at launch: a DEBUG `--immersive-onboarding`, or this channel's first launch of
+    /// cmux 2.0 (``openFirstLaunchOnboarding(screenReader:defaults:)``).
     var immersiveOnboarding = false
     var immersiveOnboardingDevBar = false
     /// DEBUG-only auth capture fixture. This composes isolated, offline auth
@@ -137,6 +139,18 @@ struct AppEnvironment: Sendable {
             ghosttyResources: GhosttyRuntime.resourcesDirectory(environment: environment),
             ghosttyBinary: GhosttyRuntime.cliHelperPath()
         )
+    }
+
+    /// cmux 2.0's onboarding at this channel's first launch of it (``FirstLaunchOnboarding``): the immersive walk
+    /// opens at launch, before the classic migration. Read after ``relaunchBehind`` and ``secondCopy`` are set.
+    mutating func openFirstLaunchOnboarding(screenReader: Bool, defaults: UserDefaults = .standard) {
+        let shipping: Set<BuildIdentity.Kind> = [.release, .rc, .staging, .nightly]
+        let isShipping = shipping.contains(launch.build.kind) && !launch.build.needsBuildSpace
+        let facts = FirstLaunchOnboarding.Facts(
+            finished: FirstLaunchOnboarding(defaults: defaults).isFinished, shipping: isShipping, steps: launchSteps,
+            noActivate: noActivate, testWindow: testWindow != nil || captureShellHome != nil || authCaptureFixture || showcase,
+            relaunchBehind: relaunchBehind != nil, secondCopy: secondCopy, screenReader: screenReader)
+        if FirstLaunchOnboarding.opensAtLaunch(facts) { immersiveOnboarding = true }
     }
 
     /// `CMUX_NEXT_LAUNCH_DISPLAY` for `build`: a tagged DEV build defaults to the built-in display (#51115).

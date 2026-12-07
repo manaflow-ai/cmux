@@ -85,9 +85,15 @@ public protocol ImmersiveOnboardingHost: AnyObject {
     /// Runs all workspace cleanup, sidebar filter reset, composer unhiding, settings restore, and
     /// tab tidying behind the opaque backdrop BEFORE the backdrop fades out on onboarding exit.
     func prepareWindowForOnboardingExit(completed: Bool) async
+    /// Metadata-only check for cmux Classic workspaces or settings available to import (never reads Classic files).
+    func probeClassicImport() async -> ImmersiveClassicImportAvailability
+    /// Runs the consented cmux Classic import (workspaces, groups, settings, chats) with 0...1 progress updates.
+    func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult
 }
 
 public extension ImmersiveOnboardingHost {
+    func probeClassicImport() async -> ImmersiveClassicImportAvailability { .unavailable }
+    func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult { .nothingSaved }
     func splashSidebarMetrics() -> SplashSidebarMetrics? { nil }
     func splashSetSidebarVisible(_ visible: Bool, animated: Bool) {}
     func scrubSplashToBeat1(phase: Int) {}
@@ -101,6 +107,57 @@ public extension ImmersiveOnboardingHost {
     }
     func prepareWindowForOnboardingExit(completed: Bool) async {
         await cleanupTourWorkspaces()
+    }
+}
+
+/// Metadata-only availability of a cmux Classic session or settings to import during onboarding.
+public enum ImmersiveClassicImportAvailability: String, Sendable, Equatable {
+    case unavailable
+    case available
+    case alreadyImported
+}
+
+/// Outcome of a consented cmux Classic import run started from immersive onboarding.
+public enum ImmersiveClassicImportResult: Sendable, Equatable {
+    case imported(workspaces: Int, settingsOnly: Bool, notice: String?)
+    case classicRunning(notice: String?)
+    case alreadyHere
+    case nothingSaved
+    case failed(String)
+}
+
+/// Live UI state of the cmux Classic import row inside Stage 4 (`Import`).
+public struct ImmersiveClassicImportState: Sendable, Equatable {
+    public enum Phase: String, Sendable, Equatable {
+        case idle
+        case checking
+        case unavailable
+        case available
+        case alreadyImported
+        case importing
+        case done
+        case classicRunning
+        case failed
+    }
+
+    public var phase: Phase
+    public var progress: Double
+    public var workspaces: Int
+    public var settingsOnly: Bool
+    public var message: String?
+
+    public init(
+        phase: Phase = .idle,
+        progress: Double = 0,
+        workspaces: Int = 0,
+        settingsOnly: Bool = false,
+        message: String? = nil
+    ) {
+        self.phase = phase
+        self.progress = progress
+        self.workspaces = workspaces
+        self.settingsOnly = settingsOnly
+        self.message = message
     }
 }
 
@@ -205,6 +262,8 @@ public final class ImmersiveOnboardingState {
     /// Incremented whenever the Splash Bezel Bounce animation should replay from frame 0.
     public var splashReplayNonce: Int = 0
     public var tourStatusHint: String?
+    /// Live state of the optional cmux Classic import shown in Stage 4 (`Import`) when Classic data is detected.
+    public var classicImport = ImmersiveClassicImportState()
 
     /// Sequential shortcuts completed during Beat 2 (`splitRight`, `splitDown`, `openBrowser`).
     public var completedShortcuts: Set<String> = []
@@ -255,6 +314,8 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored private var nudgeClearTask: Task<Void, Never>?
     @ObservationIgnored private var permissionWatchTask: Task<Void, Never>?
     @ObservationIgnored private var deferredWarmTask: Task<Void, Never>?
+    @ObservationIgnored private var classicProbeTask: Task<Void, Never>?
+    @ObservationIgnored private var classicImportTask: Task<Void, Never>?
     @ObservationIgnored private var didStartDeferredModels = false
     @ObservationIgnored private var splashPreviewStartedForCurrentLaunch = false
     @ObservationIgnored private var lastKnownAccessibility = false
@@ -426,6 +487,7 @@ public final class ImmersiveOnboardingState {
         if model.importer.phase == .idle {
             model.importer.detect()
         }
+        probeClassicImportIfNeeded()
         lastKnownAccessibility = model.computerUse.permissions.accessibility
         lastKnownScreenRecording = model.computerUse.permissions.screenRecording
         startPermissionWatcher()
@@ -447,6 +509,10 @@ public final class ImmersiveOnboardingState {
         nudgeClearTask = nil
         permissionWatchTask?.cancel()
         permissionWatchTask = nil
+        classicProbeTask?.cancel()
+        classicProbeTask = nil
+        classicImportTask?.cancel()
+        classicImportTask = nil
         didStartDeferredModels = false
         splashPreviewStartedForCurrentLaunch = false
         model.agents.stop()
@@ -630,6 +696,7 @@ public final class ImmersiveOnboardingState {
     }
 
     public func goTo(stage target: ImmersiveStage, beat: TourBeat? = nil, playSound: Bool = true) {
+        guard classicImport.phase != .importing else { return }
         if target != .splash {
             ensureDeferredModelsStarted()
         }
@@ -676,6 +743,7 @@ public final class ImmersiveOnboardingState {
             if model.importer.phase == .idle {
                 model.importer.detect()
             }
+            probeClassicImportIfNeeded()
         } else if target == .personalize {
             host?.previewWorkStyle(model.makeItYours.choices.workStyle)
             host?.setPersonalizeBackgroundComposerHidden(true)
@@ -717,6 +785,9 @@ public final class ImmersiveOnboardingState {
             return
         }
         if stage == .importData {
+            if classicImport.phase == .importing {
+                return
+            }
             let importer = model.importer
             if importer.justStarted || importer.phase == .detecting {
                 return
@@ -788,6 +859,9 @@ public final class ImmersiveOnboardingState {
 
     public func goBack() {
         if stage == .importData {
+            if classicImport.phase == .importing {
+                return
+            }
             let importer = model.importer
             if importer.explainingAccess != nil {
                 if !importer.requestingAccess {
@@ -924,6 +998,7 @@ public final class ImmersiveOnboardingState {
     }
 
     public func finish(completed: Bool) {
+        guard classicImport.phase != .importing else { return }
         splashPreviewTask?.cancel()
         splashPreviewTask = nil
         expansionTask?.cancel()
@@ -1034,6 +1109,84 @@ public final class ImmersiveOnboardingState {
         for agent in model.agents.agents + model.agents.installable {
             if agentIcons[agent.id] == nil, let icon = host.agentIcon(agent, side: 24) {
                 agentIcons[agent.id] = icon
+            }
+        }
+    }
+
+    /// Metadata-only check for cmux Classic workspaces or settings to offer on Stage 4 (`Import`).
+    public func probeClassicImportIfNeeded() {
+        switch classicImport.phase {
+        case .importing, .done, .classicRunning, .failed:
+            return
+        case .idle:
+            classicImport.phase = .checking
+        case .checking, .unavailable, .available, .alreadyImported:
+            break
+        }
+        classicProbeTask?.cancel()
+        classicProbeTask = Task { [weak self] in
+            guard let self, let host = self.host else {
+                self?.classicImport.phase = .unavailable
+                return
+            }
+            let availability = await host.probeClassicImport()
+            guard !Task.isCancelled else { return }
+            guard self.classicImport.phase != .importing, self.classicImport.phase != .done else { return }
+            switch availability {
+            case .unavailable:
+                self.classicImport.phase = .unavailable
+            case .available:
+                self.classicImport.phase = .available
+            case .alreadyImported:
+                self.classicImport.phase = .alreadyImported
+            }
+        }
+    }
+
+    /// Starts the consented cmux Classic import from Stage 4 (`Import`), tracking progress and result.
+    public func startClassicImport() {
+        switch classicImport.phase {
+        case .importing, .done, .alreadyImported:
+            return
+        case .idle, .checking, .unavailable, .available, .classicRunning, .failed:
+            break
+        }
+        classicProbeTask?.cancel()
+        classicProbeTask = nil
+        classicImport = ImmersiveClassicImportState(phase: .importing, progress: 0)
+        sound.play(.interact)
+        classicImportTask?.cancel()
+        classicImportTask = Task { [weak self] in
+            guard let self, let host = self.host else {
+                self?.classicImport = ImmersiveClassicImportState(phase: .unavailable)
+                return
+            }
+            let result = await host.runClassicImport { [weak self] fraction in
+                guard let self, self.classicImport.phase == .importing else { return }
+                self.classicImport.progress = max(0, min(1, fraction))
+            }
+            guard !Task.isCancelled else { return }
+            switch result {
+            case .imported(let workspaces, let settingsOnly, let notice):
+                self.classicImport = ImmersiveClassicImportState(
+                    phase: .done,
+                    progress: 1,
+                    workspaces: workspaces,
+                    settingsOnly: settingsOnly,
+                    message: notice
+                )
+                self.sound.play(.granted)
+            case .alreadyHere:
+                self.classicImport = ImmersiveClassicImportState(phase: .alreadyImported, progress: 1)
+                self.sound.play(.granted)
+            case .classicRunning(let notice):
+                self.classicImport = ImmersiveClassicImportState(phase: .classicRunning, progress: 0, message: notice)
+                self.sound.play(.nudge)
+            case .nothingSaved:
+                self.classicImport = ImmersiveClassicImportState(phase: .unavailable, progress: 0)
+            case .failed(let reason):
+                self.classicImport = ImmersiveClassicImportState(phase: .failed, progress: 0, message: reason)
+                self.sound.play(.nudge)
             }
         }
     }

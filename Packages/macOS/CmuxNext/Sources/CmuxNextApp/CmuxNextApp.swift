@@ -80,6 +80,7 @@ public struct CmuxNextApp {
         CrashOnExceptions.register(); DebugTimings.markLaunch("main.crash_handlers")
         // Instantiate the CEF-ready subclass before anything touches NSApp.
         let app = CmuxApplication.shared; DebugTimings.markLaunch("main.nsapp_made")
+        environment.openFirstLaunchOnboarding(screenReader: NSWorkspace.shared.isVoiceOverEnabled) // cmux 2.0's walk, once per channel (after CmuxApplication.shared)
         (app as? CmuxApplication)?.refusesActivation = ProcessInfo.processInfo.environment["CMUX_NEXT_NO_ACTIVATE"] == "1"
             || environment.relaunchBehind != nil
         let shell = LaunchShell.atLaunch(bundleID: (!environment.immersiveOnboarding && LaunchShell.shows(noActivate: environment.noActivate, testWindow: environment.testWindow != nil, relaunchBehind: environment.relaunchBehind != nil, environment: ProcessInfo.processInfo.environment)) ? environment.launch.bundleID : nil, session: environment.daemonSession) { DebugTimings.markLaunch($0) }; DebugTimings.markLaunch("main.launch_shell_made") // stage 0 (LaunchShell): its plan and image decode while AppKit starts; none for immersive onboarding, test and relaunch-behind launches, nor agent ones unless a bench sets CMUX_NEXT_LAUNCH_SHELL

@@ -34,6 +34,15 @@ final class OnboardingService {
     var controller: OnboardingWindowController? { presenter.controller }
     private(set) var immersiveController: ImmersiveOnboardingController?
     private var immersiveHost: ImmersiveOnboardingHostImpl?
+    /// Whether the launch's immersive onboarding already finished or was skipped during this process.
+    private(set) var immersiveFinishedThisLaunch = false
+    /// Waiters paused until the active immersive onboarding finishes (`untilImmersiveOnboardingFinished()`).
+    private var immersiveFinishWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The empty launch workspace created by `WindowManager.restore()`, if any, so an in-onboarding classic
+    /// import can replace it cleanly just as `migrateClassicAtLaunch` does.
+    var launchFirstWorkspaceID: String?
+    /// UserDefaults for `FirstLaunchOnboarding` (injectable for tests; defaults to `.standard`).
+    var firstLaunchDefaults: UserDefaults = .standard
     let opticalScalerRegistry = OpticalScalerRegistry()
     weak var immersivePinnedController: WindowController?
     var immersiveCursorDemo = AgentCursorDemo()
@@ -236,14 +245,31 @@ final class OnboardingService {
             if showDevBar { existing.state.showDevBar = true }
             existing.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha); return
         }
-        let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry)
+        let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry, defaults: firstLaunchDefaults)
         let controller = ImmersiveOnboardingController(host: host, opticalRegistry: opticalScalerRegistry, showDevBar: showDevBar)
         immersiveHost = host; immersiveController = controller
         controller.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha, savedPresentationOptions: savedPresentationOptions)
     }
 
     func closeImmersiveOnboarding(completed: Bool = false) { immersiveController?.dismiss(completed: completed) }
-    func immersiveOnboardingDidFinish(completed: Bool) { immersiveController = nil; immersiveHost = nil; _ = completed }
+
+    /// Suspends until the currently presented immersive onboarding finishes or is dismissed;
+    /// returns immediately if none is presented or it already finished this launch.
+    func untilImmersiveOnboardingFinished() async {
+        guard !immersiveFinishedThisLaunch, immersiveController != nil else { return }
+        await withCheckedContinuation { immersiveFinishWaiters.append($0) }
+    }
+
+    func immersiveOnboardingDidFinish(completed: Bool) {
+        FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished()
+        immersiveFinishedThisLaunch = true
+        immersiveController = nil
+        immersiveHost = nil
+        let waiters = immersiveFinishWaiters
+        immersiveFinishWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+        _ = completed
+    }
 }
 
 extension SavingImportDestination {

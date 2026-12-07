@@ -115,6 +115,23 @@ export interface SplashSidebarMetrics {
   titleFontFamily?: string | null;
 }
 
+export interface ImmersiveClassicImportPayload {
+  phase:
+    | "idle"
+    | "checking"
+    | "unavailable"
+    | "available"
+    | "alreadyImported"
+    | "importing"
+    | "done"
+    | "classicRunning"
+    | "failed";
+  progress: number;
+  workspaces: number;
+  settingsOnly: boolean;
+  message?: string | null;
+}
+
 export interface ImmersivePayload {
   immersive: true;
   surface: "overlay" | "tourTop" | "tourBottom";
@@ -165,6 +182,7 @@ export interface ImmersivePayload {
   importer?: ImmersiveImporterPayload | null;
   importerCanStart?: boolean;
   importerFlowProgress?: number | null;
+  classicImport?: ImmersiveClassicImportPayload | null;
   workStyle: "gui" | "terminal";
   density: string;
   densities: Array<{ id: string; name: string }>;
@@ -325,10 +343,17 @@ type SendFn = (action: string, extra?: Record<string, unknown>) => void;
 
 function LeftChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) {
   const canGoBack = state.stageIndex > 0;
+  const classicImporting = state.classicImport?.phase === "importing";
   return (
     <div className="imm-left-controls">
       {canGoBack && (
-        <button type="button" className="imm-skip-btn imm-back-btn" aria-label="Back" onClick={() => send("goBack")}>
+        <button
+          type="button"
+          className="imm-skip-btn imm-back-btn"
+          aria-label="Back"
+          disabled={classicImporting}
+          onClick={() => send("goBack")}
+        >
           <svg
             width="13"
             height="13"
@@ -395,7 +420,12 @@ function RightChrome({ state, send }: { state: ImmersivePayload; send: SendFn })
       </button>
 
       {state.stageIndex !== 6 && (
-        <button type="button" className="imm-skip-btn" onClick={() => send("finish", { completed: false })}>
+        <button
+          type="button"
+          className="imm-skip-btn"
+          disabled={state.classicImport?.phase === "importing"}
+          onClick={() => send("finish", { completed: false })}
+        >
           Skip
         </button>
       )}
@@ -533,6 +563,7 @@ function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) 
 }
 
 function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const classicImporting = state.classicImport?.phase === "importing";
   return (
     <div className="imm-dots" role="navigation" aria-label="Onboarding steps">
       {STAGE_NAMES.map((label, idx) => (
@@ -543,6 +574,7 @@ function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
           data-active={state.stageIndex === idx}
           aria-label={`Step ${idx + 1}: ${label}`}
           aria-current={state.stageIndex === idx ? "step" : undefined}
+          disabled={classicImporting}
           onClick={() => send("goTo", { stageIndex: idx })}
         >
           <span className="imm-dot" />
@@ -1220,8 +1252,107 @@ function isActualWebBrowserRow(row: ImmersiveImporterRow): boolean {
   return true;
 }
 
+const VISIBLE_CLASSIC_PHASES = new Set<ImmersiveClassicImportPayload["phase"]>([
+  "available",
+  "alreadyImported",
+  "importing",
+  "done",
+  "classicRunning",
+  "failed",
+]);
+
+function ClassicImportCard({ classic, send }: { classic: ImmersiveClassicImportPayload; send: SendFn }) {
+  const { phase, progress, workspaces, settingsOnly, message } = classic;
+  const pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
+  const doneDetail = settingsOnly
+    ? "Classic settings imported"
+    : workspaces === 0
+      ? message || "Classic import complete"
+      : workspaces === 1
+        ? "Imported 1 workspace and settings"
+        : `Imported ${workspaces} workspaces and settings`;
+  const hasCaveat =
+    phase === "done" &&
+    workspaces > 0 &&
+    Boolean(message) &&
+    (message!.includes("Cloud VM") || message!.includes("SSH") || message!.includes("scrollback") || message!.includes("stay in classic"));
+
+  return (
+    <div className="imm-classic-card" data-phase={phase}>
+      <div className="imm-classic-row">
+        <div className="imm-row-left">
+          <img className="imm-import-browser-icon" src={CMUX_DARK_ICON_DATA_URI} alt="" />
+          <div className="imm-import-row-copy">
+            <div className="imm-row-title">cmux Classic</div>
+            {phase === "available" && (
+              <div className="imm-row-detail">Workspaces, tabs, splits, groups, settings, and chats</div>
+            )}
+            {phase === "importing" && (
+              <div className="imm-row-detail">Importing workspaces and settings…</div>
+            )}
+            {phase === "done" && (
+              <div className="imm-row-detail" data-ok="true">
+                {doneDetail}
+              </div>
+            )}
+            {phase === "alreadyImported" && (
+              <div className="imm-row-detail" data-ok="true">
+                Workspaces and settings are already here
+              </div>
+            )}
+            {phase === "classicRunning" && (
+              <div className="imm-row-detail imm-classic-warn">
+                {message || "Quit cmux Classic first so its latest session can be imported."}
+              </div>
+            )}
+            {phase === "failed" && (
+              <div className="imm-row-detail imm-classic-err">
+                {message || "Couldn’t import from cmux Classic."}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {phase === "available" ? (
+          <button
+            type="button"
+            className="imm-subtle-capsule imm-classic-import-btn"
+            onClick={() => send("importClassic")}
+          >
+            Import
+          </button>
+        ) : phase === "importing" ? (
+          <span className="imm-row-detail">{pct > 0 ? `${pct}%` : "Importing…"}</span>
+        ) : phase === "done" ? (
+          <span className="imm-status-ok">✓ Done</span>
+        ) : phase === "alreadyImported" ? (
+          <span className="imm-status-ok">✓ Imported</span>
+        ) : (
+          // retry-prompt-ok: importing cmux Classic opens saved pages, connects SSH hosts, and resumes chats only on explicit person click
+          <button type="button" className="imm-subtle-capsule" onClick={() => send("importClassic")}>
+            Import
+          </button>
+        )}
+      </div>
+
+      {phase === "available" && (
+        <div className="imm-classic-consent">Opens saved pages, reconnects SSH hosts, and resumes chats.</div>
+      )}
+      {hasCaveat && <div className="imm-classic-consent">{message}</div>}
+      {phase === "importing" && (
+        <div className="imm-classic-progress" aria-hidden="true">
+          <div className="imm-classic-progress-fill" style={{ width: `${Math.max(8, pct)}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
   const imp = state.importer;
+  const classic = state.classicImport ?? null;
+  const showClassic = classic != null && VISIBLE_CLASSIC_PHASES.has(classic.phase);
+  const classicImporting = classic?.phase === "importing";
   const phase = imp?.phase ?? "detecting";
   const rows = (imp?.rows ?? []).filter(isActualWebBrowserRow);
   const darkTemplateSrcs = useDarkTemplateIcons(rows);
@@ -1323,9 +1454,11 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
           ) : (
             <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
           )}
-          <h1 className="imm-card-title">Import Browser Data</h1>
+          <h1 className="imm-card-title">{showClassic ? "Import Your Data" : "Import Browser Data"}</h1>
           <p className="imm-card-sub">
-            Bring your history, bookmarks, extensions, and sign-ins into cmux&apos;s built-in browser.
+            {showClassic
+              ? "Bring your cmux Classic workspaces, settings, and browser data into cmux 2.0."
+              : "Bring your history, bookmarks, extensions, and sign-ins into cmux's built-in browser."}
           </p>
         </div>
 
@@ -1372,17 +1505,20 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
           </div>
         ) : (
           <>
-            <div className="imm-row-list imm-import-list">
-              {isDetecting && rows.length === 0 ? (
-                <div className="imm-row" style={{ justifyContent: "center", padding: "24px 14px" }}>
-                  <span className="imm-row-detail">Checking installed browsers…</span>
-                </div>
-              ) : rows.length === 0 ? (
-                <div className="imm-row" style={{ flexDirection: "column", padding: "20px 14px", textAlign: "center" }}>
-                  <span className="imm-row-title">No browser profiles detected</span>
-                  <span className="imm-row-detail">You can import exported bookmarks or history files anytime.</span>
-                </div>
-              ) : (
+            {showClassic && classic && <ClassicImportCard classic={classic} send={send} />}
+
+            {(!showClassic || rows.length > 0 || isDetecting) && (
+              <div className="imm-row-list imm-import-list">
+                {isDetecting && rows.length === 0 ? (
+                  <div className="imm-row" style={{ justifyContent: "center", padding: "24px 14px" }}>
+                    <span className="imm-row-detail">Checking installed browsers…</span>
+                  </div>
+                ) : rows.length === 0 ? (
+                  <div className="imm-row" style={{ flexDirection: "column", padding: "20px 14px", textAlign: "center" }}>
+                    <span className="imm-row-title">No browser profiles detected</span>
+                    <span className="imm-row-detail">You can import exported bookmarks or history files anytime.</span>
+                  </div>
+                ) : (
                 rows.slice(0, 64).map((row) => {
                   if (row.kind === "awaiting") {
                     return (
@@ -1498,7 +1634,8 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                   );
                 })
               )}
-            </div>
+              </div>
+            )}
 
             {kindChoices.length > 0 && rows.length > 0 && (
               <div className="imm-import-kinds" role="group" aria-label="Data to import">
@@ -1623,26 +1760,36 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               <button
                 type="button"
                 className="imm-primary-full"
-                disabled={isDetecting || isImporting}
+                disabled={isDetecting || isImporting || classicImporting}
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("importStart")}
               >
-                <span>{isImporting ? "Importing…" : "Import Selected"}</span>
-                {!isImporting && (
+                <span>{classicImporting ? "Importing cmux Classic…" : isImporting ? "Importing…" : "Import Selected"}</span>
+                {!isImporting && !classicImporting && (
                   <span className="imm-enter-cap" aria-hidden="true">
                     ↵
                   </span>
                 )}
               </button>
               <div className="imm-import-footer-links">
-                <button type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
+                <button
+                  type="button"
+                  className="imm-quiet-link"
+                  disabled={classicImporting}
+                  onClick={() => send("importFromFiles")}
+                >
                   Import from Files…
                 </button>
                 <span className="imm-import-link-sep" aria-hidden="true">
                   ·
                 </span>
-                <button type="button" className="imm-quiet-link" onClick={() => send("goTo", { stageIndex: 5 })}>
-                  Skip for now
+                <button
+                  type="button"
+                  className="imm-quiet-link"
+                  disabled={classicImporting}
+                  onClick={() => send("goTo", { stageIndex: 5 })}
+                >
+                  {classic?.phase === "done" ? "Continue" : "Skip for now"}
                 </button>
               </div>
             </>
@@ -1651,19 +1798,24 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               <button
                 type="button"
                 className="imm-primary-full"
-                disabled={isDetecting}
+                disabled={isDetecting || classicImporting}
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("goTo", { stageIndex: 5 })}
               >
-                <span>{isDetecting ? "Checking Browsers…" : "Continue"}</span>
-                {!isDetecting && (
+                <span>{classicImporting ? "Importing cmux Classic…" : isDetecting ? "Checking Browsers…" : "Continue"}</span>
+                {!isDetecting && !classicImporting && (
                   <span className="imm-enter-cap" aria-hidden="true">
                     ↵
                   </span>
                 )}
               </button>
               {!isFinished && (
-                <button type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
+                <button
+                  type="button"
+                  className="imm-quiet-link"
+                  disabled={classicImporting}
+                  onClick={() => send("importFromFiles")}
+                >
                   Import from Files…
                 </button>
               )}
