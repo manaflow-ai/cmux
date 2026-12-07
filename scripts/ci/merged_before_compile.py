@@ -524,7 +524,7 @@ def _act_stale(pr: Mapping[str, Any], client: Any, stale: Mapping[str, Any], *, 
             log(f"#{number}: no golden verdict on the merged result in time ({verdict})")
             return "stale-unknown"
         sleep(poll_s)
-    name = f"{GOLDEN_STATUS} at {verdict['sha'][:12]}: {verdict['error'][:160]}"
+    name = f"{GOLDEN_STATUS} at {verdict['sha'][:12]}: {verdict['error']}"
     return _page_then_revert(pr, client, {name: "stale"}, {name: verdict["url"]}, poll_s=poll_s,
                              ack_wait_s=ack_wait_s, now=now, sleep=sleep, log=log)
 
