@@ -96,7 +96,7 @@ impl Mux {
                 fence,
                 terminal_id.as_str(),
                 text("agent_session_id"),
-                false,
+                crate::journal_reducers::HookSessionStart::No,
                 sequence,
                 crate::journal_reducers::hook_observed_at_ms(&ingress.payload),
             ),

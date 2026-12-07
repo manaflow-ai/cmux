@@ -270,14 +270,14 @@ impl Mux {
             .and_then(|value| value.get("agent_session_id"))
             .and_then(Value::as_str)
             .filter(|session_id| !session_id.is_empty());
-        let is_session_start = ingress.kind == "agent.session.started";
+        let start = crate::journal_reducers::HookSessionStart::of(&ingress.kind, &ingress.payload);
         let observed_at_ms = crate::journal_reducers::hook_observed_at_ms(&ingress.payload);
         let previous_fence = fences.get(&terminal_id).cloned();
         let JournalHookTransition::Apply(agent_session_id) = HookFence::journal_transition(
             previous_fence.as_ref(),
             terminal_id.as_str(),
             explicit_session_id,
-            is_session_start,
+            start,
             sequence,
             observed_at_ms,
         ) else {
@@ -320,7 +320,23 @@ impl Mux {
             format!("cmux-hook-sequence:{sequence}")
         };
         let (harness, ended) = (agent_provider_identity(ingress), state == AgentState::Done);
-        self.note_relaunch_agent(&terminal_id, harness, explicit_session_id, ended, job);
+        // Only the person ending the session forgets its resume: an end the
+        // CLI reports because it lost its terminal (a kill, a crash, a
+        // host loss: reason `other`) is exactly the one to resume
+        // (2026-12-07: 432 terminals died at 23:53, and the three agents
+        // whose SessionEnd reached the daemon lost their resume record).
+        let forget = ended
+            && (ingress.kind != "agent.session.ended"
+                || crate::agent_hooks::session_end_is_person_exit(
+                    ingress
+                        .payload
+                        .get("normalized")
+                        .and_then(|value| value.get("end_reason"))
+                        .and_then(Value::as_str),
+                ));
+        if !ended || forget {
+            self.note_relaunch_agent(&terminal_id, harness, explicit_session_id, ended, job);
+        }
         // Staged after the relaunch record's save (a commit when the record
         // changes): a daemon that stops between the stage and the report's
         // commit loses the notification, so no other commit is in that span.

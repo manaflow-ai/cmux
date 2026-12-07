@@ -372,6 +372,40 @@ pub(crate) enum JournalHookTransition {
     Apply(String),
 }
 
+/// What a hook event says about the start of an agent session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HookSessionStart {
+    /// Not a session start.
+    No,
+    /// A session started: a new process (`startup`), or the same session
+    /// going on after a compaction.
+    Start,
+    /// The terminal's agent moved to another session id in its own process
+    /// or right at launch: `/resume`, `claude --resume` (which a wrapper may
+    /// fork to a new id), `--fork-session`, `/clear`. Claude Code sends no
+    /// session end before some of these, so the new id takes the terminal
+    /// even while the fence still holds the old one live. A nested
+    /// `claude -p` started by the agent is a `startup`, so it never takes
+    /// the terminal from the session that runs it.
+    Switch,
+}
+
+impl HookSessionStart {
+    pub(crate) fn of(kind: &str, payload: &Value) -> Self {
+        if kind != "agent.session.started" {
+            return Self::No;
+        }
+        match payload.pointer("/native/source").and_then(Value::as_str) {
+            Some("resume" | "fork" | "clear") => Self::Switch,
+            _ => Self::Start,
+        }
+    }
+
+    pub(crate) fn is_start(self) -> bool {
+        self != Self::No
+    }
+}
+
 /// Outcome of a direct (socket/SDK) hook-source report against a fence.
 pub(crate) enum DirectHookTransition {
     Continue,
@@ -405,7 +439,7 @@ impl HookFence {
         current: Option<&Self>,
         terminal_id: &str,
         explicit_session_id: Option<&str>,
-        is_session_start: bool,
+        start: HookSessionStart,
         sequence: u64,
         observed_at_ms: Option<u64>,
     ) -> JournalHookTransition {
@@ -416,7 +450,7 @@ impl HookFence {
             current,
             terminal_id,
             explicit_session_id,
-            is_session_start,
+            start,
             sequence,
             observed_at_ms,
         )
@@ -428,10 +462,11 @@ impl HookFence {
         current: Option<&Self>,
         terminal_id: &str,
         explicit_session_id: Option<&str>,
-        is_session_start: bool,
+        start: HookSessionStart,
         sequence: u64,
         observed_at_ms: Option<u64>,
     ) -> JournalHookTransition {
+        let is_session_start = start.is_start();
         if explicit_session_id.is_none()
             && current.is_some_and(|fence| !fence.session_id.starts_with("legacy:"))
         {
@@ -474,7 +509,12 @@ impl HookFence {
             // example after a direct hook report restarted the projector.
             is_session_start || (explicit_session_id.is_some() && observed_after_end)
         } else {
-            false
+            // A live session gives the terminal up only to the session its
+            // own agent moved to ([`HookSessionStart::Switch`]); any other
+            // id on a live fence is a nested agent or a late event of an
+            // older session (2026-12-07: a fork's id was ignored for four
+            // hours, and the crash resume typed the session before it).
+            start == HookSessionStart::Switch && explicit_session_id.is_some()
         };
         if accepted {
             JournalHookTransition::Apply(session_id)
@@ -846,7 +886,7 @@ impl AgentRoster {
                 current,
                 terminal_id,
                 explicit_session_id,
-                event.kind == "agent.session.started",
+                HookSessionStart::of(event.kind, event.payload),
                 event.sequence,
                 observed_at_ms,
             ) else {
