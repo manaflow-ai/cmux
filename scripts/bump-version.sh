@@ -105,6 +105,17 @@ if old_version != new_version:
     end = sec.start(1) + ver.end(2)
     workspace_toml.write_text(text[:start] + new_version + text[end:], encoding="utf-8")
     print(f"Updated cmux-tui/Cargo.toml [workspace.package] version: {old_version} -> {new_version}")
+    browser_host_toml = root / "cmux-tui" / "crates" / "cmux-browser-host" / "Cargo.toml"
+    if browser_host_toml.is_file():
+        btext = browser_host_toml.read_text(encoding="utf-8")
+        bupdated, bcount = re.subn(
+            r'(?ms)^\[package\.metadata\.cmux-release\]\nrevision\s*=\s*\d+\n',
+            '',
+            btext,
+        )
+        if bcount:
+            browser_host_toml.write_text(bupdated, encoding="utf-8")
+            print(f"Dropped [package.metadata.cmux-release] revision from {browser_host_toml.relative_to(root)}")
 
 server_manifest = root / "cmux-tui" / "crates" / "cmux-server-core" / "src" / "manifest" / "mod.rs"
 if server_manifest.is_file():

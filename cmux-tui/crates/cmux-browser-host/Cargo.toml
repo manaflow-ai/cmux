@@ -10,10 +10,9 @@ build = "build.rs"
 
 # A Linux release of the host alone (cmux-browser-host-v<version>-r<revision>,
 # scripts/cmux-next/browser-host-release.py): the binary keeps the one cmux-next
-# version that the macOS app's bundled copy must print. Raise it for the next
-# host release; drop it when the workspace version moves.
-[package.metadata.cmux-release]
-revision = 1
+# version that the macOS app's bundled copy must print. Add
+# [package.metadata.cmux-release] revision = N for a host-only release; drop it
+# when the workspace version moves.
 
 [lints]
 workspace = true

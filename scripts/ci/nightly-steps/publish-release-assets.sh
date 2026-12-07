@@ -9,7 +9,7 @@
 # (GH_BUDGET_WAIT_MAX_SECONDS), so the job's 120 minutes keep 60 for the work.
 set -euo pipefail
 # All nightly.yml tracks (nightly, nightly-next, rc) are arm64 only (decide.cjs):
-# the x86_64, universal and legacy names keep their last build.
+# Intel, universal and legacy names keep their last build.
 variants=(arm64)
 aliases=("${CHANNEL_DMG_PREFIX}-arm64.dmg")
 args=()
