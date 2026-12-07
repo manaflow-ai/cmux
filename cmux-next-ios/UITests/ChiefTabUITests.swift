@@ -346,8 +346,33 @@ final class ChiefTabUITests: XCTestCase {
                           "\(name) (\(control.frame)) lies inside the window (\(window)); \(geometry(app))", file: file, line: line)
             XCTAssertTrue(control.isHittable, "\(name) takes a tap; \(geometry(app))", file: file, line: line)
         }
-        // A wide layout may draw its tabs somewhere the accessibility tree does not call a tab bar.
-        if app.tabBars.firstMatch.exists { assertMessageBoxClearsTheTabBar(app, file: file, line: line) }
+        if app.tabBars.firstMatch.exists {
+            assertMessageBoxClearsTheTabBar(app, file: file, line: line)
+            return
+        }
+        // iPhone Duo's side bar is no tab bar to the accessibility tree: the shell's probe reads its
+        // frame from UIKit, and neither control of the message box may sit under it.
+        guard let bar = shellTabBarFrame(app) else {
+            XCTFail("no tab bar and no tab bar probe; \(geometry(app))", file: file, line: line)
+            return
+        }
+        for (name, control) in [("the message field", app.textViews["conversation.composer.text"].firstMatch),
+                                ("the + button", app.buttons["conversation.composer.plus"].firstMatch)] {
+            XCTAssertFalse(control.frame.intersects(bar), "\(name) (\(control.frame)) is clear of the tab bar (\(bar)); \(geometry(app))",
+                           file: file, line: line)
+        }
+    }
+
+    /// The root tab bar's frame in the window, as the shell's probe reads it from UIKit
+    /// (`shell.tabbar.probe`, "drawn ... frame=(x,y,w,h)"), while it is drawn.
+    @MainActor
+    private func shellTabBarFrame(_ app: XCUIApplication) -> CGRect? {
+        let probe = app.descendants(matching: .any)["shell.tabbar.probe"].firstMatch
+        guard probe.exists, let value = probe.value as? String, value.hasPrefix("drawn"),
+              let open = value.range(of: "frame=("), let close = value[open.upperBound...].firstIndex(of: ")") else { return nil }
+        let numbers = value[open.upperBound..<close].split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard numbers.count == 4 else { return nil }
+        return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
     }
 
     /// What the root and the shell measured, and the frames a test judges, in one line.
