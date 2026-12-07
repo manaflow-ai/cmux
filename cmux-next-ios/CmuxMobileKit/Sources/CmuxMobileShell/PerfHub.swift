@@ -198,7 +198,7 @@ final class PerfHub {
         if let seconds = query["seconds"].flatMap(Double.init), seconds >= 0 { load.seconds = min(seconds, 3600) }
         if let scroll = query["scroll"] {
             load.autoScroll = scroll != "0"
-            load.scrollStyle = scroll == "hard" || scroll == "knob" ? scroll : "skim"
+            load.scrollStyle = scroll == "hard" ? "hard" : "skim"
         }
         if let whole = query["whole"] { load.wholeList = whole != "0" }
         if let tabs = query["tabs"].flatMap(Int.init) { load.tabs = min(max(tabs, 1), 4) }

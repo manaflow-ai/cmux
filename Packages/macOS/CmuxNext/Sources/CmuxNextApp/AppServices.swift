@@ -65,6 +65,8 @@ final class AppServices {
     let activeLook = ActiveLookScope()
     /// The batch closes of selected sidebar rows under way, read by every batch close and Close Workspace.
     let selectionCloses = WorkspaceSelectionCloseFlow.Running()
+    /// The agents environment resolved off the main thread (``QuitAgents/known(_:)``): no header or frame checks a signature.
+    let agentsEnvironment = QuitAgents.Memo()
     /// The incognito workspaces' chat purges under way (``IncognitoChats``); the quit drains them.
     let incognitoChats = IncognitoChats()
     /// The recovery-draft backstop of unsaved documents (R96).
@@ -850,6 +852,7 @@ final class AppServices {
             self?.keyRouter.creationInputCoordinator.personActed(in: event.window, event: event) // the person's click ends their claim
         }
         (NSApp as? CmuxApplication)?.keyDownObserver = { [weak self] _ in self?.notifications.endViewHolds() }
+        pages.place = { [weak self] tab in self.flatMap { let daemon = $0.machines.daemon(forTab: tab); return daemon.store.tab(surface: tab.surface) === tab ? (daemon.store, daemon.isLocal) : nil } } // a tab no tree lists is no machine's
         (NSApp as? CmuxApplication)?.leftButtonObserver = { [weak self] event in
             if event.type == .leftMouseDragged {
                 self?.notifications.noteMouseDragged(in: event.window, at: event.locationInWindow)

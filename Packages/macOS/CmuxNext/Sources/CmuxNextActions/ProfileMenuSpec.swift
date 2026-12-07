@@ -41,6 +41,8 @@ public nonisolated struct ProfileMenuSpec: Sendable {
     /// Management rows at the foot of the Switch Team submenu, under a separator after the team switcher rows.
     /// Any action not bound in the registry is omitted.
     public var teamManagement: [Row]
+    /// Send Feedback, top-level above Help: promoted out of the Help submenu for one-click access (#76542).
+    public var feedback: Row
     /// Help ›: the Help menu's own rows, including Check for Updates….
     public var help: [ActionID]
 
@@ -63,7 +65,8 @@ public nonisolated struct ProfileMenuSpec: Sendable {
             Row(action: "billing.openPortal", title: Self.text("menu.profile.billing", "Billing…"), symbol: "creditcard"),
             Row(action: "accounts.createTeam", title: nil, symbol: "person.3"),
         ]
-        help = ["help.documentation", "palette.searchShortcuts", "updates.whatsNew", "palette.checkForUpdates", "sendFeedback"]
+        feedback = Row(action: "sendFeedback", title: nil, symbol: "exclamationmark.bubble")
+        help = ["help.documentation", "palette.searchShortcuts", "updates.whatsNew", "palette.checkForUpdates"]
     }
 
     /// The Appearance row's title and symbol.

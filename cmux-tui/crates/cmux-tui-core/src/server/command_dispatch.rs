@@ -157,6 +157,7 @@ fn dispatch_command(
             keep_layout,
             restart,
             if_idle,
+            hand_listener_to,
         } => cmd_server::shutdown_daemon(
             mux,
             client,
@@ -167,6 +168,7 @@ fn dispatch_command(
             keep_layout,
             restart,
             if_idle,
+            hand_listener_to,
         ),
         Command::Ping => cmd_server::ping(),
         Command::SetClientInfo {

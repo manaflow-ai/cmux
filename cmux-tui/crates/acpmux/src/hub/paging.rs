@@ -145,6 +145,9 @@ pub struct EventFilter {
     /// A tool call record past this many bytes goes with its output cut to its head
     /// (`_acpmux/events` `toolOutputMaxBytes`, `hub/tool_output_cut.rs`): the phone's pages.
     tool_output_max: Option<usize>,
+    /// Runs of a streamed reply's chunks go joined, one record a run (`_acpmux/events`
+    /// `joinChunks`, `hub/chunk_join.rs`): the phone's open and its older pages.
+    join_chunks: bool,
     /// A durable watch's `match` text (`_acpmux/events` `match`): a stub of a reply chunk says
     /// whether its whole text held it, since the stub no longer holds that text.
     pattern: Option<String>,
@@ -153,6 +156,11 @@ pub struct EventFilter {
 impl EventFilter {
     pub fn all() -> Self {
         Self::default()
+    }
+
+    /// The `kinds` parameter that parses back to this filter's kinds (null: every record).
+    pub fn kinds_value(&self) -> Value {
+        self.kinds.as_ref().map_or(Value::Null, |k| serde_json::json!(k))
     }
 
     /// Parse the `kinds` parameter: absent or null means every record.
@@ -198,6 +206,12 @@ impl EventFilter {
     /// sends every record's output whole.
     pub fn cutting_tool_output(mut self, bytes: Option<usize>) -> Self {
         self.tool_output_max = bytes.filter(|b| *b > 0);
+        self
+    }
+
+    /// A newest-first page joins each run of streamed chunks into one record (``chunk_join``).
+    pub fn joining_chunks(mut self, on: bool) -> Self {
+        self.join_chunks = on;
         self
     }
 
@@ -736,7 +750,9 @@ impl Hub {
         };
         if limit == 0 || !newest {
             let mut found = 0usize;
-            let needle = filter.line_needle();
+            // The subagent id's searcher, built once for the page, not once per line
+            // (`store::Needle`).
+            let needle = filter.line_needle().map(|n| crate::store::Needle::new(&n));
             // A line of a kind the filter never wants passes unparsed, as a page read back does
             // (`skip` below): a kinds page read forward from the start parsed the chat's every
             // line, and the app asks for one on each open (about 30% of the daemon's busy CPU
@@ -745,10 +761,7 @@ impl Hub {
                 let wanted = crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
                     seq >= before || !filter.surely_skips(dir, kind)
                 });
-                wanted
-                    && needle
-                        .as_deref()
-                        .is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
+                wanted && needle.as_ref().is_none_or(|needle| needle.in_line(line))
             };
             let mut visit = |rec: EventRecord| {
                 if rec.seq >= before {
@@ -803,9 +816,9 @@ impl Hub {
         let indexed = filter.reads_indexed_kinds();
         // A subagent's page passes the chat's other lines on a byte search, unparsed, as its
         // forward page does; a line that starts a prompt is still read for the superseded fold.
-        let needle = filter.line_needle();
+        let needle = filter.line_needle().map(|n| crate::store::Needle::new(&n));
         let may_match = |line: &[u8], dir: &[u8], kind: &[u8]| {
-            needle.as_deref().is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
+            needle.as_ref().is_none_or(|needle| needle.in_line(line))
                 || (omit && crate::store::starts_prompt(dir, kind))
         };
         let back = |skip: &dyn Fn(&[u8], &[u8]) -> bool,
@@ -845,7 +858,25 @@ impl Hub {
             if !matches {
                 return true;
             }
-            let (rec, rec_bytes) = filter.shape(rec, sized, over);
+            let (mut rec, rec_bytes) = filter.shape(rec, sized, over);
+            // A chunk of the stream the record after it goes on with joins it, within what the
+            // page and one record may still hold (`chunk_join.rs`); it takes no slot of `limit`.
+            if filter.join_chunks
+                && moot.is_none()
+                && let Some(Some((newer, newer_bytes))) = found.last_mut()
+            {
+                let page_room = max_bytes.map_or(usize::MAX, |max| max.saturating_sub(bytes));
+                let room = page_room
+                    .min(super::chunk_join::JOINED_TEXT_BYTES.saturating_sub(*newer_bytes));
+                match super::chunk_join::join(rec, newer, room) {
+                    Ok(grew) => {
+                        *newer_bytes += grew;
+                        bytes += grew;
+                        return true;
+                    }
+                    Err(back) => rec = back,
+                }
+            }
             let moot_bytes = moot.and_then(|slot| found.get(slot)?.as_ref()).map_or(0, |(_, b)| *b);
             let kept = held + 1 - usize::from(moot.is_some());
             let size = bytes + rec_bytes - moot_bytes;

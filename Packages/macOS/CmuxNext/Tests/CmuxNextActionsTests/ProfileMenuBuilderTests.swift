@@ -87,7 +87,7 @@ struct ProfileMenuBuilderTests {
     }
 
     /// The signed-in menu stays concise: person row (opens Settings > Accounts), New Workspace (⌘N) and
-    /// New Window (⇧⌘N), Settings… / Cloud / Usage / Appearance › / Help › (with Check for Updates…), then
+    /// New Window (⇧⌘N), Settings… / Cloud / Usage / Appearance › / Send Feedback / Help › (with Check for Updates…), then
     /// Switch Team › above destructive red Sign Out.
     @Test func theSignedInMenuIsShortLikeCodex() throws {
         let menu = Self.signedInMenu()
@@ -95,7 +95,7 @@ struct ProfileMenuBuilderTests {
         #expect(outline == [
             "Sample User", "|",
             "New Workspace", "New Window", "|",
-            "Settings…", "Cloud", "Usage", "Appearance", "Help", "|",
+            "Settings…", "Cloud", "Usage", "Appearance", "Send Feedback", "Help", "|",
             "Switch Team", "Sign Out",
         ])
         #expect(menu.items.first?.identifier?.rawValue == "profileMenu.person")
@@ -114,6 +114,7 @@ struct ProfileMenuBuilderTests {
         }
         // Every non-separator top-level row carries an icon or avatar (no phantom left indents).
         #expect(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { $0.image != nil })
+        #expect(!help.items.contains { $0.identifier?.rawValue == "cmux.action.sendFeedback" })
     }
 
     /// New Workspace and New Window show their shortcuts (⌘N, ⇧⌘N), as the File menu does, and run the File menu's
