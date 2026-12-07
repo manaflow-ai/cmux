@@ -1,0 +1,376 @@
+{
+  "version": 1,
+  "build": "4782515747001",
+  "notes": "notes/4782515747001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76435,
+      "title": "test(next): in-tree windows harness signs real Bitwarden in to a test server and checks CMUX-1272 signed in",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76414,
+      "title": "Share ACP attach and durable dispatch setup",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76414/hv-c786ee93b1f5-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76416,
+      "title": "Share local and cloud attachment upload RPC handling",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76416/hv-bceaefef3078-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 74976,
+      "title": "webviews: one shared list search engine; the model picker searches with it (CMUX-2092)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76515,
+      "title": "Chat header: observe only its own chat's place cells (no O(session) wakes)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76472,
+      "title": "feat(next): match horizontal tab and screen close buttons to workspace rows",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76522,
+      "title": "cmux-tui: notifications, their clears and tab moves send keyed deltas, not tree-changed",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76522/hv-2d7d798100d3-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76573,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-12e20cccc2680f741ab1aa5009360dc7cffaf7fa",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75984,
+      "title": "acpmux: a hidden New Tab page hears the model list that changed while it was hidden",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76530,
+      "title": "Tab drops: a dropped tab stays out of its old strip until the store holds the move",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76526,
+      "title": "cmux-next: a pane whose terminal was closed stops re-attaching and says so",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76527,
+      "title": "Window records: save windows past 64 KiB (1 MiB bound), typed refusal, no resend of a refused record",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76405,
+      "title": "cmux-next: subscribe again when the daemon ends the event subscription",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76493,
+      "title": "Set CrProductDirName in Info.plist so Chromium 159 preserves v10 cookies",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75664,
+      "title": "ci: delete five workflows nothing calls",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76521,
+      "title": "A connect asks the daemon for the whole tree once (the kept-tab relaunch reads the connection's first tree)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76536,
+      "title": "Sidebar conformance: the shown sidebar against a full rebuild of every row, as tests and a lane of the large-session check",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76404,
+      "title": "Turn-state hosts: one observed cell per host, so a host's change wakes only its own chats' readers",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76466,
+      "title": "perf: Chief views, agent glow and Cloud team publisher follow one workspace, lane or chat per change, not the session",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76502,
+      "title": "perf(sidebar): Chief placement, Priority open sessions and read marks are keyed reads, not session-wide",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76480,
+      "title": "Personal choices: a reorder, pin or notification move wakes no theme apply, browser tab item or profile control",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76425,
+      "title": "Row and tab sources: an icon, a look, a Cloud start or a settings edit wakes the readers of what changed",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76489,
+      "title": "Browser host: observe each tab, not the session; history: flush only shown or changed pages on leave",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76483,
+      "title": "Settings > Accounts: show signed-in display name and profile picture",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75730,
+      "title": "Model picker columns: render only visible rows (typing lag)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75730/hv-95178ccbd8a6-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76566,
+      "title": "perf(sidebar): a structural set reads its changed window; a row's fields are shared copy-on-write storage",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75793,
+      "title": "model catalog: a publish lists a model models.dev adds; clients read only the catalog",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74904,
+      "title": "Model picker: stop catalog work on every composer render (CMUX-2092)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74904/hv-209f63c36a4d-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76510,
+      "title": "cmux-remote,cmux-tui-core: strip attach-frames-v1 on MuxControl and refuse on remote Unix connections (#64680)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76572,
+      "title": "fix(chat): keep pure geometric last-turn viewport floor on send",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76572/hv-52bfdadd274b-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76397,
+      "title": "perf(sidebar): a lane's state change sets one workspace's state in the session tree, not a pass over every workspace",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76482,
+      "title": "test: ResizeInvariantTests reads HomeSidebarSplitView.tunables through @testable import",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76561,
+      "title": "Measure exact unsigned Release parity on the active Nightly lane",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76558,
+      "title": "CI: reuse the display suite scan across Python tests",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75457,
+      "title": "cmux NEXT tabs: file tabs are named for what they show, never \"Markdown\"",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75639,
+      "title": "acpmux: idle sessions release memory (wrapped clean trees, leftover Bash-tool shells)",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75639/hv-a2f25a693a57-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76525,
+      "title": "Recurring screen reads with no window stop asking the Window Server (no NSScreen.main)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76506,
+      "title": "Views in no window get their scale without asking the Window Server (no NSScreen.main)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74694,
+      "title": "nightly: download the GitHub feed from the attempt that published it",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76382,
+      "title": "FrameScheduler finds its display without asking the Window Server (no NSScreen.main)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76383,
+      "title": "Keep-awake and clipboard reads: one tab's change reads its workspace, not the session",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76388,
+      "title": "Control snapshot: chat titles built outside the publisher's tracking",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76524,
+      "title": "ci: skip parsing Swift files without AppKit nil-argument checks",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75945,
+      "title": "acpmux: count one git fetch once at the carrier edge; answer busy when no owner takes a call",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76355,
+      "title": "Pre-push typecheck phase and @Observable public-import lint (supersedes #75058)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75241,
+      "title": "ci(cmux-next): the controller places the fast tier; delete its two pickers",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76567,
+      "title": "ci: preserve daemon target upload when acpmux prewarm stalls",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76384,
+      "title": "test(browser): a Chromium page mounted under a parked workspace view shows when it unparks",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76555,
+      "title": "Tests: a new agent chat tab costs the same at 200 and 2,000 workspaces (link places, control titles)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76555/hv-5f4793986e37-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76402,
+      "title": "Daemon store drain: a batch wakes the readers of what it changed, not one per tab of the session",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76520,
+      "title": "Add setting to toggle drag-to-reorder trackpad haptics (default on)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76351,
+      "title": "acpmux: an idle Codex chat started through the standalone installer link hibernates",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76351/hv-43492f95795c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76171,
+      "title": "acpmux: a status read in flight at a daemon take-over is answered by the next daemon (RFD 0082 path 5)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76534,
+      "title": "ci: let secret-free Docker cmux-has-netem jobs read CI_OVERFLOW_LINUX",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75170,
+      "title": "ci(macos): delete admission-placement and late-placement picker jobs (ci-v2 R2, RFD 0106 steps 8-9)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76470,
+      "title": "acpmux idle census: budget stretches with load; adopted harness configs retried",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76086,
+      "title": "acpmux: a host whose model route refuses Claude leaves placement, and its refused chats read errored on the hub",
+      "author": "cmux-app[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76086/hv-fb20f824682f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76469,
+      "title": "cmux-tui: the WAL syncer checkpoints by size under load and once when quiet",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76469/hv-937242e2ce59-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76548,
+      "title": "cmux-app-host: regenerate cmux-app.d.ts and merged schema (app platform base red)",
+      "author": "Leo",
+      "clip": "no clip"
+    }
+  ]
+}
