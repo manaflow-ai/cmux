@@ -365,5 +365,52 @@ class TestTargetRestoreTakesTheFullTarget(unittest.TestCase):
         self.assertEqual(left, ["acpmux-r2", "hyper-r2"], result.stdout)
 
 
+class TestTargetSave(unittest.TestCase):
+    def test_a_timed_out_acpmux_prewarm_still_saves_the_daemon_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = Path(tmpdir)
+            ci = repo / "scripts" / "ci"
+            ci.mkdir(parents=True)
+            (ci / TARGET_SCRIPT.name).write_text(TARGET_SCRIPT.read_text(encoding="utf-8"))
+            (ci / "zig-tarballs.sha256").touch()
+            (ci / "timeout.sh").write_text(
+                'if [[ "$1" == --kill-after=10 && "$2" == 540 && "$3" == cargo ]]; then exit 124; fi\n'
+                '[[ "$1" == 900 ]] || exit 2\n'
+                'shift; exec "$@"\n'
+            )
+            (ci / "r2-cache.sh").write_text(
+                '[[ "$1" == save && -f "$2/debug/.fingerprint/cmux-tui-test" ]] || exit 1\n'
+                'echo "uploaded daemon target"\n'
+            )
+            (repo / "scripts" / "blacksmith-testbox-source-mtimes.py").write_text("pass\n")
+            fingerprints = repo / "cmux-tui" / "target" / "debug" / ".fingerprint"
+            fingerprints.mkdir(parents=True)
+            (fingerprints / "cmux-tui-test").touch()
+            (repo / "cmux-tui" / "rust-toolchain.toml").write_text("[toolchain]\n")
+            bin_dir = repo / "bin"
+            bin_dir.mkdir()
+            for name, command in (("curl", "exit 22"), ("cargo", "exit 99")):
+                stub = bin_dir / name
+                stub.write_text(f"#!/usr/bin/env bash\n{command}\n")
+                stub.chmod(0o755)
+            env = dict(
+                os.environ,
+                PATH=f"{bin_dir}:{os.environ['PATH']}",
+                CARGO_TARGET_DIR="",
+                GITHUB_ACTIONS="true",
+                GITHUB_REPOSITORY="manaflow-ai/cmux",
+                GITHUB_EVENT_NAME="push",
+                GITHUB_REF="refs/heads/feat-cmux-next",
+            )
+            result = subprocess.run(
+                ["bash", str(ci / TARGET_SCRIPT.name), "save"],
+                env=env, capture_output=True, text=True, timeout=30,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("cargo build -p acpmux ended with status 124", result.stdout)
+        self.assertIn("uploaded daemon target", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

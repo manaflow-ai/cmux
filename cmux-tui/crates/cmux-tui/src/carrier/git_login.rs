@@ -1,5 +1,7 @@
-//! This Mac's GitHub login as git itself keeps it (cmux#73991): the second
-//! source "Use my GitHub login" reads, after gh.
+//! Inactive fallback parser retained for egress gate test coverage; silent git
+//! credential helper / Keychain scraping is disabled (`secrets.rs` and
+//! `github_login_sync.rs` read only `gh`).
+#![cfg_attr(not(test), allow(dead_code))]
 //!
 //! A Mac with no gh login often still pushes to github.com over HTTPS: git's
 //! own credential helper (Apple git's `osxkeychain`, Git Credential Manager,
