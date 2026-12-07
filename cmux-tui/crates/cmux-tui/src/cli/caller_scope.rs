@@ -54,12 +54,38 @@ pub(in crate::cli) fn is_placed(caller: &Value) -> bool {
 /// names no object at that level, the daemon's `current` is sent: the
 /// active child of the object above. `caller` and `focus` are the app's
 /// answers, `None` when unknown.
+/// Which `"current"` selectors [`apply_tracked`] substituted from the caller's
+/// place, and the caller's workspace id: used by MCP self-healing when the
+/// daemon rejects a stale substituted id with `not_found`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::cli) struct Applied {
+    pub caller_workspace: Option<String>,
+    pub current_substitutions: Vec<(&'static str, String)>,
+}
+
 pub(in crate::cli) fn apply(
     params: &mut Map<String, Value>,
     caller: Option<&Value>,
     focus: Option<&Value>,
 ) {
+    let _ = apply_tracked(params, caller, focus);
+}
+
+/// Like [`apply`], returning the `"current"` fields substituted from `caller`.
+pub(in crate::cli) fn apply_tracked(
+    params: &mut Map<String, Value>,
+    caller: Option<&Value>,
+    focus: Option<&Value>,
+) -> Applied {
+    let mut applied = Applied {
+        caller_workspace: caller
+            .and_then(|caller| caller.get("workspace"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        current_substitutions: Vec::new(),
+    };
     let mut place = caller;
+    let mut using_caller = caller.is_some();
     // The levels this call filled from the focus.
     let mut from_focus = [false; LEVELS.len()];
     for (index, (field, prefix)) in LEVELS.into_iter().enumerate() {
@@ -95,6 +121,7 @@ pub(in crate::cli) fn apply(
                 })
             };
             place = focus.filter(parents_focused);
+            using_caller = false;
             if let Some(filled) = from_focus.get_mut(index) {
                 *filled = true;
             }
@@ -102,18 +129,78 @@ pub(in crate::cli) fn apply(
             let names = |own: &str| names_object(&value, prefix, own);
             place =
                 place.filter(|place| place.get(field).and_then(Value::as_str).is_some_and(names));
+            if place.is_none() {
+                using_caller = false;
+            }
             continue;
         }
         match place.and_then(|place| place.get(field)).and_then(Value::as_str) {
             Some(own) => {
                 params.insert(field.into(), Value::String(own.to_owned()));
+                if value == CURRENT && using_caller {
+                    applied.current_substitutions.push((field, own.to_owned()));
+                }
             }
             None => {
                 params.insert(field.into(), Value::String(CURRENT.into()));
                 place = None;
+                using_caller = false;
             }
         }
     }
+    applied
+}
+
+/// If `error` is a `not_found` / `selector.not_found` rejection naming one of
+/// the `"current"`-substituted ids in `applied`, returns `(field, stale_id)`.
+pub(in crate::cli) fn matched_stale_current<'a>(
+    applied: &'a Applied,
+    error: &Value,
+) -> Option<(&'static str, &'a str)> {
+    let code = error.get("code").and_then(Value::as_str)?;
+    if !matches!(code, "selector.not_found" | "not_found") {
+        return None;
+    }
+    let scope = error
+        .pointer("/details/scope")
+        .or_else(|| error.pointer("/details/kind"))
+        .and_then(Value::as_str);
+    let selector = error
+        .pointer("/details/selector")
+        .or_else(|| error.pointer("/details/id"))
+        .and_then(Value::as_str);
+    let message = error.get("message").and_then(Value::as_str).unwrap_or_default();
+    applied.current_substitutions.iter().find_map(|(field, id)| {
+        let scope_ok = scope.is_none_or(|scope| scope == *field);
+        let id_ok = selector.map_or_else(|| message.contains(id.as_str()), |sel| sel == id);
+        (scope_ok && id_ok).then_some((*field, id.as_str()))
+    })
+}
+
+/// Rewrites an opaque `not_found` error for a `"current"`-substituted id so
+/// the caller knows `current` (not an id it passed) was stale and what to do.
+pub(in crate::cli) fn stale_current_error(field: &str, stale_id: &str, original: &Value) -> Value {
+    let code = original.get("code").and_then(Value::as_str).unwrap_or("selector.not_found");
+    let mut details =
+        original.get("details").and_then(Value::as_object).cloned().unwrap_or_default();
+    details.insert("resolved_from".into(), json!(CURRENT));
+    details.insert("stale_id".into(), json!(stale_id));
+    details.insert("scope".into(), json!(field));
+    let hint = match field {
+        "pane" => r#"pass an explicit `pane` from `pane_list({ workspace: "current" })`"#,
+        "screen" => r#"pass an explicit `screen` from `screen_list({ workspace: "current" })`"#,
+        "tab" => r#"pass an explicit `tab` from `tab_list({ workspace: "current" })`"#,
+        _ => "pass an explicit id from the corresponding `*_list` tool",
+    };
+    json!({
+        "code": code,
+        "message": format!(
+            "current {field} (resolved to stale {stale_id}) no longer exists — \
+             the chat's layout or daemon session may have restarted; {hint}"
+        ),
+        "details": Value::Object(details),
+        "retryable": true,
+    })
 }
 
 /// Whether `selector` names the place's object `own`: its id or a unique

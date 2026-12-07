@@ -33,11 +33,27 @@ import Testing
         #expect(await builds.count == 1, "the read after the context publish built nothing")
     }
 
+    @Test func aReadBarrierRefreshesAStaleSnapshotBeforeWaiting() async {
+        // test-category: guard why=read barriers must refresh a stale snapshot immediately instead of waiting on a frame
+        let store = ControlSnapshotStore()
+        let builds = BuildCounter()
+        store.setRefresher { await builds.build(store, sequence: 42) }
+        store.markStale()
+        let snapshot = await store.snapshot(reflecting: 42, deadline: .now + .seconds(5))
+        #expect(snapshot?.topology.daemonSequence == 42)
+        #expect(await builds.count == 1)
+    }
+
     private actor BuildCounter {
         var count = 0
-        func build(_ store: ControlSnapshotStore) {
+        func build(_ store: ControlSnapshotStore, sequence: UInt64 = 0) {
             count += 1
-            store.publish(rebuilt: true) { $0.topology = ControlTopology() }
+            store.publish(rebuilt: true) {
+                var topology = ControlTopology()
+                topology.isLoaded = true
+                topology.daemonSequence = sequence
+                $0.topology = topology
+            }
         }
     }
 }

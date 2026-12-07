@@ -100,4 +100,120 @@ struct ControlSnapshotSequenceTests {
         #expect(rig.frames.isEmpty, "the publisher asked for another frame after publishing (a re-arm)")
         #expect(rig.frames.asked - asked == 1)
     }
+
+    @Test func aCachedWorkspacePaneReplacementIsVisibleToSystemIdentifyBeforeNextFrame() async throws {
+        // test-category: guard why=cached workspace changes must mark snapshots stale and block sequence-only publishes over stale panes
+        let rig = await Self.rig()
+        defer { rig.publisher.stop() }
+        let wsID = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+        let wsRes = ResourceID(rawValue: "ws_d04df3826a9cc6b5cd1200157fd943bd")
+        let oldPaneRes = ResourceID(rawValue: "pane_d233e51c4c9b300b147b76ee93de642e")
+        let newPaneRes = ResourceID(rawValue: "pane_e8423cdb39f1aa1d044c09d2a98a9d34")
+        var chatTab = TabSnapshot(
+            surface: SurfaceID(rawValue: 10),
+            tabResourceID: ResourceID(rawValue: "tab_chat1"),
+            kind: .conversation,
+            title: "Chat"
+        )
+        chatTab.conversation = ConversationTabRef(
+            agentSession: AgentSessionRef(host: "local", session: "agent-restart", harness: "claude")
+        )
+        let oldPane = PaneSnapshot(id: PaneID(rawValue: 10), resourceID: oldPaneRes, tabs: [chatTab])
+        let oldScreen = ScreenSnapshot(id: ScreenID(rawValue: 10), resourceID: ResourceID(rawValue: "screen_1"),
+                                       layout: .leaf(PaneID(rawValue: 10)), panes: [oldPane])
+        let oldWS = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 10), key: WorkspaceKey(rawValue: wsID.uuidString.lowercased()),
+                                      resourceID: wsRes, name: "Chat", screens: [oldScreen])
+        rig.store.apply(snapshot: DaemonTree(workspaces: [oldWS]))
+        await Self.settle(rig)
+        // Run one more publish so `oldWS` is served from ControlWorkspaceInfoCache (not outer tracking).
+        rig.publisher.publishNow()
+        await Self.settle(rig)
+
+        // Simulate daemon restart replacing `oldPaneRes` with `newPaneRes` in the same workspace,
+        // followed immediately by advancing `appliedSequence`, WITHOUT firing the next display frame.
+        let newPane = PaneSnapshot(id: PaneID(rawValue: 11), resourceID: newPaneRes, tabs: [chatTab])
+        let newScreen = ScreenSnapshot(id: ScreenID(rawValue: 10), resourceID: ResourceID(rawValue: "screen_1"),
+                                       layout: .leaf(PaneID(rawValue: 11)), panes: [newPane])
+        let newWS = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 10), key: WorkspaceKey(rawValue: wsID.uuidString.lowercased()),
+                                      resourceID: wsRes, name: "Chat", screens: [newScreen])
+        let target = rig.store.appliedSequence + 5
+        rig.store.apply(snapshot: DaemonTree(workspaces: [newWS]))
+        rig.store.advanceAppliedSequence(to: target)
+        for _ in 0..<8 { await Task.yield() } // lets sequencesChanged() and stale hop run without firing display frames
+
+        // Sequence-only publish must NOT have advanced daemonSequence over the stale oldPaneRes topology.
+        let current = rig.router.snapshots.current
+        if current.topology.daemonSequence >= target {
+            let panes = current.topology.workspaces.flatMap(\.panes).map(\.id)
+            #expect(panes.contains(newPaneRes.rawValue), "daemonSequence advanced to \(target) over stale panes \(panes)")
+        }
+
+        // system.identify must immediately see newPaneRes before any display frame fires.
+        let reply = try await rig.router.handle(ControlRequest(
+            method: "system.identify",
+            params: ["caller": ["agent_session": "agent-restart"]]
+        )).get()
+        #expect(reply["caller"]?["pane"]?.stringValue == newPaneRes.rawValue, "expected live pane \(newPaneRes.rawValue), got \(reply)")
+
+        // And an `after` read barrier for `target` must resolve immediately with the new pane.
+        let synced = try await rig.router.handle(ControlRequest(
+            method: "system.identify",
+            params: ["caller": ["agent_session": "agent-restart"], "after": .number(Double(target))]
+        )).get()
+        #expect(synced["caller"]?["pane"]?.stringValue == newPaneRes.rawValue, "expected synced pane \(newPaneRes.rawValue), got \(synced)")
+    }
+
+    @Test func aCachedWorkspacePaneSplitIsVisibleToActionRunSyncBarrierBeforeNextFrame() async throws {
+        // test-category: guard why=pane split in a cached workspace must be visible to action.run after-sync without waiting for a display frame
+        let rig = await Self.rig()
+        defer { rig.publisher.stop() }
+        let fileOpen = ControlActionInfo(
+            id: "file.open", title: "Open File", category: "file", categoryTitle: "File",
+            cliName: "file open", symbol: "doc", keywords: [], shortcut: nil, shortcutConfig: nil,
+            arguments: [ControlArgumentInfo(name: "path", title: "Path", kind: .string, isRequired: false)],
+            targets: ["pane"], requiresMask: 0, requires: [], isBound: true, isDebugOnly: false, mainMenu: nil
+        )
+        rig.router.updateCatalog(ControlCatalog(actions: [fileOpen], contextMask: 0, aliases: [:],
+                                                targetKinds: ["pane"], debugActionsAvailable: true))
+        let wsID = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
+        let wsRes = ResourceID(rawValue: "ws_22222222222222222222222222222222")
+        let chatPaneRes = ResourceID(rawValue: "pane_e8423cdb39f1aa1d044c09d2a98a9d34")
+        let splitPaneRes = ResourceID(rawValue: "pane_d233e51c4c9b300b147b76ee93de642e")
+        let chatPane = PaneSnapshot(id: PaneID(rawValue: 20), resourceID: chatPaneRes,
+                                    tabs: [TabSnapshot(surface: SurfaceID(rawValue: 20))])
+        let screenBefore = ScreenSnapshot(id: ScreenID(rawValue: 20), resourceID: ResourceID(rawValue: "screen_20"),
+                                          layout: .leaf(PaneID(rawValue: 20)), panes: [chatPane])
+        let wsBefore = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 20), key: WorkspaceKey(rawValue: wsID.uuidString.lowercased()),
+                                         resourceID: wsRes, name: "Split", screens: [screenBefore])
+        rig.store.apply(snapshot: DaemonTree(workspaces: [wsBefore]))
+        await Self.settle(rig)
+        // Second publish caches `wsBefore` in ControlWorkspaceInfoCache.
+        rig.publisher.publishNow()
+        await Self.settle(rig)
+
+        // Daemon creates splitPaneRes and advances sequence; no display frame fires yet.
+        let splitPane = PaneSnapshot(id: PaneID(rawValue: 21), resourceID: splitPaneRes,
+                                     tabs: [TabSnapshot(surface: SurfaceID(rawValue: 21))])
+        let screenAfter = ScreenSnapshot(id: ScreenID(rawValue: 20), resourceID: ResourceID(rawValue: "screen_20"),
+                                         layout: .split(id: SplitID(rawValue: 1), resourceID: nil, direction: .right, ratio: 0.5,
+                                                        a: .leaf(PaneID(rawValue: 20)), b: .leaf(PaneID(rawValue: 21))),
+                                         panes: [chatPane, splitPane])
+        let wsAfter = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 20), key: WorkspaceKey(rawValue: wsID.uuidString.lowercased()),
+                                        resourceID: wsRes, name: "Split", screens: [screenAfter])
+        let target = rig.store.appliedSequence + 3
+        rig.store.apply(snapshot: DaemonTree(workspaces: [wsAfter]))
+        rig.store.advanceAppliedSequence(to: target)
+        for _ in 0..<8 { await Task.yield() }
+
+        let result = await rig.router.handle(ControlRequest(
+            method: "action.run",
+            params: [
+                "action": "file.open",
+                "target": .string("pane:" + splitPaneRes.rawValue),
+                "args": ["path": "/tmp/index.html"],
+                "after": .number(Double(target)),
+            ]
+        ))
+        #expect((try? result.get()) != nil, "action.run targeting newly split pane failed with stale topology: \(result)")
+    }
 }

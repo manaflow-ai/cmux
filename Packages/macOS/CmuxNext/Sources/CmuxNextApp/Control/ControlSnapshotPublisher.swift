@@ -51,7 +51,7 @@ final class ControlSnapshotPublisher {
     }
 
     func start() {
-        workspaceInfos.onStale = { [weak self] in self?.modelChanged() }
+        workspaceInfos.connect(to: router.snapshots) { [weak self] in self?.modelChanged() }
         // Read-your-writes for local state: a CLI mutation's effect on focus or selection is in the snapshot before
         // the next request is read. A work-queue frame only marks the snapshot stale; the next read builds it
         // (`ControlSnapshotStore.fresh`), once for any number of frames, and a read waiting on its barrier now.
@@ -60,9 +60,7 @@ final class ControlSnapshotPublisher {
         let center = notifications
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.willCloseNotification,
                      NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
-            observers.append(MainActorObservation(name, center: center) { [weak self] in
-                self?.invalidate()
-            })
+            observers.append(MainActorObservation(name, center: center) { [weak self] in self?.invalidate() })
         }
         publishNow()
         observeSequences()
@@ -70,6 +68,7 @@ final class ControlSnapshotPublisher {
 
     func stop() {
         isStopped = true
+        workspaceInfos.disconnect()
         router.workQueue.setAfterFrame(nil)
         router.snapshots.setRefresher(nil)
         observers.removeAll()
@@ -77,12 +76,13 @@ final class ControlSnapshotPublisher {
 
     /// Schedules one publish on the next frame (coalesced: every change before it lands in that publish).
     func invalidate() {
+        router.snapshots.markStale()
         guard !isScheduled, !isStopped else { return }
         isScheduled = true
         frames.scheduleFrame { [weak self] in
             guard let self else { return }
             self.isScheduled = false
-            self.publishNow()
+            if self.router.snapshots.isStale { self.publishNow() }
         }
     }
 
@@ -101,7 +101,7 @@ final class ControlSnapshotPublisher {
     /// A compat read waiting on the write barrier publishes on this turn
     /// (the store just applied a batch); otherwise the next frame does.
     private func modelChanged() {
-        if router.snapshots.hasWaiters { publishNow() } else { invalidate() }
+        if router.snapshots.isStale { if router.snapshots.hasWaiters { publishNow() } else { invalidate() } }
     }
 
     /// Publishes now. Compat intents call this so a CLI read that follows a

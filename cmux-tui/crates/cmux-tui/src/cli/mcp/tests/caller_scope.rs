@@ -357,3 +357,474 @@ fn a_caller_with_no_browser_near_it_is_refused() {
     assert_eq!(result["isError"], true, "{result}");
     assert!(server.backend.sent.borrow().iter().all(|sent| sent["kind"] != "resource"));
 }
+
+/// Wraps `Fake` with queued caller identities, stale-pane rejections, `pane.list` answers and
+/// queued `action.run` responses so stale-`current` self-healing tests live here without growing
+/// `mcp/tests.rs`.
+struct StaleBackend {
+    inner: Fake,
+    callers: RefCell<std::collections::VecDeque<Value>>,
+    stale_panes: Vec<String>,
+    pane_lists: RefCell<std::collections::VecDeque<Value>>,
+    action_queue: RefCell<std::collections::VecDeque<Result<Value, Value>>>,
+}
+
+impl Backend for StaleBackend {
+    fn resource(
+        &self,
+        session: Option<&str>,
+        plan: RequestPlan,
+        prefixes: &[Prefix],
+    ) -> Result<Value, CallFailure> {
+        let request = request_value(&plan).expect("a valid request");
+        let key = request.get("idempotency_key").and_then(Value::as_str).map(str::to_owned);
+        if let Some(pane) = request["params"].get("pane").and_then(Value::as_str)
+            && self.stale_panes.iter().any(|stale| stale == pane)
+        {
+            self.inner.sent.borrow_mut().push(json!({
+                "kind": "resource",
+                "session": session,
+                "request": request,
+                "prefixes": prefixes.len(),
+            }));
+            return Err(CallFailure {
+                kind: FailureKind::Rejected,
+                error: json!({
+                    "code": "selector.not_found",
+                    "message": format!("no pane matches {pane:?}"),
+                    "details": {"scope": "pane", "selector": pane},
+                    "retryable": false,
+                }),
+                idempotency_key: key,
+            });
+        }
+        if request["operation"] == "pane.list"
+            && let Some(panes) = self.pane_lists.borrow_mut().pop_front()
+        {
+            self.inner.sent.borrow_mut().push(json!({
+                "kind": "resource",
+                "session": session,
+                "request": request,
+                "prefixes": prefixes.len(),
+            }));
+            return Ok(panes);
+        }
+        self.inner.resource(session, plan, prefixes)
+    }
+
+    fn app(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        idempotency_key: Option<&str>,
+        mutation: bool,
+    ) -> Result<Value, CallFailure> {
+        if method == "action.run"
+            && let Some(next) = self.action_queue.borrow_mut().pop_front()
+        {
+            self.inner.sent.borrow_mut().push(json!({
+                "kind": "app",
+                "method": method,
+                "params": params,
+                "key": idempotency_key,
+                "mutation": mutation,
+            }));
+            return match next {
+                Ok(result) => Ok(json!({"result": result})),
+                Err(error) => Err(CallFailure {
+                    kind: FailureKind::Rejected,
+                    error,
+                    idempotency_key: idempotency_key.map(str::to_owned),
+                }),
+            };
+        }
+        self.inner.app(method, params, timeout, idempotency_key, mutation)
+    }
+
+    fn browser(
+        &self,
+        request: browser_tools::Request,
+        mutation: bool,
+    ) -> Result<Value, CallFailure> {
+        self.inner.browser(request, mutation)
+    }
+
+    fn identity(&self) -> Result<Option<Value>, CallFailure> {
+        if let Some(caller) = self.callers.borrow_mut().pop_front() {
+            self.inner.sent.borrow_mut().push(json!({"kind": "caller"}));
+            return Ok(Some(json!({"caller": caller, "beside": self.inner.beside})));
+        }
+        self.inner.identity()
+    }
+
+    fn focus(&self) -> Result<Option<Value>, CallFailure> {
+        self.inner.focus()
+    }
+
+    fn caller_terminal(&self) -> Option<String> {
+        self.inner.caller_terminal()
+    }
+
+    fn session_events(
+        &self,
+        session: Option<&str>,
+        cursor: Option<&Value>,
+        deadline: Instant,
+        tick: Duration,
+        on_wake: &mut dyn FnMut(Option<&Value>) -> bool,
+    ) -> Result<(), CallFailure> {
+        self.inner.session_events(session, cursor, deadline, tick, on_wake)
+    }
+}
+
+fn stale_call(server: &mut Server<StaleBackend>, name: &str, arguments: Value) -> Value {
+    server.call(&json!({"name": name, "arguments": arguments})).expect("a tool result")
+}
+
+fn stale_sent_resources(server: &Server<StaleBackend>) -> Vec<Value> {
+    server
+        .backend
+        .inner
+        .sent
+        .borrow()
+        .iter()
+        .filter(|item| item["kind"] == "resource")
+        .cloned()
+        .collect()
+}
+
+fn file_open_actions() -> Value {
+    let mut actions = fixture_actions();
+    actions["actions"].as_array_mut().unwrap().push(json!({
+        "id": "file.open", "title": "Open File", "cli_name": "file open", "cli": true,
+        "targets": ["pane"], "arguments": [{"name": "path", "kind": "string", "required": false}],
+        crate::app_identity::ACTION_SURFACE_PLAN: {"cli": "offered", "mcp": "offered"},
+    }));
+    actions
+}
+
+/// When `system.identify` first returns a stale pre-restart pane id and then catches up on the
+/// synced refresh, a `current`-scoped call self-heals transparently on the first attempt.
+#[test]
+fn stale_current_pane_self_heals_by_refreshing_identity() {
+    // test-category: guard why=stale system.identify pane must self-heal via synced refresh instead of failing with opaque not_found
+    let dead = "pane_d233e51c4c9b300b147b76ee93de642e";
+    let live = "pane_e8423cdb39f1aa1d044c09d2a98a9d34";
+    let backend = StaleBackend {
+        inner: Fake { resource_result: Some(json!({"pane": null})), ..placed() },
+        callers: RefCell::new(
+            [
+                json!({"agent_session": "01a249b8", "workspace": OWN_WS, "screen": OWN_SCREEN, "pane": dead, "tab": "tab_1"}),
+                json!({"agent_session": "01a249b8", "workspace": OWN_WS, "screen": OWN_SCREEN, "pane": live, "tab": "tab_1"}),
+            ]
+            .into(),
+        ),
+        stale_panes: vec![dead.into()],
+        pane_lists: RefCell::default(),
+        action_queue: RefCell::default(),
+    };
+    let mut server = Server::new(backend, None);
+    let result = stale_call(
+        &mut server,
+        "pane_neighbor_get",
+        json!({"pane": "current", "direction": "right"}),
+    );
+    assert_ne!(result["isError"], true, "{result}");
+    let sent = stale_sent_resources(&server);
+    assert_eq!(sent.len(), 2, "expected initial dead attempt + healed retry: {sent:?}");
+    assert_eq!(sent[0]["request"]["params"]["pane"], dead);
+    assert_eq!(sent[1]["request"]["params"]["pane"], live);
+}
+
+/// When `system.identify` keeps returning a stale pane id (e.g. app mirror still catching up
+/// after a server restart), `open({ kind: "file", path, where: "right" })` without an explicit
+/// `pane` falls back to the caller workspace's live daemon pane and succeeds.
+#[test]
+fn open_self_heals_stale_current_pane_via_caller_workspace_live_pane() {
+    // test-category: guard why=open without explicit pane must fall back to caller workspace live pane when system.identify is stale
+    let dead = "pane_d233e51c4c9b300b147b76ee93de642e";
+    let live = "pane_e8423cdb39f1aa1d044c09d2a98a9d34";
+    let split = "pane_99999999999999999999999999999999";
+    let backend = StaleBackend {
+        inner: Fake {
+            actions: file_open_actions(),
+            caller: Some(
+                json!({"agent_session": "01a249b8", "workspace": OWN_WS, "screen": OWN_SCREEN, "pane": dead, "tab": "tab_1"}),
+            ),
+            resource_result: Some(json!({"pane": null, "pane_id": split})),
+            ..placed()
+        },
+        callers: RefCell::default(),
+        stale_panes: vec![dead.into()],
+        pane_lists: RefCell::new(
+            [
+                json!([{"id": live, "screen_id": OWN_SCREEN, "focused": true}]),
+                json!([{"id": live, "screen_id": OWN_SCREEN, "focused": true}]),
+            ]
+            .into(),
+        ),
+        action_queue: RefCell::default(),
+    };
+    let mut server = Server::new(backend, None);
+    let result = stale_call(
+        &mut server,
+        "open",
+        json!({"kind": "file", "path": "/tmp/audit/index.html", "where": "right"}),
+    );
+    assert_ne!(result["isError"], true, "{result}");
+    let sent = stale_sent_resources(&server);
+    let split_req = sent.iter().find(|s| {
+        s["request"]["operation"] == "pane.split" && s["request"]["params"]["pane"] == live
+    });
+    assert!(
+        split_req.is_some(),
+        "expected pane.split against live workspace pane {live}: {sent:?}"
+    );
+    let app = server.backend.inner.last("app");
+    assert_eq!(app["method"], "action.run");
+    assert_eq!(app["params"]["target"], split);
+}
+
+/// Destructive `pane_close({ pane: "current" })` must NOT fall back to closing another pane in
+/// the workspace when `system.identify` stays stale; instead it returns a clear stale-current error.
+#[test]
+fn destructive_pane_close_never_falls_back_to_another_pane_and_explains_stale_current() {
+    // test-category: guard why=destructive pane_close on stale current must never close a fallback pane
+    let dead = "pane_d233e51c4c9b300b147b76ee93de642e";
+    let other = "pane_e8423cdb39f1aa1d044c09d2a98a9d34";
+    let backend = StaleBackend {
+        inner: Fake {
+            caller: Some(
+                json!({"agent_session": "01a249b8", "workspace": OWN_WS, "screen": OWN_SCREEN, "pane": dead, "tab": "tab_1"}),
+            ),
+            ..placed()
+        },
+        callers: RefCell::default(),
+        stale_panes: vec![dead.into()],
+        pane_lists: RefCell::new(
+            [json!([{"id": other, "screen_id": OWN_SCREEN, "focused": true}])].into(),
+        ),
+        action_queue: RefCell::default(),
+    };
+    let mut server = Server::new(backend, None);
+    let result = stale_call(&mut server, "pane_close", json!({"pane": "current"}));
+    assert_eq!(result["isError"], true, "{result}");
+    let sent = stale_sent_resources(&server);
+    assert!(
+        sent.iter().all(|s| s["request"]["params"]["pane"] != other),
+        "pane_close must never close fallback pane {other}: {sent:?}"
+    );
+    let error = &result["structuredContent"]["error"];
+    let message = error["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("current pane") && message.contains(dead) && message.contains("pane_list"),
+        "{result}"
+    );
+    assert_eq!(error["details"]["resolved_from"], "current");
+    assert_eq!(error["details"]["stale_id"], dead);
+}
+
+/// When `open` creates a new split pane and the app rejects the first `file.open` with `not_found`
+/// because its snapshot hadn't caught up yet, `open` refreshes identity and retries once with the
+/// same idempotency key; if both fail, it explains the newly created target instead of raw `No pane matches`.
+#[test]
+fn open_retries_newly_split_pane_not_found_and_annotates_persistent_failure() {
+    // test-category: guard why=open must retry transient not_found on newly split pane and annotate persistent failure
+    let split = "pane_d233e51c4c9b300b147b76ee93de642e";
+    let not_found = json!({
+        "code": "not_found",
+        "message": format!("No pane matches {split}"),
+        "details": {"kind": "pane", "id": split},
+        "retryable": false,
+    });
+
+    // Case 1: first action.run returns not_found, retry succeeds -> no pane_close, same key.
+    let healing = StaleBackend {
+        inner: Fake {
+            actions: file_open_actions(),
+            resource_result: Some(json!({"pane": null, "pane_id": split})),
+            ..placed()
+        },
+        callers: RefCell::default(),
+        stale_panes: Vec::new(),
+        pane_lists: RefCell::default(),
+        action_queue: RefCell::new([Err(not_found.clone()), Ok(json!({"opened": true}))].into()),
+    };
+    let mut server = Server::new(healing, None);
+    let result = stale_call(
+        &mut server,
+        "open",
+        json!({"kind": "file", "path": "/tmp/audit/index.html", "where": "right", "idempotency_key": "open-heal-1"}),
+    );
+    assert_ne!(result["isError"], true, "{result}");
+    let sent = server.backend.inner.sent.borrow();
+    let runs: Vec<&Value> = sent.iter().filter(|s| s["method"] == "action.run").collect();
+    assert_eq!(runs.len(), 2, "expected initial attempt + 1 retry: {runs:?}");
+    assert_eq!(runs[0]["key"], runs[1]["key"], "retry must reuse the same app idempotency key");
+    assert!(
+        !sent.iter().any(|s| s["request"]["operation"] == "pane.close"),
+        "a healed open must not close its split pane: {sent:?}"
+    );
+    drop(sent);
+
+    // Case 2: both attempts return not_found -> pane is rolled back and error is actionable.
+    let failing = StaleBackend {
+        inner: Fake {
+            actions: file_open_actions(),
+            resource_result: Some(json!({"pane": null, "pane_id": split})),
+            ..placed()
+        },
+        callers: RefCell::default(),
+        stale_panes: Vec::new(),
+        pane_lists: RefCell::default(),
+        action_queue: RefCell::new([Err(not_found.clone()), Err(not_found)].into()),
+    };
+    let mut server = Server::new(failing, None);
+    let result = stale_call(
+        &mut server,
+        "open",
+        json!({"kind": "file", "path": "/tmp/audit/index.html", "where": "right"}),
+    );
+    assert_eq!(result["isError"], true, "{result}");
+    let error = &result["structuredContent"]["error"];
+    let message = error["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("newly created target")
+            && message.contains(split)
+            && message.contains("pane_list"),
+        "{result}"
+    );
+    assert_eq!(error["details"]["resolved_from"], "split");
+    assert_eq!(error["details"]["stale_id"], split);
+    assert!(
+        server
+            .backend
+            .inner
+            .sent
+            .borrow()
+            .iter()
+            .any(|s| s["request"]["operation"] == "pane.close"),
+        "persistent failure must still undo its split pane"
+    );
+}
+
+/// Destructive `tab_close({ pane: "current", tab: "current" })` and `pane_close({ screen: "current",
+/// pane: "current" })` must NEVER fall back to guessing another pane/screen in the workspace.
+#[test]
+fn destructive_nested_close_never_falls_back_to_workspace_list() {
+    // test-category: guard why=allowlist must block workspace fallback for tab_close and screen-scoped pane_close
+    let dead_pane = "pane_d233e51c4c9b300b147b76ee93de642e";
+    let other_pane = "pane_e8423cdb39f1aa1d044c09d2a98a9d34";
+    let backend = StaleBackend {
+        inner: Fake {
+            caller: Some(
+                json!({"agent_session": "01a249b8", "workspace": OWN_WS, "screen": OWN_SCREEN, "pane": dead_pane, "tab": "tab_1"}),
+            ),
+            ..placed()
+        },
+        callers: RefCell::default(),
+        stale_panes: vec![dead_pane.into()],
+        pane_lists: RefCell::new(
+            [json!({"items": [{"id": other_pane, "screen_id": OWN_SCREEN, "focused": true}]})]
+                .into(),
+        ),
+        action_queue: RefCell::default(),
+    };
+    let mut server = Server::new(backend, None);
+    let result = stale_call(&mut server, "tab_close", json!({"pane": "current", "tab": "current"}));
+    assert_eq!(result["isError"], true, "{result}");
+    let sent = stale_sent_resources(&server);
+    assert!(
+        sent.iter().all(|s| s["request"]["params"]["pane"] != other_pane),
+        "tab_close must never target fallback pane {other_pane}: {sent:?}"
+    );
+    assert_eq!(result["structuredContent"]["error"]["details"]["resolved_from"], "current");
+}
+
+/// `open({ where: "here" })` and `open({ where: "pane", pane: "current" })` self-heal when the
+/// app initially rejects the stale `current` pane with `not_found` and a synced `identity()`
+/// refresh returns the live pane; a missing-file `not_found` (`details.kind: "file"`) is never
+/// misclassified or retried as a stale target.
+#[test]
+fn open_here_refreshes_target_on_not_found_and_ignores_file_not_found() {
+    // test-category: guard why=open where:here/pane:current must update target from refreshed identity and ignore file not_found
+    let dead = "pane_d233e51c4c9b300b147b76ee93de642e";
+    let live = "pane_e8423cdb39f1aa1d044c09d2a98a9d34";
+    let pane_not_found = json!({
+        "code": "not_found",
+        "message": format!("No pane matches {dead}"),
+        "details": {"kind": "pane", "id": dead},
+        "retryable": false,
+    });
+    let backend = StaleBackend {
+        inner: Fake {
+            actions: file_open_actions(),
+            resource_result: Some(json!({"id": dead})),
+            ..placed()
+        },
+        callers: RefCell::new(
+            [
+                json!({"agent_session": "01a249b8", "workspace": OWN_WS, "screen": OWN_SCREEN, "pane": dead, "tab": "tab_1"}),
+                json!({"agent_session": "01a249b8", "workspace": OWN_WS, "screen": OWN_SCREEN, "pane": live, "tab": "tab_1"}),
+            ]
+            .into(),
+        ),
+        stale_panes: Vec::new(),
+        pane_lists: RefCell::default(),
+        action_queue: RefCell::new([Err(pane_not_found), Ok(json!({"opened": true}))].into()),
+    };
+    let mut server = Server::new(backend, None);
+    let result = stale_call(
+        &mut server,
+        "open",
+        json!({"kind": "file", "path": "/tmp/audit/index.html", "where": "pane", "pane": "current"}),
+    );
+    assert_ne!(result["isError"], true, "{result}");
+    let sent = server.backend.inner.sent.borrow();
+    let runs: Vec<&Value> = sent.iter().filter(|s| s["method"] == "action.run").collect();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!(runs[0]["params"]["target"], dead);
+    assert_eq!(runs[1]["params"]["target"], live);
+    drop(sent);
+
+    // Non-container file `not_found` must NOT be retried or rewritten as a stale pane target.
+    let file_missing = json!({
+        "code": "not_found",
+        "message": "No file matches /nope/missing.html",
+        "details": {"kind": "file", "path": "/nope/missing.html"},
+        "retryable": false,
+    });
+    let backend = StaleBackend {
+        inner: Fake {
+            actions: file_open_actions(),
+            resource_result: Some(json!({"id": live})),
+            ..placed()
+        },
+        callers: RefCell::default(),
+        stale_panes: Vec::new(),
+        pane_lists: RefCell::default(),
+        action_queue: RefCell::new([Err(file_missing)].into()),
+    };
+    let mut server = Server::new(backend, None);
+    let result = stale_call(
+        &mut server,
+        "open",
+        json!({"kind": "file", "path": "/nope/missing.html", "where": "here"}),
+    );
+    assert_eq!(result["isError"], true, "{result}");
+    let runs: Vec<Value> = server
+        .backend
+        .inner
+        .sent
+        .borrow()
+        .iter()
+        .filter(|s| s["method"] == "action.run")
+        .cloned()
+        .collect();
+    assert_eq!(runs.len(), 1, "file not_found must not trigger stale-target retry: {runs:?}");
+    assert_eq!(
+        result["structuredContent"]["error"]["message"],
+        "No file matches /nope/missing.html"
+    );
+}

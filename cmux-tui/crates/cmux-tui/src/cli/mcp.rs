@@ -1728,7 +1728,7 @@ impl<B: Backend> Server<B> {
                 Err(failure) => failure_result(failure),
             };
         }
-        let (arguments, mut call) = match self.plan_v2(tool, &arguments) {
+        let (arguments, mut call, applied) = match self.plan_v2(tool, &arguments) {
             Ok(planned) => planned,
             Err(answer) => return answer,
         };
@@ -1751,7 +1751,7 @@ impl<B: Backend> Server<B> {
         let call_session = call.session.clone();
         // A terminal wait that ran out of time says `timed_out`, as the CLI's does.
         let wait = super::wire::wait_timeout::Wait::of(&call.plan);
-        let answer = self.backend.resource(call.session.as_deref(), call.plan, &call.prefixes);
+        let answer = self.run_v2_resource(tool, &arguments, call, &applied, plain_history);
         match answer.map(|mut value| {
             if let Some(wait) = &wait {
                 wait.mark(&mut value);
@@ -1819,15 +1819,15 @@ impl<B: Backend> Server<B> {
         &self,
         tool: &v2_tools::V2Tool,
         arguments: &Map<String, Value>,
-    ) -> Result<(Map<String, Value>, v2_tools::CallPlan), Value> {
+    ) -> Result<(Map<String, Value>, v2_tools::CallPlan, caller_scope::Applied), Value> {
         let arguments = self.place_beside(tool, arguments)?;
         let arguments = self.terminal_of_tab(tool, &arguments)?;
         let arguments = self.tab_move_destination(tool, &arguments)?;
         let mut call =
             tool.plan(&arguments).map_err(|error| tool_error(envelope(error, "not_run", None)))?;
-        self.place_caller(&mut call)
-            .map_err(|error| tool_error(envelope(error, "not_run", None)))?;
-        Ok((arguments.into_owned(), call))
+        let applied =
+            self.place_caller(&mut call).map_err(|e| tool_error(envelope(e, "not_run", None)))?;
+        Ok((arguments.into_owned(), call, applied))
     }
 
     /// A top-level wait call as a job for its own thread: `terminal_wait` and
@@ -1866,7 +1866,7 @@ impl<B: Backend> Server<B> {
             return None;
         }
         // A refusal while planning is answered on this thread, as before.
-        let (_, mut call) = self.plan_v2(tool, &arguments).ok()?;
+        let (_, mut call, _) = self.plan_v2(tool, &arguments).ok()?;
         let job = self.backend.resource_job(call.session.as_deref())?;
         let typed = self.wait_past_typed(tool, &mut call);
         let wait = super::wire::wait_timeout::Wait::of(&call.plan);

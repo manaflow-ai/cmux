@@ -153,4 +153,24 @@ import Testing
         let request = try #require(executor.all.first)
         #expect(request.target == ControlTargetRef(kind: "tab", id: "tab-right"), "\(String(describing: request.target))")
     }
+
+    @Test func ownWorkspaceMatchesCallerWorkspacePublicID() async throws {
+        // test-category: guard why=ControlCallerLocation.ownWorkspace must match caller.workspace given as ws_ publicID
+        let executor = OpenBrowserExecutor()
+        var snapshot = Self.snapshot()
+        // Remove the chat tab so resolution must use ownWorkspace(caller.workspace) instead of own().
+        if var screen = snapshot.topology.workspaces[1].screens.first, var pane = screen.panes.first {
+            pane.tabs.removeAll { $0.agentSessionID != nil }
+            screen.panes[0] = pane
+            snapshot.topology.workspaces[1].screens[0] = screen
+        }
+        let router = makeRouter(executor, snapshot: snapshot)
+        let reply = try await router.handle(ControlRequest(
+            id: "1",
+            method: "system.identify",
+            params: ["caller": ["agent_session": "agent-a", "workspace": "ws_agent"]]
+        )).get()
+        #expect(reply["caller"]?["workspace"]?.stringValue == "ws_agent")
+        #expect(reply["caller"]?["pane"]?.stringValue == "pane-agent")
+    }
 }
