@@ -82,6 +82,7 @@ async function openMenu(
   value: CloudOptionsState = {},
   plan: CloudPlanView = { state: "active", id: "next_plus", maxSize: "md" },
   listReply?: unknown,
+  { noApp = false }: { noApp?: boolean } = {},
 ) {
   const container = installDom();
   setCloudTeamsForTest([
@@ -93,7 +94,9 @@ async function openMenu(
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const call = async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params });
+    if (noApp && method === "action.run") throw new Error("native.not_connected");
     if (method === "cloudMachine.list" && listReply !== undefined) return listReply;
+    if (method === "cloud.environment.list") return ENVIRONMENTS;
     if (method === "cloud.snapshot.list")
       return { snapshots: [{ id: "snap_1", name: "nightly", createdAt: "2026-11-30T00:00:00Z" }] };
     return {};
@@ -274,40 +277,80 @@ test("switching teams clears a picked snapshot, and snapshot list scopes to the 
   expect(patches).toEqual([{ team: undefined, snapshot: undefined }]);
 });
 
-test("Environment variables links directly to Settings > Projects & Setup", async () => {
-  await openMenu();
-  const envRow = document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!;
-  expect(envRow).not.toBeNull();
-  expect(envRow.getAttribute("aria-haspopup")).toBeNull();
+async function clickCapturingLinks(target: () => HTMLElement): Promise<string[]> {
   const clicked: string[] = [];
   const origClick = dom!.window.HTMLAnchorElement.prototype.click;
   dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
     clicked.push(this.href);
   };
   try {
-    await act(async () => envRow.click());
+    await act(async () => target().click());
+    await settle();
   } finally {
     dom!.window.HTMLAnchorElement.prototype.click = origClick;
   }
-  expect(clicked).toEqual(["cmux://settings/projects"]);
+  return clicked;
+}
+
+const ENVIRONMENTS = [
+  {
+    id: "env_default",
+    scope: "personal",
+    name: "Default",
+    is_default: true,
+    setup_script: null,
+    env_vars: [{ name: "DATABASE_URL", value: "postgres://db.internal/app" }],
+    secrets: [],
+    network: { mode: "full", package_managers: true, domains: [] },
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+    updated_by: "user_1",
+  },
+];
+
+test("Environment variables opens a panel of the start's variables, masked, beside a Vault label", async () => {
+  await openMenu();
+  await openSubmenu(translate("cloudOptions.env.title"));
+  await settle();
+  const panel = document.querySelector<HTMLElement>("[data-cloud-options-section='envQuick']")!;
+  expect(panel).not.toBeNull();
+  expect(panel.getAttribute("data-envq-environment")).toBe("env_default");
+  expect(panel.querySelector("[data-envq-vault]")?.textContent).toContain(translate("cloudOptions.envQuick.vault"));
+  const row = panel.querySelector<HTMLElement>("[data-envq-row='DATABASE_URL']")!;
+  expect(row.textContent).not.toContain("postgres://");
 });
 
-test("a tagged build's Environment variables opens Settings in its own scheme, not cmux://", async () => {
+test("Open Projects & Setup asks the app to open Settings > Projects & Setup on the start's environment", async () => {
+  // The app's own openSettings (action.run, on the click's gesture) opens the page, not a script-clicked link.
+  const { calls } = await openMenu();
+  await openSubmenu(translate("cloudOptions.env.title"));
+  await settle();
+  const clicked = await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-envq-open-setup]")!);
+  expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
+    { id: "openSettings", section: "projects", environment: "env_default" },
+  ]);
+  expect(clicked).toEqual([]);
+});
+
+test("Snapshot > Open Settings asks the app to open Settings > Cloud", async () => {
+  const { calls } = await openMenu();
+  await openSubmenu(translate("cloudOptions.snapshot"));
+  await settle();
+  await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-value='cloudOptions.snapshotSettings']")!);
+  expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
+    { id: "openSettings", section: "cloud" },
+  ]);
+});
+
+test("with no app, Open Projects & Setup falls back to a Settings link in the build's own scheme", async () => {
   // A dev build answers only cmux-dev-<tag>://; a cmux:// link opened another installed cmux, or nothing.
   setLinkScheme("cmux-dev-envmaster");
   try {
-    await openMenu();
-    const clicked: string[] = [];
-    const origClick = dom!.window.HTMLAnchorElement.prototype.click;
-    dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
-      clicked.push(this.href);
-    };
-    try {
-      await act(async () => document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!.click());
-    } finally {
-      dom!.window.HTMLAnchorElement.prototype.click = origClick;
-    }
-    expect(clicked).toEqual(["cmux-dev-envmaster://settings/projects"]);
+    await openMenu(undefined, undefined, undefined, { noApp: true });
+    await openSubmenu(translate("cloudOptions.env.title"));
+    await settle();
+    const clicked = await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-envq-open-setup]")!);
+    expect(clicked).toEqual(["cmux-dev-envmaster://settings/projects/env_default"]);
   } finally {
     setLinkScheme(undefined);
   }
@@ -349,7 +392,7 @@ test("Settings' Default Machine Size moves the tag to its row", async () => {
 });
 
 test("Change default size… is one short row whatever is picked, and opens Settings' Default Machine Size", async () => {
-  await openMenu({ size: "md" });
+  const { calls } = await openMenu({ size: "md" });
   await openSubmenu(translate("cloudOptions.size"));
   const change = () => document.querySelector<HTMLElement>("[data-value='cloudOptions.sizeChangeDefault']")!;
   expect(change().textContent).toBe(translate("cloudOptions.sizeChangeDefault"));
@@ -365,7 +408,10 @@ test("Change default size… is one short row whatever is picked, and opens Sett
   } finally {
     dom!.window.HTMLAnchorElement.prototype.click = origClick;
   }
-  expect(clicked).toEqual(["cmux://settings/machines/cloud.defaultMachineSize"]);
+  expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
+    { id: "openSettings", section: "machineSize" },
+  ]);
+  expect(clicked).toEqual([]);
 });
 
 test("with nothing picked Change default size… still shows", async () => {
@@ -424,4 +470,11 @@ test("opening the menu with the plan known reads nothing more", async () => {
   expect(calls.some((entry) => entry.method === "cloudMachine.list")).toBe(false);
   await openSubmenu(translate("cloudOptions.size"));
   expectMaxLocks();
+});
+
+test("MCP servers submenu is hidden in Cloud options while other sections stay visible", async () => {
+  await openMenu();
+  const labels = menuItems().map((el) => el.textContent ?? "");
+  expect(labels.some((text) => text.includes(translate("cloudOptions.env.title")))).toBe(true);
+  expect(labels.some((text) => text.includes(translate("cloudOptions.mcp.title")))).toBe(false);
 });
