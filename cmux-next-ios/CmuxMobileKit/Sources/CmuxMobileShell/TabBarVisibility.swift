@@ -261,8 +261,9 @@ final class TabBarTouchWatch: UIGestureRecognizer {
 @MainActor
 final class TabBarHold {
     /// The lift's release: the item springs back and the selection glass comes to rest on the item
-    /// lifted on 0.3-0.48 s after the lift (iPhone 17 Pro Max, iOS 27.2 median 0.37 s, iOS 26.5
-    /// 0.45 s, from the UI tests' recordings), so the bar may hide once it is still.
+    /// lifted on (iPhone 17 Pro Max simulators, from the UI tests' recordings: iOS 27.2 median
+    /// 0.38 s after the lift, 38 presses; iOS 26.5 median 0.48 s, 27 presses), so the bar may hide
+    /// once it is still.
     nonisolated static let settleTime: Duration = .milliseconds(500)
 
     /// A finger is down on the bar.
