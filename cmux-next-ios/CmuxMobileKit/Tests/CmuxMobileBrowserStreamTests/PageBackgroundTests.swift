@@ -180,6 +180,27 @@ import VideoToolbox
         #expect(log.values == ["#ffffff", "#202124"], "\(log.values)")
     }
 
+    /// `rb.page`'s `background`: `#rrggbb` either case; null (supported, not known yet) and a key
+    /// that is not there (a Mac from before it) are told apart; anything else is no color.
+    @Test func theWireColorParses() throws {
+        func page(_ background: String?) throws -> RemoteBrowserPage {
+            let key = background.map { #","background":\#($0)"# } ?? ""
+            let json = #"{"t":"rb.page","url":"https://a.test/","title":"","loading":false,"can_go_back":false,"can_go_forward":false\#(key)}"#
+            let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            return try #require(RemoteBrowserPage(json: object))
+        }
+        #expect(try page(##""#0D1117""##).background == RemoteBrowserColor(red: 0x0d, green: 0x11, blue: 0x17))
+        #expect(try page(##""#ffffff""##).reportsBackground)
+        let unknown = try page("null")
+        #expect(unknown.reportsBackground && unknown.background == nil)
+        let older = try page(nil)
+        #expect(!older.reportsBackground && older.background == nil)
+        for bad in [##""#fff""##, #""white""#, ##""#12345g""##, ##""#+12345""##, "12"] {
+            #expect(try page(bad).background == nil, "\(bad)")
+        }
+        #expect(Self.hex(RemoteBrowserColor(red: 0x20, green: 0x21, blue: 0x24).cgColor) == "#202124")
+    }
+
     /// A Mac from before `background` (its `rb.page` has no such key): the phone reads the page's top
     /// once per navigation, from the first picture after the page loads, and holds that color while
     /// the frames change; the next page loaded reads it once again.
