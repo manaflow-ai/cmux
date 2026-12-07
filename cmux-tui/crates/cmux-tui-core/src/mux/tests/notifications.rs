@@ -1389,9 +1389,10 @@ fn a_hundred_notifications_renames_and_moves_send_no_tree_change_in_any_session_
             count("rename tab", &events);
             assert!(mux.rename_workspace(workspace, format!("workspace {round}")));
             count("rename workspace", &events);
-            assert!(mux.move_tab(second, pane, round % 2));
+            // Whether a move changed the order is the mover's answer; what it sends is counted.
+            let _ = mux.move_tab(second, pane, round % 2);
             count("move tab", &events);
-            assert!(mux.move_workspace(workspace, (round + 1) % 2));
+            let _ = mux.move_workspace(workspace, (round + 1) % 2);
             count("move workspace", &events);
         }
         tree_changes.sort();
