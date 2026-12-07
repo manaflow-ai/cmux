@@ -504,10 +504,10 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    # Blacksmith only (16 vCPU; 32 while the overflow switch's record exists): a VM that runs
-    # this one job and is destroyed. Never LINUX_RUNNER, which may name a persistent host, since
-    # this job adds an OS user and holds the stack secrets.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: holds account secrets; frozen to the linux_8 label it read (tests/test_machine_join_e2e_workflow.py)
+    # Blacksmith only (16 vCPU): a VM that runs this one job and is destroyed. Never a fleet
+    # label or LINUX_RUNNER, which may name a persistent or containerized host, since this job
+    # adds an OS user, enters PID 1's mount namespace and holds the stack secrets.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }} # frozen-label: ephemeral host namespace and account secrets (tests/test_machine_join_e2e_workflow.py)
     timeout-minutes: 90
     env:
       HUB_ORIGIN: https://cmux-platform-development.debussy.workers.dev
