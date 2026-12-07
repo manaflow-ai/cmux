@@ -355,7 +355,7 @@ pub(super) fn trust_peer<'a>(m: &str, params: &'a Value) -> Result<Option<&'a st
         return Err(RpcError::invalid_params("peer trust takes a sessionId, not a session name"));
     }
     if let Some(id) = params.get("sessionId")
-        && !id.as_str().is_some_and(|id| !id.is_empty())
+        && id.as_str().is_none_or(|id| id.is_empty())
     {
         return Err(RpcError::invalid_params("sessionId must be a nonempty session id"));
     }
