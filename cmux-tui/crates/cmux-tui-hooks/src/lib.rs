@@ -49,6 +49,8 @@ use windows_sys::Win32::System::Threading::{
 
 #[cfg(test)]
 mod claude_worktree_tests;
+#[cfg(test)]
+mod installed_commands_tests;
 mod codex_trust;
 mod message_hooks;
 mod resume_offer;
