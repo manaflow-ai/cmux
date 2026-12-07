@@ -213,7 +213,7 @@ def check_nightly_producer() -> None:
         "sha256=${digest} publish=${NIGHTLY_SHOULD_PUBLISH} fast=${NIGHTLY_FAST_BUILD}"
     )
     check(echo in run, "nightly.yml must record the digest in the format the admit tool parses")
-    check(record_step["env"].get("NIGHTLY_SHOULD_PUBLISH") == "${{ needs.decide.outputs.should_publish }}",
+    check(record_step["env"].get("NIGHTLY_SHOULD_PUBLISH") == "${{ (needs.decide-main.outputs.should_publish || needs.decide.outputs.should_publish) }}",
           "nightly.yml must record decide's should_publish")
     sample = "variant=arm64 artifact=cmux-nightly-prepared-app-arm64-cc2280f sha256=" + "a" * 64 + " publish=true fast=false"
     check(bool(nightly_sign_admit.DIGEST_MESSAGE.match(sample)), "the admit tool must parse the recorded format")
