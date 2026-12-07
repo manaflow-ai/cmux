@@ -14,6 +14,13 @@
 //! changed, or whose spawn edge came or went, are read again with the same SQL filters as a whole
 //! read. A rewrite of a prompt column to the same length with no time bump is the one change a key
 //! misses; the whole table is read again at least every [`FULL_AFTER`], so it shows by then.
+//!
+//! Reading every row's key was still a few milliseconds per write for 3,000 threads, in each acpmux
+//! daemon. Codex bumps `updated_at_ms` to the turn's time on each write, so a write that bumped a
+//! row is read through Codex's index on that column: the rows at or past the newest time read
+//! last. Every key is read again when no such row changed (a rename, an archive), when the rows do
+//! not add up to the table's count (one went), and at least every [`KEYS_AFTER`] (a change with no
+//! bump in the same burst as one with a bump).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -30,6 +37,10 @@ use crate::text::title_line;
 
 /// The longest a same-length prompt rewrite without a time bump goes unseen while Codex writes.
 const FULL_AFTER: Duration = Duration::from_secs(300);
+
+/// The longest a change without a time bump goes unseen when a write that bumped another thread's
+/// time came in the same burst (see [`Query::bumped`]).
+const KEYS_AFTER: Duration = Duration::from_secs(30);
 
 /// Columns whose value is part of a row's key: every small one the query reads or filters on.
 const KEYED_VALUES: &[&str] = &[
@@ -66,6 +77,10 @@ struct Known {
     schema: String,
     /// When the whole table was last read.
     full_at: Instant,
+    /// When every row's key was last read.
+    keys_at: Instant,
+    /// The newest `updated_at_ms` any row had then (None: no such column, or no row).
+    newest: Option<i64>,
     /// Every thread row by id, with the entry it gives (None: filtered out, or spawned).
     rows: HashMap<String, (Key, Option<ChatEntry>)>,
     /// The ids spawn edges named then.
@@ -94,6 +109,9 @@ struct Query {
     keys: String,
     /// The child column of `thread_spawn_edges`, when the table has one.
     child: Option<&'static str>,
+    /// The keys of the rows whose `updated_at_ms` is at least `?1`, read through Codex's index on
+    /// it, when the table has the column.
+    bumped: Option<String>,
 }
 
 impl Query {
@@ -160,14 +178,35 @@ impl Query {
             .chain(KEYED_LENGTHS.iter().map(|name| format!("octet_length({})", col(name))))
             .collect();
         let keys = format!("SELECT id, {} FROM threads", keyed.join(", "));
-        Ok(Self { sql, filters: filters.join(" AND "), keys, child })
+        let bumped =
+            cols.contains("updated_at_ms").then(|| format!("{keys} WHERE updated_at_ms >= ?1"));
+        Ok(Self { sql, filters: filters.join(" AND "), keys, child, bumped })
     }
 
     /// Every row's key. A row whose id is not text is never a chat a read can return.
     fn keys(&self, conn: &Connection) -> rusqlite::Result<HashMap<String, Key>> {
-        let mut stmt = conn.prepare(&self.keys)?;
+        Self::keys_of(conn, &self.keys, [])
+    }
+
+    /// The keys of the rows bumped to `newest` or later; None when the table has no
+    /// `updated_at_ms`.
+    fn bumped(
+        &self,
+        conn: &Connection,
+        newest: i64,
+    ) -> rusqlite::Result<Option<HashMap<String, Key>>> {
+        let Some(sql) = &self.bumped else { return Ok(None) };
+        Self::keys_of(conn, sql, [newest]).map(Some)
+    }
+
+    fn keys_of(
+        conn: &Connection,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> rusqlite::Result<HashMap<String, Key>> {
+        let mut stmt = conn.prepare(sql)?;
         let width = stmt.column_count();
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query(params)?;
         let mut keys = HashMap::new();
         while let Some(row) = rows.next()? {
             let Value::Text(id) = row.get(0)? else { continue };
@@ -225,7 +264,6 @@ pub(super) fn query_threads(db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
     let snapshot = conn.unchecked_transaction()?;
     let schema = Query::schema(&conn)?;
     let query = Query::new(&conn)?;
-    let keys = query.keys(&conn)?;
     let children = query.children(&conn)?;
     let known = known.filter(|known| {
         known.db == db
@@ -233,33 +271,89 @@ pub(super) fn query_threads(db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
             && known.schema == schema
             && known.full_at.elapsed() < FULL_AFTER
     });
+    // Codex bumps a thread's `updated_at_ms` on each turn: the rows bumped since the last read,
+    // read through its index on the column, are the ones a write changed when they account for
+    // every row the table holds now. Else (a write with no bump: a rename, an archive; a removed
+    // row; [`KEYS_AFTER`] since every key was read) every row's key is read: a few milliseconds
+    // for 3,000 threads, paid on each Codex write while it was the only way.
+    let bumped = match &known {
+        Some(Known { newest: Some(newest), keys_at, rows, .. })
+            if keys_at.elapsed() < KEYS_AFTER =>
+        {
+            match query.bumped(&conn, *newest)? {
+                // The newest row comes back unchanged on each read: a write that bumped no row
+                // changed something else.
+                Some(bumped)
+                    if bumped
+                        .iter()
+                        .any(|(id, key)| rows.get(id).is_none_or(|(held, _)| held != key)) =>
+                {
+                    let added = bumped.keys().filter(|id| !rows.contains_key(*id)).count();
+                    let count: i64 = conn.query_row(
+                        "SELECT count(*) FROM threads WHERE typeof(id) = 'text'",
+                        [],
+                        |row| row.get(0),
+                    )?;
+                    (usize::try_from(count).ok() == Some(rows.len() + added)).then_some(bumped)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
     let mut full_at = known.as_ref().map(|known| known.full_at);
+    let mut keys_at = known.as_ref().map(|known| known.keys_at);
+    let mut newest = known.as_ref().and_then(|known| known.newest);
     let (mut rows, spawned) = known.map(|known| (known.rows, known.children)).unwrap_or_default();
-    // A row is read again when its key changed or a spawn edge naming it came or went.
-    rows.retain(|id, (key, _)| {
-        keys.get(id) == Some(key) && children.contains(id) == spawned.contains(id)
-    });
+    // The keys of the rows to compare: the bumped ones, or every row.
+    let keys = match bumped {
+        Some(bumped) => bumped,
+        None => {
+            let keys = query.keys(&conn)?;
+            // A row is read again when its key changed; one the keys do not name is gone.
+            rows.retain(|id, (key, _)| keys.get(id) == Some(key));
+            keys_at = Some(Instant::now());
+            newest = None;
+            keys
+        }
+    };
+    newest = keys.values().filter_map(updated_ms).chain(newest).max();
     let whole = rows.is_empty();
-    let unread: Vec<(&String, &Key)> =
-        keys.iter().filter(|(id, _)| !rows.contains_key(*id)).collect();
+    // A row is read again when its key changed, or a spawn edge naming it came or went.
+    let mut unread: Vec<(String, Key)> = keys
+        .iter()
+        .filter(|(id, key)| rows.get(*id).is_none_or(|(held, _)| held != *key))
+        .map(|(id, key)| (id.clone(), key.clone()))
+        .collect();
+    let listed: HashSet<String> = unread.iter().map(|(id, _)| id.clone()).collect();
+    for id in children.symmetric_difference(&spawned) {
+        if listed.contains(id) {
+            continue;
+        }
+        let key = keys.get(id).or_else(|| rows.get(id).map(|(key, _)| key));
+        if let Some(key) = key {
+            unread.push((id.clone(), key.clone()));
+        }
+    }
     // Every unread row is filtered out unless the filtered read returns it.
     for (id, key) in &unread {
-        rows.insert((*id).clone(), ((*key).clone(), None));
+        rows.insert(id.clone(), (key.clone(), None));
     }
+    let unread_keys: HashMap<String, Key> = unread.iter().cloned().collect();
     let read_row = |row: &Row<'_>| entry(row, db, &root, &real_root);
     if whole {
         full_at = Some(Instant::now());
         let mut stmt = conn.prepare(&format!("{} WHERE {}", query.sql, query.filters))?;
         let read = stmt.query_map([], &read_row)?;
-        keep(&mut rows, &keys, read)?;
+        keep(&mut rows, &unread_keys, read)?;
     } else {
         for ids in unread.chunks(IDS_PER_READ) {
             let marks = vec!["?"; ids.len()].join(", ");
             let sql = format!("{} WHERE id IN ({marks}) AND {}", query.sql, query.filters);
             let mut stmt = conn.prepare(&sql)?;
-            let ids = ids.iter().map(|(id, _)| *id);
+            let ids = ids.iter().map(|(id, _)| id);
             let read = stmt.query_map(rusqlite::params_from_iter(ids), &read_row)?;
-            keep(&mut rows, &keys, read)?;
+            keep(&mut rows, &unread_keys, read)?;
         }
     }
     drop(snapshot);
@@ -270,11 +364,20 @@ pub(super) fn query_threads(db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
         if known.len() >= MAX_HOMES {
             known.clear();
         }
-        let full_at = full_at.unwrap_or_else(Instant::now);
+        let now = Instant::now();
+        let (full_at, keys_at) = (full_at.unwrap_or(now), keys_at.unwrap_or(now));
         let db = db.to_path_buf();
-        known.insert(root, Known { db, file, schema, full_at, rows, children });
+        known.insert(root, Known { db, file, schema, full_at, keys_at, newest, rows, children });
     }
     Ok(entries)
+}
+
+/// A key's `updated_at` time in milliseconds (its second value).
+fn updated_ms(key: &Key) -> Option<i64> {
+    match key.get(1) {
+        Some(Value::Integer(ms)) => Some(*ms),
+        _ => None,
+    }
 }
 
 /// Keeps each read row's entry under its key; a row the keys did not see (none can, in one
