@@ -4,8 +4,9 @@ import XCTest
 ///
 /// The Mac's composer picker lists every harness of its catalog with its models
 /// (`ComposerPickers.tsx`); the phone's listed the chat's own harness only, and Fork Conversation…
-/// was only in the tab's menu. Here the Mac is a real one's catalog (``MacCatalogFixture``: Claude
-/// Code and Codex start from a phone, Cursor and Antigravity don't, with the Mac's reason).
+/// was only in the tab's menu. Here the Mac is a real one's catalog (``MacCatalogFixture``). T45
+/// (Aziz: "Everything should be allowed by default."): every harness it lists is offered, Cursor
+/// and Antigravity too, and the Mac answers the start.
 ///
 /// - An empty tab: the picker lists the other harnesses; a pick of Codex's GPT-6 Luna makes Codex
 ///   the chat's agent, and the first message starts Codex on it.
@@ -18,7 +19,6 @@ import XCTest
 ///
 /// Each state is a screenshot, and the run's video shows them in order.
 final class AgentHarnessSwitchUITests: XCTestCase {
-    static let cursorReason = "Not available from here: this agent has no reviewed mode that asks before each change"
     static let forkRefusal = "This chat was started on the Mac, so acpmux can't copy it from here yet."
 
     override func setUp() {
@@ -69,8 +69,8 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         XCTAssertTrue(listed, "the picker lists Codex, another harness of the Mac\n\(app.debugDescription)")
         let cursor = agentRow(app, "Cursor")
         XCTAssertTrue(cursor.exists, "Cursor is listed too")
-        XCTAssertFalse(cursor.isEnabled, "a harness a phone can't start shows disabled")
-        XCTAssertTrue(cursor.label.contains(Self.cursorReason), "with the Mac's reason: \(cursor.label)")
+        XCTAssertTrue(cursor.isEnabled, "T45: a harness an older acpmux called not startable is offered")
+        XCTAssertFalse(cursor.label.contains("Not available from here"), "no phone-side refusal: \(cursor.label)")
         XCTAssertTrue(agentRow(app, "Antigravity").exists, "Antigravity is listed")
         XCTAssertFalse(agentRow(app, "Claude").exists, "the chat's own harness is not listed twice")
 
@@ -126,8 +126,8 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         XCTAssertTrue(listed, "the picker lists Codex\n\(app.debugDescription)")
         XCTAssertTrue(codex.label.contains("Opens a new chat"), "a pick opens a new chat: \(codex.label)")
         let cursor = agentRow(app, "Cursor")
-        XCTAssertTrue(cursor.exists && !cursor.isEnabled, "Cursor shows disabled")
-        XCTAssertTrue(cursor.label.contains(Self.cursorReason), "with the Mac's reason: \(cursor.label)")
+        XCTAssertTrue(cursor.exists && cursor.isEnabled, "T45: Cursor is offered")
+        XCTAssertFalse(cursor.label.contains("Not available from here"), "no phone-side refusal: \(cursor.label)")
         XCTAssertTrue(forkRow(app).exists, "Fork Conversation… is in the menu")
 
         codex.tap()
