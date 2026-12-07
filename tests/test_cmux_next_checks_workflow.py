@@ -3310,8 +3310,10 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                 self.assertNotIn("vars.", LINUX_OVERFLOW_SWITCH.sub("|| 'cmux-linux' }}", runs_on))
                 self.assertNotIn("needs.", runs_on)
                 # Switch on: an own run takes the overflow label; a fork never reads it.
+                # path_route is frozen-label (it holds a secret that must not reach a vendor runner): it reads no variable.
                 switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
-                self.assertEqual(evaluate(runs_on, self.context(**switched)), "overflow-linux")
+                want = "cmux-linux" if name == "path_route" else "overflow-linux"
+                self.assertEqual(evaluate(runs_on, self.context(**switched)), want)
                 self.assertEqual(evaluate(runs_on, self.context(**switched, **{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 for attempt in (1, 2, 3):
