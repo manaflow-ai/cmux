@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47753870257",
+  "recorded_at": "2026-12-07T05:19:15Z",
+  "reason": "cmux-tui 4804f380b56a changes the image's cmux-tui (pinned 4b6c7aac64ed)",
+  "dry_run": false,
+  "cmux_tui": "4804f380b56a45ca8be11787dd8e666453c81b43",
+  "fixes": [
+    {
+      "sha": "69c05b87f86e00312bf5ccb0138ef89b958f1d4e",
+      "mergedAt": "2026-12-06T20:36:52-08:00",
+      "subject": "acpmux chat text: a change reads only the chats it names, not every chat (#75798)"
+    },
+    {
+      "sha": "0dfb26d4606d4917fda6461d2e4915ceae32d431",
+      "mergedAt": "2026-12-07T04:32:14Z",
+      "subject": "git-cache: bound the mirror, fall back to github.com past it (#76182)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T05:19:15Z",
+    "snapshot_id": "sh-b791e0261b13499d99ad32f55f226ea7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47753870257): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a8f1bad101506f89b54a0d8bf45dccbb99e6330f",
+    "image": "cloud-native-auto-4804f380-47753870257-1",
+    "revision": "ci-47753870257-1",
+    "at": "2026-12-07T05:19:15Z"
+  },
+  "rolled_back": false
+}
