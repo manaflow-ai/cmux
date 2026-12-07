@@ -42,5 +42,6 @@ extension DevSwitches {
         .onboardingPermissions,
         .tabsContentPaging,
         .tabsPageMenu,
+        .debugCaretTrace,
     ]
 }

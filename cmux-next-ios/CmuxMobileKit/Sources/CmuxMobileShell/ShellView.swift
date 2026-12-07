@@ -231,6 +231,8 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            // Settings > Developer > Switches > Caret Trace: the composer's caret to a rolling file.
+            CaretTrace.attach()
             // Before the demo: WorkspacesLaunchStatesUITests reads every frame of its first load.
             LaunchBandMeter.startIfRequested()
             MainStallWatchdog.startPingLogIfRequested()
