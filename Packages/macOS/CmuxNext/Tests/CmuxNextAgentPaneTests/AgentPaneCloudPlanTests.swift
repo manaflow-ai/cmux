@@ -34,6 +34,10 @@ struct AgentPaneCloudPlanTests {
         #expect(await planReads.read(account: me, now: start + .seconds(30), get) == pro && reads == 1)
         #expect(await planReads.read(account: me, now: start + .seconds(61), get) == pro && reads == 2)
         #expect(await planReads.read(account: ["someone-else", nil], now: start + .seconds(62), get) == pro && reads == 3)
+        // Past its age a re-read that fails answers the account's kept active plan, never unknown (the size menu's locks
+        // came and went with it, cmux issue 76080); another account's failed read is still unknown.
+        #expect(await planReads.read(account: ["someone-else", nil], now: start + .seconds(200)) { throw CancellationError() } == pro)
+        #expect(await planReads.read(account: me, now: start + .seconds(201)) { throw CancellationError() } == .unknown)
 
         // A gating answer is never kept: a `none` is read again on the next call, so a plan bought a moment ago shows at once.
         var noneReads = 0

@@ -54,8 +54,6 @@ EXEMPT = {
         "submits a fleet-client step that times each harness raw and through acpmux on a quiet fleet Mac; builds nothing here, no Xcode",
     ("chat-move-nightly-readback.yml", "readback-fleet"):
         "submits a fleet-client step that moves a chat in a published NIGHTLY on a display Mac; builds nothing, no Xcode",
-    ("cloud-mvp-nightly-readback.yml", "readback-fleet"):
-        "submits a fleet-client step that reads a published NIGHTLY back on a display Mac; builds nothing, no Xcode",
     ("cmux-next-crash-notice.yml", "notice"):
         "crashes the installed NIGHTLY and reads its restart notice with a shell probe; builds nothing, no Xcode",
     ("nightly-next-launch-smoke.yml", "smoke"):
