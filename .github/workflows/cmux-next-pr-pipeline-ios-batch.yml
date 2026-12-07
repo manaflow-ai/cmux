@@ -326,7 +326,7 @@ jobs:
   kit-sim-fleet:
     name: CmuxMobileKit iOS simulator test build (build fleet, shadow)
     if: ${{ (inputs.only == '' || inputs.only == 'ios') && github.repository == 'manaflow-ai/cmux' && (inputs.sha == '' || inputs.sha == github.sha) && (vars.CMUX_IOS_KIT_SIM_FLEET || 'shadow') == 'shadow' && vars.CMUX_IOS_SIM_LINUX != 'off' && vars.CMUX_FLEET_CONTROLLER != '' }}
-    runs-on: cmux-linux
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 90  # the build waits up to 600 s queued plus 1500 s running; the shadow pool run up to 2400 s
     permissions:
       contents: read

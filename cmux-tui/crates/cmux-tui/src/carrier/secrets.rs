@@ -19,10 +19,8 @@
 //! - `{"op": "use-github-login"}`: this Mac's own `gh` login for github.com,
 //!   read here from gh (`gh auth token`, with every GitHub token variable
 //!   removed from its env so only gh's own keyring or hosts file answers),
-//!   never passed in by the app; the answer names its `login`. With no gh
-//!   login, the GitHub token git itself keeps for github.com, once GitHub
-//!   accepted it (`git_login.rs`, cmux#73991).
-//!   Neither here: `error_code` `no_gh_login`.
+//!   never passed in by the app and never read from git's credential helper;
+//!   the answer names its `login`. No gh login here: `error_code` `no_gh_login`.
 //! - `{"op": "replace-git-host-token", "host": H, "token"?: T}`: a token the
 //!   app holds for host `H`; without `token`, the machine's token for `H` is
 //!   removed (`forget`).
@@ -253,24 +251,17 @@ fn gh_line(args: &[&str]) -> Option<Zeroizing<String>> {
     (!line.is_empty()).then(|| Zeroizing::new(line.to_owned()))
 }
 
-/// This Mac's own GitHub login for github.com: its token and its login name.
-/// gh's login first; with none, the token git itself keeps for github.com,
-/// once GitHub accepted it (`git_login`, cmux#73991).
+/// This Mac's own GitHub CLI (`gh`) login for github.com: its token and its
+/// login name. Never falls back to git's credential helper or macOS Keychain.
 fn own_github_login() -> Option<(Zeroizing<String>, Option<String>)> {
-    own_github_login_with(gh_github_login, super::git_login::login_here)
+    own_github_login_with(gh_github_login)
 }
 
-/// [`own_github_login`] with its two sources given, for tests.
+/// [`own_github_login`] with its `gh` source given, for tests.
 pub(super) fn own_github_login_with(
     gh: impl FnOnce() -> Option<(Zeroizing<String>, Option<String>)>,
-    git: impl FnOnce() -> Option<(super::github_login_sync::Local, Zeroizing<String>)>,
 ) -> Option<(Zeroizing<String>, Option<String>)> {
-    if let Some(login) = gh() {
-        return Some(login);
-    }
-    let (local, token) = git()?;
-    let super::github_login_sync::Local::Valid { login, .. } = local else { return None };
-    Some((token, Some(login)))
+    gh()
 }
 
 /// This Mac's gh login for github.com: its token and its login name.
@@ -429,7 +420,7 @@ fn for_role(op: Ready, sync: Option<Sync>, vmk: Option<contract::Vmk>) -> (Ready
 
 /// `use-github-login` on a teammate's machine (the grant's `vmk` is `team`):
 /// refused with `shared_machine` before anything is sealed, so a person's own
-/// login (gh's or git's) never lands where every member runs as one user.
+/// `gh` login never lands where every member runs as one user.
 /// `sync-github-login` turns into a forget there instead (`for_role`).
 fn shared_machine_refusal(own_login: bool, vmk: Option<contract::Vmk>) -> Option<Value> {
     (own_login && vmk == Some(contract::Vmk::Team)).then(|| failure("shared_machine", None, false))
