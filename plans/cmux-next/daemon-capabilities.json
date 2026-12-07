@@ -86,6 +86,7 @@
     "creating-input-cancel-v1",
     "creation-attempt-keys-v1",
     "creation-receipts-v1",
+    "daemon-takeover-v1",
     "detached-terminals-v1",
     "diff-comments-send-v1",
     "diff-comments-threads-v1",
