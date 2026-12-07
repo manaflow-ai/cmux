@@ -595,7 +595,11 @@ public struct AgentChatTranscript: View {
     @State private var warningTrigger = 0
     /// The transcript is on screen (not left, nor under a page pushed over it).
     @State private var onScreen = false
+    /// This view's part in ``AgentChatStore/reading``.
+    @State private var reader = ChatReader()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.chatFaceHidden) private var faceHidden
+    @Environment(\.chatPageAway) private var pageAway
     @AppStorage(DevSwitch.chatTelegram.key) private var chatTelegram = "off"
     /// A file the agent named (a link in an answer, a tool call's path, a diff's
     /// file), previewed full screen from the Mac.
@@ -630,9 +634,11 @@ public struct AgentChatTranscript: View {
         self.onUserScroll = onUserScroll
     }
 
-    /// Whether the person reads the chat now (``AgentChatStore/reading``).
-    private func reads(onScreen: Bool) -> Bool {
-        onScreen && scenePhase == .active && surface.following
+    /// Tells the store whether the person reads the chat in this view now.
+    private func updateReading(onScreen: Bool) {
+        reader.show(store, reading: ChatReader.reads(onScreen: onScreen, active: scenePhase == .active,
+                                                     following: surface.following, faceHidden: faceHidden,
+                                                     pageAway: pageAway))
     }
 
     public var body: some View {
@@ -727,12 +733,15 @@ public struct AgentChatTranscript: View {
         .onDisappear { if surface.parityRoute == nil { ChatReadAloud.shared.stopIfReading(chat: store.summary.id) } }
         // The person reads the chat while it shows, the app is active and the view is at its
         // newest row: the Mac hears it was seen (`AgentChatStore.reading`), as from its own page.
-        .onAppear { onScreen = true; store.reading = reads(onScreen: true) }
-        .onDisappear { onScreen = false; store.reading = false }
-        .onChange(of: scenePhase) { store.reading = reads(onScreen: onScreen) }
-        .onChange(of: surface.following) { store.reading = reads(onScreen: onScreen) }
-        // A chat that started here is rebuilt on its session's own store (StartOnSendAgentSource).
-        .onChange(of: ObjectIdentifier(store)) { store.reading = reads(onScreen: onScreen) }
+        .onAppear { onScreen = true; updateReading(onScreen: true) }
+        .onDisappear { onScreen = false; updateReading(onScreen: false) }
+        .onChange(of: scenePhase) { updateReading(onScreen: onScreen) }
+        .onChange(of: surface.following) { updateReading(onScreen: onScreen) }
+        .onChange(of: faceHidden) { updateReading(onScreen: onScreen) }
+        .onChange(of: pageAway) { updateReading(onScreen: onScreen) }
+        // A chat that started here is rebuilt on its session's own store (StartOnSendAgentSource),
+        // and a terminal's chat face can move to another session: the old store stops reading.
+        .onChange(of: ObjectIdentifier(store)) { updateReading(onScreen: onScreen) }
         .sheet(item: $surface.editingEarlier) { edit in
             if let actions = surface.tabActions {
                 EarlierPromptEditSheet(edit: edit, actions: actions)

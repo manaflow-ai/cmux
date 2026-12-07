@@ -1,4 +1,4 @@
-import CmuxMobileAgentChat
+@testable import CmuxMobileAgentChat
 import CmuxMobileTransport
 import Foundation
 import Testing
@@ -14,8 +14,24 @@ import Testing
     final class Mac: @unchecked Sendable {
         private let lock = NSLock()
         private var _seen: [(session: String, seq: Int)] = []
+        private var _onFirstSeen: [Data] = []
+        /// The Mac refuses `_acpmux/seen` (it answers with an error).
+        let refuses: Bool
+        init(refuses: Bool = false, newRecordDuringFirstSeen: Bool = false) {
+            self.refuses = refuses
+            if newRecordDuringFirstSeen {
+                _onFirstSeen = [Data(#"{"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"s1","seq":5,"at":5,"dir":"in","kind":"agent_message_chunk","msg":{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"!"}}}}}}"#.utf8)]
+            }
+        }
         var seen: [(session: String, seq: Int)] { lock.withLock { _seen } }
-        func saw(_ session: String, _ seq: Int) { lock.withLock { _seen.append((session, seq)) } }
+        /// Records the call; returns the records the agent wrote while it was on its way.
+        func saw(_ session: String, _ seq: Int) -> [Data] {
+            lock.withLock {
+                _seen.append((session, seq))
+                defer { _onFirstSeen = [] }
+                return _onFirstSeen
+            }
+        }
     }
 
     nonisolated static func link(_ mac: Mac) -> MockMacLink {
@@ -35,8 +51,11 @@ import Testing
             case "_acpmux/seen":
                 let params = object["params"] as? [String: Any]
                 let seq = (params?["seq"] as? NSNumber)?.intValue ?? -1
-                mac.saw(params?["sessionId"] as? String ?? "", seq)
-                return [reply(#"{"readThrough":\#(seq)}"#)]
+                let meanwhile = mac.saw(params?["sessionId"] as? String ?? "", seq)
+                if mac.refuses {
+                    return meanwhile + [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"unknown session"}}"#.utf8)]
+                }
+                return meanwhile + [reply(#"{"readThrough":\#(seq)}"#)]
             default:
                 return [reply("{}")]
             }
@@ -50,30 +69,108 @@ import Testing
         for _ in 0..<2000 where !until() { await Task.yield() }
     }
 
-    @Test func readingTheChatOnThePhoneTellsTheMacItWasSeen() async throws {
-        let mac = Mac()
+    func openChat(_ mac: Mac) async throws -> (AcpmuxHub, AgentChatStore) {
         let link = Self.link(mac)
         let hub = AcpmuxHub()
-        defer { withExtendedLifetime(hub) {} }
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
         let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: Self.summary))
         await settle { store.turns.first?.answerMarkdown == "hello there" }
         #expect(store.turns.first?.answerMarkdown == "hello there")
+        return (hub, store)
+    }
+
+    @Test func readingTheChatOnThePhoneTellsTheMacItWasSeen() async throws {
+        let mac = Mac()
+        let (hub, store) = try await openChat(mac)
+        defer { withExtendedLifetime(hub) {} }
 
         // Open but not read (the app in the background, or the person scrolled up): nothing seen.
         for _ in 0..<300 { await Task.yield() }
         #expect(mac.seen.isEmpty, "a chat the person does not read is not marked seen")
 
         // The person reads it: the Mac hears the newest record the phone shows.
-        store.reading = true
+        store.setReading(true, by: "view")
+        #expect(store.reading)
         await settle { !mac.seen.isEmpty }
         #expect(mac.seen.map(\.session) == ["s1"])
         #expect(mac.seen.map(\.seq) == [4])
 
         // Still reading with nothing new: no second call.
-        store.reading = false
-        store.reading = true
+        store.setReading(false, by: "view")
+        store.setReading(true, by: "view")
         for _ in 0..<300 { await Task.yield() }
         #expect(mac.seen.count == 1, "the same seq is told once")
+    }
+
+    /// A record that arrives while the last `_acpmux/seen` is on its way is told after it, while
+    /// the person still reads.
+    @Test func aRecordReadWhileASeenIsOnItsWayGoesAfterIt() async throws {
+        let mac = Mac(newRecordDuringFirstSeen: true)
+        let (hub, store) = try await openChat(mac)
+        defer { withExtendedLifetime(hub) {} }
+        store.setReading(true, by: "view")
+        await settle { mac.seen.count == 2 }
+        #expect(mac.seen.map(\.seq) == [4, 5])
+    }
+
+    /// The person stops reading (scrolls up, leaves, the app goes to the background) while a
+    /// `_acpmux/seen` is on its way: what arrives after that is not marked seen.
+    @Test func recordsAfterThePersonStopsReadingAreNotSeen() async throws {
+        let mac = Mac(newRecordDuringFirstSeen: true)
+        let (hub, store) = try await openChat(mac)
+        defer { withExtendedLifetime(hub) {} }
+        store.setReading(true, by: "view")
+        store.setReading(false, by: "view")
+        await settle { store.turns.first?.answerMarkdown == "hello there!" }
+        for _ in 0..<300 { await Task.yield() }
+        #expect(store.turns.first?.answerMarkdown == "hello there!")
+        #expect(mac.seen.map(\.seq) == [4], "seq 5 came after the person stopped reading")
+    }
+
+    /// The Mac refuses `_acpmux/seen`: the phone does not ask again for the same seq.
+    @Test func aRefusalIsNotAskedAgain() async throws {
+        let mac = Mac(refuses: true)
+        let (hub, store) = try await openChat(mac)
+        defer { withExtendedLifetime(hub) {} }
+        store.setReading(true, by: "view")
+        await settle { !mac.seen.isEmpty }
+        for _ in 0..<300 { await Task.yield() }
+        store.setReading(false, by: "view")
+        store.setReading(true, by: "view")
+        for _ in 0..<300 { await Task.yield() }
+        #expect(mac.seen.map(\.seq) == [4])
+    }
+
+    /// Two views show one chat: it is read while either one reads it. A view that moves to
+    /// another store stops reading the first one.
+    @Test func readersAreCountedPerView() async throws {
+        let mac = Mac()
+        let (hub, store) = try await openChat(mac)
+        defer { withExtendedLifetime(hub) {} }
+        store.setReading(true, by: "window 1")
+        store.setReading(true, by: "window 2")
+        store.setReading(false, by: "window 2")
+        #expect(store.reading, "window 1 still reads it")
+        store.setReading(false, by: "window 1")
+        #expect(!store.reading)
+
+        let other = AgentChatStore(source: DisconnectedAgentSource(summary: Self.summary))
+        let reader = ChatReader()
+        reader.show(store, reading: true)
+        #expect(store.reading)
+        reader.show(other, reading: true)
+        #expect(!store.reading, "the view moved to another chat")
+        #expect(other.reading)
+    }
+
+    /// When a chat counts as read: on screen, the page the person looks at, the app active and
+    /// the view at its newest row; a terminal's hidden chat face never.
+    @Test func whenAChatCountsAsRead() {
+        #expect(ChatReader.reads(onScreen: true, active: true, following: true, faceHidden: false, pageAway: false))
+        #expect(!ChatReader.reads(onScreen: false, active: true, following: true, faceHidden: false, pageAway: false))
+        #expect(!ChatReader.reads(onScreen: true, active: false, following: true, faceHidden: false, pageAway: false))
+        #expect(!ChatReader.reads(onScreen: true, active: true, following: false, faceHidden: false, pageAway: false))
+        #expect(!ChatReader.reads(onScreen: true, active: true, following: true, faceHidden: true, pageAway: false))
+        #expect(!ChatReader.reads(onScreen: true, active: true, following: true, faceHidden: false, pageAway: true))
     }
 }
