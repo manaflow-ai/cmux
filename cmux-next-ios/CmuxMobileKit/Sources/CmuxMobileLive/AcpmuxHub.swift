@@ -1699,7 +1699,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             guard let self else { return }
             self.seenInFlight = false
             guard epoch == self.seenEpoch else { return }
-            if told { self.seenSent = max(self.seenSent, seq) }
+            if told {
+                self.seenSent = max(self.seenSent, seq)
+                log.info("seen \(sessionID, privacy: .public) through \(seq, privacy: .public)")
+            }
             let waiting = self.seenWaiting
             self.seenWaiting = 0
             if told, !self.seenUnsupported, waiting > self.seenSent { self.sendSeen(waiting) }

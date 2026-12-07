@@ -772,6 +772,11 @@ def main():
     size_yield = (os.environ.get("CMUX_PAIR_E2E_SIZE_YIELD") == "1"
                   or commit_trailer("Pair-E2E-Size-Yield") == "1")
     size_yield_ok = not size_yield
+    # The read-on-phone leg (`Pair-E2E-Read-On-Phone: 1` or CMUX_PAIR_E2E_READ_ON_PHONE=1; needs `--sign-in agent`):
+    # a reply the Mac never showed, read on the phone, draws no "new since" line when the Mac comes back.
+    read_on_phone = (os.environ.get("CMUX_PAIR_E2E_READ_ON_PHONE") == "1"
+                     or commit_trailer("Pair-E2E-Read-On-Phone") == "1")
+    read_on_phone_ok = not read_on_phone
     reconnect_ok = not drops
     flaps_ok = not a.flaps
     # The commit's Pair-E2E-Screens: 1 trailer turns the leg on (cmux-next-ios-sim.sh and the controller's
@@ -1009,6 +1014,13 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     size_yield_ok = False
                     note(f"- size-yield: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            if read_on_phone and paired:
+                try:
+                    read_on_phone_ok = read_on_phone_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc,
+                                                         a.out, phone_shot, note)
+                except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
+                    read_on_phone_ok = False
+                    note(f"- read-on-phone: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if open_live_runs and paired:
                 try:
                     live_ok = open_live_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc, a.out,
@@ -1074,6 +1086,11 @@ def main():
              f"{'PASS' if restart_ok else 'FAIL'}")
     if size_yield:
         note(f"- size-yield: {'PASS' if size_yield_ok else 'FAIL'}")
+    if read_on_phone:
+        note(f"- read-on-phone: {'PASS' if read_on_phone_ok else 'FAIL'}")
+        # Like open-live, it judges pairing and its own leg; the other legs are reported, not required.
+        if not open_live_runs:
+            return 0 if paired and read_on_phone_ok else 1
     if open_live_runs:
         # open-live judges pairing and its own leg; the other legs are reported, not required.
         return 0 if paired and live_ok else 1
@@ -1784,6 +1801,112 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
                    "duress": "each launch opens while the linked chat streams a long Claude reply "
                              "(checked on the phone at its frame and on the Mac after it)"}, f, indent=1)
     note("- open-live: video open-live.mp4, numbers open-live.json")
+    return ok
+
+
+SINCE_STATE = """(() => { const el = document.querySelector('.cv-since'); if (!el) return 'none';
+  return { shown: el.hasAttribute('data-shown'), words: (el.innerText || '').replace(/\\s+/g, ' ').trim() }; })()"""
+PHONE_SEEN = re.compile(r"seen (\S+) through (\d+)")
+
+
+def _page_eval(rpc, expr):
+    """`expr` in the Mac's agent page (its CEF devtools), or None."""
+    for p in (rpc("debug.cef_pages", timeout=30) or {}).get("pages") or []:
+        if not str(p.get("origin", "")).startswith("cmux-page://cmux.agent"):
+            continue
+        r = rpc("debug.cef_page_devtools", {"browser": p["browser"], "method": "Runtime.evaluate",
+                                            "params": {"expression": expr, "returnByValue": True}}, timeout=40)
+        try:
+            value = (json.loads((r or {}).get("result") or "{}").get("result") or {}).get("value")
+        except (TypeError, ValueError):
+            value = None
+        if value is not None:
+            return value
+    return None
+
+
+def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, phone_shot, note):
+    """A reply the Mac never showed is read on the phone; then the Mac comes back to the chat. The phone tells
+    the Mac's acpmux it saw it (`_acpmux/seen`), so the Mac's `_acpmux/view` answer on return names no turns
+    since (`lastReturn`) and the page draws no "New since you looked" line. Before the fix the phone sent no
+    seen, and the Mac drew the line over what was read on the phone. Evidence: the phone's `seen ... through`
+    log line, the page's view answers (acp_log), its since-line state, and both screens."""
+    def pane(action, **params):
+        r = rpc("debug.agent_pane", dict({k: v for k, v in params.items() if v is not None}, action=action), timeout=40)
+        if isinstance(r, dict) and isinstance(r.get("result"), str):
+            try:
+                r = dict(r, result=json.loads(r["result"]))
+            except ValueError:
+                pass
+        return r
+
+    def mac_shot(name):
+        path = os.path.join(out, "screens", f"{name}.png")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        r = rpc("debug.window_snapshot", {"path": path}, timeout=60)
+        return f"screens/{name}.png" if isinstance(r, dict) and not r.get("error") else f"no Mac snapshot ({r})"
+
+    before = {t.get("id") for _, t in _conversation_tabs(rpc("snapshot.get"))}
+    rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
+    rpc("action.run", {"action": "palette.newAgentChat", "args": {}, "focus": True, "origin": "script"})
+    found = wait_for(lambda: next(((p, t) for p, t in _conversation_tabs(rpc("snapshot.get"))
+                                   if t.get("id") not in before), None), 30, every=1)
+    if not found:
+        note("- read-on-phone: no new agent chat on the Mac in 30 s -> FAIL")
+        return False
+    chat_pane, tab = found
+    pane_id, link_id = chat_pane.get("id"), _tab_link_id(tab)
+    pane("new_chat", pane=pane_id, harness="claude")
+
+    def chat():
+        r = pane("chat_state", pane=pane_id)
+        st = r.get("result") if isinstance(r, dict) and isinstance(r.get("result"), dict) else r
+        return st if isinstance(st, dict) else {}
+
+    def at_rest(st):
+        return (st.get("lastAssistant") or {}).get("text") and not st.get("isWorking") \
+            and not (st.get("lastAssistant") or {}).get("streaming")
+
+    wait_for(lambda: chat().get("connection"), 60, every=1)
+    pane("send_prompt", pane=pane_id, text="Reply with the single word ready.")
+    if not wait_for(lambda: at_rest(chat()), 120, every=1) or not link_id:
+        note(f"- read-on-phone: first reply not at rest in 120 s (link id {'yes' if link_id else 'NO'}) -> FAIL")
+        return False
+    # The Mac's person goes to another workspace; the next reply arrives while the Mac does not show the chat.
+    pane("send_prompt", pane=pane_id, text="Reply with three short lines about tea.")
+    rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
+    if not wait_for(lambda: at_rest(chat()) and "tea" in str((chat().get("lastAssistant") or {}).get("text", "")).lower(),
+                    120, every=1):
+        note("- read-on-phone: the second reply did not finish in 120 s -> FAIL")
+        return False
+    # The phone opens the chat (as a tapped link does) and reads it at its newest row.
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+    since = time.monotonic()
+    env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link_id}")
+    subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
+    shown = phone_log.wait_at(LATEST_OUTPUT, 60, since=since)
+    seen = phone_log.wait_at(PHONE_SEEN, 20, since=since)
+    phone = phone_shot("read-on-phone-1-phone-reads")
+    note(f"- read-on-phone: phone opened the chat ({'latest line on screen' if shown else 'NO latest-line mark'}); "
+         f"seen sent: {seen[1].group(0) if seen else 'none in 20 s'}; {phone}")
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+    # The Mac comes back to the chat.
+    marker = len(((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or [])
+    rpc("action.run", {"action": "tab.focus", "origin": "script", "focus": True, "target": f"tab:{tab.get('id')}",
+                       "args": {}}, timeout=60)
+    time.sleep(3)  # the page's return: its view call, answer and line fade-in (no completion signal to wait on)
+    line = _page_eval(rpc, SINCE_STATE)
+    entries = ((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or []
+    views = [redact(str(e.get("text") or ""))[:300] for e in entries[marker:]
+             if "_acpmux/view" in str(e.get("method") or "") or "lastReturn" in str(e.get("text") or "")]
+    mac = mac_shot("read-on-phone-2-mac-returns")
+    drawn = isinstance(line, dict) and bool(line.get("shown"))
+    ok = bool(seen) and not drawn
+    with open(os.path.join(out, "read-on-phone.json"), "w") as f:
+        json.dump({"phone_seen": seen[1].group(0) if seen else None, "since_line": line, "view_traffic": views,
+                   "phone_shot": phone, "mac_shot": mac, "pass": ok}, f, indent=1)
+    note(f"- read-on-phone: Mac back on the chat: since line {json.dumps(line)[:160]}; view traffic "
+         f"{json.dumps(views)[:400]}; {mac} -> {'PASS' if ok else 'FAIL'}")
     return ok
 
 
