@@ -18,8 +18,9 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
     }
 
     /// Whether AutoCloud is on (`cloud.autoCloud`, Settings > Machines); a missing or non-boolean value is off.
+    /// AutoCloud is gated behind `labs.autoCloud` until launch: with that flag off, `cloud.autoCloud` reads as off.
     public func autoCloud(in root: JSONValue) -> Bool {
-        root.value(at: Self.autoCloudPath)?.boolValue ?? Self.autoCloudDefault
+        CmuxConfigSnapshot.autoCloudLab(in: root) && (root.value(at: Self.autoCloudPath)?.boolValue ?? Self.autoCloudDefault)
     }
 
     /// Whether a Cloud chat saves a whole-machine checkpoint between turns (`cloud.turnCheckpoints`);
@@ -28,7 +29,7 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         root.value(at: Self.turnCheckpointsPath)?.boolValue ?? Self.turnCheckpointsDefault
     }
 
-    /// Whether a Cloud start carries this Mac's GitHub CLI login to the person's own machine: on unless the person's
+    /// Whether a Cloud start carries this Mac's GitHub login (gh's, else git's saved GitHub token, cmux#73991) to the person's own machine: on unless the person's
     /// file turns it off, or an administrator's policy does (cmux#66109: the person's own login is how a Cloud machine's
     /// git pushes and gh opens pull requests; the cmux GitHub App stays the fallback). Only the person's file can turn
     /// it on: a policy's `true` never reaches `effective` (cmux-config `limit_github_login_policy`).

@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import CmuxConversationCore
 import CmuxConversationGeometry
+import CmuxSpinner
 import CoreImage
 import UIKit
 
@@ -437,6 +438,10 @@ final class TypingIndicatorView: UIView {
     private let dotsContainer = CALayer()
     private let replicator = CAReplicatorLayer()
     private let dot = CALayer()
+    /// The agent-thinking role's style when its DEV switch (`ui.spinner.thinking`) picks another than
+    /// the dots: drawn in the bubble in their place. Nil for the dots, Messages' own.
+    private let spinner: CmuxSpinnerView? = CmuxSpinnerStyle.current(for: .thinking) == .dots
+        ? nil : CmuxSpinnerView(side: 20, role: .thinking)
 
     static let bubbleSize = CGSize(width: 57.5, height: 35)
     // Circle frames relative to the bubble's origin (CKTypingIndicatorPunchOutLayer).
@@ -470,6 +475,11 @@ final class TypingIndicatorView: UIView {
         replicator.addSublayer(dot)
         dotsContainer.addSublayer(replicator)
         bubble.layer.addSublayer(dotsContainer)
+        if let spinner {
+            replicator.isHidden = true
+            spinner.hidesWhenStopped = false
+            bubble.addSubview(spinner)
+        }
         updateColors()
     }
 
@@ -496,6 +506,7 @@ final class TypingIndicatorView: UIView {
         let dotsWidth = Self.dotDiameter + 2 * Self.dotSpacing
         replicator.frame = CGRect(x: (Self.bubbleSize.width - dotsWidth) / 2, y: (Self.bubbleSize.height - Self.dotDiameter) / 2, width: dotsWidth, height: Self.dotDiameter)
         CATransaction.commit()
+        spinner?.frame = CGRect(x: (Self.bubbleSize.width - 20) / 2, y: (Self.bubbleSize.height - 20) / 2, width: 20, height: 20)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -505,6 +516,7 @@ final class TypingIndicatorView: UIView {
 
     private func updateColors() {
         dot.backgroundColor = UIColor.label.resolvedColor(with: traitCollection).cgColor
+        spinner?.color = .secondaryLabel
     }
 
     override func didMoveToWindow() {
@@ -528,6 +540,7 @@ final class TypingIndicatorView: UIView {
     /// Starts the dots and the breathing pulse; idempotent (cells call it on
     /// every configure, and batch updates strip layer animations).
     func startAnimating() {
+        spinner?.startAnimating()
         if dot.animation(forKey: "dot") == nil {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -624,6 +637,7 @@ final class TypingIndicatorView: UIView {
     }
 
     func stopAnimating() {
+        spinner?.stopAnimating()
         dot.removeAllAnimations()
         for part in parts { part.view.layer.removeAllAnimations() }
     }

@@ -884,6 +884,19 @@ impl<H: Http> CloudClient<H> {
         super::machine_request::reply_for(&answer)
     }
 
+    /// `cmux machine resize` as this machine's `vm` install (`machine_resize.rs`, checked before
+    /// it gets here): the op names this machine, never the caller's.
+    pub fn machine_resize(
+        &mut self,
+        ask: &super::machine_resize::ResizeAsk,
+        usage: Option<super::machine_resize::Usage>,
+        now_wall_ms: u64,
+    ) -> Value {
+        let request = super::machine_resize::request(ask, &self.bound.machine, usage);
+        let answer = self.op(&request, now_wall_ms);
+        super::machine_resize::reply_for(&answer)
+    }
+
     /// `cmux machine keep-warm` as this machine's `vm` install (`keep_warm.rs`, checked before it
     /// gets here): the op names this machine, never the caller's.
     pub fn machine_keep_warm(

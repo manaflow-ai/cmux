@@ -585,6 +585,23 @@ fn a_cold_machine_still_booting_at_the_bound_is_waited_on_and_starts_at_110_s() 
     assert_eq!(spent, Duration::from_secs(5) + Duration::from_secs(110), "{spent:?}");
 }
 
+/// Production 2026-12-01 (cloud-first-connect, 9 of 9 runs on a NIGHTLY): a create through our API took up to 198 s,
+/// and the run gave up on (and deleted) every machine still on its way at 180 s. Leo: "normal cloud working is the
+/// gate to launch". A machine whose create lands at 198 s and whose start answers at 240 s is waited on and kept.
+#[test]
+fn a_create_that_lands_at_198_s_is_waited_on_and_the_chat_starts_on_it() {
+    let mut answers = vec![signed_in(), started()];
+    answers.extend(std::iter::repeat_n(listed_booting(None), 8));
+    answers.extend(std::iter::repeat_n(listed_booting(Some("provisioning")), 3));
+    let mut fake = Fake::new(answers);
+    fake.slow.push((1, Duration::from_secs(240)));
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["machine_id"], "vm-1");
+    assert_eq!(starts(&fake), 1, "no second machine: {:?}", fake.ran);
+    assert!(!fake.ran.iter().any(|step| step.get(1).map(String::as_str) == Some("kill-machine")));
+    assert!(answer["fresh_retry"].is_null(), "{answer}");
+}
+
 /// A machine that boots and then never connects (the 11-17 hang, on a cold machine) is still given up: once it runs
 /// it has [`UP_BOUND`], and the whole start never goes past [`COLD_BOUND`].
 #[test]
@@ -684,7 +701,7 @@ fn a_machine_the_app_is_deleting_at_the_bound_answers_the_apps_reason_not_stuck(
 #[test]
 fn a_machine_that_never_finishes_booting_is_given_up_at_the_cold_bound() {
     let mut answers = vec![signed_in(), not_connected("chat-fresh", "vm-cold")];
-    answers.extend(std::iter::repeat_n(listed_booting(None), 6));
+    answers.extend(std::iter::repeat_n(listed_booting(None), 14));
     answers.extend([listed_stuck("vm-cold"), ok(json!({"deleted": true})), signed_in(), started()]);
     let mut fake = Fake::new(answers);
     fake.slow.push((1, Duration::from_secs(400)));
@@ -700,8 +717,8 @@ fn a_machine_that_never_finishes_booting_is_given_up_at_the_cold_bound() {
         .take_while(|step| step.get(1).map(String::as_str) != Some("kill-machine"))
         .filter(|step| step.get(1).map(String::as_str) == Some("list-machines"))
         .count();
-    // The run's first list, the reads at 90, 105, ..., 165 s after the start (each 5 s, then 10 s on), the release's.
-    assert_eq!(reads, 1 + 6 + 1, "{:?}", fake.ran);
+    // The run's first list, the reads at 90, 105, ..., 285 s after the start (each 5 s, then 10 s on), the release's.
+    assert_eq!(reads, 1 + 14 + 1, "{:?}", fake.ran);
     let spent = fake.clock.saturating_duration_since(began);
     assert_eq!(spent, Duration::from_secs(5) + COLD_BOUND + Duration::from_secs(20), "{spent:?}");
 }
@@ -743,7 +760,7 @@ fn an_unread_list_at_the_bound_is_read_again_and_the_start_lands_on_its_machine(
 #[test]
 fn a_list_unread_to_the_cold_bound_is_given_up_there() {
     let mut answers = vec![signed_in(), not_connected("chat-fresh", "vm-cold")];
-    answers.extend(std::iter::repeat_n(list_unread("loading"), 6));
+    answers.extend(std::iter::repeat_n(list_unread("loading"), 14));
     answers.extend([listed_stuck("vm-cold"), ok(json!({"deleted": true})), signed_in(), started()]);
     let mut fake = Fake::new(answers);
     fake.slow.push((1, Duration::from_secs(400)));
