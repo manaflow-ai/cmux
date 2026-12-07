@@ -48,10 +48,9 @@ pub(super) const URGENT_STEER_NOTE: &str = "[acpmux urgent-steer] This message c
 
 /// Whether an inbox notice's provenance carries a blocker in any of its threads.
 pub(super) fn carries_blocker(provenance: Option<&Value>) -> bool {
-    provenance
-        .and_then(|p| p.get("threads"))
-        .and_then(Value::as_array)
-        .is_some_and(|threads| threads.iter().any(|t| t.get("blocker").and_then(Value::as_bool) == Some(true)))
+    provenance.and_then(|p| p.get("threads")).and_then(Value::as_array).is_some_and(|threads| {
+        threads.iter().any(|t| t.get("blocker").and_then(Value::as_bool) == Some(true))
+    })
 }
 
 /// The calls a `FOREGROUND_WORK` answer lists as still running in the foreground: a shell or a

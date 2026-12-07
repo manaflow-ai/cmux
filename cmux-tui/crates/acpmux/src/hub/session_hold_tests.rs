@@ -330,3 +330,40 @@ fn thaw_rank_follows_the_first_matching_entry() {
     assert_eq!(hold.thaw_rank("lane-7", ""), 1);
     assert_eq!(hold.thaw_rank("other", ""), 2);
 }
+
+/// A stopped chat stays stopped: held at its stop, a notice reopens nothing, and opening it in
+/// the app keeps the hold (2026-12-07: six stopped cosmic-gray chats ran again within the hour).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stopped_chat_stays_stopped() {
+    let (hub, s) = chat().await;
+    hub.kill(&s, false).await.unwrap();
+    hub.hold_stopped(&s).await;
+    assert!(hub.session_held(&s));
+    hub.release_session_hold_for_view(&s);
+    assert!(hub.session_held(&s), "opening a stopped chat lifted its hold");
+    let receipt = hub.prompt_with(&s, text("merged"), "test", false, notice_opts("n-s")).await;
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt.pointer("/_meta/acpmux/sessionHeld"), Some(&json!(true)), "{receipt}");
+    assert_eq!(s.status(), SessionStatus::Closed, "a notice reopened a stopped chat");
+    assert_eq!(kinds(&hub, &s, "reopened"), 0);
+}
+
+/// Opening an open held chat in the app still lifts its hold, as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn opening_an_open_held_chat_releases_it() {
+    let (hub, s) = chat().await;
+    hub.set_session_hold(&s, true).await.unwrap();
+    hub.release_session_hold_for_view(&s);
+    assert!(!hub.session_held(&s));
+}
+
+/// A warm starts no stopped chat: `_acpmux/warm` reopened one a second after its stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_warm_starts_no_stopped_chat() {
+    let (hub, s) = chat().await;
+    hub.kill(&s, false).await.unwrap();
+    hub.hold_stopped(&s).await;
+    let warmed = hub.warm_sessions(&[s.id.clone()], 4, false, true).await;
+    assert!(warmed.is_empty(), "{warmed:?}");
+    assert_eq!(s.status(), SessionStatus::Closed, "a warm reopened a stopped chat");
+}

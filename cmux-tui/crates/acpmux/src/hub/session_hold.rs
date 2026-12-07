@@ -17,6 +17,8 @@
 //!   waits out a usage limit (`after_turn`) is refused.
 //! - Nor does a daemon start run what a held chat's log left queued (`resume_restored`): it waits
 //!   in place, as in a protected folder (`protected_hold.rs`).
+//! - A stop holds the chat (`hold_stopped`): a stopped chat stays stopped until its person's
+//!   prompt or `session release`; opening a stopped chat in the app keeps its hold.
 //! - What wakes it: the person's own prompt, the person opening the chat in the app (a visible
 //!   attach or view from the app or a proven person connection), or `session release`. Each lifts
 //!   the hold (`release`), so the chat then runs as any other; under a fleet hold it is marked
@@ -33,6 +35,7 @@
 
 use super::*;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 /// The tag on a held chat: [`HELD`], or [`RELEASED`] for one let go under a fleet hold.
 pub const TAG: &str = "acpmux.sessionHold";
@@ -273,6 +276,32 @@ impl Hub {
             self.resume_restored(std::slice::from_ref(session));
         }
         Ok(answer)
+    }
+
+    /// A stopped chat stays stopped: `acpmux session stop` (or the app's Stop) holds it, so no
+    /// agent's message, tool notice, peer relay or background task's end reopens it. Only the
+    /// person's own prompt or `session release` runs it again. Leo, 2026-12-07 08:15Z: "hmm we may
+    /// have too many sessions right now on my machine. im running out of cpu!" Of 20 chats
+    /// stopped at 08:20Z, six were running again by 10:00Z: a bounce notice, a peer's FIRE relay
+    /// and the chat's own watch each reopened a closed chat, and claude-sr2-coord-old was
+    /// reopened at 10:16Z by a huge-blue notice 15 minutes after its third stop.
+    pub(crate) async fn hold_stopped(self: &Arc<Self>, session: &Arc<Session>) {
+        if session.status() != SessionStatus::Closed || session.purged.load(Ordering::SeqCst) {
+            return;
+        }
+        let _ = self.set_session_hold(session, true).await;
+    }
+
+    /// The person opened `session` in the app (an attach or view): an open chat's hold lifts, as
+    /// with their prompt. A stopped one keeps it: reading a stopped chat is no ask to run it, and
+    /// lifting it let the next notice reopen the chat (2026-12-07 08:32-08:43Z: six stopped
+    /// goal and wave chats on cosmic-gray were opened in the app, released, and reopened by
+    /// their own watches and notices within minutes). Their prompt still lifts it.
+    pub(crate) fn release_session_hold_for_view(self: &Arc<Self>, session: &Arc<Session>) {
+        if session.status() == SessionStatus::Closed {
+            return;
+        }
+        self.release_session_hold_for_person(session);
     }
 
     /// The person asked for `session` (their prompt, or opened it in the app): a hold lifts.
