@@ -16,20 +16,22 @@ nonisolated struct RustSidebarSections: Encodable {
 
     var old: [Section], new: [Section]
 
-    /// The request for `op` over `old` and `new`; equal values get equal keys (a dictionary on `==`, no hash compare).
+    /// The request for `op` over `old` and `new`; equal values get equal keys. A node is found under its id and
+    /// compared (``ExactKeys``), never hashed by its whole value; the few shells are keyed by a dictionary.
     init(old: [SidebarSection], new: [SidebarSection]) {
-        var nodeKeys: [SidebarNode: Int] = [:], shellKeys: [SidebarSection: Int] = [:]
-        func key<Value: Hashable>(_ value: Value, _ keys: inout [Value: Int]) -> String {
-            let key = keys[value] ?? keys.count
-            keys[value] = key
+        var nodeKeys = ExactKeys<SidebarNode>(), shellKeys: [SidebarSection: Int] = [:]
+        func shellKey(_ shell: SidebarSection) -> String {
+            let key = shellKeys[shell] ?? shellKeys.count
+            shellKeys[shell] = key
             return String(key)
         }
         func skeleton(_ section: SidebarSection) -> Section {
             var shell = section
             shell.nodes = []
-            return Section(id: "", key: key(shell, &shellKeys), nodes: section.nodes.map { node in
-                if case let .workspace(ws) = node { Node(workspace: .init(id: ws.id.rawValue, key: key(node, &nodeKeys))) }
-                else { Node(item: .init(id: "", key: key(node, &nodeKeys))) }
+            return Section(id: "", key: shellKey(shell), nodes: section.nodes.map { node in
+                let key = String(nodeKeys.key(node))
+                if case let .workspace(ws) = node { return Node(workspace: .init(id: ws.id.rawValue, key: key)) }
+                return Node(item: .init(id: "", key: key))
             })
         }
         let stub = Section(id: "", key: "same")
