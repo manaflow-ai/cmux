@@ -721,6 +721,7 @@ def run(arm, entries, out: dict, rounds: int):
         for name in KINDS:
             out["not_created"][name] = f"the bench workspace {arm.bench_ws} is no longer in the session: nothing to make it in"
         out["not_created"].update(NOT_RUN)
+        arm.say(f"kinds: NOT RUN: the bench workspace {arm.bench_ws} is no longer in the session")
         return
     files = session.files()
     steps = [

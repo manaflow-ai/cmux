@@ -675,8 +675,9 @@ class Arm:
             if close and not row["create"].get("error"):  # nothing was made: a close would take the bench pane itself
                 row["close"] = self.one_action(f"structure {name} close", lambda i, close=close: self.act(close), rounds)
             for ref in made_ws:
-                self.act("goToWorkspace", workspace=ref)
-                self.act("closeWorkspace", confirm=True)
+                # By target: a workspace that went with its window is refused, where the focused one (the bench
+                # workspace) would be closed in its place.
+                self.act("closeWorkspace", target=f"workspace:{ref}", focus=False, confirm=True)
             self.act("goToWorkspace", workspace=self.bench_ws)
             time.sleep(1)
             row["correct"] = self.shape() == before
