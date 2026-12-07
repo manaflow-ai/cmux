@@ -531,9 +531,11 @@ try:
             seen[name] = p and {"at": [round(p["x"]), round(p["y"])], "role": p.get("role"), "reply": bool(press(p))}
             return bool(p)
 
-        def enter(anchor, label, value, name):
+        def enter(anchor, label, value, name, field_id):
             # Click the field, then type into it as a person does (a value set through AX fires no input event).
+            # Keys go only once the field has the focus: a key sent first was lost ("ttp://..." for "http://...").
             if tap(anchor, f"field:{label}", name):
+                seen[name]["focused"] = bool(wait(lambda: ax("focused", field_id), 5))
                 for c in value:
                     rpc("debug.key", {"key": c})
 
@@ -550,15 +552,15 @@ try:
         tap("", "elf-hosted", "self_hosted")
         wait(lambda: ax("has", "Server URL"), 10)
         dump("2-server")
-        enter("", "Server URL", opts.bitwarden_server, "server_url")
+        enter("", "Server URL", opts.bitwarden_server, "server_url", "base_url")
         tap("Server URL", "Save", "save")
         wait(lambda: not ax("has", "Server URL") and ax("has", "Email"), 15)
         dump("3-email")
-        enter("", "Email", account["email"], "email")
+        enter("", "Email", account["email"], "email", "email")
         tap("Email", "Continue", "continue")
         seen["password_shown"] = bool(wait(lambda: ax("has", "Master password"), 30))
         dump("4-password")
-        enter("", "Master password", account["password"], "password")
+        enter("", "Master password", account["password"], "password", "masterPassword")
         tap("Master password", "Log in", "submit")
         # Signed in: the master password field is gone (the vault, or a page after it, shows).
         seen["signed_in"] = seen["login_shown"] and seen["password_shown"] and bool(

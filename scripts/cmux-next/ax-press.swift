@@ -9,6 +9,7 @@
 //   ax-press PID frame ANCHOR [field:]LABEL   prints {"x":..,"y":..} the center, in its window's top-left points, of the
 //                                             first element after ANCHOR whose text contains LABEL (for a real click:
 //                                             a Chromium page in the window's tree does not act on AXPress)
+//   ax-press PID focused TEXT                 exit 0 when the focused element's text contains TEXT
 //   ax-press PID set ANCHOR LABEL             focuses the first text field after ANCHOR whose text or placeholder contains
 //                                             LABEL and sets its value to $AX_VALUE (read from the environment, so a test
 //                                             account's password is never in the process list)
@@ -131,6 +132,13 @@ case "frame" where args.count >= 5:
           let origin = point(win as! AXUIElement, "AXPosition")
     else { print("notfound anchored=\(anchored) visited=\(visited)"); exit(1) }
     print("{\"x\": \(at.x - origin.x + sz.width / 2), \"y\": \(at.y - origin.y + sz.height / 2), \"role\": \"\(str(target, "AXRole"))\"}")
+case "focused" where args.count >= 4:
+    // Exit 0 when the app's focused element's text contains TEXT (a field takes keys only once it has the focus).
+    var f: CFTypeRef?
+    let ok = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &f) == .success
+    let t = ok && f != nil && CFGetTypeID(f!) == AXUIElementGetTypeID() ? text(f as! AXUIElement) : ""
+    print(t.isEmpty ? "none" : String(t.prefix(120)))
+    exit(t.contains(args[3]) ? 0 : 1)
 case "has" where args.count >= 4:
     let needle = args[3]
     let found = walk(app, 0) { e, _ in text(e).contains(needle) }
