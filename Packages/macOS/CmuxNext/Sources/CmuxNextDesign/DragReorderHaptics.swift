@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 
 /// The trackpad tick a drag-to-reorder gives as the rows shift under the pointer (Arc's sidebar
 /// does the same): one `NSHapticFeedbackManager` tap each time the live drop position moves to a
@@ -16,15 +16,15 @@ import AppKit
 public struct DragReorderHaptics<Slot: Hashable> {
     /// Which tap a slot change plays: `.alignment` for a plain move past a row (the default),
     /// `.levelChange` when the target changes depth (into or out of a group or section).
-    public typealias PatternFor = (_ previous: Slot, _ next: Slot) -> NSHapticFeedbackManager.FeedbackPattern
+    public typealias PatternFor = @MainActor (_ previous: Slot, _ next: Slot) -> NSHapticFeedbackManager.FeedbackPattern
 
     private var current: Slot?
     private let pattern: PatternFor
-    private let perform: (NSHapticFeedbackManager.FeedbackPattern) -> Void
+    private let perform: @MainActor (NSHapticFeedbackManager.FeedbackPattern) -> Void
 
     public init(
         pattern: @escaping PatternFor = { _, _ in .alignment },
-        perform: @escaping (NSHapticFeedbackManager.FeedbackPattern) -> Void = { $0.playForDragReorder() }
+        perform: @escaping @MainActor (NSHapticFeedbackManager.FeedbackPattern) -> Void = { $0.playForDragReorder() }
     ) {
         self.pattern = pattern
         self.perform = perform
