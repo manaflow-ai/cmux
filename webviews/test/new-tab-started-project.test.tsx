@@ -49,6 +49,9 @@ let window: JSDOM["window"];
 beforeAll(() => {
   window = new JSDOM("<!doctype html><div id=root></div>").window;
   Object.assign(window, {
+    // The folder menu's virtual list reads the window's frame clock.
+    requestAnimationFrame: (run: (time: number) => void) => setTimeout(() => run(0), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
     ResizeObserver: class {
       observe() {}
       unobserve() {}
@@ -277,10 +280,12 @@ test.each([
   await act(async () => {
     field.acpmuxMarkdownField!.focus();
     field.acpmuxMarkdownField!.type("check the working directory");
+  });
+  await act(async () =>
     field
       .querySelector("[contenteditable]")!
-      .dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-  });
+      .dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
+  );
   expect(starts).toHaveLength(1);
   expect(starts[0]).toMatchObject({ harness: "claude", peer });
   if (cwd) expect(starts[0]).toHaveProperty("cwd", cwd);
@@ -290,11 +295,6 @@ test.each([
 // Lucas 2026-11-27: "if the user selects a folder (without even sending), that should be the new default on the
 // next tab". A folder picked in the chip is the next New Tab's default before any send.
 test("a folder the person picks in the chip, with no send, is the next New Tab's default", async () => {
-  // The folder menu's virtual list reads the window's frame clock.
-  Object.assign(window, {
-    requestAnimationFrame: (run: (time: number) => void) => setTimeout(() => run(0), 0),
-    cancelAnimationFrame: (id: number) => clearTimeout(id),
-  });
   const { createRoot } = await import("react-dom/client");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   act(() => root?.unmount());
@@ -334,11 +334,6 @@ test("a folder the person picks in the chip, with no send, is the next New Tab's
 });
 
 test("a folder picked on a page whose chats start on another machine never becomes this Mac's default", async () => {
-  // The folder menu's virtual list reads the window's frame clock.
-  Object.assign(window, {
-    requestAnimationFrame: (run: (time: number) => void) => setTimeout(() => run(0), 0),
-    cancelAnimationFrame: (id: number) => clearTimeout(id),
-  });
   const { createRoot } = await import("react-dom/client");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   act(() => root?.unmount());
