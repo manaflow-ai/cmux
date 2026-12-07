@@ -175,6 +175,13 @@ The order of what it types:
 1. the resume command a person set for the terminal (`resume-command`);
 2. the agent session the cmux hooks saw (`claude --resume <id>` with its
    launcher, flags and account directory): richer than any report;
+   it runs by itself only when the agent was at work at the loss: working,
+   or idle, blocked or done for at most 60 s before it (the roster keeps
+   each terminal's last live state past the session end a kill causes).
+   An agent left idle longer gets the command typed without Return, so the
+   person decides (Lawrence, 2026-12-07: a crash brought back agents left
+   finished hours before, and they started work again). A user restart
+   (`restart-tab`) still runs it;
 3. **the OSC 7577 record** (new);
 4. the last command of a parked shell (typed without Return).
 

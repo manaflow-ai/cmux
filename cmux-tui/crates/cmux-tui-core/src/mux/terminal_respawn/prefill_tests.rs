@@ -87,13 +87,13 @@ fn a_wrapped_agent_resumes_through_its_launcher_and_runs() {
         agent: Some(("claude".into(), "abc-123".into())),
         agent_launch: Some(launch),
     };
-    let prefill = agent_prefill(&record, true).expect("a known agent resumes");
+    let prefill = agent_prefill(&record, true, None).expect("a known agent resumes");
     assert!(prefill.run, "it runs, with no Return to type");
     assert_eq!(
         prefill.input(&mut screen(PROMPT), true).as_deref(),
         Some("sr2 claude --resume abc-123 --dangerously-skip-permissions\r")
     );
-    assert_eq!(agent_prefill(&record, false), None, "Resume Agents After Restart off");
+    assert_eq!(agent_prefill(&record, false, None), None, "Resume Agents After Restart off");
 }
 
 /// A 60-column screen that received `bytes`.
@@ -258,5 +258,53 @@ fn an_agy_model_from_its_conversation_replaces_the_started_model_and_effort() {
     assert_eq!(
         resume_command_on("claude", "c1", None, Some("Gemini 4 Neon (High)")).as_deref(),
         Some("claude --resume c1")
+    );
+}
+
+/// Lawrence, 2026-12-07: a crash at 23:53 respawned agents he had left
+/// finished hours before, and each resumed and started work again. Only an
+/// agent at work at the loss (working, or idle/blocked/done within the
+/// grace) resumes by itself; any other gets its resume typed without
+/// Return, so the person decides.
+#[test]
+fn only_an_agent_at_work_when_its_terminal_was_lost_resumes_by_itself() {
+    let record = StoredRelaunch {
+        cwd: None,
+        kind: RelaunchKind::Shell,
+        shell_path: Some("/bin/zsh".into()),
+        program: None,
+        argv: None,
+        env: vec![],
+        agent: Some(("claude".into(), "abc-123".into())),
+        agent_launch: None,
+    };
+    let lost = 10_000_000;
+    let at = |state, since_ms| AgentAtLoss { state, since_ms, lost_at_ms: lost };
+    let runs = |at_loss| agent_prefill(&record, true, at_loss).expect("it is offered").run;
+
+    assert!(runs(Some(at(AgentState::Working, lost - 3_600_000))), "mid-turn at the loss");
+    assert!(runs(Some(at(AgentState::Idle, lost - 4_000))), "a turn that ended seconds before");
+    assert!(runs(None), "no report before the loss: as before");
+    for state in [AgentState::Idle, AgentState::Blocked, AgentState::Done] {
+        let prefill = agent_prefill(&record, true, Some(at(state, lost - 3 * 3_600_000)))
+            .expect("still offered");
+        assert!(!prefill.run, "{state:?} for hours: the person decides");
+        assert_eq!(
+            prefill.input(&mut screen(PROMPT), true).as_deref(),
+            Some("claude --resume abc-123"),
+            "typed without Return"
+        );
+    }
+    assert!(!runs(Some(at(AgentState::Idle, lost - RESUME_IDLE_GRACE_MS - 1))));
+    assert!(runs(Some(at(AgentState::Idle, lost - RESUME_IDLE_GRACE_MS))));
+}
+
+#[test]
+fn a_report_from_after_the_loss_says_nothing_of_the_agent_before() {
+    let lost = 10_000_000;
+    assert_eq!(AgentAtLoss::from_report(AgentState::Idle, lost + 5_000, lost + 5_000, lost), None);
+    assert_eq!(
+        AgentAtLoss::from_report(AgentState::Idle, 1_000, lost - 1, lost),
+        Some(AgentAtLoss { state: AgentState::Idle, since_ms: 1_000, lost_at_ms: lost })
     );
 }
