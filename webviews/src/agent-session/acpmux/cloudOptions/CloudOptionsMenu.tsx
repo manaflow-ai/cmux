@@ -23,6 +23,8 @@ import type { CloudOptionsPick, CloudOptionsState } from "./types";
 import "./cloudOptionsLock.css";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+/// Temporarily hidden until Settings exposes adding/managing MCP servers; keep McpSection and plumbing intact.
+const SHOW_MCP_SERVERS_SUBMENU: boolean = false;
 /// The Settings pages the app opens for the page by name (AgentPaneModel `settingsSections`), each with the
 /// `<scheme>://settings/<path>` the menu falls back to with no app.
 const SETTINGS_PATHS = {
@@ -100,6 +102,7 @@ export function CloudOptionsMenu({
 
   // The MCP section's "Manage" row: Settings > Integrations > Connections.
   useEffect(() => {
+    if (!SHOW_MCP_SERVERS_SUBMENU) return;
     setMcpSettingsOpener(() => openSettingsRef.current("connections"));
     return () => setMcpSettingsOpener(undefined);
   }, []);
@@ -217,13 +220,15 @@ export function CloudOptionsMenu({
               onOpenSetup={(environment) => openSettings("projects", environment)}
             />
           </Submenu>
-          <Submenu
-            className="acpmux-cloud-options-sub"
-            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
-            label={<SubmenuRowLabel icon="extension" label={t("cloudOptions.mcp.title")} />}
-          >
-            <McpSection {...section} bare />
-          </Submenu>
+          {SHOW_MCP_SERVERS_SUBMENU && (
+            <Submenu
+              className="acpmux-cloud-options-sub"
+              popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
+              label={<SubmenuRowLabel icon="extension" label={t("cloudOptions.mcp.title")} />}
+            >
+              <McpSection {...section} bare />
+            </Submenu>
+          )}
         </MenuPopup>
       </Menu>
     </span>

@@ -182,7 +182,7 @@ final class AgentPageChats {
             return await CloudMove.ownerAnswer(machine).vmKind == "owner" ? machine.machineID : nil
         }
         tabs.pageChats.cloudRepick = CloudStartChat.repickRunner(tabs, services: services)
-        tabs.pageChats.gitHub = .live(CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity)) { LinkRouter.shared.openGitHubConnect($0) }
+        tabs.pageChats.gitHub = .live(CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity), settings: services.settings) { LinkRouter.shared.openGitHubConnect($0) }
         let warmFolder: @MainActor (String) -> Void = { [weak services] folder in
             guard let services, !services.registry.disabledFeatures.contains(.cloud), services.cloud.mayCallCloud, services.cloud.isSignedIn,
                   !AgentPaneGitHubFolder.isRepository(folder),

@@ -96,7 +96,6 @@
 .github/workflows/ci-web.yml
 .github/workflows/ci.yml
 .github/workflows/classic-api-guard.yml
-.github/workflows/classic-frozen-guard.yml
 .github/workflows/classic-migration-staging.yml
 .github/workflows/cloud-capture-provision.yml
 .github/workflows/cloud-chat-proof.yml
@@ -124,7 +123,6 @@
 .github/workflows/cmux-next-closes-issues.yml
 .github/workflows/cmux-next-compile-preflight.yml
 .github/workflows/cmux-next-crash-class.yml
-.github/workflows/cmux-next-daemon-macos-shadow.yml
 .github/workflows/cmux-next-degenerate-lab.yml
 .github/workflows/cmux-next-dev-daily-dispatch.yml
 .github/workflows/cmux-next-dev-daily.yml
@@ -189,7 +187,6 @@
 .github/workflows/gateway-e2e.yml
 .github/workflows/git-mirror-bundle.yml
 .github/workflows/indexnow.yml
-.github/workflows/internal-token-staging.yml
 .github/workflows/ios-app-store.yml
 .github/workflows/ios-appstore-upload.yml
 .github/workflows/ios-beta-promote.yml
@@ -221,7 +218,6 @@
 .github/workflows/nightly-next-tick.yml
 .github/workflows/nightly-next-train.yml
 .github/workflows/nightly-next-verdict.yml
-.github/workflows/nightly-pr-build-record.yml
 .github/workflows/nightly-pr-build.yml
 .github/workflows/nightly-sign.yml
 .github/workflows/nightly-speed.yml
