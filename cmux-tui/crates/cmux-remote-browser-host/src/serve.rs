@@ -1292,6 +1292,8 @@ pub fn run(argv: &mut [*mut c_char], opts: Options) -> i32 {
         on_text_input: Some(on_text_input),
         on_dialog_dropped: Some(on_dialog_dropped),
         on_find_result: Some(on_find_result),
+        // RED STUB: the reader is wired in the next commit.
+        on_page_colors: None,
     };
     // SAFETY: argv, the strings and the callbacks outlive the call.
     unsafe {
