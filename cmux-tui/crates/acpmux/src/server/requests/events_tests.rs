@@ -424,13 +424,17 @@ fn a_page_cuts_an_oversized_tool_output_and_the_record_reads_whole_on_its_own() 
 /// each joined record names where its run starts, so the page before it reads from there.
 #[test]
 fn a_page_joins_a_streamed_replys_chunks_and_holds_the_turns_before_it() {
-    let store = MemoryStore::default();
-    let mut seq = 0u64;
+    let mut records: Vec<EventRecord> = Vec::new();
     let mut append = |dir: &str, kind: &str, msg: Value| {
-        seq += 1;
-        let rec =
-            EventRecord { seq, at: seq, dir: dir.into(), kind: kind.into(), msg, host_seq: None };
-        store.append("c", &rec).unwrap();
+        let seq = records.len() as u64 + 1;
+        records.push(EventRecord {
+            seq,
+            at: seq,
+            dir: dir.into(),
+            kind: kind.into(),
+            msg,
+            host_seq: None,
+        });
         seq
     };
     let chunk = |kind: &str, text: &str| {
@@ -464,6 +468,7 @@ fn a_page_joins_a_streamed_replys_chunks_and_holds_the_turns_before_it() {
     let short_prompt = append("mux", "user_message", json!({"turnId": "short", "text": "vgg"}));
     append("in", "agent_message_chunk", chunk("agent_message_chunk", "Done."));
     let end = append("mux", "turn_result", json!({"turnId": "short", "status": "completed"}));
+    let store = MemoryStore::default();
     let meta: SessionMeta = serde_json::from_value(json!({
         "schema": crate::store::META_SCHEMA, "id": "c", "name": "chat", "harness": "fake",
         "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1,
@@ -471,12 +476,15 @@ fn a_page_joins_a_streamed_replys_chunks_and_holds_the_turns_before_it() {
     }))
     .unwrap();
     store.save(&meta).unwrap();
+    for record in &records {
+        store.append("c", record).unwrap();
+    }
     let mut config = crate::config::Config::default();
     config.store.mode = crate::config::StoreMode::Memory;
     let hub = Hub::new(config, Box::new(store));
     let open = |join: bool| {
-        let mut ask = json!({"sessionId": "c", "limit": 400, "maxBytes": 128 * 1024,
-            "kinds": ["transcript"]});
+        let mut ask = json!({"sessionId": "c", "beforeSeq": end + 1, "limit": 400,
+            "maxBytes": 128 * 1024, "kinds": ["transcript"]});
         if join {
             ask["joinChunks"] = json!(true);
         }
