@@ -516,8 +516,12 @@ function markdownAnnotationHost(
 ): MarkdownAnnotationHost & { follow(path: string | undefined): void } {
   // Each file's annotations, for the page's life: another file and back shows them again.
   const kept = new Map<string, FileAnnotation[]>();
+  // Only the file shown now: a send that ends after another file opened keeps its list, unshown.
   const publish = (shown: string | undefined) =>
-    queueMicrotask(() => receiveFileAnnotations({ annotations: shown ? (kept.get(shown) ?? []) : [] }, shown));
+    queueMicrotask(() => {
+      if (shown !== path()) return;
+      receiveFileAnnotations({ annotations: shown ? (kept.get(shown) ?? []) : [] }, shown);
+    });
   const edit = (shown: string | undefined, next: (list: FileAnnotation[]) => FileAnnotation[]) => {
     if (!shown) return;
     kept.set(shown, next(kept.get(shown) ?? []));

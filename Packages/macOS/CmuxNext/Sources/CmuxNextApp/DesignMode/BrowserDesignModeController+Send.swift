@@ -37,17 +37,24 @@ extension BrowserDesignModeController {
         return PaneSendTargets(services: services).list(in: window, excluding: key, routed: routed)
     }
 
-    /// Sends `cards` (every pick on the page, in pin order) to target `id` (nil: the default), then
-    /// tells the page, which takes them off when they went.
+    /// Sends `cards` (every pick on the page, in pin order) to target `id` (the pane the person picked;
+    /// nil: the default), then tells the page, which takes them off when they went. A picked pane that is
+    /// gone fails with the new list: the picks never go to a pane the person did not choose.
     func send(_ cards: [BrowserDesignModeCard], to id: String?, page: any BrowserTab, key: String) {
-        guard !cards.isEmpty else { return }
+        guard !cards.isEmpty, !sending.contains(key) else { return }
         offerTargets(on: page, key: key, force: false)
         let known = sendTargets[key]?.byID ?? [:]
-        guard let target = id.flatMap({ known[$0] }) ?? sendTargets[key].flatMap({ known[$0.fallback] }) else {
+        let target: PaneSendTarget?
+        if let id { target = known[id] } else { target = sendTargets[key].flatMap { known[$0.fallback] } }
+        guard let target else {
             notice(strings.sendTargetFailed, key)
+            offerTargets(on: page, key: key, force: true)
+            Task { [weak page] in await page?.finishDesignModeSend(false, selectors: []) }
             return
         }
+        sending.insert(key)
         Task { [weak self, weak page] in
+            defer { self?.sending.remove(key) }
             guard let self, let page else { return }
             let shot = await page.designModeSnapshot()
             var crops: [String: Data] = [:]

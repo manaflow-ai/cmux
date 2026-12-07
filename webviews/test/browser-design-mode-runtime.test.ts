@@ -674,7 +674,7 @@ function press(button: HTMLElement) {
   layout(targetMenu(), rect(0, 0, 0, 0));
 }
 
-test("Send asks for the default target with every pick; the picks stay until the app says they went", () => {
+test("Send with no pane picked leaves the target to the app; the picks stay until the app says they went", () => {
   sendApi().setSendTargets(targets);
   expect(sendButton().getAttribute("aria-label")).toBe("Send to fix region scroll");
   // Nothing to send: Send does nothing.
@@ -686,7 +686,8 @@ test("Send asks for the default target with every pick; the picks stay until the
   click("p.lede");
   key("Enter");
   press(sendButton());
-  expect(sends()).toEqual([expect.objectContaining({ target: "chat:a" })]);
+  // No pane picked: the app's default takes them (a picked pane is named, and refused when gone).
+  expect(sends()).toEqual([expect.objectContaining({ target: null })]);
   expect(api.snapshot().selections.length).toBe(2);
   sendApi().sendFinished(false);
   expect(api.snapshot().selections.length).toBe(2);

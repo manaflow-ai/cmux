@@ -2986,13 +2986,14 @@
     sendTargets.find((target) => target.id === sendTarget) || sendTargets.find((target) => target.id === sendDefault) || null;
 
   // Sends every added pick (a region too) to the current target: an open bubble keeps its comment
-  // first. The app delivers and answers `sendFinished`; the picks leave the page only then.
+  // first. The app delivers and answers `sendFinished`; the picks leave the page only then. Only a
+  // pane the person picked is named: the app refuses it when it is gone, else uses its default.
   const sendAll = () => {
     if (draft) finishDraft(true);
     closeTargetMenu();
     if (!addedReferences().length && !addedRegions().length) return;
-    const target = currentTarget();
-    try { handler?.postMessage({ type: "send_all", target: target ? target.id : null }); } catch (_) {}
+    const picked = sendTargets.find((target) => target.id === sendTarget);
+    try { handler?.postMessage({ type: "send_all", target: picked ? picked.id : null }); } catch (_) {}
   };
 
   const targetMenuOpen = () => Boolean(overlay) && overlay.targetMenu.style.display === "block";
