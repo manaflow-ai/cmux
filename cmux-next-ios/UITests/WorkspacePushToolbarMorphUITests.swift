@@ -72,15 +72,25 @@ final class WorkspacePushToolbarMorphUITests: XCTestCase {
             XCTAssertLessThanOrEqual(kitBacks.count, 1, "\(step): a second Back under the bar's")
             attach(app, "\(step)-3-page")
 
-            // A strip chip under the bar still takes its tap.
-            let chips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'"))
-            if chips.count > 1 {
-                let other = chips.element(boundBy: 1)
-                if other.isHittable {
-                    let before = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).count
-                    other.tap()
-                    print("CMUX_PUSH_MORPH \(step) strip chip tap: \(other.identifier) (chips \(before))")
-                    attach(app, "\(step)-4-strip-tap")
+            // The strip under the bar still takes a touch: a tap on the active chip, by its point on
+            // screen (a raw touch, so the navigation bar over it would swallow it), opens the tab's drawer.
+            let active = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
+                .first { $0.isSelected }
+            XCTAssertNotNil(active, "\(step): no active strip chip\n\(app.debugDescription)")
+            if let active {
+                let frame = active.frame
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+                let drawer = app.descendants(matching: .any)["tabs.tabDrawer"]
+                let opened = drawer.waitForExistence(timeout: 5)
+                print("CMUX_PUSH_MORPH \(step) strip chip \(active.identifier) at \(frame): drawer \(opened ? "opened" : "NOT OPENED")")
+                attach(app, "\(step)-4-strip-drawer")
+                XCTAssertTrue(opened, "\(step): a tap on the strip's chip under the bar did not reach it")
+                if opened {
+                    let close = app.descendants(matching: .any)["tabs.tabDrawer.close"]
+                    if close.exists { close.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap() }
+                    _ = drawer.waitForNonExistence(timeout: 5)
                 }
             }
 

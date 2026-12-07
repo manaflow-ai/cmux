@@ -431,11 +431,20 @@ struct WorkspaceHostBar: ViewModifier {
     func body(content: Content) -> some View {
         if shown {
             content
+                // The bar's own title is never shown: on the page the strip is in its place, and the
+                // grid's title fades in as the strip fades out (a navigation title would show at once,
+                // over the strip, for the zoom's first frames). The title still names the page for
+                // VoiceOver and the back menu.
                 .navigationTitle(source.workspace?.title ?? "")
-                .navigationSubtitle(showsGrid ? WorkspaceGridHeader.macLine(source) : "")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar(removing: showsGrid ? nil : .title)
+                .toolbar(removing: .title)
                 .navigationBarBackButtonHidden(showsGrid && source.isSelectingTabs)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        WorkspaceGridTitle(source: source, shown: showsGrid)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
                 .toolbar {
                     if !showsGrid {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -451,6 +460,28 @@ struct WorkspaceHostBar: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// The grid's title in a host bar: the workspace, and under it the Mac and tab count. It fades with
+/// the grid (the strip it replaces fades the other way) and takes no touch, so on the page the strip
+/// under it keeps every tap.
+struct WorkspaceGridTitle: View {
+    let source: WorkspaceTabsSource
+    let shown: Bool
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Text(source.workspace?.title ?? "").font(.headline)
+                .accessibilityIdentifier("workspace.grid.title")
+            Text(WorkspaceGridHeader.macLine(source)).font(.footnote).foregroundStyle(theme.colors.label2.color)
+        }
+        .lineLimit(1)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .opacity(shown ? 1 : 0)
+        .animation(.easeOut(duration: shown ? 0.25 : 0.12).delay(shown ? 0.1 : 0).unlessReduceMotion, value: shown)
+        .allowsHitTesting(false)
+        .accessibilityHidden(!shown)
     }
 }
 
