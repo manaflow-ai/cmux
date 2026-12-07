@@ -23,7 +23,6 @@ import { ShareDialogHost } from "../share/ShareControl";
 import { holdComposerPlace } from "../composer/composerHandover";
 import { hasNativeHost } from "../native";
 import { CloudEnvironmentEditor } from "../CloudEnvironmentEditor";
-import { knownRefusalText } from "../transportErrors";
 import { FOCUS_LOCATION_EVENT, type NewTabHost, type NewTabChat } from "../newTabModel";
 import type { NewTabStartFailure } from "../newtab/StartFailure";
 import type { NewTabScreenActions } from "../newtab/NewTabScreen";
@@ -46,6 +45,7 @@ import { StyleSwitch } from "../newtab/StyleSwitch";
 import { screenTemplate, shownTemplate, pageStyle, pickNewTabStyle } from "../newtab/templates";
 import { newTabPageSubmit } from "../newtab/pageSubmit";
 import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
+import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { EmptyState } from "../EmptyState";
 import { projectName } from "../emptyStateModel";
 import { TourStartContext } from "../repoTour/tourBlockModel";
@@ -113,7 +113,6 @@ import { openOfferChat } from "../rows/rowActions";
 import { VirtualTranscript } from "../VirtualTranscript";
 import { SpareRehearsal } from "../spareRehearsal";
 import { LiveTreePill } from "../header/LiveTreePill";
-import { readFolderStatus } from "./hostBindings";
 import { chatMenuHasRows } from "./chatMenu";
 import { NewTabComposerChips } from "./ComposerChips";
 import type { AcpmuxSnapshot, paneHeader } from "../model";
@@ -207,6 +206,8 @@ export type PaneBodyDeps = NewTabShown &
     statusIsland: IslandState | undefined;
     needsYou: ReturnType<typeof useNeedsYou>;
     freshView: boolean;
+    /// A prompt sent while its GitHub repository gets ready here (cmux#76281): the chat shows it with that step.
+    heldGitHubDraft: HeldCloneDraft | undefined;
     emptyChatComposerPosition: EmptyChatComposerPosition;
     reviewing: boolean;
     inspectorOpen: boolean;
@@ -248,6 +249,8 @@ export type PaneBodyDeps = NewTabShown &
     cloudHintShown: boolean;
     cloudHint: CloudChatHintState;
     newTabRunMode: RunModeRows | undefined;
+    /// The project the New Tab page shows (its Cloud options are remembered per project).
+    onNewTabProject: (project: string | undefined) => void;
     cloudWaitsForCheck: boolean;
     cloudHeld: "checking" | { refusal: string; prompt: string; cwd?: string | undefined } | undefined;
     setCloudHeld: React.Dispatch<
@@ -310,7 +313,6 @@ export type PaneBodyDeps = NewTabShown &
       place?: ComputerUsePlace,
       opensSetup?: boolean,
     ) => boolean;
-    newTabFixError: string | undefined;
     /// A New Tab start that failed before any chat opened: the page came back and says it.
     newTabStartFailure: Omit<NewTabStartFailure, "retry"> | undefined;
     /// Leaves New Tab for a start, keeping the page until it opens a chat or fails (App.tsx).
@@ -335,7 +337,6 @@ export type PaneBodyDeps = NewTabShown &
     showAllChats: () => undefined;
     setProjectDraft: React.Dispatch<React.SetStateAction<string | undefined>>;
     shellRuns: ShellRuns;
-    setNewTabFixError: React.Dispatch<React.SetStateAction<string | undefined>>;
     harnessesPage: React.JSX.Element;
     contextOpen: boolean;
     contextPage: React.JSX.Element;
@@ -350,7 +351,6 @@ export type PaneBodyDeps = NewTabShown &
     noDismissRegistry: {
       recap: React.NamedExoticComponent<RowProps>;
       memoryOffer: React.NamedExoticComponent<RowProps>;
-      promptCoach: React.NamedExoticComponent<RowProps>;
       presetApproval: React.NamedExoticComponent<RowProps>;
     };
     toggleActivity: (id: string, covers?: readonly string[]) => void;
@@ -552,6 +552,7 @@ export function drawPaneBody({
   needsYou,
   showNewTab,
   freshView,
+  heldGitHubDraft,
   emptyChatComposerPosition,
   reviewing,
   inspectorOpen,
@@ -587,6 +588,7 @@ export function drawPaneBody({
   cloudHintShown,
   cloudHint,
   newTabRunMode,
+  onNewTabProject,
   cloudStart,
   cloudWaitsForCheck,
   cloudHeld,
@@ -631,7 +633,6 @@ export function drawPaneBody({
   extensionCommands,
   toolCommands,
   holdsForComputerUseSetup,
-  newTabFixError,
   newTabStartFailure,
   leaveNewTabForStart,
   newTabKnownProjects,
@@ -654,7 +655,6 @@ export function drawPaneBody({
   showAllChats,
   setProjectDraft,
   shellRuns,
-  setNewTabFixError,
   harnessesPage,
   contextOpen,
   contextPage,
@@ -891,7 +891,9 @@ export function drawPaneBody({
           // Settings' `agentPane.emptyChatComposerPosition`: "center" sits a new chat's composer in the
           // middle of the pane (styles.css); absent, it docks at the bottom as always.
           data-empty-chat-composer={
-            freshView && !showNewTab && emptyChatComposerPosition === "center" ? "center" : undefined
+            freshView && !showNewTab && !heldGitHubDraft && emptyChatComposerPosition === "center"
+              ? "center"
+              : undefined
           }
           // The transcript runs the pane's height under the bottom stack (bottomStack.css) while the
           // stage shows it; a new chat's hero, a handoff review, the diff and the inspector keep it in flow.
@@ -982,6 +984,7 @@ export function drawPaneBody({
                       initialNewProject={initialNewProject}
                       {...(cloudPickPending ? { cloudPick: takeCloudPick } : {})}
                       {...(cloudHintShown ? { cloudHint: { onClose: cloudHint.close } } : {})}
+                      onProjectShown={onNewTabProject}
                       {...(newTabRunMode
                         ? {
                             runMode: newTabRunMode,
@@ -1160,7 +1163,6 @@ export function drawPaneBody({
                             }
                           : newTabSnapshot
                       }
-                      {...(newTabFixError ? { fixError: newTabFixError } : {})}
                       {...(newTabStartFailure ? { startFailure: newTabStartFailure } : {})}
                       omnibar={newTab.omnibar}
                       location={newTab.location}
@@ -1169,6 +1171,7 @@ export function drawPaneBody({
                       {...(newTab.startedProject ? { startedProject: newTab.startedProject } : {})}
                       {...(newTab.cloudStartedProject ? { cloudStartedProject: newTab.cloudStartedProject } : {})}
                       {...(newTab.startsRemote ? { startsRemote: true } : {})}
+                      {...(newTab.startAs ? { startAs: newTab.startAs } : {})}
                       knownProjects={newTabKnownProjects}
                       // The field takes keys from its first render (the host's buffer hands them over at
                       // once); only a submit waits for acpmux (`whenHandshaken`).
@@ -1237,11 +1240,6 @@ export function drawPaneBody({
                           runShell: (command, cwd) => {
                             if (cwd) setProjectDraft(cwd);
                             shellRuns.start(command, cwd ? { cwd } : {});
-                          },
-                          clearError: () => setNewTabFixError(undefined),
-                          showError: (error) => {
-                            console.warn("agent pane: Fix in a new worktree failed", error);
-                            setNewTabFixError(knownRefusalText(error) ?? translate("chat.newFailed"));
                           },
                         }),
                       )}
@@ -1480,32 +1478,7 @@ export function drawPaneBody({
                       tabTools={!quick}
                       menuHasRows={chatMenuHasRows(quick, snapshot.sessionId)}
                       pullRequestChip={!readOnlySubagent}
-                      // A new chat's picked folder too: New Worktree names its branch before the first prompt.
-                      folder={localCwd ?? (remoteChat ? undefined : startFolder)}
-                      readStatus={readFolderStatus}
-                      statusKey={snapshot.isWorking}
                       working={snapshot.isWorking === true}
-                      // Apply brings a worktree chat's work to its main checkout (cx-lyqio.4); a new chat has none yet.
-                      onApplyWorktree={
-                        snapshot.sessionId && localCwd
-                          ? (key: string) =>
-                              callNative("git.worktree.apply", {
-                                session_id: snapshot.sessionId,
-                                idempotency_key: key,
-                              })
-                          : undefined
-                      }
-                      // Remove cleans the worktree up (cx-lyqio.5); discard only on "Remove anyway".
-                      onRemoveWorktree={
-                        snapshot.sessionId && localCwd
-                          ? (key: string, discard: boolean) =>
-                              callNative("git.worktree.remove", {
-                                session_id: snapshot.sessionId,
-                                idempotency_key: key,
-                                ...(discard ? { discard: true } : {}),
-                              })
-                          : undefined
-                      }
                       // Fix checks and Address review: Rust reads the displayed chat's PR, then the prompt goes to that chat.
                       onPullRequestAction={
                         localCwd && snapshot.sessionId
@@ -1670,8 +1643,14 @@ export function drawPaneBody({
                     <WatchBanner
                       family={snapshot.summary.watching}
                       bridged={snapshot.summary.bridged === true}
+                      held={snapshot.summary.held === true}
                       onTakeOver={() => void directClient.current?.takeOver().catch(() => undefined)}
-                      onContinue={() => void directClient.current?.continueWatched().catch(() => undefined)}
+                      // A conversation a terminal holds is this chat's own: it comes back, nothing forks from it.
+                      onContinue={
+                        snapshot.summary.held === true
+                          ? undefined
+                          : () => void directClient.current?.continueWatched().catch(() => undefined)
+                      }
                     />
                   )}
                 {underHeader.watching && snapshot.liveTakeOver && (
@@ -1732,6 +1711,8 @@ export function drawPaneBody({
                   />
                 ) : freshView && pastTurns && (!pastWaitsForTrust || trustAsk.ask) ? (
                   <PastChat turns={pastTurns} {...(githubRepository ? { githubRepository } : {})} />
+                ) : heldGitHubDraft && freshView && !snapshot.sessionId ? (
+                  <LocalCloneStart draft={heldGitHubDraft} />
                 ) : cloudStartShown ? (
                   <CloudStartView
                     start={cloudStart}

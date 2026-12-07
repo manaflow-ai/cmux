@@ -34,10 +34,47 @@ pub const KILL_SWITCH: &str = "CMUX_AUTOCLOUD_START";
 /// Whether a chat with no target starts (or reuses) an AutoCloud machine: on unless the kill
 /// switch says otherwise and when signed in (the probe).
 pub fn on_by_default(kill_switch: Option<&str>, signed_in: bool) -> bool {
-    let killed = kill_switch
+    signed_in && !killed(kill_switch)
+}
+
+fn killed(kill_switch: Option<&str>) -> bool {
+    kill_switch
         .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
-        .unwrap_or(false);
-    signed_in && !killed
+        .unwrap_or(false)
+}
+
+/// Why a chat with no target stays on this machine, said once before it starts, so the default
+/// AutoCloud never turns into this machine without a word. None when it goes to AutoCloud.
+/// `cmux autocloud` has its own sign-in (`cmux autocloud login`, `login.rs`): the app's
+/// `cmux login` does not count, which is what sent a signed-in `cmux whoami` here silently.
+/// With Cloud v1 off (`CLOUD_V1_OFF`) signing in only trades this for a refusal, so the note
+/// says that instead of offering the sign-in as the fix.
+pub fn local_note(kill_switch: Option<&str>, signed_in: bool) -> Option<String> {
+    note_for(kill_switch, signed_in, CLOUD_V1_OFF)
+}
+
+fn note_for(kill_switch: Option<&str>, signed_in: bool, cloud_v1_off: bool) -> Option<String> {
+    if killed(kill_switch) {
+        let value = kill_switch.unwrap_or_default().trim();
+        return Some(format!(
+            "Chatting on this machine: {KILL_SWITCH}={value} turns the AutoCloud machine off \
+             (unset it to chat on your AutoCloud machine)."
+        ));
+    }
+    if signed_in {
+        return None;
+    }
+    Some(if cloud_v1_off {
+        "Chatting on this machine: `cmux autocloud` does not start AutoCloud machines in this \
+         build (Cloud chats start from the chat composer now). Pass --local to stay here without \
+         this note."
+            .to_owned()
+    } else {
+        "Chatting on this machine: `cmux autocloud` is not signed in (its sign-in is its own; \
+         `cmux login` does not carry over). Run `cmux autocloud login` to chat on your AutoCloud \
+         machine, or pass --local to stay here without this note."
+            .to_owned()
+    })
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -106,6 +143,9 @@ pub fn create_params(name: &str) -> CloudMachineCreateParams {
     }
 }
 
+/// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). No machine is resumed or made here.
+const CLOUD_V1_OFF: bool = !cfg!(test); // this crate's own tests still run the kept code
+
 /// The person's AutoCloud machine, running: the remembered one when it is still there (resumed if
 /// paused), else a new one (always with `fresh`). Returns its id. `say` gets each step.
 pub async fn ensure_machine(
@@ -116,6 +156,10 @@ pub async fn ensure_machine(
     fresh: bool,
     say: &mut dyn FnMut(&str),
 ) -> Result<String> {
+    // Cloud v1 is off: Cloud is cloud-ts (2026-12-04).
+    if CLOUD_V1_OFF {
+        bail!("AutoCloud is not available: Cloud chats start from the chat composer now");
+    }
     let ua = concat!("cmux-autocloud/", env!("CARGO_PKG_VERSION"));
     let (base, http) =
         cmux_cloud_client::http(api, Some(bearer), team, ua, Duration::from_secs(120))
@@ -203,6 +247,9 @@ async fn running(
 ) -> Result<String> {
     let t0 = Instant::now();
     let mut last = String::new();
+    // The first read comes 250 ms in, then each pause doubles up to 2 s: a resume can answer in about a
+    // second and a create in about 4 s, so a flat 2 s poll was most of a fast start's wait.
+    let mut poll = Duration::from_millis(250);
     loop {
         let params = CloudMachineGetParams { machine: id.to_owned() };
         match ops::call::<CloudMachineGetOp>(http, base, params, None, None)
@@ -234,7 +281,8 @@ async fn running(
                 RUNNING_BUDGET.as_secs()
             );
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(poll).await;
+        poll = (poll * 2).min(Duration::from_secs(2));
     }
 }
 

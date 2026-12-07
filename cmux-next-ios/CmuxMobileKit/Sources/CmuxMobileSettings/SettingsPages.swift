@@ -3,6 +3,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileOnboarding
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -276,16 +277,16 @@ struct TeamPage: View {
             }
             // The personal space is just you: nobody to invite.
             if !team.isPersonalSpace {
-            Section {
-                Button(action: invite) {
-                    SettingsLabel("Invite to team", symbol: "person.badge.plus")
+                Section {
+                    Button(action: invite) {
+                        SettingsLabel("Invite to team", symbol: "person.badge.plus")
+                    }
                 }
-            }
             }
         }
         .settingsPage(LocalizedStringKey(team.name))
         .task(id: team.id) { await loadMembers() }
-        .refreshable { await loadMembers() }
+        .cmuxRefreshable { await loadMembers() }
     }
 
     private func loadMembers() async {
@@ -309,12 +310,7 @@ struct TerminalPage: View {
                 Stepper(value: $settings.terminalFontSize, in: CmuxMobilePreferences.terminalFontSizes) {
                     SettingsLabel("Font size", symbol: "textformat.size", value: "\(settings.terminalFontSize) pt")
                 }
-                Text(verbatim: "~/cmux $ swift build")
-                    .font(.system(size: CGFloat(settings.terminalFontSize), design: .monospaced))
-                    .foregroundStyle(Color(hex: "#E6E6E6"))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background(Color.black, in: .rect(cornerRadius: 12, style: .continuous))
+                TerminalFontPreview(size: CGFloat(settings.terminalFontSize))
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             }
             Section {
@@ -349,6 +345,46 @@ struct TerminalPage: View {
             }
         }
         .settingsPage("Terminal")
+    }
+}
+
+/// The Font size preview: a few lines of a terminal at the chosen size, in a terminal's colors
+/// (prompt, command, output, success), so the size reads as it will in a real session.
+struct TerminalFontPreview: View {
+    let size: CGFloat
+
+    private static let background = Color(hex: "#0B0B0D")
+    private static let text = Color(hex: "#E6E6E6")
+    private static let dim = Color(hex: "#8E8E93")
+    private static let path = Color(hex: "#64D2FF")
+    private static let ok = Color(hex: "#30D158")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: size * 0.35) {
+            line([("~/cmux", Self.path), (" $ ", Self.dim), ("swift build", Self.text)])
+            line([("Building for debugging...", Self.dim)])
+            line([("Build complete! ", Self.ok), ("(2.41s)", Self.dim)])
+        }
+        .font(.system(size: size, design: .monospaced))
+        .lineLimit(1)
+        .minimumScaleFactor(0.5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Self.background, in: .rect(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+        }
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Preview at \(Int(size)) points"))
+        .animation(theme.motion.snap.animation.unlessReduceMotion, value: size)
+    }
+
+    /// One line of colored runs, as one Text.
+    private func line(_ runs: [(String, Color)]) -> Text {
+        runs.reduce(Text(verbatim: "")) { line, run in line + Text(verbatim: run.0).foregroundStyle(run.1) }
     }
 }
 
@@ -501,9 +537,15 @@ struct NotificationsPage: View {
     }
 }
 
-/// Settings → Transport: how this iPhone reaches your Macs. DEBUG and Demo
-/// builds add the Relay only developer switch.
+/// Settings → Connection: how this iPhone reaches your Macs first, then the connection's settings, and
+/// last the path each connected Mac's link rides now (``LinkReportSection``). DEBUG and Demo builds add
+/// the Relay only developer switch.
 struct TransportPage: View {
+    /// The page's title and its Settings row's: "Connection" (TransportKind's note on the words).
+    static var title: String {
+        String(localized: "mobile.settings.connection", defaultValue: "Connection", bundle: .module)
+    }
+
     let settings: SettingsStore
     let store: AppStore
     /// Whether the service has a relay (nil: not known yet).
@@ -525,33 +567,12 @@ struct TransportPage: View {
         @Bindable var settings = settings
         List {
             Section {
-                ForEach(TransportKind.allCases) { kind in
-                    Button {
-                        guard settings.transport != kind else { return }
+                // No WebRTC while it is hidden for v1 (UnfinishedFeature.webrtcTransport).
+                ForEach(TransportKind.offered()) { kind in
+                    SettingsChoiceRow(kind.pickerTitle, detail: kind.pickerDetail, symbol: kind.settingsSymbol,
+                                      selected: settings.transport == kind) {
                         settings.transport = kind
-                        theme.haptics.selection()
-                    } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                UnbrokenText(kind.pickerTitle).foregroundStyle(theme.colors.label)
-                                if let detail = kind.pickerDetail {
-                                    Text(detail)
-                                        .font(theme.type.meta)
-                                        .foregroundStyle(theme.colors.label2)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                            Spacer(minLength: 8)
-                            Image(systemName: "checkmark")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(theme.colors.label)
-                                .opacity(settings.transport == kind ? 1 : 0)
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(.rect)
                     }
-                    .buttonStyle(.cmuxPressFill)
-                    .accessibilityAddTraits(settings.transport == kind ? .isSelected : [])
                     .accessibilityIdentifier("settings.transport.\(kind.rawValue)")
                 }
             } footer: {
@@ -568,28 +589,28 @@ struct TransportPage: View {
                 Picker(selection: $settings.ultra) {
                     ForEach(UltraConnection.allCases) { Text($0.title).tag($0) }
                 } label: {
-                    Text("Ultra mode")
+                    SettingsLabel("Ultra mode", symbol: "bolt.horizontal.circle")
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("settings.transport.ultra")
             } footer: {
-                Text("Auto sends no extra data while the network is clean, and repair data within a round trip of the first lost packet, so a dropped packet costs milliseconds instead of seconds. On cellular, Auto keeps the repair data within the data it protects; Always sends it on every network, at about 2 to 3 times the data. Applies at the next connection.")
+                Text("Auto sends repair data only once a packet is lost, so a drop costs milliseconds instead of seconds; on cellular it stays within the data it protects. Always sends it on every network, at about 2 to 3 times the data. Applies at the next connection.")
             }
             Section {
                 Toggle(isOn: $settings.alignKeepalives) {
-                    Text("Align keepalives")
+                    SettingsLabel("Align keepalives", symbol: "dot.radiowaves.left.and.right")
                 }
                 .accessibilityIdentifier("settings.transport.alignKeepalives")
             } footer: {
-                Text("Sends every connection's keepalive at the same moments, every 10 seconds, so the radio wakes once for all of them instead of for each. Applies at the next connection.")
+                Text("Sends every connection's keepalive together, every 10 seconds, so the radio wakes once instead of once per connection. Applies at the next connection.")
             }
             Section {
                 Toggle(isOn: $settings.agentCLIHybrid) {
-                    Text("Agent CLI Screen Changes")
+                    SettingsLabel("Agent CLI Screen Changes", symbol: "text.and.command.macwindow")
                 }
                 .accessibilityIdentifier("settings.transport.agentCLIHybrid")
             } footer: {
-                Text("A terminal running an agent CLI such as Claude Code or Codex comes from your Mac as the parts of its screen that changed, at most 10 times a second, instead of everything it writes. It looks the same and uses less data. Applies when a terminal opens or reconnects.")
+                Text("A terminal running an agent CLI such as Claude Code or Codex arrives as only the parts of its screen that changed, at most 10 times a second. It looks the same and uses less data. Applies when a terminal opens or reconnects.")
             }
             #if !DEBUG
             Section {
@@ -597,43 +618,48 @@ struct TransportPage: View {
             }
             #endif
             #if DEBUG
-            // No icons, as the transport choices above: the page keeps one text column.
             Section {
                 TransportDetails(store: store, explainsDeveloperOptions: true)
                 Toggle(isOn: $relayOnly) {
-                    Text("Relay only")
+                    SettingsLabel("Relay only", symbol: "arrow.triangle.branch")
                 }
                 // Turning off stays possible when the relay goes away while on.
                 .disabled(relayAvailable == false && !relayOnly)
                 .accessibilityIdentifier("settings.transport.relayOnly")
                 Toggle(isOn: $blockUDP) {
-                    Text("Block UDP")
+                    SettingsLabel("Block UDP", symbol: "nosign")
                 }
                 .disabled(relayAvailable == false && !blockUDP)
                 .accessibilityIdentifier("settings.transport.blockUDP")
                 // The last resort on its own: cmux's WebSocket relay over HTTPS, at the next connection.
                 Toggle(isOn: $forceRelay) {
-                    Text("Relay via cmux (HTTPS) only")
+                    SettingsLabel("Relay via cmux (HTTPS) only", symbol: "lock.shield")
                 }
                 .accessibilityIdentifier("settings.transport.forceRelay")
                 Toggle(isOn: $proxyOnly) {
-                    Text("Proxy only")
+                    SettingsLabel("Proxy only", symbol: "shield.lefthalf.filled")
                 }
                 .accessibilityIdentifier("settings.transport.proxyOnly")
                 Toggle(isOn: $dropWireGuard) {
-                    Text("Drop WireGuard")
+                    SettingsLabel("Drop WireGuard", symbol: "xmark.shield")
                 }
                 .accessibilityIdentifier("settings.transport.dropWireGuard")
                 Toggle(isOn: $browserVideoOnChannel) {
-                    Text("Browser video on channel")
+                    SettingsLabel("Browser video on channel", symbol: "video")
                 }
                 .accessibilityIdentifier("settings.transport.browserVideoOnChannel")
             } header: {
                 Text("Developer")
             }
             #endif
+            // Last, below every setting (Aziz, 2026-12-05: "This status section should go at the very last
+            // row. mode selection should be first."): each connected Mac's path, round trip and keystroke
+            // echo; absent with no Mac linked.
+            LinkReportSection(store: store)
         }
-        .settingsPage("Transport")
+        .settingsPage(LocalizedStringKey(Self.title))
+        // The link reports the Connection section shows, read once a second only while this page shows.
+        .task { await store.followLinkReports() }
         .task(id: settings.transport) {
             // The Tailscale app connects and disconnects outside cmux: keep the row current.
             guard settings.transport == .tailscale else { return }
@@ -651,11 +677,14 @@ struct TransportPage: View {
     @ViewBuilder
     private func tailscaleSection(fallback: Binding<Bool>) -> some View {
         Section {
-            HStack(spacing: 12) {
+            HStack(spacing: CmuxMobileListColumn.groupedGap) {
+                SettingsIcon("network").foregroundStyle(theme.colors.label).accessibilityHidden(true)
                 Text("Tailscale")
+                    .font(theme.type.rowTitle)
                     .foregroundStyle(theme.colors.label)
                 Spacer(minLength: 8)
                 Text(tailscaleUp ? "Connected" : "Not connected")
+                    .font(theme.type.rowTitle)
                     .foregroundStyle(tailscaleUp ? theme.colors.label2 : theme.colors.danger)
             }
             .accessibilityElement(children: .combine)
@@ -667,12 +696,10 @@ struct TransportPage: View {
                     }
                 } label: {
                     // The iOS "open another app" row: accent-tinted words, the leave-the-app arrow at the end.
-                    HStack(spacing: 12) {
-                        Text("Open Tailscale")
+                    HStack(spacing: CmuxMobileListColumn.groupedGap) {
+                        SettingsIcon("arrow.up.forward.app").accessibilityHidden(true)
+                        Text("Open Tailscale").font(theme.type.rowTitle)
                         Spacer(minLength: 8)
-                        Image(systemName: "arrow.up.forward.app")
-                            .imageScale(.medium)
-                            .accessibilityHidden(true)
                     }
                     .foregroundStyle(theme.colors.accent)
                     .contentShape(.rect)
@@ -680,16 +707,21 @@ struct TransportPage: View {
                 .accessibilityIdentifier("settings.transport.tailscale.open")
             }
             Toggle(isOn: fallback) {
-                Text("Fall back to WireGuard")
+                SettingsLabel(verbatim: String(localized: "mobile.transport.tailscale.fallback", defaultValue: "Fall back to built-in", bundle: .module),
+                              symbol: "arrow.uturn.backward.circle")
             }
             .accessibilityIdentifier("settings.transport.tailscale.fallback")
         } header: {
             Text("Tailscale")
         } footer: {
             if tailscaleUp {
-                Text("Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to WireGuard on, a Mac that isn't on your tailnet is reached the built-in way instead.")
+                Text(verbatim: String(localized: "mobile.transport.tailscale.footerUp",
+                                      defaultValue: "Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to built-in on, a Mac that isn't on your tailnet is reached the built-in way instead.",
+                                      bundle: .module))
             } else {
-                Text("Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to WireGuard is on.")
+                Text(verbatim: String(localized: "mobile.transport.tailscale.footerDown",
+                                      defaultValue: "Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to built-in is on.",
+                                      bundle: .module))
             }
         }
     }
@@ -707,7 +739,7 @@ struct TransportDetails: View {
     #endif
 
     var body: some View {
-        DisclosureGroup("Connection details", isExpanded: $expanded) {
+        DisclosureGroup(isExpanded: $expanded) {
             if store.macLinkDiagnostics.isEmpty {
                 Text("No active connections.")
                     .foregroundStyle(theme.colors.label2)
@@ -737,12 +769,17 @@ struct TransportDetails: View {
                     .foregroundStyle(theme.colors.label2)
             }
             #endif
+        } label: {
+            SettingsLabel("Connection details", symbol: "waveform.path.ecg")
         }
+        .disclosureGroupStyle(SettingsDisclosureStyle())
         .accessibilityIdentifier("settings.transport.details")
     }
 }
 
 struct AcknowledgementsPage: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         List {
             ForEach(Acknowledgement.groups, id: \.id) { group in
@@ -750,10 +787,17 @@ struct AcknowledgementsPage: View {
                     ForEach(group.items, id: \.name) { item in
                         Link(destination: item.url) {
                             VStack(alignment: .leading, spacing: 2) {
-                                HStack {
-                                    Text(verbatim: item.name).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
-                                    Spacer(minLength: 8)
+                                // At accessibility sizes the license goes under the name: beside it, it
+                                // broke names mid-word ("webrtc" then "-rs" at AX5).
+                                if typeSize.isAccessibilitySize {
+                                    UnbrokenText(item.name).foregroundStyle(theme.colors.label)
                                     Text(verbatim: item.license).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                                } else {
+                                    HStack {
+                                        Text(verbatim: item.name).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
+                                        Spacer(minLength: 8)
+                                        Text(verbatim: item.license).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                                    }
                                 }
                                 Text(item.use).font(theme.type.meta).foregroundStyle(theme.colors.label2)
                             }
@@ -798,21 +842,23 @@ struct Acknowledgement: Sendable {
         self.url = URL(string: url)!
     }
 
-    static let groups: [Group] = [
+    static var groups: [Group] { [
         Group(title: "Terminal", items: [
             Acknowledgement("Ghostty", "MIT", "Terminal emulation and rendering", "https://github.com/ghostty-org/ghostty"),
         ]),
+        // Uses say what each library does for the built-in connection, in the words the Connection
+        // page uses, never WireGuard/tunnel/VPN (App Review, 2026-12-05: TransportKind's note).
         Group(title: "Connection", items: [
             Acknowledgement("webrtc-rs", "MIT or Apache 2.0", "WebRTC data channels to your Mac", "https://github.com/webrtc-rs/webrtc"),
-            Acknowledgement("BoringTun", "BSD 3-Clause", "WireGuard® protocol", "https://github.com/cloudflare/boringtun"),
-            Acknowledgement("smoltcp", "0BSD", "TCP/IP inside the WireGuard tunnel", "https://github.com/smoltcp-rs/smoltcp"),
+            Acknowledgement("BoringTun", "BSD 3-Clause", "Built-in connection protocol", "https://github.com/cloudflare/boringtun"),
+            Acknowledgement("smoltcp", "0BSD", "TCP/IP for the built-in connection", "https://github.com/smoltcp-rs/smoltcp"),
             Acknowledgement("x25519-dalek", "BSD 3-Clause", "Key exchange", "https://github.com/dalek-cryptography/curve25519-dalek"),
             Acknowledgement("rustls", "Apache 2.0, ISC or MIT", "TLS", "https://github.com/rustls/rustls"),
             Acknowledgement("ring", "Apache 2.0 and ISC", "Cryptography", "https://github.com/briansmith/ring"),
             Acknowledgement("Tokio", "MIT", "Asynchronous runtime", "https://github.com/tokio-rs/tokio"),
             Acknowledgement("reqwest", "MIT or Apache 2.0", "HTTP client", "https://github.com/seanmonstar/reqwest"),
             Acknowledgement("tokio-tungstenite", "MIT", "WebSockets", "https://github.com/snapview/tokio-tungstenite"),
-            Acknowledgement("ip_network", "BSD 2-Clause", "Tunnel addressing", "https://github.com/JakubOnderka/ip_network"),
+            Acknowledgement("ip_network", "BSD 2-Clause", "Network addressing", "https://github.com/JakubOnderka/ip_network"),
             Acknowledgement("Serde", "MIT or Apache 2.0", "Serialization", "https://github.com/serde-rs/serde"),
             Acknowledgement("UniFFI", "MPL 2.0", "Swift bindings for the connection library", "https://github.com/mozilla/uniffi-rs"),
         ]),
@@ -822,11 +868,11 @@ struct Acknowledgement: Sendable {
             Acknowledgement("swift-asn1", "Apache 2.0", "Used by swift-crypto", "https://github.com/apple/swift-asn1"),
         ]),
         Group(title: "Rendering", items: [
-            Acknowledgement("marked", "MIT", "Markdown in the Feed", "https://github.com/markedjs/marked"),
+            Acknowledgement("marked", "MIT", FeedGate.isEnabled() ? LocalizedStringResource("Markdown in the Feed") : LocalizedStringResource("Markdown"), "https://github.com/markedjs/marked"),
             Acknowledgement("Temml", "MIT", "Math", "https://github.com/ronkok/Temml"),
             Acknowledgement("highlight.js", "BSD 3-Clause", "Code highlighting", "https://github.com/highlightjs/highlight.js"),
             Acknowledgement("Geist", "SIL OFL 1.1", "The welcome screen's wordmark", "https://github.com/vercel/geist-font"),
         ]),
-    ]
+    ] }
 }
 #endif

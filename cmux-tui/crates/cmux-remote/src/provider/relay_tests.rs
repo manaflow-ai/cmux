@@ -2088,7 +2088,7 @@ fn early_request(address: std::net::SocketAddr) -> ConnectRequest {
 }
 
 /// A registration's config as its loop holds it: the endpoint already the WebSocket URL.
-fn standby_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
+pub(super) fn standby_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
     RelayDaemonConfig {
         endpoint: Url::parse(&format!("ws://{address}/v1/relay")).unwrap(),
         slot: "standby-slot".into(),
@@ -2134,7 +2134,7 @@ async fn a_standby_waits_registered_and_becomes_the_circuit_the_relay_pairs() {
         );
         // Pair one; the others stay registered and unpaired.
         let mut socket = waiting.remove(0);
-        send_test_control(&mut socket, &RelayControl::Ping { nonce: 9 }).await;
+        send_test_control(&mut socket, &RelayControl::Ping { nonce: 9, pausing: false }).await;
         assert!(matches!(receive_test_control(&mut socket).await, RelayControl::Pong { nonce: 9 }));
         send_test_control(
             &mut socket,

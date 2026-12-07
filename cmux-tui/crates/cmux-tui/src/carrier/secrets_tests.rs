@@ -273,3 +273,26 @@ fn resolve_gh_falls_back_to_homebrew_when_app_path_lacks_it() {
         OsString::from("gh")
     );
 }
+
+#[test]
+fn use_github_login_never_reaches_a_teammates_machine() {
+    use super::contract::Vmk;
+    assert_eq!(
+        shared_machine_refusal(true, Some(Vmk::Team)),
+        Some(json!({"ok": false, "error_code": "shared_machine", "retryable": false}))
+    );
+    assert_eq!(shared_machine_refusal(true, Some(Vmk::Owner)), None);
+    assert_eq!(shared_machine_refusal(true, None), None);
+    // Other ops (machine secrets, a token the app holds, the lifecycle's sync) are not this rule's.
+    assert_eq!(shared_machine_refusal(false, Some(Vmk::Team)), None);
+}
+
+#[test]
+fn own_github_login_reads_only_gh_and_returns_none_without_it() {
+    let gh_token = format!("gho_{}", random_hex());
+    let got = own_github_login_with(|| Some((Zeroizing::new(gh_token.clone()), Some("octocat".to_owned()))));
+    let (token, login) = got.unwrap();
+    assert_eq!(token.as_str(), gh_token);
+    assert_eq!(login.as_deref(), Some("octocat"));
+    assert!(own_github_login_with(|| None).is_none());
+}

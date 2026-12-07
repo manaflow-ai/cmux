@@ -20,7 +20,7 @@ struct CloudMachineUpdateTargetTests {
     nonisolated static let bundled = "abc123def456"
     nonisolated static let older = "a9b104f3cb7d"
 
-    /// The production default (Leo: "OUR SHIT IS HARDLY EVER GOING TO GO IDLE"): a machine where an
+    /// The production default (Leo: "Our stuff is hardly ever going to go idle"): a machine where an
     /// agent works is updated on the first ask, with no wait; the new daemon adopts the terminals
     /// and chats it interrupted.
     @Test func aBusyMachineIsUpdatedAtOnce() async throws {

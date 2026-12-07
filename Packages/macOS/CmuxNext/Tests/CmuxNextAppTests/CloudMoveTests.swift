@@ -37,6 +37,7 @@ struct CloudMoveTests {
             let moved = try await move.read()
 
             let synced = move.workRoot.appendingPathComponent(moved.folderName).path
+            #expect(move.calls(preflight: true).first == ["link", "start-chat", "preflight", "--local", move.project.path], "no preflight before the sync")
             #expect(moved.calls.first == ["link", "seed", "push", "--socket", move.vmSocket, move.project.path, synced])
             #expect(moved.calls.dropFirst().first == ["link", "agent", "move", "--from-socket", moved.macSocket, "--surface", String(moved.surface),
                                                      "--to-socket", move.vmSocket, "--cwd", synced, "--interrupt",
@@ -58,10 +59,11 @@ struct CloudMoveTests {
         }
     }
 
-    /// Move to Cloud's new Cloud workspace is placed like every new workspace (`workspaces.newPlacement`, here
-    /// After Current): right below the workspace the window shows, not at the slot the machine's daemon gives it
-    /// (Leo 2026-11-06: "there should just be one behavior"; the review of #37328, F1).
-    @Test func theMovedChatsCloudWorkspaceGoesRightBelowTheSelectedOne() async throws {
+    /// Move to Cloud's new Cloud workspace is placed like every new workspace of its machine (`workspaces.newPlacement`, here After
+    /// Current), not at the slot the machine's daemon gives it (Leo 2026-11-06: "there should just be one behavior"; #37328 F1).
+    /// The sidebar has one section per machine and the selected workspace is this Mac's, so After Current is the top of the
+    /// machine's section (`NewWorkspaceDefaultSlot`): above its earlier workspace, not at its end; this Mac's rows keep their order.
+    @Test func theMovedChatsCloudWorkspaceGoesAtTheTopOfItsMachinesSection() async throws {
         try await Self.withMove("moves") { move in
             let services = move.services
             let url = move.project.deletingLastPathComponent().appendingPathComponent("cmux.json")
@@ -72,15 +74,19 @@ struct CloudMoveTests {
             services.settings = settings
             try #require(services.settings?.snapshot.newWorkspacePlacement == .afterCurrent)
             let controller = try #require(services.windows.active)
-            @MainActor func rows() -> [String] {
-                controller.sidebar.container.sidebarView.list.displayed.rows.compactMap { if case let .workspace(id) = $0.key { id.rawValue } else { nil } }
-            }
+            @MainActor func rows() -> [String] { controller.sidebar.container.sidebarView.list.displayed.rows.compactMap { if case let .workspace(id) = $0.key { id.rawValue } else { nil } } }
             // A second workspace here, so a row placed at the end differs from one right below the selected one.
             let connection = try #require(services.daemon.connection)
             try await connection.createWorkspace(name: "Second", key: WorkspaceKey.generate())
             @MainActor func locals() -> [String] { services.daemon.store.workspaces.filter { $0.kind != SidebarMapping.homeKind }.map(\.id) }
             try await Self.waitUntil { locals().count >= 2 && locals().allSatisfy(rows().contains) }
             let selected = try #require(locals().first { rows().last != $0 }, "rows: \(rows())")
+            // An earlier workspace on the machine, so the top of its section differs from its end.
+            try await Self.waitUntil { move.machine.daemon.connection != nil }
+            try await #require(move.machine.daemon.connection).createWorkspace(name: "Earlier", key: WorkspaceKey.generate())
+            @MainActor func onMachine() -> [String] { rows().filter(Set(move.machine.daemon.store.workspaces.filter { $0.kind != SidebarMapping.homeKind }.map(\.id)).contains) }
+            try await Self.waitUntil { !onMachine().isEmpty }
+            let mac = rows().filter(locals().contains)
             _ = services.windows.reveal(workspaceID: selected)
             try await Self.waitUntil { controller.state.workspaceID == selected && controller.state.page == nil }
 
@@ -89,12 +95,9 @@ struct CloudMoveTests {
             let tab = try #require(moved.machineTab, "no chat tab on the machine")
             let cloud = try #require(move.machine.daemon.store.workspaces.first { $0.screens.flatMap(\.panes).contains { $0.tabs.contains { $0.id == tab.id } } }).id
             // Placed once its pending placement resolved (it may wait for the selected row: `anchorWaitLimit`), not when its row first lists.
-            try await Self.waitUntil {
-                rows().contains(cloud) && PendingWorkspaceRows.shared.rows(in: controller.state.id).isEmpty && services.windows.pendingPlacements[cloud] == nil
-            }
-            let shown = rows()
-            #expect(shown.firstIndex(of: cloud) == shown.firstIndex(of: selected).map { $0 + 1 },
-                    "the Cloud workspace is not right below the selected one: \(shown), selected \(selected), cloud \(cloud)")
+            try await Self.waitUntil { rows().contains(cloud) && PendingWorkspaceRows.shared.rows(in: controller.state.id).isEmpty && services.windows.pendingPlacements[cloud] == nil }
+            #expect(onMachine().first == cloud && onMachine().count >= 2, "not at the top of its machine's section: \(rows()), cloud \(cloud)")
+            #expect(rows().filter(mac.contains) == mac, "this Mac's rows moved: \(rows())")
         }
     }
 
@@ -716,11 +719,12 @@ struct CloudMoveTests {
             await CloudCLIActionRun(services: services)(params)
         }
 
-        /// The stand-in CLI's calls so far, each as its arguments; not `link access` (a moved chat's file requests, polled
-        /// on their own: ``CloudBringBackTests``) or the folder's preflight (a read before a machine is picked, ba7e643b).
-        func calls() -> [[String]] {
-            return ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map { $0.split(separator: "\u{1f}").map(String.init) }
-                .filter { $0.prefix(2) != ["link", "access"] && $0.prefix(3) != ["link", "start-chat", "preflight"] }
+        /// The stand-in CLI's calls so far, each as its arguments; not `link access` (a moved chat's
+        /// file requests, polled on their own: ``CloudBringBackTests``), nor unless asked the folder's preflight (cmux#45324).
+        func calls(preflight: Bool = false) -> [[String]] {
+            let lines = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            return lines.split(separator: "\n").map { $0.split(separator: "\u{1f}").map(String.init) }
+                .filter { $0.prefix(2) != ["link", "access"] && (preflight || $0.prefix(3) != ["link", "start-chat", "preflight"]) }
         }
 
         /// Both trees once the machine shows a chat and this Mac's tab is gone (or a minute passed).

@@ -19,8 +19,8 @@
 //! - `{"op": "use-github-login"}`: this Mac's own `gh` login for github.com,
 //!   read here from gh (`gh auth token`, with every GitHub token variable
 //!   removed from its env so only gh's own keyring or hosts file answers),
-//!   never passed in by the app; the answer names its `login`.
-//!   No gh login here: `error_code` `no_gh_login`.
+//!   never passed in by the app and never read from git's credential helper;
+//!   the answer names its `login`. No gh login here: `error_code` `no_gh_login`.
 //! - `{"op": "replace-git-host-token", "host": H, "token"?: T}`: a token the
 //!   app holds for host `H`; without `token`, the machine's token for `H` is
 //!   removed (`forget`).
@@ -251,8 +251,21 @@ fn gh_line(args: &[&str]) -> Option<Zeroizing<String>> {
     (!line.is_empty()).then(|| Zeroizing::new(line.to_owned()))
 }
 
-/// This Mac's own gh login for github.com: its token and its login name.
+/// This Mac's own GitHub CLI (`gh`) login for github.com: its token and its
+/// login name. Never falls back to git's credential helper or macOS Keychain.
 fn own_github_login() -> Option<(Zeroizing<String>, Option<String>)> {
+    own_github_login_with(gh_github_login)
+}
+
+/// [`own_github_login`] with its `gh` source given, for tests.
+pub(super) fn own_github_login_with(
+    gh: impl FnOnce() -> Option<(Zeroizing<String>, Option<String>)>,
+) -> Option<(Zeroizing<String>, Option<String>)> {
+    gh()
+}
+
+/// This Mac's gh login for github.com: its token and its login name.
+fn gh_github_login() -> Option<(Zeroizing<String>, Option<String>)> {
     let token = gh_line(&["auth", "token", "--hostname", GITHUB_HOST])?;
     if !cmux_remote::secrets::files::is_git_host_token(&token) {
         return None;
@@ -405,6 +418,14 @@ fn for_role(op: Ready, sync: Option<Sync>, vmk: Option<contract::Vmk>) -> (Ready
     (op, Some(Sync { step: prepared.step, carried: prepared.carried }))
 }
 
+/// `use-github-login` on a teammate's machine (the grant's `vmk` is `team`):
+/// refused with `shared_machine` before anything is sealed, so a person's own
+/// `gh` login never lands where every member runs as one user.
+/// `sync-github-login` turns into a forget there instead (`for_role`).
+fn shared_machine_refusal(own_login: bool, vmk: Option<contract::Vmk>) -> Option<Value> {
+    (own_login && vmk == Some(contract::Vmk::Team)).then(|| failure("shared_machine", None, false))
+}
+
 /// Seal `op` to `daemon_key` for `machine`.
 fn sealed(daemon_key: &[u8; 32], machine: &str, op: Ready) -> Result<WorkspaceRequest, Value> {
     match op {
@@ -454,6 +475,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(request) => request,
         Err(line) => return print(&line),
     };
+    let own_login = matches!(request.op, Op::UseGithubLogin {});
     let (op, sync) = match ready_for(&args.machine, request.op) {
         Ok(ready) => ready,
         Err(line) => return print(&line),
@@ -519,6 +541,9 @@ pub(super) fn run(args: &[String]) -> i32 {
             }
         };
         // A teammate's machine (the grant's `vmk`): never this person's login.
+        if let Some(refused) = shared_machine_refusal(own_login, dialed.vmk) {
+            return (refused, sync);
+        }
         let (op, sync) = for_role(op, sync, dialed.vmk);
         // The exchange and the shutdown stay inside the same deadline.
         (exchange(dialed, &machine, op, plan.deadline).await, sync)

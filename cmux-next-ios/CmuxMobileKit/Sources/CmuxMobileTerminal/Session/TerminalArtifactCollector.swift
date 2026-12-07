@@ -24,7 +24,7 @@ public final class TerminalArtifactCollector: @unchecked Sendable {
         queue.async { [self] in
             let found = extractor.scan(data)
             guard !found.isEmpty else { return }
-            list = ArtifactExtractor.droppingFragments(list + found)
+            list = held(ArtifactExtractor.droppingFragments(list + found))
             publish(list)
         }
     }
@@ -34,9 +34,17 @@ public final class TerminalArtifactCollector: @unchecked Sendable {
         queue.async { [self] in
             let merged = ArtifactExtractor.droppingFragments(extractor.reconcile(list, screenText: screenText, columns: columns))
             guard merged != list else { return }
-            list = merged
+            list = held(merged)
             publish(list)
         }
+    }
+
+    /// `list` capped (MEM-CAP, ``TerminalArtifact/heldLimit``): the oldest go, and the extractor
+    /// forgets them. On `queue`.
+    private func held(_ list: [TerminalArtifact]) -> [TerminalArtifact] {
+        let kept = TerminalArtifact.newest(list)
+        if kept.count != list.count { extractor.retain(kept) }
+        return kept
     }
 
     /// Waits until everything given so far was scanned (and published to the main queue).
