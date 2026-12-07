@@ -1901,7 +1901,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (!followingRef.current) resizeRestorePendingRef.current = true;
       }
       let domMaxTop = Math.max(0, el.scrollHeight - viewH);
-      let clampedOlder = false;
       let clampedNewer = false;
       if (readerMoved) {
         clearClampRetry();
@@ -1911,16 +1910,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         else if (delta > 0.5) scrollIntentDirRef.current = "down";
         if (Math.abs(delta) > 0.5) olderAsk.scrolled(delta);
         noteReaderScroll();
-        // Keep wheel/momentum flings out of unloaded older/newer reserve space while letting a
-        // scrollbar-thumb drag scrub freely across the full track.
+        // Keep downward wheel/momentum flings out of unloaded newer reserve space while letting a
+        // scrollbar-thumb drag scrub freely across the full track. The older reserve is the
+        // scrollable frontier for an upward reader gesture, so never clamp that gesture back to
+        // the loaded rows while an older page is in flight.
         if (!draggingThumbRef.current && !userScrollIntent(el).isScrollbarDragging()) {
           const floor = olderRoomRef.current;
           const loadedMaxTop = Math.max(floor, domMaxTop - newerRoomRef.current);
-          if (floor > 0.5 && top < floor - 0.5) {
-            top = writeProgrammaticScrollTop(el, floor, "anchor");
-            virtualApi.syncOffset(top);
-            clampedOlder = true;
-          } else if (newerRoomRef.current > 0.5 && delta > 0.5 && top > loadedMaxTop + 0.5) {
+          if (newerRoomRef.current > 0.5 && delta > 0.5 && top > loadedMaxTop + 0.5) {
             top = writeProgrammaticScrollTop(el, loadedMaxTop, "anchor");
             virtualApi.syncOffset(top);
             clampedNewer = true;
@@ -1985,7 +1982,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       adapter.noteMove(readerMoved);
       scheduleVisibleReport();
       if (readerMoved) {
-        checkOlder(true, clampedOlder || delta < -0.5);
+        checkOlder(true, delta < -0.5);
         if (clampedNewer) scrollIntentDirRef.current = "down";
         maybeFetchNewer();
       }
