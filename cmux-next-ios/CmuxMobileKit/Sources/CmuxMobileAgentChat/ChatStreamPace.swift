@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileMarkdown
 import CmuxMobileModel
 import Foundation
 import QuartzCore
@@ -63,8 +64,23 @@ final class ChatStreamPace {
 
     /// More of the answer is shown: the list builds its rows again.
     var onReveal: (() -> Void)?
-    /// The turn whose answer trails the stream, or nil: the list lays its rows out as streaming.
-    var trailingTurn: String? { tracked.flatMap { $0.shown < $0.received ? $0.turnID : nil } }
+    /// Parses the answer as it will show next and lays its last blocks out, off the main thread
+    /// (`ChatNativeLayouts.warm`): it returns the parse to go on from and the seconds the work took.
+    ///
+    /// Used while showing more of the answer costs the main thread more than ``heavyCost``: an
+    /// answer that ends in a 5,000-line code block, a 300-row table or a 100 KB paragraph lays
+    /// that block out again for every stretch of text, 100 to 230 ms a time on a phone (Aziz's
+    /// iPhone 16 Plus, 2026-12-07). The text then shows when its layout is made, in one step; what
+    /// arrives in between shows with the next one. This holds in every build and with Reduce
+    /// Motion on (it is not the even pace): only what `present` is told is `instant` skips it.
+    var warm: (@MainActor (_ text: String, _ parse: MarkdownStreamParse) async -> (parse: MarkdownStreamParse, seconds: Double))?
+    /// A reload that showed more of the answer and took the main thread longer than this (seconds)
+    /// has the next ones laid out off it first.
+    static let heavyCost = 0.006
+    /// Off-thread work shorter than this: the next stretches are laid out as they show again.
+    static let lightCost = 0.002
+    /// Unit tests count a reload for each chunk, at once: nothing waits for a layout there.
+    private static let gates = NSClassFromString("XCTestCase") == nil
 
     private struct Tracked {
         var turnID: String
@@ -87,6 +103,15 @@ final class ChatStreamPace {
     private var lastReveal: CFTimeInterval = 0
     /// When a finished answer's rest must be out.
     private var drainBy: CFTimeInterval?
+    /// More of the answer is laid out off the main thread before it shows (``warm``).
+    private var heavy = false
+    /// A stretch is being laid out off the main thread: nothing more shows until it has.
+    private var warming = false
+    /// The last `present` showed more of the answer than the one before it (``took(_:)``).
+    private var showedMore = false
+    /// The parse the off-thread work goes on from, and the answer it is of.
+    private var warmParse = MarkdownStreamParse()
+    private var warmMessage: String?
 
     isolated deinit {
         if let token { FrameClock.shared.unsubscribe(token) }
@@ -95,7 +120,9 @@ final class ChatStreamPace {
     /// `turns` as the transcript shows them now. `instant`: nothing trails (Reduce Motion, a
     /// replayed batch, history loading, the first reload, a held transcript).
     func present(_ turns: [AgentTurn], instant: Bool) -> [AgentTurn] {
-        guard Self.isOn, let last = turns.last else {
+        // The even pace: developer builds, with motion. Without it the answer shows as it arrives.
+        let paced = Self.isOn && !Self.reducesMotion
+        guard paced || Self.gates, let last = turns.last else {
             reset()
             return turns
         }
@@ -108,15 +135,27 @@ final class ChatStreamPace {
             reset()
             guard last.status == .running, case .message(let id, let text)? = last.items.last else { return turns }
             let count = text.utf8.count
-            tracked = Tracked(turnID: last.id, messageID: id, shown: instant || count > Self.freshLimit ? count : 0, received: count, text: text)
+            tracked = Tracked(turnID: last.id, messageID: id, shown: instant || !paced || count > Self.freshLimit ? count : 0, received: count, text: text)
             index = last.items.count - 1
+            showedMore = true
         }
         guard let index, var state = tracked, case .message(let id, let text) = last.items[index] else { return turns }
+        let before = state.shown
         state.received = text.utf8.count
         state.text = text
-        if instant || state.received < state.shown || state.received - state.shown > Self.maxBacklog { state.shown = state.received }
+        if instant || state.received < state.shown {
+            state.shown = state.received
+        } else if !paced || state.received - state.shown > Self.maxBacklog {
+            // All of it at once, laid out off the main thread first while that is heavy.
+            if heavy, warm != nil, state.shown > 0 {
+                if state.received > state.shown { reveal(state, upTo: state.received) }
+            } else {
+                state.shown = state.received
+            }
+        }
         // A new answer's first word shows with its row, not a frame after it.
         if state.shown == 0 { state.shown = Self.advance(text, from: 0, budget: Self.longWord).shown }
+        if state.shown != before { showedMore = true }
         let isTail = last.status == .running && index == last.items.count - 1
         guard state.shown < state.received else {
             // All of it is out: keep following an answer that can still grow.
@@ -131,7 +170,7 @@ final class ChatStreamPace {
         } else if drainBy == nil {
             drainBy = CACurrentMediaTime() + Self.drain
         }
-        start()
+        if paced { start() } else { stop() }
         var turn = last
         turn.items[index] = .message(id: id, markdown: shownText(state))
         if !isTail {
@@ -144,6 +183,14 @@ final class ChatStreamPace {
         return out
     }
 
+    /// What the reload that called `present` took (seconds): one that showed more of the answer
+    /// and kept the main thread long has the next stretches laid out off it first.
+    func took(_ seconds: Double) {
+        guard showedMore else { return }
+        showedMore = false
+        if Self.gates, warm != nil, seconds > Self.heavyCost { heavy = true }
+    }
+
     private func shownText(_ state: Tracked) -> String {
         if let prefix, prefix.shown == state.shown { return prefix.text }
         let utf8 = state.text.utf8
@@ -153,6 +200,8 @@ final class ChatStreamPace {
     }
 
     private func reset() {
+        heavy = false
+        showedMore = false
         tracked = nil
         prefix = nil
         drainBy = nil
@@ -193,6 +242,8 @@ final class ChatStreamPace {
             rate += (target - rate) * (1 - exp(-dt / Self.smoothing))
             credit += rate * dt
         }
+        // What this frame earned waits for the layout under way.
+        if warming { return }
         if !all {
             guard credit >= 1, tick.timestamp - lastReveal >= Self.minStep else { return }
             let step = Self.advance(state.text, from: state.shown, budget: Int(credit))
@@ -204,8 +255,49 @@ final class ChatStreamPace {
             credit = 0
         }
         lastReveal = tick.timestamp
+        if heavy, warm != nil {
+            reveal(state, upTo: state.shown)
+            return
+        }
         tracked = state
+        reveal()
+    }
+
+    /// Shows what `tracked` says.
+    private func reveal() {
+        ChatPerfSignal.count("chat.reveals")
         onReveal?()
+    }
+
+    /// Shows the answer up to `shown` (UTF-8 bytes of `state.text`) once its end is laid out off the
+    /// main thread. One at a time: what a stretch under way leaves out shows with the next.
+    private func reveal(_ state: Tracked, upTo shown: Int) {
+        guard !warming, let warm else { return }
+        warming = true
+        if warmMessage != state.messageID {
+            warmMessage = state.messageID
+            warmParse = MarkdownStreamParse()
+        }
+        let utf8 = state.text.utf8
+        let text = shown == state.received ? state.text : String(state.text[..<utf8.index(utf8.startIndex, offsetBy: shown)])
+        let parse = warmParse
+        ChatPerfSignal.count("chat.paceWarm")
+        Task { [weak self] in
+            let made = await warm(text, parse)
+            guard let self else { return }
+            self.warming = false
+            self.warmParse = made.parse
+            ChatPerfSignal.count("chat.paceWarmMs", made.seconds * 1000)
+            if made.seconds < Self.lightCost { self.heavy = false }
+            // Still the answer followed, and not yet shown this far (a reload in between can have
+            // shown all of it: a held transcript, a replayed batch, a message written again).
+            guard var now = self.tracked, now.turnID == state.turnID, now.messageID == state.messageID,
+                  now.shown < shown, shown <= now.received, now.text.utf8.starts(with: text.utf8) else { return }
+            now.shown = shown
+            self.tracked = now
+            self.prefix = nil
+            self.reveal()
+        }
     }
 
     /// Where the shown text ends after up to `budget` more UTF-8 bytes of `text` past `from`: after
