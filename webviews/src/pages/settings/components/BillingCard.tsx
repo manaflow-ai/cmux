@@ -8,13 +8,19 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
-import { CLOUD_PLANS, isCloudPlanId } from "../../../agent-session/acpmux/cloudPlans";
+import {
+  CLOUD_PLAN_IDS,
+  CLOUD_PLANS,
+  cloudPlanMachineWords,
+  isCloudPlanId,
+} from "../../../agent-session/acpmux/cloudPlans";
 import { useT } from "../../../agent-session/acpmux/i18n";
 import { useStore } from "../context";
 import { BillingInference } from "./BillingInference";
 import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
 import { locale, t } from "../strings";
+import "./billingCard.css";
 
 const BILLING_KEY = [...settingsKeys.all, "billing"] as const;
 
@@ -257,6 +263,21 @@ export function BillingCardView({
   const upgradeLabel = isCloudPlanId(upgradePlan)
     ? p("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[upgradePlan].name })
     : t("settingsPage.billing.upgrade");
+  // What the plan costs, where the account's own answer says it ("$50 a month"), beside when the period ends.
+  const price = summary.account_usage?.plan.price_usd;
+  const priceWords =
+    typeof price === "number" && price > 0
+      ? p("cloudIncluded.settings.billingPlanPrice", {
+          price: intl
+            .NumberFormat(locale(), { style: "currency", currency: "USD", maximumFractionDigits: price % 1 ? 2 : 0 })
+            .format(price),
+        })
+      : null;
+  // The plans side by side, so a person sees which one they are on and what the next ones give: shown to a person
+  // with no plan and to one on a cmux NEXT plan (any other plan's way up is its own button above).
+  const current = summary.has_plan ? summary.plan_id : null;
+  const rung = CLOUD_PLAN_IDS.findIndex((id) => id === current);
+  const ladder = onUpgrade && (current === null || rung >= 0) ? CLOUD_PLAN_IDS : [];
   return (
     <section
       className="group"
@@ -273,10 +294,14 @@ export function BillingCardView({
               <span data-billing-plan-name="">
                 {summary.has_plan ? summary.plan_name : t("settingsPage.billing.noPlan")}
               </span>
-              <p className="row-help m-0">{summary.has_plan ? ends : t("settingsPage.billing.noPlanHelp")}</p>
+              <p className="row-help m-0" data-billing-plan-terms="">
+                {summary.has_plan
+                  ? [priceWords, ends].filter(Boolean).join(" · ")
+                  : t("settingsPage.billing.noPlanHelp")}
+              </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {!summary.has_plan && onUpgrade && (
+              {!summary.has_plan && onUpgrade && ladder.length === 0 && (
                 <Button
                   size="sm"
                   variant="solid"
@@ -287,7 +312,7 @@ export function BillingCardView({
                   {t("settingsPage.billing.choosePlan")}
                 </Button>
               )}
-              {summary.has_plan && upgradePlan && onUpgrade && (
+              {summary.has_plan && upgradePlan && onUpgrade && ladder.length === 0 && (
                 <Button
                   size="sm"
                   variant={runningLow ? "solid" : "subtle"}
@@ -318,6 +343,52 @@ export function BillingCardView({
             </p>
           )}
         </div>
+        {ladder.length > 0 && onUpgrade && (
+          <div className="row flex flex-col gap-2" data-billing-plans="">
+            <span className="font-semibold">{p("cloudIncluded.settings.billingPlans")}</span>
+            <div className="billing-plans">
+              {ladder.map((id, index) => {
+                const plan = CLOUD_PLANS[id];
+                const mine = id === current;
+                // The plan the person is nudged to: the next one up, or the first for a person with none.
+                const lead = current === null ? id === (summary.upgrade_plan ?? "next_plus") : id === upgradePlan;
+                return (
+                  <div
+                    key={id}
+                    className="billing-plan"
+                    data-billing-plan-option={id}
+                    {...(mine ? { "data-current": "" } : {})}
+                  >
+                    <span className="billing-plan-name">{plan.name}</span>
+                    <span className="row-help m-0 tabular-nums">
+                      {p("cloudIncluded.settings.billingPlanPrice", { price: plan.price })}
+                    </span>
+                    <span className="row-help m-0">{cloudPlanMachineWords(id, p)}</span>
+                    {mine ? (
+                      <span className="billing-plan-current" data-billing-current="">
+                        {p("cloudIncluded.settings.billingCurrentPlan")}
+                      </span>
+                    ) : index > rung ? (
+                      <Button
+                        size="sm"
+                        variant={lead && (current === null || runningLow) ? "solid" : "subtle"}
+                        data-billing-action={current === null ? "choose-plan" : "upgrade"}
+                        {...(lead && runningLow ? { "data-billing-nudge": "" } : {})}
+                        disabled={busy}
+                        {...(current === null
+                          ? {}
+                          : { "aria-label": p("cloudStart.sizeLocked.upgrade", { plan: plan.name }) })}
+                        onClick={() => onUpgrade(id)}
+                      >
+                        {current === null ? t("settingsPage.billing.choosePlan") : t("settingsPage.billing.upgrade")}
+                      </Button>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {summary.meters.map((meter) => (
           <MeterRow key={meter.id} meter={meter} />
         ))}

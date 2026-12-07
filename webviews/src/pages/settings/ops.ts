@@ -851,9 +851,11 @@ export interface AccountUsage {
   /** A per-seat plan's seats. `can_manage`: the reader may add or remove one (a team admin). */
   seats?: { used: number; total: number; can_manage?: boolean } | null;
   bars: AccountUsageBar[];
-  /** Top-up credits: one balance for machine time and model usage alike. An older backend answers one wallet
-   * per kind; the page then shows their sum. */
+  /** Top-up credits for model usage (with `machine_credits`), or, on a backend with one balance, for machine time
+   * and model usage alike. An older backend answers one wallet per kind; the page then shows their sum. */
   credits: AccountCredits | AccountCreditWallet[];
+  /** Machine minutes bought apart from model usage, in vCPU-minutes; absent where the backend has one balance. */
+  machine_credits?: { minutes: number; can_buy?: boolean; expires_at?: number | null } | null;
   /** How much of the team's credits the reader may draw, where the team sets a limit per member. */
   credit_draw?: { used: number; limit: number | null } | null;
   retained: {
@@ -875,7 +877,16 @@ export interface AccountUsage {
     max_cap_usd: number;
     used_usd: number;
   };
-  packs: { id: string; price_usd: number; credits: number }[];
+  /** `kind` and `minutes`: a pack of machine minutes, where the backend sells them apart; `grants`: the credits
+   * the pack adds where that is more than the cents paid. */
+  packs: {
+    id: string;
+    price_usd: number;
+    credits: number;
+    grants?: number;
+    kind?: AccountCreditKind;
+    minutes?: number;
+  }[];
   can_grant: boolean;
 }
 

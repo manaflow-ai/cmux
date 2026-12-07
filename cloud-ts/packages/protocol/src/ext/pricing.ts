@@ -209,7 +209,16 @@ export const CREDIT_VALUE = {
  * (`grants` says it where a backend answers packs; `inference_credits` is the same number under its first name).
  * Credits bought are used after the plan's own amount, and end 12 months on.
  */
-export type CreditPack = { id: string; price_usd: number; credits: number; grants?: number; inference_credits?: number };
+export type CreditPack = {
+  id: string;
+  price_usd: number;
+  credits: number;
+  grants?: number;
+  inference_credits?: number;
+  /** What the pack is of, where the backend sells two kinds: model usage credits, or machine minutes (`minutes`). */
+  kind?: CreditKind;
+  minutes?: number;
+};
 export const CREDIT_PACKS: readonly CreditPack[] = [
   { id: "pack_10", price_usd: 10, credits: 1_000 },
   { id: "pack_25", price_usd: 25, credits: 2_500 },
@@ -283,7 +292,8 @@ export const LIMIT_CODES = ["cloud_inference_limit", "cloud_spend_cap", "cloud_h
 export type UsageBar = { kind: LimitKind; scope: "person" | "team"; unit: "usd" | "minutes" | "machines"; used: number; limit: number; window_hours?: number; resets_at: number | null; member?: { id: string; name: string } };
 /**
  * `GET /v1/account/usage`: everything the account's billing area shows, in one answer. `bars`: every quota of the
- * plan with what is used. `credits`: the one balance. `retained`: the opt-in tier's switch state. `auto_top_up`: off
+ * plan with what is used. `credits`: the model usage balance. `machine_credits`: the machine minutes bought apart,
+ * where the backend keeps them (absent: it has one balance). `retained`: the opt-in tier's switch state. `auto_top_up`: off
  * unless `enabled`. `packs`: what can be bought (empty: buying is not offered on this backend).
  */
 export type AccountUsage = {
@@ -296,6 +306,8 @@ export type AccountUsage = {
   credit_draw?: { used: number; limit: number | null };
   bars: UsageBar[];
   credits: { balance: number; can_buy: boolean; expires_at: number | null };
+  /** Machine minutes bought apart from model usage: what is left of them, in vCPU-minutes. */
+  machine_credits?: { minutes: number; can_buy: boolean; expires_at: number | null };
   retained: { available: boolean; providers: string[]; agreed_at: number | null; team_required: boolean; team_enabled: boolean; can_manage_team: boolean; active: boolean };
   /** "5x more included usage" in shared-data mode: the number, or null when it is not offered. */
   retained_multiplier: number | null;
