@@ -20,11 +20,13 @@ export const SESSION_ADOPT_EVENT = "acpmux-session-adopt";
 /// The adopted chat, the turn to show (a subagent's pane), the host's kept chat tail if any (as
 /// `chat.tail.get` answers, tailCache.ts), and the reader's place (`chat.scrollAnchor.get`'s answer):
 /// null for none kept (opens at latest message). Absent: the page asks (older host, no place store).
+/// `folds`: the open folds a released page of the chat kept (conversation/wakeFolds.ts), opened again.
 export type SessionAdoption = {
   sessionId: string;
   revealTurn?: string;
   tail?: unknown;
   scrollAnchor?: { rowId: string; offset: number } | null;
+  folds?: unknown;
 };
 
 /// The place an adopt event carries: a place, null for none kept, undefined when unusable.
@@ -40,11 +42,12 @@ function adoptedPlace(value: unknown): { rowId: string; offset: number } | null 
 /// The adoption an event's detail names; undefined when it names no session.
 export function sessionAdoption(detail: unknown): SessionAdoption | undefined {
   if (typeof detail !== "object" || detail === null) return undefined;
-  const { sessionId, revealTurn, tail, scrollAnchor } = detail as {
+  const { sessionId, revealTurn, tail, scrollAnchor, folds } = detail as {
     sessionId?: unknown;
     revealTurn?: unknown;
     tail?: unknown;
     scrollAnchor?: unknown;
+    folds?: unknown;
   };
   if (typeof sessionId !== "string" || !sessionId) return undefined;
   const place = adoptedPlace(scrollAnchor);
@@ -53,6 +56,7 @@ export function sessionAdoption(detail: unknown): SessionAdoption | undefined {
     ...(typeof revealTurn === "string" && revealTurn ? { revealTurn } : {}),
     ...(typeof tail === "object" && tail !== null && !Array.isArray(tail) ? { tail } : {}),
     ...(place !== undefined ? { scrollAnchor: place } : {}),
+    ...(typeof folds === "object" && folds !== null ? { folds } : {}),
   };
 }
 

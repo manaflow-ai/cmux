@@ -707,7 +707,7 @@ import {
 import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
-import { type PaneFolds } from "./conversation/wakeFolds";
+import { type PaneFolds, readWakeFolds } from "./conversation/wakeFolds";
 import { type ClosedTurn, TurnEndWatch } from "./conversation/turnEndClose";
 import { type HarnessHealth, type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { HarnessUpdatesContext, useHarnessUpdateList } from "./harnessUpdateList";
@@ -8459,6 +8459,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       removeChatSnapshot();
       // The tail the host sent with the event: the switch draws it with no round trip.
       keepAdoptedTail(adoption);
+      // A released page's open folds (its wake state's): the chat opens with them open, as a page
+      // built for it would from its handshake.
+      const folds = readWakeFolds(adoption.folds, adoption.sessionId);
+      if (folds) setWokenFolds({ session: adoption.sessionId, folds });
       directClient.current?.bindToSession(adoption.sessionId);
       paintReported.current = false;
       settledReported.current = undefined;
