@@ -71671,8 +71671,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2019
-	generatedOptionalNullableFieldCount    = 1401
+	generatedFieldShapeCount               = 2021
+	generatedOptionalNullableFieldCount    = 1403
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 437
 	generatedRequiredFieldCount            = 1685
