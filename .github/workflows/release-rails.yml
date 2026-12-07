@@ -73,6 +73,13 @@ jobs:
     # Why: needs Docker (services); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: scripts/cmux-next/release
@@ -107,27 +114,14 @@ jobs:
           if [ -z "$BASE" ] || [[ "$BASE" =~ ^0+$ ]]; then BASE=origin/feat-cmux-next; fi
           git cat-file -e "${BASE}^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$BASE" || { echo "::error title=Migration lint::cannot resolve the base $BASE; refusing to lint without it"; exit 1; }
           bun lint.ts --base "$BASE"
-      # A scratch database on 127.0.0.1 with a random per-job password (scripts/ci/scratch-db.sh), not a
-      # `services:` container: a service cannot take a password a step makes.
-      - name: Start the scratch database (127.0.0.1, random password)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: |
-          bash scripts/ci/scratch-db.sh start postgres PG postgres:17@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3
       - name: Rails tests (scratch Postgres, fake PlanetScale, fake wrangler, fake image provider)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
-          SCRATCH_URL: ${{ env.PG_URL }}
+          SCRATCH_URL: postgres://postgres:postgres@localhost:5432/postgres
         # test/cmux-old.test.ts regenerates the committed spec from the v0.65.1 tag; the depth-1 checkout has no tags.
         run: |
           git cat-file -e "v0.65.1^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "refs/tags/v0.65.1:refs/tags/v0.65.1"
           bun test --timeout 60000 test
-      - name: Remove the scratch databases
-        if: ${{ always() }}
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: bash scripts/ci/scratch-db.sh stop
 
   # The Worker's schema gate now reads src/db/schema-requirements.ts (shared with the deploy gate).
   cmux-vm-schema-gate:

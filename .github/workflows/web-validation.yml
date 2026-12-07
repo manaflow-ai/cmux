@@ -213,19 +213,25 @@ jobs:
     defaults:
       run:
         working-directory: web
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        env:
+          POSTGRES_DB: cmux_test
+          POSTGRES_PASSWORD: cmux
+          POSTGRES_USER: cmux
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U cmux -d cmux_test"
+          --health-interval 1s --health-timeout 5s --health-retries 30
     env:
       CMUX_DB_TEST: '1'
+      DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
+      DIRECT_DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      # A scratch database on 127.0.0.1 with a random per-job password (scripts/ci/scratch-db.sh), not a
-      # `services:` container: a service cannot take a password a step makes.
-      - name: Start the scratch database (127.0.0.1, random password)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: |
-          URL_VARS="DATABASE_URL DIRECT_DATABASE_URL" bash scripts/ci/scratch-db.sh start postgres PG postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea cmux_test cmux
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -241,11 +247,6 @@ jobs:
           bun scripts/db-migrate.mjs
           bun scripts/db-migrate.mjs
       - run: bun run test:db:behavior
-      - name: Remove the scratch databases
-        if: ${{ always() }}
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: bash scripts/ci/scratch-db.sh stop
 
   web-validation:
     name: web-validation

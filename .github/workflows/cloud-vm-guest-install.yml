@@ -40,6 +40,18 @@ jobs:
     defaults:
       run:
         working-directory: web
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:3c5c8892d184f738f4fe282d14ddaa613a38f00f4189d2d94725ebe6f2909ddb
+        env:
+          POSTGRES_DB: cmux_test
+          POSTGRES_PASSWORD: cmux
+          POSTGRES_USER: cmux
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cmux -d cmux_test"
+          --health-interval 1s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -56,24 +68,12 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: SDK and guest filesystem regressions
         run: bun test tests/vm-guest-install.test.ts tests/vm-guest-install-runtime.test.ts tests/vm-guest-install-deadline.test.ts tests/vm-guest-create-response.test.ts
-      # A scratch database on 127.0.0.1 with a random per-job password (scripts/ci/scratch-db.sh), not a
-      # `services:` container: a service cannot take a password a step makes.
-      - name: Start the scratch database (127.0.0.1, random password)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: |
-          bash scripts/ci/scratch-db.sh start postgres PG postgres:16-alpine@sha256:3c5c8892d184f738f4fe282d14ddaa613a38f00f4189d2d94725ebe6f2909ddb cmux_test cmux
       - name: Migrate isolated database
         env:
-          DATABASE_URL: ${{ env.PG_URL }}
+          DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
         run: bun scripts/db-migrate.mjs
       - name: Guest provisioning and idempotency in PostgreSQL
         env:
           CMUX_DB_TEST: "1"
-          DATABASE_URL: ${{ env.PG_URL }}
+          DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
         run: bun test --timeout=30000 --test-name-pattern 'guest bootstrap|unconfirmed guest' tests/vm-workflows.test.ts
-      - name: Remove the scratch databases
-        if: ${{ always() }}
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: bash scripts/ci/scratch-db.sh stop

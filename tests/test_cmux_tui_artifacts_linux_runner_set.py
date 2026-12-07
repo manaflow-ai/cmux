@@ -78,12 +78,7 @@ ONE_LABEL_TAIL = "|| 'cmux-linux' }}"
 
 def one_label(name: str, runs_on: str) -> bool:
     return name in LINUX_LABEL_JOBS or runs_on.rstrip().endswith(ONE_LABEL_TAIL)
-# publish left the attempt-1 pin for its Blacksmith size (run 47627694623, 2026-12-06: its runner on
-# cmux-gcp-nightly-x64 was lost 17 min in after every leg was green); it holds only R2 credentials.
-NIGHTLY_TREE_JOBS = ("publish-tree", "mark-tree-commits")
-# Credentialed jobs whose runs-on line is marked `# frozen-label:` (tests/test_ci_linux_overflow_switch_read.py):
-# pinned to one Blacksmith label on purpose, so the overflow switch does not move them.
-FROZEN_LABEL_JOBS = {"publish"}
+NIGHTLY_TREE_JOBS = ("publish", "publish-tree", "mark-tree-commits")
 # RFD 0021 route by need: the essential nightly controls take the same attempt-1 pin, so no essential nightly job
 # shares a label with PR lanes (no PR job may ask for it: tests/test_ci_nightly_labels_reserved.py).
 NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight", "tree-owner-wait",
@@ -242,8 +237,6 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
             # (tests/test_ci_ephemeral_pool_readers.py); the switch does not move it.
             if "CI_CLOUD_OVERFLOW_SAVED" not in runs_on and runs_on.rstrip().endswith("fromJSON(vars.RUNNER_POOLS).linux_4 }}"):
                 continue
-            if name in FROZEN_LABEL_JOBS:
-                continue
             # The persistent pool is one label; there is no other Blacksmith size to move to.
             if runs_on.rstrip().endswith(f"'{PERSISTENT}' }}}}"):
                 continue
@@ -262,14 +255,6 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                     self.assertIn(failover, resolved(runs_on, "manaflow-ai", linux_runner, OVERFLOW_RECORD, ""))
                     self.assertEqual([m for m in pool_members(size_pool) if m != FLEET][0], size)
                     self.assertEqual([m for m in pool_members(failover_pool) if m != FLEET][0], failover)
-
-    def test_frozen_label_jobs_carry_the_marker(self) -> None:
-        lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
-        for name in sorted(FROZEN_LABEL_JOBS):
-            with self.subTest(job=name):
-                start = lines.index(f"  {name}:")
-                runs_on = next(line for line in lines[start:] if line.lstrip().startswith("runs-on:"))
-                self.assertIn("# frozen-label:", runs_on)
 
     def test_only_the_darwin_cross_shadow_pins_the_cross_build_lane(self) -> None:
         # linux-pickers-gone (host pins): the shadow names the lane's label, not vars.LINUX_RUNNER_DARWIN_CROSS.
