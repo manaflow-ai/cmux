@@ -48,6 +48,28 @@ pub(super) fn shows_person(conn: &Conn, visible: Option<&Value>) -> bool {
     }
 }
 
+/// Whether an `_acpmux/attach` opens the chat on someone's screen while they attend it, so a
+/// hibernated agent (or Cloud v2 machine) wakes for it (`hub/idle.rs` `wake_for`, cause `click`):
+/// it says `visible: true`, or it says nothing and is no acpmux CLI. An `attending: false` attach
+/// (blurred/away window) does not wake.
+pub(super) fn attach_shows(conn: &Conn, params: &Value) -> bool {
+    if params.get("attending").and_then(Value::as_bool) == Some(false) {
+        return false;
+    }
+    match params.get("visible") {
+        Some(Value::Bool(visible)) => *visible,
+        _ => conn.declared().is_none(),
+    }
+}
+
+/// Whether an `_acpmux/view` is the person themselves actively showing/attending the chat (not
+/// hidden, not blurred/away `attending: false`, and not a collaborator's authored presence).
+pub(super) fn view_shows_person(params: &Value) -> bool {
+    params.get("visible").and_then(Value::as_bool) == Some(true)
+        && params.get("attending").and_then(Value::as_bool) != Some(false)
+        && crate::author::author(params).ok().flatten().is_none()
+}
+
 /// Subscribes for `_acpmux/attach`, counting a new attachment and a changed
 /// visibility of an existing one. A connection that is not a person's never shows the chat
 /// (`shows_person`).
