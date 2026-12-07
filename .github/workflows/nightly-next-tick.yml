@@ -566,6 +566,12 @@ jobs:
           #     of the waiting commits, newest first, up to TICK_STALL_CAUSE_READS: the newest verdict red
           #     names the oldest red commit of that run. A reason every asked commit shares is named
           #     after the walk (below).
+          #     A status whose description starts "[no-verdict]" is not a verdict: the compile check
+          #     posts `failure` with it when a newer head supersedes the run. On 2026-12-06 every
+          #     feat-cmux-next compile from 20:38Z to 23:00Z was superseded that way, and the alarm said
+          #     "does not compile since 62e0d21cb497" for 2 h while nothing failed to compile (the
+          #     golden compile hit its 75 min cap; cmux#76027 scopes its slow fetch). Such a commit reads as
+          #     "none", so the alarm names a compile break only when a compile really failed.
           stalled=""
           if [[ -n "$promoted" ]] && waiting="$(git log --ancestry-path --format=%ct "$promoted..HEAD" 2>/dev/null | awk 'NR == 1 || $1 < m {m = $1} END {if (NR) print m}')" && [[ -n "$waiting" ]]; then
             waited_min=$(( ($(date +%s) - waiting) / 60 ))
@@ -574,7 +580,7 @@ jobs:
               red="" red_url="" unread=0 reads=0 capped=""
               while read -r c; do
                 if (( reads++ >= ${TICK_STALL_CAUSE_READS:-40} )); then capped=1; break; fi
-                verdict="$(gh api "repos/$GITHUB_REPOSITORY/commits/$c/statuses?per_page=100" --jq '[.[] | select(.context == "cmux-next/compile" or .context == "nightly-golden/compile")] | group_by(.context) | map(.[0]) | (map(select(.state == "failure" or .state == "error")) | .[0]) as $f | if $f then "failure \($f.target_url // "")" elif any(.[]; .state == "success") then "success" else "none" end' 2>/dev/null || true)"
+                verdict="$(gh api "repos/$GITHUB_REPOSITORY/commits/$c/statuses?per_page=100" --jq '[.[] | select(.context == "cmux-next/compile" or .context == "nightly-golden/compile") | select((.description // "") | startswith("[no-verdict]") | not)] | group_by(.context) | map(.[0]) | (map(select(.state == "failure" or .state == "error")) | .[0]) as $f | if $f then "failure \($f.target_url // "")" elif any(.[]; .state == "success") then "success" else "none" end' 2>/dev/null || true)"
                 [[ "$verdict" =~ ^(failure|success|none) ]] || verdict=""
                 case "$verdict" in
                   failure*) red="$c" red_url="${verdict#failure}"; red_url="${red_url# }" ;;
