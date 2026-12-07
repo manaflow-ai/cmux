@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ProjectedEntry } from "@cloud-ts/protocol/ext/folder";
 import { ProjectionError, ProjectionSource } from "../packages/client/src/projection.ts";
@@ -44,7 +44,16 @@ async function materialize(src: ProjectionSource, to: string) {
 
 /** Every file below `dir` with its size and time: a repository nothing wrote to has the same after as before. */
 function fingerprint(dir: string): string {
-  return Bun.spawnSync(["find", dir, "-type", "f", "-exec", "stat", "-f", "%N %z %m", "{}", "+"]).stdout.toString().split("\n").sort().join("\n");
+  // Not `stat -f`: on Linux that is the filesystem's free space, not the file's size and time.
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => {
+      const full = join(e.parentPath, e.name);
+      const st = statSync(full);
+      return `${full} ${st.size} ${st.mtimeMs}`;
+    })
+    .sort()
+    .join("\n");
 }
 
 test("a linked worktree: the machine sees a whole `.git`, git works in it, and the repository here is not written", async () => {
@@ -101,6 +110,65 @@ test("a linked worktree: the machine sees a whole `.git`, git works in it, and t
     expect(fingerprint(join(repo, ".git"))).toBe(before);
     expect(git(wt, "log", "--format=%s")).toBe("second\nfirst");
     expect(git(wt, "status", "--porcelain")).toBe("M a.txt\n?? new.txt");
+  } finally {
+    removeDir(dir);
+  }
+});
+
+test("a folder of worktrees (where agents start, each making its own): every worktree in it is a working repository on the machine", async () => {
+  const dir = tmp("cloud-ts-projection-wt-");
+  try {
+    // The remote the person pushes to, and a repository outside the folder whose worktrees are inside it.
+    const remote = join(dir, "remote.git");
+    git(dir, "init", "-q", "--bare", "-b", "main", remote);
+    const outside = join(dir, "outside");
+    mkdirSync(outside);
+    git(outside, "init", "-q", "-b", "main");
+    writeFileSync(join(outside, "a.txt"), "one\n");
+    git(outside, "add", "a.txt");
+    git(outside, "commit", "-qm", "first");
+    git(outside, "remote", "add", "origin", remote);
+    git(outside, "push", "-q", "origin", "main");
+    // The folder: a clone of its own, a worktree of that clone, and a worktree of the repository outside.
+    const hq = join(dir, "hq");
+    mkdirSync(hq);
+    git(dir, "clone", "-q", remote, join(hq, "clone"));
+    git(join(hq, "clone"), "worktree", "add", "-q", "-b", "inner", join(hq, "wt-inner"));
+    git(outside, "worktree", "add", "-q", "-b", "feature", join(hq, "wt-outer"));
+    expect(readFileSync(join(hq, "wt-inner", ".git"), "utf8")).toStartWith(`gitdir: ${hq}/clone/.git/worktrees/wt-inner`);
+    expect(readFileSync(join(hq, "wt-outer", ".git"), "utf8")).toStartWith(`gitdir: ${outside}/.git/worktrees/wt-outer`);
+    const before = [fingerprint(join(outside, ".git")), fingerprint(join(hq, "clone", ".git"))];
+
+    const src = new ProjectionSource(hq);
+    // The folder itself is no repository: its `.git` is nobody's.
+    expect((await src.list("", 1_000_000, [""])).dirs[""]!.some((e) => e.n === ".git")).toBe(false);
+    const machine = join(dir, "machine");
+    mkdirSync(machine);
+    await materialize(src, machine);
+    for (const wt of ["wt-inner", "wt-outer"]) {
+      expect((await src.list(wt, 1_000_000, [""])).dirs[wt]!.find((e) => e.n === ".git")?.t).toBe("d");
+      const dot = (await src.list(`${wt}/.git`, 1_000_000, [""])).dirs[`${wt}/.git`]!.map((e) => e.n);
+      expect(dot).toEqual(expect.arrayContaining(["HEAD", "index", "objects", "refs", "config"]));
+      for (const n of ["commondir", "gitdir", "worktrees"]) expect(dot).not.toContain(n);
+      expect(() => src.read(`${wt}/.git/commondir`, 0, 100)).toThrow(ProjectionError);
+    }
+    expect(new TextDecoder().decode(src.read("wt-outer/.git/HEAD", 0, 100))).toBe("ref: refs/heads/feature\n");
+
+    // On the machine: each worktree is on its branch, and an agent branches, commits and pushes from it.
+    expect(git(join(machine, "wt-inner"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("inner");
+    const work = join(machine, "wt-outer");
+    expect(git(work, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feature");
+    expect(git(work, "status", "--porcelain")).toBe("");
+    git(work, "switch", "-q", "-c", "fix-on-the-machine");
+    writeFileSync(join(work, "fix.txt"), "fixed\n");
+    git(work, "add", "fix.txt");
+    git(work, "commit", "-qm", "fix, on the machine");
+    git(work, "push", "-q", "origin", "HEAD:refs/heads/fix-on-the-machine");
+    expect(git(remote, "log", "--format=%s", "fix-on-the-machine")).toBe("fix, on the machine\nfirst");
+
+    // Here: neither repository was written.
+    expect([fingerprint(join(outside, ".git")), fingerprint(join(hq, "clone", ".git"))]).toEqual(before);
+    expect(git(join(hq, "wt-outer"), "status", "--porcelain")).toBe("");
   } finally {
     removeDir(dir);
   }

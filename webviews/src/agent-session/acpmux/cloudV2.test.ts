@@ -4,6 +4,7 @@ import {
   cloudV2PendingChip,
   CLOUD_V2_HARNESS,
   cloudV2BrowserOpen,
+  cloudV2TerminalName,
   cloudV2TerminalOpen,
   cloudV2Meta,
   cloudV2Model,
@@ -411,6 +412,16 @@ test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named,
   // No shell to open yet, or not a v2 chat: nothing.
   expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBeUndefined();
   expect(cloudV2TerminalOpen({ harness: "claude", cloudV2: { terminal: "term" } }, "Cloud")).toBeUndefined();
+});
+
+test("a v2 chat's Cloud terminal tab is named after its project, as a local terminal is", () => {
+  const cloudV2 = { machineId: "m_1", terminal: "term --thread th_1" };
+  const open = (cwd?: string) => cloudV2TerminalOpen({ harness: "cloud-v2", cwd, cloudV2 }, "Cloud")?.machine.name;
+  expect(open("/Users/me/manaflow/cmuxterm-hq")).toBe("cmuxterm-hq");
+  expect(open("/home/cmux/manaflow/cmuxterm-hq/")).toBe("cmuxterm-hq");
+  // No project of its own: the machine's name, as before.
+  for (const cwd of [undefined, "", "/home/cmux", "/root", "/Users/me", "/home/cmux/chats/th_1"]) expect(open(cwd)).toBe("Cloud");
+  expect(cloudV2TerminalName("/home/cmux/chats/folders/s_1/site")).toBe("site");
 });
 
 test("the App's native opens name the tool, the chat and a browser's web address", () => {
