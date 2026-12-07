@@ -123,7 +123,8 @@ const STALE_RETRY_MS = 5000;
 const EAGER_NAMES = new Set([".git", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", "SKILL.md", ".gitignore", ".gitattributes", ".gitmodules", ".ignore", ".rgignore", ".mcp.json"]);
 /** An agent's own directories in a folder: its settings, commands, rules and skills. */
 const EAGER_DIRS = new Set([".claude", ".codex", ".agents", ".cursor"]);
-/** In a git directory: everything small but these (objects are read by offset, logs and hooks are not read at all). */
+/** In a git directory: only git's own small metadata subdirs are fetched ahead (never objects/logs/hooks or arbitrary trees parked inside `.git`). */
+const GIT_EAGER_DIRS = new Set(["refs", "info", "worktrees", "modules", "branches"]);
 const GIT_NOT_EAGER = new Set(["objects", "logs", "lfs", "hooks", "rr-cache", "svn"]);
 /** Where no file is fetched ahead: dependency and build output, read only by what asks for it. */
 const EAGER_SKIP = new Set(["node_modules", "target", "dist", "build", "out", ".next", ".turbo", ".cache", "DerivedData", "Pods", ".build", ".venv", "venv", "__pycache__", ".gradle"]);
@@ -142,7 +143,10 @@ export function eagerFile(dir: readonly string[], name: string, size: number): b
   if (size <= 0 || size > PROJECTION_BULK_FILE_BYTES) return false;
   const git = dir.indexOf(".git");
   if (git >= 0) {
-    for (let i = git + 1; i < dir.length; i++) if (GIT_NOT_EAGER.has(dir[i]!)) return false;
+    if (git + 1 < dir.length) {
+      if (!GIT_EAGER_DIRS.has(dir[git + 1]!)) return false;
+      for (let i = git + 1; i < dir.length; i++) if (GIT_NOT_EAGER.has(dir[i]!)) return false;
+    }
     return size <= EAGER_GIT_FILE_BYTES;
   }
   for (const d of dir) if (EAGER_SKIP.has(d)) return false;
@@ -205,6 +209,7 @@ export class ProjectedTree implements P9Tree {
   private fetching = new Map<string, Promise<void>>();
   private running = 0;
   private waiters: (() => void)[] = [];
+  private lowWaiters: (() => void)[] = [];
   readonly stats = { lists: 0, listMs: 0, reads: 0, bytes: 0, failed: 0, ahead: 0, nodes: 0, forgotten: 0, bulks: 0, bulkFiles: 0, eager: 0, polls: 0, changed: 0, relists: 0, whole: 0 };
   /** Why the last question that failed did, in the control plane's words (for a start that fails, and the log). */
   lastFailure = "";
@@ -245,9 +250,9 @@ export class ProjectedTree implements P9Tree {
     return parts.reverse().join("/");
   }
 
-  /** One question at a time per slot; the answer, or the errno the read ends with. */
-  private async ask(a: ProjectionFetch): Promise<Response> {
-    while (this.running >= PARALLEL) await new Promise<void>((r) => this.waiters.push(r));
+  /** One question at a time per slot; demand calls jump ahead of background eager `bulk` calls. */
+  private async ask(a: ProjectionFetch, lowPriority = false): Promise<Response> {
+    while (this.running >= PARALLEL) await new Promise<void>((r) => (lowPriority ? this.lowWaiters : this.waiters).push(r));
     this.running++;
     try {
       let r: Response;
@@ -268,7 +273,7 @@ export class ProjectedTree implements P9Tree {
       throw e;
     } finally {
       this.running--;
-      this.waiters.shift()?.();
+      (this.waiters.shift() ?? this.lowWaiters.shift())?.();
     }
   }
 
@@ -356,20 +361,26 @@ export class ProjectedTree implements P9Tree {
       if (this.stats.nodes === before) break;
     }
     // Then what came unasked and was never opened, the longest held first: the top of some other part of
-    // the folder, or what came ahead of another walk. Never what the answer just taken in brought: that is
-    // what the walk that asked reads next, and dropping it would make it ask for each directory by itself.
+    // the folder, or what came ahead of another walk. Never what the newest answer brought, nor the batch the
+    // walk is currently stepping through (when a 1-chunk prefetch already bumped `this.batch`).
     if (this.stats.nodes > target) {
       for (const d of this.held.keys()) {
         if (this.stats.nodes <= target) break;
-        if (d.batch !== this.batch && free(d)) drop(d);
+        if (d.batch !== this.batch && d.batch !== this.walkBatch && free(d)) drop(d);
       }
     }
     this.full = this.stats.nodes > this.cap ? this.stats.nodes + Math.ceil(this.cap / 20) : 0;
   }
 
   private lastOpened: Node | null = null;
+  private lastOpenedAt = 0;
   /** Above zero: directories are opened and then the ones in them. Below: the ones in them are left alone. */
   private depthLean = 0;
+  /** The batch the walk is currently stepping through (protected from eviction while a 1-chunk prefetch lands). */
+  private walkBatch = 0;
+  /** The next directory the computer expects this walk to reach, prefetched once the walk steps into `prefetchBatch`. */
+  private prefetchNext: string | undefined;
+  private prefetchBatch = 0;
 
   known(node: P9Node) {
     (node as Node).known = true;
@@ -378,6 +389,18 @@ export class ProjectedTree implements P9Tree {
   /** The file server's word that `dir` is being read from its start: how the folder is being walked shows in the order. */
   opened(dir: P9Node) {
     const d = dir as Node;
+    const now = performance.now();
+    // After a pause in directory opens, let a new command establish its own walk shape instead of inheriting an old `find`.
+    if (this.lastOpenedAt && now - this.lastOpenedAt > 2000) this.depthLean = 0;
+    this.lastOpenedAt = now;
+    if (d.batch) this.walkBatch = d.batch;
+    // Once a deep walk actually steps into the batch whose answer named `prefetchNext`, start fetching that next
+    // chunk in the background so network RTT overlaps the walk (strictly at most 1 chunk ahead; stops if `head` exits).
+    if (this.prefetchNext && d.batch === this.prefetchBatch) {
+      const nextPath = this.prefetchNext;
+      this.prefetchNext = undefined;
+      this.prefetch(nextPath);
+    }
     const last = this.lastOpened;
     if (last === d) return;
     this.lastOpened = d;
@@ -387,6 +410,14 @@ export class ProjectedTree implements P9Tree {
     if (!last) return;
     if (d.parent === last) this.depthLean = Math.min(6, this.depthLean + 1);
     else if (last.kids && this.hasDirs(last) && !this.below(d, last)) this.depthLean = Math.max(-6, this.depthLean - 1);
+  }
+
+  /** Background 1-chunk lookahead for the next directory in a deep walk. */
+  private prefetch(rel: string) {
+    if (this.running >= PARALLEL - 2) return;
+    let at: Node | undefined = this.root;
+    for (const name of rel.split("/")) at = at?.kids?.get(name);
+    if (at && at.t === "d" && !at.kids && !this.listing.has(at)) void this.children(at).catch(() => {});
   }
 
   private hasDirs(d: Node): boolean {
@@ -485,6 +516,10 @@ export class ProjectedTree implements P9Tree {
           else if (at?.kids) at.batch = this.batch;
           else if (!at && this.early.size < EARLY_MAX) this.early.set(rel, entries);
         }
+        if (typeof r.next === "string" && r.next && walk === "deep") {
+          this.prefetchNext = r.next;
+          this.prefetchBatch = this.batch;
+        }
         this.forget(d);
         return kids;
       })();
@@ -497,6 +532,7 @@ export class ProjectedTree implements P9Tree {
   // ---- what changed on the person's computer ----
 
   private polledAt = Number.NEGATIVE_INFINITY;
+  private lastUseAt = Number.NEGATIVE_INFINITY;
   private quietUntil = 0;
   private polling: Promise<void> | null = null;
   private since = "";
@@ -513,9 +549,11 @@ export class ProjectedTree implements P9Tree {
    */
   fresh(): Promise<void> | undefined {
     const now = performance.now();
+    const idle = now - this.lastUseAt >= FRESH_BLOCK_MS;
+    this.lastUseAt = now;
     if (now - this.polledAt < FRESH_MS || now < this.quietUntil) return undefined;
     const p = this.polling ?? this.startPoll();
-    if (this.away || now - this.polledAt < FRESH_BLOCK_MS) return undefined;
+    if (this.away || (!idle && this.polledAt !== Number.NEGATIVE_INFINITY)) return undefined;
     return Promise.race([p, new Promise<void>((r) => setTimeout(r, FRESH_WAIT_MS))]);
   }
 
@@ -756,7 +794,9 @@ export class ProjectedTree implements P9Tree {
 
   /** The files of a listing just taken in that are fetched before anything reads them (`eagerFile`). */
   private eager(dir: Node, kids: Map<string, Node>) {
-    if (this.bulkOff || this.eagerFiles >= EAGER_MAX_FILES || this.eagerBytes >= EAGER_MAX_BYTES) return;
+    // During an active deep directory scan (`find`, `du`), skip eager file content prefetches so tens of megabytes of
+    // unrequested file reads never saturate the bridge or stall directory listings.
+    if (this.bulkOff || this.walk() === "deep" || this.eagerFiles >= EAGER_MAX_FILES || this.eagerBytes >= EAGER_MAX_BYTES) return;
     let parts: string[] | undefined;
     for (const k of kids.values()) {
       if (k.t !== "f" || k.blocks || !k.size || k.size > PROJECTION_BULK_FILE_BYTES) continue;
@@ -773,6 +813,15 @@ export class ProjectedTree implements P9Tree {
 
   private eagerFlush() {
     this.eagerTimer = null;
+    if (this.bulkOff) {
+      this.eagerQueue = [];
+      return;
+    }
+    // Let active demand directory listings finish before firing background eager file fetches.
+    if (this.eagerQueue.length && this.listing.size > 0) {
+      this.eagerTimer = setTimeout(() => this.eagerFlush(), 20);
+      return;
+    }
     while (this.eagerQueue.length && this.eagerRunning < EAGER_PARALLEL && !this.bulkOff) {
       const batch: Node[] = [];
       let bytes = 0;
@@ -787,7 +836,7 @@ export class ProjectedTree implements P9Tree {
       if (!batch.length) continue;
       this.eagerRunning++;
       this.stats.eager += batch.length;
-      this.bulk(batch)
+      this.bulk(batch, true)
         .catch(() => {})
         .finally(() => {
           this.eagerRunning--;
@@ -806,7 +855,7 @@ export class ProjectedTree implements P9Tree {
    * `files` (each no bigger than a block, none held or on its way) in one question. Each is kept as its first
    * block; what the answer leaves out stays unfetched. False: the computer does not answer such questions.
    */
-  private bulk(files: Node[]): Promise<boolean> {
+  private bulk(files: Node[], lowPriority = false): Promise<boolean> {
     if (this.bulkOff || !files.length) return Promise.resolve(false);
     const byPath = new Map<string, Node>();
     for (const n of files) byPath.set(this.pathOf(n), n);
@@ -816,7 +865,7 @@ export class ProjectedTree implements P9Tree {
     const p = (async () => {
       let answer: ProjectionBulk;
       try {
-        const r = await this.ask({ op: "bulk", path: "", paths: [...byPath.keys()] });
+        const r = await this.ask({ op: "bulk", path: "", paths: [...byPath.keys()] }, lowPriority);
         answer = JSON.parse(Buffer.from(unpacked(new Uint8Array(await r.arrayBuffer()))).toString("utf8")) as ProjectionBulk;
         if (!answer || typeof answer.files !== "object" || answer.files === null) throw new Error("not a bulk answer");
       } catch {
@@ -826,6 +875,7 @@ export class ProjectedTree implements P9Tree {
         return false;
       }
       this.stats.bulks++;
+      let written = 0;
       for (const [path, b64] of Object.entries(answer.files)) {
         const n = byPath.get(path);
         if (!n || n.blocks?.has(0) || typeof b64 !== "string" || (n.gen ?? 0) !== gens.get(n)) continue;
@@ -836,6 +886,8 @@ export class ProjectedTree implements P9Tree {
         n.blocks!.add(0);
         this.stats.bulkFiles++;
         this.stats.bytes += data.length;
+        // Yield periodically so writing a large bulk batch never stalls NFSv4 calls on this event loop.
+        if ((++written & 63) === 0) await new Promise<void>((r) => setImmediate(r));
       }
       return true;
     })();
@@ -1205,6 +1257,21 @@ export const PROJECTED_GIT_CONFIG: readonly (readonly [string, string])[] = [
   ["gc.auto", "0"],
   ["maintenance.auto", "false"],
 ];
+let systemGitConfigured = false;
+function hasProjectedGitConfig(): boolean {
+  if (systemGitConfigured) return true;
+  try {
+    const text = readFileSync("/etc/gitconfig", "utf8");
+    const ok = PROJECTED_GIT_CONFIG.every(([k, v]) => {
+      const key = k.slice(k.indexOf(".") + 1);
+      return new RegExp(`^\\s*${key}\\s*=\\s*${v}\\s*$`, "im").test(text);
+    });
+    if (ok) systemGitConfigured = true;
+    return ok;
+  } catch {
+    return false;
+  }
+}
 export type ProjectFolderOpts = {
   again?: boolean;
   /** For tests: override the platform, privileged command runner, kernel fs list and directory maker. */
@@ -1249,25 +1316,48 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   const ids = { uid: me.uid, gid: me.gid };
   const nfs = transport === "nfs4" ? serveNfs4(tree, ids) : null;
   const server: Server = nfs ?? serveP9(tree, sock, ids);
+  let destMounted = false;
+  let lowerMounted = false;
   const fail = async (what: string, out: string): Promise<never> => {
-    await runRoot(["umount", "-l", lower]);
+    if (destMounted) await runRoot(["umount", "-l", dest]);
+    if (lowerMounted) await runRoot(["umount", "-l", lower]);
     server.stop();
     throw new Error(`${what} failed: ${out.trim().split("\n").slice(-2).join(" ") || "no output"}`);
   };
-  // The folder itself is listed before anything is mounted: a computer that is not answering fails the start in words.
+  // Overlap the initial root listing, system git config, and kernel mounts (mounts only touch `tree.root`'s attributes,
+  // never its children). A computer that does not answer still fails the start in words and cleans up the mounts.
   // Shown again: the agent may not have its control identity or link yet, and the computer may be away now; mount
   // at once so `folder.ready()` never stalls on startup, and reads answer once the computer is reachable.
-  if (!o.again)
-    await tree.children(tree.root).catch(() => fail("reading the folder from the person's computer", `the computer did not answer${tree.lastFailure ? ` (${tree.lastFailure})` : ""}`));
-  const low = await runRoot(lowerMount(transport, { sock, port: nfs?.port ?? 0 }, lower));
-  if (low.code !== 0) await fail(`mounting the projected folder (${transport})`, low.out);
-  const ov = await runRoot(["mount", "-t", "overlay", "overlay", "-o", `lowerdir=${lower},upperdir=${upper},workdir=${work}`, dest]);
-  if (ov.code !== 0) await fail("mounting the chat's folder", ov.out);
+  let rootFailed = false;
+  const rootReady = o.again
+    ? null
+    : tree.children(tree.root).catch(() => {
+        rootFailed = true;
+      });
   // A repository in the folder has an index written on the person's computer: its inode, device, owner and
-  // change-time fields can never match here, and git would read every file's bytes to compare. With these two
-  // settings it compares what does carry over (size and modified time), so `git status` reads no file.
-  // A commit must not set off a repack: that reads every pack, gigabytes of them, through the person's computer.
-  for (const [key, value] of PROJECTED_GIT_CONFIG) await runRoot(["git", "config", "--system", key, value]);
+  // change-time fields can never match here, and git would read every file's bytes to compare. With these settings
+  // it compares what does carry over (size and modified time), so `git status` reads no file, and commits never repack.
+  // Apply all settings in one privileged call (and skip when already present in `/etc/gitconfig`), in parallel with mounts.
+  const gitConfig =
+    !o.execRoot && hasProjectedGitConfig()
+      ? Promise.resolve()
+      : runRoot(["sh", "-c", PROJECTED_GIT_CONFIG.map(([k, v]) => `git config --system ${k} ${v}`).join(" && ")]).then((r) => {
+          if (!o.execRoot && r.code === 0) systemGitConfigured = true;
+        });
+  const low = await runRoot(lowerMount(transport, { sock, port: nfs?.port ?? 0 }, lower));
+  if (low.code !== 0) {
+    await Promise.allSettled([rootReady, gitConfig]);
+    await fail(`mounting the projected folder (${transport})`, low.out);
+  }
+  lowerMounted = true;
+  const ov = await runRoot(["mount", "-t", "overlay", "overlay", "-o", `lowerdir=${lower},upperdir=${upper},workdir=${work}`, dest]);
+  if (ov.code !== 0) {
+    await Promise.allSettled([rootReady, gitConfig]);
+    await fail("mounting the chat's folder", ov.out);
+  }
+  destMounted = true;
+  await Promise.all([rootReady, gitConfig]);
+  if (rootFailed) await fail("reading the folder from the person's computer", `the computer did not answer${tree.lastFailure ? ` (${tree.lastFailure})` : ""}`);
   mounted.set(b.id, { server, tree, dest, lower, transport, execRoot: runRoot });
   // What it takes to show the folder again, for an agent of this machine that starts anew (`showAgain`).
   try {
