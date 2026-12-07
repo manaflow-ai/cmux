@@ -156,9 +156,12 @@ public struct WindowTitlebar {
         if let inset = CornerFlushChrome.topInset(of: root) { return inset }
         guard minimal, let window = root.window else { return gutter }
         // Under a minimal titlebar the card meets the window's top edge: it stays under the window's lit rim.
-        guard let lights = trafficLightsFrame(in: window) else { return Metrics.windowEdgeInset(gutter, in: window) }
-        let local = root.convert(lights, from: nil)
-        if clearsTrafficLights {
+        // A full screen window shows no lights but keeps the top row's line (``targetTopRowLine(in:look:)``): its card
+        // takes the same place on it as a window's, never the gutter (the user, 2026-12-07: "in fullscreen top left
+        // alignment looks bad"; the band and the + sat on the row's middle, the pills 6 pt lower).
+        let local = trafficLightsFrame(in: window).map { root.convert($0, from: nil) }
+        guard local != nil || targetTopRowLine(in: window) != nil else { return Metrics.windowEdgeInset(gutter, in: window) }
+        if clearsTrafficLights, let local {
             let row = max(local.height, TopRowSpacing.buttonSide)
             return max(gutter, root.bounds.maxY - local.midY + row / 2 + gutter).rounded(.up)
         }
@@ -172,6 +175,7 @@ public struct WindowTitlebar {
         }
         guard let target = targetTopRowLine(in: window) else {
             // No top-row strip (tab bars at the bottom): the card keeps its place from before #38054.
+            guard let local else { return Metrics.windowEdgeInset(gutter, in: window) }
             let card = PaneChromeMetrics.current.cardTopKeepingStripCentering(centeringPillOn: root.bounds.maxY - local.midY,
                                                                               scale: window.backingScaleFactor)
             return Metrics.windowEdgeInset(min(gutter, card), in: window)
