@@ -53,8 +53,8 @@ COUNT_FACTOR, COUNT_SLACK = 2.0, 16.0
 # The sidebar counters that count rows or passes (never time): what "work per action" is read from.
 COUNTERS = ("rebuilds", "section_sets", "list_reloads", "row_patches", "row_configures", "row_maps", "rows_made",
             "rows_walked", "layout_rows", "row_cache_rows", "row_frames", "row_invalidations", "ffi_calls", "row_batch_runs")
-ACTIONS = ("new_workspace", "close_workspace", "new_tab", "close_tab", "split", "close_pane", "switch", "rename",
-           "agent_event")
+ACTIONS = ("new_workspace", "close_workspace", "new_tab", "close_tab", "new_chat_tab", "close_chat_tab", "split",
+           "close_pane", "switch", "rename", "agent_event", "sidebar_scroll")
 MOCK_NAME = "cmux-mock-codex"
 
 
@@ -164,6 +164,8 @@ def ratios(small: dict, large: dict) -> dict:
              "idle_app_cpu_pct": ("idle", "app_cpu_pct"), "idle_daemon_cpu_pct": ("idle", "daemon_cpu_pct"),
              "idle_disk_write_bytes_per_s": ("idle", "disk_write_bytes_per_s"),
              "idle_stall_ms_per_min": ("idle", "stall_ms_per_min"),
+             "idle_daemon_disk_write_bytes_per_min": ("idle", "daemon_disk_write_bytes_per_min"),
+             "scroll_frame_p95_ms": ("scroll", "frame_p95_ms"), "scroll_frames_missed": ("scroll", "frames_missed"),
              "churn_stall_ms_per_min": ("churn", "stall_ms_per_min"), "churn_stalls_over_250ms": ("churn", "over_250ms"),
              "churn_frame_p95_ms": ("churn", "frame_p95_ms"), "churn_app_cpu_pct": ("churn", "app_cpu_pct"),
              "churn_disk_write_bytes_per_s": ("churn", "disk_write_bytes_per_s")}
@@ -383,6 +385,7 @@ class Arm:
             out["disk_write_bytes_per_s"] = round(sum(number(x.get("disk_write_bytes_per_s")) or 0 for x in rows))
             out["daemon_disk_write_bytes_per_s"] = round(sum(number(x.get("disk_write_bytes_per_s")) or 0
                                                              for x in rows if x.get("role") == "daemon"))
+            out["daemon_disk_write_bytes_per_min"] = out["daemon_disk_write_bytes_per_s"] * 60
             out["processes"] = len(rows)
             out["memory_mb"] = round(sum(number(x.get("memory_bytes")) or 0 for x in rows) / 1e6, 1)
         frames = reply.get("frames") or {}
@@ -466,12 +469,30 @@ class Arm:
         time.sleep(1)
         rows["new_tab"] = self.one_action("new_tab", lambda _: self.act("newSurface"), rounds)
         rows["close_tab"] = self.one_action("close_tab", lambda _: self.act("closeTab"), rounds)
+        rows["new_chat_tab"] = self.one_action("new_chat_tab", lambda _: self.act("newTab.page"), rounds)
+        rows["close_chat_tab"] = self.one_action("close_chat_tab", lambda _: self.act("closeTab"), rounds)
         rows["split"] = self.one_action("split", lambda _: self.act("splitRight"), rounds)
         rows["close_pane"] = self.one_action("close_pane", lambda _: self.act("closePane"), rounds)
         rows["switch"] = self.one_action("switch", lambda i: go(far if i % 2 == 0 else bench), rounds * 2)
         go(bench)
         rows["rename"] = self.one_action("rename", lambda i: self.act("renameWorkspace", name=f"bench {i}"), rounds)
         rows["agent_event"] = self.one_action("agent_event", lambda _: self.call("debug.scale_fixture", {"tick": 1}), rounds * 2)
+
+        def scroll(_):
+            for dy in (-40, 40):
+                for _step in range(15):
+                    self.call("debug.sidebar_wheel", {"x": 120, "y": 400, "dy": dy, "count": 3})
+                    time.sleep(0.05)
+            return {}
+
+        # The sidebar scrolled down and back, with the display's frames over the scroll (`debug.frames`).
+        self.call("debug.frames", {"action": "start"})
+        rows["sidebar_scroll"] = self.one_action("sidebar_scroll", scroll, 2)
+        frames = self.call("debug.frames", {"action": "stop"})
+        rows["sidebar_scroll"]["frames"] = {k: frames.get(k) for k in ("frames", "refresh_ms", "p50_ms", "p95_ms", "p99_ms",
+                                                                    "max_ms", "missed", "main_p95_ms", "main_total_ms") if k in frames}
+        self.report["scroll"] = {"frames": frames.get("frames"), "frames_missed": frames.get("missed"),
+                                 "frame_p95_ms": frames.get("p95_ms"), "main_p95_ms": frames.get("main_p95_ms")}
         self.note_agents("actions")
 
     def churn(self):
