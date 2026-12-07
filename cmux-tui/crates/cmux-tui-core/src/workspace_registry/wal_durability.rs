@@ -499,8 +499,11 @@ fn note_commit(shared: &Shared, frames: std::ffi::c_int) {
     // answered): the commit that takes the frames no checkpoint copied past the size announces itself, and
     // again each eighth of the size further while a checkpoint cannot end. Without this such commits grew the
     // WAL until the next answered request.
+    // An eighth past the size: an announced commit is checkpointed at the size, after its transaction ended,
+    // and never gets here; a checkpoint woken from inside a commit cannot copy that commit's own frames.
     let size_step = (shared.policy.size_bytes / 8 / shared.frame_bytes).max(1);
-    let size_due = shared.pending_bytes(&state) >= shared.policy.size_bytes
+    let size_due = shared.pending_bytes(&state)
+        >= shared.policy.size_bytes.saturating_add(shared.policy.size_bytes / 8)
         && frames >= state.size_announced_frames.saturating_add(size_step);
     if size_due {
         state.size_announced_frames = frames;
