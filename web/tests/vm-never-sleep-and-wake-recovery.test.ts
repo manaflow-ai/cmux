@@ -19,7 +19,9 @@ import { createVm, resumeVm } from "../services/vms/workflows";
 const DEFAULT_NEVER_SLEEP_TEAM_ID = "93a7d4c3-ff5e-4616-a70c-a6621102c3f5";
 
 function makeRow(overrides: Partial<CloudVmRow> = {}): CloudVmRow {
-  const now = new Date("2026-11-30T12:00:00.000Z");
+  // Created an hour ago: a fixed date ages past the 7-day free access window
+  // (isVmFreeAccessExpired) and every wake here would fail as expired.
+  const now = new Date(Date.now() - 60 * 60 * 1000);
   return {
     id: "row-1",
     userId: "user-1",
