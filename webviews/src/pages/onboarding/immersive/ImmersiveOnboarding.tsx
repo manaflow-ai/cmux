@@ -4,6 +4,7 @@ import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from 
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
 import realWorkflowAgentsImg from "./assets/real-workflow-agents.png";
 import realWorkflowTerminalImg from "./assets/real-workflow-terminal.png";
+import { MOTION_MS } from "../../../motion/scale.generated";
 import "./immersive.css";
 
 export interface ImmersiveImporterCounts {
@@ -2308,7 +2309,7 @@ function WelcomeCardStage({
 
     const windupMs = 100;
     const eatMs = 460;
-    const holdMs = 80;
+    const holdMs = MOTION_MS.quick;
     const startTime = performance.now();
 
     const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -2408,7 +2409,7 @@ function WelcomeCardStage({
       setCaretPhase("typing");
     }, 300);
 
-    const stepMs = 80;
+    const stepMs = MOTION_MS.quick;
     PROMPT_LETTERS.forEach((_, idx) => {
       schedule(
         () => {
