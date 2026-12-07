@@ -22,8 +22,8 @@
 //! `shared` is what the app knows of the machine (a team machine); absent
 //! means the person's own.
 //!
-//! Flagged off: `{"ok": false, "error_code": "disabled"}` unless
-//! `CMUX_GITHUB_LOGIN_SYNC=1`.
+//! Enabled by default (RFD 0241): `{"ok": false, "error_code": "disabled"}`
+//! only when `CMUX_GITHUB_LOGIN_SYNC=0` or `false`.
 
 use std::path::{Path, PathBuf};
 
@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::github_login_sync::{
-    Action, FLAG, Local, Machine, MachineKind, Record, Request, Setting, State, Step, decide,
-    step_line,
+    Action, Local, Machine, MachineKind, Record, Request, Setting, State, Step, decide,
+    is_enabled, step_line,
 };
 
 /// What the op does on the machine, ready before the dial.
@@ -50,9 +50,10 @@ pub(super) struct Prepared {
 /// token when GitHub accepted it.
 pub(super) type Observed = (Local, Option<Vec<String>>, Option<Zeroizing<String>>);
 
-/// Whether the op is turned on here.
+/// Whether the op is turned on here (on by default unless
+/// `CMUX_GITHUB_LOGIN_SYNC=0` or `false`).
 pub(super) fn enabled() -> bool {
-    std::env::var(FLAG).is_ok_and(|v| v == "1")
+    is_enabled()
 }
 
 /// A machine id usable as a file name: 1 to 128 letters, digits, `_`, `-`.
