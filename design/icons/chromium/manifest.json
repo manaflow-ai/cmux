@@ -2,7 +2,7 @@
  "upstream": "https://chromium.googlesource.com/chromium/src",
  "revision": "0a8499369da55c38809d3a06ad8d301c9cdba2ab",
  "license": "BSD-3-Clause (design/icons/chromium/src/LICENSE)",
- "note": "Chrome's shipping rounded toolbar set (features::kRoundedIcons is enabled by default at this revision). `canvas` picks the representation when a file has several. `fit` scales an icon about its ink so the ink's longer side is that many units of the 24 grid, centered: toolbar glyphs share the 14.4 (0.60) ink keyline that every density preset scales (DensityTokens.toolbarGlyphInkRatio); the rounded bookmark star fits to 14.2 so its ink height stays 13.5 (matching OmnibarMetrics.starInkRatio and all five density presets' exact 2x row counts); stop/close/downloads.active/find/play/pause keep their prior keylines.",
+ "note": "Chrome's shipping rounded toolbar set (features::kRoundedIcons is enabled by default at this revision). `canvas` picks the representation when a file has several. `fit` scales an icon about its ink so the ink's longer side is that many units of the 24 grid, centered: toolbar glyphs share the 14.4 (0.60) ink keyline that every density preset scales (DensityTokens.toolbarGlyphInkRatio); the rounded bookmark star fits to 13.0 so rounding off its 5 sharp tips does not inflate its body/stroke weight over the prior star (keeping 1.04x ink weight and crisp 2x rows across all five densities); stop/close/downloads.active/find/opennewtab/play/pause keep their prior sizes.",
  "icons": [
   {
    "name": "browser.toolbar.back",
@@ -169,7 +169,7 @@
    "name": "browser.omnibox.star",
    "file": "components/omnibox/browser/vector_icons/star.icon",
    "canvas": 20,
-   "fit": 14.2,
+   "fit": 13.0,
    "meaning": "Address bar Bookmark this tab (Chrome kStarIcon)",
    "sf": "star"
   },
@@ -177,7 +177,7 @@
    "name": "browser.omnibox.star.active",
    "file": "components/omnibox/browser/vector_icons/star_filled.icon",
    "canvas": 20,
-   "fit": 14.2,
+   "fit": 13.0,
    "meaning": "Address bar page is bookmarked (Chrome kStarFilledIcon)",
    "sf": "star.fill"
   },
@@ -187,7 +187,7 @@
    "canvas": 24,
    "meaning": "Find bar previous match (Chrome kKeyboardArrowUpIcon)",
    "sf": "chevron.up",
-   "fit": 12.4
+   "fit": 12.0
   },
   {
    "name": "browser.find.next",
@@ -195,7 +195,7 @@
    "canvas": 24,
    "meaning": "Find bar next match (Chrome kKeyboardArrowDownIcon)",
    "sf": "chevron.down",
-   "fit": 12.4
+   "fit": 12.0
   },
   {
    "name": "browser.extensions.manage",
@@ -237,7 +237,8 @@
    "file": "chrome/app/vector_icons/open_in_new.icon",
    "canvas": 24,
    "meaning": "Open in a new tab (side panel; Chrome kOpenInNewIcon)",
-   "sf": "arrow.up.forward.square"
+   "sf": "arrow.up.forward.square",
+   "fit": 17.2
   },
   {
    "name": "browser.tab.play",

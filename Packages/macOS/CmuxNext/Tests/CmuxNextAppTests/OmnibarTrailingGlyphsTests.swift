@@ -89,41 +89,37 @@ import Testing
         return Glyphs(star: off, starOn: on, puzzle: try ink(puzzle), more: try ink(more))
     }
 
-    @Test func compactsStarIs13AndAHalfAndItsExtensionsPuzzle16Tall() throws {
+    @Test func compactsStarIs12AndAHalfAndItsExtensionsPuzzle16Tall() throws {
         let compact = try Self.glyphs(.compact)
-        #expect(compact.star.rows.count == 27, "the star draws \(compact.star.rows.count) rows at 2x: want 27 (13.5 pt)")
-        #expect(compact.starOn.rows.count == 27, "the filled star draws \(compact.starOn.rows.count) rows at 2x: want 27 (13.5 pt)")
+        #expect(compact.star.rows.count == 25, "the star draws \(compact.star.rows.count) rows at 2x: want 25 (12.5 pt, matching prior optical weight)")
+        #expect(compact.starOn.rows.count == 25, "the filled star draws \(compact.starOn.rows.count) rows at 2x: want 25 (12.5 pt)")
         #expect(compact.puzzle.rows.count == 32, "the Extensions puzzle draws \(compact.puzzle.rows.count) rows at 2x: want 32 (16 pt)")
     }
 
-    /// Compact's star keeps Chrome's own rounded outline: ~255 px² of ink at 27 rows, every lit row whole.
+    /// Compact's star keeps Chrome's own rounded outline at the same optical weight as the prior star (~214 px² of ink at 25 rows, every lit row whole).
     @Test func compactsStarHasChromesOutline() throws {
         let compact = try Self.glyphs(.compact)
-        #expect(abs(compact.star.area - 255) <= 255 * 0.03, "the star has \(compact.star.area) px² of ink at 2x: want Chrome's rounded outline, 255")
+        #expect(abs(compact.star.area - 214) <= 214 * 0.03, "the star has \(compact.star.area) px² of ink at 2x: want Chrome's rounded outline, 214")
         #expect((compact.star.rows.first ?? 0) > 0.15 && (compact.star.rows.last ?? 0) > 0.15,
                 "the star's edge rows are \(compact.star.rows.first ?? 0) and \(compact.star.rows.last ?? 0) lit: want no faint row")
     }
 
-    /// Default's star is Chrome's 15 pt and 1 more: 32 rows (16 pt) at 2x, Chrome's own rounded outline (~363 px² of ink).
-    @Test func defaultsStarIs16() throws {
+    /// Default's star draws 30 rows (15 pt) at 2x, matching Chrome's rounded outline (~304 px² of ink, same optical mass as the prior 32-row sharp star).
+    @Test func defaultsStarIs15() throws {
         let cozy = try Self.glyphs(.cozy)
-        #expect(abs(cozy.star.area - 363) <= 363 * 0.03, "the star has \(cozy.star.area) px² of ink at 2x: want Chrome's rounded outline, 363")
-        #expect(cozy.star.rows.count == 32, "the star draws \(cozy.star.rows.count) rows at 2x: want 32 (16 pt)")
-        #expect(cozy.starOn.rows.count == 32, "the filled star draws \(cozy.starOn.rows.count) rows at 2x: want 32 (16 pt)")
+        #expect(abs(cozy.star.area - 304) <= 304 * 0.03, "the star has \(cozy.star.area) px² of ink at 2x: want Chrome's rounded outline, 304")
+        #expect(cozy.star.rows.count == 30, "the star draws \(cozy.star.rows.count) rows at 2x: want 30 (15 pt)")
+        #expect(cozy.starOn.rows.count == 30, "the filled star draws \(cozy.starOn.rows.count) rows at 2x: want 30 (15 pt)")
     }
 
-    /// The star scales with the bar from Compact's 13.5 pt (Lucas 2026-11-18: "make sure the star scales up in comfortable
-    /// and spacious proportionally too. and that its pixel perfect"): 12, 13.5, 16.5 and 18 pt at Ultra-compact, Compact,
-    /// Comfortable and Spacious, Default's own 16. Lit rows at 2x, the outermost ones whole except Ultra-compact's and
-    /// Default's faint top row (no half-point side draws 24 or 32 whole rows).
-    @Test(arguments: [(DensityPreset.ultraCompact, 24), (.compact, 27), (.cozy, 32), (.comfortable, 33), (.spacious, 36)])
+    /// The rounded star scales with the bar across all five densities without inflating its body over the prior sharp star:
+    /// 22, 25, 30, 31 and 34 rows at 2x (11, 12.5, 15, 15.5 and 17 pt), with crisp edge rows at every density.
+    @Test(arguments: [(DensityPreset.ultraCompact, 22), (.compact, 25), (.cozy, 30), (.comfortable, 31), (.spacious, 34)])
     func theStarScalesWithTheBar(preset: DensityPreset, rows: Int) throws {
         let glyphs = try Self.glyphs(preset)
         #expect(glyphs.star.rows.count == rows, "\(preset): the star draws \(glyphs.star.rows.count) rows at 2x: want \(rows)")
         #expect(glyphs.starOn.rows.count == rows, "\(preset): the filled star draws \(glyphs.starOn.rows.count) rows: want \(rows)")
-        if ![DensityPreset.ultraCompact, .cozy].contains(preset) {
-            #expect((glyphs.star.rows.first ?? 0) > 0.15 && (glyphs.star.rows.last ?? 0) > 0.15, "\(preset): a faint edge row")
-        }
+        #expect((glyphs.star.rows.first ?? 0) > 0.15 && (glyphs.star.rows.last ?? 0) > 0.15, "\(preset): a faint edge row")
     }
 
     /// The star's ink sits on the bar's middle line: its plate is centered on the bar (`theStarsPlateIsHeliums`), and

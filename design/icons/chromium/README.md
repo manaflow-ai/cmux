@@ -27,7 +27,9 @@ Chrome's own glyphs do not share one ink box: its rounded back arrow fills 15.6 
 grid, reload fills 16.0, and the puzzle and profile icons fill 19.2. A manifest row's `fit`
 (14.4 on the 24 grid, matching `DensityTokens.toolbarGlyphInkRatio = 0.6` across every density)
 scales each toolbar glyph about its ink and centers it, so every toolbar glyph has one ink box at
-the shared side `DensityTokens.toolbarGlyphSize` (Leo 2026-11-07).
+the shared side `DensityTokens.toolbarGlyphSize` (Leo 2026-11-07). The rounded bookmark star uses
+`fit` 13.0 so rounding off its 5 sharp tips does not scale its body and stroke up past the prior
+star's optical weight.
 
 To add an icon: fetch the file at the pinned revision into `src/`, add a manifest row, run
 `python3 scripts/icons/chromium_icons.py && python3 scripts/icons/build_pack.py`.
