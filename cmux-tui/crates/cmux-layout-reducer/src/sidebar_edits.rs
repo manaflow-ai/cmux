@@ -36,8 +36,8 @@ pub use names::{
     NamedGroup, NamedRow, group_named, predecessor, same_group_name, valid_group_name,
 };
 pub use order::{
-    Direction, GroupMove, can_move, group_index, groups_toggled_by_collapsing_others,
-    joinable_groups, keyboard_target,
+    Direction, GroupMove, can_move, can_move_saved, group_index,
+    groups_toggled_by_collapsing_others, joinable_groups, keyboard_target,
 };
 pub use placement::{PersonalPlacement, global_index, personal_placements};
 
@@ -338,6 +338,10 @@ pub enum Request {
         sections: Vec<Section>,
         ids: Vec<String>,
         group: String,
+        /// The machine of each workspace `sections` leaves out (a closed
+        /// chat's), by id, from its saved record ([`can_move_saved`]).
+        #[serde(default)]
+        machines: BTreeMap<String, String>,
     },
     JoinableGroups {
         sections: Vec<Section>,
@@ -392,8 +396,8 @@ pub fn respond(request: &Request) -> serde_json::Result<Vec<u8>> {
         Request::GroupsToggledByCollapsingOthers { sections, keeping } => {
             serde_json::to_vec(&groups_toggled_by_collapsing_others(keeping, sections))
         }
-        Request::CanMove { sections, ids, group } => {
-            serde_json::to_vec(&can_move(ids, group, sections))
+        Request::CanMove { sections, ids, group, machines } => {
+            serde_json::to_vec(&can_move_saved(ids, group, sections, machines))
         }
         Request::JoinableGroups { sections, id } => {
             serde_json::to_vec(&joinable_groups(id, sections))

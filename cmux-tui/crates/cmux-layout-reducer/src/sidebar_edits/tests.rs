@@ -519,6 +519,14 @@ fn a_group_holds_workspaces_of_any_machine() {
     assert!(can_move(&ids(&["v"]), "g", &sections));
     assert!(!can_move(&[], "g", &sections));
     assert!(!can_move(&ids(&["unlisted"]), "g", &sections));
+    // A closed chat's workspace has no row: its saved record names its machine.
+    let saved = BTreeMap::from([("closed".to_owned(), "vm".to_owned())]);
+    assert!(can_move_saved(&ids(&["closed", "b"]), "g", &sections, &saved));
+    assert!(!can_move_saved(&ids(&["closed", "unlisted"]), "g", &sections, &saved));
+    let request = serde_json::json!({"op": "can_move", "sections": sections, "ids": ["closed"],
+        "group": "g", "machines": {"closed": "vm"}});
+    let request: Request = serde_json::from_value(request).expect("request");
+    assert!(matches!(&request, Request::CanMove { machines, .. } if machines == &saved));
     let mut moved = sections.clone();
     assert!(apply(&Intent::Move { ids: ids(&["v"]), group: "g".into() }, &mut moved));
     let joined = moved[0].nodes.iter().find_map(|n| match n {

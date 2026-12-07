@@ -191,6 +191,7 @@ nonisolated struct RustEditRequest: Encodable {
     var moving: [String]?
     var shown: [String]?
     var rowed: [String]?
+    var machines: [String: String]?
 
     init(_ op: String, sections: [RustEditSection]? = nil) {
         self.op = op
@@ -198,7 +199,7 @@ nonisolated struct RustEditRequest: Encodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case op, sections, intent, prunes, ids, direction, group, step, keeping, id, name, machine, sidebars, local, global, moving, shown, rowed
+        case op, sections, intent, prunes, ids, direction, group, step, keeping, id, name, machine, sidebars, local, global, moving, shown, rowed, machines
         case localIndex = "local_index"
     }
 }
