@@ -767,3 +767,37 @@ def as_own_ranges(repo: Path, items, upstream_ref: str = UPSTREAM) -> list[OwnRa
             base, head = item
             out.append(own_range(repo, head, [base], upstream_ref))
     return out
+
+
+def swift_paths(repo: Path, own: OwnRange) -> list[bytes]:
+    """Changed Swift paths for typecheck, excluding identical blobs carried in by an existing side."""
+    def changed_blobs(base: str, head: str) -> list[tuple[bytes, bytes]]:
+        result = subprocess.check_output([
+            "git", "-C", str(repo), "diff", "--raw", "--no-abbrev", "--no-renames", "-z",
+            "--diff-filter=AM", base, head, "--", "*.swift",
+        ])
+        entries = iter(result.split(b"\0")[:-1])
+        return [(path, metadata.split()[3]) for metadata, path in zip(entries, entries)]
+
+    changed = changed_blobs(own.base, own.head)
+    return [path for path, _blob in less(changed, (changed_blobs(base, head) for base, head in own.before))]
+
+
+def main() -> int:
+    """Write the pre-push typecheck's changed Swift paths as NUL-delimited filenames."""
+    repo, remote = Path(sys.argv[1]), sys.argv[2]
+    ranges, errors = pushed_ranges(repo, sys.stdin.read().splitlines(), remote)
+    if errors:
+        for error in errors:
+            print(f"could not scope Swift typecheck: {error}", file=sys.stderr)
+        return 1
+    paths = set()
+    for own in ranges:
+        paths.update(swift_paths(repo, own))
+    for path in sorted(paths):
+        sys.stdout.buffer.write(path + b"\0")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
