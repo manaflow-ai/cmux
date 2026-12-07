@@ -1597,6 +1597,22 @@ class CountTests(unittest.TestCase):
         for secret in (TEAM, VM, "vm_other", "Acme"):
             self.assertNotIn(secret, text)
 
+    def test_count_splits_carrier_deletes_by_requester_with_no_ids(self):
+        # cloud-lane-vm-vanishes: a 7-day count splits the CLI's stuck-start delete (requested_by cli_stuck_start)
+        # from a person's; any other requester word reads `other`, and no id passes.
+        def delete(requested_by, machine):
+            return event({"msg": "cloud.carrier.delete", "team": TEAM, "machine": machine, "site": "destroy",
+                          "owner_kind": "user", **({"requested_by": requested_by} if requested_by else {})},
+                         status=200)
+        lines = [delete("cli_stuck_start", VM), delete("cli_stuck_start", "vm_other"), delete("Acme Corp", VM),
+                 delete(None, VM)]
+        _, rows = logs.count_totals({"cloud.carrier.delete": (lines, 1, 0)}, 1)
+        got = {r.get("requested_by"): r["n"] for r in rows}
+        self.assertEqual(got, {"cli_stuck_start": 2, "other": 1, None: 1})
+        text = json.dumps(rows)
+        for secret in (TEAM, VM, "vm_other", "Acme"):
+            self.assertNotIn(secret, text)
+
     def test_count_splits_stranded_holds_into_git_and_histories_with_no_ids_or_paths(self):
         # Leo, 2026-11-25: "what if data gets stranded?"; RFD 0218 step 1 needs VMs held, git vs histories.
         def line(git, histories, why="stranded", machine=VM):

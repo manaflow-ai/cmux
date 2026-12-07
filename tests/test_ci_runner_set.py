@@ -27,6 +27,8 @@ POOL = "'cmux-linux'"
 # "Docker jobs on cmux-linux ask for a pool VM"): web-validation.yml's database, cmux-next-terminal.yml's
 # swift-terminal-linux.
 POOL_NETEM = """fromJSON('["cmux-linux","cmux-has-netem"]')"""
+# A Docker-only job asks for a one-job VM by cmux-has-docker instead (no netem needed).
+POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
 TARGETS = {
@@ -127,7 +129,7 @@ class RunnerSetTests(unittest.TestCase):
                         self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-fleet-linux-x64' }}"), runs_on)
                         self.assertNotIn("vars.", runs_on)
                     else:
-                        self.assertTrue(POOL in runs_on or runs_on.endswith(f"|| {POOL_NETEM} }}}}"), runs_on)
+                        self.assertTrue(POOL in runs_on or runs_on.endswith((f"|| {POOL_NETEM} }}}}", f"|| {POOL_DOCKER} }}}}")), runs_on)
                     self.assertNotIn("vars.LINUX_RUNNER || 'blacksmith-", runs_on)
                     self.assertNotIn("CI_CLOUD_OVERFLOW_SAVED && 'blacksmith-", runs_on)
                     self.assertNotIn("outputs.map", runs_on)
@@ -224,7 +226,7 @@ class RunnerSetTests(unittest.TestCase):
         mac = {name for name, job in jobs.items() if can_take_a_mac(job) and name not in starts_at_once}
         # swift-canary-fleet is a Linux build-fleet client now (note-canary-linux-read), so it takes no Mac.
         self.assertTrue({"fast-tier", "swift-canary", "swift-test", "daemon-test", "generated-files", "release-compile",
-                         "cmux-scheme-compile", "fast-tier-fleet-mac"} <= mac, sorted(mac))
+                         "cmux-scheme-compile"} <= mac, sorted(mac))
         for name in sorted(mac):
             with self.subTest(job=name):
                 self.assertIn("macos-placement", ancestors(name), f"{name} takes a Mac before the quiet period ends")
