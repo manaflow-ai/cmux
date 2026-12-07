@@ -45,6 +45,7 @@ struct ComposerFieldSurface: ViewModifier {
                 ZStack {
                     shape.inset(by: ComposerFieldLook.rimWidth).fill(drawn.fill)
                     if look != nil, let press { touchLight(press, in: shape) }
+                    // visible-only: the rim's three fixed rings, always drawn and never reordered, not a list.
                     ForEach(drawn.rim.indices, id: \.self) { ring in
                         shape.inset(by: CGFloat(ring) * ComposerFieldLook.ringWidth)
                             .strokeBorder(drawn.rim[ring], lineWidth: ComposerFieldLook.ringWidth)
