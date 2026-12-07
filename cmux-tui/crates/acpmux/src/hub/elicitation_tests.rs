@@ -307,3 +307,151 @@ fn empty_confirmation_form_requires_accept_label() {
     );
     assert_eq!(bogus, json!({"action": "cancel"}));
 }
+
+#[test]
+fn numeric_string_and_array_schema_constraints_are_enforced() {
+    let params = json!({
+        "mode": "form",
+        "message": "Constrained",
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "count": {"type": "integer", "title": "Count", "minimum": 1, "maximum": 5},
+                "ratio": {"type": "number", "title": "Ratio", "minimum": 0.5, "maximum": 1.5},
+                "slug": {"type": "string", "title": "Slug", "minLength": 2, "maxLength": 6, "pattern": "^[a-z]+$"},
+                "tags": {
+                    "type": "array",
+                    "title": "Tags",
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "items": {"type": "string", "enum": ["a", "b", "c"]}
+                }
+            },
+            "required": ["count", "ratio", "slug", "tags"]
+        }
+    });
+    let (form, _) = parse_form(&params).unwrap();
+
+    let ok = reply(
+        &form,
+        &json!({
+            "outcome": {"outcome": "selected", "optionId": ANSWER},
+            "_meta": {"updatedInput": {"answers": {
+                "count": {"answers": ["3"]},
+                "ratio": {"answers": ["1.25"]},
+                "slug": {"answers": ["cmux"]},
+                "tags": {"answers": ["a", "b"]}
+            }}}
+        }),
+    );
+    assert_eq!(
+        ok,
+        json!({"action": "accept", "content": {"count": 3, "ratio": 1.25, "slug": "cmux", "tags": ["a", "b"]}})
+    );
+
+    // Out-of-bounds integer cancels instead of returning invalid content.
+    let bad_int = reply(
+        &form,
+        &json!({
+            "outcome": {"outcome": "selected", "optionId": ANSWER},
+            "_meta": {"updatedInput": {"answers": {
+                "count": {"answers": ["99"]},
+                "ratio": {"answers": ["1.0"]},
+                "slug": {"answers": ["cmux"]},
+                "tags": {"answers": ["a"]}
+            }}}
+        }),
+    );
+    assert_eq!(bad_int, json!({"action": "cancel"}));
+
+    // Pattern mismatch and too many array items cancel.
+    let bad_slug = reply(
+        &form,
+        &json!({
+            "outcome": {"outcome": "selected", "optionId": ANSWER},
+            "_meta": {"updatedInput": {"answers": {
+                "count": {"answers": ["3"]},
+                "ratio": {"answers": ["1.0"]},
+                "slug": {"answers": ["BAD123"]},
+                "tags": {"answers": ["a"]}
+            }}}
+        }),
+    );
+    assert_eq!(bad_slug, json!({"action": "cancel"}));
+
+    let bad_tags = reply(
+        &form,
+        &json!({
+            "outcome": {"outcome": "selected", "optionId": ANSWER},
+            "_meta": {"updatedInput": {"answers": {
+                "count": {"answers": ["3"]},
+                "ratio": {"answers": ["1.0"]},
+                "slug": {"answers": ["cmux"]},
+                "tags": {"answers": ["a", "b", "c"]}
+            }}}
+        }),
+    );
+    assert_eq!(bad_tags, json!({"action": "cancel"}));
+
+    // Unvalidated string formats and inverted bounds are rejected up front.
+    assert!(
+        parse_form(&json!({
+            "mode": "form",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {"email": {"type": "string", "format": "email"}},
+                "required": ["email"]
+            }
+        }))
+        .is_err()
+    );
+    assert!(
+        parse_form(&json!({
+            "mode": "form",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {"n": {"type": "integer", "minimum": 10, "maximum": 5}},
+                "required": ["n"]
+            }
+        }))
+        .is_err()
+    );
+}
+
+#[test]
+fn journal_decided_and_withdrawn_outcomes_translate_through_permission_answer() {
+    let params = json!({
+        "mode": "form",
+        "message": "The agent has a question.",
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "q1": {
+                    "type": "string",
+                    "title": "Pick one",
+                    "oneOf": [{"const": "opt_a", "title": "Option A"}]
+                },
+                "q1_other": {"type": "string", "title": "Other"}
+            }
+        }
+    });
+    let (form, _) = parse_form(&params).unwrap();
+
+    // A saved decision in the host journal stores `_meta` inside `outcome`.
+    let saved_answer = json!({
+        "outcome": "selected",
+        "optionId": ANSWER,
+        "_meta": {"updatedInput": {"answers": {"q1": {"answers": ["Option A"]}}}}
+    });
+    assert_eq!(
+        reply(&form, &super::super::hosts::permission_answer(saved_answer)),
+        json!({"action": "accept", "content": {"q1": "opt_a"}})
+    );
+
+    // A withdrawal logged after `permission_request` records `{"outcome": "cancelled"}`.
+    let withdrawn = json!({"outcome": "cancelled"});
+    assert_eq!(
+        reply(&form, &super::super::hosts::permission_answer(withdrawn)),
+        json!({"action": "cancel"})
+    );
+}

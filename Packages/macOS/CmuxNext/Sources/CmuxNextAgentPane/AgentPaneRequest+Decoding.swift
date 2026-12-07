@@ -209,7 +209,8 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
             }
         case "tab.open":
-            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent {
+            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent,
+               let surface = AgentPaneOpenTab.decodeSurface(params?["surface"]) {
                 let text = params?["text"] as? String ?? ""
                 let cwd = (params?["cwd"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(Self.maximumOpenTabText)) }
                 var open = AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: kind == .terminal ? cwd : nil,
@@ -217,8 +218,9 @@ extension AgentPaneRequest {
                                             run: kind != .terminal || params?["run"] as? Bool != false,
                                             keep: params?["keep"] as? Bool == true,
                                             profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
-                                            inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
+                                            inPlace: surface != nil || params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
                                             beside: kind == .browser && params?["beside"] as? Bool == true)
+                open.surface = surface
                 // A machine that does not parse is refused, never opened as a tab of this Mac's localhost.
                 if kind == .browser, params?["machine"] != nil {
                     guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
@@ -278,6 +280,11 @@ extension AgentPaneRequest {
                 var pick = AgentPaneRememberedPick(agent: "")
                 pick.newChatMode = mode
                 self = .rememberNewTab(pick)
+            } else if let repo = AgentPaneLastPicks.AddedRepo(params?["addedRepo"]) {
+                // A GitHub repository added as a project (addedRepos.ts): the folder menu lists it past the launch.
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.addedRepo = repo
+                self = .rememberNewTab(pick)
             } else if params?["harnessHint"] as? String == "dismissed" {
                 // Integrate a harness dismissed for good (a page choice like the agent pick).
                 var pick = AgentPaneRememberedPick(agent: "")
@@ -334,6 +341,7 @@ extension AgentPaneRequest {
         case "cloud.startChat": self = AgentPaneCloudStart(params: params).map(Self.cloudStartChat) ?? .unsupported(method)
         case "cloud.repickChat": self = AgentPaneCloudRepick(params: params).map(Self.cloudRepickChat) ?? .unsupported(method)
         case "cloud.answerStart": self = AgentPaneCloudAnswer(params: params).map(Self.cloudAnswerStart) ?? .unsupported(method)
+        case "cloud.inference.consent": self = AgentPaneInferenceConsent(params: params).map(Self.cloudInferenceConsent) ?? .unsupported(method)
         case "share.op":
             // As `action.run`: a `session` that is there must be a usable id, never dropped.
             let session = params?["session"].map { $0 as? String }

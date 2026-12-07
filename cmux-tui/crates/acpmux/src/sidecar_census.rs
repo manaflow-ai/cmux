@@ -331,20 +331,7 @@ fn from_launch(family: &str, launch: &crate::agent::Launch) -> Vec<Sidecar> {
     let Some(home) = env("HOME") else { return out };
     let cwd = &launch.cwd;
     if family == "claude" {
-        for pair in launch.args.windows(2) {
-            let [flag, value] = pair else { continue };
-            if flag != "--mcp-config" {
-                continue;
-            }
-            match serde_json::from_str::<Value>(value) {
-                Ok(inline) if inline.is_object() => out.extend(from_json(inline.get("mcpServers"))),
-                // A file, relative to the harness's folder.
-                _ => {
-                    let file = read_json(&cwd.join(value));
-                    out.extend(from_json(file.as_ref().and_then(|j| j.get("mcpServers"))));
-                }
-            }
-        }
+        out.extend(mcp_configs(&launch.args, Some(cwd)));
         if launch.args.iter().any(|a| a == "--strict-mcp-config") {
             return out;
         }
@@ -369,6 +356,58 @@ fn from_launch(family: &str, launch: &crate::agent::Launch) -> Vec<Sidecar> {
         }
     }
     out
+}
+
+/// The servers of each Claude Code `--mcp-config` in `args`: inline JSON, or a file, relative to
+/// `cwd` (none when the folder is not known).
+fn mcp_configs(args: &[String], cwd: Option<&Path>) -> Vec<Sidecar> {
+    let mut out = Vec::new();
+    for pair in args.windows(2) {
+        let [flag, value] = pair else { continue };
+        if flag != "--mcp-config" {
+            continue;
+        }
+        match serde_json::from_str::<Value>(value) {
+            Ok(inline) if inline.is_object() => out.extend(from_json(inline.get("mcpServers"))),
+            _ => {
+                let file = match cwd {
+                    _ if Path::new(value).is_absolute() => PathBuf::from(value),
+                    Some(cwd) => cwd.join(value),
+                    None => continue,
+                };
+                let json = read_json(&file);
+                out.extend(from_json(json.as_ref().and_then(|j| j.get("mcpServers"))));
+            }
+        }
+    }
+    out
+}
+
+/// `servers` plus those of each `--mcp-config` in the leader's own argv, as the kernel has it
+/// (`leader`, the harness acpmux started), that its launch did not name: a wrapper script
+/// acpmux runs adds its own before it execs the agent (`wrapper --mcp-config NAME.json` for a
+/// per-session tool server), so acpmux's read of its launch never saw them. Only the leader's
+/// argv, which the session's agent cannot change; each server still counts only for a child
+/// of the harness running exactly its argv (`runs`). Before, every such server read as other
+/// work and kept its idle harness up for good (15 of 92 idle sessions on one Mac).
+#[cfg(unix)]
+pub(crate) fn with_leader_configs(
+    mut servers: Vec<Sidecar>,
+    leader: &crate::agent_host::tree::Identity,
+    path: Option<&str>,
+) -> Vec<Sidecar> {
+    let cwd = leader.cwd.as_deref();
+    let added = mcp_configs(leader_args(leader), cwd);
+    if added.is_empty() {
+        return servers;
+    }
+    let folder = cwd.map(Path::to_path_buf).unwrap_or_default();
+    for s in resolved(added, path.unwrap_or_default(), &folder) {
+        if !servers.contains(&s) {
+            servers.push(s);
+        }
+    }
+    servers
 }
 
 /// The program `PATH` runs for `name`: its first executable file there.
@@ -539,11 +578,16 @@ fn reexecuted(
 /// Whether `who`'s executable is the file `w` names: the same path, or the same file once both
 /// are canonical (a symlinked install, `/private/var` for `/var`). Only an absolute `w` is
 /// canonicalized: a relative one would resolve in acpmux's folder (`resolved` holds a server's in
-/// the harness's).
+/// the harness's). Or `who` was started from `w` (its exec path, which the kernel recorded at
+/// exec and argv cannot change), and an update moved the file since: sr2's renames the binary it
+/// replaces (`sr2` runs as `sr2.prev`), Claude Code's points its launcher link at a new version.
+/// Before, each such harness stayed up idle for good (107 resident on one Mac, cap 16).
 #[cfg(unix)]
 fn runs_file(who: &crate::agent_host::tree::Identity, w: &str) -> bool {
     let w = Path::new(w);
-    w == who.exe || (w.is_absolute() && same_file(w, &who.exe))
+    w == who.exe
+        || (w.is_absolute()
+            && (same_file(w, &who.exe) || who.exec.as_deref().is_some_and(|exec| exec == w)))
 }
 
 /// Whether `a` and `b` are one file once both are canonical; false when either is not there.
