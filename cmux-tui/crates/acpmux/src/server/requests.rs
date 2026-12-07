@@ -945,9 +945,23 @@ async fn new_on_peer(
             }
         }
     }
-    if super::trust_gate::gated(conn.origin, params) && !peer.supports_trust_gate() {
-        return Err(super::trust_gate::peer_unsupported(&peer.name));
-    }
+    let trust_link = if super::trust_gate::gated(conn.origin, params) {
+        let link = peer.link_epoch();
+        if !peer.ready() {
+            return Err(peer.unreachable_error());
+        }
+        let supports_trust = peer.supports_trust_gate();
+        // Capability belongs to a completed handshake on this same link.
+        if !peer.ready() || peer.link_epoch() != link {
+            return Err(peer.unreachable_error());
+        }
+        if !supports_trust {
+            return Err(super::trust_gate::peer_unsupported(&peer.name));
+        }
+        Some(link)
+    } else {
+        None
+    };
     // A provisioned VM holds one parent session (`hub/agent_vm.rs`): a second
     // parent-less start there is refused. A sub-session start names its parent,
     // or omits it and an agent caller's own session is its parent (`lineage.rs`).
@@ -983,13 +997,13 @@ async fn new_on_peer(
     // own chat, asking, as before the start level was carried (`Carried::Person`).
     let asking = (carried == crate::hub::full_access_children::Carried::Person)
         .then(|| crate::hub::full_access_children::without_carried_policy(&p));
-    let started = match super::remote_guard::hint::new_on(&peer, params, p).await {
+    let started = match super::remote_guard::hint::new_on(&peer, params, p, trust_link).await {
         Err(e)
             if asking.is_some()
                 && e.data.as_ref().is_some_and(|d| d.get("fullAccessRefusedBy").is_some()) =>
         {
             let asking = asking.unwrap_or_default();
-            super::remote_guard::hint::new_on(&peer, params, asking).await
+            super::remote_guard::hint::new_on(&peer, params, asking, trust_link).await
         }
         r => r,
     };
