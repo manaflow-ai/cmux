@@ -18,6 +18,9 @@ pub(super) const DEFAULT_IDLE_TTL_SECS: u64 = 2 * 60 * 60;
 pub(super) const IDLE_TTL_ENV: &str = "CMUX_SIDE_TRY_IDLE_TTL_S";
 pub(super) const SIDE_ROOT_ENV: &str = "CMUX_SIDE_ROOT";
 pub(super) const WATCH_VERB: &str = "__watch-side";
+/// The try record `scripts/cmux-next/hot-verify.py` writes into each side folder
+/// (its `STATE_FILE`).
+pub(super) const STATE_FILE: &str = "hot-verify.json";
 const WATCH_POLL_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,7 +332,7 @@ pub(super) fn list_sides(
             let marker = parse_marker(&dir.join(".side-instance"));
             let app = marker.get("app").filter(|s| !s.is_empty()).map(PathBuf::from);
             let socket = marker.get("socket").filter(|s| !s.is_empty()).map(PathBuf::from);
-            let state: Value = fs::read(dir.join("state.json"))
+            let state: Value = fs::read(dir.join(STATE_FILE))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                 .unwrap_or(Value::Null);
@@ -371,12 +374,10 @@ pub(super) fn list_sides(
             let started_at = state.get("started_at").and_then(Value::as_u64).unwrap_or(fallback_ts);
             let mut last_activity_at =
                 state.get("last_activity_at").and_then(Value::as_u64).unwrap_or(started_at);
-            for probe in [
-                dir.join("app.stdout.log"),
-                dir.join("app.stderr.log"),
-                dir.join("pid"),
-                dir.join("state.json"),
-            ] {
+            // A launch (pid) or a new try (its record) is activity. The app's own logs are not: a
+            // parked copy nobody uses still logs (Chromium warns every few hours), which kept it,
+            // and its park display, alive.
+            for probe in [dir.join("pid"), dir.join(STATE_FILE)] {
                 if let Some(ts) = file_mtime_secs(&probe) {
                     last_activity_at = last_activity_at.max(ts);
                 }
@@ -488,8 +489,15 @@ pub(super) fn spawn_watchdog(name: &str) {
     cmd.args(["app", "try", WATCH_VERB, name, "--ttl", &ttl.to_string()])
         .stdin(cmux_process::Stdio::null())
         .stdout(cmux_process::Stdio::null())
-        .stderr(cmux_process::Stdio::null());
-    let _ = cmd.spawn();
+        .stderr(cmux_process::Stdio::null())
+        // Its own group, so the caller's terminal or agent ending its command group does not
+        // take it along.
+        .process_group(0);
+    // A dropped `cmux_process::Child` is killed unless detached: without this the watchdog died
+    // at once.
+    if let Ok(mut child) = cmd.spawn() {
+        child.detach("the side-try watchdog outlives the `cmux app try` that started it");
+    }
 }
 
 pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {

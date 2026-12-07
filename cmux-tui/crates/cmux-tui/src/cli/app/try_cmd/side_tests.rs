@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::{Action, EndTarget, ProcessEnv, end_entry, expiration_reason, list_sides, parse};
+use super::{
+    Action, EndTarget, ProcessEnv, STATE_FILE, end_entry, expiration_reason, list_sides, parse,
+};
 
 struct FakeProcesses {
     procs: RefCell<Vec<(i32, String)>>,
@@ -51,7 +53,7 @@ fn make_side(root: &Path, name: &str, pid: i32, state: serde_json::Value) -> std
     fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
     fs::write(dir.join(".side-instance"), format!("app={}\n", app.display())).unwrap();
     fs::write(dir.join("pid"), format!("{pid}\n")).unwrap();
-    fs::write(dir.join("state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+    fs::write(dir.join(STATE_FILE), serde_json::to_vec(&state).unwrap()).unwrap();
     app
 }
 
@@ -222,4 +224,41 @@ fn ls_and_end_reap_expired_side_tries_and_their_helper_processes_without_touchin
     assert!(!procs.is_alive(2001));
     assert!(!procs.is_alive(2002));
     assert!(!procs.is_alive(2003));
+}
+
+#[test]
+fn reads_the_record_hot_verify_writes_and_ignores_app_log_writes_as_activity() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("cmux-side");
+    let repo = dir.path().join("lane");
+    fs::create_dir_all(&repo).unwrap();
+    let started = 1_000_000_000u64;
+    let app = make_side(
+        &root,
+        "try-lane-parked-333333",
+        3001,
+        json!({
+            "try_source": format!("dir:{}", repo.display()),
+            "try_repo": repo.to_string_lossy(),
+            "started_at": started,
+            "last_activity_at": started,
+            "idle_ttl_s": 7_200,
+        }),
+    );
+    let side = root.join("try-lane-parked-333333");
+    let old = std::time::UNIX_EPOCH + Duration::from_secs(started);
+    for name in ["pid", STATE_FILE] {
+        fs::File::options().write(true).open(side.join(name)).unwrap().set_modified(old).unwrap();
+    }
+    // The app logging (Chromium's periodic warnings) long after its last launch.
+    fs::write(side.join("app.stderr.log"), "compositor observer active too long\n").unwrap();
+    fs::write(side.join("app.stdout.log"), "").unwrap();
+
+    let procs = FakeProcesses::new(vec![(3001, format!("{}/Contents/MacOS/cmux", app.display()))]);
+    let now = started + 3 * 60 * 60;
+    let entries = list_sides(&root, now, 7_200, &procs, &|_| None);
+    let entry = entries.iter().find(|e| e.name == "try-lane-parked-333333").unwrap();
+    assert_eq!(entry.source.as_deref(), Some(format!("dir:{}", repo.display()).as_str()));
+    assert_eq!(entry.last_activity_at, started);
+    assert!(entry.expired_reason.as_deref().unwrap().contains("idle for"));
 }
