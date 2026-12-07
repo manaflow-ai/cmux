@@ -488,6 +488,8 @@ export class Bridge {
   private async newSession(p: Json) {
     const cwd = typeof p.cwd === "string" ? p.cwd : undefined;
     const id = `cv2_${crypto.randomUUID().replaceAll("-", "")}`;
+    const explicitChat = explicitChatOf(p);
+    const chat = explicitChat ?? this.chat;
     const rec: SessionRecord = {
       agent: this.o.agent,
       mode: "default",
@@ -498,7 +500,8 @@ export class Bridge {
       // A folder on this computer goes to the machine with the start (folders.ts); with that off,
       // a GitHub checkout names the repository the machine clones.
       repo: repoOf(cwd) ?? (bringsFolder(cwd, this.o.env ?? process.env) ? undefined : gitRepoOf(cwd)),
-      ...(this.chat ? { chat: this.chat } : {}),
+      ...(chat ? { chat } : {}),
+      ...(explicitChat ? { chatBound: true } : {}),
       createdAt: Date.now(),
     };
     this.store.put(id, rec);
@@ -611,29 +614,39 @@ export class Bridge {
 
   /**
    * A chat cmux could not reopen (`session/load` failed: no sign-in yet, Cloud unreachable) is given a new
-   * session and, as its first prompt, the conversation so far under `<restored_transcript>`. Its thread is
-   * still the chat's: the new session goes on in it, on its machine, and the transcript the machine's agent
-   * already has stays here. Without this the chat went on in a new thread on another machine, without its folder.
+   * session and, as its first prompt, the conversation so far under `<restored_transcript>` (or an explicit
+   * `_meta.acpmux.chatId` binding from acpmux). Its thread is still the chat's: the new session goes on in it,
+   * on its machine, and the transcript the machine's agent already has stays here. Without this the chat went
+   * on in a new thread on another machine, without its folder.
    */
   private async rejoin(s: Session, blocks: unknown): Promise<unknown> {
-    if (s.threadId || !this.chat || !Array.isArray(blocks)) return blocks;
-    const rest = (blocks as Json[]).filter((b) => !(b.type === "text" && String(b.text ?? "").startsWith("<restored_transcript ")));
-    if (rest.length === blocks.length) return blocks;
-    const before = this.store.byChat(this.chat, s.id);
+    if (s.threadId || s.forkOf) return blocks;
+    const chat = s.chat ?? this.chat;
+    if (!chat) return blocks;
+    const rest = Array.isArray(blocks)
+      ? (blocks as Json[]).filter((b) => !(b.type === "text" && String(b.text ?? "").startsWith("<restored_transcript ")))
+      : undefined;
+    const hasRestored = rest !== undefined && rest.length < (blocks as Json[]).length;
+    // Without an explicit chat binding from acpmux (`_meta.acpmux.chatId`), only rejoin when
+    // `<restored_transcript>` marks a restored chat: multi-chat clients or tests spawned inside
+    // an agent shell can inherit an unrelated `ACPMUX_SESSION_ID` from `process.env`.
+    if (!s.chatBound && !hasRestored) return blocks;
+    const before = this.store.byChat(chat, s.id);
     if (!before) return blocks;
     let thread: ThreadInfo;
     try {
       thread = await this.within(this.client.thread(before.record.threadId!), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread");
     } catch (e) {
       // A thread Cloud no longer has: the chat starts again, from its transcript.
-      if (e instanceof CloudError && e.status === 404) return blocks;
+      if (e instanceof CloudError && e.status === 404 && !cloudOff(e)) return blocks;
       throw e;
     }
     this.log(`rejoin: ${s.id} goes on in ${thread.id} (was ${before.id})`);
     Object.assign(s, { cwd: before.record.cwd, repo: before.record.repo, start: before.record.start, movedChat: before.record.movedChat, size: before.record.size });
+    s.lastSeq = thread.lastSeq;
     this.bindThread(s, thread);
     this.announce(s);
-    return rest;
+    return rest ?? blocks;
   }
 
   private adopt(id: string, rec: SessionRecord): Session {
@@ -854,10 +867,31 @@ export class Bridge {
   private within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new RpcError(-32603, `Cloud did not answer within ${Math.round(ms / 1000)} s (${what}). Try again.`)), ms);
+      timer = setTimeout(
+        () =>
+          reject(
+            new RpcError(-32603, `Cloud did not answer within ${Math.round(ms / 1000)} s (${what}). Try again.`, {
+              retryable: true,
+              code: "cloud_timeout",
+            }),
+          ),
+        ms,
+      );
     });
     p.catch(() => {}); // answered after the wait ran out: nobody is left to hear it
     return Promise.race([p, late]).finally(() => clearTimeout(timer));
+  }
+
+  /** Converts a Cloud/network error during session load/resume into an RpcError, marking transient failures retryable. */
+  private loadRpcError(e: unknown): RpcError {
+    if (e instanceof RpcError) return e;
+    const retryable =
+      !(e instanceof CloudError) ||
+      cloudOff(e) ||
+      e.status >= 500 ||
+      e.status === 429 ||
+      e.status === 408;
+    return new RpcError(-32603, this.failure(e), retryable ? { retryable: true } : undefined);
   }
 
   private failure(e: unknown): string {
@@ -1211,6 +1245,7 @@ export class Bridge {
 
   private async loadSession(p: Json, replay: boolean) {
     const id = String(p.sessionId ?? "");
+    const explicitChat = explicitChatOf(p);
     // cmux reopens its chats as it starts, before its own sign-in can be read: a chat opened in those seconds
     // failed here, and cmux went on in a new session (see `rejoin`).
     await this.auth.ready(this.o.signInWaitMs ?? SIGN_IN_WAIT_MS);
@@ -1219,13 +1254,33 @@ export class Bridge {
       let rec = this.store.get(id);
       if (!rec?.threadId) {
         // Not in this computer's map (or made, but not written down): the control plane knows
-        // the thread by the chat's id.
-        const found = await this.within(this.client.call<{ threads: ThreadInfo[] }>("GET", `/v1/threads?clientRef=${encodeURIComponent(id)}`), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread")
-          .then((r) => r.threads[0])
-          .catch(() => undefined);
+        // the thread by the chat's id. Only treat an empty list or missing route as not found;
+        // a timeout or outage when the session is absent locally must fail retryably instead of
+        // pretending the session never existed.
+        let found: ThreadInfo | undefined;
+        try {
+          const r = await this.within(
+            this.client.call<{ threads: ThreadInfo[] }>("GET", `/v1/threads?clientRef=${encodeURIComponent(id)}`),
+            this.o.loadWaitMs ?? LOAD_WAIT_MS,
+            "the chat's thread",
+          );
+          found = r.threads[0];
+        } catch (e) {
+          if (e instanceof CloudError && e.noRoute) {
+            found = undefined;
+          } else if (!rec) {
+            throw this.loadRpcError(e);
+          } else {
+            this.log(`clientRef lookup failed for local draft ${id}: ${(e as Error).message}`);
+            found = undefined;
+          }
+        }
         if (found) {
+          const chat = explicitChat ?? rec?.chat ?? this.chat;
           rec = {
             ...(rec ?? { size: this.o.size, createdAt: found.createdAt }),
+            ...(chat ? { chat } : {}),
+            ...(explicitChat ? { chatBound: true } : {}),
             threadId: found.id,
             agent: found.agent,
             model: found.model ?? undefined,
@@ -1239,27 +1294,38 @@ export class Bridge {
       if (!rec) throw new RpcError(-32002, `no session ${id}`);
       s = this.adopt(id, rec);
     }
+    if (explicitChat && (s.chat !== explicitChat || !s.chatBound)) {
+      s.chat = explicitChat;
+      s.chatBound = true;
+      this.persist(s);
+    }
     if (s.threadId) {
       try {
         s.thread = await this.within(this.client.thread(s.threadId), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread");
       } catch (e) {
         // A thread Cloud no longer has (deleted, or another account's) is said as that, not as "not found".
-        if (e instanceof CloudError && e.status === 404) throw new RpcError(-32002, "This Cloud chat no longer exists. Start a new chat to go on.");
-        throw e instanceof RpcError ? e : new RpcError(-32603, this.failure(e));
+        if (e instanceof CloudError && e.status === 404 && !cloudOff(e)) {
+          throw new RpcError(-32002, "This Cloud chat no longer exists. Start a new chat to go on.");
+        }
+        throw this.loadRpcError(e);
       }
       if (replay || !s.subscribed) {
+        // `session/resume` (`replay === false`) subscribes from the thread's tail instead of
+        // downloading the entire multi-megabyte log just to discard it.
+        const since = replay ? 0 : s.thread.lastSeq;
         const loaded = new Promise<void>((resolve, reject) => {
           s.loading = { resolve, reject, replay };
         });
-        s.lastSeq = 0;
-        s.tools.clear();
-        this.subscribe(s, 0);
+        s.lastSeq = since;
+        if (replay) s.tools.clear();
+        this.subscribe(s, since);
         try {
           await this.within(loaded, this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's log");
         } catch (e) {
-          // The next open asks again from the start.
+          // Cancel the timed-out subscription so a late snapshot cannot arrive as "live" events.
           s.loading = undefined;
           s.subscribed = false;
+          this.live?.send({ op: "unsub", threadId: s.threadId! });
           throw e;
         }
       }
@@ -1304,7 +1370,7 @@ export class Bridge {
     switch (m.op) {
       case "snapshot": {
         const s = this.byThread.get(m.threadId);
-        if (!s) return;
+        if (!s || !s.subscribed) return;
         s.thread = m.thread;
         const loading = s.loading;
         s.loading = undefined;
@@ -1316,12 +1382,12 @@ export class Bridge {
       }
       case "event": {
         const s = this.byThread.get(m.threadId);
-        if (s) this.onEvent(s, m.e, "live");
+        if (s && s.subscribed) this.onEvent(s, m.e, "live");
         return;
       }
       case "thread": {
         const s = this.byThread.get(m.thread.id);
-        if (!s) return;
+        if (!s || !s.subscribed) return;
         const was = s.thread;
         s.thread = m.thread;
         const repo = m.thread.repo ?? s.repo;
@@ -1816,6 +1882,12 @@ export function promptText(blocks: unknown): string {
 }
 
 const obj = (v: unknown): Json | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : undefined);
+
+/** Explicit acpmux chat id sent on `session/new`, `session/load` or `session/resume` (`_meta.acpmux.chatId`). */
+function explicitChatOf(p: Json): string | undefined {
+  const acpmux = obj(obj(p._meta)?.acpmux);
+  return typeof acpmux?.chatId === "string" && acpmux.chatId ? acpmux.chatId : undefined;
+}
 
 function dropUndefined(o: Json): Json {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));

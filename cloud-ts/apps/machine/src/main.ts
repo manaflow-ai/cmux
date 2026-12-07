@@ -22,7 +22,7 @@ import { startModelProxy } from "./model-proxy.ts";
 import { sshdPort } from "./ext/net.ts";
 import { projectionPorts } from "./ext/projection.ts";
 import { viewedTermPids } from "./ext/term.ts";
-import { termCwd } from "./term-cwd.ts";
+import { resolveTermCwd } from "./term-cwd.ts";
 import { probeMachineWorkload } from "./workload.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
@@ -122,50 +122,51 @@ function endSession(sessionId: string) {
 }
 type TermOpen = Extract<ToMachine, { op: "term.open" }>;
 // `closing`: hung up, not gone yet. `again`: asked for once more meanwhile, so a new shell follows the old one.
-const terms = new Map<string, { proc: ReturnType<typeof Bun.spawn>; closing?: boolean; again?: TermOpen }>();
+type TermEntry = {
+  proc?: ReturnType<typeof Bun.spawn>;
+  closing?: boolean;
+  again?: TermOpen;
+  pendingInput?: Buffer[];
+  pendingResize?: { cols: number; rows: number };
+};
+const terms = new Map<string, TermEntry>();
 /** How long after a link comes up the terminals still running are named to the control plane (term.have). */
 const TERM_HAVE_MS = Number(process.env.CLOUD_TS_TERM_HAVE_MS ?? 30_000);
 /** A shell that outlives its hangup by this long is killed. */
 const TERM_KILL_MS = 3000;
-/**
- * Terminals whose folder is being looked up (`termCwd`, off this thread): the open asked for last, and whether the
- * terminal was closed meanwhile. A second open of the same terminal is that one; a close ends it before its shell.
- */
-const termOpening = new Map<string, { m: TermOpen; closed?: boolean; input: string[] }>();
-async function openTerm(asked: TermOpen) {
-  const was = termOpening.get(asked.termId);
-  // Asked again while its folder is looked up: this open is the one, even after a close (a client's socket that
-  // died and came back closes, then opens).
-  if (was) return void Object.assign(was, { m: asked, closed: false });
-  const o: { m: TermOpen; closed?: boolean; input: string[] } = { m: asked, input: [] };
-  termOpening.set(asked.termId, o);
-  let cwd: string;
-  try {
-    cwd = await termCwd(home, [asked.sessionId ? sessions.get(asked.sessionId)?.cwd : undefined, asked.sessionId ? index[asked.sessionId]?.cwd : undefined, asked.cwd]);
-  } finally {
-    termOpening.delete(asked.termId);
-  }
-  if (o.closed || terms.has(asked.termId)) return;
-  const m = o.m;
-  const shell = process.env.SHELL ?? "/bin/sh";
-  const proc = Bun.spawn(m.cmd ?? [shell, "-l"], {
-    cwd,
-    env: { ...process.env, TERM: "xterm-256color" },
-    terminal: {
-      cols: m.cols,
-      rows: m.rows,
-      data: (_t, d) => send({ op: "term.data", termId: m.termId, data: Buffer.from(d).toString("base64") }),
-    },
-  });
-  const t: { proc: typeof proc; closing?: boolean; again?: TermOpen } = { proc };
+function openTerm(m: TermOpen) {
+  const t: TermEntry = { pendingInput: [] };
   terms.set(m.termId, t);
-  // Keys typed while the folder was looked up go to the shell in order.
-  for (const data of o.input) proc.terminal?.write(Buffer.from(data, "base64"));
-  void proc.exited.then((code) => {
-    terms.delete(m.termId);
-    // Closed and opened again under the same id (its client's socket died and came back): the new shell, no exit.
-    if (t.again) return void openTerm(t.again);
-    send({ op: "term.exit", termId: m.termId, code });
+  const candidates = [m.sessionId ? sessions.get(m.sessionId)?.cwd : undefined, m.sessionId ? index[m.sessionId]?.cwd : undefined, m.cwd];
+  void resolveTermCwd(home, candidates).then((cwd) => {
+    if (terms.get(m.termId) !== t) return;
+    if (t.closing) {
+      terms.delete(m.termId);
+      if (t.again) return openTerm(t.again);
+      return send({ op: "term.exit", termId: m.termId, code: 0 });
+    }
+    const shell = process.env.SHELL ?? "/bin/sh";
+    const size = t.pendingResize ?? { cols: m.cols, rows: m.rows };
+    const proc = Bun.spawn(m.cmd ?? [shell, "-l"], {
+      cwd,
+      env: { ...process.env, TERM: "xterm-256color" },
+      terminal: {
+        cols: size.cols,
+        rows: size.rows,
+        data: (_t, d) => send({ op: "term.data", termId: m.termId, data: Buffer.from(d).toString("base64") }),
+      },
+    });
+    t.proc = proc;
+    const queued = t.pendingInput ?? [];
+    t.pendingInput = undefined;
+    t.pendingResize = undefined;
+    for (const d of queued) proc.terminal?.write(d);
+    void proc.exited.then((code) => {
+      terms.delete(m.termId);
+      // Closed and opened again under the same id (its client's socket died and came back): the new shell, no exit.
+      if (t.again) return openTerm(t.again);
+      send({ op: "term.exit", termId: m.termId, code });
+    });
   });
 }
 
@@ -260,7 +261,9 @@ function dial(verify: Promise<boolean> = Promise.resolve(true)) {
   ws = null;
   old?.close();
   backoff = 50;
+  const wasParked = parked;
   parked = false;
+  if (wasParked) for (const e of MACHINE_EXTS) e.unpark?.();
   connecting = true;
   connect(g, verify, HEDGE_MS);
 }
@@ -376,6 +379,7 @@ function park() {
   const old = ws;
   ws = null;
   old?.close();
+  for (const e of MACHINE_EXTS) e.park?.();
 }
 
 /** The host check, started after the caller has opened its sockets (the probe forks). */
@@ -588,27 +592,31 @@ async function handle(m: ToMachine) {
       if (!had) void openTerm(m);
       return;
     }
-    case "term.input":
-      if (!terms.has(m.termId)) return void termOpening.get(m.termId)?.input.push(m.data);
-      return terms.get(m.termId)?.proc.terminal?.write(Buffer.from(m.data, "base64"));
-    case "term.resize": {
-      const o = termOpening.get(m.termId);
-      if (o) o.m = { ...o.m, cols: m.cols, rows: m.rows };
-      return terms.get(m.termId)?.proc.terminal?.resize(m.cols, m.rows);
+    case "term.input": {
+      const t = terms.get(m.termId);
+      if (!t) return;
+      const d = Buffer.from(m.data, "base64");
+      if (t.proc) t.proc.terminal?.write(d);
+      else t.pendingInput?.push(d);
+      return;
     }
-    case "term.close":
-    {
-      const o = termOpening.get(m.termId);
-      if (o) {
-        o.closed = true;
-        o.input.length = 0;
-      }
+    case "term.resize": {
+      const t = terms.get(m.termId);
+      if (!t) return;
+      if (t.proc) t.proc.terminal?.resize(m.cols, m.rows);
+      else t.pendingResize = { cols: m.cols, rows: m.rows };
+      return;
+    }
+    case "term.close": {
       // The hangup a closed terminal sends: an interactive shell ignores SIGTERM, and stayed on the machine for good.
       const t = terms.get(m.termId);
       if (!t || t.closing) return;
       t.closing = true;
-      t.proc.kill("SIGHUP");
-      setTimeout(() => terms.get(m.termId) === t && t.proc.kill("SIGKILL"), TERM_KILL_MS).unref?.();
+      t.pendingInput = undefined;
+      if (!t.proc) return;
+      const proc = t.proc;
+      proc.kill("SIGHUP");
+      setTimeout(() => terms.get(m.termId) === t && proc.kill("SIGKILL"), TERM_KILL_MS).unref?.();
       return;
     }
     case "ext": {
@@ -628,7 +636,7 @@ async function handle(m: ToMachine) {
       if (directPort) ownPorts.add(directPort);
       const ssh = sshdPort();
       if (ssh) ownPorts.add(ssh);
-      const viewedShellPids = [...viewedTermPids(), ...[...terms.values()].filter((t) => !t.closing && t.proc.pid > 0).map((t) => t.proc.pid)];
+      const viewedShellPids = [...viewedTermPids(), ...[...terms.values()].filter((t) => !t.closing && t.proc && t.proc.pid > 0).map((t) => t.proc!.pid)];
       const result = await probeMachineWorkload({
         ownPid: process.pid,
         ownPorts,
@@ -654,12 +662,18 @@ function must(k: string): string {
   return v;
 }
 
+let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const)
   process.on(sig, () => {
+    if (stopping) return;
+    stopping = true;
     for (const h of Object.values(hosts)) h.shutdown();
-    for (const e of MACHINE_EXTS) e.shutdown?.();
     for (const s of sessions.values()) s.close();
-    process.exit(0);
+    // Wait briefly so extensions can finish async cleanup (e.g. unmounting both overlay and lower NFSv4 mounts)
+    // before exiting, while bounding shutdown time so a wedged command cannot keep the service alive.
+    const cap = setTimeout(() => process.exit(0), 3000);
+    (cap as { unref?: () => void }).unref?.();
+    void Promise.allSettled(MACHINE_EXTS.map((e) => e.shutdown?.())).finally(() => process.exit(0));
   });
 
 writePidFile();

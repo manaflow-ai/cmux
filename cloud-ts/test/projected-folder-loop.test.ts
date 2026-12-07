@@ -51,7 +51,7 @@ mock.module("node:fs", () => ({ ...real, ...traps, default: { ...real, ...traps 
 
 const { fsExt } = await import("../apps/machine/src/ext/fs.ts");
 const { termExt } = await import("../apps/machine/src/ext/term.ts");
-const { termCwd } = await import("../apps/machine/src/term-cwd.ts");
+const { termCwd, resolveTermCwd } = await import("../apps/machine/src/term-cwd.ts");
 const { EchoHost } = await import("../apps/machine/src/agents/echo.ts");
 
 afterAll(() => {
@@ -118,6 +118,7 @@ test("a terminal opened in a chat's projected folder starts there without holdin
   let info: { cwd?: string } | undefined;
   const worst = await served(async () => {
     cwd = await termCwd(home, [projected]);
+    expect(await resolveTermCwd(home, [projected])).toBe(projected);
     const req = { op: "ext", ns: termExt.ns, type: "open", id: "rq_term", body: { termId: "t_projected", cwd: projected, cmd: ["/bin/sh", "-c", "exit 0"] } } as Ext;
     await termExt.handle(req, api);
     info = (replies.find((r) => r.req === req)?.body as { info?: { cwd?: string } } | undefined)?.info;
