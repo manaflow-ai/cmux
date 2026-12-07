@@ -62,7 +62,7 @@ public struct WorkspaceFirstFrame {
             guard !found else { return }
             for child in view.subviews where !child.isHidden && child.alphaValue > 0 {
                 if let host = child as? any RevealPendingHosting {
-                    let expected = host.expectedContentSizeForReveal ?? targetSize
+                    let expected = host.expectedContentSizeForReveal
                     if let pending = host.pendingRevealView {
                         if let expected, expected.width >= 1, expected.height >= 1,
                            abs(pending.frame.width - expected.width) > 1 || abs(pending.frame.height - expected.height) > 1 {
@@ -110,6 +110,17 @@ public struct WorkspaceFirstFrame {
     public func awaits(resized: Bool, prerendered: Bool = false) -> Bool {
         guard !prerendered else { return false }
         return !UnpaintedPages(in: root).pages.isEmpty || resized && !DrawnPages(in: root).pages.isEmpty
+    }
+
+    /// Evaluates whether a workspace view awaiting reveal must hold the outgoing frame due to
+    /// unpainted pages, parked geometry/scale changes, or child surfaces needing a reveal redraw.
+    public func awaitsReveal(targetSize: CGSize?, scaleChanged: Bool, prerendered: Bool) -> Bool {
+        let wasParked = root.isHidden && root.superview != nil
+        let sizeChanged = wasParked && (targetSize.map {
+            $0.width >= 1 && $0.height >= 1 && (abs(root.frame.width - $0.width) > 0.5 || abs(root.frame.height - $0.height) > 0.5)
+        } ?? false)
+        let childNeedsRedraw = hasChildMismatchOrPendingReveal(targetSize: targetSize)
+        return awaits(resized: sizeChanged || (wasParked && scaleChanged) || childNeedsRedraw, prerendered: prerendered)
     }
 
     /// Runs `body` once every unpainted page painted and every drawn one drew at the size it shows at.
