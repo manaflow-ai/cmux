@@ -994,7 +994,10 @@ jobs:
           # Ubuntu 24.04 (the pool runners) refuses unprivileged user namespaces to unconfined
           # programs, so bwrap cannot start and the four linux_sandbox::bwrap tests fail on every
           # run, base included (as cmux-tui-sdks.yml).
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+          # Only when the host still restricts them: an owned elastic runner host already
+          # has 0 and gives its runner user no sudo, so an unconditional sudo failed the job.
+          userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           echo "ACPMUX_REQUIRE_BWRAP=1" >> "$GITHUB_ENV"

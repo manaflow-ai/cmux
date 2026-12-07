@@ -478,3 +478,10 @@ const = "formatVersion"
 name = "WorkspaceMemoryDatabase#formatVersion"
 policy = "rebuild"
 why = "the iPhone's last tab per workspace (memory.sqlite, a row a workspace and account): view state. A database of another version or one that is not a database is deleted and made again; losing it means a workspace reopens at its first tab, no work lost"
+
+[[format]]
+file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabsDisk.swift"
+const = "formatVersion"
+name = "NativeBrowserTabsDisk#formatVersion"
+policy = "rebuild"
+why = "the iPhone's memory of the Macs' browser tabs (tabs.sqlite: pages shown, tabs already placed, Macs listed): a database of another version or one that is not a database is deleted and made again, and every Mac is then listed as if for the first time, so its open tabs stay where they are; no work lost"
