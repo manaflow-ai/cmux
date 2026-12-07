@@ -98,6 +98,10 @@ jobs:
       # main's promote-nightly-next.
       actions: write
       contents: read
+    # Every gh rate-limit wait in this job stops at 5 minutes: a 3600 s default wait
+    # cannot finish inside the 40-minute bound above.
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "300"
     steps:
       # Leo's checkout-429 order: 0 github.com git fetches. The four checkouts below were this job's (a branch
       # checkout 150 deep and the tooling, each with a retry), every tick. The host's cmux mirror serves both when
@@ -106,10 +110,18 @@ jobs:
       # about the same commit a fresh checkout would. The tip comes from an anonymous ls-remote (refs only, no
       # pack, no API budget). No ready mirror, a repair pending, a commit it lacks, a rerun on a label without one
       # or any failure: served stays unset and the checkouts run as before.
+      # The cost here is writing files, not fetching: feat-cmux-next is 84,606 files and main 23,159. On the
+      # slow-disk runner hosts (2026-12-06, 15:37-17:32Z) a whole tree took 4-12 min at 10-350 files a second, so this
+      # step (then 2 min) and each 4-minute checkout below timed out, each try writing the tree again from
+      # nothing, and ticks 47668050318, 47671353803 and 47678594877 failed in checkout. So the tooling is the
+      # two directories a tick runs from it (scripts/ and .github/, about 1,000 files; every script below and
+      # the helpers they load sit there), sparse here where every object is local (no promisor fetch, unlike
+      # actions/checkout's sparse mode below), and the branch, which request-nightly-next.sh reads whole
+      # (webviews' bundle key and strings), gets 6 minutes.
       - name: Check out the branch and the tooling from the host's git mirror
         id: mirror
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 6
         env:
           WANT: ${{ inputs.sha }}
           TOOLS_SHA: ${{ github.sha }}
@@ -130,23 +142,29 @@ jobs:
           done
           ws="$GITHUB_WORKSPACE"
           trap 'rm -rf -- "$ws/.git" "$ws/.tick-tooling"' ERR
-          serve() {
-            git init -q "$1"
-            echo "$m/objects" > "$1/.git/objects/info/alternates"
-            git -C "$1" remote add origin "https://github.com/$GITHUB_REPOSITORY"
-            git -C "$1" -c advice.detachedHead=false checkout -q --detach "$2"
+          serve() { # <dir> <sha> [<sparse dir>...]
+            local d="$1" c="$2"
+            shift 2
+            git init -q "$d"
+            echo "$m/objects" > "$d/.git/objects/info/alternates"
+            git -C "$d" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+            if (( $# )); then git -C "$d" sparse-checkout set --cone "$@"; fi
+            git -C "$d" -c advice.detachedHead=false checkout -q --detach "$c"
           }
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           serve "$ws" "$sha"
-          serve "$ws/.tick-tooling" "$TOOLS_SHA"
+          serve "$ws/.tick-tooling" "$TOOLS_SHA" scripts .github
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $sha and the tooling at $TOOLS_SHA from the host mirror (github.com git fetches this job: 0)"
       # A reset fetch is tried once more: tick 45696501186's successor (2026-11-25 21:37Z) died in
       # checkout on "curl 56 connection reset", and no tick promoted for another 30 minutes.
+      # The first try has 8 minutes: on a slow disk the fetch takes seconds and writing the 84,606
+      # files the rest (tick 47678594877, 2026-12-06: fetched from the host mirror in 2 s, then 54% of
+      # the files in 4 min, and the retry started over from none).
       - id: checkout
         if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 4
+        timeout-minutes: 8
         continue-on-error: true
         with:
           persist-credentials: false
@@ -498,10 +516,39 @@ jobs:
           #     with SIGPIPE whenever head exited before git's last write, and the alarm was silently
           #     skipped (more often the more commits waited). A line without nightly-next is not waiting
           #     for it: on 2026-12-02 the first-parent log named one older than nightly-next itself.
+          #     The alarm names its cause when one is plain ("WE NEED TO IMPROVE THE SIGNAL TO NOISE
+          #     RATIO OF CI", Leo, 2026-12-05): on 2026-12-05 it said "nothing was promoted" from 09:33Z
+          #     while feat-cmux-next did not compile from 6c917c82 (08:48Z, cmux-next/compile failure)
+          #     until cmux#75040 (10:33Z), and finding that took reading every refusal and status by hand.
+          #     So a stalled tick reads the compile statuses (cmux-next/compile, nightly-golden/compile)
+          #     of the waiting commits, newest first, up to TICK_STALL_CAUSE_READS: the newest verdict red
+          #     names the oldest red commit of that run. A reason every asked commit shares is named
+          #     after the walk (below).
+          stalled=""
           if [[ -n "$promoted" ]] && waiting="$(git log --ancestry-path --format=%ct "$promoted..HEAD" 2>/dev/null | awk 'NR == 1 || $1 < m {m = $1} END {if (NR) print m}')" && [[ -n "$waiting" ]]; then
             waited_min=$(( ($(date +%s) - waiting) / 60 ))
             if (( waited_min >= ${TICK_STALL_MINUTES:-45} )); then
-              echo "::error title=nightly-next stalled::the oldest commit above nightly-next (${promoted:0:12}) landed ${waited_min} min ago and nothing was promoted: ${behind:-$walk_n} commits wait (bound ${TICK_STALL_MINUTES:-45} min)"
+              stalled="the oldest commit above nightly-next (${promoted:0:12}) landed ${waited_min} min ago and nothing was promoted: ${behind:-$walk_n} commits wait (bound ${TICK_STALL_MINUTES:-45} min)"
+              red="" red_url="" unread=0 reads=0 capped=""
+              while read -r c; do
+                if (( reads++ >= ${TICK_STALL_CAUSE_READS:-40} )); then capped=1; break; fi
+                verdict="$(gh api "repos/$GITHUB_REPOSITORY/commits/$c/statuses?per_page=100" --jq '[.[] | select(.context == "cmux-next/compile" or .context == "nightly-golden/compile")] | group_by(.context) | map(.[0]) | (map(select(.state == "failure" or .state == "error")) | .[0]) as $f | if $f then "failure \($f.target_url // "")" elif any(.[]; .state == "success") then "success" else "none" end' 2>/dev/null || true)"
+                [[ "$verdict" =~ ^(failure|success|none) ]] || verdict=""
+                case "$verdict" in
+                  failure*) red="$c" red_url="${verdict#failure}"; red_url="${red_url# }" ;;
+                  success) break ;;
+                  *) [[ -n "$red" ]] || unread=$((unread + 1)) ;;
+                esac
+              done < "$walk"
+              if [[ -n "$red" ]]; then
+                since="since ${red:0:12}"
+                [[ -z "$capped" ]] || since="since ${red:0:12} or earlier (${TICK_STALL_CAUSE_READS:-40} commits read)"
+                newer=""
+                (( unread == 0 )) || newer="; the $unread newer commits have no compile verdict yet"
+                echo "::error title=nightly-next stalled::feat-cmux-next does not compile $since (${red_url:-no check url})$newer. $stalled"
+              else
+                echo "::error title=nightly-next stalled::$stalled"
+              fi
             fi
           fi
           # 4. The precheck first, for the whole walk (scripts/ci/nightly_next_precheck_scan.py): each
@@ -600,6 +647,11 @@ jobs:
               plain=". No commit that fast-forwards from nightly-next (${promoted:0:12}) has a published, marked cmux-tui tree yet; the tip's request starts its tree build (its backfill line above)"
             fi
             echo "::warning title=nightly-next tick::no newer feat-cmux-next commit is promotable ($(wc -l < "$refusals" | tr -d ' ') refused): $tally$plain"
+            # Stalled, and every asked commit refused for one reason: the stall alarm names it.
+            reasons="$(sed -E 's/^not promoting( [0-9a-f]{12})?: //; s/[0-9a-f]{12,40}/<sha>/g' "$refusals" | sort -u)"
+            if [[ -n "$stalled" && -n "$reasons" && "$(wc -l <<< "$reasons" | tr -d ' ')" == 1 ]]; then
+              echo "::error title=nightly-next stalled::every one of the $(wc -l < "$refusals" | tr -d ' ') commits asked is refused for one reason: $reasons. $stalled"
+            fi
           fi
 
       - name: Read the cmux-bot budget after the tick
@@ -647,10 +699,13 @@ jobs:
       # as .tick-tooling, a checkout that borrows its objects and keeps an origin (nightly_next_cancelled_tip.sh
       # reads nightly-next with ls-remote). No ready mirror, a repair pending, a commit it lacks, a rerun on a
       # label without one or any failure: served stays unset and the checkouts run as before.
+      # Sparse (scripts/ and .github/, every script this job runs and the helpers they load), as in the
+      # request job: on a slow disk main's whole 23,159-file tree outran this step's bound (tick 47668929382,
+      # 2026-12-06 15:57Z, a slow-disk host), and every object is local here, so a sparse tree fetches nothing.
       - name: Check out the tooling from the host's git mirror
         id: mirror
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 4
         env:
           TOOLS_SHA: ${{ github.sha }}
         run: |
@@ -667,6 +722,7 @@ jobs:
             git init -q "$1"
             echo "$m/objects" > "$1/.git/objects/info/alternates"
             git -C "$1" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+            git -C "$1" sparse-checkout set --cone scripts .github
             git -C "$1" -c advice.detachedHead=false checkout -q --detach "$2"
           }
           rm -rf -- "$t"

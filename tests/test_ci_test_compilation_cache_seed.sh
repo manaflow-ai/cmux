@@ -90,7 +90,7 @@ if grep -Fq 'xcode-compilation-test-' "$NIGHTLY_FILE" \
 fi
 echo "PASS: the seeder writes only the DerivedData seed, not the unread test compilation cache"
 
-if ! grep -Eq "if: github\.event_name == 'schedule'" <<<"$SEEDER"; then
+if ! grep -Eq "^    if: .*github\.event_name == 'schedule'" <<<"$SEEDER"; then
   echo "FAIL: refresh-test-compilation-cache must stay on the cache-warming schedule so it does not take a macOS slot per merge"
   exit 1
 fi
