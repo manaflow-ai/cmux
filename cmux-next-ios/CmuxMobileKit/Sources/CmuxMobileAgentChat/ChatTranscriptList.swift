@@ -1546,13 +1546,23 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // 2026-12-04). A page spilled or a jump to either end leaves nothing seen in place.
             let seen = Set(collectionView.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) })
             let kept = Set(ids)
+            let ratingChangedOnly: Bool = {
+                let removed = seen.subtracting(kept)
+                let added = kept.subtracting(Set(shownIDs))
+                let touched = removed.union(added)
+                return !touched.isEmpty && touched.allSatisfy { $0.hasPrefix("rating-") }
+            }()
             // Not a page arriving or leaving (the first turn's `session-start` row moves into a
             // waiting turn then), and not under a finger or a fling: those cut, with the reader's
-            // row held.
+            // row held. A rating card appearing or collapsing springs smoothly even when the
+            // underlying turn came from a replay/gallery batch.
             let folds = loaded && foldSprings == 0 && !ChatStreamPace.reducesMotion
-                && !store.lastChangeWasReplay && !collectionView.isDragging && !collectionView.isDecelerating
-                && seen.contains { !kept.contains($0) && $0 != "session-start" } && seen.contains { kept.contains($0) }
-                && (seen.contains("session-start") ? kept.contains("session-start") : true)
+                && !collectionView.isDragging && !collectionView.isDecelerating
+                && (ratingChangedOnly || (
+                    !store.lastChangeWasReplay
+                        && seen.contains { !kept.contains($0) && $0 != "session-start" } && seen.contains { kept.contains($0) }
+                        && (seen.contains("session-start") ? kept.contains("session-start") : true)
+                ))
             shownIDs = ids
             snapshotApplies += 1
             if folds {
@@ -1588,7 +1598,20 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             snapshot.reconfigureItems(reconfigure)
             snapshot.reloadItems(reloadIDs)
             snapshotApplies += 1
-            dataSource.apply(snapshot, animatingDifferences: false)
+            let ratingMorphed = loaded && !ChatStreamPace.reducesMotion && reloadIDs.isEmpty
+                && !reconfigure.isEmpty && reconfigure.allSatisfy { $0.hasPrefix("rating-") }
+            if ratingMorphed {
+                let clipped = reconfigure.compactMap { cell(for: $0) }.filter { !$0.clipsToBounds }
+                for cell in clipped { cell.clipsToBounds = true }
+                UIView.animate(springDuration: 0.38, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    self.dataSource.apply(snapshot, animatingDifferences: true)
+                    self.collectionView.layoutIfNeeded()
+                } completion: { _ in
+                    for cell in clipped { cell.clipsToBounds = false }
+                }
+            } else {
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
         } else {
             layout.invalidateLayout()
         }

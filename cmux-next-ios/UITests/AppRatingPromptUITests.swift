@@ -101,14 +101,20 @@ final class AppRatingPromptUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.6)
         shot(app, "rating__live_revealed__dark")
 
-        // Tap "Rate cmux" live on video so the recording shows the full graceful flow end-to-end.
+        // Tap "Rate cmux" live on video so the recording shows the smooth morph to thanked
+        // and the automatic gentle collapse 2.4 s later.
         let rateButton = app.buttons["agentChat.ratingPrompt.rate"]
         XCTAssertTrue(rateButton.exists)
         rateButton.tap()
         let thanked = app.staticTexts["agentChat.ratingPrompt.thanked"]
         XCTAssertTrue(thanked.waitForExistence(timeout: 5))
-        Thread.sleep(forTimeInterval: 0.8)
+        Thread.sleep(forTimeInterval: 0.6)
         shot(app, "rating__live_thanked__dark")
+
+        // Verify the confirmation smoothly collapses away on its own after the hold window.
+        XCTAssertTrue(card.waitForNonExistence(timeout: 6), "Thanked card should gently auto-collapse after hold duration")
+        Thread.sleep(forTimeInterval: 0.5)
+        shot(app, "rating__live_collapsed__dark")
         app.terminate()
     }
 }

@@ -562,7 +562,11 @@ final class TGChatHistory {
         // Rows that draw a disclosure the person just toggled keep their top edge; everything
         // else is the list's own rule (the newest row on the composer, or the reader's rows still).
         var anchor = TGListAnchor.automatic
-        var animation: TGListAnimation? = loaded && !relayout ? .spring(duration: newestChanged ? 0.4 : 0.28) : nil
+        let ratingChanged = items.values.contains {
+            if case .ratingPrompt = $0.row.kind { return $0.hosted?.revision != $0.revision }
+            return false
+        }
+        var animation: TGListAnimation? = loaded && !relayout ? .spring(duration: ratingChanged ? 0.38 : (newestChanged ? 0.4 : 0.28)) : nil
         if let first = toggled.first(where: { list.frame(of: $0) != nil }) {
             anchor = .rowFarEdge(first)
             animation = fold ?? .spring(duration: 0.35)
