@@ -180,6 +180,10 @@ struct ChatComposer: View {
             text = trimmed.isEmpty ? draft.text : draft.text + "\n\n" + text
             attachments = draft.attachments + attachments.filter { own in !draft.attachments.contains { $0.id == own.id } }
         }
+        #if DEBUG
+        // The chat scroll bench counts the send button's changes while turns run (the Stop blink).
+        .onChange(of: primaryState, initial: true) { _, state in ChatPerfSignal.event("chat.composerPrimary", "\(state)") }
+        #endif
         // The flip is placed even when the target stays (focused or drafting as the history
         // came), so a later collapse by the person is not taken for the chat opening.
         .onChange(of: collapsible) { _, now in if !collapsedTarget { placedCollapsible = now } }
@@ -288,6 +292,20 @@ struct ChatComposer: View {
             }
             HStack(spacing: 8) {
                 plusMenu
+                // The Thumb palette style (Developer > Command Palette Style): the palette opens
+                // from beside +, where the thumb already is, and draws its field over this one.
+                if let openPalette = CommandPaletteEntry.shared.open {
+                    Button { openPalette() } label: {
+                        Image(systemName: "command")
+                            .font(.system(size: ChatComposerMetrics.plusSize - 1, weight: .regular))
+                            .foregroundStyle(.primary)
+                            .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.cmuxPressFill)
+                    .accessibilityLabel("Command Palette")
+                    .accessibilityIdentifier("agentChat.composer.palette")
+                }
                 if collapsed {
                     // One placeholder: the collapsed capsule reads the same as the field it opens.
                     Text(placeholder)
@@ -677,7 +695,8 @@ struct ChatComposer: View {
     }
 
     private var primaryState: PrimaryState {
-        if store.isRunning { return hasContent ? .queue : .stop }
+        // Held through the gap between back-to-back turns: Stop does not come and go with each.
+        if store.isRunningSteady { return hasContent ? .queue : .stop }
         return hasContent ? .send : .empty
     }
 

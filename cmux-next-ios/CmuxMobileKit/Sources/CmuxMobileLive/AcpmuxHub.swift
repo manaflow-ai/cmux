@@ -648,6 +648,12 @@ public final class AcpmuxHub {
             let seq = Int(params["seq"]?.numberValue ?? 0)
             // A title generated after the chat opened names it in the open chat too.
             if changed, let name = session.chatName { emitLocal(.update(.sessionInfo(title: name)), sessionID: session.id) }
+            // The mode the chat runs in, as its row says (what the Mac's composer shows): a pick from
+            // this phone, the Mac or a policy writes a `mode` record, which the chat's own stream never
+            // carries (acpmux leaves it out of `transcript`); its row comes here.
+            if let mode = Self.rowModeID(value) {
+                for entry in sources[session.id] ?? [] { entry.source?.follow(modeID: mode) }
+            }
             onWatchEvent?(.sessionChanged(session, recordKind: kind, seq: seq))
             if params["kind"]?.stringValue == "permission_resolved" { onWatchEvent?(.permissionResolved(sessionID: session.id)) }
             if params["kind"]?.stringValue == "purged" {
@@ -680,6 +686,13 @@ public final class AcpmuxHub {
         default:
             break
         }
+    }
+
+    /// A chat row's mode: its `currentModeId`, else its `modes`' (the Mac's composer reads the
+    /// row the same way, direct.ts `liveModes`). Nil when the row names none.
+    nonisolated static func rowModeID(_ row: JSONValue) -> String? {
+        let mode = row["currentModeId"]?.stringValue ?? row["modes"]?["currentModeId"]?.stringValue
+        return mode?.isEmpty == false ? mode : nil
     }
 }
 
@@ -899,7 +912,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         cache.save(key, sessionID: sessionID, earlier: keptEarlier, records: kept)
     }
 
-    public func events() -> AsyncStream<AgentSessionEvent> {
+    public func events() -> AsyncStream<AgentSessionEvent> { reader(holdingFirst: false).later }
+
+    /// The batch a reader starts from comes back as `held`, for the chat store to apply in its
+    /// own init: a reopened chat's first frame draws the turns this phone kept.
+    public func openEvents() -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>) {
+        reader(holdingFirst: true)
+    }
+
+    /// A new reader: the batch it starts from (yielded first, or returned as `held`) and its stream.
+    private func reader(holdingFirst: Bool) -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>) {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
         // Flushing can exhaust the cache: decide whether to resync afterwards.
         flushOpenChunk()
@@ -907,25 +929,31 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             guard let hub else {
                 continuation.yield(.clientError("Reconnect to load this chat."))
                 continuation.finish()
-                return stream
+                return ([], stream)
             }
             let source = hub.source(sessionID: sessionID, summary: summary)
-            let upstream = source.events()
+            let opened = holdingFirst ? source.openEvents() : (held: [], later: source.events())
+            let upstream = opened.later
             let task = Task {
                 defer { withExtendedLifetime(source) {} }
                 for await event in upstream { continuation.yield(event) }
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
-            return stream
+            return (opened.held, stream)
         }
         // A reader made after the attach caught up starts current in the same batch. A message
         // waiting for the link shows after what the Mac sent (``ShownPrompt``).
         let waitingRows = shownEvents()
+        var first: AgentSessionEvent?
         if !replay.events.isEmpty || !waitingRows.isEmpty {
-            continuation.yield(.batch(replay.events + waitingRows + (attached ? [.historyLoading(false)] : [])))
+            first = .batch(replay.events + waitingRows + (attached ? [.historyLoading(false)] : []))
         } else if attached {
-            continuation.yield(.historyLoading(false))
+            first = .historyLoading(false)
+        }
+        var start: [AgentSessionEvent] = []
+        if let first {
+            if holdingFirst { start = [first] } else { continuation.yield(first) }
         }
         let id = UUID()
         continuations[id] = continuation
@@ -938,7 +966,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         // The Mac refused a pick made before the chat opened here (its start's): the first reader says why.
         if let refused = hub?.takeRefusedPicks(sessionID) { continuation.yield(.clientError(refused)) }
-        return stream
+        return (start, stream)
     }
 
     /// A reader's stream ended (its chat closed, or ``dropKept()`` ended it): with no reader left,
@@ -2718,6 +2746,14 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             swapShown(gone, for: mapped)
             return
         }
+        // A prompt that is not the person's (a background command's end, another agent's message)
+        // goes with what it is, as one change: drawn first as a prompt, acpmux's notice rose from
+        // the composer as the person's own bubble for 50 to 400 ms before its line replaced it
+        // (#75737, on an ios-live pair).
+        if mapped.contains(where: Self.recastsPrompt) {
+            emitTogether(mapped)
+            return
+        }
         for event in mapped {
             switch event {
             case .update(.sessionInfo) where keepsName:
@@ -2776,7 +2812,41 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     fileprivate func receiveLocal(_ event: AgentSessionEvent) { emit(event) }
 
+    /// The mode the chat shows: the attach's state, or the last row that moved it.
+    private var shownModeID: String?
+
+    /// The mode the chat's row says it runs in (``AcpmuxHub/rowModeID(_:)``): the chat moves to it
+    /// when it shows another, so a pick the Mac applied, from here or from the Mac, shows as it is.
+    fileprivate func follow(modeID: String) {
+        guard modeID != shownModeID else { return }
+        emit(.update(.currentMode(modeID)))
+    }
+
+    /// The record's prompt draws as something other than the person's message.
+    nonisolated static func recastsPrompt(_ event: AgentSessionEvent) -> Bool {
+        switch event {
+        case .promptFrom, .backgroundEnd: true
+        default: false
+        }
+    }
+
+    /// One record's events, which each reader applies as one change (`.together`). The replay
+    /// keeps them one by one, as `emit` does.
+    private func emitTogether(_ events: [AgentSessionEvent]) {
+        if history != nil {
+            history?.append(contentsOf: events)
+            return
+        }
+        for event in events { record(replay: event) }
+        for continuation in continuations.values { continuation.yield(.together(events)) }
+    }
+
     private func emit(_ event: AgentSessionEvent) {
+        switch event {
+        case .modesAvailable(_, let current): shownModeID = current
+        case .update(.currentMode(let mode)): shownModeID = mode
+        default: break
+        }
         switch event {
         case .clientError, .promptNotSent, .historyLoading:
             // Not history: a later reader learns the load state from `events()` itself.

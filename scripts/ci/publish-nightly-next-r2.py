@@ -129,13 +129,22 @@ def stored_digest(key: str) -> tuple[int, str]:
     """(size, SHA-256) of the object's bytes as R2 stores them, read back through the S3 API.
 
     Straight from R2, not the public base: a CDN read can trickle (files.cmux.com served a binary at
-    4-35 KB/s), and upload-r2-object.py --download-to bounds each attempt and retries."""
+    4-35 KB/s), and upload-r2-object.py --download-to bounds each attempt and retries. A transient
+    read-back transport failure after the write is retried by upload_one."""
     with tempfile.TemporaryDirectory(prefix="nightly-next-r2-readback-") as scratch:
         copy = Path(scratch) / "object"
         subprocess.run([sys.executable, str(UPLOADER), "--endpoint-url", env("R2_ENDPOINT"),
                         "--bucket", env("NIGHTLY_NEXT_R2_BUCKET"), "--key", key, "--download-to", str(copy)],
                        check=True)
         return copy.stat().st_size, file_sha256(copy)
+
+
+def verification_attempts() -> int:
+    return max(1, int(os.environ.get("CMUX_R2_VERIFICATION_ATTEMPTS", "3")))
+
+
+def verification_retry_delay() -> float:
+    return float(os.environ.get("CMUX_R2_VERIFICATION_RETRY_DELAY", "5"))
 
 
 def upload_one(path: Path) -> str:
@@ -149,17 +158,34 @@ def upload_one(path: Path) -> str:
         content_type = "text/plain; charset=utf-8"
     subprocess.run(uploader_args(path, key, IMMUTABLE_CACHE, content_type) + ["--write-once"], check=True)
     size, sha256 = path.stat().st_size, file_sha256(path)
-    # The stored bytes, not only a length: an object of the right length with other bytes (stale or
-    # corrupt) must not pass the readback.
-    stored = stored_digest(key)
-    if stored != (size, sha256):
-        raise RuntimeError(f"s3://{env('NIGHTLY_NEXT_R2_BUCKET')}/{key} holds {stored[0]} bytes with SHA-256 "
-                           f"{stored[1]}, expected {size} bytes with SHA-256 {sha256}")
     url = public_base() + path.name
-    served = public_length(url)
-    if served != size:
-        raise RuntimeError(f"{url} serves {served} bytes, expected {size}")
-    return f"{path.name}: {size} bytes, SHA-256 {sha256}, in {time.monotonic() - started:.1f} s, live at {url}"
+    attempts = verification_attempts()
+    delay = verification_retry_delay()
+    for attempt in range(1, attempts + 1):
+        try:
+            # The stored bytes, not only a length: an object of the right length with other bytes (stale or
+            # corrupt) must not pass the readback. A read-back transport failure is safe to retry because
+            # the write was write-once and the uploader itself handles an already-present object.
+            stored = stored_digest(key)
+        except subprocess.CalledProcessError:
+            if attempt == attempts:
+                raise
+            print(f"{key}: R2 read-back attempt {attempt} of {attempts} failed; retrying in {delay * attempt:g}s",
+                  file=sys.stderr, flush=True)
+            _sleep(delay * attempt)
+            continue
+        if stored != (size, sha256):
+            raise RuntimeError(f"s3://{env('NIGHTLY_NEXT_R2_BUCKET')}/{key} holds {stored[0]} bytes with SHA-256 "
+                               f"{stored[1]}, expected {size} bytes with SHA-256 {sha256}")
+        served = public_length(url)
+        if served == size:
+            return f"{path.name}: {size} bytes, SHA-256 {sha256}, in {time.monotonic() - started:.1f} s, live at {url}"
+        if attempt == attempts:
+            raise RuntimeError(f"{url} serves {served} bytes, expected {size}")
+        print(f"{url}: public verification attempt {attempt} of {attempts} served {served} bytes; "
+              f"retrying in {delay * attempt:g}s", file=sys.stderr, flush=True)
+        _sleep(delay * attempt)
+    raise AssertionError("verification loop exhausted")
 
 
 def upload(files: list[Path]) -> int:
