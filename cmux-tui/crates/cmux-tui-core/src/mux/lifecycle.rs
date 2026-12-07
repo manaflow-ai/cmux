@@ -302,7 +302,7 @@ impl Mux {
         // a panic poisoned is left as it is: a shutdown waits for nothing
         // here, and this runs in a drop, where a second panic would end the
         // process.
-        if let Ok(registry) = self.workspace_registry.try_lock()
+        if let Some(Ok(registry)) = self.workspace_registry.try_lock_free()
             && let Err(error) =
                 registry.read_state(crate::state::window_record_parts::write_whole_copies)
         {

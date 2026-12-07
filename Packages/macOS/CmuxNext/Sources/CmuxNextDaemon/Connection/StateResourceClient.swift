@@ -158,7 +158,7 @@ extension StateResourceClient {
                 var params: [String: JSONValue] = ["install_id": .string(installID), "window_id": .string(windowID),
                                                    "part": .string(part)]
                 if let after { params["after"] = .string(after) }
-                let page = try await connection.resourceRequest({ id in
+                let page = try await connection.resourceRequest({ [params] id in
                     ResourceRequestEnvelope(id: id, operation: "window_record.list", params: params, idempotencyKey: nil)
                 }, as: JSONValue.self)
                 let record = page.arrayValue?.first?["record"]
