@@ -610,7 +610,19 @@ impl Mux {
         let (save, error) = match resumed {
             Some(save) => (Some(save), None),
             None => match read::read(&finder, None, &places.home) {
-                Ok(save) => (save, None),
+                Ok(save) => {
+                    if let Some(ref found) = save {
+                        for (path, err) in &found.skipped {
+                            tracing::warn!(
+                                path = %path.display(),
+                                error = %err,
+                                chosen = %found.source.path,
+                                "classic_import.plan skipped unreadable classic session candidate"
+                            );
+                        }
+                    }
+                    (save, None)
+                }
                 Err(error) => (None, Some(error.to_string())),
             },
         };
