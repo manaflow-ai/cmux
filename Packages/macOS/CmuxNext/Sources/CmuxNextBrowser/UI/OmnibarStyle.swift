@@ -110,7 +110,7 @@ enum OmnibarStyle {
         return (value * scale).rounded() / scale
     }
     /// The backing scale `view` draws at: its window's, else the main screen's (a view not in a window yet).
-    static func scale(of view: NSView?) -> CGFloat { view?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    static func scale(of view: NSView?) -> CGFloat { view?.window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
     /// ``barHeight`` on the window's pixels.
     static func barHeight(scale: CGFloat) -> CGFloat { onPixels(barHeight, scale: scale) }
     /// ``buttonSize`` on the window's pixels: the toolbar buttons stay square.
