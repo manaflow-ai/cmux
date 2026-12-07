@@ -1089,11 +1089,8 @@ export function CloudStartView({
       {failed && start.limit && (
         <CloudLimitActions
           limit={start.limit}
-          runHereLabel={planLabels.runHere}
           {...(planStore ? { planStore } : {})}
           {...(limitHandlers ? { handlers: limitHandlers } : {})}
-          {...(onRunHere ? { onRunHere } : {})}
-          {...(onRetry ? { onRetry } : {})}
           {...(onDismiss ? { onDismiss } : {})}
         />
       )}

@@ -232,6 +232,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `cloud.inference.consent {title, lines, agree, decline, value}`: the shared-data consent, asked in the
     /// app's own dialog (``AgentPaneInferenceConsent``, ``AgentPaneModel/onInferenceConsent``).
     case cloudInferenceConsent(AgentPaneInferenceConsent)
+    /// `cloud.limit.ask {title, lines, upgrade?, credits?, later}`: a Cloud plan limit, asked in the app's own
+    /// dialog with the ways to pay past it (``AgentPaneCloudLimitAsk``, ``AgentPaneModel/onCloudLimitAsk``).
+    case cloudLimitAsk(AgentPaneCloudLimitAsk)
     /// `sandbox.state {wait?}`: this pane's Sandboxed send, for a page that reloaded while it ran
     /// (``AgentPaneSandboxRuns/state(wait:)``).
     case sandboxState(wait: Bool)

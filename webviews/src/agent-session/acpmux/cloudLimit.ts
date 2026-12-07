@@ -174,31 +174,6 @@ export function cloudLimit(code: string, details?: unknown, plan?: string | null
   };
 }
 
-/// The card's actions for `limit`, first one filled. `runHere`: this chat can run on this Mac instead; `retry`: the
-/// card can send the same start again.
-export function cloudLimitActions(
-  limit: CloudLimit,
-  can: { runHere?: boolean; retry?: boolean } = {},
-): readonly CloudLimitAction[] {
-  const actions: CloudLimitAction[] = [];
-  // The free tier's quota is used and the plan's own (zero data retention) is open: going on there costs nothing new.
-  if (limit.switchTo === "zdr") actions.push("switch-zdr");
-  // The larger plan leads (Austin, 2026-12-06: "why is there not upgrade button", of a card whose filled button was
-  // the data-tier switch), then credits, then shared-data mode, which is free and larger.
-  if (limit.upgradeTo) actions.push("upgrade");
-  if (limit.teamPlan) actions.push("team-plan");
-  if (limit.credits?.canBuy) actions.push("buy-credits");
-  if (limit.switchTo === "retained") actions.push("switch-retained");
-  // A cap or budget is raised where billing is managed (a team admin's page).
-  if (limit.kind === "spend_cap") actions.push("manage-billing");
-  // A model quota never stops a chat that brings its own login.
-  if (limit.kind === "inference_zdr" || limit.kind === "inference_retained") actions.push("own-login");
-  // Retry sends the same start again: after a machine was paused, credits bought, a cap raised or a login connected.
-  if (can.retry) actions.push("retry");
-  if (can.runHere) actions.push("run-here");
-  return actions;
-}
-
 /// A model quota says which stretch of time is used, in plain words: "for now" (a window of hours), "this week",
 /// or "this month" (no window). Never the window's length as jargon, and never the server's own sentence (Austin,
 /// 2026-12-06: "why does it say last 5 hours ... just say that you used up your included model usage for the month").
@@ -208,6 +183,19 @@ const inferenceHeadline = (limit: CloudLimit): StringKey =>
     : limit.windowHours >= 168
       ? "cloudLimit.inferenceWeek"
       : "cloudLimit.inferenceNow";
+
+/// The ways to pay past `limit`, which are all its dialog offers (CloudLimitActions.tsx), the first one filled: a
+/// larger plan, then usage credits. Credits are offered wherever the backend keeps them for this kind of limit; where
+/// it sells none here the button opens the billing page (cloudLimitHandlers.ts). A spend cap and the per-seat plan
+/// have their one button. The data-tier switch, the person's own account, Retry and This Mac are not here.
+export function cloudLimitPayActions(limit: CloudLimit): readonly CloudLimitAction[] {
+  const actions: CloudLimitAction[] = [];
+  if (limit.upgradeTo) actions.push("upgrade");
+  if (limit.teamPlan) actions.push("team-plan");
+  if (limit.credits) actions.push("buy-credits");
+  if (limit.kind === "spend_cap") actions.push("manage-billing");
+  return actions;
+}
 
 const HEADLINE: Record<CloudLimitKind, StringKey> = {
   machines: "cloudLimit.machines",
@@ -276,10 +264,10 @@ export function cloudLimitWords(
       : limit.scope === "team_wallet"
         ? t("cloudLimit.scopeWallet")
         : undefined;
-  // The credits left, as the server counts them (the billing page's own number). None left with none for sale is
-  // nothing the person can act on: not said.
+  // The credits left, as the server counts them (the billing page's own number). None left is not said: the
+  // button beside it already says to buy some.
   const credits =
-    limit.credits?.balance !== undefined && (limit.credits.balance > 0 || limit.credits.canBuy)
+    limit.credits?.balance !== undefined && limit.credits.balance > 0
       ? t("cloudLimit.creditsLeft", {
           credits: intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(limit.credits.balance),
         })
@@ -291,8 +279,14 @@ export function cloudLimitWords(
     ...(window ? { window } : {}),
     ...(scope ? { scope } : {}),
     ...(credits ? { credits } : {}),
-    // A model quota never stops a chat on the person's own account: said, so the button below is understood.
-    ...(model ? { hint: t(limit.upgradeTo ? "cloudLimit.modelHintUpgrade" : "cloudLimit.modelHint") } : {}),
+    // The ways to pay past it, in one sentence; none said when neither is there.
+    ...(limit.upgradeTo && limit.credits
+      ? { hint: t("cloudLimit.payHint") }
+      : limit.upgradeTo
+        ? { hint: t("cloudLimit.payHintUpgrade") }
+        : limit.credits
+          ? { hint: t("cloudLimit.payHintCredits") }
+          : {}),
   };
 }
 
