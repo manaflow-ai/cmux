@@ -69,7 +69,7 @@ public nonisolated struct MacScreenTunables {
         help: "How the Screen Sharing page lists your other Macs, offline ones above all. Applies at once.",
         default: .quiet, code: "MacScreenTunables.devicesLook")
 
-    // The default is look A, quiet glass and picture first (Leo 2026-11-21: "our screen shared scren look slike ass");
+    // The default is look A, quiet glass and picture first (Leo 2026-11-21: "our screen shared scren look slike bad");
     // `current`, B and C stay one switch away here.
     /// The look of the screen-share viewer pane.
     public static let viewerLook = Tunable<MacScreenViewerLook>.choice(

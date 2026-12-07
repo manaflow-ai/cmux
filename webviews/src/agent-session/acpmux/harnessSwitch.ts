@@ -1,11 +1,17 @@
-import { errorMessage, isHostRefusal, startCancelled, switchFailedText, startErrorMessage } from "./transportErrors";
+import {
+  isHostRefusal,
+  startCancelled,
+  switchFailedText,
+  startErrorMessage,
+  optionFailedText,
+} from "./transportErrors";
 import { logStartFailure, startFailureCause, startFailureCode, isConnectionLoss } from "./startFailure";
 import type { ComposerAttachment } from "./attachments";
 import { agentName } from "./agents";
 import { isDefaultChoice } from "./defaultChoice";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
 import { lastModel } from "./lastPick";
-import { harnessFamilyMenu } from "./harnessModes";
+import { harnessModeRows } from "./harnessAccess";
 import { heldOptionPick, isEffortOption, isFastModeOption, ULTRACODE } from "./heldOptions";
 import { isTrustRefusal } from "./trustRefusal";
 // Outside render: the store reads the pane language when building a string.
@@ -65,7 +71,7 @@ export type SwitchPort = {
           name?: string | null;
           category?: string | null;
           currentValue?: string | null;
-          options?: readonly { value: string }[];
+          options?: readonly { value: string; name?: string | null }[];
         }[];
       }
     | undefined;
@@ -430,6 +436,9 @@ export class HarnessSwitch {
       /// The new chat's mode, held like `pickMode`'s but with its gesture ticket taken before the start goes out:
       /// a ticket asked for after `session/new` found the gesture already spent, and the mode was refused.
       mode?: string;
+      /// The mode last picked for `harness` in this bucket (newChatMode.ts): restored when switching from
+      /// another harness if this pane has no mode recorded for `harness` yet; ignored on a same-harness new chat.
+      rememberedMode?: string;
     } = {},
   ): Promise<string | undefined> {
     const previous = this.intent;
@@ -472,7 +481,7 @@ export class HarnessSwitch {
     if (leftHarness && leftMode) this.modes.set(leftHarness, leftMode);
     // Only a switch back from another harness restores a mode: a new chat on the shown harness
     // starts on acpmux's start mode (agent-pane-start-mode-chip).
-    const back = leftHarness === harness ? undefined : this.modes.get(harness);
+    const back = leftHarness === harness ? undefined : (this.modes.get(harness) ?? options.rememberedMode);
     const intent: Intent = {
       id: ++this.generation,
       harness,
@@ -977,8 +986,13 @@ export class HarnessSwitch {
     if (this.intent !== intent) return;
     const applied: Promise<void>[] = [];
     // A pick the host refuses (transport refusal) says so; other refusals stay quiet.
-    const pickRefused = (error: unknown) => {
-      if (isHostRefusal(error)) this.handlers.notice?.(errorMessage(error));
+    // The notice names the option and the choice as the menu showed them ("Couldn't set Effort to High: ..."),
+    // never the bare reason, which said to click "the choice" again without saying which.
+    const pickRefused = (configId: string, value: string) => (error: unknown) => {
+      if (!isHostRefusal(error)) return;
+      const option = live?.configOptions?.find((item) => item.id === configId);
+      const choice = option?.options?.find((item) => item.value === value)?.name || value;
+      this.handlers.notice?.(optionFailedText(option?.name || undefined, choice, error));
     };
     const ticket = (key: string) => intent.tickets.get(key) ?? Promise.resolve(undefined);
     // A pick held before the session named its options (a New Tab combo's effort or Fast) goes under
@@ -1021,21 +1035,25 @@ export class HarnessSwitch {
       applied.push(
         ticket(`config:${configId}`)
           .then((t) => port.setConfig(pick.configId, pick.value, t))
-          .then(() => {
-            settled.options.push({
-              configId: drawn.configId,
-              ...(current !== undefined && { from: current }),
-              value: drawn.value,
-            });
-            if (ultracodeWasOn) settled.options.push({ configId: ULTRACODE, from: "on", value: "off" });
-          }, pickRefused),
+          .then(
+            () => {
+              if (current !== drawn.value)
+                settled.options.push({
+                  configId: drawn.configId,
+                  ...(current !== undefined && { from: current }),
+                  value: drawn.value,
+                });
+              if (ultracodeWasOn) settled.options.push({ configId: ULTRACODE, from: "on", value: "off" });
+            },
+            pickRefused(pick.configId, pick.value),
+          ),
       );
     }
     for (const [configId, value] of intent.direct ?? [])
       applied.push(
         ticket(`config:${configId}`)
           .then((t) => port.setConfig(configId, value, t))
-          .catch(pickRefused),
+          .catch(pickRefused(configId, value)),
       );
     // Prompts go after the picks, so the first turn runs on what the user chose.
     await Promise.all(applied);
@@ -1355,11 +1373,20 @@ export function applySwitch(
     });
   const entry = catalog.find((candidate) => candidate.id === intent.harness);
   // A held mode with no modes to name it (first chat on this page, session not attached) is named
-  // from the harness family's menu, so the access chip survives into the chat's first frames.
-  const familyMenu = !modes && config.mode ? harnessFamilyMenu(entry?.family, intent.harness) : undefined;
-  const heldModes = familyMenu && {
-    availableModes: familyMenu.rows.map(({ id, name, description }) => ({ id, name, description })),
-  };
+  // from the harness's own mode rows (harnessAccess.ts: reported modes or family menu), so the
+  // access chip survives into the chat's first frames for every harness, not only Claude and Codex.
+  const heldRows =
+    !modes && config.mode ? harnessModeRows(intent.harness, catalog, profiles, [config.mode]).listed : [];
+  const heldModes =
+    heldRows.length > 0
+      ? {
+          availableModes: heldRows.map(({ id, name, description }) => ({
+            id,
+            name: name || id,
+            ...(description ? { description } : {}),
+          })),
+        }
+      : undefined;
   const reported = live?.configOptions ?? profile?.configOptions;
   // A held effort with no effort option is drawn on one built from the picked model's catalog
   // levels, so the chip keeps the picked level, not acpmux's start level.

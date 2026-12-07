@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The transport pair matrix's table, from the benches' PAIRCELL lines.
 
-Leo (relayed, 2026-11-24): "we need to absolutely slam the sh*t out of our transport protocols and make them
+Leo (relayed, 2026-11-24): "we need to absolutely really slam our transport protocols and make them
 bulletproof. ios to mac to ios to linux to mac to linux to mac to mac to anywhere and everywhere."
 
 Rows: pair x path (ios-mac, ios-linux, mac-mac, mac-linux; direct, relay). Columns: condition x load (loss,

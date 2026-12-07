@@ -1279,13 +1279,17 @@ function Columns({
   // No harness (empty Starred tab) or one this Mac lacks: no account to open. Empty Starred draws a plain person ring, not a button; a missing harness draws nothing. The corner keeps the avatar's size so nothing moves.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
-  const face: Face | undefined = signedOut
-    ? undefined
-    : onChatTab && activeAccount
-      ? faceOf(activeAccount, t("picker.harnessLogin"))
-      : signIn
-        ? faceOf(undefined, signIn)
-        : (routeFace ?? faceOf(undefined, t("picker.harnessLogin")));
+  // An entry whose models run on no login of the harness's (the plan's included models) names that, never "CLI login".
+  const planAccount = owner?.accountName;
+  const face: Face | undefined = planAccount
+    ? faceOf(undefined, planAccount)
+    : signedOut
+      ? undefined
+      : onChatTab && activeAccount
+        ? faceOf(activeAccount, t("picker.harnessLogin"))
+        : signIn
+          ? faceOf(undefined, signIn)
+          : (routeFace ?? faceOf(undefined, t("picker.harnessLogin")));
   const ownerName = ownerTab?.name ?? owner?.name ?? "";
   // The tab's brand mark when its routes are other products (Gemini for Antigravity, Lucas 2026-11-25), else the route's own.
   const badge = ownerTab?.mark ?? owner?.mark ?? owner?.id;
@@ -1293,11 +1297,13 @@ function Columns({
   // A row's detail: the account's kind. The harness's own login adds nothing.
   const kindLabel = (kind: string | undefined) =>
     kind === "direct-api-key" ? t("turn.signIn.keyLabel") : isModelRouterKind(kind) ? t("picker.provider") : undefined;
-  const faceName = signedOut
-    ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
-    : onChatTab && activeAccount
-      ? activeAccount.name
-      : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
+  const faceName = planAccount
+    ? planAccount
+    : signedOut
+      ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
+      : onChatTab && activeAccount
+        ? activeAccount.name
+        : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
   // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
   const faceDetail = signedOut
@@ -1591,6 +1597,9 @@ function Columns({
         aria-selected={running}
         aria-disabled={model.disabled ? true : undefined}
         className="acpmux-cols-row"
+        // A row with a note beside its name (the plan's included models): the name keeps one line and the note
+        // takes what is left, cut with an ellipsis (quickModelColumns.css).
+        data-tagged={model.tag ? "" : undefined}
         data-hl={index === hl ? "" : undefined}
         // The provider the row lands, for assistive tech: the tooltip names the model alone (Lucas 2026-11-11).
         aria-description={model.hint ?? model.provider}
@@ -1615,8 +1624,12 @@ function Columns({
             {model.name}
           </span>
         )}
-        {model.tag && <span className="acpmux-cols-tag">{model.tag}</span>}
-        {used && isRunning(model) && <UsedMark look={used} />}
+        {model.tag && (
+          // tooltip-allow: a short or cut note in full.
+          <span className="acpmux-cols-tag" title={model.tagTitle ?? model.tag} data-tooltip-instant="">
+            {model.tag}
+          </span>
+        )}
         {stars && (
           <button
             type="button"
@@ -1635,7 +1648,11 @@ function Columns({
             <StarIcon filled={starred} />
           </button>
         )}
-        <span className="acpmux-cols-check">{running && <CheckIcon />}</span>
+        {/* The running model's mark, while another is held, takes the check's slot: the same box and place as
+            the check it replaces, so picking another model moves nothing. */}
+        <span className="acpmux-cols-check">
+          {running ? <CheckIcon /> : used && isRunning(model) ? <UsedMark look={used} /> : null}
+        </span>
       </DrivenRow>
     );
   };
@@ -2137,10 +2154,13 @@ function Columns({
                         () => pickOffer(offer),
                         <>
                           <span className="acpmux-cols-name acpmux-cols-provider">{offer.provider}</span>
-                          {used && offer.id === current && focus.family === families.current && (
-                            <UsedMark look={used} />
-                          )}
-                          <span className="acpmux-cols-check">{offer === runningOffer && <CheckIcon />}</span>
+                          <span className="acpmux-cols-check">
+                            {offer === runningOffer ? (
+                              <CheckIcon />
+                            ) : used && offer.id === current && focus.family === families.current ? (
+                              <UsedMark look={used} />
+                            ) : null}
+                          </span>
                         </>,
                         "radio",
                         `${offer.provider} · ${offer.id}`,
