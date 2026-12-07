@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileSupport
 import SwiftUI
 import Testing
 import UIKit
@@ -20,7 +21,7 @@ import UIKit
         func loadEarlierHistory() { asks += 1 }
     }
 
-    struct Chat {
+    @MainActor struct Chat {
         let source: Paging
         let store: AgentChatStore
         let controller: ChatTranscriptController
