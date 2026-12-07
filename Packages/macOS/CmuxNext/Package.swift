@@ -201,7 +201,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: a05da5ab75537e2076cf7a94b5e7164a96e1b471c2a1e929ca71b76a784104dc
+// app-ffi-pin-checksum: 0b9982eafd19bbac55ec73d53877cf2d113ffe9912646780214349278820bc43
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String

@@ -261,7 +261,14 @@ import UIKit
     /// frame, scaled or not. Before cmux#45442's fix the page converted the composer's window
     /// point into the scaled page and drew the newest turn 146 pt low until the zoom landed
     /// (the fleet UI capture: "Both test suites pass" at 449 pt, then 299).
-    @Test(arguments: [(1, 1), (3, 4)])
+    ///
+    /// It settles each side for a count of display frames too, so it runs alone as the two cases above do
+    /// (`CMUX_KIT_MEASURED_ALONE=1`). With those two in the measured pass, it failed in the main pass of a whole kit
+    /// with their signature, the live page short of its composer's inset ("session-start card 523.3 live 237.3
+    /// (-286.0)"), and passed alone at the tip (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "settles each side for a count of display frames: runs alone, CMUX_KIT_MEASURED_ALONE=1"),
+          arguments: [(1, 1), (3, 4)])
     func aShownTabsPageKeepsTheCardsPlaceWhileTheZoomScalesIt(turns: Int, paragraphs: Int) async throws {
         let harness = Harness()
         defer { harness.window.isHidden = true }
