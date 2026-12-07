@@ -1234,6 +1234,14 @@ def test_windows_unit_tests_build_without_fat_lto() -> None:
     assert "CARGO_PROFILE_RELEASE_LTO" not in build.get("env", {})
 
 
+def test_package_workflow_packs_delta_only_for_its_r2_save() -> None:
+    steps = _package_workflow_document()["jobs"]["build"]["steps"]
+    pack = next(step for step in steps if step.get("id") == "r2-cargo-ws-pack")
+    save = next(step for step in steps if step.get("name") == "Save the workspace delta to R2")
+    # Packing and saving have the same branch and event requirements.
+    assert pack["if"].replace("steps.r2-cargo-ws-apply.outcome", "steps.r2-cargo-ws-pack.outcome") == save["if"]
+
+
 def test_package_workflow_uses_no_shared_build_cache() -> None:
     # Chief decision 2026-10-12 (#13742): the push-only Windows cargo cache was removed. A
     # pull_request_target job runs pull request code in the base branch's cache scope and gets a
