@@ -313,15 +313,7 @@ nonisolated enum CEFKeyTagMigration {
 
     /// Whether `data` is valid UTF-8, read in place (no copy of the plaintext).
     private static func isUTF8(_ data: Data) -> Bool {
-        var decoder = UTF8()
-        var bytes = data.makeIterator()
-        while true {
-            switch decoder.decode(&bytes) {
-            case .scalarValue: continue
-            case .emptyInput: return true
-            case .error: return false
-            }
-        }
+        !transcode(data.makeIterator(), from: UTF8.self, to: UTF32.self, stoppingOnError: true, into: { _ in })
     }
 
     private static func sha256(_ data: Data) -> Data {
