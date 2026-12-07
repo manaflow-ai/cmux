@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixtures (made-up prompts).
 // Held prompts across a host that went away (Leo, 2026-11-25: "ugh our queuing of batching user
-// messages is awkward as shit. we need to improve them"; "wait that message got split up and
+// messages is really awkward. we need to improve them"; "wait that message got split up and
 // queued"). The record: the host was gone 90 s, prompts typed meanwhile waited in the page's hold,
 // the host came back and they went in order, then the first two went AGAIN, joined into one
 // message with the first one's image, under fresh ids. The hold had given back a prompt the

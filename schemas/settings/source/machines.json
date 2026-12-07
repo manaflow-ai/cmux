@@ -652,14 +652,14 @@
         {
           "key": "cloud.useMyGitHubLogin",
           "name": "useMyGitHubLogin",
-          "note": "On by default (cmux#66109): a Cloud start carries this Mac's GitHub CLI login to the person's own machine, so git push and gh pr create there work as on this Mac; the cmux GitHub App stays the fallback and the repository picker's source. Only the person's own settings file turns it off or on; an administrator may only turn it off.",
+          "note": "On by default (cmux#66109): a Cloud start carries this Mac's GitHub login (the GitHub CLI's, else the GitHub token git saved for github.com, once GitHub accepts it; cmux#73991) to the person's own machine, so git push and gh pr create there work as on this Mac; the cmux GitHub App stays the fallback and the repository picker's source. Only the person's own settings file turns it off or on; an administrator may only turn it off.",
           "title": {
             "key": "settings.cloud.useMyGitHubLogin",
             "text": "Use My GitHub Login on Cloud Machines"
           },
           "help": {
             "key": "settings.cloud.useMyGitHubLogin.help",
-            "text": "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine."
+            "text": "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine."
           },
           "kind": "toggle",
           "default": true,
@@ -706,7 +706,7 @@
         {
           "key": "cloud.defaultMachineSize",
           "name": "defaultMachineSize",
-          "note": "The default size for new Cloud machines and pre-warmed spares (Settings > Cloud > Default Machine Size): `auto` uses the standard start shape (2 vCPU / 4 GB / 20 GB); `sm`/`md`/`lg`/`xl`/`2xl` pick a size on the Cloud ladder, gated by the account's plan (Plus up to 4 vCPU / 16 GB, Pro up to 8 vCPU / 32 GB, Max up to 16 vCPU / 64 GB; no cmux NEXT plan makes 2xl, classic Max does). Settings draws it as a plan-aware menu (webviews settings editors/DefaultMachineSizeEditor.tsx).",
+          "note": "The default size for new Cloud machines and pre-warmed spares (Settings > Cloud > Default Machine Size): `auto` uses the standard start shape (2 vCPU / 4 GB / 20 GB); `sm`/`md`/`lg`/`xl`/`2xl` pick a size on the Cloud ladder, gated by the account's plan (Plus up to 4 vCPU / 16 GB, Pro up to 8 vCPU / 32 GB, Max up to 32 vCPU / 64 GB). Settings draws it as a plan-aware menu (webviews settings editors/DefaultMachineSizeEditor.tsx).",
           "title": {
             "key": "settings.cloud.defaultMachineSize",
             "text": "Default Machine Size"
@@ -763,7 +763,7 @@
                 "key": "settings.choice.cloudMachineSize2xl",
                 "text": "2XL (32 vCPU · 64 GB)"
               },
-              "note": "32 vCPU / 64 GB / 128 GB (classic Max only; cmux NEXT Max stops at XL).",
+              "note": "32 vCPU / 64 GB / 128 GB (Max).",
               "swift_case": "twoXL"
             }
           ],
@@ -1038,7 +1038,7 @@
           },
           "help": {
             "key": "settings.mobile.allowIPhoneConnections.help",
-            "text": "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once."
+            "text": "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once."
           },
           "summary": {
             "key": "settings.mobile.allowIPhoneConnections.summary",
@@ -1056,6 +1056,7 @@
         },
         {
           "key": "mobile.siteDataHandoff",
+          "note": "On by default (T45, Aziz 2026-12-06: a phone the person approved does what the Mac does, \"everything should be allowed by default\"). An explicit false in cmux-next.json or from MDM still turns it off.",
           "title": {
             "key": "settings.mobile.siteDataHandoff",
             "text": "Share Cookies and Site Data on iPhone"
@@ -1069,7 +1070,7 @@
             "text": "Shares cookies and site storage when opening on iPhone"
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "iphone",
             "phone",
@@ -1080,6 +1081,31 @@
             "site data",
             "storage",
             "handoff"
+          ]
+        },
+        {
+          "key": "mobile.phoneFolderAccess",
+          "title": {
+            "key": "settings.mobile.phoneFolderAccess",
+            "text": "Let iPhones Browse Folders"
+          },
+          "help": {
+            "key": "settings.mobile.phoneFolderAccess.help",
+            "text": "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones."
+          },
+          "summary": {
+            "key": "settings.mobile.phoneFolderAccess.summary",
+            "text": "iPhones can browse this Mac's folders"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "folders",
+            "files",
+            "browse"
           ]
         },
         {
@@ -1106,6 +1132,37 @@
             "allow",
             "pair",
             "automatic"
+          ]
+        },
+        {
+          "key": "mobile.startFromPhone",
+          "note": "Starting cmux from a phone (mac-standby-v1, cmux-next-ios/PROTOCOL.md and SECURITY.md \"Starting cmux from a phone\"; decided by Aziz, iOS owner, 2026-12-04). On, with Allow iPhone Connections and a signed-in account: the app registers its login item (MobileStandbyAgent, Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist, which runs the bundled cmux-mobile-host standby) and hostd makes a standby key and standby.json. The helper keeps this Mac listed for paired phones after the app quits and after login, holds no account credential, and starts the app hidden (open -g -j) for a paired phone's signed request. Off: the login item is removed and both files deleted. It cannot wake a sleeping Mac. On by default (T45, Aziz 2026-12-06: \"everything should be allowed by default\"); an explicit false in cmux-next.json or from MDM keeps it off.",
+          "title": {
+            "key": "settings.mobile.startFromPhone",
+            "text": "Let Your Phone Start cmux"
+          },
+          "help": {
+            "key": "settings.mobile.startFromPhone.help",
+            "text": "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep."
+          },
+          "summary": {
+            "key": "settings.mobile.startFromPhone.summary",
+            "text": "Paired phones can start cmux when it isn't open"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "start",
+            "launch",
+            "open",
+            "quit",
+            "login",
+            "restart",
+            "background",
+            "standby"
           ]
         },
         {

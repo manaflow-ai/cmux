@@ -349,8 +349,10 @@ def stage(out: Path, pr: int, head: str, staging: Path, text_path: Path) -> dict
 # ---------------------------------------------------------------- the comment
 
 
-def uploaded_names(staged: dict) -> list[str]:
-    """The names pr-media.py put on the branch for STAGED: each file, and the gif it makes from an mp4."""
+def uploaded_names(staged: dict, said: str | None = None) -> list[str]:
+    """The names pr-media.py put on the branch for STAGED: each file, and the gif it makes from an mp4. SAID (its
+    output, `uploaded PR/NAME` per file) narrows them to what it reports uploaded: it drops a gif it could not
+    make and uploads the rest, so a gif named from STAGED alone would be a broken image in the comment."""
     names = []
     for item in staged.get("staged") or []:
         name = str(item.get("name") or "") if isinstance(item, dict) else ""
@@ -358,7 +360,11 @@ def uploaded_names(staged: dict) -> list[str]:
             names.append(name)
             if name.endswith(".mp4"):
                 names.append(name[:-4] + ".gif")
-    return names
+    if said is None:
+        return names
+    landed = {line.split("/", 1)[1].strip() for line in said.splitlines()
+              if line.startswith("uploaded ") and "/" in line}
+    return [name for name in names if name in landed]
 
 
 def raw_url(repo: str, pr: int, name: str) -> str:
@@ -689,6 +695,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--gallery", action="store_true")
             p.add_argument("--event-at", type=float)
             p.add_argument("--uploaded", action="store_true")
+            p.add_argument("--uploaded-log", type=Path, help="pr-media.py's output: only the files it uploaded")
             p.add_argument("--stage-json", type=Path, required=True)
     a = ap.parse_args(argv)
     try:
@@ -713,7 +720,7 @@ def main(argv: list[str] | None = None) -> int:
         elif a.command == "render":
             staged = read_json(a.stage_json)
             withheld = staged.get("withheld")
-            print(render(a.path, a.pr, a.head, a.repo, uploaded_names(staged) if a.uploaded else [], a.run_url,
+            print(render(a.path, a.pr, a.head, a.repo, uploaded_names(staged, a.uploaded_log.read_text(errors="replace") if a.uploaded_log and a.uploaded_log.is_file() else None) if a.uploaded else [], a.run_url,
                          a.gallery, a.event_at, withheld if isinstance(withheld, list) else None, time.time()), end="")
         elif a.command == "post":
             print(post(a.path.read_text(), a.pr, a.head, a.repo))

@@ -95,7 +95,7 @@ export function newTabScreenActions(deps: {
           if (text && deps.holdsSend?.(text, !peer && deps.startsHere?.() !== false)) return reject(startCancelled());
           // In the folder the chat starts in, which the next New Tab there reads; a chat on another
           // machine names that machine's agents, so this Mac's new chats keep theirs.
-          if (!peer && deps.startsHere?.() !== false) remember(harness, model, folder);
+          if (!peer) remember(harness, model, folder);
           // The screen owns its draft and machine pick until the start succeeds. A rejected start
           // must not unmount it; its caller displays the refusal beside the unchanged field.
           const opened = callNative("chat.new", {
@@ -135,8 +135,8 @@ export function newTabScreenActions(deps: {
           // The switch's queue holds the prompt as the chat's first row, "Starting Claude Code…"
           // (harnessSwitch.ts), and hands it back to the chat's composer if the start fails. So the
           // page becomes that chat at once, never after the start: a busy daemon can take a minute
-          // and a half to give a harness session (Leo 2026-10-30: "I TSHOULDN'T FUCKING MATTER IF
-          // MY COMPUTER IS LOADED" / "I SHOULD BE ALWAYS ABLE TO SATRT NEW FUCKGN CHATS").
+          // and a half to give a harness session (Leo 2026-10-30: "I tshouldn't matter if
+          // my computer is loaded" / "I should be always able to satrt new chats").
           if (asks) deps.leave();
           const accepted = opened.then((started) => {
             if (!current()) throw startCancelled();
@@ -251,6 +251,15 @@ export function newTabScreenActions(deps: {
             ? { kind, text: "", run: false, inPlace: true, pick: true, ...(cwd ? { cwd } : {}) }
             : { kind, text: "", inPlace: true, pick: true },
         ),
+      ),
+    onOpenSurface: (surface) =>
+      ignore(
+        callNative("tab.open", {
+          kind: "browser",
+          surface,
+          text: "",
+          inPlace: true,
+        }),
       ),
     onInputReady: (token) => ignore(callNative("newTab.inputReady", { token })),
   };

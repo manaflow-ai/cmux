@@ -5,7 +5,7 @@
 #      it: pin-cmux-tui.sh resolve-newest-published, limited to one commit), and
 #   2. it is a feat-cmux-next push (a cmux-next.yml push run exists for it).
 #      From 2026-10-26 to 2026-11-25 its Release compile was not awaited (Leo:
-#      "SKIP THE OLD FUCKING NIGHTLY BUILDS THEN WE'RE JSUT BUILDING FROM THE
+#      "Skip the old nightly builds then we're jsut building from the
 #      TIP"), so a tip that did not compile went through the whole nightly.
 #      Since 2026-11-25 the build fleet's tip check must have compiled it (or an
 #      ancestor with the same app) in Release: the precheck (precheck() below)
@@ -321,7 +321,7 @@ if refs="$(origin_refs)"; then
       refs/tags/nightly-next) [[ -n "$published" ]] || published="$oid" ;;
       'refs/tags/nightly-next^{}') published="$oid" ;;  # an annotated tag's commit
     esac
-  done <<<"$refs"
+  done < <(printf '%s\n' "$refs")
 else
   promoted_unknown=1
 fi
@@ -565,6 +565,56 @@ precheck() { # <sha>
   return 3
 }
 
+# ffi_pin_current <sha>: 0 when <sha>'s pinned CCmuxAppFFI carries every FFI source the app calls, by the same
+# check the nightly's Release build runs first (check_app_ffi_ops.py --check-modified, app-build-release.sh), so a
+# nightly never starts on a commit that check refuses. nightly-next runs 47028487595 and 47031237654 (2026-12-03)
+# failed there, on 5c0bdb194 and 03479e0e7: pinned to 03991e99a9f4 while #72870 and #73303 had changed
+# cmux-cloud-start-core, and the re-pin had not landed. A commit without the checker or the pin has nothing to check.
+ffi_pin_current() { # <sha>
+  ffi_pin_reason=""
+  local checker="$repo_root/scripts/cmux-next/check_app_ffi_ops.py" out
+  [[ -f "$checker" ]] || return 0
+  git cat-file -e "$1:Packages/macOS/CmuxNext/app-ffi-pin.json" 2>/dev/null || return 0
+  out="$(python3 -I "$checker" --repo "$repo_root" --rev "$1" --check-modified --report --max-findings 1 2>&1)" && return 0
+  # The nightly links the published release of the commit's FFI sources when the committed pin lags, and compiles
+  # CCmuxAppFFI from the checkout when that release is not out yet (nightly-app-ffi-tip-pin.sh, #73593). Promotion
+  # waits for the published release (--check-only builds nothing), so a tick does not start that compile.
+  local tip_pin="$repo_root/scripts/cmux-next/nightly-app-ffi-tip-pin.sh" pinned_out
+  if [[ -f "$tip_pin" ]] && pinned_out="$(bash "$tip_pin" --rev "$1" --check-only 2>&1)"; then
+    echo "${1:0:12}: $(printf '%s\n' "$pinned_out" | tail -1)" >&2
+    return 0
+  fi
+  ffi_pin_reason="its app FFI pin lags its FFI sources ($(grep -m1 '^app-ffi-op-pin: pin=' < <(printf '%s\n' "$out") || echo 'check_app_ffi_ops.py --check-modified failed'); first: $(grep -m1 -E '^red: |^app-ffi-op-pin: [a-z]' < <(printf '%s\n' "$out") | grep -v '^app-ffi-op-pin: pin=' || echo none); and no published release carries its FFI sources yet)"
+  return 1
+}
+
+# The golden compile (Leo, 2026-12-04: "cant we just pick a golden compileable ... why couldnt we fail faster
+# there?"): #74123 merged at 03:22Z, the promote took the tip at 03:24Z, and the nightly's Release compile
+# (Xcode 27.2) failed at 03:34Z on a Swift error the build fleet's check (Xcode 26.6 labels, covered/superseded
+# verdicts) had passed. nightly-golden-compile.yml compiles every feat-cmux-next push in Release on the
+# nightly's own Xcode/SDK, with its swift defines, size-optimization settings and app-ffi-op-pin check, and
+# records a `nightly-golden/compile` commit status (state success: golden) plus the fast-forward-only ref
+# refs/golden/compile. A candidate is promoted only with a success status of its own: red or not yet compiled is
+# passed over for the newest older commit that has one. A commit whose tree has no golden workflow is not held to
+# it (the walk reaches only commits pushed before it landed). NIGHTLY_NEXT_GOLDEN=0 turns it off.
+golden_reason=""
+golden_compiled() { # <sha>: 0 golden or not held to it, 1 red, 3 no compile yet
+  golden_reason=""
+  [[ "${NIGHTLY_NEXT_GOLDEN:-1}" != 0 ]] || return 0
+  git cat-file -e "$1:.github/workflows/nightly-golden-compile.yml" 2>/dev/null || return 0
+  local state
+  state="$(gh api "repos/$repo/commits/$1/statuses?per_page=100" \
+    --jq '[.[] | select(.context == "nightly-golden/compile")][0] | (.state // "") + " " + (.description // "")' 2>/dev/null)" \
+    || { golden_reason="the golden compile status could not be read"; return 3; }
+  case "$state" in
+    success*) golden_reason="golden: it compiled in Release on the nightly's Xcode"; return 0 ;;
+    failure*|error*) golden_reason="its golden Release compile failed (${state#* })"; return 1 ;;
+    pending*) golden_reason="its golden Release compile is running"; return 3 ;;
+  esac
+  golden_reason="no golden Release compile of it yet"
+  return 3
+}
+
 # request <sha>: 0 = requested or already on nightly-next, 1 = not promotable
 # (no gate, stale strings), 2 = the dispatch itself failed (an API error) or
 # the promoting run has no node to check the strings with (the caller exits 1).
@@ -580,6 +630,20 @@ request() { # <sha>
   fi
   if ! has_notary_gate "$1"; then
     echo "not promoting ${1:0:12}: its nightly.yml has no NIGHTLY_NEXT_NOTARY_PAUSED gate"
+    return 1
+  fi
+  # The app FFI pin, before the precheck: the nightly's own op-pin guard (app-build-release.sh) refuses a commit
+  # whose pinned CCmuxAppFFI lags the FFI sources its Swift calls, after a Mac mini's checkout and setup.
+  if ! ffi_pin_current "$1"; then
+    echo "not promoting ${1:0:12}: $ffi_pin_reason; an older commit whose pin carries its FFI sources is promoted, and the re-pin (app-ffi-release.yml, docs/ci/app-ffi-release.md) makes a later one promotable"
+    return 1
+  fi
+  # The golden compile: only a commit the nightly's own Xcode compiled in Release is promoted.
+  local golden_rc=0
+  golden_compiled "$1" || golden_rc=$?
+  if (( golden_rc != 0 )); then
+    echo "not promoting ${1:0:12}: $golden_reason; the newest older commit with a golden compile is promoted"
+    precheck_refused=1
     return 1
   fi
   # The precheck, before anything that costs more (the strings check checks out a worktree).
@@ -706,7 +770,7 @@ request_tree_pending() {
   # The whole file first: `git show | grep -q` fails under pipefail on an early match.
   local workflow
   workflow="$(git show "$sha:.github/workflows/nightly.yml" 2>/dev/null)" || return 1
-  grep -qxE '[[:space:]]*NIGHTLY_NEXT_TREE_AT_INSTALL: v1[[:space:]]*' <<<"$workflow" || return 1
+  grep -qxE '[[:space:]]*NIGHTLY_NEXT_TREE_AT_INSTALL: v1[[:space:]]*' < <(printf '%s\n' "$workflow") || return 1
   tip_key="$(python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v2 "$sha" 2>/dev/null)" || return 1
   bash "$script_dir/pin-cmux-tui.sh" verify-key "$tip_key" >/dev/null 2>&1 || verify=$?
   (( verify == 1 )) || return 1
@@ -810,6 +874,13 @@ backfill() { # <reason>
   fi
 }
 
+# 0. The golden commit's tree, once per tick (the tip is the walk's first request): the tick needs one commit with
+# both a published tree and a green golden compile, and a busy branch built them for different commits
+# (ask-golden-tree.sh). Never changes this request's answer.
+if [[ -n "$origin_tip" && "$origin_tip" == "$sha" && -z "${NIGHTLY_NEXT_ASK_GOLDEN_TREE_OFF:-}" ]]; then
+  bash "$script_dir/ask-golden-tree.sh" --repo "$repo" --promoted "$promoted" || true
+fi
+
 # 1. The tree, exactly as the nightly will resolve it. Never dispatches a
 # publisher here: cmux-tui-artifacts.yml publishes every feat-cmux-next push.
 if ! resolved="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPATCH=0 \
@@ -858,7 +929,7 @@ if ! resolved="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPA
   fi
   exit 0
 fi
-key="$(sed -n 's/^key=//p' <<<"$resolved" | head -1)"
+key="$(sed -n 's/^key=//p' < <(printf '%s\n' "$resolved") | head -1)"
 [[ "$key" =~ ^[0-9a-f]{40}$ ]] || { printf '%s\n' "$resolved" >&2; echo "error: the resolver printed no tree key" >&2; exit 1; }
 
 # The tree's daemon tests are not awaited (2026-10-28, tree-commit-marker.sh's
@@ -962,8 +1033,8 @@ while read -r run_sha; do
       quarantined_list=""
     fi
   fi
-  if held_by="$(grep -m1 "^$run_sha " <<<"$quarantined_list")"; then
-    read -r _ q_culprit q_pusher <<<"$held_by"
+  if held_by="$(grep -m1 "^$run_sha " < <(printf '%s\n' "$quarantined_list"))"; then
+    read -r _ q_culprit q_pusher < <(printf '%s\n' "$held_by")
     echo "not promoting ${run_sha:0:12}: quarantined since direct push $q_culprit by $q_pusher failed the direct-push gates; a later push that passes them (a fix or a revert) is promoted"
     continue
   fi

@@ -28,6 +28,8 @@ import { isDefaultChoice, modelIdName } from "./defaultChoice";
 import { useT } from "./i18n";
 import { OnNewTab } from "./newTabComposer";
 import { isModelRouterKind } from "./routerKinds";
+import { agentKey } from "../shared/agentKey";
+import { agentDisplayName } from "./agents";
 import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import { signInName, useChatAccounts, type ChatAccount } from "./chatAccounts";
 import { QuickModelMenu, StarIcon, UsedMark } from "./QuickModelMenu";
@@ -795,7 +797,13 @@ function Columns({
   const carriedLevel = (model: QuickModel) => {
     const choices = levelsOf(model);
     if (!choices.length) return undefined;
-    const now = chosenLevel ?? held?.effort ?? effort?.current;
+    // Another harness's model comes back on that harness's own last level (cmux#74125: Antigravity's
+    // Extra High never carries onto Claude Code), unless a level was picked in this opening.
+    const own =
+      model.family !== families.current && heldFor?.family !== model.family
+        ? families.list.find((family) => family.id === model.family)?.startEffort
+        : undefined;
+    const now = chosenLevel ?? own ?? held?.effort ?? effort?.current;
     if (now === "ultracode" && choices.some((choice) => choice.id === "xhigh")) return "xhigh";
     return nearestLevel(now, choices) ?? model.defaultEffort ?? choices.find((choice) => choice.recommended)?.id;
   };
@@ -1207,18 +1215,32 @@ function Columns({
   // Only while the chat is known to be on its default: routes read with none bound (or none to read, a Cloud chat), and no account picked in this opening, whose agent has not reported yet.
   const onDefault = !account || (!!accounts.list && !accounts.list.active && !accounts.picked);
   const signIn = onChatTab && !activeAccount && onDefault ? signInName(menu.signIn) : undefined;
-  const signedOut = (!!owner?.note && !!owner.logIn) || (onChatTab && !!auth && canSessionLogin(auth.verdict));
   const authNote = auth ? authText(auth.verdict, t) : undefined;
+  // Scope the chat's auth verdict to the harness it actually names, so an expired login on default
+  // `claude` never paints onto `claude-sr2` or another tab.
+  const authAppliesToOwner =
+    onChatTab &&
+    !!auth &&
+    (!auth.verdict.harness ||
+      auth.verdict.harness === owner?.id ||
+      auth.verdict.harness === owner?.name ||
+      (!!owner && agentDisplayName(owner.id) === auth.verdict.harness && owner.id === agentKey(owner.id)));
+  const ownerAuthNote = authAppliesToOwner ? authNote : undefined;
+  const signedOut = (!!owner?.note && !!owner.logIn) || (authAppliesToOwner && !!auth && canSessionLogin(auth.verdict));
   // No harness (empty Starred tab) or one this Mac lacks: no account to open. Empty Starred draws a plain person ring, not a button; a missing harness draws nothing. The corner keeps the avatar's size so nothing moves.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
-  const face: Face | undefined = signedOut
-    ? undefined
-    : onChatTab && activeAccount
-      ? faceOf(activeAccount, t("picker.harnessLogin"))
-      : signIn
-        ? faceOf(undefined, signIn)
-        : (routeFace ?? faceOf(undefined, t("picker.harnessLogin")));
+  // An entry whose models run on no login of the harness's (the plan's included models) names that, never "CLI login".
+  const planAccount = owner?.accountName;
+  const face: Face | undefined = planAccount
+    ? faceOf(undefined, planAccount)
+    : signedOut
+      ? undefined
+      : onChatTab && activeAccount
+        ? faceOf(activeAccount, t("picker.harnessLogin"))
+        : signIn
+          ? faceOf(undefined, signIn)
+          : (routeFace ?? faceOf(undefined, t("picker.harnessLogin")));
   const ownerName = ownerTab?.name ?? owner?.name ?? "";
   // The tab's brand mark when its routes are other products (Gemini for Antigravity, Lucas 2026-11-25), else the route's own.
   const badge = ownerTab?.mark ?? owner?.mark ?? owner?.id;
@@ -1226,11 +1248,13 @@ function Columns({
   // A row's detail: the account's kind. The harness's own login adds nothing.
   const kindLabel = (kind: string | undefined) =>
     kind === "direct-api-key" ? t("turn.signIn.keyLabel") : isModelRouterKind(kind) ? t("picker.provider") : undefined;
-  const faceName = signedOut
-    ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
-    : onChatTab && activeAccount
-      ? activeAccount.name
-      : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
+  const faceName = planAccount
+    ? planAccount
+    : signedOut
+      ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
+      : onChatTab && activeAccount
+        ? activeAccount.name
+        : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
   // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
   const faceDetail = signedOut
@@ -1339,7 +1363,8 @@ function Columns({
       : []),
   ];
   const accountsLoading = onChatTab && !!account && !accounts.list;
-  const canSignIn = signedOut && (!!owner?.logIn || (onChatTab && !!auth?.onLogin));
+  const canSignIn = signedOut && (!!owner?.logIn || (authAppliesToOwner && !!auth?.onLogin));
+  const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
 
   // The account card is its own popover under the avatar, floating over the menu (cmux#66053): the menu keeps its size and all models and providers stay reachable. In the menu's flow (cmux#63232) it cut the lists off. Rendered inside the frame so its presses and keys reach the frame's handlers.
   const card = (
@@ -1365,7 +1390,39 @@ function Columns({
             {faceDetail && <span className="acpmux-cols-detail">{faceDetail}</span>}
           </span>
         </div>
-        {canSignIn && (
+        {ownerAuthNote && (
+          <div className="acpmux-cols-auth">
+            <span>{ownerAuthNote}</span>
+            {(hasAuthLogin || auth!.onRefresh) && (
+              <div className="acpmux-cols-auth-actions">
+                {hasAuthLogin && (
+                  <button
+                    type="button"
+                    className="acpmux-cols-update-action"
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      close();
+                      auth!.onLogin?.();
+                    }}
+                  >
+                    {authLoginText(auth!.verdict, t)}
+                  </button>
+                )}
+                {auth!.onRefresh && (
+                  <button
+                    type="button"
+                    className="acpmux-cols-update-action"
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => auth!.onRefresh?.()}
+                  >
+                    {t("harnesses.checkAgain")}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {canSignIn && !hasAuthLogin && (
           <div className="acpmux-cols-card-cta">
             <button
               type="button"
@@ -1411,7 +1468,7 @@ function Columns({
           accountsLoading ||
           accounts.switchFailed ||
           canAdd ||
-          (signedOut && onChatTab && auth?.onRefresh)) && (
+          (signedOut && authAppliesToOwner && !ownerAuthNote && auth?.onRefresh)) && (
           <>
             <hr className="acpmux-cols-sep" />
             <div className="acpmux-cols-card-list">
@@ -1466,7 +1523,7 @@ function Columns({
                   </span>
                 </DrivenRow>
               )}
-              {signedOut && onChatTab && auth?.onRefresh && (
+              {signedOut && authAppliesToOwner && !ownerAuthNote && auth?.onRefresh && (
                 <DrivenRow tabbable kind="button" className="acpmux-cols-row" onPick={() => auth.onRefresh?.()}>
                   <span className="acpmux-cols-name">{t("harnesses.checkAgain")}</span>
                 </DrivenRow>
@@ -1491,6 +1548,9 @@ function Columns({
         aria-selected={running}
         aria-disabled={model.disabled ? true : undefined}
         className="acpmux-cols-row"
+        // A row with a note beside its name (the plan's included models): the name keeps one line and the note
+        // takes what is left, cut with an ellipsis (quickModelColumns.css).
+        data-tagged={model.tag ? "" : undefined}
         data-hl={index === hl ? "" : undefined}
         // The provider the row lands, for assistive tech: the tooltip names the model alone (Lucas 2026-11-11).
         aria-description={model.hint ?? model.provider}
@@ -1515,8 +1575,12 @@ function Columns({
             {model.name}
           </span>
         )}
-        {model.tag && <span className="acpmux-cols-tag">{model.tag}</span>}
-        {used && isRunning(model) && <UsedMark look={used} />}
+        {model.tag && (
+          // tooltip-allow: a short or cut note in full.
+          <span className="acpmux-cols-tag" title={model.tagTitle ?? model.tag} data-tooltip-instant="">
+            {model.tag}
+          </span>
+        )}
         {stars && (
           <button
             type="button"
@@ -1535,7 +1599,11 @@ function Columns({
             <StarIcon filled={starred} />
           </button>
         )}
-        <span className="acpmux-cols-check">{running && <CheckIcon />}</span>
+        {/* The running model's mark, while another is held, takes the check's slot: the same box and place as
+            the check it replaces, so picking another model moves nothing. */}
+        <span className="acpmux-cols-check">
+          {running ? <CheckIcon /> : used && isRunning(model) ? <UsedMark look={used} /> : null}
+        </span>
       </DrivenRow>
     );
   };
@@ -1768,33 +1836,6 @@ function Columns({
             </div>
             <div className="acpmux-cols-strips">
               <hr className="acpmux-cols-sep" />
-              {/* The chat's own readiness (an expired login, a route that needs sign-in, an unreachable
-              machine), whatever tab or search shows: the avatar is the account, not the readiness. */}
-              {auth && authNote && (
-                <>
-                  <div className="acpmux-cols-auth">
-                    <span>{authNote}</span>
-                    {canSessionLogin(auth.verdict) && auth.onLogin && (
-                      <button
-                        type="button"
-                        className="acpmux-cols-update-action"
-                        onClick={() => {
-                          close();
-                          auth.onLogin?.();
-                        }}
-                      >
-                        {authLoginText(auth.verdict, t)}
-                      </button>
-                    )}
-                    {auth.onRefresh && (
-                      <button type="button" className="acpmux-cols-update-action" onClick={() => auth.onRefresh?.()}>
-                        {t("harnesses.checkAgain")}
-                      </button>
-                    )}
-                  </div>
-                  <hr className="acpmux-cols-sep" />
-                </>
-              )}
             </div>
             <div className="acpmux-cols-lists">
               <DrivenList
@@ -2064,10 +2105,13 @@ function Columns({
                         () => pickOffer(offer),
                         <>
                           <span className="acpmux-cols-name acpmux-cols-provider">{offer.provider}</span>
-                          {used && offer.id === current && focus.family === families.current && (
-                            <UsedMark look={used} />
-                          )}
-                          <span className="acpmux-cols-check">{offer === runningOffer && <CheckIcon />}</span>
+                          <span className="acpmux-cols-check">
+                            {offer === runningOffer ? (
+                              <CheckIcon />
+                            ) : used && offer.id === current && focus.family === families.current ? (
+                              <UsedMark look={used} />
+                            ) : null}
+                          </span>
                         </>,
                         "radio",
                         `${offer.provider} · ${offer.id}`,

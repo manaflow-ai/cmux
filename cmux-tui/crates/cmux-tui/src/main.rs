@@ -19,6 +19,8 @@ mod agent_computer_use;
 #[cfg(unix)]
 mod agent_mcp_choice;
 pub mod build_identity;
+mod resume_exec;
+mod sessions_cli;
 use cmux_tui_hooks as agent_hook_install;
 mod agent_plugin_config;
 #[cfg(unix)]
@@ -1163,12 +1165,9 @@ fn build_stamp() -> cmux_tui_core::server::BuildStamp {
         .and_then(|time| time.trim().parse().ok())
         .unwrap_or(build_time);
     cmux_tui_core::server::BuildStamp::new(
-        // `or` before the filter: a set but empty CMUX_TUI_BUILD_COMMIT hides
-        // CMUX_MUX_BUILD_COMMIT (no stamp), as before the stamp moved here.
-        option_env!("CMUX_TUI_BUILD_COMMIT")
-            .or(option_env!("CMUX_MUX_BUILD_COMMIT"))
-            .filter(|commit| !commit.is_empty()),
-        option_env!("CMUX_TUI_GHOSTTY_COMMIT"),
+        // Installed by the binary (build_identity::install_stamps).
+        build_identity::commit(),
+        build_identity::stamps().ghostty_commit,
     )
     .with_build_time(build_time)
 }
@@ -1889,6 +1888,9 @@ pub fn main() -> std::process::ExitCode {
     if let Some(code) = run_folded_host() {
         return code;
     }
+    if let Some(code) = resume_exec::from_args() {
+        return std::process::ExitCode::from(code);
+    }
     cmux_tui_core::startup_timings::process_mark("process.start");
     // SAFETY: the first statements of main: no other thread runs yet (G4).
     unsafe { startup_env::take_link_token_from_env() };
@@ -1976,7 +1978,7 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
     }
     let args = || std::env::args().skip(1).collect::<Vec<_>>();
     Some(match name {
-        "cmux-browser-host" => low_byte(cmux_browser_host::cli::run(args())),
+        "cmux-browser-host" => low_byte(build_identity::run_browser_host(args())),
         "cmux-app-host" => low_byte(cmux_app_host::entry::run(&args())),
         // A panic in the plugin still ends its process here, where panics
         // unwind: `cli::run` installs that hook (its own build is panic=abort).
@@ -2205,6 +2207,9 @@ fn run_main() {
     #[cfg(target_os = "macos")]
     if raw_args.first().map(String::as_str) == Some("rd") {
         client_log::exit(cmux_rd_host::run_cli(&raw_args[1..]));
+    }
+    if let Some(code) = sessions_cli::from_args(&raw_args) {
+        client_log::exit(code);
     }
     if remote_cli::is_remote_invocation(&raw_args) {
         discard_provider_secret_environment();

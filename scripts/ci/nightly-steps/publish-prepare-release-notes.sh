@@ -11,7 +11,7 @@
 # reset (gh_budget_wait.sh); the job's timeout leaves 20 after them.
 # nightly-next runs are pushes to nightly-next; their PRs merge into feat-cmux-next.
 set -euo pipefail
-read -ra feeds <<< "$NIGHTLY_FEEDS"
+read -ra feeds < <(printf '%s\n' "$NIGHTLY_FEEDS")
 # `prefetch` (nightly-next-one's one-job.sh deltas-start, in the background beside the bundle's checks, with no
 # token): only the git fetch of the span the notes cover, from the same live-feed commit as below, so this
 # step's own fetch finds it there. Run 44893172356 spent 30 s of this step's 91 s on it (2026-11-21).
@@ -73,24 +73,28 @@ Automated ${CHANNEL} build for \`${NOTES_HEAD:0:7}\` from \`${NOTES_BRANCH}\`.
 Published commit: \`${NOTES_HEAD}\`.
 ${downloads}
 EOF
-# Older builds on this rolling release bundle GNU libintl in the ghostty
-# CLI helper; keep the LGPL source notice while the source is attached.
-if gh release view "$CHANNEL_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
-    -q '.assets[].name' | grep -qx 'gettext-0.24.tar.gz'; then
-  cat >> nightly-downloads.md <<'EOF'
+# nightly-next builds its appcast changelog and PR list below from local git
+# via scripts/cmux-next/release-notes.py and does not publish nightly-notes.md.
+if [ "$NIGHTLY_TRACK" != nightly-next ]; then
+  # Older builds on this rolling release bundle GNU libintl in the ghostty
+  # CLI helper; keep the LGPL source notice while the source is attached.
+  if gh release view "$CHANNEL_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+      -q '.assets[].name' | grep -qx 'gettext-0.24.tar.gz'; then
+    cat >> nightly-downloads.md <<'EOF'
 
 Nightly builds whose ghostty CLI helper contains GNU libintl from gettext 0.24 (LGPL-2.1-or-later) have the complete corresponding source and license text attached to this release (`gettext-0.24.tar.gz`, `COPYING.LIB`).
 EOF
+  fi
+  # Read the live completed publication under the channel writer lock,
+  # rather than the decide job's baseline from before the build started.
+  # nightly_release_notes.py preserves the cmux-published-sha: marker
+  # used for the next exact range and its repair/recovery path.
+  python3 "$PUBLISH_TOOLING/ci/nightly_release_notes.py" \
+    --repo "$GITHUB_REPOSITORY" --tag "$CHANNEL_RELEASE_TAG" \
+    --head "$NOTES_HEAD" --branch "$NOTES_BRANCH" \
+    --details nightly-downloads.md --out nightly-notes.md \
+    --appcasts nightly-out --build "$NIGHTLY_BUILD" --feeds "${feeds[@]}" ${notes_base[@]+"${notes_base[@]}"}
 fi
-# Read the live completed publication under the channel writer lock,
-# rather than the decide job's baseline from before the build started.
-# nightly_release_notes.py preserves the cmux-published-sha: marker
-# used for the next exact range and its repair/recovery path.
-python3 "$PUBLISH_TOOLING/ci/nightly_release_notes.py" \
-  --repo "$GITHUB_REPOSITORY" --tag "$CHANNEL_RELEASE_TAG" \
-  --head "$NOTES_HEAD" --branch "$NOTES_BRANCH" \
-  --details nightly-downloads.md --out nightly-notes.md \
-  --appcasts nightly-out --build "$NIGHTLY_BUILD" --feeds "${feeds[@]}" ${notes_base[@]+"${notes_base[@]}"}
 # cmux-next lands commits, not PRs: its appcast item carries a short
 # changelog of the user-facing commit subjects since the previous
 # published build (New / Fixed / Changed, at most 8 lines, plain
