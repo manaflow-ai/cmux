@@ -472,9 +472,7 @@ final class TabCell {
             layoutParts(slotWidth: bounds.width, onPath: false)
             if wasOnPath { updateMarquee() }
         }
-        // One title: a rename's outgoing copy stays only where the title still is (the icon or marks
-        // arriving after the rename shift it; the copy would draw beside the new words).
-        Motion.tabs.settleTitleRoll(titleLayer)
+        Motion.tabs.settleTitleRoll(titleLayer) // one title: a rename's outgoing copy stays only where the title still is
     }
 
     /// The icon's leading x in a pill `pillWidth` wide for `form`: the content inset beside a title,

@@ -112,14 +112,13 @@ struct TitleRollEnd {
     /// never comes (a tree no window draws yet, a stalled main thread) must not leave two titles.
     /// The new words are on the model values already, so only the copy needs removing.
     func expire(after seconds: TimeInterval) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.25) { [out, text, host] in
-            MainActor.assumeIsolated { // main-proof: the main queue
-                out.removeFromSuperlayer()
-                guard host.sublayers?.contains(where: { $0.name == MotionGate.rollOutName }) != true,
-                      text.superlayer === host else { return }
-                text.removeAnimation(forKey: MotionGate.blurPath)
-                text.filters = nil
-            }
+        Task { @MainActor [out, text, host] in
+            try? await Task.sleep(for: .seconds(seconds + 0.25))
+            out.removeFromSuperlayer()
+            guard host.sublayers?.contains(where: { $0.name == MotionGate.rollOutName }) != true,
+                  text.superlayer === host else { return }
+            text.removeAnimation(forKey: MotionGate.blurPath)
+            text.filters = nil
         }
     }
 
