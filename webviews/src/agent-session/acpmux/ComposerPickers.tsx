@@ -81,6 +81,7 @@ import {
   includedPick,
   includedRowName,
   useCloudInference,
+  withCloudSwitchEntries,
   withIncludedEntries,
   type IncludedOffer,
 } from "./cloudV2Inference";
@@ -348,7 +349,10 @@ export function ComposerPickers({
   // Every chat's menu is the one shared picker of all harnesses and models (cmux#55750: "it should be the same picker here so i can fork to a different agent as well"). A started chat that can fork holds another harness's pick for its next message (`forks`); one that cannot (no session, no daemon forks, Quick Composer) switches in place. No menu narrows to its own harness.
   // On Cloud (cmux#51731) the picker lists the machine's agents, none of this Mac's profiles (cloudPickerEntries.ts); a started Cloud chat that cannot fork opens a new Cloud chat on the pick (`cloudSwitch`).
   const sessionId = summary?.sessionId;
-  const forks = locked && fork === true && !!sessionId;
+  // A started Cloud v2 chat never forks in place (its thread is the machine's): a pick of another entry opens a new
+  // Cloud chat on it (`cloudSwitch`).
+  const v2Chat = isCloudV2Chat(summary);
+  const forks = locked && fork === true && !!sessionId && !v2Chat;
   const onCloud = pickerOnCloud(snapshot);
   // Only a level the person picked (chip, menu row, model's level) writes the level a new chat draws (chipMemory.ts); session-reported levels never do (Leo 2026-11-28: "Backend option lists must not overwrite them."). Fast and other options use `sendOption` directly. `levelPlace` is this render's `chipHarness`/`chipPlace`.
   const levelPlace = useRef<{ harness?: string; place?: ChipPlace }>({});
@@ -362,7 +366,7 @@ export function ComposerPickers({
   );
   const cloudSetup = useContext(CloudServedContext);
   const cloudServed = cloudSetup?.served;
-  const cloudSwitch = onCloud && locked && !forks;
+  const cloudSwitch = (onCloud || v2Chat) && locked && !forks;
   // On Cloud, never this Mac's list: no listed machine agents leaves the picker empty.
   // Cloud v2 on (cloudV2.ts): its bridge harness is no agent to pick, on Cloud or on this Mac. A Cloud picker then lists the machine's agents, each pickable (v2's machines carry them; this Cloud's connections say nothing about v2), and a chat already on v2 lists its own entry under its agent's name.
   const v2 = cloudV2On(snapshot.catalog);
@@ -379,13 +383,40 @@ export function ComposerPickers({
   // The plan's included models (cloudV2Inference.ts) lead a new Cloud chat's picker under their provider's own
   // entry (Particle), above the person's own logins. This Mac's picker lists none: nothing routes them here yet (a
   // local entry would go lower in the rail, never first).
-  const included = v2 && onCloud && !isCloudV2Chat(summary) ? includedAll : NO_INCLUDED;
+  const included = v2 && onCloud && !v2Chat ? includedAll : NO_INCLUDED;
+  // Short beside the name ("Included · ZDR"), whole in its tooltip.
+  const includedNote = (tier: "zdr" | "retained", more?: number) =>
+    more
+      ? {
+          text: t("cloudIncluded.noteSharedMore", { times: more }),
+          title: t("cloudIncluded.noteSharedMoreLong", { times: more }),
+        }
+      : {
+          text: t(includedNoteKey(tier)),
+          title: t(tier === "retained" ? "cloudIncluded.noteSharedLong" : "cloudIncluded.noteZdrLong"),
+        };
+  // What a new Cloud chat's picker lists: the plan's included models first, then the machine's agents.
+  const cloudNewEntries = (offers: readonly IncludedOffer[]) =>
+    withIncludedEntries(
+      cloudPickerEntries(cloudV2PickerEntries(allEntries, undefined, () => undefined)),
+      offers,
+      includedNote,
+      t("cloudIncluded.account"),
+    );
+  // A started Cloud v2 chat lists them too, around its own entry (Austin 2026-12-06: "we should be able to fork to
+  // other models and stuff for the cloud stuff"): a pick of another entry opens a new Cloud chat on it.
   const pickerEntries = v2
-    ? onCloud && !isCloudV2Chat(summary)
-      ? withIncludedEntries(cloudPickerEntries(v2Entries), included, (tier, more) =>
-          more ? t("cloudIncluded.noteSharedMore", { times: more }) : t(includedNoteKey(tier)),
-        )
-      : v2Entries
+    ? onCloud && !v2Chat
+      ? cloudNewEntries(included)
+      : v2Chat && cloudSwitch
+        ? withCloudSwitchEntries(
+            v2Entries,
+            cloudNewEntries(includedAll),
+            includedAll,
+            v2Agent,
+            v2Model ? cloudV2ModelId(v2Model) : undefined,
+          )
+        : v2Entries
     : legacyCloud
       ? cloudPickerEntries(allEntries)
       : onCloud && cloudServed
@@ -403,11 +434,13 @@ export function ComposerPickers({
   const switchHarness = cloudSwitch
     ? (picked: string, pickedModel?: string) => {
         if (picked === summary?.harness) return;
+        // An included entry (Particle) is a view: its pick is the agent that runs it with the picked model.
+        const to = includedPick(includedAll, picked, pickedModel);
         // New Cloud Chat, handed the pick under a one-time token (commandPlace.ts): that tab starts on it, Cloud picked, on the person's machine. This Mac's last pick is untouched.
         const store = handoffStore();
         const handoff = handCloudStart(
           store,
-          { agent: { harness: picked, ...(pickedModel ? { model: pickedModel } : {}) } },
+          { agent: { harness: to.harness, ...(to.model ? { model: to.model } : {}) } },
           Date.now(),
         );
         void postNative("action.run", { id: "palette.newCloudChat", ...(handoff ? { handoff } : {}) }).catch(() =>
@@ -1185,9 +1218,14 @@ export function ComposerPickers({
   const reported = effort !== undefined && efforts.length > 1;
   const heldOption =
     !reported && effortAwaited ? harnessProfiles.get(chipHarness)?.configOptions?.find(isEffortOption) : undefined;
+  // One of the plan's included models carries its own levels (the offer's): no agent's catalog lists it, and the
+  // agent's stand-in row would lend that agent's levels instead.
   const heldModel =
     !reported && effortAwaited
-      ? (catalogModel ??
+      ? ((includedShown?.efforts?.length
+          ? { efforts: includedShown.efforts, defaultEffort: includedShown.defaultEffort }
+          : undefined) ??
+        catalogModel ??
         catalogRow(
           pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === chipHarness)?.models,
           shown ?? listedModel ?? predictedId,
