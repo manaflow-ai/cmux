@@ -5,7 +5,15 @@
 .acpmux-inference-consent.ui-dialog {
   --ui-dialog-padding: var(--ds-space-4);
 }
+/* In the middle of the window, both ways, at every pane height (Austin 2026-12-06): the shared dialog stands a
+   fixed share of the height from the top, which reads as stuck to the top in a tall window. The sheet's open and
+   close move it with `scale` only (ui/popupSurface.css), so its place here is not theirs to change. */
 .acpmux-inference-consent {
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  max-height: calc(100vh - 32px);
+  overflow: auto;
   width: min(420px, calc(100vw - 32px));
   padding: var(--ui-dialog-padding, var(--ds-space-4));
   color: var(--agent-text, var(--ds-color-fg));
