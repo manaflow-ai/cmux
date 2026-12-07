@@ -90,7 +90,12 @@ const menuRows = (): ChatMenuItem[] => [
     label: "Copy",
     icon: "action.copy",
     children: [
-      { key: "copyLink", label: "Copy link", shortcutAction: "palette.copySurfaceLink", onSelect: () => undefined },
+      {
+        key: "copyLink",
+        label: "Copy chat link",
+        shortcutAction: "palette.copySurfaceLink",
+        onSelect: () => undefined,
+      },
       { key: "copyResponse", label: "Copy last response", onSelect: () => undefined },
       { key: "copyMarkdown", label: "Copy as Markdown", onSelect: () => undefined },
       { key: "saveMarkdown", label: "Save as Markdown…", onSelect: () => undefined },
