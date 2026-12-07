@@ -100,24 +100,35 @@ export function injectedNewTabContext(): NewTabHost | undefined {
   return injected === undefined ? undefined : newTabHost({ newTab: injected });
 }
 
+function isParkedNewTabRaw(raw: unknown): boolean {
+  return typeof raw === "object" && raw !== null && (raw as { parked?: unknown }).parked === true;
+}
+
 /// A cold New Tab page's context before the handshake (cx-0rpl.10): the host answers `newTab.context`
 /// at once while `ready` waits for acpmux, so the frame draws at first render and rows fill in later.
 /// Calls `onContext` once; `applied` turns true so the handshake keeps what the page did since. Pages
-/// that rendered with the injected context don't ask. A reply with no New Tab and a refused read are the
-/// same no-op, as the chat view is opt-in (App `optsIntoChat`) (ask-acaf57cddd).
+/// that rendered with a live injected context don't ask; parked spares still ask after `useNewTabAdoption`
+/// mounts so an adoption that fired before React attached its listener is never lost. A reply with no
+/// New Tab and a refused read are the same no-op, as the chat view is opt-in (App `optsIntoChat`) (ask-acaf57cddd).
 export function useEarlyNewTabContext(
   callNative: (method: string) => Promise<unknown>,
   onContext: (host: NewTabHost) => void,
 ): { readonly current: boolean } {
-  const [applied] = useState(() => ({ current: injectedNewTabContext() !== undefined }));
+  const [applied] = useState(() => {
+    const raw = (window as { __cmuxNewTabContext?: unknown }).__cmuxNewTabContext;
+    return { current: injectedNewTabContext() !== undefined && !isParkedNewTabRaw(raw) };
+  });
   useEffect(() => {
     if (applied.current) return;
     let cancelled = false;
     void callNative("newTab.context")
       .then((reply) => {
-        const host = cancelled ? undefined : newTabHost({ newTab: (reply as { newTab?: unknown } | null)?.newTab });
+        const raw = (reply as { newTab?: unknown } | null)?.newTab;
+        const host = cancelled ? undefined : newTabHost({ newTab: raw });
         if (host && !applied.current) {
           applied.current = true;
+          // If the document already rendered a parked spare and the host still reports parked, keep it untouched.
+          if (isParkedNewTabRaw(raw) && isParkedNewTabRaw((window as { __cmuxNewTabContext?: unknown }).__cmuxNewTabContext)) return;
           onContext(host);
         }
       })

@@ -8,6 +8,7 @@
 // and records typing, selection, IME composition, and queued Enter submits for atomic handoff once
 // `NewTabScreen` hydrates.
 import { focusRoute } from "../../../ui/focusRoute";
+import { wholeNewTab } from "./sharedPart";
 
 export type NewTabBootPendingSubmit = {
   cmd: boolean;
@@ -56,6 +57,7 @@ type BootWindow = Window & {
   __cmuxAppLanguage?: string | null;
   __cmuxNewTabContext?: BootNewTabContext;
   __cmuxNewTabBoot?: NewTabBootHandle;
+  __cmuxNewTabBootCleanup?: () => void;
   __cmuxPageParked?: boolean;
   webkit?: {
     messageHandlers?: {
@@ -112,17 +114,65 @@ function normalizeDirection(value: string | null | undefined): "forward" | "back
 
 /**
  * Activates the prerendered `#nt-boot` overlay when `window.__cmuxNewTabContext` describes a minimal
- * New Tab page. Returns the active handle, or `undefined` when left hidden (chat tabs, parked spares,
+ * New Tab page. On a parked spare (`ctx.parked === true`), stays hidden until an early
+ * `acpmux-newtab-adopt` arrives before React hydrates, then activates `#nt-boot` immediately so
+ * adopting a still-loading spare paints and accepts typing without waiting for `pane.js`.
+ * Returns the active handle, or `undefined` when left hidden (chat tabs, parked spares,
  * non-minimal templates).
  */
 export function initNewTabBoot(doc: Document = document, win: Window = window): NewTabBootHandle | undefined {
   const bootWin = win as BootWindow;
+  bootWin.__cmuxNewTabBootCleanup?.();
+  delete bootWin.__cmuxNewTabBootCleanup;
+
   const ctx = bootWin.__cmuxNewTabContext;
-  if (!isMinimalBootContext(ctx) || bootWin.__cmuxPageParked === true) return undefined;
+  if (bootWin.__cmuxPageParked === true) return undefined;
 
   const section = doc.getElementById("nt-boot");
   const input = doc.getElementById("nt-boot-input") as HTMLTextAreaElement | null;
   if (!section || !input) return undefined;
+
+  if (ctx?.parked === true) {
+    // Parked spare still loading: listen for an early adoption before React mounts.
+    const cleanup = () => {
+      win.removeEventListener("acpmux-newtab-adopt", onEarlyAdopt as EventListener);
+      win.removeEventListener("acpmux-session-adopt", onEarlySessionAdopt as EventListener);
+      if (bootWin.__cmuxNewTabBootCleanup === cleanup) delete bootWin.__cmuxNewTabBootCleanup;
+    };
+    const onEarlyAdopt = (event: Event) => {
+      const raw = (event as CustomEvent<BootNewTabContext | undefined>).detail;
+      if (!raw || typeof raw !== "object") return;
+      const resolved = wholeNewTab(raw, win);
+      if (!resolved || typeof resolved !== "object") return;
+      const detail = resolved as BootNewTabContext;
+      bootWin.__cmuxNewTabContext = detail;
+      if (detail.parked === true) return;
+      cleanup();
+      if (isMinimalBootContext(detail)) {
+        initNewTabBoot(doc, win);
+      } else {
+        delete doc.documentElement.dataset.ntBootActive;
+        doc.getElementById("nt-boot")?.remove();
+      }
+    };
+    const onEarlySessionAdopt = () => {
+      cleanup();
+      delete bootWin.__cmuxNewTabContext;
+      try {
+        win.sessionStorage?.setItem("__cmuxBecameChat", "1");
+      } catch {
+        // Opaque or restricted origins may deny sessionStorage; safe to ignore.
+      }
+      delete doc.documentElement.dataset.ntBootActive;
+      doc.getElementById("nt-boot")?.remove();
+    };
+    win.addEventListener("acpmux-newtab-adopt", onEarlyAdopt as EventListener);
+    win.addEventListener("acpmux-session-adopt", onEarlySessionAdopt as EventListener);
+    bootWin.__cmuxNewTabBootCleanup = cleanup;
+    return undefined;
+  }
+
+  if (!isMinimalBootContext(ctx)) return undefined;
 
   if (typeof ctx.placeholder === "string" && ctx.placeholder.length > 0) {
     input.placeholder = ctx.placeholder;

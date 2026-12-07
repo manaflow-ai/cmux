@@ -9,8 +9,8 @@
 type Kept = { generation: number; value: Record<string, unknown> };
 
 /// Where the document keeps its shared part: the host's scripts write the same slot (Swift newTabJoin).
-function slot(): { __cmuxNewTabShared?: Kept } {
-  return window as { __cmuxNewTabShared?: Kept };
+function slot(target?: Window): { __cmuxNewTabShared?: Kept } {
+  return (target ?? window) as { __cmuxNewTabShared?: Kept };
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -32,18 +32,19 @@ function parsed(text: string): Record<string, unknown> | undefined {
 /// joined list by list (the open tabs are the page's own). A value that names no generation is whole
 /// already (`true`, an older host) and comes back as it is; an own part whose shared part the document does
 /// not have comes back alone (`lacksSharedPart`).
-export function wholeNewTab(raw: unknown): unknown {
+export function wholeNewTab(raw: unknown, target?: Window): unknown {
   const own = record(raw);
   const generation = own?.sharedGeneration;
   if (!own || typeof generation !== "number") return raw;
   const { shared: text, ...rest } = own;
-  let kept = slot().__cmuxNewTabShared;
+  const store = slot(target);
+  let kept = store.__cmuxNewTabShared;
   // One generation is one text: a part kept at this generation is not parsed again.
   if (typeof text === "string" && kept?.generation !== generation) {
     const value = parsed(text);
     if (value) {
       kept = { generation, value };
-      slot().__cmuxNewTabShared = kept;
+      store.__cmuxNewTabShared = kept;
     }
   }
   if (!kept || kept.generation !== generation) return rest;

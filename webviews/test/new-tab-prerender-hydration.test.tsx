@@ -146,11 +146,18 @@ describe("prerendered New Tab build output & CSP", () => {
       expect(deferredSrcs[1]).toBe("locales/loader.js");
       expect(deferredSrcs[2]).toMatch(/^pane\.js\?h=[a-f0-9]+$/);
 
-      // External nt-boot.js exists on disk and runs before #root / pane.js.
+      // External nt-boot.js exists on disk and runs before pane.css, #root, and pane.js so
+      // cold New Tab boot paints and focuses without blocking on the full 1.74 MB stylesheet.
       const bootScript = scripts.find((s) => /^nt-boot\.js\?h=[a-f0-9]+$/.test(s.getAttribute("src") ?? ""));
       expect(bootScript).toBeTruthy();
       expect(fs.existsSync(path.join(AGENT_PANE_OUT, "nt-boot.js"))).toBe(true);
       expect(bootScript!.hasAttribute("defer")).toBe(false);
+      const bootIdx = html.indexOf(bootScript!.getAttribute("src")!);
+      const paneCssIdx = html.indexOf('id="cmux-pane-styles"');
+      const rootIdx = html.indexOf('<main id="root">');
+      expect(bootIdx).toBeGreaterThan(-1);
+      expect(paneCssIdx).toBeGreaterThan(bootIdx);
+      expect(rootIdx).toBeGreaterThan(paneCssIdx);
     },
   );
 
@@ -453,5 +460,76 @@ describe("atomic zero-loss hydration & IME-safe handoff", () => {
     markDocumentBecameChat(win);
     expect(win.sessionStorage.getItem("__cmuxBecameChat")).toBe("1");
     expect(win.sessionStorage.getItem("__cmuxInitNT")).toBeNull();
+  });
+
+  test("parked spare activates #nt-boot immediately when adopted before React hydrates", () => {
+    const { win, doc, posted, flushRaf } = makeBootDom({
+      context: { template: "minimal", parked: true },
+      bridge: "cmuxPage",
+    });
+    expect(initNewTabBoot(doc, win)).toBeUndefined();
+    expect(doc.getElementById("nt-boot")?.hidden).toBe(true);
+    expect(posted).toEqual([]);
+
+    // User presses Cmd-T while the spare is still loading pane.js: host dispatches acpmux-newtab-adopt.
+    win.dispatchEvent(
+      new win.CustomEvent("acpmux-newtab-adopt", {
+        detail: { template: "minimal", inputToken: "tok-early-adopt", placeholder: "Ask anything" },
+      }),
+    );
+    const boot = activeNewTabBoot(win);
+    expect(boot).toBeDefined();
+    expect(doc.getElementById("nt-boot")?.hidden).toBe(false);
+    expect(doc.activeElement).toBe(boot!.input);
+    expect(boot!.input.placeholder).toBe("Ask anything");
+    expect((win.__cmuxNewTabContext as { inputToken?: string })?.inputToken).toBe("tok-early-adopt");
+    flushRaf();
+    expect(posted.some((m) => (m as { op?: string }).op === "cmux.agent.newTab.inputReady")).toBe(true);
+    expect(posted.some((m) => (m as { op?: string }).op === "cmux.agent.pane.painted")).toBe(true);
+  });
+
+  test("dismissNewTabBoot cleans up parked spare adopt listener so later adopt never reactivates #nt-boot", () => {
+    const { win, doc, posted } = makeBootDom({
+      context: { template: "minimal", parked: true },
+      bridge: "cmuxPage",
+    });
+    expect(initNewTabBoot(doc, win)).toBeUndefined();
+    dismissNewTabBoot(doc, win);
+    win.dispatchEvent(
+      new win.CustomEvent("acpmux-newtab-adopt", {
+        detail: { template: "minimal", inputToken: "tok-after-hydrate" },
+      }),
+    );
+    expect(activeNewTabBoot(win)).toBeUndefined();
+    expect(posted).toEqual([]);
+  });
+
+  test("parked spare early adopt joins shared part (respecting classic layout) and session adopt clears stale context", () => {
+    // Shared part with layout "a" (classic) must NOT activate minimal #nt-boot.
+    const { win, doc, posted } = makeBootDom({
+      context: { template: "", parked: true },
+      bridge: "cmuxPage",
+    });
+    expect(initNewTabBoot(doc, win)).toBeUndefined();
+    win.dispatchEvent(
+      new win.CustomEvent("acpmux-newtab-adopt", {
+        detail: { sharedGeneration: 1, shared: JSON.stringify({ layout: "a" }), inputToken: "tok-classic" },
+      }),
+    );
+    expect(activeNewTabBoot(win)).toBeUndefined();
+    expect(doc.getElementById("nt-boot")).toBeNull();
+    expect((win.__cmuxNewTabContext as { layout?: string })?.layout).toBe("a");
+    expect(posted).toEqual([]);
+
+    // Early session adopt removes #nt-boot, clears __cmuxNewTabContext, and sets __cmuxBecameChat.
+    const sess = makeBootDom({
+      context: { template: "minimal", parked: true },
+      bridge: "cmuxPage",
+    });
+    expect(initNewTabBoot(sess.doc, sess.win)).toBeUndefined();
+    sess.win.dispatchEvent(new sess.win.CustomEvent("acpmux-session-adopt", { detail: { sessionId: "s-1" } }));
+    expect(sess.doc.getElementById("nt-boot")).toBeNull();
+    expect(sess.win.__cmuxNewTabContext).toBeUndefined();
+    expect(sess.win.sessionStorage.getItem("__cmuxBecameChat")).toBe("1");
   });
 });

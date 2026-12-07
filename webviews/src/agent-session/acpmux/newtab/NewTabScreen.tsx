@@ -50,7 +50,7 @@ import { WorktreeFailure } from "../startFolder";
 import { NewProjectName, NewProjectFailure } from "./NewProjectName";
 import { NewProjectUnsupported } from "./newProjectUnsupported";
 import type { NewTabBootPendingSubmit } from "./boot";
-import { activeNewTabBoot, handOffNewTabBoot } from "./bootHandoff";
+import { activeNewTabBoot, dismissNewTabBoot, handOffNewTabBoot } from "./bootHandoff";
 import {
   awaitProjectPreview,
   forgetProjectPreview,
@@ -1782,7 +1782,10 @@ export function NewTabScreen(props: Props) {
     if (!readyField) return;
     const view = readyField.element()?.ownerDocument.defaultView;
     const boot = activeNewTabBoot(view);
-    if (!boot) return;
+    if (!boot) {
+      dismissNewTabBoot(readyField.element()?.ownerDocument, view);
+      return;
+    }
     if (boot.inputReadyToken && boot.inputReadyToken === inputToken) {
       inputReadyReported.current = inputToken;
     }

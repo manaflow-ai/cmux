@@ -6,6 +6,9 @@ extension PageWebView {
     /// Marker on the document-start theme script so ``refreshDocumentStartTheme()`` replaces only it
     /// without disturbing other user scripts installed on the controller.
     static let documentStartThemeMarker = "/*cmux-doc-start-theme*/"
+    /// Marker on the document-start initial script (e.g. `window.__cmuxNewTabContext`) so
+    /// ``refreshInitialDocumentScript()`` replaces only it on WebKit and avoids duplicating it in Chromium.
+    static let documentStartInitialMarker = "/*cmux-doc-start-initial*/"
 
     /// Applies this view's theme at document start, right after ``WebTheme/bootstrapScript``, so
     /// the page's first frame already has its colors (no-flicker F1). `applyTheme` reaches a
@@ -21,16 +24,32 @@ extension PageWebView {
     /// on its first load or reload.
     func refreshDocumentStartTheme() {
         guard let loadedWebView = webViewIfLoaded else { return }
-        let controller = loadedWebView.configuration.userContentController
-        let source = Self.documentStartThemeMarker + currentTheme().applyScript
+        replaceMarkedUserScript(Self.documentStartThemeMarker,
+                                source: Self.documentStartThemeMarker + currentTheme().applyScript,
+                                on: loadedWebView.configuration.userContentController)
+    }
+
+    /// Installs or updates ``initialDocumentScript`` on WebKit's user content controller so WebKit
+    /// cold loads and reloads also receive synchronous document-start context (e.g. `#nt-boot`).
+    func refreshInitialDocumentScript() {
+        guard let loadedWebView = webViewIfLoaded else { return }
+        let extra = initialDocumentScript?()
+        let marked = extra.flatMap { $0.isEmpty ? nil : Self.documentStartInitialMarker + $0 }
+        replaceMarkedUserScript(Self.documentStartInitialMarker, source: marked,
+                                on: loadedWebView.configuration.userContentController)
+    }
+
+    private func replaceMarkedUserScript(_ marker: String, source: String?, on controller: WKUserContentController) {
         let existing = controller.userScripts
-        if existing.contains(where: { $0.source == source }) { return }
-        let kept = existing.filter { !$0.source.hasPrefix(Self.documentStartThemeMarker) }
+        if let source, existing.contains(where: { $0.source == source }) { return }
+        let kept = existing.filter { !$0.source.hasPrefix(marker) }
         if kept.count != existing.count {
             controller.removeAllUserScripts()
             for script in kept { controller.addUserScript(script) }
         }
-        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        if let source {
+            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        }
     }
 
     /// Document scripts for Chromium setup, refreshed right before `bridge.startSetUp` so the scope
@@ -41,7 +60,10 @@ extension PageWebView {
         var scripts: PageChromiumDocumentScripts
         if let loadedWebView = webViewIfLoaded {
             refreshDocumentStartTheme()
-            scripts = PageChromiumDocumentScripts(controller: loadedWebView.configuration.userContentController)
+            let filtered = loadedWebView.configuration.userContentController.userScripts.filter {
+                $0.source != PageAccessibilityPress.script && !$0.source.hasPrefix(Self.documentStartInitialMarker)
+            }.map { ($0.source, $0.injectionTime == .atDocumentEnd, $0.isForMainFrameOnly) }
+            scripts = PageChromiumDocumentScripts(scripts: filtered)
         } else {
             var entries: [(source: String, atDocumentEnd: Bool, mainFrameOnly: Bool)] = [
                 (PageInputReadiness.script, false, true),
@@ -64,7 +86,8 @@ extension PageWebView {
             scripts = PageChromiumDocumentScripts(scripts: entries)
         }
         if let extra = initialDocumentScript?(), !extra.isEmpty {
-            scripts = PageChromiumDocumentScripts(sources: scripts.sources + [extra])
+            let wrapped = PageChromiumDocumentScripts.chromiumSource((extra, false, true))
+            scripts = PageChromiumDocumentScripts(sources: scripts.sources + [wrapped])
         }
         return scripts
     }
