@@ -312,7 +312,6 @@ final class PaneController: SurfacePresenter, PresentablePane {
             item.icon = .terminal
         } else if tab.kind != .browser {
             item.setMachineBadge(machine, name: machine.flatMap { _ in services.machines.machineName(daemon.machineID) }, cloud: false); if daemon.isLocal, CloudChatTabMark.isCloudV2(harness: tab.agentSession?.harness) || services.agentTabs.cloudTerminals.isMarked(tab.surface) { item.setCloudChatBadge(name: nil); item.machineBadgeHelp = item.machineBadge }
-            item.themeBadge = services.themes.badge(forTerminal: TerminalThemeKey(machine: daemon.machineID, tab: tab))
         } else {
             // A browser tab names the machine whose localhost it sees; a Cloud browser tab wears the cloud icon.
             let engine: BrowserEngineKind = tab.browserEngine == BrowserEngineTag.cef.rawValue ? .cef : .webkit
