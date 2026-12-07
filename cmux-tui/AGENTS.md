@@ -44,8 +44,8 @@ python3 .github/scripts/cmux-tui-clippy-changed.py \
   --panic-ratchet "$(mktemp)"
 ```
 
-On a person's Mac with the fleet client, run it on the fleet instead (it builds clippy for every changed crate):
-`cmux-ci test --setup rust -- 'python3 .github/scripts/cmux-tui-clippy-changed.py --base BASE_SHA --panic-ratchet /tmp/r'`.
+On a person's Mac with the fleet client its clippy builds are refused like any agent build (below): run clippy for
+a changed crate with `scripts/cargo-fleet clippy -p CRATE`, and the PR's CI runs this same check.
 
 The command checks only committed changes (base..HEAD). It runs the panic ratchet (`scripts/cmux-next/rust_panic_ratchet.py`) on each changed crate and then clippy on those crates and their dependents. A ratchet hit (exit 1, `rust-panic-ratchet: RED`) fails CI: fix it with a typed error, or put a reviewed `#[allow(clippy::<lint>, reason = "...")]` on the smallest item that needs it, and never raise the baseline. Other clippy lints show up as warnings and never fail CI. Fix the ones in your diff now anyway, because the PR autofix job would otherwise push a commit later. For one crate, a cold run takes about 2 to 3 minutes (139 s for the ratchet and 63 s for clippy on a 16-core Linux lane, measured on cmux-braid-carrier).
 
