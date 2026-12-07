@@ -72,14 +72,10 @@ final class WindowShortcutHints {
         let table = bindings.table
         func label(_ action: ActionID, digit: Int? = nil) -> String? {
             guard KeyRouter.allows(registry.keyTier(for: action), id: action, focus: controller.focus.state) else { return nil }
-            // Use the resolved table, including keybindings.json removals and rebindings.
-            for entry in table.entries.reversed() where entry.command == action && entry.keys.count == 1 {
-                guard let shortcut = entry.keys.first, shortcut.modifiers.contains(held), KeyRouter.isChord(shortcut.modifiers),
-                      digit.map({ entry.argument == String($0) }) ?? (entry.argument == nil),
-                      table.resolve(entry.keys, in: context, isRunnable: { bindings.canPerform($0, in: context.bits) }).winner == entry else { continue }
-                return shortcut.displayString
-            }
-            return nil
+            // Use the resolved table, including keybindings.json removals and rebindings; a Command hold adds the Control keys.
+            return ShortcutHintModifierPolicy.hintKey(for: action, argument: digit.map(String.init), held: held, in: table) {
+                table.resolve($0.keys, in: context, isRunnable: { bindings.canPerform($0, in: context.bits) }).winner == $0
+            }?.displayString
         }
         var hints: [ShortcutHintOverlayView.Hint] = []
         let sidebar = controller.sidebar.container.sidebarView
