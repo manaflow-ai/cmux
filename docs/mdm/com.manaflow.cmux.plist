@@ -13339,30 +13339,6 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
-			<string>Make cmux Yours becomes four short screens: a whole look, how you work, trust and notifications, then density and background.</string>
-			<key>pfm_name</key>
-			<string>experiments.introWalk</string>
-			<key>pfm_title</key>
-			<string>Intro Walk</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
-			<string>Make cmux Yours offers four setups, such as Calm or Dense. Try one, then keep it or put your settings back.</string>
-			<key>pfm_name</key>
-			<string>experiments.setupShelf</string>
-			<key>pfm_title</key>
-			<string>Setups in Make cmux Yours</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
 			<string>A Cloud preview can be published as an app with its own versions and a stable address, listed under Apps in the sidebar.</string>
 			<key>pfm_name</key>
 			<string>experiments.appsTier</string>

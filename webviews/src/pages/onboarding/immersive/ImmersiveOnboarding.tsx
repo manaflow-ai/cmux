@@ -137,6 +137,8 @@ export interface ImmersivePayload {
   nudgeMessage?: string | null;
   isMuted: boolean;
   showDevBar: boolean;
+  /** The Dev toggle shows: DEBUG app builds only. Absent (an older app): hidden. */
+  devTools?: boolean;
   safeInsets: { top: number; bottom: number; left: number; right: number };
   showcaseRect: { x: number; y: number; width: number; height: number };
   splashWindowRect?: { x: number; y: number; width: number; height: number };
@@ -404,6 +406,7 @@ function RightChrome({ state, send }: { state: ImmersivePayload; send: SendFn })
 }
 
 function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  if (!state.devTools) return null;
   if (!state.showDevBar) {
     return (
       <button type="button" className="imm-skip-btn" onClick={() => send("toggleDevBar")}>

@@ -34,8 +34,11 @@ public final class OnboardingWindowPresenter {
     /// shows `step`. `prepare` sets up the window's model before it shows
     /// (`reused`: the open window's). `quietly`: the run is not the person's own, so the window
     /// comes forward without the keys (``OnboardingWindowController/presentsQuietly``).
+    /// `.makeItYours` opens nothing: its choices show only inside the immersive onboarding, so no tool window
+    /// is ever a second onboarding.
     public func show(step: OnboardingModel.Step, quietly: Bool = false,
                      prepare: ((_ model: OnboardingModel, _ reused: Bool) -> Void)? = nil) {
+        guard step != .makeItYours else { return }
         if let controller, controller.model.step == step {
             prepare?(controller.model, true)
             controller.presentsQuietly = quietly
@@ -106,9 +109,8 @@ public final class OnboardingWindowPresenter {
         /// Capture builds, the showcase, `CMUX_NEXT_SKIP_ONBOARDING=1` or `--skip-onboarding`: nothing.
         case none
         /// The default: the long first-run onboarding stays off (Lawrence 2026-11-09: no Agents window, card or
-        /// history page), and no window opens at launch: a new person goes straight to their first chat. The
-        /// immersive onboarding covers Make cmux Yours' choices; the palette's Make cmux Yours still opens it.
-        /// cmux's tools come with the app (`agents.cmuxMcp` defaults to `on`), so nothing asks.
+        /// history page); a new person gets the immersive onboarding (``FirstRunOnboarding``) and then their
+        /// first chat. cmux's tools come with the app (`agents.cmuxMcp` defaults to `on`), so nothing asks.
         case standard
         /// `CMUX_NEXT_ONBOARDING=1` or `--onboarding`: the first-run steps.
         case firstRun
@@ -119,6 +121,8 @@ public final class OnboardingWindowPresenter {
                 self = .none
             } else if environment["CMUX_NEXT_ONBOARDING"] == "1" || arguments.contains("--onboarding") {
                 self = .firstRun
+            } else if environment["CMUX_NEXT_NO_ACTIVATE"] == "1" {
+                self = .none
             } else {
                 self = .standard
             }
@@ -126,6 +130,16 @@ public final class OnboardingWindowPresenter {
 
         /// No first-run windows, card or history page this launch.
         public var skipsFirstRun: Bool { self != .firstRun }
+    }
+
+    /// The launch's onboarding, its one entry point (no other path shows onboarding at launch): on a first run,
+    /// once per app channel, `onboarding` (the immersive Splash and Tour) and its end are awaited; `forced`
+    /// (`--immersive-onboarding`) shows it on any launch. Returns true for `--onboarding`, whose first-run
+    /// windows follow. No tool window opens here.
+    public func showLaunchSteps(_ steps: LaunchSteps, isFirstRun: Bool = false, forced: Bool = false, defaults: UserDefaults = .standard,
+                                onboarding: @MainActor () async -> Void) async -> Bool {
+        if forced || FirstRunOnboarding.claim(isFirstRun: isFirstRun, steps: steps, defaults: defaults) { await onboarding() }
+        return steps == .firstRun
     }
 
     /// Set once a first run opened its new agent chat, or a launch was no first run (cmux#48416).

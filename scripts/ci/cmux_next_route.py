@@ -361,7 +361,7 @@ BUNDLE_INPUTS = (
     "schemas/composer-status/peek-pin.json",
     # The gallery index and looks the Customize checklist imports (src/pages/settings/customizeLooks.ts).
     "examples/gallery/gallery.json", "examples/looks/*",
-    # The setups the Make cmux Yours setups shelf imports (src/pages/onboarding/setupShelf.ts).
+    # The example setups (examples/setups), a web bundle input.
     "examples/setups/*/cmux-setup.json",
     # The key styles the key presentation imports (src/ui/keyStyle.ts).
     "schemas/keymap/key-styles.json",

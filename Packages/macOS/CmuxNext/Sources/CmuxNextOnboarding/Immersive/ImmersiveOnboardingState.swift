@@ -47,6 +47,8 @@ public protocol ImmersiveOnboardingHost: AnyObject {
     func setPersonalizeBackgroundComposerHidden(_ hidden: Bool)
     /// Atomically sweeps every demo workspace and restores the user's original workspace selection.
     func cleanupTourWorkspaces() async
+    /// Restores any user settings neutralized during the Splash/Tour demo so Personalize reads real settings.
+    func restoreTourDemoSettings() async
     /// Runs a real cmux shortcut action (`splitRight`, `splitDown`, `openBrowser`) in the real window.
     func performTourShortcut(_ actionID: String)
     /// Returns the live `OnboardingModel` wired to real `AppOnboardingServices` and `FirstRunChoicesSource`.
@@ -102,6 +104,7 @@ public extension ImmersiveOnboardingHost {
     func prepareWindowForOnboardingExit(completed: Bool) async {
         await cleanupTourWorkspaces()
     }
+    func restoreTourDemoSettings() async {}
 }
 
 /// The 7 stages matching the 7 pagination dots at the bottom of the experience.
@@ -250,6 +253,9 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored public var onRequestClose: ((Bool) -> Void)?
 
     @ObservationIgnored private var tourTask: Task<Void, Never>?
+    @ObservationIgnored private var tourCleanupTask: Task<Void, Never>?
+    @ObservationIgnored private var personalizePrepareTask: Task<Void, Never>?
+    @ObservationIgnored private var personalizeEntered = false
     @ObservationIgnored private var splashPreviewTask: Task<Void, Never>?
     @ObservationIgnored private var expansionTask: Task<Void, Never>?
     @ObservationIgnored private var nudgeClearTask: Task<Void, Never>?
@@ -388,6 +394,11 @@ public final class ImmersiveOnboardingState {
         didStartDeferredModels = false
         deferredWarmTask?.cancel()
         deferredWarmTask = nil
+        tourCleanupTask?.cancel()
+        tourCleanupTask = nil
+        personalizePrepareTask?.cancel()
+        personalizePrepareTask = nil
+        personalizeEntered = (initialStage == .personalize)
 
         isExpandingFromSplash = false
         completedShortcuts = []
@@ -421,7 +432,9 @@ public final class ImmersiveOnboardingState {
         guard !didStartDeferredModels else { return }
         didStartDeferredModels = true
         model.agents.start()
-        model.makeItYours.start()
+        if stage != .splash && stage != .tour {
+            model.makeItYours.start()
+        }
         model.computerUse.start()
         if model.importer.phase == .idle {
             model.importer.detect()
@@ -437,6 +450,11 @@ public final class ImmersiveOnboardingState {
     public func stop(preserveAudioRingOut: Bool = false) {
         tourTask?.cancel()
         tourTask = nil
+        tourCleanupTask?.cancel()
+        tourCleanupTask = nil
+        personalizePrepareTask?.cancel()
+        personalizePrepareTask = nil
+        personalizeEntered = false
         splashPreviewTask?.cancel()
         splashPreviewTask = nil
         deferredWarmTask?.cancel()
@@ -660,11 +678,15 @@ public final class ImmersiveOnboardingState {
         if wasTour && target != .tour {
             host?.stopTourDemos()
             if target != .personalize {
-                Task { [weak self] in
+                tourCleanupTask?.cancel()
+                tourCleanupTask = Task { [weak self] in
                     await self?.host?.cleanupTourWorkspaces()
                 }
             }
         }
+
+        personalizePrepareTask?.cancel()
+        personalizePrepareTask = nil
 
         if target == .agents {
             host?.setPersonalizeBackgroundComposerHidden(false)
@@ -677,8 +699,27 @@ public final class ImmersiveOnboardingState {
                 model.importer.detect()
             }
         } else if target == .personalize {
-            host?.previewWorkStyle(model.makeItYours.choices.workStyle)
             host?.setPersonalizeBackgroundComposerHidden(true)
+            if let host {
+                // Restore any Splash/Tour demo resets before capturing Make cmux Yours' Skip baseline.
+                personalizePrepareTask = Task { [weak self] in
+                    guard let self else { return }
+                    await self.tourCleanupTask?.value
+                    await host.restoreTourDemoSettings()
+                    guard !Task.isCancelled else { return }
+                    if !self.personalizeEntered {
+                        self.model.makeItYours.resetBaseline()
+                        self.model.makeItYours.start()
+                        self.personalizeEntered = true
+                    }
+                    host.previewWorkStyle(self.model.makeItYours.choices.workStyle)
+                }
+            } else {
+                if !personalizeEntered {
+                    model.makeItYours.start()
+                    personalizeEntered = true
+                }
+            }
         } else if target == .tour {
             host?.setPersonalizeBackgroundComposerHidden(false)
             runCurrentTourBeat()
@@ -924,6 +965,11 @@ public final class ImmersiveOnboardingState {
     }
 
     public func finish(completed: Bool) {
+        personalizePrepareTask?.cancel()
+        personalizePrepareTask = nil
+        // Skip after entering personalize (a first run's, or Make cmux Yours' replay) puts back what was set when it opened.
+        // Only revert once personalize captured its post-tour baseline (`opened != nil`), never wiped Splash/Tour defaults.
+        if !completed, (personalizeEntered || stage == .personalize), model.makeItYours.opened != nil { model.makeItYours.revert() }
         splashPreviewTask?.cancel()
         splashPreviewTask = nil
         expansionTask?.cancel()

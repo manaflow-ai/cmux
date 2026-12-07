@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { installDom } from "../settings/testDom";
 import { importWithDom } from "../../../test/support/importWithDom";
 const { createStrings } = await importWithDom(() => import("../shared/i18n"));
-const { agentsState, computerUseState, importState, makeItYoursState } = await importWithDom(
+const { agentsState, computerUseState, importState } = await importWithDom(
   () => import("./fixtures"),
 );
 import table from "./generated/strings.json";
@@ -61,8 +61,6 @@ const STEPS: [string, () => OnboardingState][] = [
   ["import, no browsers", () => importState("noBrowsers")],
   ["computer use, all granted", () => computerUseState("allGranted")],
   ["computer use, finished", () => computerUseState("finished")],
-  ["make it yours (the default single screen)", () => makeItYoursState("fresh")],
-  ["make it yours, intro walk", () => makeItYoursState("fresh", { introWalk: true })],
 ];
 
 describe("onboarding: a click on the primary is Return", () => {

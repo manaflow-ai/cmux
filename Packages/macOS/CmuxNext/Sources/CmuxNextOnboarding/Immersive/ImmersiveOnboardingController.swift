@@ -323,7 +323,9 @@ public final class ImmersiveOnboardingController {
         }
         installKeyMonitor()
         installRightClickMonitor()
-        FocusRoute(.person, "immersive onboarding present").activateApp()
+        if !WindowPlacement.noActivate {
+            FocusRoute(.person, "immersive onboarding present").activateApp()
+        }
         state.start(at: stage, beat: beat)
 
         // Keep `featuredAppWindow` key on `.splash` & `.personalize` so all three macOS traffic lights
@@ -351,7 +353,9 @@ public final class ImmersiveOnboardingController {
             Task { [weak self] in
                 await OnboardingClock.pause(milliseconds: 90)
                 guard let self, self.isPresented, self.state.stage == .personalize else { return }
-                FocusRoute(.person, "immersive personalize settle").activateApp()
+                if !WindowPlacement.noActivate {
+                    FocusRoute(.person, "immersive personalize settle").activateApp()
+                }
                 FocusRoute(.person, "immersive personalize settle").makeKey(self.featuredAppWindow)
             }
         } else if stage != .tour {
@@ -363,7 +367,9 @@ public final class ImmersiveOnboardingController {
             Task { [weak self, weak overlay] in
                 await OnboardingClock.pause(milliseconds: 90)
                 guard let self, self.isPresented, self.state.stage != .tour, self.state.stage != .splash, self.state.stage != .personalize, let overlay else { return }
-                FocusRoute(.person, "immersive stage overlay settle").activateApp()
+                if !WindowPlacement.noActivate {
+                    FocusRoute(.person, "immersive stage overlay settle").activateApp()
+                }
                 FocusRoute(.person, "immersive stage overlay settle").makeKey(overlay, front: true)
                 if let content = overlay.contentView {
                     FocusRoute(.person, "immersive stage overlay settle").moveKeyboard(in: overlay, to: content)
@@ -497,6 +503,22 @@ public final class ImmersiveOnboardingController {
             self.host?.onboardingDidFinish(completed: completed)
             self.closeTask = nil
         }
+    }
+
+    /// Synchronously tears down a fading controller before replacing it, so its `closeTask`
+    /// cannot race against a newly presented controller.
+    public func finishDismissImmediately() {
+        closeTask?.cancel()
+        closeTask = nil
+        let windows = [backdropWindow, overlayWindow, tourTopWindow, tourBottomWindow, inputShieldWindow, clickBlockerWindow, sidebarHeaderBlockerWindow, sidebarBottomBlockerWindow, coachmarkWindow].compactMap(\.self)
+        for win in windows { win.orderOut(nil) }
+        overlayPage?.close(); tourTopPage?.close(); tourBottomPage?.close()
+        overlayPage = nil; tourTopPage = nil; tourBottomPage = nil
+        backdropWindow = nil; backdropContainerView = nil; overlayWindow = nil
+        tourTopWindow = nil; tourBottomWindow = nil; inputShieldWindow = nil
+        clickBlockerWindow = nil; sidebarHeaderBlockerWindow = nil; sidebarBottomBlockerWindow = nil
+        coachmarkWindow = nil; coachmarkView = nil; spotlightMaskView = nil
+        state.stop(preserveAudioRingOut: false)
     }
 
     // MARK: - Seamless One-Window Splash -> Real Window Expansion
@@ -2137,22 +2159,24 @@ public final class ImmersiveOnboardingController {
         }
 
         // Cmd+Option+D toggles the Dev bar anytime; Cmd+Shift+D toggles Dev bar outside the Tour
-        // (during Beat 2, Cmd+Shift+D is the real Split Down shortcut!).
-        if mods == [.command, .option], key == "d" {
-            state.showDevBar.toggle()
-            state.sound.play(.interact)
-            return true
-        }
-        if state.stage != .tour, mods == [.command, .shift], key == "d" {
-            state.showDevBar.toggle()
-            state.sound.play(.interact)
-            return true
-        }
+        // (during Beat 2, Cmd+Shift+D is the real Split Down shortcut!). DEBUG builds only.
+        if ImmersiveOnboardingPageProvider.devTools {
+            if mods == [.command, .option], key == "d" {
+                state.showDevBar.toggle()
+                state.sound.play(.interact)
+                return true
+            }
+            if state.stage != .tour, mods == [.command, .shift], key == "d" {
+                state.showDevBar.toggle()
+                state.sound.play(.interact)
+                return true
+            }
 
-        // Cmd+R: restart from Splash when Dev bar is open
-        if mods == [.command], state.showDevBar, key == "r" {
-            state.goTo(stage: .splash)
-            return true
+            // Cmd+R: restart from Splash when Dev bar is open
+            if mods == [.command], state.showDevBar, key == "r" {
+                state.goTo(stage: .splash)
+                return true
+            }
         }
 
         // Cmd+M: toggle onboarding music mute

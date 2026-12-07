@@ -230,7 +230,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         await tourSettingsTask?.value
     }
 
-    func restoreTourDemoSettings() async {
+    public func restoreTourDemoSettings() async {
         tourSettingsTask?.cancel()
         tourSettingsTask = nil
         guard hasAppliedTourDemoSettings else { return }

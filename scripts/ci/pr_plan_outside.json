@@ -53,7 +53,6 @@
   "forum-two-owner-run.yml",
   "gallery-advisory.yml",
   "helm-chart.yml",
-  "intro-walk-check.yml",
   "ios-e2e.yml",
   "ios-launch-tti-hosted.yml",
   "ios-review-gate.yml",
