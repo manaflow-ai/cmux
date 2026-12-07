@@ -30,7 +30,15 @@ import sys
 from typing import Any, Callable, Mapping, Sequence
 
 LOOP_EVENTS = ("push", "workflow_dispatch")
-PUBLISH_JOBS = ("nightly-next-one", "publish-nightly")
+# published-build runs only after the publish job wrote the feed and was not refused or left its slot; the
+# "Finish a published nightly-next build" dispatch starts only after a publication. nightly-next-one alone is not
+# proof: it also succeeds when it leaves its slot.
+PUBLISH_JOBS = ("published-build",)
+FINISH_TITLE = "Finish a published nightly-next build"
+
+
+def is_finish(run: Mapping[str, Any]) -> bool:
+    return str(run.get("display_title") or "").startswith(FINISH_TITLE)
 
 
 def gh_api(path: str) -> Any:
@@ -43,10 +51,14 @@ def parse_time(value: str) -> dt.datetime:
 
 
 def published(head: str, runs: Sequence[Mapping[str, Any]], jobs_of: Callable[[int], Sequence[Mapping[str, Any]]]) -> bool:
-    """A finished, successful loop run of head whose build job ran and passed (not one that left its slot)."""
-    for run in runs:
-        if run.get("head_sha") != head or run.get("status") != "completed" or run.get("conclusion") != "success":
-            continue
+    """Whether head already went out: a finish dispatch of it, or a run of it whose published-build passed.
+
+    The run's own status and conclusion do not matter (2026-12-07: run 47743911544 published 3b0be01 at 04:38Z
+    and was still running its tail at 05:02Z, so the fill started a repeat of a published build on a signer)."""
+    at_head = [run for run in runs if run.get("head_sha") == head]
+    if any(is_finish(run) for run in at_head):
+        return True
+    for run in at_head:
         if any(job.get("name") in PUBLISH_JOBS and job.get("conclusion") == "success" for job in jobs_of(int(run["id"]))):
             return True
     return False
@@ -54,7 +66,10 @@ def published(head: str, runs: Sequence[Mapping[str, Any]], jobs_of: Callable[[i
 
 def decide(head: str, runs: Sequence[Mapping[str, Any]], jobs_of: Callable[[int], Sequence[Mapping[str, Any]]],
            slots: int, max_per_sha: int, spacing_minutes: float, now: dt.datetime) -> tuple[bool, str]:
-    loop = [run for run in runs if run.get("event") in LOOP_EVENTS]
+    if published(head, runs, jobs_of):
+        return False, f"nightly-next's head {head[:12]} is already published"
+    # A finish dispatch takes no signer: it is not a loop run.
+    loop = [run for run in runs if run.get("event") in LOOP_EVENTS and not is_finish(run)]
     open_runs = [run for run in loop if run.get("status") != "completed"]
     if slots < 2:
         return False, f"NIGHTLY_NEXT_SLOTS is {slots}: one slot, nothing runs beside it"
@@ -66,8 +81,6 @@ def decide(head: str, runs: Sequence[Mapping[str, Any]], jobs_of: Callable[[int]
     newest = max((parse_time(str(run["created_at"])) for run in loop if run.get("created_at")), default=None)
     if newest is not None and (now - newest).total_seconds() < spacing_minutes * 60:
         return False, f"the newest loop run started {int((now - newest).total_seconds())}s ago (spacing {spacing_minutes:g} min)"
-    if published(head, loop, jobs_of):
-        return False, f"nightly-next's head {head[:12]} is already published"
     return True, (f"{len(open_runs)} of {slots} slots busy and no newer commit promotable: "
                   f"a parallel candidate of {head[:12]} ({len(at_head)} run(s) of it so far)")
 
