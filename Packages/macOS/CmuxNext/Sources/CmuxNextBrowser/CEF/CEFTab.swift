@@ -888,7 +888,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // A page view syncs its visibility when it is parked or taken back (`PageWebView.setChromiumVisibility`): its
         // page window leaves the window while the view lies outside it (`CEFLayerHosting.isParkedAway`).
         if host.visibleTab === self { host.hostView.layerHosting.placementChanged() }
-        guard visible == isOccluded else { return }
+        guard visible == isOccluded else { if visible { ensurePresentedIfContainerVisible() }; return }
         isOccluded = !visible
         // A hidden cmux page gets cheaper 10 s later: Chromium's memory purge, nothing reloaded (CEFHiddenPageTrim),
         // and its renderer's garbage is collected once hides and closes stop (CEFPageRendererGC).
@@ -902,7 +902,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // appeared earlier in this turn (a tab switch binds it, then reveals it) takes its first-frame hold here.
         if host.visibleTab === self {
             if visible { let wasHidden = host.hostView.isHidden; host.hostView.isHidden = false; host.holdFirstFrameIfAppeared(self); if wasHidden { host.showBrowser(of: self, activate: false); if committedURL == nil, let browserID { runtime.readPageVisibility(browserID, freezesAtThaw: runtime.devToolsFreezes[browserID, default: 0]) } } } else { host.setNeedsHostVisibility() }
-        }
+        } else if visible { ensurePresentedIfContainerVisible() }
         // A DevTools that cmux closed stays hidden until Chromium reports it closed (`closeInThisTurn`).
         devToolsController.views?.host.isHidden = !visible || devToolsController.closing
         if visible { grantPendingFocusIfShown() }
