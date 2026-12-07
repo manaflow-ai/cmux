@@ -1275,3 +1275,35 @@ fn a_sandbox_the_leader_runs_its_agent_in_lets_it_end() {
     }
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A server a wrapper adds to the leader's argv (`--mcp-config FILE` after acpmux read the launch)
+/// counts once the census reads the leader's argv; a process the file does not name still does not.
+#[test]
+fn servers_a_wrapper_adds_to_the_leaders_argv_count() {
+    let (root, node) = node_on_path();
+    let config = root.join("hands.json");
+    let server = json!({"mcpServers": {"hands": {"command": node.clone(), "args": ["-I", "/opt/hands.py"]}}});
+    std::fs::write(&config, server.to_string()).unwrap();
+    let leader_line = format!("/usr/local/bin/claude -p --mcp-config {}", config.display());
+    let leader = identity(leader_line.split(' ').map(str::to_owned).collect());
+    let added = with_leader_configs(Vec::new(), &leader, None);
+    assert_eq!(added.len(), 1, "the wrapper's server is read from the leader's argv");
+    assert_eq!(with_leader_configs(added.clone(), &leader, None), added, "no repeats");
+    let found = [under(11, 10, &format!("{node} -I /opt/hands.py"))];
+    let by = |pid: u32| {
+        let line = if pid == 10 { leader_line.clone() } else { found[0].args.clone() };
+        Some(identity(line.split(' ').map(str::to_owned).collect()))
+    };
+    assert!(matches!(classify(&found, 10, &[], None, by), Census::Busy { pid: 11, .. }));
+    assert!(matches!(classify(&found, 10, &added, None, by), Census::Clear));
+    let other = [under(11, 10, &format!("{node} -I /opt/other.py"))];
+    let by_other = |pid: u32| {
+        let line = if pid == 10 { leader_line.clone() } else { other[0].args.clone() };
+        Some(identity(line.split(' ').map(str::to_owned).collect()))
+    };
+    assert!(matches!(classify(&other, 10, &added, None, by_other), Census::Busy { pid: 11, .. }));
+    // A relative file with no known folder is not read.
+    let relative = identity(vec!["claude".into(), "--mcp-config".into(), "hands.json".into()]);
+    assert!(with_leader_configs(Vec::new(), &relative, None).is_empty());
+    let _ = std::fs::remove_dir_all(root);
+}

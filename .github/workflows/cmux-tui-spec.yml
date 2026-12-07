@@ -657,7 +657,16 @@ jobs:
     # nightly labels (tests/test_ci_nightly_labels_reserved.py), and on cmux-linux a pull request touching acpmux OOMed
     # the same way (cmux#65898: 19.04 GiB peak at -j1; debug=false 17.77, codegen-units 16/1024 18.95/18.96).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-build-jit-x64' }}
-    timeout-minutes: 25
+    # A cold build of acpmux's lib test target does not fit 25 min, and a cold build is this job's usual case, not a
+    # rare one. 2026-12-06: no GitHub cache entry named cmux-tui-acpmux-* existed (the store sat at 11.9 GB, over its
+    # 10 GB cap, so saves are evicted), and the R2 target key is per workspace path, which differs per elastic slot
+    # (/cache/work/elastic/w12, /data/work/elastic/w15, ...), so it missed in every sampled job (146220753202,
+    # 145925011749, 145925011768). Cold, acpmux tests built the same target in 25m50s at CARGO_BUILD_JOBS=15 (job
+    # 145925011768), and this job was cancelled at 25 min every time (base daily since at least 12-02, and pull
+    # requests touching acpmux, such as #75669). A cancelled job's rust-cache post step saves nothing, so base never
+    # saved a build and every next run was cold again. The build's own budget (the test step) ends it as a failure
+    # before this cap, so cache-on-failure saves what it built.
+    timeout-minutes: 45
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -794,8 +803,21 @@ jobs:
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/acpmux-protocol-tests.log"
+          # The job count is read here, when cargo starts, not in the step that capped it 30 s into the job: an elastic
+          # slot grows after it starts, and the early read pinned the whole cold build to one job (CARGO_BUILD_JOBS=1 at
+          # memory_max=47G in job 145925011749, while acpmux tests, in the same run, read 15 a minute later). With no
+          # caller's count, cargo-mem-env.sh also compiles the giant crates one at a time, which keeps memory safe.
+          unset CARGO_BUILD_JOBS
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          if ! cargo test --locked -p acpmux --lib -- protocol:: 2>&1 | tee "$log"; then
+          # 38 of the job's 45 min: a build cut off here fails the step rather than having the job cancelled, so
+          # rust-cache (cache-on-failure) still saves the crates it built and the next run picks up from there.
+          rc=0
+          timeout -k 30 38m cargo test --locked -p acpmux --lib -- protocol:: 2>&1 | tee "$log" || rc=$?
+          if [[ $rc -eq 124 || $rc -eq 137 ]]; then
+            echo "::error title=acpmux protocol tests::the cold build ran past its 38 min budget; the crates built so far are saved for the next run (a feat-cmux-next push), so run it again"
+            exit 1
+          fi
+          if [[ $rc -ne 0 ]]; then
             # A stale Cargo.lock is named as such, not as a failed test (cargo-locks.py explain).
             if python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then exit 1; fi
             echo "::error title=acpmux protocol tests::a protocol test failed. A stale IR or ABI snapshot is regenerated with ACPMUX_PROTOCOL_BLESS=1 cargo test -p acpmux --lib protocol:: in cmux-tui (a break needs a rule in crates/acpmux/spec/acpmux-abi.compat.json first), then bun run acpmux-protocol:codegen in webviews"
@@ -1987,7 +2009,7 @@ jobs:
     # Tier B of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it, and its few misses are fixed forward.
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'clippy') && ((!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true')) && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     # 70 minutes on feat-cmux-next (the post-merge batch, the only run that writes the R2 cargo cache), 40 elsewhere.
     # At 40 the batch's cold build hit the cap too (cancelled at 41 min 2026-11-28 09:04, 11:59, 13:40 and 20:07Z),
     # so the R2 save never ran and every pull request clippy built cold again: 46 of 67 pull request clippy jobs
