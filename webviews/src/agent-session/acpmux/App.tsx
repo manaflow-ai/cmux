@@ -149,6 +149,7 @@ import {
   includedOffer,
   includedIsDefault,
   useCloudInference,
+  useCloudInferenceKnown,
 } from "./cloudV2Inference";
 import { InferenceConsentHost } from "./InferenceConsentHost";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
@@ -5466,9 +5467,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// The zero data retention hint over the composer (includedZdrHintModel.ts): how many times more included usage
   /// shared-data mode gives, for a Cloud chat on the plan's included model; undefined when the hint does not show.
   const includedZdrHintClosed = useIncludedZdrHintClosed();
+  const cloudIncludedKnown = useCloudInferenceKnown();
   const includedZdrTimes = includedZdrHintTimes({
     cloud: cloudV2Picked || isCloudV2Chat(snapshot.summary),
-    tiers: cloudIncluded,
+    // Only the backend's own answer says the mode is on: a guess kept from an earlier page may be of a mode since
+    // changed.
+    tiers: cloudIncludedKnown ? cloudIncluded : undefined,
     model: isCloudV2Chat(snapshot.summary)
       ? (snapshot.summary?.model ?? undefined)
       : cloudV2Picked && cloudAgentPicked?.model
@@ -5488,14 +5492,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, [includedPicked, includedOfferId]);
   // A press in the chips row while Cloud's included models are not known yet: asked on that press (the host lets
   // the ask through only on one).
+  // The same press asks again when the answer held is a guess or not fresh, in a new Cloud chat and a started one:
+  // a mode changed in Settings or another window then shows at the next look at the picker (2026-12-06: a chat
+  // kept saying zero data retention, and an old model name, after shared-data mode had been turned on).
+  const cloudV2Asks = cloudV2Picked || isCloudV2Chat(snapshot.summary);
   useEffect(() => {
-    if (!cloudV2Picked || cloudIncluded) return;
+    if (!cloudV2Asks) return;
     const pressed = (event: MouseEvent) => {
-      if (event.target instanceof Element && event.target.closest(".acpmux-chips")) void cloudInference.refresh();
+      if (event.target instanceof Element && event.target.closest(".acpmux-chips"))
+        void cloudInference.refreshIfOlder(15_000);
     };
     document.addEventListener("click", pressed, true);
     return () => document.removeEventListener("click", pressed, true);
-  }, [cloudV2Picked, cloudIncluded]);
+  }, [cloudV2Asks]);
   /// A Cloud start (cloudV2.ts): it opens a chat on the bridge harness through the harness switch and sends the
   /// prompt there. A build whose acpmux lists no bridge has no Cloud, and the start says so.
   const [startCloud] = useState(() =>
