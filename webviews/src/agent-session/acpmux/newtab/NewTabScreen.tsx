@@ -185,7 +185,6 @@ import type { SuggestionOrder } from "./suggestionOrder";
 import { newTabComposerTrailingGapArm } from "./composerGap.experiment";
 import { newTabIconColumnArm } from "./iconColumn.experiment";
 import { elementBox, reportToastAvoidance } from "../toastAvoidance";
-import { githubIssueLink } from "../../../githubReferences";
 import { reportInputReadyWhenFocused } from "./inputReady";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
@@ -213,9 +212,6 @@ export type NewTabScreenActions = NewTabCommandActions & {
     attachments?: ComposerAttachment[],
     saved?: { peer?: string; cloudEnvironment?: string },
   ): unknown;
-  /// A lone GitHub issue URL starts the fix-from-link flow in a new worktree. `cwd` is the page's
-  /// picked project; it wins over the tab's inherited folder for checkout discovery.
-  onFixFromLink?(url: string, cwd?: string, harness?: string, model?: string): void | Promise<void>;
   /// An address the field or a row opens. Without `how` it navigates this page's own tab (Return, as in a
   /// browser's new tab: Lawrence 2026-11-11); `how.beside` (Option-Return, Option- or Cmd-click) opens a new tab.
   onOpen(url: string, how?: NewTabOpenHow): void;
@@ -416,8 +412,6 @@ type Props = NewTabScreenActions & {
   localPaths?(kind: DroppedKind, files: File[], gestureAt?: number): Promise<KnownPaths | undefined>;
   /// Saves files from the plus menu when the session has no chat upload yet.
   upload?(files: File[]): Promise<UploadResult>;
-  /// A fix-from-link request failed while the New Tab stays mounted.
-  fixError?: string;
   /// A start failed after the page became the chat (queued harness start, screenActions.ts): the page
   /// returns and shows the failure with Retry, as for a start failing while shown (App.tsx `startLeftNewTab`).
   startFailure?: Omit<NewTabStartFailure, "retry">;
@@ -529,10 +523,6 @@ export function NewTabScreen(props: Props) {
   const [picked, setPicked] = useState(false);
   // No folder (Leo 2026-10-18): no project or start folder until a folder pick.
   const [none, setNone] = useState(false);
-  const [fixing, setFixing] = useState(false);
-  useEffect(() => {
-    if (props.fixError) setFixing(false);
-  }, [props.fixError]);
   // Another machine acpmux lists, picked in the location row: the chat starts there (screenActions
   // onAsk `peer`), in a folder on it once picked.
   const [machine, setMachine] = useState<{ peer: string; folder?: string }>();
@@ -935,11 +925,6 @@ export function NewTabScreen(props: Props) {
   // in home, which the pane refuses ("This folder is outside the folders this pane may use",
   // cmux#40938). No folder sends none; the host uses its own start folder.
   const chatFolder = environment ? (environment.kind === "local" ? environment.folder : undefined) : askFolder;
-  // Issue fixes never take the tab's home or private agent-home as a checkout pick. No folder lets
-  // the host search only its approved local checkout roots.
-  const fixFolder = [project, askFolder].find(
-    (folder) => folder && !homeOrAbove(folder) && !isAgentHome(folder) && !isCloneFolder(folder),
-  );
   // The environment card checks the chip's folder, else the tab's own project (never home ~ or an
   // inherited private agent-home).
   const envFolder = none
@@ -1498,17 +1483,6 @@ export function NewTabScreen(props: Props) {
   /// acts on the text as typed, as the chat composer sends it (`agentText`).
   /// Parsed once per value change, not per render.
   const typed = useMemo(() => (readyField ? readyField.agentText(text) : text), [text, readyField]);
-  const fixFromLink = useMemo(
-    () =>
-      !shell &&
-      !machine &&
-      !environment &&
-      (props.runMode?.mode ?? "persistent") === "persistent" &&
-      attachments.length === 0
-        ? githubIssueLink(typed)
-        : undefined,
-    [typed, shell, machine, environment, props.runMode?.mode, attachments.length],
-  );
   const profiles = props.onOpenInProfile && props.onOpenInNewProfile ? omnibar.profiles : undefined;
   // The omnibar's agent sources (launchRows.ts): folders and agents it starts. A typed path's folder
   // listing answers later (omnibarReads.ts), never in the keystroke's turn.
@@ -3236,33 +3210,6 @@ export function NewTabScreen(props: Props) {
             )}
             {split && pickers}
           </div>
-          {fixFromLink && props.onFixFromLink && (
-            <div className="nt-fix-actions">
-              <button
-                type="button"
-                className="nt-fix-chip"
-                disabled={fixing}
-                onMouseDown={(event) => event.stopPropagation()}
-                onClick={() => {
-                  if (fixing) return;
-                  setFixing(true);
-                  void Promise.resolve()
-                    .then(() => props.onFixFromLink?.(fixFromLink.url, fixFolder, harness, chipModel))
-                    .then(
-                      () => setFixing(false),
-                      () => setFixing(false),
-                    );
-                }}
-              >
-                {t("worktree.fixFromLink")}
-              </button>
-              {props.fixError && (
-                <p className="nt-fix-error" role="alert">
-                  {props.fixError}
-                </p>
-              )}
-            </div>
-          )}
           {dropHost && (
             <DropOverlay state={drop} onLanded={dropLanded} container={dropHost} landingTarget={dropLandingTarget} />
           )}
