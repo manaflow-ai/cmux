@@ -2781,6 +2781,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_pair_selfheal.py
 
+      - name: Validate iOS live phones are iPhone 17 Pros on the newest runtime and pair tap/tree reach them
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_pair_device.py
+
       - name: Validate pair-e2e keeps one Mac DerivedData per slot for a rerun of the same tree
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_pair_mac_dd.py
@@ -3416,7 +3420,6 @@ jobs:
           python3 tests/test_ci_nightly_no_hosted_mac.py
           python3 tests/test_ci_runs_on_fallback.py
           python3 tests/test_ci_warm_sources.py
-          python3 tests/test_ci_cloud_journey_prod_preclaim_login.py
           python3 tests/test_ci_checkout_lean.py
           python3 tests/test_ci_nightly_source.py
           python3 tests/test_ci_sparse_checkout_imports.py

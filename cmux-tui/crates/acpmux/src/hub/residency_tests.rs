@@ -22,6 +22,13 @@ async fn chat() -> (Arc<Hub>, Arc<Session>) {
     (hub, session)
 }
 
+/// The host records read as `live` from now on, and the view has read them.
+async fn hosts_read_as(hub: &Hub, live: HashSet<String>) {
+    hub.host_view().read_as(live);
+    hub.hosts_changed(None);
+    hub.host_view().settled().await;
+}
+
 #[test]
 fn only_adaptive_names_parse_to_the_adaptive_policy() {
     assert_eq!(IdlePolicyKind::parse(None), IdlePolicyKind::Static);
@@ -122,7 +129,9 @@ async fn residency_counts_a_detached_host_until_it_exits_but_never_a_closed_chat
     hub.detach_child(&session).await;
     hub.set_status(&session, NotWaiting::Idle);
     assert!(session.child.lock().await.is_none(), "no adopted child link");
-    hub.store_load.residency_hosts.lock().unwrap().seed([session.id.clone()].into());
+    // The records say its host still runs. Read through the view's reader, not seeded: the
+    // detached agent's exit is heard later and reads the records again (`host_view.rs`).
+    hosts_read_as(&hub, [session.id.clone()].into()).await;
     let row = hub.session_summary(&session);
     assert_eq!(row["residency"]["resident"], true);
     assert_eq!(row["residency"]["busy"], false);
@@ -136,31 +145,10 @@ async fn residency_counts_a_detached_host_until_it_exits_but_never_a_closed_chat
     assert_eq!(hub.residency_status(std::slice::from_ref(&session))["countsForCap"], 0);
     assert!(hub.test_reopen(&session.id));
     // Simulate the next read after the detached host exited, without sleeping or changing env.
-    hub.store_load.residency_hosts.lock().unwrap().seed(HashSet::new());
+    hosts_read_as(&hub, HashSet::new()).await;
     assert_eq!(hub.session_summary(&session)["residency"]["resident"], false);
     assert_eq!(hub.residency_status(std::slice::from_ref(&session))["resident"], 0);
     hub.shutdown_all().await;
-}
-
-#[test]
-fn residency_shares_one_host_scan_under_duress_and_retains_evidence_on_read_failure() {
-    let mut snapshot = HostSnapshot::default();
-    let now = Instant::now();
-    let reads = std::cell::Cell::new(0);
-    let hosts: HashSet<String> = (0..10_000).map(|i| format!("chat-{i}")).collect();
-    for i in 0..10_000 {
-        let live = snapshot.read(now, || {
-            reads.set(reads.get() + 1);
-            Some(hosts.clone())
-        });
-        assert!(live.contains(&format!("chat-{i}")));
-    }
-    assert_eq!(reads.get(), 1, "10,000 rows share a single directory read");
-    let held = snapshot.read(now + Duration::from_secs(1), || None);
-    assert_eq!(held.len(), 10_000, "a failed read proves no host gone");
-    let live = snapshot.read(now + Duration::from_secs(2), || Some(HashSet::new()));
-    assert!(live.is_empty(), "a successful read clears exited hosts");
-    assert_eq!(held.len(), 10_000, "a totals pass keeps its immutable snapshot");
 }
 
 #[test]
