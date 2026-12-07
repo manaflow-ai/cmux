@@ -26,6 +26,8 @@ impl Hub {
     /// of a 4 GB chat's first send after a restart, 157 ms after the next, 3 ms at 1 MB).
     pub(in crate::hub) fn restore_inbox(&self, session: &Session) {
         let mut point = self.read_inbox_point(session);
+        // The record the point was checked against: a point saved at the same seq names it too.
+        let began = inbox_point::Began::of(point.as_ref());
         // Every record through `through` is in the journal: a point saved at it skips them.
         let through = self.settled_seq(session);
         let carry = self.inbox_point_saves(session);
@@ -196,7 +198,7 @@ impl Hub {
                 let inbox = session.inbox_state.lock().unwrap_or_else(|e| e.into_inner());
                 let point = inbox_point::InboxPoint::of(&inbox, through, counts, seen);
                 drop(inbox);
-                self.save_inbox_point(session, point);
+                self.save_inbox_point(session, point, began);
             }
             return;
         }
@@ -268,7 +270,7 @@ impl Hub {
             self.write_archive(session, &dir, lines);
         }
         if let Some(point) = point {
-            self.save_inbox_point(session, point);
+            self.save_inbox_point(session, point, began);
         }
         if any_new {
             deadline::review_after_restore(session);
