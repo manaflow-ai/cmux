@@ -27,6 +27,7 @@ import { watchResume } from "../boot.ts";
 import { controlHttpBase, controlIdentity } from "../identity.ts";
 import { ERRNO, P9Error, type P9Node, type P9Tree, serveP9 } from "./projection-9p.ts";
 import { serveNfs4 } from "./projection-nfs4.ts";
+import { startHydration } from "./projection-hydrate.ts";
 import type { MachineApi } from "./types.ts";
 
 // The machine's half of a projected folder (protocol/src/ext/folder.ts): a folder of the
@@ -959,6 +960,85 @@ export class ProjectedTree implements P9Tree {
     return out;
   }
 
+  // ---- what the hydrator asks (projection-hydrate.ts): the rest of the folder, fetched behind the chat ----
+
+  /** The computer did not answer the last time it was asked what changed. */
+  isAway(): boolean {
+    return this.away;
+  }
+
+  /** `node` is still part of the tree held here: not gone, and under no directory whose entries were forgotten. */
+  attached(node: P9Node): boolean {
+    for (let n = node as Node; n.parent; n = n.parent) if (n.gone || n.parent.kids?.get(n.name) !== n) return false;
+    return true;
+  }
+
+  /** `dir`'s entries are held: `children` answers without a question to the computer, unless something changed in it. */
+  listed(dir: P9Node): boolean {
+    return (dir as Node).kids !== undefined;
+  }
+
+  /** Bytes of `file` not kept on this machine yet, to the block. */
+  missing(file: P9Node): number {
+    const n = file as Node;
+    if (n.t !== "f" || n.gone || !n.size) return 0;
+    const blocks = Math.ceil(n.size / BLOCK);
+    const have = n.blocks?.size ?? 0;
+    return have >= blocks ? 0 : Math.min(n.size, (blocks - have) * BLOCK);
+  }
+
+  /**
+   * What is missing of `files` is fetched and kept, about `budget` bytes of it, one question at a time: files of
+   * a block or less many to a question (`bulk`), a bigger one run by run. Nothing a reader asked for is asked
+   * twice. A file that cannot be read on the computer is left as it is. False: the computer did not answer.
+   */
+  async fill(files: readonly P9Node[], budget: number): Promise<boolean> {
+    const lost = (e: unknown) => !(e instanceof P9Error) || e.errno === ERRNO.EIO;
+    const small: Node[] = [];
+    for (const f of files) {
+      const n = f as Node;
+      if (n.t !== "f" || n.gone || !n.size) continue;
+      if (n.size <= BLOCK && n.size <= PROJECTION_BULK_FILE_BYTES) {
+        if (!n.blocks?.has(0) && !this.fetching.has(this.key(n, 0))) small.push(n);
+        continue;
+      }
+      const blocks = Math.ceil(n.size / BLOCK);
+      const gen = n.gen ?? 0;
+      for (let i = 0; i < blocks && budget > 0 && !n.gone && (n.gen ?? 0) === gen; ) {
+        if (n.blocks?.has(i) || this.fetching.has(this.key(n, i))) {
+          i++;
+          continue;
+        }
+        let count = 1;
+        while (count < RUN && i + count < blocks && count * BLOCK < budget && !n.blocks?.has(i + count) && !this.fetching.has(this.key(n, i + count))) count++;
+        try {
+          await this.run(n, i, count);
+        } catch (e) {
+          if (lost(e)) return false;
+          break;
+        }
+        budget -= count * BLOCK;
+        i += count;
+      }
+    }
+    for (let i = 0; i < small.length && budget > 0; ) {
+      const batch: Node[] = [];
+      let bytes = 0;
+      while (i < small.length && batch.length < BULK_FILES && (!batch.length || bytes + small[i]!.size <= BULK_BYTES)) bytes += small[i]!.size, batch.push(small[i++]!);
+      budget -= bytes;
+      // A computer that does not know `bulk` is asked for each file; one that knows it and did not answer is away.
+      if (!(await this.bulk(batch)) && !this.bulkOff) return false;
+      for (const n of batch) {
+        if (n.blocks?.has(0) || n.gone || n.size > BLOCK) continue;
+        try {
+          await this.block(n, 0);
+        } catch (e) {
+          if (lost(e)) return false;
+        }
+      }
+    }
+    return true;
+  }
 }
 
 /** A mount or a setting never runs longer than this: a kernel that does not answer fails the start in words. */
@@ -1072,6 +1152,23 @@ export function projectionChanged(id: unknown): void {
 }
 
 /** Show the projected folder `b.id` as the session's folder; the path is the session's cwd. */
+
+/**
+ * Git's settings on a machine that shows a projected folder (`git config --system`, so every repository in it).
+ * - `core.checkStat` / `core.trustctime`: the index was written on the person's computer; only size and modified
+ *   time carry over, and with these git compares those and reads no file.
+ * - `core.untrackedCache false`: the cache trusts a directory's modified time to say nothing was added, and a
+ *   projected directory's does not move when the person's computer adds a file, so `git status` left out a file
+ *   made there that `ls` showed (2026-12-06; the machine image turns the cache on).
+ * - `gc.auto` / `maintenance.auto`: no repack after a commit.
+ */
+export const PROJECTED_GIT_CONFIG: readonly (readonly [string, string])[] = [
+  ["core.checkStat", "minimal"],
+  ["core.trustctime", "false"],
+  ["core.untrackedCache", "false"],
+  ["gc.auto", "0"],
+  ["maintenance.auto", "false"],
+];
 export async function projectFolder(b: MachineFolderProjectRequest, api: MachineApi, fetcher: Fetcher = controlFetcher(b.id), o: { again?: boolean } = {}): Promise<MachineFolderRestoreResponse> {
   const t0 = performance.now();
   if (process.platform !== "linux") throw new Error("a folder this big is shown from the person's computer as it is read, which needs a Linux machine");
@@ -1113,16 +1210,15 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   // A repository in the folder has an index written on the person's computer: its inode, device, owner and
   // change-time fields can never match here, and git would read every file's bytes to compare. With these two
   // settings it compares what does carry over (size and modified time), so `git status` reads no file.
-  await root(["git", "config", "--system", "core.checkStat", "minimal"]);
-  await root(["git", "config", "--system", "core.trustctime", "false"]);
   // A commit must not set off a repack: that reads every pack, gigabytes of them, through the person's computer.
-  await root(["git", "config", "--system", "gc.auto", "0"]);
-  await root(["git", "config", "--system", "maintenance.auto", "false"]);
+  for (const [key, value] of PROJECTED_GIT_CONFIG) await root(["git", "config", "--system", key, value]);
   mounted.set(b.id, { server, tree, dest, lower, transport });
   // What it takes to show the folder again, for an agent of this machine that starts anew (`showAgain`).
   try {
     writeFileSync(join(base, RECORD), JSON.stringify({ sessionId: b.sessionId, id: b.id, projection: b.projection } satisfies MachineFolderProjectRequest));
   } catch {}
+  // The rest of the folder comes down behind the chat, so it ends up here whole (projection-hydrate.ts).
+  const hydration = startHydration(tree, { cacheDir: cache, ops: () => server.count.ops });
   // What the kernel holds that the file server cannot reach is let go of once a change is known, a moment after
   // (`RELEASE_MS`): by then the kernel's NFS client asks about the changed directory again, so a name looked up in
   // between is not remembered as missing a second time.
@@ -1162,6 +1258,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   stops.set(b.id, () => {
     clearInterval(ask);
     stopResume();
+    hydration.stop();
     if (pending) clearTimeout(pending);
   });
   // What the projection did, where a person looking into a slow folder can read it (`stats.json` beside the mounts).
@@ -1184,7 +1281,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
       shrinks++;
       void root(["sysctl", "-q", "-w", "vm.drop_caches=2"]);
     }
-    const line = JSON.stringify({ transport, ops: server.count.ops, faults: server.count.faults, fids: server.count.fids, shrinks, ...tree.stats, walk: tree.walk() ?? null, lastFailure: tree.lastFailure || null, cap: tree.cap, stallMs: stall, rssMb: Math.round(process.memoryUsage.rss() / 1e6) });
+    const line = JSON.stringify({ transport, ops: server.count.ops, faults: server.count.faults, fids: server.count.fids, shrinks, ...tree.stats, walk: tree.walk() ?? null, lastFailure: tree.lastFailure || null, hydrate: hydration.stats(), cap: tree.cap, stallMs: stall, rssMb: Math.round(process.memoryUsage.rss() / 1e6) });
     if (line === last) return;
     last = line;
     try {

@@ -19,6 +19,9 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var promptAt: Date
     /// Another agent's message, when the prompt is one (AgentIncoming): drawn as its card.
     public var incoming: AgentIncoming?
+    /// The background command's end the turn ran for (acpmux's `bg-done-<task>` prompt): the turn
+    /// is the agent's own, drawn as the Mac's one line for it (``AgentBackgroundEnd``).
+    public var backgroundEnd: AgentBackgroundEnd?
     public var items: [TurnItem] = []
     public var status: Status = .running
     public var startedAt: Date?
@@ -223,11 +226,10 @@ public final class AgentChatStore {
     public private(set) var configOptions: [ACPConfigOption] = []
     public private(set) var models: [ACPModelInfo] = []
     public private(set) var currentModelID: String?
+    /// Every mode the agent offers, as the Mac's menu lists them: the phone hides none (T45, Aziz:
+    ///  "Everything should be allowed by default"). The Mac decides each switch, and a
+    /// refusal it sends shows as it comes.
     public private(set) var modes: [ACPMode] = []
-    /// Every mode the agent offers; ``modes`` is what a phone may pick (``ACPMode/phoneChoices(_:current:fullAccess:)``).
-    private var offeredModes: [ACPMode] = []
-    /// This phone's Full-access setting covers it (``AgentSessionEvent/fullAccess(_:)``).
-    private var fullAccess = false
     public private(set) var currentModeID: String?
     public private(set) var usage: (used: Int, size: Int)?
     /// The chat opened on its newest history only: older records stay on the Mac, so the
@@ -330,14 +332,6 @@ public final class AgentChatStore {
     public private(set) var subagents: [AgentSubagent] = []
     /// The newest refused intent, said in the chat's top toast (``pageNotice``) until the next send.
     public var clientError: String?
-    /// What the chat says when the Mac refused a send for this phone's Full-access setting
-    /// (acpmux `remote.full_access_required`): the mobile host asks for it only for what makes a
-    /// chat act without asking first (a message to a chat in such a mode, or a switch to one).
-    /// It goes once a later connection says Full access covers this phone (`.fullAccess(true)`).
-    public static let fullAccessOffNotice = "Full access is off for this iPhone, so from it a chat runs only in a mode that asks before changes. Turn it on in Settings > Devices on the Mac."
-    /// ``fullAccessOffNotice`` for a message to a chat whose mode does not ask (the Mac's
-    /// fleet lanes run in Bypass permissions): what to change to send it.
-    public static let fullAccessOffPromptNotice = "Not sent: this chat runs in a mode that doesn't ask before changes, and Full access is off for this iPhone. Turn it on in Settings > Devices on the Mac, or switch the chat to a mode that asks."
     /// What a message says when it comes back to the composer because the link to `macName` was
     /// down for more than `seconds` (`AcpmuxSessionSource`'s held prompts): what happened and what
     /// to do, never that the Mac "didn't answer" (`NoRawTimeoutCopyTests`).
@@ -454,7 +448,10 @@ public final class AgentChatStore {
         self.linkGrace = linkGrace
         quietStatus.update(down: source.summary.status == .disconnected || source.loadsHistory)
         linkGrace.update(down: source.summary.status == .disconnected)
-        let stream = source.events()
+        let (held, stream) = source.openEvents()
+        // What the source holds now (a reopened chat's kept turns) is applied here, so the
+        // chat's first frame draws it: read from the stream, it came a main-queue turn later.
+        for event in held { receive(event) }
         task = Task { [weak self] in
             for await event in stream {
                 guard let self else { return }
@@ -466,6 +463,7 @@ public final class AgentChatStore {
     isolated deinit {
         task?.cancel()
         chunkFlush?.cancel()
+        runningHold?.cancel()
         spill?.discard()
         newerSpill?.discard()
         for window in subagentSpills.values { window.rows.discard() }
@@ -481,6 +479,57 @@ public final class AgentChatStore {
     public private(set) var hasTurns = false
     /// The newest turn is running.
     public private(set) var isRunning = false
+    /// ``isRunning``, held through the gap between turns that run back to back: what the composer's
+    /// Stop follows. Prompts sent one after another (a queue draining, a script, an agent messaging
+    /// the chat) each run as a turn of their own, with the chat idle for a few milliseconds between
+    /// them: a chat filled with 2,000 short turns changed ``isRunning`` 26 times a second for 150 s
+    /// and ran 16% of that time, so Stop came and went with every turn and was mostly gone while rows
+    /// kept arriving (Aziz, 2026-12-05: "the stop button in the composer bar blinks a lot").
+    /// A turn that ends stays "running" here for ``runningHoldTime`` when the queue has a prompt to
+    /// run next, or when it began that soon after the turn before it ended; a turn on its own ends
+    /// at once.
+    public private(set) var isRunningSteady = false
+    /// How long a turn's end waits for the next turn of a back-to-back run.
+    public static let runningHoldTime: Duration = .milliseconds(750)
+    @ObservationIgnored private var wasRunning = false
+    @ObservationIgnored private var lastTurnEnd: ContinuousClock.Instant?
+    /// The running turn began within ``runningHoldTime`` of the end of the one before it.
+    @ObservationIgnored private var runsBackToBack = false
+    @ObservationIgnored private var runningHold: Task<Void, Never>?
+
+    /// `CMUX_MOBILE_CHAT_RUNNING_HOLD=0` (DEBUG): no hold, for the scroll bench's count of the send
+    /// button's changes without it.
+    private static let holdsRunning: Bool = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RUNNING_HOLD"] != "0"
+        #else
+        return true
+        #endif
+    }()
+
+    private func steadyRunning(_ running: Bool) {
+        defer { wasRunning = running }
+        if running {
+            runningHold?.cancel()
+            runningHold = nil
+            if !wasRunning { runsBackToBack = lastTurnEnd.map { $0.duration(to: .now) < Self.runningHoldTime } ?? false }
+            assign(\.isRunningSteady, true)
+            return
+        }
+        guard wasRunning else { return }
+        lastTurnEnd = .now
+        guard isRunningSteady, Self.holdsRunning, runsBackToBack || (!queue.isEmpty && !queuePaused) else {
+            assign(\.isRunningSteady, false)
+            return
+        }
+        runningHold = Task { [weak self] in
+            try? await Task.sleep(for: Self.runningHoldTime)
+            guard !Task.isCancelled, let self else { return }
+            self.runningHold = nil
+            if !self.isRunning { self.isRunningSteady = false }
+        }
+    }
+
     /// The first turn's prompt (the title of an untitled chat).
     public private(set) var firstPrompt: String?
     /// An edit by the agent in any turn ("Agent Edits").
@@ -501,6 +550,7 @@ public final class AgentChatStore {
         let last = turns.last
         assign(\.hasTurns, !turns.isEmpty)
         assign(\.isRunning, last?.status == .running)
+        steadyRunning(isRunning)
         assign(\.firstPrompt, spilledFirstPrompt ?? turns.first?.prompt)
         assign(\.pendingPermission, last.flatMap(Self.openPermission))
         assign(\.pendingQuestion, last.flatMap(Self.openQuestion))
@@ -625,7 +675,7 @@ public final class AgentChatStore {
         guard !text.isEmpty || !attachments.isEmpty else { return }
         clientError = nil
         if denyingPermission, let permission = pendingPermission {
-            let options = permission.request.phoneOptions
+            let options = permission.request.options
             let deny = options.first { $0.kind == .rejectOnce } ?? options.first { !$0.isAllow }
             respond(to: permission.request, option: deny)
         }
@@ -1146,6 +1196,15 @@ public final class AgentChatStore {
             }
             guard promptedTurnID == turnId else { return }
             mutateTurn(turnId) { $0.incoming = incoming }
+        case .backgroundEnd(let turnId, let end):
+            // acpmux's words to the agent, not the person's: no bubble and no card (an incoming
+            // with no message draws no prompt row; Copy as Sent keeps them), the turn's line instead.
+            guard promptedTurnID == turnId else { return }
+            mutateTurn(turnId) { turn in
+                turn.backgroundEnd = end
+                turn.incoming = AgentIncoming(messages: [], raw: turn.prompt)
+                turn.prompt = ""
+            }
         case .promptSeq(let turnId, let seq):
             promptSeqs[turnId] = seq
         case .bookmarks(let seqs):
@@ -1254,8 +1313,7 @@ public final class AgentChatStore {
             self.models = models
             currentModelID = current
         case .modesAvailable(let modes, let current):
-            offeredModes = modes
-            self.modes = ACPMode.phoneChoices(modes, current: current, fullAccess: fullAccess)
+            self.modes = modes
             currentModeID = current
         case .newChatPicker(let harness, let loading):
             if newChatHarness != harness { newChatHarness = harness }
@@ -1282,11 +1340,6 @@ public final class AgentChatStore {
             openGap(before: beforeTurnID)
         case .gapPage(let events, let done):
             fillGap(events, done: done)
-        case .fullAccess(let on):
-            fullAccess = on
-            // The refusal said Full access was off; a connection that says it is on ends it.
-            if on, clientError == Self.fullAccessOffNotice || clientError == Self.fullAccessOffPromptNotice { clientError = nil }
-            modes = ACPMode.phoneChoices(offeredModes, current: currentModeID, fullAccess: on)
         case .status(let status):
             summary.status = status
             if status != .disconnected, wantsBookmarks { loadBookmarks() }
@@ -1338,6 +1391,8 @@ public final class AgentChatStore {
             inSpilledTurn = false
             markReplayed()
             lastChangeWasReplay = true
+        case .together(let events):
+            for event in events { applyEvent(event) }
 
         case .subagentUpdate(let id, let update):
             guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }
@@ -1548,7 +1603,7 @@ public final class AgentChatStore {
             inSpilledTurn = spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
             return inSpilledTurn
         case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _), .turnSeq(let turnId, _),
-             .promptSeq(let turnId, _), .promptFrom(let turnId, _):
+             .promptSeq(let turnId, _), .promptFrom(let turnId, _), .backgroundEnd(let turnId, _):
             return spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
         case .update:
             return inSpilledTurn
@@ -1614,6 +1669,9 @@ public final class AgentChatStore {
         guard !boundsOffScreen else { return }
         boundsOffScreen = true
         memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressureOffScreen() }
+        // The turns the source held at open were applied in init, before this bound: they spill
+        // now, as a batch that arrived after it did.
+        spillIfOffScreen()
     }
 
     /// The on-screen window (`ChatTranscriptList.spillIfResting`), for a chat no list shows.
@@ -2275,7 +2333,6 @@ public final class AgentChatStore {
             availableCommands = commands
         case .currentMode(let mode):
             currentModeID = mode
-            modes = ACPMode.phoneChoices(offeredModes, current: mode, fullAccess: fullAccess)
         case .configOptions(let options):
             configOptions = options
         case .usage(let used, let size):

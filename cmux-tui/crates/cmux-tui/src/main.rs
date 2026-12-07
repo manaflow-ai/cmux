@@ -1183,12 +1183,9 @@ fn build_stamp() -> cmux_tui_core::server::BuildStamp {
         .and_then(|time| time.trim().parse().ok())
         .unwrap_or(build_time);
     cmux_tui_core::server::BuildStamp::new(
-        // `or` before the filter: a set but empty CMUX_TUI_BUILD_COMMIT hides
-        // CMUX_MUX_BUILD_COMMIT (no stamp), as before the stamp moved here.
-        option_env!("CMUX_TUI_BUILD_COMMIT")
-            .or(option_env!("CMUX_MUX_BUILD_COMMIT"))
-            .filter(|commit| !commit.is_empty()),
-        option_env!("CMUX_TUI_GHOSTTY_COMMIT"),
+        // Installed by the binary (build_identity::install_stamps).
+        build_identity::commit(),
+        build_identity::stamps().ghostty_commit,
     )
     .with_build_time(build_time)
 }
@@ -2022,7 +2019,7 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
     }
     let args = || std::env::args().skip(1).collect::<Vec<_>>();
     Some(match name {
-        "cmux-browser-host" => low_byte(cmux_browser_host::cli::run(args())),
+        "cmux-browser-host" => low_byte(build_identity::run_browser_host(args())),
         "cmux-app-host" => low_byte(cmux_app_host::entry::run(&args())),
         // A panic in the plugin still ends its process here, where panics
         // unwind: `cli::run` installs that hook (its own build is panic=abort).
