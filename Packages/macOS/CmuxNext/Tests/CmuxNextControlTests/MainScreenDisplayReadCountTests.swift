@@ -4,13 +4,15 @@ import Foundation
 import QuartzCore
 import Testing
 
-/// A screen frame scheduler does not ask the Window Server for the main screen on every client activation.
+/// A screen frame scheduler finds its display from what AppKit keeps in the app, and keeps its link while that
+/// display stays.
 ///
-/// `NSScreen.main` is a synchronous Window Server round trip (`_NSApplicationWindowsAllowedOnSpace` ->
-/// `SLSWindowServerClientSpaceCopyOwners`). `FrameScheduler.activate` read it on every activation while its link was
-/// paused, which is every `FrameBatchQueue.enqueue` of an otherwise idle app: 57 of 3,133 main-thread samples and
-/// 11 stalls of 51 to 526 ms in a 1,451-workspace NIGHTLY (84804ba3201f, 2026-12-06). These tests count the reads
-/// through ``MainScreenDisplay``'s `read` seam; none of them times anything.
+/// `FrameScheduler.activate` read `NSScreen.main` on every activation while its link was paused, which is every
+/// `FrameBatchQueue.enqueue` of an otherwise idle app. With two displays that read is a synchronous Window Server
+/// round trip (`_NSApplicationWindowsAllowedOnSpace` -> `SLSWindowServerClientSpaceCopyOwners`): 57 of 3,133
+/// main-thread samples and 11 stalls of 51 to 526 ms in a 1,451-workspace NIGHTLY (84804ba3201f, 2026-12-06).
+/// ``MainScreenDisplay`` has no seam that asks the Window Server: these tests count what it does ask (the key
+/// window's display, the connected displays) and the links made; none of them times anything.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct MainScreenDisplayReadCountTests {
     @MainActor
     private final class Link: FrameLink {
@@ -23,12 +25,21 @@ import Testing
     private final class World {
         /// The display of the key window's screen; nil: the app has no key window.
         var keyWindowDisplay: CGDirectDisplayID?
-        /// What `NSScreen.main` answers.
-        var mainScreen: CGDirectDisplayID? = 7
+        /// The connected displays, the primary first.
+        var displays: [CGDirectDisplayID] = [1, 7, 9]
         var now: CFTimeInterval = 500
+        private(set) var keyWindowAsks = 0
+        private(set) var displayListAsks = 0
         private(set) var links: [Link] = []
-        lazy var main = MainScreenDisplay(keyWindowDisplay: { [unowned self] in self.keyWindowDisplay },
-                                          mediaTime: { [unowned self] in self.now }, read: { [unowned self] in self.mainScreen })
+        lazy var main = MainScreenDisplay(
+            keyWindowDisplay: { [unowned self] in
+                self.keyWindowAsks += 1
+                return self.keyWindowDisplay
+            },
+            displays: { [unowned self] in
+                self.displayListAsks += 1
+                return self.displays
+            })
         lazy var scheduler = FrameScheduler.testing(mediaTime: { [unowned self] in self.now }, mainDisplay: main) { [unowned self] _ in
             let link = Link()
             self.links.append(link)
@@ -36,12 +47,12 @@ import Testing
         }
         lazy var client = FrameClient(owner: "batch", on: scheduler) { _ in true }
 
-        /// `count` activations of an idle scheduler, `step` seconds apart: what each `FrameBatchQueue.enqueue` of an
-        /// idle app does (activate, one frame, idle again with the link paused and kept).
-        func bursts(_ count: Int, step: CFTimeInterval = 1e-6) {
+        /// `count` activations of an idle scheduler: what each `FrameBatchQueue.enqueue` of an idle app does
+        /// (activate, one frame, idle again with the link paused and kept).
+        func bursts(_ count: Int) {
             for _ in 0..<count {
                 client.activate()
-                now += step
+                now += 1.0 / 120
                 scheduler.frameDidFire(timestamp: now, refreshInterval: 1.0 / 120)
                 client.deactivate()
             }
@@ -49,25 +60,28 @@ import Testing
     }
 
     @Test(arguments: [200, 2_000])
-    func withAKeyWindowNoActivationAsksTheWindowServer(activations: Int) {
+    func withAKeyWindowAnActivationReadsOnlyThatWindowsDisplay(activations: Int) {
         let world = World()
         world.keyWindowDisplay = 7
         world.bursts(activations)
-        // Before: one `NSScreen.main` read per activation after the first (`activations - 1`).
-        #expect(world.main.reads == 0, "\(activations) activations read NSScreen.main \(world.main.reads) times")
+        // One read of the key window's display per activation (a value kept on the window), and nothing else:
+        // before, each activation after the first read `NSScreen.main`.
+        #expect(world.keyWindowAsks == activations, "\(world.keyWindowAsks) reads of the key window's display")
+        #expect(world.displayListAsks == 0, "the display list is not read while a window is key: \(world.displayListAsks)")
         #expect(world.links.count == 1, "the paused link is kept: \(world.links.count) links made")
     }
 
     @Test(arguments: [200, 2_000])
-    func withNoKeyWindowActivationsAskOncePerAgeLimit(activations: Int) {
+    func inTheBackgroundTheLinkStaysOnTheDisplayOfTheLastKeyWindow(activations: Int) {
         let world = World()
+        world.keyWindowDisplay = 9
+        world.bursts(10)
+        // The app goes to the background: no key window. The link stays where the app's window is.
+        world.keyWindowDisplay = nil
         world.bursts(activations)
-        #expect(world.main.reads == 1, "\(activations) activations inside the age limit read NSScreen.main \(world.main.reads) times")
-        // One read per age limit however many activations fall in it: 3 more limits are 2 or 3 more reads (each
-        // read comes with the first activation past the limit, so the third can fall just after the last one).
-        world.bursts(activations, step: 3 * MainScreenDisplay.agelessLimit / Double(activations))
-        #expect((2...3).contains(world.main.reads - 1), "3 age limits of activations: \(world.main.reads - 1) more reads")
-        #expect(world.links.count == 1, "the main screen stayed: \(world.links.count) links made")
+        #expect(world.main.id == 9)
+        #expect(world.links.count == 1, "no link is made while the display stays: \(world.links.count)")
+        #expect(world.displayListAsks == activations + 1, "one read of the display list per activation: \(world.displayListAsks)")
     }
 
     @Test func theLinkFollowsTheKeyWindowToAnotherDisplay() {
@@ -78,26 +92,24 @@ import Testing
         world.bursts(50)
         #expect(world.links.count == 2, "a link for the key window's new display: \(world.links.count)")
         #expect(world.links.first?.invalidated == true, "the old display's link is invalidated")
-        #expect(world.main.reads == 0)
     }
 
-    @Test func theLinkFollowsTheMainScreenOfABackgroundApp() {
+    @Test func aDisconnectedDisplayIsLeftForTheFirstScreen() {
         let world = World()
-        world.bursts(50)
-        // The person moves to another display in another app: nothing is posted here; the age limit finds it.
-        world.mainScreen = 9
-        world.bursts(50)
-        #expect(world.links.count == 1, "inside the age limit the kept answer stands")
-        world.now += MainScreenDisplay.agelessLimit
-        world.bursts(50)
-        #expect(world.links.count == 2, "a link for the new main display: \(world.links.count)")
-        #expect(world.main.reads == 2)
+        world.keyWindowDisplay = 9
+        world.bursts(5)
+        world.keyWindowDisplay = nil
+        world.displays = [1, 7]
+        world.bursts(5)
+        #expect(world.main.id == 1, "the last key window's display is gone: the first screen")
+        #expect(world.links.count == 2)
+        #expect(world.links.first?.invalidated == true)
     }
 
-    @Test func noScreenIsKeptToo() {
+    @Test func beforeAnyKeyWindowTheDisplayIsTheFirstScreen() {
         let world = World()
-        world.mainScreen = nil
-        for _ in 0..<100 { #expect(world.main.id == nil) }
-        #expect(world.main.reads == 1, "a headless launch does not ask on every read: \(world.main.reads)")
+        #expect(world.main.id == 1)
+        world.displays = []
+        #expect(world.main.id == nil, "a headless launch has no display")
     }
 }
