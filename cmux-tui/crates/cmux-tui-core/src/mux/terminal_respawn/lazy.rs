@@ -97,7 +97,7 @@ impl Mux {
     /// Whether the agent roster saw an agent at work in `public_id` when it
     /// was lost at `lost_at_ms` ([`super::prefill::AgentAtLoss`]).
     #[cfg(any(unix, windows))]
-    pub(super) fn agent_was_at_work_at_loss(
+    pub(in crate::mux) fn agent_was_at_work_at_loss(
         &self,
         public_id: &TerminalPublicId,
         lost_at_ms: u64,
