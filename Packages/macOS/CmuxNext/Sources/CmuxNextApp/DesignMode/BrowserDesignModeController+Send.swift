@@ -57,7 +57,9 @@ extension BrowserDesignModeController {
             }
             let ok = await deliver(cards, crops: crops, to: target, url: page.state.url, key: key)
             if !ok { notice(strings.sendTargetFailed, key) }
-            await page.finishDesignModeSend(ok)
+            // Only the picks sent leave the page: one added while this ran waits for the next Send.
+            let sent = selectors(of: cards.map(\.id), key: key)
+            await page.finishDesignModeSend(ok, selectors: sent)
         }
     }
 
@@ -95,12 +97,12 @@ extension BrowserDesignModeController {
     /// The picks as text for a terminal or Chief: the page, then per pick its number, comment,
     /// selector and files. Control characters are dropped, so page text cannot end a terminal's paste.
     static func plainText(_ cards: [BrowserDesignModeCard], url: URL?, files: [String: [URL]]) -> String {
-        var lines = ["Annotations on " + (url?.absoluteString ?? "this page") + ":"]
+        var lines = ["Annotations on " + PaneSendTargets.oneLine(url?.absoluteString ?? "this page") + ":"]
         for card in cards {
             let comment = card.comment.isEmpty ? (card.quote.isEmpty ? card.name : card.quote) : card.comment
             lines.append("\(card.number). " + PaneSendTargets.oneLine(comment))
             if !card.selector.isEmpty { lines.append("   " + PaneSendTargets.oneLine(card.selector)) }
-            for file in files[card.id] ?? [] { lines.append("   " + file.path) }
+            for file in files[card.id] ?? [] { lines.append("   " + PaneSendTargets.oneLine(file.path)) }
         }
         return lines.joined(separator: "\n")
     }

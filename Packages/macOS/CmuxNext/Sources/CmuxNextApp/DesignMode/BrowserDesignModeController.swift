@@ -83,7 +83,7 @@ final class BrowserDesignModeController {
         if let request = BrowserDesignModeCards.sendRequest(message) {
             switch request {
             case .targets: offerTargets(on: page, key: key, force: true)
-            case .send(let target): send(tracker.all, to: target, page: page, key: key)
+            case .send(let target): send(unsent(tracker.all, page: page), to: target, page: page, key: key)
             }
             return
         }
@@ -100,6 +100,22 @@ final class BrowserDesignModeController {
             if case .sendToHome(let text) = BrowserDesignModeDelivery(card, homeShown: shownHome != nil, agentChat: false) {
                 services.registry.perform("home.sendMessage", invocation: ActionInvocation(arguments: ["text": .string(text)]))
             }
+        }
+    }
+
+    /// The page selectors of card `ids` on tab `key` (the picks a send took, so only they leave the page).
+    func selectors(of ids: [String], key: String) -> [String] {
+        ids.compactMap { cards[key]?.selector(of: $0) }
+    }
+
+    /// The picks Send takes: not one that went out as a comment thread, nor a gallery variation that
+    /// went to Home when it was picked.
+    private func unsent(_ all: [BrowserDesignModeCard], page: any BrowserTab) -> [BrowserDesignModeCard] {
+        let homeShown = HomeNativeTranscriptView.shown(in: page.contentView.window).map(\.canAttach) ?? false
+        return all.filter { card in
+            guard threads.threads[card.id] == nil else { return false }
+            if case .sendToHome = BrowserDesignModeDelivery(card, homeShown: homeShown, agentChat: false) { return false }
+            return true
         }
     }
 

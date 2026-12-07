@@ -83,20 +83,24 @@ final class ViewerSendPageProvider: PageProvider {
     }
 
     /// The annotations as text for a terminal or Chief: per annotation its number, comment, quote and
-    /// lines (a file's, or a diff file's on its side). Control characters are dropped, so file text cannot end a terminal's paste.
+    /// place (its own file's path and lines: a diff's annotations span files). Every field is one line
+    /// with no control characters; a terminal gets the whole as one line (``PaneSendTargets/terminalLine(_:)``).
     static func plainText(_ annotations: [JSONValue]) -> String {
-        let path = annotations.first?["where"]?["path"]?.stringValue ?? "this file"
-        var lines = ["Annotations on " + path + ":"]
+        var lines = ["Annotations:"]
         for (index, annotation) in annotations.enumerated() {
             let quote = PaneSendTargets.oneLine(annotation["text"]?.stringValue ?? "")
             let comment = PaneSendTargets.oneLine(annotation["annotation"]?.stringValue ?? "")
             let number = annotation["number"]?.intValue ?? index + 1
-            lines.append("\(number). " + (comment.isEmpty ? quote : comment))
-            if !comment.isEmpty, !quote.isEmpty { lines.append("   > " + quote) }
+            lines.append("\(number). " + (comment.isEmpty ? "\u{201C}\(quote)\u{201D}" : comment))
+            if !comment.isEmpty, !quote.isEmpty { lines.append("   \u{201C}\(quote)\u{201D}") }
             let place = annotation["where"]
+            let path = PaneSendTargets.oneLine(place?["path"]?.stringValue ?? "")
+            guard !path.isEmpty else { continue }
             if let start = place?["startLine"]?.intValue {
                 let end = place?["endLine"]?.intValue ?? start
                 lines.append("   " + path + ":" + (end > start ? "\(start)-\(end)" : "\(start)"))
+            } else {
+                lines.append("   " + path)
             }
         }
         return lines.joined(separator: "\n")

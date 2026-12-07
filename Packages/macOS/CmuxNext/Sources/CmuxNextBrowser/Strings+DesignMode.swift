@@ -127,7 +127,7 @@ public nonisolated struct BrowserDesignModeStrings: Sendable {
 
     /// The browser's notice when the chosen target could not take the picks.
     public var sendTargetFailed: String {
-        String(localized: "browser.designMode.sendTargetFailed", defaultValue: "Could not send the annotations there.", bundle: .localizedModule)
+        String(localized: "browser.designMode.sendTargetFailed", defaultValue: "That pane did not take the annotations", bundle: .localizedModule)
     }
 
     /// The right-click menu's row that opens the element's comment bubble.

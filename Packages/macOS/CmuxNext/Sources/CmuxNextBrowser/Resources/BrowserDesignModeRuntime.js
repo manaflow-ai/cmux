@@ -3807,10 +3807,15 @@
       return applySendTargets(value);
     },
 
-    // The app delivered (`ok`) the picks a `send_all` asked for: they leave the page.
-    sendFinished(ok) {
+    // The app delivered (`ok`) the picks a `send_all` asked for: the ones at `selectors` leave the
+    // page; a pick added while the send ran stays for the next Send.
+    sendFinished(ok, selectors) {
       if (ok !== true) return snapshot();
-      return clearSelection();
+      if (!Array.isArray(selectors)) return clearSelection();
+      for (const selector of selectors) {
+        if (typeof selector === "string") removeSelectionAt(selectionIndex(selector));
+      }
+      return snapshot();
     },
 
     // Whether Command-Return sends a pick to the agent as a comment thread (the app's chat keeps them).

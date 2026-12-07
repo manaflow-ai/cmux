@@ -26,9 +26,9 @@ export const diffAnnotations = createViewerAnnotationStore<DiffAnnotation, strin
 const kept = new Map<string, DiffAnnotation[]>();
 let shown: string | undefined;
 const publish = () => diffAnnotations.receive({ annotations: shown ? (kept.get(shown) ?? []) : [] }, shown);
-const edit = (next: (list: DiffAnnotation[]) => DiffAnnotation[]) => {
-  if (!shown) return;
-  kept.set(shown, next(kept.get(shown) ?? []));
+const edit = (next: (list: DiffAnnotation[]) => DiffAnnotation[], root = shown) => {
+  if (!root) return;
+  kept.set(root, next(kept.get(root) ?? []));
   queueMicrotask(publish);
 };
 
@@ -63,13 +63,15 @@ export async function sendDiffAnnotations(
   annotations: readonly DiffAnnotation[],
 ): Promise<boolean> {
   if (!page) return false;
+  // The repository that sent: another may show by the time the host answers.
+  const root = shown;
   const ok = await page.call(DIFF_PAGE_SEND_ALL_OP, { ...(target ? { target } : {}), annotations }).then(
     () => true,
     () => false,
   );
   if (ok) {
     const sent = new Set(annotations.map((item) => item.id));
-    edit((list) => list.filter((item) => !sent.has(item.id)));
+    edit((list) => list.filter((item) => !sent.has(item.id)), root);
   }
   return ok;
 }

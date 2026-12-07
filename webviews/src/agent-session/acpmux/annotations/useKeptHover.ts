@@ -40,9 +40,11 @@ export function useKeptHover(anchor: HTMLElement | null) {
       if (!kept.current || !target || anchor.contains(target) || card.current?.contains(target)) return;
       close();
     };
+    // Escape closes the list; it stops there only when the list was kept open, so over a hovered list
+    // it still reaches the composer (stopping the agent).
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      event.stopPropagation();
+      if (kept.current) event.stopPropagation();
       close();
     };
     doc.addEventListener("pointerdown", outside, true);

@@ -645,7 +645,10 @@ test("the page world's probe names the element's React components, bounded", () 
 // Send (Lucas, 2026-12-06: "a send button, which is Cmd Enter as a shortcut to send, and ... a caret
 // which allows us to decide where to send it to (which pane)"). Picks wait on the page; Send asks the
 // app to deliver them all to one target, and they leave only when the app says they went.
-type SendApi = Api & { setSendTargets(value: unknown): number; sendFinished(ok: boolean): Snapshot };
+type SendApi = Api & {
+  setSendTargets(value: unknown): number;
+  sendFinished(ok: boolean, selectors?: string[]): Snapshot;
+};
 const sendApi = () => api as unknown as SendApi;
 const targets = {
   targets: [
@@ -690,6 +693,23 @@ test("Send asks for the default target with every pick; the picks stay until the
   sendApi().sendFinished(true);
   expect(api.snapshot().selections.length).toBe(0);
   expect(count()).toBe("0");
+});
+
+test("only the picks the app sent leave the page: one added while the send ran stays", () => {
+  sendApi().setSendTargets(targets);
+  click("h1");
+  type("Bigger");
+  key("Enter");
+  press(sendButton());
+  const sent = api.snapshot().selections.map((selection) => selection.selector);
+  // A pick added while the app delivers the first.
+  click("p.lede");
+  key("Enter");
+  expect(api.snapshot().selections.length).toBe(2);
+  sendApi().sendFinished(true, sent);
+  expect(api.snapshot().selections.map((selection) => selection.selector)).not.toEqual(expect.arrayContaining(sent));
+  expect(api.snapshot().selections.length).toBe(1);
+  expect(count()).toBe("1");
 });
 
 test("a page's own Command-Return never sends: only a real key or the button does", () => {
