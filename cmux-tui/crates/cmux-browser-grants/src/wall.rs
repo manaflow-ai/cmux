@@ -149,6 +149,9 @@ impl WallChip {
         format!("{}: {}", self.title(), labels.join(", "))
     }
 
+    /// The checkbox beside the choices, when offered.
+    pub const REMEMBER_LABEL: &'static str = "Remember for this workspace";
+
     /// Whether "Remember for this workspace" is offered.
     pub fn offers_remember(&self) -> bool {
         self.workspace.is_some()
@@ -185,6 +188,22 @@ impl WallChip {
             granted_via: "chip",
         })
     }
+}
+
+/// The page a browser host's lease refusal names, when the refusal is for
+/// want of a lease (`cmux-browser-host` `gate/lease_tiers.rs`: "<method>:
+/// <url> is blocked: <site> is not lent to this session ..." or "... is lent
+/// to this session for read only; ..."). Any other refusal is `None`: a
+/// blocked domain or a bad URL is no sign-in wall.
+pub fn lease_refused_url(error: &str) -> Option<&str> {
+    let (head, reason) = error.split_once(" is blocked: ")?;
+    if !(reason.contains(" is not lent to this session")
+        || reason.contains(" is lent to this session for "))
+    {
+        return None;
+    }
+    let url = head.rsplit_once(": ").map_or(head, |(_, url)| url).trim();
+    (url.starts_with("http://") || url.starts_with("https://")).then_some(url)
 }
 
 /// "Once": which walls a session was already asked about. A chip answered

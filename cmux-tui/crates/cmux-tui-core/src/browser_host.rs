@@ -56,6 +56,11 @@ pub fn socket_path_for(daemon_socket: &Path) -> PathBuf {
     cmux_tui_platform::browser_host_socket::for_daemon(daemon_socket)
 }
 
+/// The agent socket beside a host's provider socket.
+pub(crate) fn agent_socket_beside(provider_socket: &Path) -> PathBuf {
+    provider_socket.with_file_name(SOCKET_FILE)
+}
+
 /// The `CMUX_BROWSER_HOST_SOCKET` entry for the terminals of the daemon on
 /// `daemon_socket` (the path only), when that daemon runs a host: only then
 /// does the daemon own the socket, and a client there must not start a host
@@ -220,6 +225,15 @@ impl BrowserHostSupervisor {
     pub(crate) fn running_pid(&self) -> Option<u32> {
         match &*lock(&self.inner.state) {
             State::Running(running) => Some(running.pid),
+            State::Idle => None,
+        }
+    }
+
+    /// The running host's credentials, never starting one (a host that does
+    /// not run has no session to hand anything).
+    pub(crate) fn running_credentials(&self) -> Option<ProviderCredentials> {
+        match &*lock(&self.inner.state) {
+            State::Running(running) => Some(running.credentials.clone()),
             State::Idle => None,
         }
     }

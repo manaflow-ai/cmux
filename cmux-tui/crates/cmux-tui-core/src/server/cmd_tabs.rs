@@ -15,13 +15,11 @@ use super::conversation_tabs_wire;
 use super::frontend_browser_history;
 use super::optional_surface_size;
 use super::pane_tab_group_json;
-use super::resolve_tab_refs;
 use super::split_tab;
 use super::tab_column;
 use super::tab_create_wire;
 use super::tab_drag_outcome_json;
 use super::tab_group_outcome_json;
-use super::validate_client_transaction;
 use super::{get_surface, get_surface_without_start};
 use crate::Actor;
 use crate::Mux;
@@ -572,4 +570,33 @@ pub(super) fn surface_placement(
             .map(|workspace| workspace.id);
         (workspace, pane)
     })
+}
+
+pub(super) fn resolve_tab_refs(mux: &Mux, refs: &[TabRef]) -> anyhow::Result<Vec<SurfaceId>> {
+    mux.with_state(|state| {
+        refs.iter()
+            .map(|reference| match reference {
+                TabRef::Surface(surface) => Ok(*surface),
+                TabRef::Public(id) => state
+                    .resource_indexes
+                    .tabs
+                    .iter()
+                    .find_map(|(tab, surface)| (tab.as_str() == id).then_some(*surface))
+                    .ok_or_else(|| anyhow::anyhow!("unknown tab {id}")),
+            })
+            .collect()
+    })
+}
+
+/// A client transaction id: opaque, 1-128 printable ASCII characters.
+pub(super) fn validate_client_transaction(transaction: Option<&str>) -> anyhow::Result<()> {
+    if let Some(transaction) = transaction {
+        anyhow::ensure!(
+            !transaction.is_empty()
+                && transaction.len() <= 128
+                && transaction.bytes().all(|byte| byte.is_ascii_graphic()),
+            "bad request: transaction must be 1-128 printable ASCII characters"
+        );
+    }
+    Ok(())
 }

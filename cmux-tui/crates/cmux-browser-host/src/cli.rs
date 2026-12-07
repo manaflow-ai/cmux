@@ -277,6 +277,9 @@ fn serve_command(options: &Options) -> i32 {
             }
         }
     }
+    if let Some(secret) = &secret {
+        host = host.with_grant_proof(crate::provider::ProviderSecret::new(secret.clone()));
+    }
     let host = Arc::new(host);
     // The app's provider link is connected (its driver is in the slot and open).
     let provider_open = {
