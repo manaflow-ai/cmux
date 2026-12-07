@@ -790,3 +790,86 @@ fn agent_events_name_the_tab_a_reopened_terminal_shows_in() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].surface, view, "list-agents and agent-changed name one surface");
 }
+
+fn relaunch_agent(mux: &Mux, terminal_id: &TerminalPublicId) -> Option<(String, String)> {
+    let registry = mux.workspace_registry.lock().unwrap();
+    let host_terminal_id = registry.terminal_host_id(terminal_id).unwrap().unwrap();
+    registry
+        .terminal_relaunch_record(&host_terminal_id)
+        .unwrap()
+        .and_then(|record| record.agent)
+}
+
+/// A Claude `SessionEnd` with reason `other` is the CLI losing its
+/// terminal (a kill, a crash, a host loss): the session is the one to
+/// resume, so its relaunch record stays. Only the person ending the
+/// session (`prompt_input_exit`, `logout`) forgets it. On 2026-12-07 a
+/// killed host ended 432 terminals, and the three agents whose end reached
+/// the daemon came back with no resume command.
+#[test]
+fn a_session_end_from_a_lost_terminal_keeps_the_resume_record() {
+    let mux = test_mux();
+    let mut key = 0;
+    let mut run = |terminal_id: &TerminalPublicId, event: &str, native: Value| {
+        key += 1;
+        mux.append_journal_ingress(&claude_hook(terminal_id, event, native), "test", &format!("hook-{key}"))
+            .unwrap();
+    };
+    let lost = mux.new_workspace(None, None).unwrap().terminal_public_id().cloned().unwrap();
+    let session = "5e1d0c3a-1b2c-4d5e-8f90-a1b2c3d4e5f6";
+    run(&lost, "SessionStart", serde_json::json!({"session_id": session, "source": "startup"}));
+    run(&lost, "UserPromptSubmit", serde_json::json!({"session_id": session}));
+    run(&lost, "SessionEnd", serde_json::json!({"session_id": session, "reason": "other"}));
+    settled(&mux);
+    assert_eq!(relaunch_agent(&mux, &lost), Some(("claude".into(), session.into())));
+
+    let exited = mux.new_workspace(None, None).unwrap().terminal_public_id().cloned().unwrap();
+    let session = "6f2e1d4b-2c3d-4e5f-9a01-b2c3d4e5f6a7";
+    run(&exited, "SessionStart", serde_json::json!({"session_id": session, "source": "startup"}));
+    settled(&mux);
+    assert_eq!(relaunch_agent(&mux, &exited), Some(("claude".into(), session.into())));
+    run(&exited, "SessionEnd", serde_json::json!({"session_id": session, "reason": "prompt_input_exit"}));
+    settled(&mux);
+    assert_eq!(relaunch_agent(&mux, &exited), None, "the person ended it: nothing to resume");
+}
+
+/// `claude --resume` through a wrapper that forks, `--fork-session`,
+/// `/resume` and `/clear` move the terminal's agent to a new session id,
+/// often with no `SessionEnd` before it. The new id takes the terminal and
+/// its relaunch record; a nested `claude -p` (a `startup`) does not. On
+/// 2026-12-07 a fork's id was ignored for four hours and the crash resume
+/// typed the session before it.
+#[test]
+fn the_session_a_resume_moves_to_takes_the_resume_record() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, None).unwrap();
+    let terminal_id = surface.terminal_public_id().cloned().unwrap();
+    let mut key = 0;
+    let mut run = |event: &str, native: Value| {
+        key += 1;
+        mux.append_journal_ingress(&claude_hook(&terminal_id, event, native), "test", &format!("hook-{key}"))
+            .unwrap();
+    };
+    let snapshot_session = || {
+        crate::resource_api::public_session_snapshot(&mux).unwrap()["agents"][0]["extra"]
+            ["agent_session_id"]
+            .clone()
+    };
+    let (first, forked, nested) = (
+        "7a3f2e5c-3d4e-4f60-8b12-c3d4e5f6a7b8",
+        "8b4a3f6d-4e5f-4071-9c23-d4e5f6a7b8c9",
+        "9c5b4a7e-5f60-4182-8d34-e5f6a7b8c9d0",
+    );
+    run("SessionStart", serde_json::json!({"session_id": first, "source": "startup"}));
+    run("UserPromptSubmit", serde_json::json!({"session_id": first}));
+    run("SessionStart", serde_json::json!({"session_id": forked, "source": "fork"}));
+    settled(&mux);
+    assert_eq!(relaunch_agent(&mux, &terminal_id), Some(("claude".into(), forked.into())));
+    assert_eq!(snapshot_session(), forked);
+
+    run("UserPromptSubmit", serde_json::json!({"session_id": forked}));
+    run("SessionStart", serde_json::json!({"session_id": nested, "source": "startup"}));
+    settled(&mux);
+    assert_eq!(relaunch_agent(&mux, &terminal_id), Some(("claude".into(), forked.into())));
+    assert_eq!(snapshot_session(), forked);
+}
