@@ -51,6 +51,7 @@ test("the answer lists sizes, the default, agents, limits, features and refusal 
   expect(Array.isArray(c.harnesses)).toBe(true); // filled by the machines that report their agents
   expect(c.caps.folderBytes).toBeGreaterThan(0);
   expect(c.features.capabilities).toBe(true);
+  expect(c.features.folderLink).toBe(false); // this computer's machines cannot mount a linked folder
   expect(c.refusalCodes).toContain("cloud_size_locked");
 });
 

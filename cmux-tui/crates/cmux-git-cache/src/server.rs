@@ -408,8 +408,11 @@ async fn passthrough(
 }
 
 /// `passthrough`, and with `tee` a copy of a 200 answer's bytes goes there as they stream by
-/// (the caller's pace is the slower of the two; the copy ends when the answer does or the
-/// caller hangs up).
+/// (the copy never slows the caller: when the mirror's writer falls 64 chunks behind, the copy
+/// stops there and the writer sees a short pack, which index-pack refuses, so nothing partial is
+/// kept; the copy also ends when the answer does or the caller hangs up). On a heavily loaded Mac,
+/// a writer that waited on the copy held the caller under 1 B/s for 60 s, and clones through the
+/// cache died `curl 28` while the same clone direct took 10 s.
 #[allow(clippy::too_many_arguments)]
 async fn forward(
     state: &State,
@@ -455,14 +458,19 @@ async fn forward(
     }
     let stats = state.stats.clone();
     let tee = tee.filter(|_| status == StatusCode::OK);
+    let behind = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stream = resp.bytes_stream().then(move |chunk| {
         let tee = tee.clone();
+        let behind = behind.clone();
         let stats = stats.clone();
         async move {
             if let Ok(bytes) = &chunk {
                 stats.upstream_bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-                if let Some(tee) = tee {
-                    let _ = tee.send(bytes.clone()).await;
+                if let Some(tee) = tee
+                    && !behind.load(Ordering::Relaxed)
+                    && tee.try_send(bytes.clone()).is_err()
+                {
+                    behind.store(true, Ordering::Relaxed);
                 }
             }
             chunk.map_err(std::io::Error::other)

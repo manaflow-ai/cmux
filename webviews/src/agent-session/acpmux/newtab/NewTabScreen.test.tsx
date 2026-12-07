@@ -6,6 +6,7 @@ import { noChat, session } from "../../../gallery/fixtures/acpmux";
 import { translateNewTab } from "./strings";
 import { ClosedList } from "./ClosedList";
 import { NewTabScreen } from "./NewTabScreen";
+import { pickedFolderPath } from "./launchRows";
 import { newProjectPrompt, takeProjectPreview } from "./newProject";
 import { CloudStartView } from "../CloudStartView";
 import { registerHarnessesPage } from "../harnesses/harnessesPage";
@@ -1694,6 +1695,59 @@ test("with Cloud picked, a folder clicked in the menu is the send's folder once 
   await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
   expect(clouded.length).toBe(1);
   expect(clouded[0]?.[2]).toBe("/work/scratch");
+});
+
+// v15: a folder typed as `~/…` in the folder menu ("Use ~/…") read on the chip, and the Cloud v2 chat started in no
+// folder: a Cloud start names only an absolute path, and the typed one was kept as typed.
+test("with Cloud v2 picked, a folder typed as ~/… is the send's folder under this Mac's home", async () => {
+  expect(pickedFolderPath("~/fun/proj", "/Users/me")).toBe("/Users/me/fun/proj");
+  expect(pickedFolderPath("~/fun/proj", undefined)).toBe("~/fun/proj");
+  expect(pickedFolderPath("/work/x", "/Users/me")).toBe("/work/x");
+  expect(pickedFolderPath("github:acme/app", "/Users/me")).toBe("github:acme/app");
+  const clouded: unknown[][] = [];
+  const granted: string[] = [];
+  const snapshot = noChat();
+  await act(async () =>
+    root!.render(
+      <NewTabScreen
+        snapshot={{ ...snapshot, catalog: [...snapshot.catalog, { id: "cloud-v2", name: "Cloud v2", models: [] }] }}
+        home="/Users/me"
+        template="default"
+        onAsk={() => {}}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+        environments
+        runMode={{ mode: "cloud", onMode: () => {} }}
+        onCloud={(...args) => (clouded.push(args), false)}
+        onProjectPicked={(cwd) => void granted.push(cwd)}
+      />,
+    ),
+  );
+  const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  await settle();
+  await act(async () => container.querySelector<HTMLButtonElement>('.nt-location [aria-label="Folder"]')!.click());
+  await settle();
+  const search = document.querySelector<HTMLInputElement>(".acpmux-folder-popover input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(search), "value")!.set!.call(search, "~/fun/proj");
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await settle();
+  const row = [...document.querySelectorAll<HTMLElement>('.acpmux-folder-popover [role="option"]')].find((option) =>
+    option.textContent?.includes("~/fun/proj"),
+  );
+  await act(async () => row!.click());
+  await settle();
+  expect(container.querySelector(".nt-location")?.textContent).toContain("proj");
+  await typePrompt("1+1");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+  expect(clouded.length).toBe(1);
+  expect(clouded[0]?.[2]).toBe("/Users/me/fun/proj");
+  expect(granted).toContain("/Users/me/fun/proj");
 });
 
 test("while a Cloud start is out the box takes no edits, and takes them again once it ends", async () => {

@@ -9,8 +9,7 @@ name: nightly golden compile
 # size-optimization settings and app-ffi-op-pin check (scripts/ci/nightly-golden-compile.sh), no web bundles, no
 # signing, no notarization, with the fleet compilation cache. It records the commit status
 # `nightly-golden/compile` and, on success, moves refs/golden/compile forward (scripts/ci/nightly_golden.py).
-# request-nightly-next.sh promotes only a commit with that status green, so a tip that does not compile is skipped,
-# never published broken. A failure alerts at once: an issue labelled nightly-fail-fast naming the error line and
+# A failure alerts at once: an issue labelled nightly-fail-fast naming the error line and
 # the merged PRs since the last golden commit (leo-workspace's nightly_fail_fast watcher puts it in the fleet
 # coordinator's inbox and on NOW).
 #
@@ -35,12 +34,16 @@ concurrency:
 permissions:
   contents: read
 
+# Every job loads the API call log (tests/test_ci_api_call_log_bootstrap.py); the value is ci.yml's.
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   compile:
     if: github.repository == 'manaflow-ai/cmux'
     name: golden Release compile
     # A side-lane Mac, not the nightly slot (glaeda admits only nightly jobs there): this compile never signs.
-    runs-on: ${{ vars.CI_SIDE_LANE_RUNNER }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-size-6c","cmux-mem-16g","cmux-warm-golden"]', github.run_id, github.run_attempt)) }}
     # Every run from the merge (12-04 23:48Z) to 02:51Z hit 45 min and was cancelled, so no commit got the status
     # and the promote held nightly-next at 8e1a9c60 while feat-cmux-next moved on. Run 47460318684: the op-pin
     # check 01:21-01:31, then 20 min waiting for an app FFI release (01:31-01:51), then the FFI build and the
@@ -50,6 +53,7 @@ jobs:
       contents: write # refs/golden/compile
       statuses: write # nightly-golden/compile
       issues: write # the nightly-fail-fast issue
+      actions: write # cmux-tui-tree-request.yml for this commit's tree (below)
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
@@ -85,3 +89,25 @@ jobs:
         env:
           RESULT: ${{ steps.compile.outcome }}
         run: python3 -I scripts/ci/nightly_golden.py record --sha "$BUILD_SHA" --result "$RESULT" --log "$RUNNER_TEMP/golden-compile.log"
+      # A green commit asks for its own cmux-tui tree through cmux-tui-tree-request.yml, which re-runs the commit's
+      # ended push run (a newer push can replace the tree workflow's pending run, so a green commit could lack a tree).
+      - name: Ask for the green commit's cmux-tui tree
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' }}
+        continue-on-error: true
+        run: gh workflow run cmux-tui-tree-request.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$BUILD_SHA"
+
+      # CI v2 warm affinity (cmuxterm-hq sched/warm.go, RFD 0106): this Mac's asker reports the marker, and the
+      # controller prefers the Mac whose kept golden tree is nearest the next job's commit (12 s at most).
+      - name: Mark the warm golden tree
+        if: ${{ steps.compile.outcome == 'success' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' }}
+        continue-on-error: true
+        env:
+          WARM_COMMIT: ${{ env.BUILD_SHA }}
+        run: |
+          set -euo pipefail
+          dir="${CMUX_CI_WARM_DIR:-/Users/Shared/cmux-ci/warm}"
+          mkdir -p "$dir"
+          tmp="$(mktemp "$dir/.golden.XXXXXX")"
+          printf '{"commit": "%s", "at": %s}\n' "$WARM_COMMIT" "$(date +%s)" > "$tmp"
+          chmod 644 "$tmp"
+          mv -f "$tmp" "$dir/golden.json"

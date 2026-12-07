@@ -1,3 +1,4 @@
+import CoreGraphics
 import OSLog
 
 /// A terminal shown again reports what it shows (``TerminalRevealReport``): to the log, to the delegate (the App's

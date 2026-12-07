@@ -3976,6 +3976,12 @@
           "command": "cmux terminal clear"
         },
         {
+          "id": "terminal.connectedDevices",
+          "title": "Connected Devices…",
+          "shortcut": null,
+          "command": null
+        },
+        {
           "id": "terminalCopy",
           "title": "Copy",
           "shortcut": "⌘C",
@@ -5730,12 +5736,6 @@
         {
           "id": "palette.browserToggleOmnibar",
           "title": "Toggle Omnibar",
-          "shortcut": null,
-          "command": null
-        },
-        {
-          "id": "toggleReactGrab",
-          "title": "Toggle React Grab",
           "shortcut": null,
           "command": null
         },

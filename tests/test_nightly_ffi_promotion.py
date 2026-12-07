@@ -58,5 +58,14 @@ class CheckOnlyTest(unittest.TestCase):
         self.assertEqual(run.returncode, 2)
 
 
+class TipPinDeepenTests(unittest.TestCase):
+    def test_a_shallow_checkout_deepens_only_its_own_commit(self) -> None:
+        """A whole-remote deepen fetches every branch: 40-64 min in the golden compile (2026-12-06)."""
+        lines = [l.strip() for l in SCRIPT.read_text(encoding="utf-8").splitlines() if "--deepen" in l and not l.strip().startswith("#")]
+        self.assertTrue(lines, "the tip-pin script no longer deepens a shallow checkout")
+        for line in lines:
+            self.assertRegex(line, r'--deepen=\d+ "\$remote" "\$\(git rev-parse "\$rev"\)"', line)
+
+
 if __name__ == "__main__":
     unittest.main()

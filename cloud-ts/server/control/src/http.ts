@@ -105,13 +105,26 @@ export function coreRoutes(control: Control): Routes {
         const promptId = await control.prompt(t.id, b.text ?? "", { content: b.content, steer: b.steer });
         return json({ ok: true, promptId });
       } catch (e) {
-        return json({ error: (e as Error).message }, 400);
+        return failed(e, 400);
       }
+    },
+    // The person is writing this chat's next prompt: a sleeping machine is woken now. Answered at once.
+    "POST /v1/threads/:id/wake": (req, rc) => {
+      const t = control.getThread(req.params.id!);
+      if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
+      return json({ ok: true, ...control.wakeThread(t.id) });
     },
     "POST /v1/threads/:id/cancel": (req, rc) => {
       const t = control.getThread(req.params.id!);
       if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
       control.cancel(t.id);
+      return json({ ok: true });
+    },
+    // Removes the chat and its log; its machine stays. A chat that is starting or running is stopped first.
+    "DELETE /v1/threads/:id": (req, rc) => {
+      const t = control.getThread(req.params.id!);
+      if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
+      if (control.deleteThread(t.id) === "running") return json({ error: "the chat is running; stop it first", code: "chat_running" }, 409);
       return json({ ok: true });
     },
   };

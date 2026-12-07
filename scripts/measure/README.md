@@ -89,6 +89,7 @@ actions, including doctor refusal and terminal MCP denial.
 | acpmux-watch-bytes | acpmux `hub/stream_tell_tests.rs` (cargo, Linux CI) | Bytes one acpmux watcher is sent while 20 chats stream and the list is read 60 times. |
 | download-bridge | `download-bridge.sh` on a fleet Mac or here | A big npm install (webviews' deps) cold and warm on this link, and the bytes a Mac gets per scheme: install there, sync back, or the download bridge's lazy read set (ask-70d77cbccc). |
 | typing | `webviews/bench/composer-typing.bench.ts` (load modes L0-L3, Chromium and WebKit) on Linux CI | Composer keydown-to-paint p95/p99 and key integrity under idle, stream, ten streaming documents and a 100k-row stream. |
+| codex-pool | `codex-pool.py --acpmux PATH` on a fleet Mac with Codex >= 0.174 (and `codex-shared-server-probe.py`, what a shared app-server gives each connection) | Codex chats as processes against threads of one shared app-server: RSS per idle chat, wake to resumed thread p50/p95, a live chat's turn p50/p95 beside N idle chats. |
 | mcp-fanout | `mcp-fanout.sh` (`mcp-fanout.py`) on a fleet Mac, any published app (`app=`) | MCP tool-server processes, RSS, idle CPU per kind at N open chats; first cmux tool call latency. |
 | pane-resize-drag | `webviews/bench/pane-resize-drag.bench.ts` (`ci.sh`) on Linux CI, Chromium and WebKit | Per-frame time of a divider drag beside a 200/700/2000-turn chat: p50, p95, max, frames over 50 ms, by drag, resume and settle. |
 | wallpaper_cost | `wallpaper-cost.sh` (`wallpaper-cost.py`) on a fleet Mac nobody uses (it moves the pointer) | A live wallpaper's app CPU %, GPU % and footprint against a painting, and idle, occluded, minimized and Low Power holds. |
@@ -392,7 +393,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `screen-share-ax-walk.swift` | Driver half of screen-share-ax-walk.sh: keys, menu picks, hover and click by identifier, and the window-down walk. | - | 2026-11-26 | active |
 | `screen-share-oom-sample.sh` | cmux#66083: one side instance takes Screen Sharing's palette and shift+cmd+s entry points, then every 60 s for `minutes=` reads `vmmap --summary` (footprint, tag 254 PartitionAlloc, the process's default malloc zone under CEF) and a 3 s `sample` of every thread (the allocating stack, whether main is wedged); stops past `stop_gb=`; keeps any new .ips. | cmux#66083 | 2026-11-29 | active |
 | `rift-eval.sh` | APFS clone workspaces vs git worktree for an agent's first green build. | - | 2026-11-11 | active |
-| `cloud-partial-hydrate.sh` | A Cloud checkout's time to first read with the rest downloading in the background (hot files, wants, kill and resume) against the whole checkout. | - | 2026-11-24 | active |
+| `cloud-partial-hydrate.sh` | A Cloud checkout's time to first read with the rest downloading in the background (hot files, wants, kill and resume) against the whole checkout; `worktree`: an agent's `git worktree add` in the seeded clone mid-fill, once whole, and head first (RFD 0206). | RFD 0206 | 2026-12-06 | active |
 | `nightly-cas-identity.sh` | Byte proof: a build with a reused compilation cache equals a clean build. | - | 2026-10-20 | active |
 | `import-set-xcode.sh` | Import-set check stub cost with Xcode incremental builds. | - | 2026-10-18 | active |
 

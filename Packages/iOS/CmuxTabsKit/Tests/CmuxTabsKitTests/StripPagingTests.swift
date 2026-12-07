@@ -48,6 +48,21 @@ struct StripPagingTests {
         #expect(paging.position(offset: paging.offset(2) + 20) > 2)
     }
 
+    /// A page swipe moves the strip with the page (`PagedTabStrip.follow`): the offset of a
+    /// fractional page is the inverse of `position(offset:)`, and the row stops at its ends while
+    /// the page rubber-bands past the first or the last tab.
+    @Test func offsetAtAPositionIsThePositionsInverse() {
+        for i in 0..<paging.count { #expect(paging.offset(atPosition: CGFloat(i)) == paging.offset(i)) }
+        for position: CGFloat in [0.25, 0.5, 1.1, 1.75] {
+            #expect(abs(paging.position(offset: paging.offset(atPosition: position)) - position) < 0.001)
+            #expect(abs(panes.position(offset: panes.offset(atPosition: position)) - position) < 0.001)
+        }
+        #expect(paging.offset(atPosition: -0.4) == paging.offset(0))
+        #expect(paging.offset(atPosition: 2.6) == paging.offset(2))
+        #expect(paging.offset(atPosition: .nan) == 0)
+        #expect(StripPaging(widths: [], gap: 10, anchor: 181, viewport: 362).offset(atPosition: 1) == 0)
+    }
+
     /// The one highlight wraps the chip in the middle: a chip's width on its page, the blend of
     /// two chips' widths between their pages, and never wider than the end chips past an end.
     @Test func highlightTakesTheMiddleChipsWidth() {
@@ -201,9 +216,42 @@ struct StripPagingTests {
     /// One tab: New Tab is its neighbor, in its place when that shows enough of it, else held.
     @Test func newTabBesideOneTab() {
         let short = StripPaging(widths: [116, 96], gap: 10, anchor: 129, viewport: 258)
-        #expect(short.heldLastStart(offset: 0, peek: 44)! == 129 + 58 + 10)
+        // The sum is typed: left to itself in #expect, `129 + 58 + 10` became an Int (the failure printed
+        // it as 197 and the left side as 197.0), and the two compared unequal (Xcode 27.2, step 3486eb44).
+        let beside: CGFloat = 129 + 58 + 10
+        #expect(short.heldLastStart(offset: 0, peek: 44) == beside)
         let long = StripPaging(widths: [166, 96], gap: 10, anchor: 129, viewport: 258)
         #expect(long.heldLastStart(offset: 0, peek: 44)! == 214)
         #expect(StripPaging(widths: [], gap: 10, anchor: 129, viewport: 258).heldLastStart(offset: 0, peek: 44) == nil)
+    }
+
+    /// Beside the current tab or held at the trailing edge, New Tab is its "+" alone: its title
+    /// shows only once the strip's end no longer cuts it (App Store frames, 2026-12-05: "+ Ne"
+    /// under Tabs beside "bakery-site", "+ N" beside "Claude Code").
+    @Test func newTabTitleShowsOnlyOnceTheStripEndNoLongerCutsIt() {
+        func title(_ p: StripPaging, _ x: CGFloat) -> CGFloat {
+            p.lastTitleOpacity(offset: x, peek: 44, inset: 16, edge: 14, ramp: 16)
+        }
+        // iPhone 17 Pro Max (296 pt strip) and 17 Pro (258 pt); the current tab from a one-letter
+        // title to the widest chip, New Tab 120 pt.
+        for (viewport, anchor) in [(CGFloat(296), CGFloat(148)), (258, 129)] {
+            let widest = StripPaging.chipMaxWidth(viewport: viewport, gap: 10, cap: 200)
+            for current: CGFloat in [66, 143, 160, 200] {
+                let p = StripPaging(widths: [min(current, widest), 120], gap: 10, anchor: anchor, viewport: viewport)
+                #expect(title(p, 0) == 0, "beside a \(current) pt chip on a \(viewport) pt strip")
+                #expect(title(p, p.offset(1)) == 1)
+                // It fades in as the row brings the chip in, never back out.
+                var previous: CGFloat = 0
+                for step in 0...100 {
+                    let now = title(p, p.offset(1) * CGFloat(step) / 100)
+                    #expect(now >= previous)
+                    previous = now
+                }
+            }
+        }
+        // Held at the trailing edge, tabs away: "+" alone.
+        #expect(title(StripPaging(widths: [143, 100, 100, 120], gap: 10, anchor: 148, viewport: 296), 0) == 0)
+        // A strip with room for the whole chip beside the current tab shows its title.
+        #expect(title(StripPaging(widths: [143, 120], gap: 10, anchor: 400, viewport: 800), 0) == 1)
     }
 }

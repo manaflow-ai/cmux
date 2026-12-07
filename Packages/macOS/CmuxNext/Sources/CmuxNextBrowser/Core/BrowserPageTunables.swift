@@ -10,6 +10,6 @@ public nonisolated struct BrowserPageTunables {
 
     public static var all: [TunableDescriptor] {
         [CEFSpareWindow.pageSetting.descriptor, CEFDrawOnInput.setting.descriptor,
-         CEFFramePacing.noFrameRateLimit.descriptor, OmnibarNarrowFit.setting.descriptor, OmnibarNavigationButtons.setting.descriptor]
+         CEFFramePacing.noFrameRateLimit.descriptor, OmnibarNarrowFit.setting.descriptor]
     }
 }

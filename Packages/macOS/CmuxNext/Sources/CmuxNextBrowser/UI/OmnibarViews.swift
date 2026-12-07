@@ -21,7 +21,9 @@ final class OmnibarPillView: NSView {
     /// Nil: the bar's own fill and corners (no bar of the app asks for them now).
     var tabFillShare: CGFloat? = 1 { didSet { if oldValue != tabFillShare { refresh(animated: false) } } }
 
-    private var tabFill: NSColor? { tabFillShare.map { Palette.selectionFill.withAlphaComponent(Palette.selectionFill.alphaComponent * $0) } }
+    /// On a 1/255 alpha step, as the tab's pill (``NSColor/onByteAlpha``): #212326 in the default dark theme, in the
+    /// strip, in the vertical tab list and here.
+    private var tabFill: NSColor? { tabFillShare.map { Palette.selectionFill.withAlphaComponent(Palette.selectionFill.alphaComponent * $0).onByteAlpha } }
 
     /// Where the pointer is now (`OmnibarPointer`): a hide, a tab switch or
     /// a window change under a still pointer clears it.

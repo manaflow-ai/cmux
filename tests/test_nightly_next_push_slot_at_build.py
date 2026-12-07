@@ -168,9 +168,11 @@ for name, ctx in (("a push run", context()), ("the loop's retry", context("workf
                             "nightly-next-one-push-cmux15"),
                            ({f"{PICK}.host": "ultra1", f"{PICK}.attempt": "1", "github.run_attempt": "2"},
                             "nightly-next-one-push-cmux15")):
-        group = substitute(one_group, {**ctx, **pick_ctx, "vars.NIGHTLY_NEXT_SLOTS": "2"})
-        if group != want:
-            failures.append(f"{name}'s nightly-next-one with {pick_ctx} must take the slot {want}, got {group!r}")
+        for slots in ("2", "3", "4"):
+            group = substitute(one_group, {**ctx, **pick_ctx, "vars.NIGHTLY_NEXT_SLOTS": slots})
+            if group != want:
+                failures.append(f"{name}'s nightly-next-one with {pick_ctx} and slots={slots} must take the slot {want}, "
+                                f"got {group!r}")
         for count, mini in (("", ""), ("1", ""), ("2", "one-mini")):
             group = substitute(one_group, {**ctx, **pick_ctx, "vars.NIGHTLY_NEXT_SLOTS": count, "vars.CI_NIGHTLY_MINI": mini})
             if group != "nightly-next-one-push":
@@ -442,9 +444,9 @@ slot_calls: list[str] = []
 started = time.monotonic()
 got = leave_in_slot([OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, calls=slot_calls,
                     YIELD_POLL_SECONDS="30")
-if got != ("superseded=true\npending=true", "LEFT_SLOT=1"):
-    failures.append(f"a push run admitted after 30 min at the slot, with newer commits on feat-cmux-next, must leave at "
-                    f"once with the promotion pending (superseded=true, pending=true, LEFT_SLOT=1), got {got!r}")
+if got != ("superseded=false", ""):
+    failures.append(f"a push run admitted after 30 min at the slot, with newer commits on feat-cmux-next that nightly-next "
+                    f"has not taken, builds its own commit (a run at the signer never leaves for them), got {got!r}")
 if time.monotonic() - started > 20:
     failures.append("the leave step at the slot must not wait for the promotion on the signing Mac")
 if not any(call.endswith(TICK_ASK) for call in slot_calls):
@@ -462,11 +464,11 @@ last_calls: list[str] = []
 got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, calls=last_calls, LOOP_RETRY="2")
 if got != ("superseded=false", "") or not any(call.endswith(TICK_ASK) for call in last_calls):
     failures.append(f"the loop's last retry, stale at the slot, asks the tick and builds its commit, got {got!r}")
-# A failed ask never holds the Mac: the run still leaves (the wake job asks again).
+# A failed ask never holds the Mac or stops the build (the wake job asks again).
 got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30,
                     gh_prelude='[ "$1" = workflow ] && exit 1')
-if got != ("superseded=true\npending=true", "LEFT_SLOT=1"):
-    failures.append(f"a refused tick ask still leaves the slot with the promotion pending, got {got!r}")
+if got != ("superseded=false", ""):
+    failures.append(f"a refused tick ask still builds its commit, got {got!r}")
 # A gh call that hangs (a rate-limit wait, a dead connection) is bounded: unknown keeps the slot and builds.
 started = time.monotonic()
 got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, gh_prelude="sleep 60", GH_CALL_SECONDS="1")
@@ -479,8 +481,8 @@ got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago
 if got != ("superseded=false", ""):
     failures.append(f"a run admitted at once whose runner set-up took 10 min builds its commit, got {got!r}")
 got = leave_in_slot([OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, admitted_min_ago=1)
-if got != ("superseded=true\npending=true", "LEFT_SLOT=1"):
-    failures.append(f"a run admitted after 29 min in the group still leaves the slot, got {got!r}")
+if got != ("superseded=false", ""):
+    failures.append(f"a run admitted after 29 min in the group, with nightly-next not moved, builds its commit, got {got!r}")
 # Admitted at once (the slot was free): it builds, however old the run (resolve already checked its age).
 if leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=1) != ("superseded=false", ""):
     failures.append("a run admitted with no wait at the slot builds its commit at once")

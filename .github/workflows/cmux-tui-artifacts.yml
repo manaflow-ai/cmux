@@ -189,7 +189,7 @@ jobs:
   reject-untrusted-pin-ref:
     name: refuse cmux-tui pin ref
     if: startsWith(github.ref, 'refs/heads/cmux-tui-pin-')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions: {}
     timeout-minutes: 1
     steps:
@@ -309,7 +309,7 @@ jobs:
   push-gate:
     name: cmux-tui superseded push gate
     if: ${{ github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') && (startsWith(github.ref, 'refs/heads/feat-cmux-next-') || github.run_attempt != 1 || format('{0}', vars.CMUX_TUI_BRANCH_ON_REQUEST) == '0' || format('{0}', vars.CMUX_TUI_UNASKED_PUSH_NO_RUNNER) == '0' || contains(github.event.head_commit.message, 'Cmux-Daemon-Tests:')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The superseded check takes seconds; the branch-inputs check fetches commit history and one tree (seconds; it ran
     # into its 60 s git timeout until its fetches passed --no-recurse-submodules, 2026-11-23).
     timeout-minutes: 5
@@ -1526,6 +1526,30 @@ jobs:
                   raise SystemExit(f"completion manifest is missing {name}")
           PY
           }
+          # owner_builds_key: 0 unless OWNER_RUN_ID is provably not a builder of KEY (one jobs
+          # read): its tree preflight was skipped (its coalesce window built nothing), or its
+          # same-key wait ended and every build leg (build, build-linux) was skipped (it
+          # deferred the key itself). A read failure answers 0 (defer, as before): only a
+          # proven non-builder is taken over.
+          owner_builds_key() {
+            local jobs rc=0
+            echo api >> "$reads"
+            jobs="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
+              -u "x-access-token:$GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+              "$API_URL/repos/$REPOSITORY/actions/runs/$OWNER_RUN_ID/jobs?per_page=100" 2>/dev/null)" || return 0
+            python3 - "$jobs" <<'PY' 2>/dev/null || rc=$?
+          import json, sys
+          jobs = json.loads(sys.argv[1]).get("jobs", [])
+          by = lambda name: [j for j in jobs if j.get("name") == name]
+          if any(j.get("conclusion") == "skipped" for j in by("cmux-tui tree preflight")):
+              raise SystemExit(3)
+          wait = by("wait for same-key tree publisher")
+          legs = [j for j in jobs if j.get("name") in ("build", "build-linux") or str(j.get("name", "")).startswith(("build / ", "build-linux / "))]
+          if wait and all(j.get("status") == "completed" for j in wait) and legs and all(j.get("conclusion") == "skipped" for j in legs):
+              raise SystemExit(3)
+          PY
+            [[ "$rc" != 3 ]]
+          }
           poll=0
           deferred=false
           unmarked=false
@@ -1577,6 +1601,15 @@ jobs:
             branch_owner_takeover=false
             owner_stuck=false
             if past_lease "$owner_json"; then owner_stuck=true; fi
+            # A live owner that provably builds nothing (owner_builds_key) is handled like a stuck one on a
+            # feat-cmux-next push: defer to the key's active feat-cmux-next builder if there is one, else
+            # take the key over and become that builder.
+            owner_nonbuilder=false
+            if [[ "${EVENT_NAME:-}" == push && "${REF:-}" == refs/heads/feat-cmux-next && "$owner_stuck" != true ]] &&
+                python3 -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1]).get("status") in ("queued", "in_progress", "waiting", "pending", "requested") else 1)' "$owner_json" 2>/dev/null &&
+                ! owner_builds_key; then
+              owner_nonbuilder=true
+            fi
             # A nightly-next run (push or dispatch) never waits for an owner that is not itself a nightly-next run:
             # its build runs on the nightly label, the nightly waits only 45 min for its tree, and a write-once
             # publish keeps whichever publication lands first, so a second build costs runner time, never
@@ -1592,7 +1625,7 @@ jobs:
             owner_unread=false
             [[ "$owner_state" == unknown* ]] && owner_unread=true
             if { [[ "${EVENT_NAME:-}" == push && "${REF:-}" == refs/heads/feat-cmux-next ]] &&
-                { [[ "$owner_stuck" == true ]] ||
+                { [[ "$owner_stuck" == true || "$owner_nonbuilder" == true ]] ||
                   python3 -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get("status") in ("queued", "in_progress", "waiting", "pending", "requested") and d.get("event") != "push" else 1)' "$owner_json" 2>/dev/null; }; } ||
                { [[ "$nightly_next_run" == true ]] &&
                  { [[ "$owner_stuck" == true || "$owner_unread" == true ]] ||
@@ -1670,11 +1703,30 @@ jobs:
               # commit and tree publication exists first (write-once objects).
               if [[ "$owner_unread" == true && "$owner_stuck" != true ]]; then
                 echo "Owner run $OWNER_RUN_ID's state could not be read; this nightly-next head builds tree $KEY itself instead of deferring to a run that may never hand it off."
+              elif [[ "$owner_nonbuilder" == true ]]; then
+                echo "Owner run $OWNER_RUN_ID ($owner_state) does not build tree $KEY (its preflight was skipped, or it deferred the key itself), and no other feat-cmux-next run is building it; this head takes the key over and builds it."
               elif [[ "$owner_stuck" == true ]]; then
                 echo "Owner run $OWNER_RUN_ID ($owner_state) is past its ${OWNER_LEASE_MINUTES:-25}-minute lease without publishing tree $KEY; this ${REF#refs/heads/} head takes the key over and builds it."
               else
                 echo "Owner run $OWNER_RUN_ID ($owner_state) is not a push run, so it would hand this run no published tree; this feat-cmux-next head builds tree $KEY itself."
               fi
+            elif [[ "$owner_state" == in_progress* || "$owner_state" == queued* || "$owner_state" == waiting* || "$owner_state" == pending* ]] &&
+                ! owner_builds_key; then
+              # A live run is not a live builder. The run-list fallback (the claim
+              # authority answered 503) elects the oldest active run with the key,
+              # which can be a push its coalesce window stopped (tree-preflight
+              # skipped) or a run that itself deferred: neither builds nor hands
+              # off, and either stays "queued" for as long as one of its small jobs
+              # waits on the shared pool. On 2026-12-05 a tree's elected owner was
+              # such a run, later runs deferred to it and to each other, the tree
+              # was never built, and the NIGHTLY stood still for hours (Leo: the
+              # tui publish had been broken for a while). Such an owner is taken
+              # over here (takeover stays true) and this run marks itself the key's
+              # feat-cmux-next builder, so the next same-key push defers to it; the
+              # publish jobs keep whichever complete publication lands first
+              # (write-once objects).
+              feat_builder=true
+              echo "Owner run $OWNER_RUN_ID ($owner_state) does not build tree $KEY (its preflight was skipped, or it deferred the key itself); this run takes the key over and builds it."
             elif [[ "$owner_state" == in_progress* || "$owner_state" == queued* || "$owner_state" == waiting* || "$owner_state" == pending* ]]; then
               # A live owner builds; the claim is not asked, since an owner the
               # run-list fallback elected holds no claim to refuse a second one.
@@ -2023,7 +2075,7 @@ jobs:
     concurrency:
       group: ${{ needs.compile-check-fleet.outputs.red == 'true' && format('cmux-tui-build-linux-{0}-{1}', needs.tree-preflight.outputs.key, github.run_id) || format('cmux-tui-compile-not-red-{0}', github.run_id) }}
       cancel-in-progress: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
     permissions: {}
     steps:
@@ -2044,7 +2096,7 @@ jobs:
     name: plan the Linux leg retry
     if: ${{ !cancelled() && needs.build-linux.result == 'failure' && github.run_attempt == 1 }}
     needs: [tree-preflight, build-linux]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       actions: read # this attempt's jobs and their steps
@@ -2088,6 +2140,8 @@ jobs:
   build-linux-retry:
     if: ${{ !cancelled() && needs.linux-retry-plan.outputs.target_set != '' }}
     needs: [tree-preflight, linux-retry-plan]
+    # No timeout-minutes here: a job that calls a reusable workflow with uses: cannot set it (invalid workflow).
+    # The called workflow bounds its build job (90 or 120 min).
     concurrency:
       group: cmux-tui-build-linux-retry-${{ github.run_id }}
       cancel-in-progress: false
@@ -2950,25 +3004,10 @@ jobs:
         run: |
           bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
-      # A verified Zig tarball survives a mirror outage (FLAKE-ZIG-MIRRORS-502):
-      # install-zig-ci.sh uses it only when it matches the pinned SHA-256.
-      - name: Cache the verified Zig tarball
-        if: ${{ (steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/cmux-zig-tarballs
-          key: cmux-zig-tarball-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/zig-tarballs.sha256') }}
-
-      - name: Cache the verified Zig tarball (restore only off base branches)
-        if: ${{ (steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/cmux-zig-tarballs
-          key: cmux-zig-tarball-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/zig-tarballs.sha256') }}
-
-      # The owned fleet keeps Zig installed, so it never saves the actions/cache entry above, and a fresh
-      # Freestyle runner downloaded Zig from third-party mirrors: job 137551791655 spent its whole 480 s
-      # budget there and failed. The bucket's copy (seeded by cmux-next-fast-tier-seed.yml) fills the miss;
+      # A verified Zig tarball survives a mirror outage (FLAKE-ZIG-MIRRORS-502). It comes from the CI cache
+      # bucket alone: the actions/cache copy this job also saved (113 MB) was never restored. A fresh runner
+      # that downloaded Zig from third-party mirrors spent job 137551791655's whole 480 s budget there and
+      # failed. The bucket's copy (seeded by cmux-next-fast-tier-seed.yml) fills the miss;
       # install-zig-ci.sh still checks it against scripts/ci/zig-tarballs.sha256.
       - name: Restore the Zig tarball from the CI cache bucket
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
@@ -2979,7 +3018,21 @@ jobs:
         env:
           GHOSTTY_ZIG_SOURCE: ghostty-next
           ZIG_TARBALL_CACHE_DIR: ${{ runner.temp }}/cmux-zig-tarballs
-        run: ./scripts/install-zig-ci.sh
+          USE_ZIG_TOOL_CACHE: ${{ runner.os == 'Linux' && runner.environment == 'self-hosted' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+        run: |
+          # Keep the verified, patched tree across jobs. The key includes the
+          # archive and std patch hashes, so jobs with different pins can overlap.
+          if [[ "$USE_ZIG_TOOL_CACHE" == true && -n "${RUNNER_TOOL_CACHE:-}" ]] && command -v flock >/dev/null; then
+            if key=$(ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PRINT_TREE_KEY=1 ./scripts/install-zig-ci.sh) && [[ -n "$key" ]]; then
+              cache="$RUNNER_TOOL_CACHE/cmux-zig/$key"
+              if mkdir -p "$cache" && { exec 9>"$cache/.install.lock"; } && flock -w 5 9; then
+                ZIG_KEEP_DIR="$cache" ZIG_FORCE_LOCAL_INSTALL=1 ./scripts/install-zig-ci.sh
+                exit
+              fi
+              echo 'Zig tool cache unavailable; using the runner install path' >&2
+            fi
+          fi
+          ./scripts/install-zig-ci.sh
 
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
@@ -3212,7 +3265,12 @@ jobs:
     # is a green build-only run (publish-ref-notice says how to publish).
     if: ${{ !cancelled() && (needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success') && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
     needs: [build-linux, linux-retry-plan, build-linux-retry, build, darwin-fallback-plan, build-darwin-fallback]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Publish takes its Blacksmith size (linux_sizes: 8) on every run (a literal label: tests/test_ci_linux_runs_on_no_variable.py
+    # forbids a variable in runs-on): it holds only R2 credentials,
+    # and on cmux-gcp-nightly-x64 (attempt 1) it lost its runner 17 min in with no log after all three legs were green
+    # (run 47627694623 job 146016165519, 2026-12-06 08:36-08:54Z), while a rerun queued on the starved cmux-linux.
+    # RFD 0021: the nightly path takes capacity that starts in seconds.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'blacksmith-8vcpu-ubuntu-2404' }} # frozen-label: credentialed job (R2 publish)
     # 15 minutes of work, plus the 50 minutes the attestation retry may wait for the API budget, plus the
     # downloads' stall bounds and retries (DOWNLOAD_STALL_RETRY).
     timeout-minutes: 90
@@ -3349,6 +3407,10 @@ jobs:
           pattern: chatmux-relay-*
           path: assets/chatmux-relay
           merge-multiple: true
+
+      # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
+      - name: Restore the Linux gnu-named copies
+        run: scripts/ci/restore-linux-gnu-copies.sh assets/cmux-tui assets/cmux-relay
 
       # Another run or attempt of the same commit may have published its Linux
       # cmux-tui and cmux-tui-hook to cmux-tui/<sha>/ first (every publisher
@@ -4964,7 +5026,7 @@ jobs:
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next'))) &&
       !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') }}
     needs: [tree-preflight, publish, publish-tree, adopt-commit-manifest]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -5431,6 +5493,10 @@ jobs:
         with:
           name: cmux-tui-aarch64-unknown-linux-musl
           path: assets/tree
+
+      # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
+      - name: Restore the Linux gnu-named copies for the tree
+        run: scripts/ci/restore-linux-gnu-copies.sh assets/tree
 
       # For its optional companions (acpmux and login prereader), which the tree carries: with this run's bytes at
       # hand, the helper step below need not read it back from R2. Optional:
