@@ -884,6 +884,97 @@ fn a_stuck_machine_made_by_this_run_with_no_chats_is_still_deleted() {
     assert_eq!(answer["fresh_retry"][0]["deleted"], true);
 }
 
+/// The app's list of a machine made during this run: `linked` is the row's link of the app's to it.
+fn listed_made_now(id: &str, linked: bool) -> Ran {
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    ok(json!({"account": {"signed_in": true},
+              "machines": [{"title": "chat-fresh", "machine_id": id, "status": "running",
+                            "linked": linked, "createdAt": now}]}))
+}
+
+/// Lane `cloud-lane-vm-vanishes` (2026-11-29): a stuck start must never delete a machine with a chat on it, even one
+/// the service lists as made by this run.
+#[test]
+fn a_stuck_machine_made_by_this_run_with_a_chat_attached_is_never_deleted() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-chat"),
+        listed_made_now("vm-chat", false),
+    ]);
+    fake.look = Some(ok(json!({"exit_code": 0, "stdout": "chats: 1\n", "stderr": ""})));
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(CWD)) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert!(!fake.ran.contains(&kill("vm-chat")), "never deleted: {:?}", fake.ran);
+    assert_eq!(starts(&fake), 1, "no fresh machine in its place");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("It was kept, not deleted: it has 1 chat(s) on it"), "{message}");
+}
+
+/// A stuck machine whose link the app holds is someone's to use: kept even when its look could not count its chats
+/// (the exec route refused), and even when the service lists it as made by this run.
+#[test]
+fn a_stuck_machine_whose_access_is_held_is_never_deleted() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-held"),
+        listed_made_now("vm-held", true),
+    ]);
+    // `fake.look` left unset: the look is refused, so it counts no chats.
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(CWD)) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert!(!fake.ran.iter().any(|step| step.get(1).map(String::as_str) == Some("kill-machine")));
+    assert_eq!(starts(&fake), 1, "no fresh machine in its place");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("It was kept, not deleted: the app's link to it is held"),
+        "{message}"
+    );
+    let row = &error["details"]["fresh_retry"][0];
+    assert_eq!(
+        (row["machine_id"].as_str(), row["deleted"].as_bool()),
+        (Some("vm-held"), Some(false))
+    );
+}
+
+/// A linked machine the agent refused is still rolled back: the hold spares only a stuck start's machine.
+#[test]
+fn a_refused_start_still_deletes_its_new_linked_machine() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        agent_refused("agent_session.bad_request"),
+        listed_made_now("vm-failed", true),
+        ok(json!({"deleted": true})),
+    ]);
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(&["--agent", "codex"])) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(fake.ran[3], kill("vm-failed"));
+    assert_eq!(error["details"]["cleanup"]["deleted"], true);
+}
+
+/// A truly stuck machine (made by this run, no link, its look counting no chats) is still deleted and replaced.
+#[test]
+fn a_truly_stuck_empty_unlinked_machine_is_still_deleted() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-stuck"),
+        listed_made_now("vm-stuck", false),
+        ok(json!({"deleted": true})),
+        signed_in(),
+        started(),
+    ]);
+    fake.look = Some(ok(
+        json!({"exit_code": 0, "stdout": "cmux-host: inactive\nchats: 0\n", "stderr": ""}),
+    ));
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert_eq!(fake.ran[3], kill("vm-stuck"));
+    assert_eq!(answer["fresh_retry"][0]["deleted"], true);
+    assert_eq!(starts(&fake), 2);
+}
+
 /// A chat's work machine (cmux-platform `CloudDO.startWorkMachine`) has its agent machine's title and is made after
 /// it. Listed first, it alone was deleted, and the agent machine kept counting against the team's machines. The agent
 /// machine (made first) is deleted first, then the work machine the list still names.

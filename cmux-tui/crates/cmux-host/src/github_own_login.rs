@@ -7,11 +7,13 @@
 //! person's GitLab token (`gitlab_cli.rs`). It is never in an env file, argv or a log;
 //! `cmux github login forget` on the machine removes the file.
 //!
-//! git (`cmux github credential`) and `gh` (the image's shim, `cmux github gh --auto`) use it
-//! first, when it reaches the repository: one `gh api repos/OWNER/NAME` with it says whether it
-//! can read and push. When it cannot do what the operation needs, the cmux GitHub App's
-//! one-repo token is asked as before, and when neither can, the note names both, so the chat
-//! says which login to fix instead of GitHub's bare "Repository not found".
+//! git (`cmux github credential`) and `gh` (the image's shim, `cmux github gh --auto`) always ask
+//! the cmux GitHub App's short-lived one-repo token first. Only when the App does not cover the
+//! repository (`integration.not_found`, `github.not_connected`, or `policy.denied` with reason
+//! `owner_not_connected` / `repo_not_granted`) do they fall back to the carried personal login,
+//! after one `gh api repos/OWNER/NAME` confirms it reaches the repository. Explicit team policy
+//! denials never fall back to the carried login. When neither covers the repository, the note
+//! names both.
 
 #![cfg(unix)]
 
@@ -25,7 +27,8 @@ use zeroize::Zeroizing;
 
 use crate::cloud::github::TokenAsk;
 use crate::github_cli::{
-    GitOp, Minted, Refused, credential_get, parse_credential_input, repo_from,
+    GitOp, Minted, Refused, credential_get_with_refusal, first_token, parse_credential_input,
+    read_only_note, repo_from,
 };
 
 /// The host the carried login is for.
@@ -230,8 +233,29 @@ pub fn cannot(reach: Reach, repo: &str) -> String {
 /// The carried token and the probe that says how far it reaches a repository.
 pub type OwnLogin<'a> = (&'a str, &'a mut dyn FnMut(&str) -> Reach);
 
-/// `credential get` with the carried login first. `own` is the carried token and its probe;
-/// `ask` mints the cmux GitHub App's token, as [`credential_get`] does.
+/// Whether a refusal from the cmux GitHub App means the App does not cover this
+/// repository, so a carried personal GitHub login may serve as a fallback.
+///
+/// Explicit team policy denials (`repo_not_allowed`, `workflows_not_allowed`,
+/// `permissions_not_granted`, `connection_other_owner`), auth/SSO refusals
+/// (`auth.sso_required`, `auth.forbidden`, `auth.required`, `auth.refused`,
+/// `vm.unbound`), and bare `policy.denied` without a coverage reason never fall
+/// back: team policy always wins over a carried personal login.
+pub fn app_does_not_cover(refused: &Refused) -> bool {
+    match refused.code.as_str() {
+        "integration.not_found" | "github.not_connected" => true,
+        "policy.denied" => matches!(
+            refused.reason.as_deref(),
+            Some("owner_not_connected" | "repo_not_granted")
+        ),
+        _ => false,
+    }
+}
+
+/// `credential get` with the cmux GitHub App first, falling back to the carried
+/// personal login only when the App does not cover the repository
+/// ([`app_does_not_cover`]). `own` is the carried token and its probe; `ask`
+/// mints the cmux GitHub App's token, as [`crate::github_cli::credential_get`] does.
 pub fn credential_get_own_first(
     input: &str,
     op: GitOp,
@@ -239,25 +263,97 @@ pub fn credential_get_own_first(
     own: Option<OwnLogin<'_>>,
     ask: &mut dyn FnMut(&TokenAsk) -> Result<Minted, Refused>,
 ) -> (String, Option<String>) {
+    let (out, app_note, refused) = credential_get_with_refusal(input, op, workflows, ask);
+    if !out.is_empty() {
+        return (out, app_note);
+    }
+    if !refused.as_ref().is_some_and(app_does_not_cover) {
+        return (out, app_note);
+    }
     let desc = parse_credential_input(input);
     let field = |k: &str| desc.get(k).and_then(serde_json::Value::as_str).unwrap_or("");
     let repo = (field("protocol") == "https" && field("host").eq_ignore_ascii_case(HOST))
         .then(|| repo_from(field("path")))
         .flatten();
     let (Some((token, probe)), Some(repo)) = (own, repo) else {
-        return credential_get(input, op, workflows, ask);
+        return (out, app_note);
     };
     let reach = probe(&repo);
     if reach.covers(op) {
         return (format!("username=x-access-token\npassword={token}\n"), None);
     }
-    let (out, note) = credential_get(input, op, workflows, ask);
     let first = cannot(reach, &repo);
-    if out.is_empty() {
-        let rest = note.map_or_else(String::new, |note| format!(" The cmux GitHub App: {note}"));
-        return (out, Some(format!("{first}{rest}")));
+    let rest = app_note.map_or_else(String::new, |note| format!(" The cmux GitHub App: {note}"));
+    (String::new(), Some(format!("{first}{rest}")))
+}
+
+/// Which token `gh --auto` runs with for one repository: the cmux GitHub App
+/// first, falling back to the carried personal login only when the App does not
+/// cover the repository ([`app_does_not_cover`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum GhAutoToken {
+    /// Use the cmux GitHub App's minted token (with an optional read-only note).
+    App { token: String, note: Option<String> },
+    /// Fall back to the carried personal GitHub login (with an optional note).
+    Own { token: String, note: Option<String> },
+    /// Run `gh` without a token, after printing `note` to stderr.
+    Untokened { note: String },
+}
+
+fn gh_untokened_note(repo: &str, e: &Refused) -> String {
+    match e.explain(repo) {
+        (what, Some(fix)) => format!("{what} gh runs without one. {fix} {}", e.tag()),
+        (what, None) => format!("{what} gh runs without one. {}", e.tag()),
     }
-    (out, Some(format!("{first} Using the cmux GitHub App's token for it.")))
+}
+
+/// Resolve which token `gh --auto` uses for `repo`: asks the cmux GitHub App
+/// first (`first_token`), and falls back to `own` only when the App refuses
+/// with [`app_does_not_cover`]. Explicit team policy denials never fall back.
+pub fn resolve_gh_auto_token(
+    repo: &str,
+    reads_only: bool,
+    asks: &[TokenAsk],
+    own: Option<OwnLogin<'_>>,
+    ask: &mut dyn FnMut(&TokenAsk) -> Result<Minted, Refused>,
+) -> GhAutoToken {
+    match first_token(asks, ask) {
+        Ok((minted, wider)) => GhAutoToken::App {
+            token: minted.token,
+            note: wider.map(|w| read_only_note(repo, &w)),
+        },
+        Err(e) => {
+            if !app_does_not_cover(&e) {
+                return GhAutoToken::Untokened { note: gh_untokened_note(repo, &e) };
+            }
+            let Some((token, probe)) = own else {
+                return GhAutoToken::Untokened { note: gh_untokened_note(repo, &e) };
+            };
+            let reach = probe(repo);
+            match reach {
+                Reach::Write => GhAutoToken::Own { token: token.to_owned(), note: None },
+                Reach::Read => {
+                    let note = if reads_only {
+                        None
+                    } else {
+                        Some(format!(
+                            "the cmux GitHub App does not cover {repo}; gh runs with your GitHub login, which can read it but not push to it."
+                        ))
+                    };
+                    GhAutoToken::Own { token: token.to_owned(), note }
+                }
+                Reach::None | Reach::Rejected | Reach::Sso => {
+                    let first = cannot(reach, repo);
+                    GhAutoToken::Untokened {
+                        note: format!(
+                            "{first} The cmux GitHub App: {}",
+                            gh_untokened_note(repo, &e)
+                        ),
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// `cmux github login [status|forget]` on the machine: whether a carried login is here, or remove
@@ -273,7 +369,9 @@ pub fn login_command(args: &[String]) -> u8 {
     match args.first().map(String::as_str) {
         None | Some("status") => match token(&home) {
             Ok(Some(_)) => {
-                println!("your GitHub login is on this machine (git and gh use it first)");
+                println!(
+                    "your GitHub login is on this machine (fallback when the cmux GitHub App does not cover a repository)"
+                );
                 0
             }
             Ok(None) => {

@@ -199,8 +199,8 @@ export function usageText(u: Usage | null | undefined): string {
 
 /**
  * GitHub access for a thread in a repository. Shown only when something needs doing or is worth
- * knowing: no credential serves the repository (connect the App, or carry your own login for
- * this thread), or your own login is the one in use.
+ * knowing: no credential serves the repository (connect the GitHub App as primary, or explicitly
+ * opt in to a repo-scoped proxy with your own login for this thread), or an opted-in login is active.
  */
 function GithubCard({ thread }: { thread: ThreadInfo }) {
   const st = useResource(`github.thread.${thread.id}`, () => github.threadStatus(thread.id), 30_000);
@@ -213,7 +213,7 @@ function GithubCard({ thread }: { thread: ThreadInfo }) {
     return (
       <div className="gh-card">
         <span className="small">
-          This thread uses your GitHub login{d.githubUser ? ` (${d.githubUser})` : ""} for {d.repo}. It is kept in memory for this thread only.
+          This thread is opted in to proxy {d.repo} through your GitHub login{d.githubUser ? ` (${d.githubUser})` : ""}. Scoped to this repository only — no token is stored on the Cloud VM.
         </span>
         <button
           type="button"
@@ -233,17 +233,25 @@ function GithubCard({ thread }: { thread: ThreadInfo }) {
     <div className="gh-card" role="group" aria-label="GitHub access">
       <div className="small">
         {d.loginRejected
-          ? "GitHub refused the login you gave. "
+          ? "GitHub refused the login you provided. "
           : d.needs === "not_connected"
-            ? `Your team has not connected GitHub, so the agent cannot push to ${d.repo} or read it if it is private. `
+            ? `Your team has not connected the cmux GitHub App, so the agent cannot push to ${d.repo} or read it if it is private.`
             : d.needs === "not_configured"
-              ? "GitHub is not set up on this server. "
-              : `The connected GitHub App cannot reach ${d.repo}. `}
-        {d.needs !== "not_configured" && (
-          <>
-            <Link to="/app/integrations">Connect GitHub</Link> for the team, or use your own GitHub login for this thread:
-          </>
-        )}
+              ? "GitHub App is not set up on this server."
+              : `The connected cmux GitHub App cannot reach ${d.repo}.`}
+      </div>
+      {d.needs !== "not_configured" && (
+        <div className="gh-card-primary">
+          <Link className="btn sm primary" to="/app/integrations">
+            Connect GitHub App
+          </Link>
+          <span className="muted small">
+            Recommended — scoped to selected repos; short-lived tokens never touch the Cloud VM.
+          </span>
+        </div>
+      )}
+      <div className="small muted">
+        Or opt in to proxy only {d.repo} with your own GitHub login for this thread (not shared by default; no token is stored on the Cloud VM):
       </div>
       <form
         className="toolbar"
@@ -255,7 +263,15 @@ function GithubCard({ thread }: { thread: ThreadInfo }) {
           }
         }}
       >
-        <input className="input sm grow" type="password" autoComplete="off" placeholder="A GitHub token of yours (kept in memory, for this thread only)" value={tok} onChange={(e) => setTok(e.target.value)} aria-label="GitHub token" />
+        <input
+          className="input sm grow"
+          type="password"
+          autoComplete="off"
+          placeholder="GitHub token (opt-in, repo-scoped proxy for this thread; never stored on the VM)"
+          value={tok}
+          onChange={(e) => setTok(e.target.value)}
+          aria-label="GitHub token"
+        />
         <button type="submit" className="btn sm" disabled={act.pending || !tok.trim()}>
           Use my GitHub login
         </button>
