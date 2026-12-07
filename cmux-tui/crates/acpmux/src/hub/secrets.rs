@@ -330,7 +330,9 @@ impl Hub {
         gone.armed = false;
         let (outcome, answer) = match answer {
             // The person answered: `submit_secret` took the card and already wrote its decision.
-            Ok(Ok(answer)) => (if answer.is_some() { kind.provided } else { kind.declined }, answer),
+            Ok(Ok(answer)) => {
+                (if answer.is_some() { kind.provided } else { kind.declined }, answer)
+            }
             // A newer card or the turn's end dropped the reply (taken from the map, nothing
             // written yet), or the wait ran out: closed here.
             Ok(Err(_)) => {
@@ -338,8 +340,12 @@ impl Hub {
                 ("cancelled", None)
             }
             Err(_) => {
-                let taken =
-                    self.secrets.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&secret_id);
+                let taken = self
+                    .secrets
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&secret_id);
                 // Not there: an answer took it as the wait ran out, and wrote its decision.
                 if taken.is_some() {
                     self.record_decision(session, &secret_id, kind, card, "cancelled", None);
@@ -378,7 +384,9 @@ impl Hub {
     /// The chat leaves Waiting once its card closed.
     fn settle_status(&self, session: &Session, prev: SessionStatus) {
         let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
-        self.settle_after_ask(session, &state, || super::permissions::status_after_ask(session, prev));
+        self.settle_after_ask(session, &state, || {
+            super::permissions::status_after_ask(session, prev)
+        });
     }
 
     /// An answer to a card this daemon no longer holds (it restarted while the card was open) whose
@@ -521,7 +529,14 @@ impl Hub {
             (true, true) => kind.provided,
             (true, false) => kind.declined,
         };
-        self.record_decision(session, secret_id, kind, card, outcome, kept.as_deref().filter(|_| sent));
+        self.record_decision(
+            session,
+            secret_id,
+            kind,
+            card,
+            outcome,
+            kept.as_deref().filter(|_| sent),
+        );
         if sent {
             Ok(())
         } else {
