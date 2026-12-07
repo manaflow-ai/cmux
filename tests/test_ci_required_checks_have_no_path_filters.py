@@ -47,6 +47,14 @@ REQUIRED_CHECKS = _required_status_checks.REQUIRED_CHECKS
 GATING_EVENTS = ("pull_request", "pull_request_target", "merge_group")
 FILTERS = ("paths", "paths-ignore")
 
+# Required contexts no workflow in this tree produces: main's own CLA workflows
+# report them through pull_request_target and issue_comment, which GitHub runs
+# from the default branch, so a pull request into this branch cannot carry them.
+APP_CONTEXTS = {
+    "CLA Assistant": "main's CLA workflow, run by pull_request_target and issue_comment",
+    "CLA policy guard": "main's CLA policy workflow, run by pull_request_target",
+}
+
 
 def events(workflow: dict) -> dict:
     # PyYAML resolves a bare `on:` key to the boolean True.
@@ -78,7 +86,7 @@ def violations(workflows: dict[Path, dict], required: tuple[str, ...] = REQUIRED
     failures = [
         f"required check {context!r} matches no job, so nothing here can guard it"
         for context in required
-        if context not in owners
+        if context not in owners and context not in APP_CONTEXTS
     ]
     for context in required:
         for path in sorted(owners.get(context, ())):
