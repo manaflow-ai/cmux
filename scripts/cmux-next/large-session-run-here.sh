@@ -2,7 +2,7 @@
 # large-session-run-here.sh: the large-session check on this Mac, one commit against another, with no build fleet.
 #
 #   large-session-run-here.sh BASE HEAD [--runs N] [--arms small,large] [--lanes LIST] [--only-lanes LIST]
-#                             [--harness REF] [--who NAME] [--wait] [--detach] [--allow-small-host]
+#                             [--harness REF] [--who NAME] [--wait] [--detach] [--allow-small-host] [--build-only]
 #                             [-- BENCH ARGUMENTS...]
 #   large-session-run-here.sh --status | --attach | --stop
 #
@@ -22,6 +22,10 @@
 # An ssh shell has no window server (launchd's Background session), and the app needs one. So the work runs as a
 # launchd job of this account's logged-in console session (gui/UID, no root needed), and this command follows its
 # log. The job goes on when the ssh connection drops: --attach follows it again, --stop ends it.
+#
+# A built app stays at ~/large-session/builds/<full sha>/cmux DEV lsbench.app (a link into the cache; the six apps
+# used last are kept), so another task on the Mac that needs the bench app of the same commit takes it from there
+# instead of building it; --build-only builds (or finds) the two commits' apps, prints the paths and measures nothing.
 #
 # One run at a time on one Mac: the job's label is the lock, and ~/large-session/lock says who holds it. A second
 # call prints the holder and exits 75 (--wait: waits for it instead).
@@ -222,6 +226,13 @@ app_key() {
   ( cd "$1" && printf '%s-bench\n' "$( { git ls-tree HEAD | grep -v $'\tscripts$'; git ls-tree HEAD:scripts | grep -v -E $'\t(cmux-next|measure)$'; } | git hash-object --stdin)" )
 }
 
+# link_build SHA KEY: $ROOT/builds/SHA is the commit's built app (a link into the cache), for any task on this Mac
+# that needs the bench app of that commit: `builds/<sha>/cmux DEV <tag>.app`.
+link_build() {
+  mkdir -p "$ROOT/builds"
+  ln -sfn "$ROOT/cache/apps/$2" "$ROOT/builds/$1"
+}
+
 # build SHA: builds (or finds) the bench app of the commit (reload.sh --config bench: Release optimization, the debug.*
 # verbs kept), keeps it in $ROOT/cache/apps/<key>; prints its path as the last line.
 build() {
@@ -231,6 +242,7 @@ build() {
   app="$ROOT/cache/apps/$key/cmux DEV $TAG.app"
   if [[ -f "$ROOT/cache/apps/$key/ok" && -d "$app" ]]; then
     touch "$ROOT/cache/apps/$key/ok"
+    link_build "$sha" "$key"
     say "build ${sha:0:12}: cached (key $key)" >&2
     printf '%s\n' "$app"
     return 0
@@ -238,7 +250,8 @@ build() {
   free="$(df -Pk "$ROOT" | awk 'NR==2 { print int($4 / 1048576) }')"
   (( free >= MIN_FREE_GIB )) || { say "build ${sha:0:12}: only $free GiB free under $ROOT (needs $MIN_FREE_GIB): remove old folders of $ROOT/wt and $ROOT/cache/apps" >&2; return 1; }
   say "build ${sha:0:12}: building the bench app (log $log)" >&2
-  # This Mac's architecture only: a Release-optimized build asks for a universal acpmux, which is published for merged
+  # This Mac's architecture only (--native-arch: the Release configuration would compile an x86_64 slice too, about
+  # twice the build): a Release-optimized build also asks for a universal acpmux, which is published for merged
   # commits alone, so the build of an unmerged commit stopped there (mini-cmux15, 2026-12-07).
   if ! ( cd "$tree"
          for sub in ghostty ghostty-next; do
@@ -249,7 +262,7 @@ build() {
            GHOSTTYKIT_ARCHIVE_CACHE_DIR="$ROOT/cache/ghosttykit-archives" ./scripts/download-prebuilt-ghosttykit.sh
          fi
          CMUX_DEV_BACKEND_MODE=local CMUX_NEXT_ACPMUX_ARCHS="${CMUX_NEXT_ACPMUX_ARCHS:-$(uname -m)}" \
-           ./scripts/reload.sh --tag "$TAG" --config bench ) > "$log" 2>&1; then
+           ./scripts/reload.sh --tag "$TAG" --config bench --native-arch ) > "$log" 2>&1; then
     say "build ${sha:0:12}: FAILED; the errors of $log:" >&2
     { grep -E "error:|BUILD FAILED|reload FAILED" "$log" | head -n 30; tail -n 6 "$log"; } | cut -c1-400 >&2
     return 1
@@ -264,6 +277,7 @@ build() {
   # The six apps used last stay; older ones go (a few GiB each).
   # shellcheck disable=SC2012 # the folder names are hashes
   ls -1t "$ROOT/cache/apps"/*/ok 2>/dev/null | tail -n +7 | while read -r old; do rm -rf "$(dirname "$old")"; done
+  link_build "$sha" "$key"
   say "build ${sha:0:12}: built and kept (key $key)" >&2
   printf '%s\n' "$app"
 }
@@ -273,11 +287,12 @@ job() {
   shift
   local base_ref="$1" head_ref="$2"
   shift 2
-  local runs=1 harness_ref="" bench_args=() code=0
+  local runs=1 harness_ref="" bench_args=() code=0 build_only=0
   while (( $# )); do
     case "$1" in
       --runs) runs="$2"; shift 2 ;;
       --harness) harness_ref="$2"; shift 2 ;;
+      --build-only) build_only=1; shift ;;
       --arms|--lanes|--only-lanes) bench_args+=("$1" "$2"); shift 2 ;;
       --) shift; bench_args+=("$@"); break ;;
       *) bench_args+=("$1"); shift ;;
@@ -337,6 +352,10 @@ job() {
     sides=(base head)
   fi
 
+  if (( build_only )); then
+    say "built: $ROOT/builds/$head/cmux DEV $TAG.app$([[ "$base" != "$head" ]] && printf ' and %s/builds/%s/cmux DEV %s.app' "$ROOT" "$base" "$TAG")"
+    exit 0
+  fi
   take_measure_lock
   local i side app sha out order
   for (( i = 1; i <= runs; i++ )); do
@@ -395,7 +414,7 @@ if [[ "${1:-}" == "--job" ]]; then
   job "$@"
 fi
 case "${1:-}" in
-  ""|-h|--help) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|-h|--help) sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   --status) status; exit $? ;;
   --attach)
     job_running || die "nothing is running here" 1
