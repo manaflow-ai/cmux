@@ -21,7 +21,7 @@ public import Observation
 @MainActor
 @Observable
 public final class OriginFaviconKeeper {
-    private struct Key: Hashable, Sendable {
+    private nonisolated struct Key: Hashable, Sendable {
         var profile: BrowserProfileID
         var origin: String
     }

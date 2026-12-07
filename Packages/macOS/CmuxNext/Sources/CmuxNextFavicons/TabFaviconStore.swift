@@ -1,5 +1,6 @@
 import AppKit
 public import CmuxNextBrowser
+import CmuxNextCompat
 public import CmuxNextTabs
 import CmuxNextWakeups
 public import Foundation
@@ -23,7 +24,7 @@ public import Observation
 @MainActor
 @Observable
 public final class TabFaviconStore {
-    private struct Key: Hashable, Sendable {
+    private nonisolated struct Key: Hashable, Sendable {
         var profile: BrowserProfileID
         var url: URL
     }

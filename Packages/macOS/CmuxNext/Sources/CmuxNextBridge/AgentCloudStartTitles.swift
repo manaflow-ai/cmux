@@ -14,13 +14,13 @@ public import Observation
 /// and the workspace name read it.
 @MainActor @Observable
 public final class AgentCloudStartTitles {
-    private struct Entry: Equatable {
+    private nonisolated struct Entry: Equatable {
         weak var tab: TabModel?
         let title: String
         static func == (lhs: Entry, rhs: Entry) -> Bool { lhs.tab === rhs.tab && lhs.title == rhs.title }
     }
 
-    private struct Mark: Equatable {
+    private nonisolated struct Mark: Equatable {
         weak var tab: TabModel?
         static func == (lhs: Mark, rhs: Mark) -> Bool { lhs.tab === rhs.tab }
     }
