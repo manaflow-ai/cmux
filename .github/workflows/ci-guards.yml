@@ -2106,6 +2106,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_migrate_journey_verdict.py
 
+      - name: Validate nightly prebuild handoff
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_prebuild.py
+
       - name: Validate registered nightly release product key
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_product_key.py
