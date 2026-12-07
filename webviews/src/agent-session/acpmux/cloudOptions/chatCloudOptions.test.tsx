@@ -63,14 +63,14 @@ async function pick(patch: Parameters<CloudOptionsPick["onChange"]>[0]) {
 test("a project's size and options come back when that project is picked again, in a later chat", async () => {
   await show("chat-1", "/Users/me/api");
   expect(latest!.pick.value).toEqual({});
-  await pick({ size: "lg", snapshot: "snap_1", mcpServers: ["github"] });
+  await pick({ size: "lg", mcpServers: ["github"] });
   // Another project: its own (nothing yet), never api's.
   await show("chat-1", "/Users/me/web");
   expect(latest!.pick.value).toEqual({});
   await pick({ size: "sm" });
   // A later chat in api, the folder named with a trailing slash: api's options again.
   await show("chat-2", "/Users/me/api/");
-  expect(latest!.pick.value).toEqual({ size: "lg", snapshot: "snap_1", mcpServers: ["github"] });
+  expect(latest!.pick.value).toEqual({ size: "lg", mcpServers: ["github"] });
   expect(latest!.forSend().size).toBe("lg");
   await show("chat-3", "/Users/me/web");
   expect(latest!.pick.value).toEqual({ size: "sm" });
@@ -118,4 +118,12 @@ test("only the most recent projects are remembered", () => {
   saveProjectCloudOptions("/p/1", { size: "lg" });
   saveProjectCloudOptions("/p/new", { size: "sm" });
   expect(savedProjectCloudOptions("/p/1")).toEqual({ size: "lg" });
+});
+
+test("legacy remembered snapshots in localStorage are dropped so users are never stuck on an invisible snapshot", () => {
+  globalThis.localStorage.setItem(
+    "cmux.acpmux.cloudOptionsByProject",
+    JSON.stringify({ "/Users/me/api": { size: "md", snapshot: "snap_old" } }),
+  );
+  expect(savedProjectCloudOptions("/Users/me/api")).toEqual({ size: "md" });
 });

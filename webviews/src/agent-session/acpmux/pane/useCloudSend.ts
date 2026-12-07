@@ -112,7 +112,7 @@ export interface CloudSendDeps {
   setCloudStartsEnded: Dispatch<SetStateAction<number>>;
   cloudAfterCheck: ReturnType<typeof cloudSendAfterCheck>;
   cloudEnvironment: ReturnType<typeof useChatCloudEnvironment>;
-  /// The Cloud options chip's picks (team, size, snapshot, variables, MCP servers); the plan card's team wins.
+  /// The Cloud options chip's picks (team, size, variables, MCP servers); the plan card's team wins.
   cloudOptions: ReturnType<typeof useChatCloudOptions>;
   cloudDraftMachineID: RefObject<string | null | undefined>;
   cloudSwitchTeam: ReturnType<typeof cloudStartTeam>;

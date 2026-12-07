@@ -1,5 +1,5 @@
 // The Cloud options menu: teams to pick from, sizes gated by the plan (past its largest: disabled, with the plan's
-// Upgrade), and the account's snapshots read when it opens.
+// Upgrade), environment variables, and MCP servers. Snapshots are automatic in the background, never picked here.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -97,8 +97,6 @@ async function openMenu(
     if (noApp && method === "action.run") throw new Error("native.not_connected");
     if (method === "cloudMachine.list" && listReply !== undefined) return listReply;
     if (method === "cloud.environment.list") return ENVIRONMENTS;
-    if (method === "cloud.snapshot.list")
-      return { snapshots: [{ id: "snap_1", name: "nightly", createdAt: "2026-11-30T00:00:00Z" }] };
     return {};
   };
   await act(async () => {
@@ -134,18 +132,16 @@ const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menui
 const sizeRow = (size: string) => menuItems().find((row) => row.querySelector(`[data-cloud-size='${size}']`))!;
 
 // cmux#75258 (Austin, 2026-12-05): the sliders trigger read "AUSTIN" (a picked team) beside its icon, after
-// cmux#74552's icon-only fix never landed. It is the icon only in every state: nothing picked, a size, a team, a
-// snapshot, all of them, and the plan lock. What is overridden is in its accessible name and tooltip, never drawn.
-// A snapshot's name is known once the Snapshot submenu has listed them, so those states open it and check again.
+// cmux#74552's icon-only fix never landed. It is the icon only in every state: nothing picked, a size, a team,
+// both of them, and the plan lock. What is overridden is in its accessible name and tooltip, never drawn.
 const triggerStates: { name: string; value: CloudOptionsState; plan?: CloudPlanView; summary?: string }[] = [
   { name: "nothing picked", value: {} },
   { name: "a size", value: { size: "sm" }, summary: "S" },
   { name: "a team", value: { team: "acme" }, summary: "Acme" },
-  { name: "a snapshot", value: { snapshot: "snap_1" }, summary: "nightly" },
   {
-    name: "team, size and snapshot",
-    value: { team: "acme", size: "md", snapshot: "snap_1" },
-    summary: "Acme · M · nightly",
+    name: "team and size",
+    value: { team: "acme", size: "md" },
+    summary: "Acme · M",
   },
   {
     name: "no Cloud plan (locked)",
@@ -166,10 +162,6 @@ for (const state of triggerStates)
       expect(trigger().querySelector(".acpmux-cloud-options-icon")).not.toBeNull();
     };
     expectIconOnly();
-    if (state.value.snapshot) {
-      await openSubmenu(translate("cloudOptions.snapshot"));
-      expectIconOnly();
-    }
     const label = translate("cloudOptions.label");
     const name = state.summary ? `${label}: ${state.summary}` : label;
     expect(trigger().getAttribute("aria-label")).toBe(name);
@@ -197,7 +189,7 @@ test("sizes past the plan's largest show lock pills and open that plan's upgrade
   expect(calls).toContainEqual({ method: "cloud.plan.subscribe", params: { plan: "next_max" } });
 });
 
-test("picking a team, a size and a snapshot sends each as a patch; the active team clears the pick", async () => {
+test("picking a team and a size sends each as a patch; the active team clears the pick", async () => {
   const { patches, calls } = await openMenu({ team: "acme" });
   await openSubmenu(translate("cloudOptions.team"));
   const personal = radioRows().find((row) => row.querySelector("[data-cloud-team='team_00000000000000000000']"))!;
@@ -208,13 +200,7 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
   await act(async () => sizeRow("md").click());
   await settle();
 
-  await openSubmenu(translate("cloudOptions.snapshot"));
-  expect(calls.some((entry) => entry.method === "cloud.snapshot.list")).toBe(true);
-  const snapshot = radioRows().find((row) => row.querySelector("[data-cloud-snapshot='snap_1']"))!;
-  expect(snapshot.textContent).toContain("nightly");
-  await act(async () => snapshot.click());
-
-  expect(patches).toEqual([{ team: undefined }, { size: "md" }, { snapshot: "snap_1" }]);
+  expect(patches).toEqual([{ team: undefined }, { size: "md" }]);
   expect(calls).toContainEqual({ method: "cloud.spare.warm", params: { size: "md" } });
 });
 
@@ -264,17 +250,11 @@ test("an unread plan never locks the trigger", async () => {
   expect(sizeRow("2xl").querySelector("[data-locked]")).toBeNull();
 });
 
-test("switching teams clears a picked snapshot, and snapshot list scopes to the selected team with setup/settings links", async () => {
-  const { patches, calls } = await openMenu({ team: "acme", snapshot: "snap_1" });
-  await openSubmenu(translate("cloudOptions.snapshot"));
-  expect(calls).toContainEqual({ method: "cloud.snapshot.list", params: { team: "acme" } });
-  expect(document.querySelector("[data-value='cloudOptions.snapshotSetup']")).not.toBeNull();
-  expect(document.querySelector("[data-value='cloudOptions.snapshotSettings']")).not.toBeNull();
-
-  await openSubmenu(translate("cloudOptions.team"));
-  const personal = radioRows().find((row) => row.querySelector("[data-cloud-team='team_00000000000000000000']"))!;
-  await act(async () => personal.click());
-  expect(patches).toEqual([{ team: undefined, snapshot: undefined }]);
+test("the composer menu does not show a Snapshot submenu or call cloud.snapshot.list", async () => {
+  const { calls } = await openMenu({ team: "acme" });
+  const labels = menuItems().map((el) => el.textContent?.trim() ?? "");
+  expect(labels.some((text) => /snapshot/i.test(text))).toBe(false);
+  expect(calls.some((entry) => entry.method === "cloud.snapshot.list")).toBe(false);
 });
 
 async function clickCapturingLinks(target: () => HTMLElement): Promise<string[]> {
@@ -330,16 +310,6 @@ test("Open Projects & Setup asks the app to open Settings > Projects & Setup on 
     { id: "openSettings", section: "projects", environment: "env_default" },
   ]);
   expect(clicked).toEqual([]);
-});
-
-test("Snapshot > Open Settings asks the app to open Settings > Cloud", async () => {
-  const { calls } = await openMenu();
-  await openSubmenu(translate("cloudOptions.snapshot"));
-  await settle();
-  await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-value='cloudOptions.snapshotSettings']")!);
-  expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
-    { id: "openSettings", section: "cloud" },
-  ]);
 });
 
 test("with no app, Open Projects & Setup falls back to a Settings link in the build's own scheme", async () => {

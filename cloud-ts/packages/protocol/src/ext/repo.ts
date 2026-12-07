@@ -52,6 +52,8 @@ export type RepoEnsureRequest = {
   depth?: number; // for mode "shallow"; default 1
   /** Fetch and fast-forward an existing checkout (a new clone is always current). */
   update?: boolean;
+  /** When `update` is set, fail instead of keeping a stale checkout if fetch fails, and reset a clean diverged branch to `@{u}`. */
+  strictUpdate?: boolean;
   /** Folder under the machine's home. Default: `repos/<owner>/<name>` from the URL. */
   dir?: string;
 };
@@ -67,7 +69,7 @@ export type RepoEnsureResult = {
 };
 
 /** type `run`: run a shell script; output streams as `run.log` messages before the result. */
-export type RepoRunRequest = { jobId: string; script: string; cwd?: string; env?: Record<string, string>; timeoutMs?: number };
+export type RepoRunRequest = { jobId: string; script: string; cwd?: string; env?: Record<string, string>; timeoutMs?: number; isolated?: boolean };
 export type RepoRunResult = { code: number | null; timedOut: boolean; ms: number };
 /** type `run.log` (machine -> control plane, no id). */
 export type RepoRunLog = { jobId: string; data: string };

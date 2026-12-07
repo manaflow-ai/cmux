@@ -13,7 +13,23 @@ import {
 } from "@cloud-ts/protocol/ext/env";
 import type { RepoEnsureResult, RepoThreadRequest } from "@cloud-ts/protocol/ext/repo";
 import { visibleTo } from "../control.ts";
-import { type ResolvedRepo, ensureOnMachine, gitCredential, note, resolveRepo, runOnMachine, sessionEnvHooks, threadRepo } from "./repos.ts";
+import { Refused } from "../refusal.ts";
+import { SPARE_TEAM } from "./machines-lifecycle.ts";
+import {
+  type RepoReadyEvent,
+  type ResolvedRepo,
+  cloneFailureText,
+  ensureOnMachine,
+  gitCredential,
+  markThreadRepoPrepared,
+  note,
+  publicGitText,
+  repoReadyHooks,
+  resolveRepo,
+  runOnMachine,
+  sessionEnvHooks,
+  threadRepo,
+} from "./repos.ts";
 import { snapshotMachine } from "./snapshot-hooks.ts";
 import type { Feature, FeatureCtx, Routes } from "./types.ts";
 
@@ -21,6 +37,12 @@ import type { Feature, FeatureCtx, Routes } from "./types.ts";
 // repo, runs the setup script and snapshots the machine. A new thread that names the environment
 // boots from that snapshot (`placeThread`), or claims a spare machine already booted from it, so
 // the repo and its dependencies are there before the agent starts.
+//
+// Automatic repo snapshots: a thread that names a repository without an explicit environment or
+// machine also gets a background snapshot automatically after its first successful clone (when
+// the driver supports snapshots and CLOUD_TS_AUTO_SNAPSHOTS is not off). Later threads on the
+// same repository boot warm from that snapshot and fast-forward to the latest commits/ref, while
+// stale snapshots rebuild silently in the background.
 //
 // Stale snapshots: a snapshot remembers the definition it was built from. When the definition
 // changes, or the snapshot is older than its max age, threads still boot from it (and fetch the
@@ -32,10 +54,48 @@ const json = (v: unknown, status = 200) => Response.json(v, { status });
 const DEFAULT_MAX_AGE_MS = 7 * 24 * 3600_000;
 const DEFAULT_BOOT_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_SETUP_TIMEOUT_MS = 30 * 60_000;
+const DEFAULT_AUTO_SETUP_TIMEOUT_MS = 10 * 60_000;
 /** A failed build of an unchanged definition is not started again by thread starts this soon. */
 const FAILED_RETRY_MS = 60 * 60_000;
 const MAX_LOG_CHARS = 2_000_000;
 const MAX_SPARES = 5;
+
+/** Best-effort dependency pre-warming for automatic repo snapshots (frozen lockfiles only; never runs repository scripts). */
+const AUTO_SETUP_SCRIPT = `set -e
+if [ -f package.json ] && { [ -f bun.lock ] || [ -f bun.lockb ]; } && command -v bun >/dev/null 2>&1; then
+  bun install --frozen-lockfile --ignore-scripts
+elif [ -f package.json ] && [ -f pnpm-lock.yaml ] && command -v pnpm >/dev/null 2>&1; then
+  pnpm install --frozen-lockfile --ignore-scripts
+elif [ -f package.json ] && [ -f yarn.lock ] && command -v yarn >/dev/null 2>&1; then
+  if [ ! -f .yarnrc.yml ] || ! grep -Eq '^[[:space:]]*yarnPath[[:space:]]*:' .yarnrc.yml; then
+    YARN_ENABLE_SCRIPTS=false yarn install --frozen-lockfile --ignore-scripts
+  fi
+elif [ -f package.json ] && [ -f package-lock.json ] && command -v npm >/dev/null 2>&1; then
+  npm ci --ignore-scripts --no-audit --no-fund
+fi
+if [ -f Cargo.toml ] && [ -f Cargo.lock ] && command -v cargo >/dev/null 2>&1; then
+  cargo fetch --locked
+fi
+if [ -f go.mod ] && command -v go >/dev/null 2>&1; then
+  go mod download
+fi
+if [ -f uv.lock ] && command -v uv >/dev/null 2>&1; then
+  uv sync --frozen --no-build --no-install-project
+fi`;
+
+const REPO_URL_OK = /^(?:https?:\/\/|ssh:\/\/|git:\/\/|file:\/\/|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:)\S+$/;
+const URL_HAS_USERINFO = /^(?:https?|git):\/\/[^/@\s]+@/i;
+const hasUrlCredentials = (url: string): boolean => URL_HAS_USERINFO.test(url.trim());
+
+function canonicalRepoUrl(url: string): string {
+  return url
+    .trim()
+    .replace(/^(\w+:\/\/)[^/@\s]+@/, "$1")
+    .replace(/[?#].*$/, "")
+    .replace(/\/+$/, "")
+    .replace(/\.git$/i, "")
+    .toLowerCase();
+}
 
 type Snapshot = { id: string; specHash: string; builtAt: number; head: string | null; buildId: string };
 type Env = {
@@ -51,6 +111,9 @@ type Env = {
   spares: number;
   maxAgeMs: number | null;
   fetchOnStart: boolean;
+  auto?: boolean;
+  /** True when an automatic snapshot required team credentials to clone (re-checked before warm boot). */
+  requiresAuth?: boolean;
   snapshot: Snapshot | null;
   createdAt: number;
   updatedAt: number;
@@ -67,20 +130,32 @@ function fnv(s: string, seed: number) {
 
 /** Everything a snapshot depends on. The git token and the spare count are not part of it. */
 function specHash(e: Env) {
-  const s = JSON.stringify([e.repo.url, e.repo.ref ?? null, e.setup, Object.entries(e.env).sort(([a], [b]) => (a < b ? -1 : 1)), e.size]);
+  const s = JSON.stringify([e.repo.url, e.repo.ref ?? null, e.setup, Object.entries(e.env).sort(([a], [b]) => (a < b ? -1 : 1)), e.size, !!e.auto]);
   return fnv(s, 2166136261) + fnv(s, 0x9747b28c);
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+function withTimeout<T>(p: Promise<T>, ms: number, what: string, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) return Promise.reject(new Error(`${what} aborted`));
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error(`${what} aborted`));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(new Error(`${what} timed out after ${ms} ms`));
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
     p.then(
       (v) => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
         resolve(v);
       },
       (e) => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
         reject(e);
       },
     );
@@ -93,6 +168,12 @@ class Envs {
   private logChars = new Map<string, number>();
   private refills = new Map<string, Promise<void>>();
   private setups = new Map<string, Promise<void>>();
+  /** machineId -> auto snapshot placement awaiting prepareAuto on the placed thread. */
+  private autoPlaced = new Map<string, { envId: string; placedAt: number }>();
+  /** In-flight async credential checks before creating an automatic snapshot env. */
+  private pendingAutoCreates = new Set<string>();
+  private stopController = new AbortController();
+  private stopped = false;
 
   constructor(private readonly ctx: FeatureCtx) {
     ctx.sql.exec(`
@@ -107,6 +188,8 @@ class Envs {
 
   /** After a restart: builds that were running are over, and spares whose machine is gone are forgotten. */
   recover() {
+    this.stopped = false;
+    this.stopController = new AbortController();
     const { sql, control } = this.ctx;
     for (const r of sql.all<{ json: string }>("SELECT json FROM env_builds")) {
       const b = JSON.parse(r.json) as Build;
@@ -115,6 +198,28 @@ class Envs {
     }
     for (const r of sql.all<{ machine_id: string }>("SELECT machine_id FROM env_spares"))
       if (!control.getMachine(r.machine_id)) sql.run("DELETE FROM env_spares WHERE machine_id = ?", r.machine_id);
+  }
+
+  shutdown() {
+    this.stopped = true;
+    this.stopController.abort();
+    this.autoPlaced.clear();
+    this.pendingAutoCreates.clear();
+  }
+
+  private autoSnapshotsOn(): boolean {
+    const flag = this.ctx.env.CLOUD_TS_AUTO_SNAPSHOTS;
+    if (flag === "0" || flag === "off" || flag === "false") return false;
+    return this.ctx.driver.capabilities.snapshot;
+  }
+
+  /** Find the team's automatic snapshot environment matching `repo` (never matches custom envs or other teams). */
+  matchAutoEnv(repo: ResolvedRepo, teamId: string | null): Env | undefined {
+    const target = canonicalRepoUrl(repo.url);
+    return this.ctx.sql
+      .all<{ json: string }>("SELECT json FROM env_environments")
+      .map((r) => JSON.parse(r.json) as Env)
+      .find((e) => e.auto === true && (e.teamId ?? null) === (teamId ?? null) && !!e.repo.url && canonicalRepoUrl(e.repo.url) === target);
   }
 
   // ---------- records ----------
@@ -144,6 +249,7 @@ class Envs {
   }
 
   private saveBuild(b: Build) {
+    if (!this.get(b.environmentId)) return;
     // Keeps the log column: only the record changes.
     this.ctx.sql.run(
       "INSERT INTO env_builds (id, env_id, started_at, json) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json",
@@ -155,6 +261,7 @@ class Envs {
   }
 
   private log(b: Build, data: string) {
+    if (!this.get(b.environmentId)) return;
     const n = this.logChars.get(b.id) ?? 0;
     if (n >= MAX_LOG_CHARS) return;
     const s = n + data.length > MAX_LOG_CHARS ? `${data.slice(0, MAX_LOG_CHARS - n)}\n[log truncated]\n` : data;
@@ -214,6 +321,7 @@ class Envs {
       spares: e.spares,
       maxAgeMs: e.maxAgeMs,
       fetchOnStart: e.fetchOnStart,
+      ...(e.auto ? { auto: true } : {}),
       status: e.snapshot ? (stale ? "stale" : "ready") : this.active.has(e.id) ? "building" : last?.status === "failed" ? "failed" : "none",
       staleReason: stale,
       snapshot: e.snapshot && { builtAt: e.snapshot.builtAt, head: e.snapshot.head, buildId: e.snapshot.buildId },
@@ -288,6 +396,14 @@ class Envs {
       e.maxAgeMs = b.maxAgeMs;
     }
     if (b.fetchOnStart !== undefined) e.fetchOnStart = !!b.fetchOnStart;
+    // Editing an automatic environment's identity, repo, setup or variables promotes it to a user-owned environment.
+    if (
+      e.auto &&
+      (b.name !== undefined || b.repo !== undefined || b.setup !== undefined || b.env !== undefined || b.setEnv !== undefined || b.removeEnv !== undefined)
+    ) {
+      delete e.auto;
+      delete e.requiresAuth;
+    }
     e.updatedAt = Date.now();
   }
 
@@ -326,13 +442,15 @@ class Envs {
   }
 
   private step(b: Build, status: EnvironmentBuildStatus, line?: string) {
+    const cur = this.get(b.environmentId);
+    if (!cur) return;
     b.status = status;
     if (status === "ready" || status === "failed") b.finishedAt = Date.now();
     this.saveBuild(b);
     this.log(b, `[build] ${line ?? status}\n`);
     const body: EnvironmentBuildNotice = { environmentId: b.environmentId, buildId: b.id, status };
     // Only the environment's team hears about its builds.
-    this.ctx.broadcast({ op: "ext", ns: ENV_NS, type: "build", body }, this.get(b.environmentId)?.teamId ?? null);
+    this.ctx.broadcast({ op: "ext", ns: ENV_NS, type: "build", body }, cur.teamId ?? null);
   }
 
   private async runBuild(b: Build, e: Env) {
@@ -340,16 +458,32 @@ class Envs {
     const { control } = ctx;
     let machineId: string | null = null;
     try {
+      if (this.stopped) return;
       await Promise.resolve(); // let startBuild's caller see the queued build first
+      if (this.stopped) return;
       this.step(b, "booting", `booting a ${e.size} machine`);
-      const m = await control.createMachine({ size: e.size, name: `env-build-${e.name}`, teamId: e.teamId, environmentId: e.id });
+      // Automatic background snapshot builds run under SPARE_TEAM so they never count against customer
+      // plan caps/billing, never appear in GET /v1/machines, and cannot mint arbitrary team GitHub tokens.
+      const buildTeamId = e.auto ? SPARE_TEAM : e.teamId;
+      const m = await control.createMachine({ size: e.size, name: `env-build-${e.name}`, teamId: buildTeamId, environmentId: e.id });
       machineId = m.id;
+      if (this.stopped) return;
       control.updateMachine(m.id, { keep: true });
-      await withTimeout(control.waitLink(m.id), Number(ctx.env.CLOUD_TS_ENV_BOOT_TIMEOUT_MS ?? DEFAULT_BOOT_TIMEOUT_MS), "machine boot");
+      await withTimeout(
+        control.waitLink(m.id),
+        Number(ctx.env.CLOUD_TS_ENV_BOOT_TIMEOUT_MS ?? DEFAULT_BOOT_TIMEOUT_MS),
+        "machine boot",
+        this.stopController.signal,
+      );
+      if (this.stopped) return;
 
       this.step(b, "cloning", `cloning ${e.repo.owner ? `${e.repo.owner}/` : ""}${e.repo.name}${e.repo.ref ? ` @ ${e.repo.ref}` : ""}`);
-      const cred = await gitCredential(ctx, { url: e.repo.url, teamId: e.teamId, userId: e.createdBy }, e.gitToken);
+      // Automatic snapshots are shared across the team and only use team-level credentials (never a single user's).
+      const cred = e.auto
+        ? await gitCredential(ctx, { url: e.repo.url, teamId: e.teamId, userId: null }, null)
+        : await gitCredential(ctx, { url: e.repo.url, teamId: e.teamId, userId: e.createdBy }, e.gitToken);
       const res = await ensureOnMachine(ctx, m.id, e.repo, { cred });
+      if (this.stopped) return;
       b.head = res.head;
       this.log(b, `[build] ${res.dir} at ${res.head} (${res.ms} ms)\n`);
 
@@ -357,34 +491,71 @@ class Envs {
         this.step(b, "setup", "running the setup script");
         const timeoutMs = Number(ctx.env.CLOUD_TS_ENV_SETUP_TIMEOUT_MS ?? DEFAULT_SETUP_TIMEOUT_MS);
         const r = await runOnMachine(ctx, m.id, { script: e.setup, cwd: res.cwd, env: this.sessionEnv(e, e.gitToken), timeoutMs }, (d) => this.log(b, d));
+        if (this.stopped) return;
         if (r.timedOut) throw new Error(`setup timed out after ${timeoutMs} ms`);
         if (r.code !== 0) throw new Error(`setup exited with code ${r.code}`);
         this.log(b, `[build] setup done (${r.ms} ms)\n`);
+      } else if (e.auto) {
+        this.step(b, "setup", "warming repository dependencies");
+        const timeoutMs = Number(ctx.env.CLOUD_TS_AUTO_SETUP_TIMEOUT_MS ?? DEFAULT_AUTO_SETUP_TIMEOUT_MS);
+        const autoScript = ctx.env.CLOUD_TS_AUTO_SETUP_SCRIPT ?? AUTO_SETUP_SCRIPT;
+        const r = await runOnMachine(
+          ctx,
+          m.id,
+          { script: autoScript, cwd: res.cwd, env: this.sessionEnv(e, null), timeoutMs, isolated: true },
+          (d) => this.log(b, d),
+        );
+        if (this.stopped) return;
+        if (r.timedOut) this.log(b, `[build] auto-setup timed out after ${timeoutMs} ms; snapshotting checkout\n`);
+        else if (r.code !== 0) this.log(b, `[build] auto-setup exited with code ${r.code}; snapshotting checkout\n`);
+        else this.log(b, `[build] auto-setup done (${r.ms} ms)\n`);
+        // Revert any accidental tracked-file edits (e.g. lockfiles) while preserving untracked caches like node_modules.
+        await runOnMachine(ctx, m.id, { script: "git checkout -- . >/dev/null 2>&1 || true", cwd: res.cwd, timeoutMs: 30_000, isolated: true }, () => {}).catch(() => {});
       }
 
+      if (this.stopped) return;
       this.step(b, "snapshotting");
       const { snapshotId } = await snapshotMachine(ctx, m.id);
+      if (this.stopped) {
+        await this.deleteSnapshot(snapshotId);
+        return;
+      }
       const cur = this.get(e.id);
       if (!cur) {
         await this.deleteSnapshot(snapshotId);
-        throw new Error("the environment was deleted");
+        return;
       }
       const old = cur.snapshot;
       cur.snapshot = { id: snapshotId, specHash: b.specHash, builtAt: Date.now(), head: res.head, buildId: b.id };
+      if (cur.auto) {
+        if (cred) cur.requiresAuth = true;
+        else delete cur.requiresAuth;
+      }
       this.save(cur);
       if (old) this.ctx.waitUntil(this.deleteSnapshot(old.id));
       this.step(b, "ready");
     } catch (err) {
+      if (this.stopped) return;
       b.error = (err as Error).message;
       this.step(b, "failed", `failed: ${b.error}`);
     } finally {
-      this.active.delete(e.id);
+      if (this.active.get(e.id) === b) this.active.delete(e.id);
       this.logChars.delete(b.id);
-      if (machineId) await control.deleteMachine(machineId).catch(() => {});
-      const cur = this.get(e.id);
-      // The definition changed while this build ran: its snapshot is already stale.
-      if (cur && b.status === "ready" && specHash(cur) !== b.specHash) this.startBuild(cur, "spec");
-      this.ctx.waitUntil(this.refillSpares(e.id));
+      if (machineId) {
+        if (this.stopped) {
+          // Avoid SQLite writes and refillPool() after shutdown: destroy the provider VM directly if present.
+          const m = control.machines.get(machineId);
+          if (m?.providerId) await ctx.driver.destroy(m.providerId).catch(() => {});
+        } else {
+          await control.deleteMachine(machineId).catch(() => {});
+        }
+      }
+      if (!this.stopped) {
+        const cur = this.get(e.id);
+        // The definition changed while this build ran: its snapshot is already stale.
+        if (cur && b.status === "ready" && specHash(cur) !== b.specHash) this.startBuild(cur, "spec");
+        this.ctx.waitUntil(this.refillSpares(e.id));
+      }
     }
   }
 
@@ -394,11 +565,17 @@ class Envs {
 
   // ---------- machines from the snapshot ----------
 
-  private async bootFromSnapshot(e: Env, snapshotId: string, o: { size: MachineSize; teamId: string | null; kind: string }): Promise<MachineInfo> {
+  private async bootFromSnapshot(
+    e: Env,
+    snapshotId: string,
+    o: { size: MachineSize; teamId: string | null; ownerId: string | null; kind: string },
+  ): Promise<MachineInfo> {
     const { control } = this.ctx;
     const name = `env-${e.name}-${o.kind}${newId("").slice(1, 7)}`;
     try {
-      return control.machineInfo(await control.createMachine({ size: o.size, snapshot: snapshotId, teamId: o.teamId, environmentId: e.id, name }));
+      return control.machineInfo(
+        await control.createMachine({ size: o.size, snapshot: snapshotId, teamId: o.teamId, ownerId: o.ownerId, environmentId: e.id, name }),
+      );
     } catch (err) {
       // The driver refused before a provider machine existed: forget the half-made record.
       for (const m of [...control.machines.values()]) {
@@ -437,7 +614,7 @@ class Envs {
     if (!e || !snap) return;
     for (; have < e.spares; have++) {
       // A snapshot that will not boot is dealt with by the next thread start.
-      const m = await this.bootFromSnapshot(e, snap, { size: e.size, teamId: e.teamId, kind: "spare-" });
+      const m = await this.bootFromSnapshot(e, snap, { size: e.size, teamId: e.teamId, ownerId: null, kind: "spare-" });
       control.updateMachine(m.id, { keep: true });
       sql.run("INSERT OR REPLACE INTO env_spares (machine_id, env_id, snapshot_id) VALUES (?, ?, ?)", m.id, envId, snap);
     }
@@ -459,21 +636,69 @@ class Envs {
 
   /** The machine for a new thread of this environment, or null to use the usual placement. */
   async place(req: RepoThreadRequest, p: Principal | null): Promise<{ machineId: string } | null> {
-    const e = this.find(req.environmentId!, p);
-    if (!e) throw new Error(`no environment ${req.environmentId}`);
+    if (req.environmentId) {
+      const e = this.find(req.environmentId, p);
+      if (!e) throw new Error(`no environment ${req.environmentId}`);
+      this.autoBuild(e);
+      if (req.machineId) return null; // the caller chose a machine; it is set up there
+      return this.placeFromEnv(e, req, p, false);
+    }
+    if (req.machineId || !req.repo || req.gitToken || !this.autoSnapshotsOn()) return null;
+    let repo: ResolvedRepo;
+    try {
+      repo = resolveRepo(req.repo, this.ctx.env);
+    } catch {
+      return null;
+    }
+    if (!REPO_URL_OK.test(repo.url) || hasUrlCredentials(repo.url)) return null;
+    const teamId = p?.teamId ?? null;
+    const e = this.matchAutoEnv(repo, teamId);
+    if (!e) return null;
+    if (e.requiresAuth) {
+      const teamCred = await gitCredential(this.ctx, { url: e.repo.url, teamId, userId: null });
+      if (!teamCred) return null;
+    }
     this.autoBuild(e);
-    if (req.machineId) return null; // the caller chose a machine; it is set up there
+    return this.placeFromEnv(e, req, p, true);
+  }
+
+  private rememberAutoPlaced(machineId: string, envId: string) {
+    const now = Date.now();
+    if (this.autoPlaced.size >= 256) {
+      for (const [id, entry] of this.autoPlaced) {
+        if (!this.ctx.control.getMachine(id) || now - entry.placedAt > DEFAULT_BOOT_TIMEOUT_MS) this.autoPlaced.delete(id);
+      }
+      while (this.autoPlaced.size >= 256) {
+        const oldest = this.autoPlaced.keys().next().value;
+        if (!oldest) break;
+        this.autoPlaced.delete(oldest);
+      }
+    }
+    this.autoPlaced.set(machineId, { envId, placedAt: now });
+  }
+
+  private async placeFromEnv(e: Env, req: RepoThreadRequest, p: Principal | null, auto: boolean): Promise<{ machineId: string } | null> {
     const teamId = p?.teamId ?? e.teamId;
+    const ownerId = p?.userId ?? null;
     for (let attempt = 0; attempt < 2; attempt++) {
       const cur = this.get(e.id);
       const snap = cur?.snapshot;
       if (!cur || !snap) return null;
-      const size = req.size ?? cur.size;
+      const size = req.size ?? (auto ? "sm" : cur.size);
       const spare = this.claimSpare(cur, snap.id, size, teamId);
-      if (spare) return { machineId: spare };
+      if (spare) {
+        if (auto) this.rememberAutoPlaced(spare, cur.id);
+        return { machineId: spare };
+      }
       try {
-        return { machineId: (await this.bootFromSnapshot(cur, snap.id, { size, teamId, kind: "" })).id };
-      } catch {
+        const machine = await this.bootFromSnapshot(cur, snap.id, { size, teamId, ownerId, kind: "" });
+        if (auto) this.rememberAutoPlaced(machine.id, cur.id);
+        return { machineId: machine.id };
+      } catch (err) {
+        // Admission/plan/cap refusals (and 4xx client errors) are not a broken snapshot: surface them as-is.
+        if (err instanceof Refused) throw err;
+        const status = (err as { status?: unknown } | null)?.status;
+        if (typeof status === "number" && status >= 400 && status < 500 && status !== 404 && status !== 410) throw err;
         // The snapshot will not boot. If it is still the current one, drop it and rebuild; if a
         // build replaced it meanwhile, try the new one.
         const now = this.get(e.id);
@@ -487,11 +712,83 @@ class Envs {
     return null;
   }
 
+  /** After a plain repo clone succeeds, create and build a background snapshot automatically if none exists yet. */
+  onRepoReady(ev: RepoReadyEvent) {
+    if (this.stopped || !this.autoSnapshotsOn()) return;
+    if (ev.req.environmentId || ev.req.gitToken) return;
+    if (!REPO_URL_OK.test(ev.repo.url) || hasUrlCredentials(ev.repo.url)) return;
+    const teamId = ev.thread.teamId ?? null;
+    const existing = this.matchAutoEnv(ev.repo, teamId);
+    if (existing) {
+      this.autoBuild(existing);
+      return;
+    }
+    const createAuto = () => {
+      if (this.stopped) return;
+      const again = this.matchAutoEnv(ev.repo, teamId);
+      if (again) {
+        this.autoBuild(again);
+        return;
+      }
+      const baseName = ev.repo.owner && ev.repo.name ? `${ev.repo.owner}/${ev.repo.name}` : ev.repo.name || "repo";
+      const taken = new Set(
+        this.ctx.sql
+          .all<{ json: string }>("SELECT json FROM env_environments")
+          .map((r) => JSON.parse(r.json) as Env)
+          .filter((row) => (row.teamId ?? null) === teamId)
+          .map((row) => row.name),
+      );
+      let name = `${baseName} (auto)`;
+      for (let i = 2; taken.has(name); i++) name = `${baseName} (auto ${i})`;
+      const now = Date.now();
+      const created: Env = {
+        id: newId("env"),
+        name,
+        teamId,
+        createdBy: ev.thread.createdBy ?? null,
+        // Omit ref so every branch/tag/commit of the repository shares one warm snapshot of the default branch.
+        repo: { url: ev.repo.url, owner: ev.repo.owner, name: ev.repo.name },
+        setup: "",
+        env: {},
+        gitToken: null,
+        // Always build automatic snapshots at the base size ("sm") so larger threads grow cleanly without shrinking issues.
+        size: "sm",
+        spares: 0,
+        maxAgeMs: null,
+        fetchOnStart: true,
+        auto: true,
+        snapshot: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.save(created);
+      this.startBuild(created, "auto");
+    };
+    if (!ev.usedCredential) {
+      createAuto();
+      return;
+    }
+    // The clone needed credentials (possibly a carried personal GitHub login): only create a team-shared
+    // automatic snapshot if team-level credentials can clone the repo without the user's session.
+    const key = `${teamId ?? ""}\0${canonicalRepoUrl(ev.repo.url)}`;
+    if (this.pendingAutoCreates.has(key)) return;
+    this.pendingAutoCreates.add(key);
+    this.ctx.waitUntil(
+      gitCredential(this.ctx, { url: ev.repo.url, teamId, userId: null })
+        .then((teamCred) => {
+          if (teamCred) createAuto();
+        })
+        .catch(() => {})
+        .finally(() => this.pendingAutoCreates.delete(key)),
+    );
+  }
+
   /** Before the session starts: make sure the repo (and, without a snapshot, the setup) is there. */
   async prepare(thread: ThreadInfo, machine: MachineInfo, req: RepoThreadRequest) {
+    if (!req.environmentId) return this.prepareAuto(thread, machine, req);
     const { ctx } = this;
     const p: Principal | null = thread.teamId ? { kind: "user", userId: thread.createdBy ?? "", teamId: thread.teamId, role: "member" } : null;
-    const e = this.find(req.environmentId!, p);
+    const e = this.find(req.environmentId, p);
     if (!e) throw new Error(`no environment ${req.environmentId}`);
     ctx.sql.run("INSERT OR REPLACE INTO env_threads (thread_id, env_id) VALUES (?, ?)", thread.id, e.id);
     const hash = specHash(e);
@@ -519,6 +816,44 @@ class Envs {
     note(ctx, thread.id, noteId, title, "done", `${res.dir} at ${res.head.slice(0, 12)}${res.warning ? ` (${res.warning})` : ""}`);
     ctx.control.updateThread(thread.id, { repo: threadRepo(repo, res) });
     return { cwd: res.cwd, env: Object.keys(env).length ? env : undefined };
+  }
+
+  /** Prepare a plain repo thread whose machine was placed automatically from a repository snapshot. */
+  private async prepareAuto(thread: ThreadInfo, machine: MachineInfo, req: RepoThreadRequest) {
+    const placed = this.autoPlaced.get(machine.id);
+    if (!placed || req.machineId || !req.repo) return undefined;
+    this.autoPlaced.delete(machine.id);
+    const e = this.get(placed.envId);
+    if (!e) return undefined;
+    const { ctx } = this;
+    const reqRepo = resolveRepo(req.repo, ctx.env);
+    // Keep the snapshot's canonical repo URL/dir while honoring the request's ref.
+    const repo: ResolvedRepo = { ...e.repo, ref: reqRepo.ref };
+    const cred = await gitCredential(
+      ctx,
+      { url: repo.url, teamId: thread.teamId ?? null, userId: thread.createdBy ?? null, sessionId: thread.sessionId, req, machineId: machine.id },
+      req.gitToken,
+    );
+    const label = `${repo.owner ? `${repo.owner}/` : ""}${repo.name}${repo.ref ? ` @ ${repo.ref}` : ""}`;
+    const noteId = `repo-${thread.id}`;
+    const title = `Use ${label}`;
+    note(ctx, thread.id, noteId, title, "running", "from automatic snapshot");
+    let res: RepoEnsureResult;
+    try {
+      res = await ensureOnMachine(ctx, machine.id, repo, { cred, update: true, strictUpdate: true });
+    } catch (err) {
+      const why = err instanceof Refused ? publicGitText(err.message) : cloneFailureText(repo, (err as Error).message, { credential: !!cred });
+      note(ctx, thread.id, noteId, title, "failed", why);
+      // Destroy the newly booted snapshot VM so a caller whose access was revoked cannot exec into a stale checkout.
+      ctx.control.updateThread(thread.id, { machineId: null });
+      await ctx.control.deleteMachine(machine.id).catch(() => {});
+      if (err instanceof Refused) throw err;
+      throw new Refused("cloud_start_failed", why, { retryable: true, reason: "repo_clone_failed", repo: label }, 502);
+    }
+    markThreadRepoPrepared(ctx, thread.id);
+    note(ctx, thread.id, noteId, title, "done", `${res.dir} at ${res.head.slice(0, 12)}`);
+    ctx.control.updateThread(thread.id, { repo: threadRepo(repo, res) });
+    return { cwd: res.cwd, env: req.gitToken ? { GIT_TOKEN: req.gitToken } : undefined };
   }
 
   /** Run the setup script once per machine and definition (threads that share a machine wait). */
@@ -579,7 +914,8 @@ function of(ctx: FeatureCtx): Envs {
   return v;
 }
 
-sessionEnvHooks.push((thread, ctx) => of(ctx).envForThread(thread));
+sessionEnvHooks.push((thread, ctx) => instances.get(ctx)?.envForThread(thread));
+repoReadyHooks.push((ev, ctx) => instances.get(ctx)?.onRepoReady(ev));
 
 function routes(ctx: FeatureCtx): Routes {
   const envs = of(ctx);
@@ -678,7 +1014,14 @@ function routes(ctx: FeatureCtx): Routes {
 export const environments: Feature = {
   name: "environments",
   init: (ctx) => of(ctx).recover(),
+  shutdown: (ctx) => of(ctx).shutdown(),
   routes,
-  placeThread: async (req, principal, ctx) => (req.environmentId ? of(ctx).place(req as RepoThreadRequest, principal) : null),
-  beforeSessionStart: async ({ thread, machine, req }, ctx) => (req.environmentId ? of(ctx).prepare(thread, machine, req as RepoThreadRequest) : undefined),
+  placeThread: async (req, principal, ctx) => {
+    const r = req as RepoThreadRequest;
+    return r.environmentId || r.repo ? of(ctx).place(r, principal) : null;
+  },
+  beforeSessionStart: async ({ thread, machine, req }, ctx) => {
+    const r = req as RepoThreadRequest;
+    return r.environmentId || r.repo ? of(ctx).prepare(thread, machine, r) : undefined;
+  },
 };

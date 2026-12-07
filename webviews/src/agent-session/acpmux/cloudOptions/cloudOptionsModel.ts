@@ -1,6 +1,5 @@
 // What the Cloud options menu shows and what a Cloud send names from it (types.ts). Plain functions: the menu
 // (CloudOptionsMenu.tsx) draws these rows, the send (pane/useCloudSend.ts) takes `cloudOptionsForSend`.
-//   cloud.snapshot.list {}  -> { snapshots: [{ id, name?, createdAt? }] } (or the bare list)
 import type { CloudTeamRow } from "../cloudMachines";
 import {
   CLOUD_PLAN_IDS,
@@ -86,40 +85,10 @@ export function allowedSize(size: string | undefined, plan: CloudPlanView): Clou
 
 /// The chip's words: the picked team's name (when not the active one) and the size's short name, joined by
 /// " · "; undefined when nothing is picked (the chip then reads its label).
-export function cloudOptionsFace(
-  value: CloudOptionsState,
-  teams: readonly CloudTeamRow[],
-  snapshotName?: string,
-): string | undefined {
+export function cloudOptionsFace(value: CloudOptionsState, teams: readonly CloudTeamRow[]): string | undefined {
   const team = value.team ? teams.find((row) => row.id === value.team && !row.active) : undefined;
-  const parts = [
-    ...(team ? [team.name] : []),
-    ...(isCloudSize(value.size) ? [cloudSizeShort(value.size)] : []),
-    ...(value.snapshot && snapshotName ? [snapshotName] : []),
-  ];
+  const parts = [...(team ? [team.name] : []), ...(isCloudSize(value.size) ? [cloudSizeShort(value.size)] : [])];
   return parts.length > 0 ? parts.join(" · ") : undefined;
-}
-
-/// One snapshot the menu lists.
-export type CloudSnapshotRow = { id: string; name: string; createdAt?: string };
-
-/// The `cloud.snapshot.list` reply's snapshots, newest first; malformed rows are dropped.
-export function cloudSnapshotsFromReply(reply: unknown): CloudSnapshotRow[] {
-  const listed = Array.isArray(reply) ? reply : (reply as { snapshots?: unknown } | null | undefined)?.snapshots;
-  if (!Array.isArray(listed)) return [];
-  const rows = listed.flatMap((entry) => {
-    const raw = (entry ?? {}) as { id?: unknown; name?: unknown; createdAt?: unknown; created_at?: unknown };
-    if (typeof raw.id !== "string" || !raw.id) return [];
-    const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : raw.id;
-    const at =
-      typeof raw.createdAt === "string"
-        ? raw.createdAt
-        : typeof raw.created_at === "string"
-          ? raw.created_at
-          : undefined;
-    return [{ id: raw.id, name, ...(at ? { createdAt: at } : {}) }];
-  });
-  return rows.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
 }
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -155,7 +124,8 @@ export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): Cloud
 }
 
 /// What a Cloud send names from the options: the team only when it is not the active one (the host switches
-/// to it first), a size the plan allows (none picked: none, so the app's Default Machine Size applies), the snapshot, the environment section's pick (Auto: none; the send prefers it over the environment chip's),
+/// to it first), a size the plan allows (none picked: none, so the app's Default Machine Size applies),
+/// the environment section's pick (Auto: none; the send prefers it over the environment chip's),
 /// variables that can go, the MCP servers picked.
 export function cloudOptionsForSend(
   value: CloudOptionsState,
@@ -164,7 +134,6 @@ export function cloudOptionsForSend(
 ): {
   team?: string;
   size?: CloudSize;
-  snapshot?: string;
   environment?: string;
   envVars?: CloudEnvVar[];
   mcpServers?: string[];
@@ -180,7 +149,6 @@ export function cloudOptionsForSend(
   return {
     ...(team ? { team } : {}),
     ...(size ? { size } : {}),
-    ...(value.snapshot ? { snapshot: value.snapshot } : {}),
     ...(environment ? { environment } : {}),
     ...(envVars.length > 0 ? { envVars } : {}),
     ...(mcpServers !== undefined ? { mcpServers } : {}),

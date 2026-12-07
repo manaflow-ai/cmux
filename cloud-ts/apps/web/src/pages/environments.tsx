@@ -69,21 +69,25 @@ export default function EnvironmentsPage() {
   const parsed = repo.trim() ? parseRepo(repo) : null;
   const repoBad = !!repo.trim() && !parsed;
   return (
-    <Page title="Environments" description="A repository and its setup, built into a snapshot. A thread that uses an environment starts with the code and dependencies already there.">
+    <Page title="Environments" description="Repositories are snapshotted automatically in the background after first use. Add an environment below to set a custom setup script.">
       <Loaded r={list} what="Environments" unavailable="New threads still start on a plain machine, and can clone a repository themselves.">
         {(d) => (
           <>
             {d.environments.length ? (
               <div className="table">
-                {d.environments.map((e) => (
+                {d.environments.map((e) => {
+                  const displayName = e.auto ? e.name.replace(/ \(auto(?: \d+)?\)$/, "") : e.name;
+                  const repoLabel = api.repoLabel(e);
+                  return (
                   <div key={e.id} className="env-row">
                   <div className="table-row static">
                     <Dot status={e.status} />
                     <span className="grow ellipsis">
-                      <strong>{e.name}</strong>
-                      <span className="muted"> {api.repoLabel(e)}</span>
+                      <strong>{displayName}</strong>
+                      {repoLabel && repoLabel !== displayName && <span className="muted"> {repoLabel}</span>}
                       {e.build?.status === "failed" && e.build.error && <span className="bad-text"> {e.build.error}</span>}
                     </span>
+                    {e.auto && <span className="tag">auto</span>}
                     <span className="tag">{e.size.toUpperCase()}</span>
                     <span className="muted small cell-status">{e.status}</span>
                     <span className="muted small">{e.snapshot ? `built ${dateTime(e.snapshot.builtAt)}` : "not built"}</span>
@@ -123,7 +127,8 @@ export default function EnvironmentsPage() {
                   </div>
                   {(open === e.id || (open === null && e.status === "building")) && e.build && <BuildLog environmentId={e.id} buildId={e.build.id} onDone={() => invalidate("environments")} />}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <Empty title="No environments yet">Make one below for a repository you work in often.</Empty>

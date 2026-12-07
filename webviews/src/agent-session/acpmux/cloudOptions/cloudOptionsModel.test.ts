@@ -8,7 +8,6 @@ import {
   cloudOptionsFace,
   cloudOptionsForSend,
   cloudSizeRows,
-  cloudSnapshotsFromReply,
   sendableEnvVars,
   upgradePlanFor,
 } from "./cloudOptionsModel";
@@ -56,10 +55,9 @@ test("a picked size the plan no longer allows goes as none, so the default appli
 });
 
 test("the send names the team only when it is not the active one, and a size the plan allows", () => {
-  expect(cloudOptionsForSend({ team: "acme", size: "sm", snapshot: "snap_1" }, plus, teams)).toEqual({
+  expect(cloudOptionsForSend({ team: "acme", size: "sm" }, plus, teams)).toEqual({
     team: "acme",
     size: "sm",
-    snapshot: "snap_1",
   });
   expect(cloudOptionsForSend({ team: teams[0]!.id, size: "xl" }, plus, teams)).toEqual({});
   expect(cloudOptionsForSend({}, plus, teams)).toEqual({});
@@ -89,25 +87,10 @@ test("the environment section's pick goes with the send; Auto names none", () =>
   expect(cloudOptionsForSend({ environment: "auto" }, plus, teams).environment).toBeUndefined();
 });
 
-test("the chip names the picked team, size and snapshot, or nothing when nothing is picked", () => {
+test("the chip names the picked team and size, or nothing when nothing is picked", () => {
   expect(cloudOptionsFace({}, teams)).toBeUndefined();
   expect(cloudOptionsFace({ team: "acme", size: "lg" }, teams)).toBe("Acme · L");
-  expect(cloudOptionsFace({ team: teams[0]!.id, size: "2xl", snapshot: "s" }, teams, "nightly")).toBe("2XL · nightly");
-});
-
-test("snapshots read from a wrapped or bare list, newest first, malformed rows dropped", () => {
-  const rows = [
-    { id: "a", name: "old", createdAt: "2026-01-01T00:00:00Z" },
-    { id: "b", created_at: "2026-11-01T00:00:00Z" },
-    { name: "no id" },
-    null,
-  ];
-  expect(cloudSnapshotsFromReply({ snapshots: rows })).toEqual([
-    { id: "b", name: "b", createdAt: "2026-11-01T00:00:00Z" },
-    { id: "a", name: "old", createdAt: "2026-01-01T00:00:00Z" },
-  ]);
-  expect(cloudSnapshotsFromReply(rows).map((row) => row.id)).toEqual(["b", "a"]);
-  expect(cloudSnapshotsFromReply(undefined)).toEqual([]);
+  expect(cloudOptionsFace({ team: teams[0]!.id, size: "2xl" }, teams)).toBe("2XL");
 });
 
 test("the reply's teams become rows with the active one marked, by id first", () => {
@@ -125,9 +108,9 @@ test("the reply's teams become rows with the active one marked, by id first", ()
 });
 
 test("a patch that sets a field to undefined clears it", () => {
-  expect(mergeCloudOptions({ team: "acme", size: "lg" }, { size: undefined, snapshot: "s" })).toEqual({
+  expect(mergeCloudOptions({ team: "acme", size: "lg" }, { size: undefined, environment: "env_1" })).toEqual({
     team: "acme",
-    snapshot: "s",
+    environment: "env_1",
   });
 });
 

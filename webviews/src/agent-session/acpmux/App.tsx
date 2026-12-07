@@ -139,7 +139,6 @@ import { goalHatPlace } from "./goalHat.experiment";
 import { jumpLatestPlace } from "./jumpPlace.experiment";
 import { hatSide } from "./jumpPlace";
 import { hatPillPlace } from "./hatPillPlace.experiment";
-import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
 import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
 import {
@@ -5383,24 +5382,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       ),
     );
     return () => routeGitHubPicker(undefined);
-  }, []);
-  /// Cloud v2 behind the Cloud options' snapshot list (cloudV2Catalog.ts). Environments stay the app's own calls.
-  useEffect(() => {
-    routeCloudCatalog(
-      cloudV2CatalogCall(
-        {
-          on: () => cloudV2On(catalogRef.current),
-          told: (heard) =>
-            directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, (meta) => {
-              // The bridge may say included inference beside what it tells unasked (cloudV2Inference.ts).
-              cloudInference.hear(meta);
-              return heard(meta);
-            }) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
-        },
-        postNative,
-      ),
-    );
-    return () => routeCloudCatalog(undefined);
   }, []);
   /// Cloud v2 behind the machine list (cloudV2Machines.ts): the person's v2 machines, and Resume, Pause and Delete.
   useEffect(() => {

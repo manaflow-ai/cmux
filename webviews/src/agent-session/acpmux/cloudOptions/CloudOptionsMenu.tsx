@@ -1,9 +1,6 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
-import { openCloudEnvironment } from "../cloudEnvironment";
-import { environmentForStart } from "../cloudEnvironmentChoice";
-import { cloudCatalogHost } from "../cloudV2Catalog";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
@@ -11,13 +8,12 @@ import { openAppLink, settingsLink } from "../links";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
-import { cloudOptionsFace, cloudSizeCompact, type CloudSnapshotRow } from "./cloudOptionsModel";
+import { cloudOptionsFace, cloudSizeCompact } from "./cloudOptionsModel";
 import { useDefaultCloudSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
 import { EnvQuickSection } from "./EnvQuickSection";
 import { McpSection } from "./McpSection";
 import { setMcpSettingsOpener } from "./mcpSettingsOpener";
-import { SnapshotSection } from "./SnapshotSection";
 import { TeamSection } from "./TeamSection";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
 import "./cloudOptionsLock.css";
@@ -26,7 +22,6 @@ type Call = (method: string, params: Record<string, unknown>) => Promise<unknown
 /// The Settings pages the app opens for the page by name (AgentPaneModel `settingsSections`), each with the
 /// `<scheme>://settings/<path>` the menu falls back to with no app.
 const SETTINGS_PATHS = {
-  cloud: "cloud",
   projects: "projects",
   connections: "connections",
   machineSize: "machines/cloud.defaultMachineSize",
@@ -46,10 +41,11 @@ function SubmenuRowLabel({ icon, label, value }: { icon: string; label: string; 
 }
 
 /// The composer's Cloud options trigger, right beside the Cloud picker while a new chat runs on Cloud (or Auto,
-/// which may land there): a compact sliders icon that opens a cascading submenu for team, machine size, snapshot,
-/// environment variables, and MCP servers (`cloud.startChat`). Icon only, in every state: no team, size or
-/// snapshot is ever drawn beside it (Austin, cmux#75258: "make sure there are never text that go alongside this
-/// icon"). An overridden option ("Acme · M") is in its accessible name and hover tooltip only.
+/// which may land there): a compact sliders icon that opens a cascading submenu for team, machine size,
+/// environment variables, and MCP servers (`cloud.startChat`). Snapshots are managed automatically in the
+/// background per repository rather than picked here. Icon only, in every state: no team or size is ever drawn
+/// beside it (Austin, cmux#75258: "make sure there are never text that go alongside this icon"). An overridden
+/// option ("Acme · M") is in its accessible name and hover tooltip only.
 export function CloudOptionsMenu({
   value,
   onChange,
@@ -61,13 +57,11 @@ export function CloudOptionsMenu({
   const [open, setOpen] = useState(false);
   const teams = useCloudTeams();
   const plan = useCloudPlan();
-  const [snapshots, setSnapshots] = useState<CloudSnapshotRow[]>([]);
   const label = t("cloudOptions.label");
-  const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
-  const pickedFace = cloudOptionsFace(value, teams, snapshotName);
+  const pickedFace = cloudOptionsFace(value, teams);
   const name = pickedFace ? `${label}: ${pickedFace}` : label;
   // No Cloud plan (`plan.state` `none`; `unknown` never locks): Cloud itself is locked, so the trigger shows a lock,
-  // snapshot/env/MCP submenus are read-only, the menu leads with cmux NEXT Plus's Upgrade, and Team stays pickable
+  // env/MCP submenus are read-only, the menu leads with cmux NEXT Plus's Upgrade, and Team stays pickable
   // so someone with a paid team can switch to it directly.
   const locked = cloudPlanHoldsSend(plan);
   const entryPlan = CLOUD_PLAN_IDS[0];
@@ -185,27 +179,6 @@ export function CloudOptionsMenu({
             />
           </Submenu>
           <MenuSeparator />
-          <Submenu
-            className="acpmux-cloud-options-sub"
-            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu"
-            label={<SubmenuRowLabel icon="terminal" label={t("cloudOptions.snapshot")} value={snapshotName} />}
-          >
-            <SnapshotSection
-              {...section}
-              team={value.team}
-              // The app's host unless Cloud v2 answers the list (cloudV2Catalog.ts); a caller's own `call` stays.
-              load={(team) =>
-                (call === postNative ? cloudCatalogHost : call)("cloud.snapshot.list", team ? { team } : {})
-              }
-              onLoaded={setSnapshots}
-              onOpenSetup={() => {
-                setOpen(false);
-                const envId = environmentForStart(value.environment);
-                openCloudEnvironment({ ...(envId ? { environmentId: envId } : {}), section: "script" });
-              }}
-              onOpenSettings={() => openSettings("cloud")}
-            />
-          </Submenu>
           <Submenu
             className="acpmux-cloud-options-sub"
             popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"

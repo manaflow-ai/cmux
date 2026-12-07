@@ -10,8 +10,8 @@ import type { RepoSpec } from "./repo.ts";
 export const ENV_NS = "env";
 
 export type EnvironmentBuildStatus = "queued" | "booting" | "cloning" | "setup" | "snapshotting" | "ready" | "failed";
-/** Why a build ran. spec: the definition changed. age: too old. lost: the snapshot would not boot. */
-export type EnvironmentBuildReason = "create" | "rebuild" | "spec" | "age" | "lost" | "first-use";
+/** Why a build ran. spec: the definition changed. age: too old. lost: the snapshot would not boot. auto: automatic background snapshot on first repo use. */
+export type EnvironmentBuildReason = "create" | "rebuild" | "spec" | "age" | "lost" | "first-use" | "auto";
 
 export type EnvironmentBuild = {
   id: string;
@@ -50,6 +50,8 @@ export type EnvironmentInfo = {
   maxAgeMs: number | null;
   /** Fetch the repo on every thread start, not only when the snapshot is stale. */
   fetchOnStart: boolean;
+  /** True when created automatically in the background to snapshot a repository on first use. */
+  auto?: boolean;
   status: EnvironmentStatus;
   staleReason: "spec" | "age" | null;
   snapshot: { builtAt: number; head: string | null; buildId: string } | null;

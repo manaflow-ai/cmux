@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "cloudOptions.label" : {
-      "comment" : "Agent pane: the composer chip beside the Where picker that opens a new Cloud chat's options (team, machine size, snapshot, variables, MCP servers)",
+      "comment" : "Agent pane: the composer chip beside the Where picker that opens a new Cloud chat's options (team, machine size, variables, MCP servers)",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {

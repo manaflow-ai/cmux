@@ -1,4 +1,4 @@
-import type { ChatEvent, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
+import type { ChatEvent, MachineInfo, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import {
   REPO_NS,
@@ -120,9 +120,17 @@ export function ensureOnMachine(
   ctx: FeatureCtx,
   machineId: string,
   repo: ResolvedRepo,
-  o: { cred?: GitCredential | null; update?: boolean; mode?: RepoCloneMode } = {},
+  o: { cred?: GitCredential | null; update?: boolean; strictUpdate?: boolean; mode?: RepoCloneMode } = {},
 ): Promise<RepoEnsureResult> {
-  const body: RepoEnsureRequest = { url: repo.url, ref: repo.ref, token: o.cred?.token, username: o.cred?.username, update: o.update, mode: o.mode };
+  const body: RepoEnsureRequest = {
+    url: repo.url,
+    ref: repo.ref,
+    token: o.cred?.token,
+    username: o.cred?.username,
+    update: o.update,
+    strictUpdate: o.strictUpdate,
+    mode: o.mode,
+  };
   const dir = repoDir(repo, ctx.env);
   if (dir) body.dir = dir;
   return ctx.requestMachine<RepoEnsureResult>(machineId, REPO_NS, "ensure", body, CLONE_TIMEOUT_MS);
@@ -134,13 +142,13 @@ const logSinks = new Map<string, (data: string) => void>();
 export async function runOnMachine(
   ctx: FeatureCtx,
   machineId: string,
-  o: { script: string; cwd?: string; env?: Record<string, string>; timeoutMs: number },
+  o: { script: string; cwd?: string; env?: Record<string, string>; timeoutMs: number; isolated?: boolean },
   onLog: (data: string) => void,
 ): Promise<RepoRunResult> {
   const jobId = newId("job");
   logSinks.set(jobId, onLog);
   try {
-    const body: RepoRunRequest = { jobId, script: o.script, cwd: o.cwd, env: o.env, timeoutMs: o.timeoutMs };
+    const body: RepoRunRequest = { jobId, script: o.script, cwd: o.cwd, env: o.env, timeoutMs: o.timeoutMs, isolated: o.isolated };
     return await ctx.requestMachine<RepoRunResult>(machineId, REPO_NS, "run", body, o.timeoutMs + 30_000);
   } finally {
     logSinks.delete(jobId);
@@ -199,6 +207,27 @@ export function cloneFailureText(repo: { url: string; owner: string; name: strin
 /** Extra session env for a thread that moves to another folder (environments add theirs here). */
 export const sessionEnvHooks: ((thread: ThreadInfo, ctx: FeatureCtx) => Record<string, string> | undefined)[] = [];
 
+export type RepoReadyEvent = {
+  thread: ThreadInfo;
+  machine: MachineInfo;
+  req: RepoThreadRequest;
+  repo: ResolvedRepo;
+  res: RepoEnsureResult;
+  usedCredential: boolean;
+};
+
+/** Features notified after a plain repo clone succeeds (e.g. automatic background snapshots). */
+export const repoReadyHooks: ((ev: RepoReadyEvent, ctx: FeatureCtx) => void)[] = [];
+
+const preparedThreads = new WeakMap<FeatureCtx, Set<string>>();
+
+/** Mark a thread whose repository was already prepared by an earlier feature (e.g. an automatic snapshot boot). */
+export function markThreadRepoPrepared(ctx: FeatureCtx, threadId: string) {
+  let s = preparedThreads.get(ctx);
+  if (!s) preparedThreads.set(ctx, (s = new Set()));
+  s.add(threadId);
+}
+
 export const repos: Feature = {
   name: "repos",
 
@@ -210,6 +239,7 @@ export const repos: Feature = {
 
   async beforeSessionStart({ thread, machine, req }, ctx) {
     const r = req as RepoThreadRequest;
+    if (preparedThreads.get(ctx)?.delete(thread.id)) return; // already prepared (e.g. booted from an auto snapshot)
     if (!r.repo || r.environmentId) return; // an environment thread is the environments feature's
     const repo = resolveRepo(r.repo, ctx.env);
     const cred = await gitCredential(ctx, { url: repo.url, teamId: thread.teamId ?? null, userId: thread.createdBy ?? null, sessionId: thread.sessionId, req, machineId: machine.id }, r.gitToken);
@@ -229,6 +259,7 @@ export const repos: Feature = {
     }
     note(ctx, thread.id, noteId, `${res.reused ? "Use" : "Clone"} ${label}`, "done", `${res.dir} at ${res.head.slice(0, 12)}`);
     ctx.control.updateThread(thread.id, { repo: threadRepo(repo, res) });
+    for (const h of repoReadyHooks) h({ thread, machine, req: r, repo, res, usedCredential: !!cred }, ctx);
     return { cwd: res.cwd, env: r.gitToken ? { GIT_TOKEN: r.gitToken } : undefined };
   },
 

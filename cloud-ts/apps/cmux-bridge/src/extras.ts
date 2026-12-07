@@ -6,7 +6,7 @@ import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
 import { setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
-import { type CatalogAnswer, catalogAsk, readCatalog, references, resolveRefs } from "./catalog.ts";
+import { type CatalogAnswer, catalogAsk, references, resolveRefs } from "./catalog.ts";
 import { type GithubPicker, GithubLogin, githubPicker } from "./github.ts";
 import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
@@ -308,15 +308,6 @@ export class Extras {
       // Said once: the chat's later updates do not carry the list again.
       this.pickers.delete(s.id);
     };
-    // The account's snapshots, for the Cloud options menu (catalog.ts), said once the same way.
-    void readCatalog(this.host.client).then(
-      (catalog) => {
-        this.catalogs.set(s.id, { at: Date.now(), catalog });
-        tell();
-        this.catalogs.delete(s.id);
-      },
-      (e) => this.host.log(`catalog: ${(e as Error).message}`),
-    );
     void (async () => {
       const kept = await githubPicker(this.env, null, path, true);
       if (kept.repos.length || !kept.pending) say(kept);

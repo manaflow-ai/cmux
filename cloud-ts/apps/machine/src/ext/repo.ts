@@ -100,7 +100,7 @@ function normalizeRemote(url: string) {
   return url
     .replace(/(\w+:\/\/)[^/@]+@/, "$1")
     .replace(/\/+$/, "")
-    .replace(/\.git$/, "");
+    .replace(/\.git$/i, "");
 }
 
 /** `repos/<owner>/<name>` from the last two parts of a remote URL. */
@@ -182,11 +182,22 @@ export async function ensureRepo(req: RepoEnsureRequest, home: string): Promise<
       const fetched = req.update || !known;
       if (fetched) {
         const f = await g("fetch", "--prune", ...(shallow ? ["--depth", String(depth)] : []), "origin");
-        if (f.code !== 0) warning = `fetch failed, kept the existing checkout: ${f.err.split("\n").at(-1) ?? ""}`;
+        if (f.code !== 0) {
+          if (req.strictUpdate) must(f, "fetch");
+          warning = `fetch failed, kept the existing checkout: ${f.err.split("\n").at(-1) ?? ""}`;
+        }
       }
       if (req.ref) await checkout(home, abs, req.ref, cred, shallow ? depth : null);
-      // Move a branch forward to its remote; a diverged or dirty tree is left as it is.
-      if (fetched && !warning) await g("merge", "--ff-only", "@{u}");
+      // Move a branch forward to its remote; for strict updates of a fresh snapshot checkout,
+      // also reset a clean diverged/force-pushed branch to its upstream instead of staying stale.
+      if (fetched && !warning) {
+        const merged = await g("merge", "--ff-only", "@{u}");
+        if (merged.code !== 0 && req.strictUpdate) {
+          const hasUpstream = (await g("rev-parse", "--verify", "--quiet", "@{u}")).code === 0;
+          const dirty = (await g("status", "--porcelain")).out;
+          if (hasUpstream && !dirty) must(await g("reset", "--hard", "@{u}"), "reset");
+        }
+      }
     } else {
       if (existsSync(abs) && (!statSync(abs).isDirectory() || readdirSync(abs).length)) throw new Error(`${rel} exists and is not a git checkout`);
       mkdirSync(dirname(abs), { recursive: true });
@@ -210,6 +221,51 @@ export async function ensureRepo(req: RepoEnsureRequest, home: string): Promise<
   });
 }
 
+const ISOLATED_ENV_KEYS = [
+  "PATH",
+  "LANG",
+  "LC_ALL",
+  "TMPDIR",
+  "USER",
+  "SHELL",
+  "TERM",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "CARGO_HOME",
+  "RUSTUP_HOME",
+  "GOPATH",
+  "GOMODCACHE",
+  "GOCACHE",
+  "BUN_INSTALL",
+  "UV_CACHE_DIR",
+  "NPM_CONFIG_CACHE",
+  "PNPM_HOME",
+  "COREPACK_HOME",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+] as const;
+
+function buildRunEnv(api: MachineApi, req: RepoRunRequest): Record<string, string> {
+  if (!req.isolated) return { ...process.env, HOME: api.home, CI: "1", ...req.env } as Record<string, string>;
+  const out: Record<string, string> = {};
+  for (const k of ISOLATED_ENV_KEYS) {
+    const v = process.env[k];
+    if (v !== undefined) out[k] = v;
+  }
+  out.HOME = api.home;
+  out.CI = "1";
+  if (req.env) Object.assign(out, req.env);
+  return out;
+}
+
 async function run(req: RepoRunRequest, api: MachineApi): Promise<RepoRunResult> {
   const t0 = performance.now();
   const bash = Bun.which("bash");
@@ -219,7 +275,7 @@ async function run(req: RepoRunRequest, api: MachineApi): Promise<RepoRunResult>
   mkdirSync(cwd, { recursive: true });
   const proc = Bun.spawn(cmd, {
     cwd,
-    env: { ...process.env, HOME: api.home, CI: "1", ...req.env } as Record<string, string>,
+    env: buildRunEnv(api, req),
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",

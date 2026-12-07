@@ -7,7 +7,7 @@ import type { CloudOptionsPick, CloudOptionsState } from "./types";
 /// chatCloudEnvironment.ts holds the environment), and remembered per project: a new chat in a project starts with the
 /// options last picked for it (https://github.com/manaflow-ai/cmux/issues/76080), else with nothing picked, so a pick
 /// never rides into a later chat's send or another project. Picking another folder or repository loads that
-/// project's options (``switchedTo``). A send keeps the pick: a failed start's Retry names the same team, size and snapshot.
+/// project's options (``switchedTo``). A send keeps the pick: a failed start's Retry names the same team and size.
 export function useChatCloudOptions(
   chat: string,
   project?: string,
@@ -71,13 +71,13 @@ function projectKey(project: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-/// What a project remembers: the team, size, snapshot, environment and MCP servers. Never the variables: a dependency
-/// variable can hold a plain value, which must not sit in the page's storage.
+/// What a project remembers: the team, size, environment and MCP servers. Never the variables: a dependency
+/// variable can hold a plain value, which must not sit in the page's storage. Any legacy `snapshot` field from
+/// earlier builds is ignored so users are never stuck on an invisible manual snapshot.
 function remembered(value: CloudOptionsState): CloudOptionsState {
   const kept: CloudOptionsState = {};
   if (typeof value.team === "string" && value.team) kept.team = value.team;
   if (typeof value.size === "string" && value.size) kept.size = value.size;
-  if (typeof value.snapshot === "string" && value.snapshot) kept.snapshot = value.snapshot;
   if (typeof value.environment === "string" && value.environment) kept.environment = value.environment;
   if (Array.isArray(value.mcpServers))
     kept.mcpServers = value.mcpServers.filter((id): id is string => typeof id === "string" && id.length > 0);

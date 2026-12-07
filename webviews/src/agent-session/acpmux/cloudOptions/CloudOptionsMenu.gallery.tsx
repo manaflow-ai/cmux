@@ -1,4 +1,4 @@
-// l10n-allow-file: gallery fixture team and snapshot names are sample data; UI labels use the pane catalog.
+// l10n-allow-file: gallery fixture team names are sample data; UI labels use the pane catalog.
 import { useEffect, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
@@ -12,11 +12,6 @@ type Props = { plan: CloudPlanView; initial?: CloudOptionsState; hostDefault?: C
 const teams = [
   { id: "team_personal", name: "Personal", personal: true, active: true },
   { id: "team_acme", name: "Acme", personal: false, active: false },
-];
-
-const snapshots = [
-  { id: "snap_1", name: "Node 22 + Postgres", status: "ready", created_at: "2026-12-01T09:00:00Z" },
-  { id: "snap_2", name: "Clean Ubuntu", status: "ready", created_at: "2026-11-30T18:00:00Z" },
 ];
 
 /// The account's Cloud environments as the mock app keeps them: the Environment variables panel reads and saves
@@ -91,7 +86,6 @@ export default componentEntry<Props>({
           value={value}
           onChange={(patch) => setValue((current) => ({ ...current, ...patch }))}
           call={async (method, params) => {
-            if (method === "cloud.snapshot.list") return { snapshots };
             if (method === "cloud.environment.list") return [...store.values()];
             if (method === "cloud.environment.update") {
               const row = store.get(params.id as string);
@@ -111,7 +105,7 @@ export default componentEntry<Props>({
     Promise.all([import("../styles.css"), import("../composerControls.css"), import("../composerLocation.css")]),
   variants: {
     open: {
-      note: "Plus plan: compact Capy-style cascading menu with Team, Machine size, Snapshot, Env vars, MCP servers.",
+      note: "Plus plan: compact Capy-style cascading menu with Team, Machine size, Env vars, MCP servers.",
       props: { plan: { state: "active", id: "next_plus", maxSize: "md" } },
       play: open,
     },
