@@ -44,7 +44,9 @@ if (root && document.documentElement.dataset.cmuxPage === "onboarding") {
   const client = defaultClient();
   const probe = client ? await client.call("cmux.onboarding.state", {}).catch(() => null) : null;
   if (client && probe && typeof probe === "object" && (probe as { immersive?: boolean }).immersive === true) {
-    createRoot(root).render(<ImmersiveOnboardingRoot client={client} initial={probe as ImmersivePayload} />);
+    renderLocalized(createRoot(root), table, (strings) => (
+      <ImmersiveOnboardingRoot client={client} initial={probe as ImmersivePayload} strings={strings} />
+    ));
   } else {
     mountOnboarding(root, client);
   }
