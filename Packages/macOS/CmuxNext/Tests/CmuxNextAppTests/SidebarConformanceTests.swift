@@ -165,7 +165,7 @@ struct SidebarConformanceTests {
         #expect(report["diff_count"] as? Int == 0, "\(Fixture.text(report))")
     }
 
-    static let fuzzSizes: [Int] = {
+    nonisolated static let fuzzSizes: [Int] = {
         let named = (ProcessInfo.processInfo.environment["CMUX_TEST_SIDEBAR_FUZZ_SIZES"] ?? "").split(separator: ",").compactMap { Int($0) }
         return named.isEmpty ? [200, 2_000] : named
     }()
