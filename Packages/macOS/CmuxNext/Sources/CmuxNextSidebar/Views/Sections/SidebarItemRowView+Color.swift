@@ -25,8 +25,8 @@ extension SidebarItemRowView {
             colorRail.backgroundColor = WorkspaceColorPainter.railInk(look, colorState).cgColor
             if colorRail.superlayer == nil {
                 colorRail.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
-                host.insertSublayer(colorRail, above: colorGround)
             }
+            WorkspaceColorPainter.keep(colorRail, in: host, above: colorPainter.glass ?? colorGround)
             colorRail.isHidden = false
         } else {
             colorRail.isHidden = true
@@ -42,7 +42,8 @@ extension SidebarItemRowView {
         guard !colorRail.isHidden else { return }
         let rail = WorkspaceRailLook.standard
         let height = min(ground.frame.height, (SidebarStyle.titleFont.capHeight + Metrics.space1).rounded())
-        let centerY = title.isHidden || title.frame.isEmpty ? ground.frame.midY : title.frame.midY
+        // On the title's line in a row; a tile's caption sits under its well, so a tile's bar centers on the well.
+        let centerY = style == .favorite || title.isHidden || title.frame.isEmpty ? ground.frame.midY : title.frame.midY
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         colorRail.frame = CGRect(x: ground.frame.minX + rail.lead, y: (centerY - height / 2).rounded(), width: rail.barWidth, height: height)

@@ -25,6 +25,7 @@ import CmuxNextDesign
             return alpha > 0 ? look.color.swatch.withAlphaComponent(alpha) : nil
         }
         let wash = glass ?? make(in: host, above: fill)
+        if fill != nil { Self.keep(wash, in: host, above: fill) } // a row's wash stays where it was made, at the bottom
         wash.isHidden = hidden
         GroupColor.paintGlass(wash, color: look.color.glassColor, alpha: look.glassAlpha(state), top: wash.contentsAreFlipped() ? 0 : 1)
         return nil
@@ -60,6 +61,18 @@ import CmuxNextDesign
         return ground.usingColorSpace(.sRGB)?.blended(withFraction: fraction, of: tint) ?? ground
     }
 
+    /// Keeps `layer` right over `fill` in `host` (at the bottom without one): a view that changes which layer is its fill
+    /// (a pinned item turned from a row into a tile, whose fill is then its well) moves its wash and bar with it.
+    static func keep(_ layer: CALayer, in host: CALayer, above fill: CALayer?) {
+        let layers = host.sublayers ?? []
+        guard let fill, fill.superlayer === host, let at = layers.firstIndex(where: { $0 === fill }) else {
+            if layer.superlayer !== host || layers.first !== layer { host.insertSublayer(layer, at: 0) }
+            return
+        }
+        guard layer.superlayer !== host || layers.firstIndex(where: { $0 === layer }) != at + 1 else { return }
+        host.insertSublayer(layer, above: fill)
+    }
+
     private func make(in host: CALayer, above fill: CALayer?) -> CAGradientLayer {
         let wash = CAGradientLayer()
         wash.actions = ["colors": NSNull(), "locations": NSNull(), "borderColor": NSNull(), "borderWidth": NSNull(), "bounds": NSNull(),
@@ -68,7 +81,7 @@ import CmuxNextDesign
         wash.cornerCurve = Metrics.tabCornerCurve
         wash.masksToBounds = true
         // Over the row's own fill, under its content.
-        if let fill, fill.superlayer === host { host.insertSublayer(wash, above: fill) } else { host.insertSublayer(wash, at: 0) }
+        if fill != nil { Self.keep(wash, in: host, above: fill) } else { host.insertSublayer(wash, at: 0) }
         glass = wash
         return wash
     }

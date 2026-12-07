@@ -134,6 +134,34 @@ import Testing
         }
     }
 
+    /// One item view reused across looks (Pinned turned from rows into tiles): the glass moves over the new fill (a tile's
+    /// well, which is opaque) and a Left Rail bar stays inside the tile's well, not on its caption (review of #76179).
+    @Test func aReusedPinnedItemKeepsItsColorOverItsFillAcrossLooks() throws {
+        _ = NSApplication.shared
+        let view = SidebarItemRowView(frame: NSRect(x: 0, y: 0, width: 220, height: 32))
+        func show(_ style: WorkspaceColorIndicatorStyle, _ look: SidebarItemRowView.Style, size: NSSize) {
+            let info = Self.pinnedInfo(color: .purple, icon: nil, active: false).showingColor(showsColors: true, style: style)
+            view.setFrameSize(size)
+            view.configure(info, style: look)
+            view.layoutSubtreeIfNeeded()
+            view.layout()
+            view.updateLayer()
+        }
+        func index(_ layer: CALayer?) -> Int? { view.layer?.sublayers?.firstIndex { $0 === layer } }
+        show(.glass, .list, size: NSSize(width: 220, height: 32))
+        let wash = try #require(view.colorPainter.glass, "a glass row draws its wash")
+        #expect(try #require(index(wash)) == (try #require(index(view.pill))) + 1, "the row's wash lies right over its fill")
+        show(.glass, .favorite, size: NSSize(width: 72, height: 72))
+        #expect(try #require(index(view.colorPainter.glass)) == (try #require(index(view.chip))) + 1,
+                "the tile's wash lies right over its well, not under it")
+        #expect(view.colorPainter.glass?.frame == view.chip.frame)
+        show(.leftRail, .favorite, size: NSSize(width: 72, height: 72))
+        #expect(view.colorPainter.glass == nil, "the rail draws no wash")
+        #expect(!view.colorRail.isHidden && view.chip.frame.contains(view.colorRail.frame), "the tile's bar sits inside its well")
+        show(.dot, .list, size: NSSize(width: 220, height: 32))
+        #expect(view.colorRail.isHidden && view.colorPainter.glass == nil, "the dot style draws neither")
+    }
+
     // MARK: Screens and tabs (the tab bar and the screen bar)
 
     static func cell(tint: GroupColor, pinned: Bool, selected: Bool) -> TabCell {
