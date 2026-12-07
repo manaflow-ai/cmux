@@ -6,7 +6,7 @@ public import AppKit
 @MainActor
 public final class GlassRimView: NSView {
     let gradient = CAGradientLayer()
-    private let stroke = CAShapeLayer()
+    let stroke = CAShapeLayer()
 
     /// The continuous corner radius of the surface it outlines.
     public var cornerRadius: CGFloat {
@@ -46,6 +46,17 @@ public final class GlassRimView: NSView {
     public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    public override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        if changed { needsLayout = true }
+    }
+
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
 
     public override func layout() {
         super.layout()

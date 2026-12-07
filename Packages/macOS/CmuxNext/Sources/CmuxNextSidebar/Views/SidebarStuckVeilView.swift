@@ -42,6 +42,11 @@ final class SidebarStuckVeilView: NSView {
     nonisolated override var isFlipped: Bool { true }
     nonisolated override var wantsUpdateLayer: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        if changed { needsLayout = true }
+    }
     /// The fade's direction depends on the flips of the layers above it.
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
