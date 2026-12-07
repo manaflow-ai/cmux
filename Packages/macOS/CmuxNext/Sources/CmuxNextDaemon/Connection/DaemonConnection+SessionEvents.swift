@@ -39,14 +39,24 @@ extension DaemonConnection {
     /// The daemon ended the event subscription of connection `serial` with `overflow` (this client
     /// fell behind its 4,096-event mailbox) and kept the socket open: without a new `subscribe` the
     /// store heard no event again while every request still answered (workspaces closed by the
-    /// daemon stayed in their windows, splits on them failed). A failure leaves it to the
-    /// connection: a dropped socket reconnects and subscribes in its handshake.
-    func resubscribe(serial: UInt64) async {
-        guard isReady, self.serial == serial, configuration.role != .pageRelay else { return }
+    /// daemon stayed in their windows, splits on them failed). Subscribes again after the
+    /// ``ResubscribePolicy`` wait; true when the new subscription started. A failed subscribe drops
+    /// the socket, so the reconnect subscribes in its handshake: the store is never left deaf.
+    func resubscribe(serial: UInt64, reason: String) async -> Bool {
+        guard isReady, self.serial == serial, configuration.role != .pageRelay else { return false }
+        let wait = resubscribePacer.next(at: .now)
+        logger.notice("daemon ended the event subscription (\(reason, privacy: .public)); subscribing again in \(wait, privacy: .public)")
+        if wait > .zero {
+            try? await clock.sleep(for: wait) // wakeup-allow: one paced wait per overflow in a row (ResubscribePolicy), never periodic
+            guard isReady, self.serial == serial else { return false }
+        }
         do {
-            _ = try await request(SubscribeRequest(treeEvents: configuration.treeEvents))
+            _ = try await request(SubscribeRequest(treeEvents: configuration.treeEvents), timeout: configuration.requestTimeout, on: serial)
+            return true
         } catch {
-            logger.error("resubscribe after overflow failed: \(String(describing: error), privacy: .public)")
+            logger.error("subscribe after overflow failed, dropping the connection: \(String(describing: error), privacy: .public)")
+            if self.serial == serial { dropTransport() }
+            return false
         }
     }
 

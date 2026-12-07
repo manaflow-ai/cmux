@@ -59,6 +59,8 @@ public actor DaemonConnection {
     /// The initial endpoint/handshake attempt, retained so teardown can join it too.
     private var connectTask: Task<DaemonIdentity, any Error>?
     private var pacer: RetryPacer
+    /// Spaces the subscribes after repeated `overflow`s (``ResubscribePolicy``).
+    var resubscribePacer: ResubscribePacer
     private let wake: RetryWake
     private let healthy: DemandTimer
     /// Internal for the sync barrier (``syncBarrierSequence()``), which ends at its not-answering verdict.
@@ -93,6 +95,7 @@ public actor DaemonConnection {
         self.clock = clock
         self.endpointProvider = endpointProvider
         pacer = RetryPacer(configuration.retry)
+        resubscribePacer = ResubscribePacer(configuration.resubscribe)
         wake = configuration.retryWake ?? RetryWake(owner: "DaemonConnection.reconnect")
         healthy = DemandTimer(owner: "DaemonConnection.healthy", clock: clock)
         // concurrency-allow: drained at once by the store pump into the bounded EventInbox
@@ -340,13 +343,16 @@ public actor DaemonConnection {
                         // task-owner: hop onto the actor; a stale serial is ignored there
                         Task { await self?.sessionStreamEvent(item, serial: serial) }
                     }
-                    if case .overflow = envelope.event, gate.hold() {
+                    if case .overflow(let reason) = envelope.event, gate.hold() {
                         // The daemon ended this subscription (the app fell behind) and keeps the socket: subscribe
                         // again before the store hears of it, so the resync it asks for comes after the new
-                        // stream started and no event falls between the two. Later lines wait in the gate.
-                        // task-owner: one subscribe request with the control deadline; the gate opens either way
+                        // stream started and no event falls between the two. Later lines wait in the gate (replies
+                        // do not: they go to their requests). A failed subscribe drops the socket instead: the
+                        // reconnect subscribes in its handshake and the store resyncs on it.
+                        // task-owner: one paced subscribe request with the request deadline; a stale or failed one
+                        // leaves this gate to its dropped transport
                         Task {
-                            await self?.resubscribe(serial: serial)
+                            guard await self?.resubscribe(serial: serial, reason: reason) == true else { return }
                             gate.open(first: envelope) { continuation.yield($0) }
                         }
                         return
