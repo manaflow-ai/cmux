@@ -463,6 +463,7 @@ public final class AgentChatStore {
     isolated deinit {
         task?.cancel()
         chunkFlush?.cancel()
+        runningHold?.cancel()
         spill?.discard()
         newerSpill?.discard()
         for window in subagentSpills.values { window.rows.discard() }
@@ -478,6 +479,57 @@ public final class AgentChatStore {
     public private(set) var hasTurns = false
     /// The newest turn is running.
     public private(set) var isRunning = false
+    /// ``isRunning``, held through the gap between turns that run back to back: what the composer's
+    /// Stop follows. Prompts sent one after another (a queue draining, a script, an agent messaging
+    /// the chat) each run as a turn of their own, with the chat idle for a few milliseconds between
+    /// them: a chat filled with 2,000 short turns changed ``isRunning`` 26 times a second for 150 s
+    /// and ran 16% of that time, so Stop came and went with every turn and was mostly gone while rows
+    /// kept arriving (Aziz, 2026-12-05: "the stop button in the composer bar blinks a lot").
+    /// A turn that ends stays "running" here for ``runningHoldTime`` when the queue has a prompt to
+    /// run next, or when it began that soon after the turn before it ended; a turn on its own ends
+    /// at once.
+    public private(set) var isRunningSteady = false
+    /// How long a turn's end waits for the next turn of a back-to-back run.
+    public static let runningHoldTime: Duration = .milliseconds(750)
+    @ObservationIgnored private var wasRunning = false
+    @ObservationIgnored private var lastTurnEnd: ContinuousClock.Instant?
+    /// The running turn began within ``runningHoldTime`` of the end of the one before it.
+    @ObservationIgnored private var runsBackToBack = false
+    @ObservationIgnored private var runningHold: Task<Void, Never>?
+
+    /// `CMUX_MOBILE_CHAT_RUNNING_HOLD=0` (DEBUG): no hold, for the scroll bench's count of the send
+    /// button's changes without it.
+    private static let holdsRunning: Bool = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RUNNING_HOLD"] != "0"
+        #else
+        return true
+        #endif
+    }()
+
+    private func steadyRunning(_ running: Bool) {
+        defer { wasRunning = running }
+        if running {
+            runningHold?.cancel()
+            runningHold = nil
+            if !wasRunning { runsBackToBack = lastTurnEnd.map { $0.duration(to: .now) < Self.runningHoldTime } ?? false }
+            assign(\.isRunningSteady, true)
+            return
+        }
+        guard wasRunning else { return }
+        lastTurnEnd = .now
+        guard isRunningSteady, Self.holdsRunning, runsBackToBack || (!queue.isEmpty && !queuePaused) else {
+            assign(\.isRunningSteady, false)
+            return
+        }
+        runningHold = Task { [weak self] in
+            try? await Task.sleep(for: Self.runningHoldTime)
+            guard !Task.isCancelled, let self else { return }
+            self.runningHold = nil
+            if !self.isRunning { self.isRunningSteady = false }
+        }
+    }
+
     /// The first turn's prompt (the title of an untitled chat).
     public private(set) var firstPrompt: String?
     /// An edit by the agent in any turn ("Agent Edits").
@@ -498,6 +550,7 @@ public final class AgentChatStore {
         let last = turns.last
         assign(\.hasTurns, !turns.isEmpty)
         assign(\.isRunning, last?.status == .running)
+        steadyRunning(isRunning)
         assign(\.firstPrompt, spilledFirstPrompt ?? turns.first?.prompt)
         assign(\.pendingPermission, last.flatMap(Self.openPermission))
         assign(\.pendingQuestion, last.flatMap(Self.openQuestion))
@@ -533,12 +586,29 @@ public final class AgentChatStore {
     /// applies them first, so the order of events never changes.
     @ObservationIgnored private var pendingChunks: [AgentSessionEvent] = []
     @ObservationIgnored private var chunkFlush: Task<Void, Never>?
+    /// The views that show this chat to a person reading it now: on screen, the app active and the
+    /// view at its newest row (``AgentChatTranscript``). A store can show in more than one view.
+    @ObservationIgnored private var readers: Set<AnyHashable> = []
+    /// Someone reads this chat now. While it holds, what arrives counts as seen and the source tells
+    /// its Mac (``AgentSessionSource/markSeen()``), so the Mac draws no "new since" line for what
+    /// was read on this phone.
+    public var reading: Bool { !readers.isEmpty }
+
+    /// `reader` (a view showing this chat) starts or stops reading it.
+    public func setReading(_ on: Bool, by reader: AnyHashable) {
+        let was = reading
+        if on { readers.insert(reader) } else { readers.remove(reader) }
+        if reading, !was { source.markSeen() }
+        if !reading, was { source.stoppedReading() }
+    }
     /// Waits for the next display frame. nil applies every event at once (tests, macOS).
     @ObservationIgnored var nextFrame: (@MainActor () async -> Void)? = AgentChatStore.defaultNextFrame
     /// Coalesced applies (tests: one per frame, not one per chunk).
     @ObservationIgnored private(set) var chunkFlushes = 0
 
     func receive(_ event: AgentSessionEvent) {
+        // Read as it arrives: the person is at the newest row (the source sends each seq once).
+        defer { if reading { source.markSeen() } }
         guard let nextFrame, Self.isTextChunk(event) else {
             flushChunks()
             apply(event)
@@ -2435,5 +2505,30 @@ extension AgentChatStore {
     /// "Starting Claude…"; the Mac's default agent, not named yet, is "Starting chat…".
     public static func startingText(_ summary: AgentSessionSummary) -> String {
         summary.harness.isEmpty ? "Starting chat…" : "Starting \(summary.agentName)…"
+    }
+}
+
+/// One view's part in ``AgentChatStore/reading``: the store it reads (stopped when the view shows
+/// another store or goes away), and the rule for when a person reads a chat.
+@MainActor
+final class ChatReader {
+    private weak var store: AgentChatStore?
+
+    /// A person reads the chat: its view is on screen and is the page they look at (not a
+    /// neighbour page, the tab grid or a terminal's hidden chat face), nothing it presents covers
+    /// it (a sheet, a file preview), the app is active and the view is at its newest row.
+    nonisolated static func reads(onScreen: Bool, active: Bool, following: Bool, faceHidden: Bool, pageAway: Bool,
+                                  covered: Bool = false) -> Bool {
+        onScreen && active && following && !faceHidden && !pageAway && !covered
+    }
+
+    func show(_ store: AgentChatStore, reading: Bool) {
+        if let old = self.store, old !== store { old.setReading(false, by: ObjectIdentifier(self)) }
+        self.store = store
+        store.setReading(reading, by: ObjectIdentifier(self))
+    }
+
+    isolated deinit {
+        store?.setReading(false, by: ObjectIdentifier(self))
     }
 }

@@ -8730,5 +8730,9 @@
         ]
       }
     }
+  },
+  "pageTab.title.disambiguated": {
+    "class": "format",
+    "source": "%1$@ — %2$@"
   }
 }

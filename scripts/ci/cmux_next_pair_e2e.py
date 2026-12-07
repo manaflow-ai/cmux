@@ -650,7 +650,8 @@ def main():
                # by name, and this one sorts first, so the Devices captures show its row on top
                # (step 423a0bae's showed only other Macs) and name no host.
                CMUX_NEXT_MOBILE_DEVICE_NAME=RIG_MAC_NAME,
-               CMUX_NEXT_SOCKET_MODE="automation")
+               CMUX_NEXT_SOCKET_MODE="automation",
+               CMUX_NEXT_ACPMUX_ROOT=app_acpmux_root())
     # The theme-file leg's folder: `themes/` beside the rig's cmux-next.json (ThemeFileSetting).
     themes_dir = os.path.join(rig, "themes")
 
@@ -771,6 +772,11 @@ def main():
     size_yield = (os.environ.get("CMUX_PAIR_E2E_SIZE_YIELD") == "1"
                   or commit_trailer("Pair-E2E-Size-Yield") == "1")
     size_yield_ok = not size_yield
+    # The read-on-phone leg (`Pair-E2E-Read-On-Phone: 1` or CMUX_PAIR_E2E_READ_ON_PHONE=1; needs `--sign-in agent`):
+    # a reply the Mac never showed, read on the phone, draws no "new since" line when the Mac comes back.
+    read_on_phone = (os.environ.get("CMUX_PAIR_E2E_READ_ON_PHONE") == "1"
+                     or commit_trailer("Pair-E2E-Read-On-Phone") == "1")
+    read_on_phone_ok = not read_on_phone
     reconnect_ok = not drops
     flaps_ok = not a.flaps
     # The commit's Pair-E2E-Screens: 1 trailer turns the leg on (cmux-next-ios-sim.sh and the controller's
@@ -788,7 +794,7 @@ def main():
         ask_ok = restart_ok = uploaded = live_ok = reconnect_ok = flaps_ok = True
         signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
     screens_ok = not a.screens
-    keychain = RigKeychain(a.mac_app)
+    keychain = RigKeychain(a.mac_app, mac_bundle, tag)
     try:
         note(f"- Keychain: {keychain.start()}")
         os.makedirs(rig, mode=0o700, exist_ok=True)
@@ -801,6 +807,8 @@ def main():
             settings["agents"] = {"chats": {"roots": [upload_root]}}
         with open(config, "w") as f:
             json.dump(settings, f)
+        if read_on_phone:
+            install_test_agent_harness()
         # With a session, the explicit file names no account: the app signs in from no file (not even the
         # account home's ambient ones) and restores the session put in its token store below.
         with os.fdopen(os.open(creds, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
@@ -1008,6 +1016,13 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     size_yield_ok = False
                     note(f"- size-yield: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            if read_on_phone and paired:
+                try:
+                    read_on_phone_ok = read_on_phone_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc,
+                                                         a.out, phone_shot, note)
+                except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
+                    read_on_phone_ok = False
+                    note(f"- read-on-phone: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if open_live_runs and paired:
                 try:
                     live_ok = open_live_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc, a.out,
@@ -1058,8 +1073,14 @@ def main():
             collect(support, a.out, note)
             teardown.end()
             shutil.rmtree(rig, ignore_errors=True)  # the settings and credential files
+            if read_on_phone:
+                remove_test_agent_harness()
         finally:  # the account's keychains are put back even when a step above fails
-            forget_tag(a.mac_app)  # cmux-next-ios-sim.sh's EXIT runs it again for a rig cut short
+            # cmux-next-ios-sim.sh's EXIT runs it again for a rig cut short. With the keychain and tag read at the
+            # start: a pair rebuild replaces the app bundle under a running hold, the Info.plist read again here was
+            # missing, and the keychain was never put back (cmux28 pair 1, 2026-12-06 18:13Z: FileNotFoundError in
+            # step_tag; every hold after it refused).
+            forget_tag(a.mac_app, keychain, (mac_bundle, tag, ls_env))
         if proof is not None:
             # The public archive is an allowlist in Cloud mode. Raw screenshots,
             # pairing/app logs and failure captures remain unavailable to upload.
@@ -1069,9 +1090,15 @@ def main():
              f"{'PASS' if restart_ok else 'FAIL'}")
     if size_yield:
         note(f"- size-yield: {'PASS' if size_yield_ok else 'FAIL'}")
+    if read_on_phone:
+        note(f"- read-on-phone: {'PASS' if read_on_phone_ok else 'FAIL'}")
+        # Like open-live, it judges pairing and its own leg; the other legs are reported, not required.
+        if not open_live_runs:
+            return 0 if paired and read_on_phone_ok else 1
     if open_live_runs:
-        # open-live judges pairing and its own leg; the other legs are reported, not required.
-        return 0 if paired and live_ok else 1
+        # open-live judges pairing and its own leg (and read-on-phone's when it ran); the other legs are
+        # reported, not required.
+        return 0 if paired and live_ok and read_on_phone_ok else 1
     return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok and screens_ok and flaps_ok and size_yield_ok and bench_ok else 1
 
 
@@ -1779,6 +1806,171 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
                    "duress": "each launch opens while the linked chat streams a long Claude reply "
                              "(checked on the phone at its frame and on the Mac after it)"}, f, indent=1)
     note("- open-live: video open-live.mp4, numbers open-live.json")
+    return ok
+
+
+SINCE_STATE = """(() => { const el = document.querySelector('.cv-since'); if (!el) return 'none';
+  return { shown: el.hasAttribute('data-shown'), words: (el.innerText || '').replace(/\\s+/g, ' ').trim() }; })()"""
+PHONE_SEEN = re.compile(r"seen (\S+) through (\d+)")
+
+
+def _page_eval(rpc, expr):
+    """`expr` in the Mac's agent page (its CEF devtools), or None."""
+    for p in (rpc("debug.cef_pages", timeout=30) or {}).get("pages") or []:
+        if not str(p.get("origin", "")).startswith("cmux-page://cmux.agent"):
+            continue
+        r = rpc("debug.cef_page_devtools", {"browser": p["browser"], "method": "Runtime.evaluate",
+                                            "params": {"expression": expr, "returnByValue": True}}, timeout=40)
+        try:
+            value = (json.loads((r or {}).get("result") or "{}").get("result") or {}).get("value")
+        except (TypeError, ValueError):
+            value = None
+        if value is not None:
+            return value
+    return None
+
+
+# The read-on-phone leg's agent: the repo's acpmux test agent (cmux-tui/crates/acpmux/tests/fake_agent.py), as a
+# harness profile in the run's own config folder (`$XDG_CONFIG_HOME`, else `$HOME/.config`, cmux-next/harnesses:
+# acpmux config/profiles.rs reads it below a DEV build's own folder). Written before the Mac app starts, removed
+# with the rig.
+TEST_AGENT_HARNESS = "pair-e2e-test-agent"
+
+
+def _test_agent_harness_file(environ=None):
+    environ = os.environ if environ is None else environ
+    base = environ.get("XDG_CONFIG_HOME") or os.path.join(environ.get("HOME") or os.path.expanduser("~"), ".config")
+    return os.path.join(base, "cmux-next", "harnesses", f"{TEST_AGENT_HARNESS}.toml")
+
+
+def install_test_agent_harness(environ=None):
+    path = _test_agent_harness_file(environ)
+    agent = os.path.join(ROOT, "cmux-tui", "crates", "acpmux", "tests", "fake_agent.py")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(f'schema = 1\nid = "{TEST_AGENT_HARNESS}"\nname = "Pair e2e test agent"\nprotocol = "acp"\n'
+                f'command = "/usr/bin/python3"\nargs = [{json.dumps(agent)}]\n')
+    return path
+
+
+def remove_test_agent_harness(environ=None):
+    try:
+        os.remove(_test_agent_harness_file(environ))
+    except OSError:
+        pass
+
+
+def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, phone_shot, note):
+    """A reply the Mac never showed is read on the phone; then the Mac comes back to the chat. The phone tells
+    the Mac's acpmux it saw it (`_acpmux/seen`), so the Mac's `_acpmux/view` answer on return names no turns
+    since (`lastReturn`) and the page draws no "New since you looked" line. Before the fix the phone sent no
+    seen, and the Mac drew the line over what was read on the phone. Evidence: the phone's `seen ... through`
+    log line, the page's view answers (acp_log), its since-line state, and both screens."""
+    def pane(action, **params):
+        r = rpc("debug.agent_pane", dict({k: v for k, v in params.items() if v is not None}, action=action), timeout=40)
+        if isinstance(r, dict) and isinstance(r.get("result"), str):
+            try:
+                r = dict(r, result=json.loads(r["result"]))
+            except ValueError:
+                pass
+        return r
+
+    def mac_shot(name):
+        path = os.path.join(out, "screens", f"{name}.png")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        r = rpc("debug.window_snapshot", {"path": path}, timeout=60)
+        return f"screens/{name}.png" if isinstance(r, dict) and not r.get("error") else f"no Mac snapshot ({r})"
+
+    before = {t.get("id") for _, t in _conversation_tabs(rpc("snapshot.get"))}
+    rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
+    rpc("action.run", {"action": "palette.newAgentChat", "args": {}, "focus": True, "origin": "script"})
+    found = wait_for(lambda: next(((p, t) for p, t in _conversation_tabs(rpc("snapshot.get"))
+                                   if t.get("id") not in before), None), 30, every=1)
+    if not found:
+        note("- read-on-phone: no new agent chat on the Mac in 30 s -> FAIL")
+        return False
+    chat_pane, tab = found
+    link_id = _tab_link_id(tab)
+    # `debug.agent_pane` finds a pane by its layout key, not the topology's public `pane_` id (DebugAgentPane
+    # `paneController(key:)`): with the public id every call answered "pane ... shows no agent tab" (steps
+    # 919862ac, bc63187f). Untargeted, it takes the focused pane's agent tab, which the new chat is now, and
+    # answers that pane's key; every later call names it, so it still reaches the chat from another workspace.
+    keyed = wait_for(lambda: (lambda r: r.get("pane") if isinstance(r, dict) and not r.get("error") else None)(
+        pane("chat_state")), 30, every=1)
+    if not keyed:
+        note(f"- read-on-phone: the new chat's pane answered no layout key in 30 s ({redact(json.dumps(pane('chat_state')))[:200]}) -> FAIL")
+        return False
+    pane_id = keyed
+    # The repo's acpmux test agent, not Claude: a fleet Mac has no Claude sign-in, so a real reply never came
+    # (step 8e401ccc: "first reply not at rest in 120 s"). Its "ticking:N:MS" turn streams N words and ends.
+    made = pane("new_chat", pane=pane_id, harness=TEST_AGENT_HARNESS)
+
+    def chat():
+        r = pane("chat_state", pane=pane_id)
+        st = r.get("result") if isinstance(r, dict) and isinstance(r.get("result"), dict) else r
+        return st if isinstance(st, dict) else {}
+
+    def at_rest(st):
+        return (st.get("lastAssistant") or {}).get("text") and not st.get("isWorking") \
+            and not (st.get("lastAssistant") or {}).get("streaming")
+
+    wait_for(lambda: chat().get("connection"), 60, every=1)
+    sent = pane("send_prompt", pane=pane_id, text="ticking:3:50")
+    rest = wait_for(lambda: (lambda st: st if at_rest(st) else None)(chat()), 120, every=1)
+    session = (rest or {}).get("sessionId")
+    if not rest or not link_id:
+        st = chat()
+        note(f"- read-on-phone: first reply not at rest in 120 s (link id {'yes' if link_id else 'NO'}; "
+             f"new_chat {redact(json.dumps(made))[:200]}; send {redact(json.dumps(sent))[:200]}; "
+             f"state {redact(json.dumps({k: st.get(k) for k in ('connection', 'isWorking', 'sessionId', 'error', 'lastAssistant')}))[:300]}) -> FAIL")
+        return False
+    # The Mac's person goes to another workspace; the next reply arrives while the Mac does not show the chat.
+    pane("send_prompt", pane=pane_id, text="ticking:20:150")
+    rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
+    if not wait_for(lambda: at_rest(chat()) and "tick19" in str((chat().get("lastAssistant") or {}).get("text", "")),
+                    120, every=1):
+        note("- read-on-phone: the second reply did not finish in 120 s -> FAIL")
+        return False
+    # The phone opens the chat (as a tapped link does) and reads it at its newest row.
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+    since = time.monotonic()
+    env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link_id}")
+    subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
+    shown = phone_log.wait_at(LATEST_OUTPUT, 60, since=since)
+    # This chat's own seen line (the phone's restored chats may send theirs too).
+    seen = phone_log.wait_at(re.compile(rf"seen {re.escape(session)} through (\d+)") if session else PHONE_SEEN,
+                             20, since=since)
+    phone = phone_shot("read-on-phone-1-phone-reads")
+    note(f"- read-on-phone: phone opened the chat ({'latest line on screen' if shown else 'NO latest-line mark'}); "
+         f"seen sent: {seen[1].group(0) if seen else 'none in 20 s'}; {phone}")
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+    # The Mac comes back to the chat.
+    marker = len(((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or [])
+    rpc("action.run", {"action": "tab.focus", "origin": "script", "focus": True, "target": f"tab:{tab.get('id')}",
+                       "args": {}}, timeout=60)
+    def log_after():
+        return (((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or [])[marker:]
+
+    # The page's return: its `_acpmux/view` answer comes in, then the since line is drawn or not.
+    wait_for(lambda: any("_acpmux/view" in str(e.get("method") or "") and e.get("dir") == "in" for e in log_after()),
+             20, every=0.5)
+    line = wait_for(lambda: _page_eval(rpc, SINCE_STATE), 20, every=0.5)
+    # A line that is drawn shows within its fade-in; watch for it a bounded while before calling it absent.
+    if not (isinstance(line, dict) and line.get("shown")):
+        line = wait_for(lambda: (lambda v: v if isinstance(v, dict) and v.get("shown") else None)(
+            _page_eval(rpc, SINCE_STATE)), 5, every=0.5) or line
+    entries = log_after()
+    views = [redact(str(e.get("text") or ""))[:300] for e in entries
+             if "_acpmux/view" in str(e.get("method") or "") or "lastReturn" in str(e.get("text") or "")]
+    mac = mac_shot("read-on-phone-2-mac-returns")
+    drawn = isinstance(line, dict) and bool(line.get("shown"))
+    # No answer from the page (None) checks nothing on the Mac: a failure, never a pass.
+    ok = bool(seen) and line is not None and not drawn
+    with open(os.path.join(out, "read-on-phone.json"), "w") as f:
+        json.dump({"phone_seen": seen[1].group(0) if seen else None, "since_line": line, "view_traffic": views,
+                   "phone_shot": phone, "mac_shot": mac, "pass": ok}, f, indent=1)
+    note(f"- read-on-phone: Mac back on the chat: since line {json.dumps(line)[:160]}; view traffic "
+         f"{json.dumps(views)[:400]}; {mac} -> {'PASS' if ok else 'FAIL'}")
     return ok
 
 
@@ -2703,17 +2895,19 @@ def no_data_protection_keychain(app):
             raise SystemExit(f"the Mac app is signed with {key}: its data-protection Keychain items would outlive the run")
 
 
-def forget_tag(app):
+def forget_tag(app, keychain=None, named=None):
     """Everything the tagged app and reload.sh leave for this tag, by exact path (the one list both cleanup
     paths use): the app's settings, support, auth file fallback, run markers and defaults; the daemon's
     tag state and socket; the isolated Chief home; reload.sh's log and last-socket markers; the debug
     socket and log; the iPhone link journal; the Keychain items. Home paths are tried under $HOME (a step
-    runs with its own) and the account home (reload.sh's markers, the app's FileManager home)."""
-    bundle, tag, ls_env = step_tag(app)
+    runs with its own) and the account home (reload.sh's markers, the app's FileManager home). The rig
+    passes its own RigKeychain and step_tag answer (`named`), read before the app ran, so a bundle
+    replaced or removed during the run still gets its keychain put back."""
+    bundle, tag, ls_env = named or step_tag(app)
     # First, so no later cleanup step (a hung cfprefsd, an error) can keep the account's search list
     # and default keychain changed: the run's own keychain and its items go, the user's list and default back.
     try:
-        RigKeychain(app).end()
+        (keychain or RigKeychain(app, bundle, tag)).end()
     finally:
         _forget_tag_files(app, bundle, tag, ls_env)
 
@@ -2790,7 +2984,13 @@ class RigKeychain:
     EXIT for a run cut short): the list and the default go back as recorded (a default that was unset
     is unset again), the run's items and the keychain are deleted, and the list and default are read
     back; the record is deleted only when they match it, so a failed restore is tried again by the
-    next end(). Every call is bounded."""
+    next end(). Every call is bounded.
+
+    The rig's own keychain is never the account's: start() leaves its path out of the list and default it
+    records, and end() out of a record that holds it. Its folder sits in the app's DerivedData, which a
+    rebuild or a clear removes while the HOME's search list still names it; the next start() recorded that
+    path as the account's, and end() could never put it back, so every hold after it refused (cmux28 pair
+    1, 2026-12-06). A record whose run is gone (no live pid) is ended before a new start() sets one up."""
 
     NO_DEFAULT = "A default keychain could not be found"
 
@@ -2803,6 +3003,7 @@ class RigKeychain:
         self.dir = os.path.join(os.path.dirname(os.path.realpath(app)), f"pair-rig-keychain-{label}")
         self.path = os.path.join(self.dir, "rig.keychain-db")
         self.state = os.path.join(self.dir, "state.json")
+        self.held_by = None  # the live pid start() found holding this tag's keychain: end() leaves that run's alone
 
     @staticmethod
     def _security(*argv):
@@ -2849,11 +3050,22 @@ class RigKeychain:
         if search is None or not read:  # never record a guess as the account's state
             raise SystemExit("security could not read the user search list or default keychain; "
                              "the rig's keychain is not set up")
+        search, default = self._without_own(search, default)
+        if os.path.exists(self.state):  # a run of this tag set it up: never record its keychain as the user's
+            self.held_by = self._owner()
+            if self.held_by:
+                raise SystemExit(f"{self.state} exists: the rig's keychain of this tag is held by pid {self.held_by}")
+            # Its run is gone (killed, or its teardown failed): put the list and default back as it recorded them.
+            if not self.end():
+                raise SystemExit(f"{self.state} exists: the rig's keychain of a run that is gone could not be put back")
+            search, (read, default) = self._search(), self._default()
+            if search is None or not read:
+                raise SystemExit("security could not read the user search list or default keychain; "
+                                 "the rig's keychain is not set up")
+            search, default = self._without_own(search, default)
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
-        if os.path.exists(self.state):  # a run of this tag already holds it: never record its keychain as the user's
-            raise SystemExit(f"{self.state} exists: the rig's keychain of this tag is already set up")
         with os.fdopen(os.open(self.state, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-            json.dump({"search": search, "default": default}, f)
+            json.dump({"search": search, "default": default, "pid": os.getpid()}, f)
         password = secrets.token_urlsafe(24)
         for argv in (("create-keychain", "-p", password, self.path), ("set-keychain-settings", self.path),
                      ("unlock-keychain", "-p", password, self.path),
@@ -2878,16 +3090,40 @@ class RigKeychain:
         return (f"the rig's own (first of {len(search) + 1} in the search list, the default; the account's "
                 f"default was {'unset' if default is None else 'set'})")
 
+    def _without_own(self, search, default):
+        """The list and default with this rig's own keychain left out: it is never the account's."""
+        return [k for k in search if k != self.path], (None if default == self.path else default)
+
+    def _owner(self):
+        """The live pid that set this record up (not this process), or None: no record, no pid, or gone."""
+        try:
+            with open(self.state) as f:
+                pid = int(json.load(f).get("pid") or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return None
+        if pid <= 0 or pid == os.getpid():
+            return None
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return None
+        except OSError:
+            pass  # alive, another user's: not ours to end
+        return pid
+
     def end(self):
         """Returns whether the user's list and default are back (or were never changed). `security ... -s`
         with nothing after it changes nothing (macOS 27, 2026-10-29), so an empty list and an unset default
         come back by `delete-keychain`, which takes the keychain out of the list and unsets it as default."""
+        if self.held_by:
+            return False  # another live run's keychain (start() refused it): not this run's to put back
         try:
             with open(self.state) as f:
                 saved = json.load(f)
+            saved["search"], saved["default"] = self._without_own(saved["search"], saved.get("default"))
         except FileNotFoundError:
             saved = None
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return False  # unreadable record: keep it and the keychain for a look, never guess
         keep, ours = None, True
         if saved is not None:
@@ -2895,6 +3131,11 @@ class RigKeychain:
             read, now_default = self._default()
             if now is None or not read:
                 return False
+            if self.path in now and not os.path.exists(self.path):
+                # The list still names this keychain but its file is gone (removed with the app's DerivedData):
+                # only delete-keychain takes it out of the list (and unsets it as the default), so make it again.
+                os.makedirs(self.dir, mode=0o700, exist_ok=True)
+                self._security("create-keychain", "-p", secrets.token_urlsafe(24), self.path)
             # The recorded list, plus any keychain added to it during the run (not the rig's).
             keep = saved["search"] + [k for k in now if k not in saved["search"] and k != self.path]
             if keep:
@@ -3043,6 +3284,22 @@ def scanner(udid, shot):
             return f"camera off, {shot('phone-scanner-camera-off')}"
         nodes.extend(node.get("children") or [])
     return "no \"Scan QR on your Mac\" row (settings.scanMacCode) on this build"
+
+
+def app_acpmux_root(environ=None):
+    """The `~/.acpmux` the rig's Mac app uses (CMUX_NEXT_ACPMUX_ROOT, read by a Debug app): this run's HOME's.
+
+    The app reads `~/.acpmux` from the account's home (FileManager.homeDirectoryForCurrentUser), and the
+    daemon it starts reads it from HOME, which is the run's own. Left to that, a run had two acpmux daemons
+    for one build: the app's (with hostd and the phone on it) under the account's home, and the daemon's
+    under the run's, where every agent chat the Mac starts is made. hostd's side query for such a chat asked
+    the app's daemon, which has no such chat, and refused each phone request naming it ("Session exposure
+    could not be resolved"): the phone never attached and its first prompt was never sent (#74771's runs 9
+    to 16, 2026-12-06). One root makes them one daemon, as on a person's Mac, where HOME is the account's.
+    """
+    environ = os.environ if environ is None else environ
+    home = environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+    return os.path.join(home, ".acpmux")
 
 
 def collect(support, out, note):

@@ -539,7 +539,6 @@ extension SidebarListViewComponents {
             // at once (`ui.animations.newWorkspace` off makes both the fold and a full apply step without motion).
             view.configure(group, row: row, details: details, status: subtree.statusRollUp(collapsed: row.isCollapsed),
                            animated: animated || model.followsUserIntent)
-            view.railReach = railReach(for: row)
             view.isDropTarget = highlightsDropGroup(id)
         case let (.section(id), view as SectionHeaderRowView):
             guard let section = sections[id] else { return }

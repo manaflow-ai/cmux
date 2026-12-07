@@ -168,6 +168,10 @@ if [[ ",$harness," == *",claude,"* ]]; then
   # Opus, Sonnet and Haiku slots, the first the default. They must be ids of the router's catalog
   # (cmux-platform src/server/inference/Catalog.ts): claude-* ids are 404 model.not_found there, and the
   # doctor's prompt never ended (run 47638093411, "turn did not end in 90 s").
+  # No --command: an endpoint example takes id, displayName, baseUrl, model and keychainItem only (acpmux
+  # harness_admin.rs add_endpoint), and refused the add with --command (run 47726671988: no profile, so every
+  # claude row ran on plain claude, "Not logged in"). The profile runs the claude family's program, which the
+  # same run's doctor found by PATH discovery (/Users/cmux/.local/bin/claude).
   if "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url "$cmux_models" \
       --model deepseek/deepseek-v4-flash,z-ai/glm-5.3,qwen/qwen3.7-flash \
       --name "Claude (cmux models)" >"$out/claude-cmux-models.log" 2>&1; then
@@ -200,8 +204,15 @@ if [[ -z "$install_fail" && "$ready" != 2 ]]; then
     python3 -I -c 'import subprocess,sys
 try: sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
 except subprocess.TimeoutExpired: print("doctor: no answer in", sys.argv[1], "s"); sys.exit(124)' \
-      240 "$cli" acp harness doctor "$id" --timeout 90 >"$out/doctor-$h.log" 2>&1 || doc_rc=$?
+      240 "$cli" acp harness doctor "$id" --timeout 90 </dev/null >"$out/doctor-$h.log" 2>&1 || doc_rc=$?
     while IFS= read -r line; do echo "CMM doctor $h: $line"; done < <(grep -v '^[[:space:]]*$' "$out/doctor-$h.log" | tail -n 12)
+    # The codex profile runs `codex app-server`, which the daemon bridges to ACP itself (codex_app_server::is_launch);
+    # the doctor speaks ACP straight to the program and answers `unknown variant session/new`, and its own hint says
+    # so. That is the bridge case, not a down agent: the rows are the real test.
+    if [[ "$doc_rc" != 0 && "$h" == codex ]] && grep -q "not the acpmux bridge" "$out/doctor-$h.log"; then
+      echo "CMM doctor $h: app-server profile, the daemon bridges it; the doctor cannot speak to it, going on"
+      doc_rc=0
+    fi
     if [[ "$doc_rc" != 0 ]]; then
       why="$(grep -E '^FAIL|^doctor: no answer' "$out/doctor-$h.log" | head -n 1 | tr -s ' ' | cut -c1-300)"
       harness_down+=(--harness-down "$h=${why:-doctor exit $doc_rc}")

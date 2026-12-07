@@ -93,8 +93,8 @@ struct VerticalTabsMenuTests {
     }
 
     /// A pane with no vertical list (here: none shown) offers no Collapse Tabs or Auto-Expand Tabs on Hover;
-    /// Turn On Vertical Tabs stays. No menu shows Use Vertical Tabs for All Workspaces: Turn On does its work. The
-    /// pane's own rows stay in More.
+    /// Turn On Vertical Tabs stays. No menu shows Use Vertical Tabs for All Workspaces: Turn On does its work.
+    /// `makeTabStripMenu` no longer embeds the `pane` menu inside a `More ▸` submenu.
     @Test func aStripsMenuLeavesOutTheRowsOfAVerticalList() throws {
         let f = try Self.fixture()
         let menu = f.registry.makeTabStripMenu(target: ActionTargetRef(kind: .pane, id: "p_none"))
@@ -103,11 +103,7 @@ struct VerticalTabsMenuTests {
         #expect(!ids.contains(VerticalTabsActions.allWorkspaces.rawValue))
         #expect(!ids.contains(VerticalTabsActions.collapse.rawValue))
         #expect(!ids.contains(VerticalTabsActions.expandOnHover.rawValue))
-        let more = try #require(menu.items.last?.submenu, "the strip's earlier rows stay in More")
-        func all(_ menu: NSMenu) -> [String] {
-            menu.items.flatMap { (ActionRegistry.menuRun(of: $0).map { [$0.id.rawValue] } ?? []) + ($0.submenu.map(all) ?? []) }
-        }
-        #expect(all(more).contains("splitRight"))
+        #expect(!menu.items.contains { $0.title == MenuFolder.more.title })
     }
 
     @Test func anEmptyTabBarMenuKeepsItsMachineScopeOnEveryRow() throws {
