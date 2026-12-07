@@ -371,7 +371,7 @@ jobs:
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 15
     permissions:
       contents: read
@@ -475,7 +475,7 @@ jobs:
           team=""
           for file in team-signed/*; do
             [[ "$file" == *.json ]] && continue
-            /usr/bin/codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" \
+            ./scripts/codesign-retry.sh --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" \
               --entitlements cmux-helper.entitlements "$file"
             /usr/bin/codesign --verify --strict --verbose=2 "$file"
             got="$(/usr/bin/codesign -dv "$file" 2>&1 | sed -n 's/^TeamIdentifier=//p')"

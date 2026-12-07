@@ -161,7 +161,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 return (chief, store.transcriptVersion[id] ?? 0, name ?? row?.summary.title ?? "", service.isCloudConversation(id),
                         row?.isTyping ?? false, row.flatMap { ChiefHome.namedChief(in: $0.summary.participants) },
                         service.cloudChiefPlacement(of: conversation)?.placed != true,
-                        row.flatMap { HomeService.soleChief(of: $0.summary.participants) }, row?.summary.lastSeq ?? 0)
+                        row.flatMap { HomeMessagingPolicy.soleChief(of: $0.summary.participants) }, row?.summary.lastSeq ?? 0)
             }) {
                 guard let self else { return }
                 // A named Chief's conversation: its panel, Stop and avatar name it (cx-327wl).
@@ -591,8 +591,7 @@ extension HomeHostView {
     }
 
     private func followComputerControl() {
-        guard let popover = card.popover else { return }
-        ChiefComputerWiring.followControl(popover, popup: computerPopup, host: control.services, conversation: control.conversation.rawValue)
+        ChiefComputerWiring.followControl(card.popover, popup: computerPopup, host: control.services, conversation: control.conversation.rawValue)
     }
 
     /// A Chief turn started or ended (`working`: a Chief that uses a computer answers): the live view over the chat follows it.
@@ -616,6 +615,7 @@ extension HomeHostView {
             popup.topAnchor.constraint(equalTo: topAnchor, constant: Self.computerPopupTop),
             popup.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.computerPopupInset),
         ])
+        followComputerControl()
         return popup
     }
 }

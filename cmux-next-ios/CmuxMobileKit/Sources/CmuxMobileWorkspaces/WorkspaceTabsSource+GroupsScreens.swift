@@ -29,14 +29,13 @@ extension WorkspaceTabsSource {
 
     /// New Tab in Group: a terminal in the group's pane on the Mac, in the group; the phone opens it.
     func newTabInGroup(_ id: String) async {
-        // Another tab is opening: this one opens right after it (`waitForPendingTab`).
-        guard await waitForPendingTab() else { return }
         guard let workspace, let creator, let member = members(ofGroup: id).first else { return }
+        if let pending = pendingTabTitle { return show(Self.stillOpening(pending)) }
         pendingTabTitle = "New Terminal"
         defer { pendingTabTitle = nil }
         do {
             let tab = try await creator.backend.newTabInGroup(of: member, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
                 store.appendTab(tab, to: workspaceID)
             }
             activate(tab.id)
@@ -49,7 +48,8 @@ extension WorkspaceTabsSource {
 
     // MARK: Screens
 
-    /// The page menu's Screens row: the workspace's screens on the Mac, pushed.
+    /// The Screens page's menu row: the workspace's screens on the Mac, pushed. In no menu for now:
+    /// hidden until the page is redesigned (Aziz, 2026-12-06); `route = .screens` still opens it.
     func screensItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
         guard canEditTabs, let screens = workspace?.screens, !screens.isEmpty else { return [] }
         let title = screens.count > 1 ? "Screens (\(screens.count))" : "Screens"
@@ -76,14 +76,13 @@ extension WorkspaceTabsSource {
 
     /// New Screen: a screen with a new terminal on the Mac; the phone opens its tab.
     func newScreen() async {
-        // Another tab is opening: this one opens right after it (`waitForPendingTab`).
-        guard await waitForPendingTab() else { return }
         guard let workspace, let creator else { return }
+        if let pending = pendingTabTitle { return show(Self.stillOpening(pending)) }
         pendingTabTitle = "New Screen"
         defer { pendingTabTitle = nil }
         do {
             let tab = try await creator.backend.newScreen(in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
                 store.appendTab(tab, to: workspaceID)
             }
             activate(tab.id)
@@ -98,14 +97,13 @@ extension WorkspaceTabsSource {
     /// Duplicate Screen: a copy of the screen on the Mac (its name, a terminal in its folder);
     /// the phone opens its tab, as New Screen does.
     func duplicateScreen(_ screen: MacScreen) async {
-        // Another tab is opening: this one opens right after it (`waitForPendingTab`).
-        guard await waitForPendingTab() else { return }
         guard let workspace, let creator else { return }
+        if let pending = pendingTabTitle { return show(Self.stillOpening(pending)) }
         pendingTabTitle = "Duplicate Screen"
         defer { pendingTabTitle = nil }
         do {
             let tab = try await creator.backend.duplicateScreen(screen, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
                 store.appendTab(tab, to: workspaceID)
             }
             activate(tab.id)
@@ -135,6 +133,10 @@ extension WorkspaceTabsSource {
         guard let workspace, let creator, workspace.screens.count > 1 else { return }
         let tabs = tabs(on: screen)
         guard await confirmClose(tabs, in: workspace) else { return }
+        // Its tabs' close events can come before the Mac's answer: this phone's own.
+        let closing = Set(tabs.map(\.id))
+        closingHere.formUnion(closing)
+        defer { closingHere.subtract(closing) }
         do {
             try await creator.backend.closeScreen(screen, in: workspace)
             dropClosedTabs(tabs.map(\.id))
@@ -190,7 +192,7 @@ struct PageToast: View {
         ZStack {
             if let text = source.toastText {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "exclamationmark.circle")
+                    ToastSymbolImage(source.toastSymbol)
                     Text(text).fixedSize(horizontal: false, vertical: true)
                 }
                 .font(CmuxMobileTheme.standard.type.meta.weight(.semibold))

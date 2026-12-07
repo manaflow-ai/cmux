@@ -51,6 +51,7 @@
     "field:relay/join#slot",
     "field:relay/join#ticket",
     "field:relay/ping#nonce",
+    "field:relay/ping#pausing",
     "field:relay/pong#nonce",
     "field:relay/ready#circuit",
     "field:relay/ready#generation",
@@ -257,6 +258,9 @@
       "method:response/process-terminal-snapshot",
       "method:snapshot-process-terminal",
       "param:snapshot-process-terminal#process"
+    ],
+    "relay-wake-v1": [
+      "field:relay/connect#wake"
     ],
     "request-control-v1": [
       "field:response.request-canceled#accepted",

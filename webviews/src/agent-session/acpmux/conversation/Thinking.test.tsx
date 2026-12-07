@@ -8,8 +8,15 @@ import { JSDOM } from "jsdom";
 import type { AcpmuxRow } from "../model";
 import { LINE_DWELL_MS, Thinking } from "./Thinking";
 import { WorkingFor } from "./WorkingFor";
+import { translate } from "../i18n";
 import { StatusVerbContext } from "../statusVerbs";
 import { WaitingOnContext } from "./waitingOn";
+import {
+  LiveLinkProgressContext,
+  LiveReconnectingContext,
+  liveLinkRetryWords,
+  type LiveLinkProgress,
+} from "./reconnectingLine";
 import { setChatDisplay } from "../chatDisplay";
 import { WRITING_MS } from "./thinkingModel";
 import { settleReact } from "../../../../test/support/domTeardown";
@@ -362,5 +369,182 @@ test("a late draw bringing a key the pulse already heard does not start its Writ
     expect(container.querySelector(".cv-worked")?.textContent).not.toContain("Writing");
   } finally {
     jest.useRealTimers();
+  }
+});
+
+test("reconnecting replaces a stale Waiting on the model line and hides the fake timer", () => {
+  const T0 = 1_000_000;
+  const now = () => T0 + 120_000;
+  act(() =>
+    root!.render(
+      <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-5…">
+        <Thinking
+          since={T0}
+          now={now}
+          heardAt={T0}
+          heardKey="h:1"
+          liveWait={{ kind: "step", step: "Commit test then fix" }}
+          turnTotal
+        />
+      </LiveReconnectingContext.Provider>,
+    ),
+  );
+  const el = container.querySelector(".cv-worked")!;
+  expect(el.hasAttribute("data-reconnecting")).toBe(true);
+  expect(el.textContent).toContain("Reconnecting to cloud-chats-5");
+  expect(el.textContent).not.toContain("Waiting on the model");
+  expect(container.querySelector(".cv-worked__time")).toBeNull();
+  expect(container.querySelector(".cv-worked__own")).toBeNull();
+
+  act(() =>
+    root!.render(
+      <LiveReconnectingContext.Provider value="Reconnecting…">
+        <Thinking since={T0} now={now} heardAt={T0} heardKey="h:1" turnTotal />
+      </LiveReconnectingContext.Provider>,
+    ),
+  );
+  expect(container.querySelector(".cv-worked")?.textContent).toContain("Reconnecting");
+  expect(container.querySelector(".cv-worked")?.textContent).not.toContain("Waiting on the model");
+
+  // Waiting on the person still takes precedence over reconnecting.
+  act(() =>
+    root!.render(
+      <WaitingOnContext.Provider value="permission">
+        <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-5…">
+          <Thinking since={T0} now={now} heardAt={T0} heardKey="h:1" turnTotal />
+        </LiveReconnectingContext.Provider>
+      </WaitingOnContext.Provider>,
+    ),
+  );
+  expect(container.querySelector(".cv-worked")?.hasAttribute("data-reconnecting")).toBe(false);
+  expect(container.querySelector("[data-waiting='permission']")).not.toBeNull();
+
+  // WorkingFor also replaces its ticking clock with Reconnecting.
+  const row: AcpmuxRow = { id: "working", version: 1, at: T0, kind: "working", thinkingNow: true };
+  act(() =>
+    root!.render(
+      <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-5…">
+        <WorkingFor row={row} now={now} />
+      </LiveReconnectingContext.Provider>,
+    ),
+  );
+  expect(container.querySelector("[data-reconnecting]")?.textContent).toContain("Reconnecting to cloud-chats-5");
+  expect(container.querySelector(".cv-worked__time")).toBeNull();
+});
+
+test("under a Working for header, Reconnecting is said once: the header says it, the live line does not", () => {
+  const T0 = 1_000_000;
+  const now = () => T0 + 120_000;
+  const row: AcpmuxRow = { id: "working", version: 1, at: T0, kind: "working", thinkingNow: true };
+  act(() =>
+    root!.render(
+      <LiveReconnectingContext.Provider value="Reconnecting…">
+        <WorkingFor row={row} now={now} />
+        <Thinking since={T0} now={now} heardAt={T0} heardKey="h:1" turnTotal headed />
+      </LiveReconnectingContext.Provider>,
+    ),
+  );
+  expect(container.querySelectorAll("[data-reconnecting]")).toHaveLength(1);
+  expect(container.textContent?.match(/Reconnecting/g)).toHaveLength(1);
+});
+
+// cmux#74023: the line never says it reconnects when nothing does. A link on its way counts how long it
+// has tried; one the app ended says it cannot reach the machine, plainly, with why as its tooltip and
+// the time until the app connects it again on its own; no Retry for the person to click.
+test("a link on its way counts its time and an ended one counts down to the app's own retry", () => {
+  const T0 = 1_000_000;
+  act(() =>
+    root!.render(
+      <LiveReconnectingContext.Provider value="Reconnecting to cloud-chats-11… the connection dropped">
+        <LiveLinkProgressContext.Provider value={{ since: Date.now() - 42_400 }}>
+          <Thinking since={T0} now={() => T0} heardAt={T0} heardKey="h:1" turnTotal />
+        </LiveLinkProgressContext.Provider>
+      </LiveReconnectingContext.Provider>,
+    ),
+  );
+  let line = container.querySelector(".cv-worked")!;
+  expect(line.hasAttribute("data-reconnecting")).toBe(true);
+  expect(line.querySelector(".is-shimmer")).not.toBeNull();
+  expect(line.querySelector(".cv-worked__time")?.textContent).toBe("42s");
+
+  act(() =>
+    root!.render(
+      <LiveReconnectingContext.Provider value="Can't reach cloud-chats-11">
+        <LiveLinkProgressContext.Provider
+          value={{
+            failed: true,
+            retryAt: Date.now() + 25_400,
+            retryWords: (left) => liveLinkRetryWords(left, translate),
+            detail: "The machine's connection isn't ready yet",
+          }}
+        >
+          <Thinking since={T0} now={() => T0} heardAt={T0} heardKey="h:1" turnTotal />
+        </LiveLinkProgressContext.Provider>
+      </LiveReconnectingContext.Provider>,
+    ),
+  );
+  line = container.querySelector(".cv-worked")!;
+  const failed = line.querySelector("[data-link-failed]")!;
+  expect(failed.textContent).toContain("Can't reach cloud-chats-11");
+  expect(failed.querySelector(".cv-worked__time")?.textContent).toBe("Retrying in 25s");
+  // Why it ended is the line's ui/Tooltip (the next test hovers it), not a native title.
+  expect(failed.hasAttribute("title")).toBe(false);
+  expect(line.querySelector(".is-shimmer")).toBeNull();
+  expect(line.querySelector("button")).toBeNull();
+});
+
+test("an ended link's line says why in its tooltip on hover, and stays the line it was while on its way", async () => {
+  const view = dom!.window;
+  // ui/Tooltip positions and fades its popup with the page's styles and frame clock.
+  const extra: Record<string, unknown> = {
+    getComputedStyle: view.getComputedStyle.bind(view),
+    requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0),
+    cancelAnimationFrame: (handle: number) => clearTimeout(handle),
+  };
+  const before = Object.keys(extra).map((key) => [key, key in scope, scope[key]] as const);
+  Object.assign(scope, extra);
+  const T0 = 1_000_000;
+  const draw = (progress: LiveLinkProgress) =>
+    act(() =>
+      root!.render(
+        <LiveReconnectingContext.Provider value="Can't reach cloud-chats-11">
+          <LiveLinkProgressContext.Provider value={progress}>
+            <Thinking since={T0} now={() => T0} heardAt={T0} heardKey="h:1" turnTotal />
+          </LiveLinkProgressContext.Provider>
+        </LiveReconnectingContext.Provider>,
+      ),
+    );
+  try {
+    draw({ since: Date.now() - 42_400 });
+    const onItsWay = container.querySelector<HTMLElement>("output[data-reconnecting]")!;
+    expect(onItsWay).not.toBeNull();
+    draw({ failed: true, detail: "The machine's connection isn't ready yet" });
+    const failed = container.querySelector<HTMLElement>("output[data-link-failed]")!;
+    expect(failed).toBe(onItsWay);
+    expect(view.document.querySelector('[role="tooltip"]')).toBeNull();
+    await act(async () => {
+      for (const type of ["pointerover", "pointerenter", "pointermove"])
+        failed.dispatchEvent(new view.PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+      for (const type of ["mouseover", "mouseenter", "mousemove"])
+        failed.dispatchEvent(new view.MouseEvent(type, { bubbles: true }));
+      // timeout: a test's wait for the tooltip's open delay; past it the assertion below fails.
+      const deadline = Date.now() + 5000;
+      while (!view.document.querySelector('[role="tooltip"]') && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const tip = view.document.querySelector('[role="tooltip"]');
+    expect(tip?.textContent).toBe("The machine's connection isn't ready yet");
+    // The one tooltip look: the glass label, as a title tooltip draws.
+    expect(tip?.className).toContain("ui-tooltip ui-glass");
+    // An ended link with no words from the app has no tooltip; the open one goes at once.
+    draw({ failed: true });
+    expect(view.document.querySelector('[role="tooltip"]')).toBeNull();
+  } finally {
+    act(() => root?.unmount());
+    root = undefined;
+    for (const [key, had, value] of before) {
+      if (had) scope[key] = value;
+      else delete scope[key];
+    }
   }
 });

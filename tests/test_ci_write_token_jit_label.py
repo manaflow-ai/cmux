@@ -16,6 +16,11 @@ Where the switch is written out (goal linux-pickers-gone: no Linux `runs-on` rea
 one-job JIT label as a literal right after the fork branches, as on main (cmux#58325): cmux-gcp-secret-jit-x64 for a
 token or key, cmux-gcp-pr-control-jit-x64 for untrusted input, cmux-gcp-queue-jit-x64 for the queue-management jobs
 only. A literal is never a persistent-pool label.
+
+A pr-control or gate literal may follow the overflow switch (`vars.CI_OVERFLOW_LINUX || 'cmux-gcp-pr-control-jit-x64'`)
+when the job holds no secret. The CI owner's call (2026-12-07): "ephemeral-required: untrusted
+input" is met by the overflow label, a fresh VM per job. tests/test_ci_overflow_holds_no_secret.py refuses a secret
+on such a runs-on.
 """
 from __future__ import annotations
 
@@ -35,10 +40,10 @@ SWITCHES = {
 }
 # A literal JIT label with no switch: the label's warm floor and the runner_pool reconciler are its fallback. The gate
 # label lost its CI_GATE_SKIP_FLEET switch with goal linux-pickers-gone (no variable picks a Linux runner).
-LITERAL_LEAD = re.compile(r"'(cmux-gcp-(?:secret|pr-control|queue|gate)-jit-x64)' }}")
+LITERAL_LEAD = re.compile(r"(?:vars\.CI_OVERFLOW_LINUX \|\| (?='cmux-gcp-(?:pr-control|gate)-))?"
+                          r"'(cmux-gcp-(?:secret|pr-control|queue|gate)-jit-x64)' }}")
 QUEUE_LABEL = "cmux-gcp-queue-jit-x64"
-# ci-dead-label-reaper.yml (cmux#68481) cancels runs queued past 24 h on a dead label: queue management too.
-QUEUE_WORKFLOWS = frozenset({"ci-dead-label-reaper.yml", "ci-owned-pool-rescue.yml", "ci-stale-run-janitor.yml"})
+QUEUE_WORKFLOWS = frozenset({"ci-owned-pool-rescue.yml"})
 FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
                "github.repository && 'ubuntu-24.04' || ")
 LEAD = re.compile(r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-gcp-[a-z-]+-jit-x64)' \|\| ")
@@ -48,7 +53,8 @@ EXCEPTIONS = {
     "machine-vault-e2e.yml": (1, "a macOS job (adds a macOS user as root): no GCP Linux JIT label can run it"),
     "screen-share-remote-commands-timing.yml": (1, "a macOS job (grants Accessibility as root): no GCP Linux JIT label can run it"),
     "relay-tls.yml": (1, "a macOS job (adds a System keychain trust root): no GCP Linux JIT label can run it"),
-    "ios-e2e.yml": (1, "a macOS job (joins the tailnet as a fresh host): no GCP Linux JIT label can run it"),
+    "ios-e2e.yml": (2, "a macOS job and the Linux backend (each joins the tailnet as a fresh host; the backend runs "
+                        "Docker and sudo, which owned JIT runners refuse, run 47393547622): hosted one-job labels"),
     # #70115 marked these one-job macOS runs-on lines `# ephemeral-required`; a GCP Linux JIT label cannot run them.
     "ci-macos.yml": (1, "a macOS job whose last fallback is a hosted macOS 15 image (the SDK 15 Ghostty helper Xcode)"),
     "cmux-next-frame-pacing.yml": (1, "a macOS job (bench_memory.py uses sudo): no GCP Linux JIT label can run it"),
@@ -120,6 +126,9 @@ class WriteTokenJitLabelTests(unittest.TestCase):
     def test_a_literal_lead_is_never_a_persistent_pool_label(self) -> None:
         self.assertIsNone(LITERAL_LEAD.fullmatch("'cmux-linux' }}"))
         self.assertIsNotNone(LITERAL_LEAD.fullmatch(after_fork_branches(FORK_BRANCH + FORK_HOSTED + "'cmux-gcp-secret-jit-x64' }}") or ""))
+        self.assertIsNotNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-gcp-pr-control-jit-x64' }}"))
+        # The secret label never takes the overflow switch.
+        self.assertIsNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-gcp-secret-jit-x64' }}"))
 
 
 if __name__ == "__main__":

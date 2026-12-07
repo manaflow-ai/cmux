@@ -14,8 +14,8 @@ nonisolated enum NewestFetch: Equatable, Sendable {
 }
 
 /// A pulled build is never offered, kept or installed: no banner and no rollback choice (Leo
-/// 2026-10-29: "why the fuck am I even getting a thing that I can download that I can just— that
-/// was pulled in the first place? Just fucking cancel it"). A staged pulled build is dropped and
+/// 2026-10-29: "why am I even getting a thing that I can download that I can just— that
+/// was pulled in the first place? Just cancel it"). A staged pulled build is dropped and
 /// the newest good build downloads in its place; a running pulled build downloads the newest good
 /// one, and the Update Ready card asks before the relaunch, as every update does.
 ///

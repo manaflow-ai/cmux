@@ -73,7 +73,19 @@ async function settle() {
 }
 
 /// A new chat's composer: its prompt, and the picker with Run as rows the test can read back.
-function Composer({ modes, picks, start }: { modes: RunMode[]; picks: string[]; start: RunMode }) {
+function Composer({
+  modes,
+  picks,
+  start,
+  signedIn = true,
+  connects = [],
+}: {
+  modes: RunMode[];
+  picks: string[];
+  start: RunMode;
+  signedIn?: boolean;
+  connects?: string[];
+}) {
   const [mode, setMode] = useState<RunMode>(start);
   return (
     <div className="nt-composer">
@@ -89,6 +101,8 @@ function Composer({ modes, picks, start }: { modes: RunMode[]; picks: string[]; 
         ]}
         current="local"
         onPick={(id) => picks.push(id)}
+        onConnect={(kind) => connects.push(kind)}
+        cloudSignedIn={signedIn}
         runMode={{
           mode,
           onMode: (next) => {
@@ -101,15 +115,39 @@ function Composer({ modes, picks, start }: { modes: RunMode[]; picks: string[]; 
   );
 }
 
-async function render(start: RunMode) {
+async function render(start: RunMode, signedIn?: boolean) {
   const container = installDom();
   const modes: RunMode[] = [];
   const picks: string[] = [];
+  const connects: string[] = [];
   await act(async () => {
     root = createRoot(container);
-    root.render(<Composer modes={modes} picks={picks} start={start} />);
+    root.render(
+      <Composer
+        modes={modes}
+        picks={picks}
+        start={start}
+        connects={connects}
+        {...(signedIn === undefined ? {} : { signedIn })}
+      />,
+    );
   });
-  return { container, modes, picks };
+  return { container, modes, picks, connects };
+}
+
+/// The links a pick opened (`<a>.click()`), while `body` runs.
+async function linksOpened(body: () => Promise<void>): Promise<string[]> {
+  const clicked: string[] = [];
+  const original = dom!.window.HTMLAnchorElement.prototype.click;
+  dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+    clicked.push(this.href);
+  };
+  try {
+    await body();
+  } finally {
+    dom!.window.HTMLAnchorElement.prototype.click = original;
+  }
+  return clicked;
 }
 
 async function open(container: HTMLElement) {
@@ -160,12 +198,73 @@ test("with no Cloud plan the Cloud row shows a lock and says cmux NEXT Plus unlo
     expect(row.hasAttribute("data-plan-locked")).toBe(true);
     expect(row.querySelector("[data-plan-lock='next_plus'] svg")).not.toBeNull();
     expect(row.textContent).toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Plus" }));
-    // Still a pick: the Send then shows the pricing card in the start's place.
-    await choose('[data-mode="cloud"]');
-    expect(modes).toEqual(["cloud"]);
+    // Not a pick: with no plan, Cloud opens Settings > Cloud's plans and stays unchosen (cloudGate.ts).
+    const links = await linksOpened(() => choose('[data-mode="cloud"]'));
+    expect(modes).toEqual([]);
+    expect(links).toEqual(["cmux://settings/cloud"]);
   } finally {
     act(() => setCloudPlanForTest());
   }
+});
+
+test("signed out, the Cloud row says Sign in for Cloud and picking it signs in, never choosing Cloud", async () => {
+  const { container, modes, connects } = await render("persistent", false);
+  await open(container);
+  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+  expect(row.textContent).toContain(translate("composer.cloudSignIn"));
+  await choose('[data-mode="cloud"]');
+  expect(modes).toEqual([]);
+  expect(connects).toEqual(["cloudSignIn"]);
+});
+
+test("before the app answers whether the person is signed in, a Cloud pick signs in rather than guessing", async () => {
+  const container = installDom();
+  const modes: RunMode[] = [];
+  const connects: string[] = [];
+  function Unknown() {
+    const [mode, setMode] = useState<RunMode>("persistent");
+    return (
+      <div className="nt-composer">
+        <textarea aria-label="prompt" />
+        <EnvironmentPicker
+          label="Environment"
+          menu="Computer"
+          value="This Mac"
+          face={<span>This Mac</span>}
+          environments={[{ id: "local", label: "This Mac", kind: "local", connected: true }]}
+          current="local"
+          onPick={() => undefined}
+          onConnect={(kind) => connects.push(kind)}
+          runMode={{
+            mode,
+            onMode: (next) => {
+              modes.push(next);
+              setMode(next);
+            },
+          }}
+        />
+      </div>
+    );
+  }
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<Unknown />);
+  });
+  await open(container);
+  // Nothing says the person is signed out yet, so the row reads Cloud, never Sign in for Cloud (cmux#75337).
+  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
+  expect(row.querySelector(".acpmux-menu-description")).toBeNull();
+  await choose('[data-mode="cloud"]');
+  expect(modes).toEqual([]);
+  expect(connects).toEqual(["cloudSignIn"]);
+});
+
+test("signed in, the Cloud row never says Sign in for Cloud", async () => {
+  const { container } = await render("persistent", true);
+  await open(container);
+  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
 });
 
 test("an unread plan never locks the Cloud row", async () => {
@@ -225,6 +324,7 @@ async function renderDevices(
           onPick={(id) => picks.push(id)}
           onConnect={(kind) => connects.push(kind)}
           otherDevices
+          cloudSignedIn
           {...props}
         />
       </div>,
@@ -668,6 +768,82 @@ test("AutoCloud keeps its own row and agent machines sit behind Other devices, n
   expect(document.querySelector('.acpmux-env-popover [data-action="agentMachines"][data-expanded]')).not.toBeNull();
   const side = document.querySelector(".acpmux-env-agents")!;
   expect(side).not.toBeNull();
+  expect([...side.querySelectorAll(".acpmux-menu-label")].map((label) => label.textContent)).toEqual([
+    "lane-1",
+    "lane-2",
+  ]);
+});
+
+// A new chat's Other devices lists the person's Cloud machines inline (cloudDevices); only agent machines sit behind
+// Agent machines. Probe run 46610764642 (2026-12-01): a kept Cloud machine was only in the side list, so a cold start
+// with the Cloud API down showed it two clicks deep.
+// Cloud chats' machines are not the person's devices (Austin, 2026-12-07: "these are not my other devices these are
+// all the cloud machines ... prioritize the other devices that the user has first ... these are also NOT
+// environments"): own devices lead under Your devices, Cloud machines follow under their own heading with no
+// "Cloud" line on each row, and the search names devices.
+test("Other devices puts the person's devices first and Cloud machines in their own section", async () => {
+  const clouds = [
+    "74413-clippy",
+    "cloud-chats-2",
+    "cloud-chats-5",
+    "cloud-chats-7",
+    "cloud-chats-9",
+    "cloud-chats-11",
+  ].map((name) => ({ id: name, label: name, kind: "cloud" as const, connected: true }));
+  const { container } = await renderDevices([...clouds, ...DEVICES], {
+    ...autoCloudChat(false, []),
+    cloudDevices: true,
+  });
+  await open(container);
+  // The row's count is the person's own devices, not every Cloud machine.
+  const devicesRow = document
+    .querySelector('.acpmux-env-popover [data-action="otherDevices"]')!
+    .closest(".acpmux-menu-item")!;
+  // studio, gpu-box and laptop (still dialing, which draws as ready); never the seven Cloud machines.
+  expect(devicesRow.querySelector(".acpmux-env-count")?.textContent).toBe("3");
+  await choose('[data-action="otherDevices"]');
+  const labels = optionRows().map(rowLabel);
+  const firstCloud = labels.indexOf("74413-clippy");
+  for (const device of ["studio", "laptop", "gpu-box"]) expect(labels.indexOf(device), device).toBeLessThan(firstCloud);
+  expect(labels.indexOf("vm-1")).toBeGreaterThan(firstCloud);
+  const sections = [...document.querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")].map(
+    (row) => [row.querySelector(".acpmux-menu-label")?.textContent, row.getAttribute("data-section")],
+  );
+  expect(sections).toEqual([
+    [labels[0], translate("composer.yourDevices")],
+    ["74413-clippy", translate("composer.cloudMachines")],
+  ]);
+  const cloudRow = optionRows().find((row) => rowLabel(row) === "cloud-chats-2")!;
+  expect(cloudRow.querySelector(".acpmux-menu-description")).toBeNull();
+  const deviceRow = optionRows().find((row) => rowLabel(row) === "gpu-box")!;
+  expect(deviceRow.querySelector(".acpmux-menu-description")?.textContent).toBe(translate("composer.envSSH"));
+  expect(document.querySelector(".acpmux-env-popover.acpmux-env-devices input")?.getAttribute("placeholder")).toBe(
+    translate("composer.deviceSearch"),
+  );
+});
+
+test("Other devices lists Cloud machines inline, agent machines behind their row", async () => {
+  // A kept (last seen) Cloud machine row, as cloudMachineRows builds it: not connected, carrying its machine.
+  const cloud = {
+    id: "cloud-machine:m-1",
+    label: "my-cloud-box",
+    kind: "cloud" as const,
+    connected: false,
+    cloudMachine: { id: "m-1", name: "my-cloud-box", stage: "running" },
+  } as ComponentProps<typeof EnvironmentPicker>["environments"][number];
+  const { container } = await renderDevices([...WITH_AGENTS, cloud], {
+    ...autoCloudChat(false, []),
+    cloudDevices: true,
+    cloudLastSeenAt: Date.now() - 60_000,
+  });
+  await open(container);
+  await choose('[data-action="otherDevices"]');
+  const rows = optionRows().map(rowLabel);
+  expect(rows).toContain("my-cloud-box");
+  expect(rows.indexOf("my-cloud-box")).toBeLessThan(rows.indexOf(translate("composer.agentMachines")));
+  await choose('[data-action="agentMachines"]');
+  await settle();
+  const side = document.querySelector(".acpmux-env-agents")!;
   expect([...side.querySelectorAll(".acpmux-menu-label")].map((label) => label.textContent)).toEqual([
     "lane-1",
     "lane-2",

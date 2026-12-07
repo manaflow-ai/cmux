@@ -5744,127 +5744,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud isn't connected in this app (%@), so this chat stays on this Mac. If this keeps happening, quit and reopen cmux."
+            "value": "Cloud isn't connected (%@). If this keeps happening, quit and reopen cmux."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud غير متصل في هذا التطبيق (%@)، لذا تبقى هذه المحادثة على هذا الـ Mac. إذا تكرر ذلك، أغلق cmux وافتحه من جديد."
+            "value": "Cloud غير متصل (%@). إذا تكرر ذلك، أغلق cmux وافتحه من جديد."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud nije povezan u ovoj aplikaciji (%@), pa ovaj chat ostaje na ovom Macu. Ako se ovo ponavlja, zatvori i ponovo otvori cmux."
+            "value": "Cloud nije povezan (%@). Ako se ovo ponavlja, zatvori i ponovo otvori cmux."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud er ikke forbundet i denne app (%@), så denne chat bliver på denne Mac. Hvis det bliver ved, så luk og genåbn cmux."
+            "value": "Cloud er ikke forbundet (%@). Hvis det bliver ved, så luk og genåbn cmux."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud ist in dieser App nicht verbunden (%@), daher bleibt dieser Chat auf diesem Mac. Wenn das weiterhin passiert, beende cmux und öffne es erneut."
+            "value": "Cloud ist nicht verbunden (%@). Wenn das weiterhin passiert, beende cmux und öffne es erneut."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud no está conectado en esta app (%@), así que este chat se queda en este Mac. Si sigue pasando, cierra y vuelve a abrir cmux."
+            "value": "Cloud no está conectado (%@). Si sigue pasando, cierra y vuelve a abrir cmux."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud n'est pas connecté dans cette app (%@), donc cette discussion reste sur ce Mac. Si cela se reproduit, quittez puis rouvrez cmux."
+            "value": "Cloud n'est pas connecté (%@). Si cela se reproduit, quittez puis rouvrez cmux."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud non è connesso in questa app (%@), quindi questa chat resta su questo Mac. Se continua a succedere, chiudi e riapri cmux."
+            "value": "Cloud non è connesso (%@). Se continua a succedere, chiudi e riapri cmux."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このアプリでは Cloud に接続されていないため（%@）、このチャットはこの Mac に残ります。繰り返し起きる場合は、cmux を終了してから開き直してください。"
+            "value": "Cloud に接続されていません（%@）。繰り返し起きる場合は、cmux を終了してから開き直してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud មិនបានភ្ជាប់នៅក្នុងកម្មវិធីនេះទេ (%@) ដូច្នេះការជជែកនេះនៅលើ Mac នេះ។ ប្រសិនបើវានៅតែកើតឡើង សូមបិទ cmux ហើយបើកវាឡើងវិញ។"
+            "value": "Cloud មិនបានភ្ជាប់ទេ (%@)។ ប្រសិនបើវានៅតែកើតឡើង សូមបិទ cmux ហើយបើកវាឡើងវិញ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 앱에서 Cloud가 연결되어 있지 않아(%@) 이 채팅은 이 Mac에 남습니다. 계속 이런 일이 생기면 cmux를 종료한 뒤 다시 여세요."
+            "value": "Cloud가 연결되어 있지 않습니다(%@). 계속 이런 일이 생기면 cmux를 종료한 뒤 다시 여세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud er ikke tilkoblet i denne appen (%@), så denne chatten blir på denne Macen. Hvis det fortsetter, avslutt og åpne cmux på nytt."
+            "value": "Cloud er ikke tilkoblet (%@). Hvis det fortsetter, avslutt og åpne cmux på nytt."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud nie jest połączony w tej aplikacji (%@), więc ten czat zostaje na tym Macu. Jeśli to się powtarza, zamknij i ponownie otwórz cmux."
+            "value": "Cloud nie jest połączony (%@). Jeśli to się powtarza, zamknij i ponownie otwórz cmux."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Cloud não está conectado neste app (%@), então este chat fica neste Mac. Se isso continuar acontecendo, feche e abra o cmux de novo."
+            "value": "O Cloud não está conectado (%@). Se isso continuar acontecendo, feche e abra o cmux de novo."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud не подключён в этом приложении (%@), поэтому этот чат остаётся на этом Mac. Если это повторяется, закройте и снова откройте cmux."
+            "value": "Cloud не подключён (%@). Если это повторяется, закройте и снова откройте cmux."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud ไม่ได้เชื่อมต่อในแอปนี้ (%@) แชทนี้จึงอยู่บน Mac เครื่องนี้ หากยังเกิดขึ้นอีก ให้ปิดแล้วเปิด cmux ใหม่"
+            "value": "Cloud ไม่ได้เชื่อมต่อ (%@) หากยังเกิดขึ้นอีก ให้ปิดแล้วเปิด cmux ใหม่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu uygulamada Cloud bağlı değil (%@), bu yüzden bu sohbet bu Mac'te kalıyor. Bu tekrarlanırsa cmux'tan çıkıp yeniden açın."
+            "value": "Cloud bağlı değil (%@). Bu tekrarlanırsa cmux'tan çıkıp yeniden açın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud не підключено в цьому застосунку (%@), тому цей чат залишається на цьому Mac. Якщо це повторюється, закрийте й знову відкрийте cmux."
+            "value": "Cloud не підключено (%@). Якщо це повторюється, закрийте й знову відкрийте cmux."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud chưa được kết nối trong ứng dụng này (%@), nên cuộc trò chuyện này ở lại trên máy Mac này. Nếu việc này tiếp diễn, hãy thoát rồi mở lại cmux."
+            "value": "Cloud chưa được kết nối (%@). Nếu việc này tiếp diễn, hãy thoát rồi mở lại cmux."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此应用中的 Cloud 未连接（%@），因此此聊天留在这台 Mac 上。如果反复出现，请退出并重新打开 cmux。"
+            "value": "Cloud 未连接（%@）。如果反复出现，请退出并重新打开 cmux。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "此 App 中的 Cloud 未連線（%@），因此此聊天會留在這台 Mac 上。如果持續發生，請結束並重新打開 cmux。"
+            "value": "Cloud 未連線（%@）。如果持續發生，請結束並重新打開 cmux。"
           }
         }
       }
@@ -13100,6 +13100,29 @@
       "vi": {"stringUnit": {"state": "translated","value": "Cuộc trò chuyện ở lại đây: không đọc được thông tin đăng nhập agent của bạn cho %1$@: %2$@"}},
       "zh-Hans": {"stringUnit": {"state": "translated","value": "聊天留在这里：无法读取你在 %1$@ 上的代理登录信息：%2$@"}},
       "zh-Hant": {"stringUnit": {"state": "translated","value": "聊天留在這裡：無法讀取你在 %1$@ 上的代理登入資訊：%2$@"}}
+    }},
+    "cloud.move.chatGPTSignIn": {"extractionState": "manual", "localizations": {
+      "en": {"stringUnit": {"state": "translated","value": "Sign in to ChatGPT for Cloud to move this Codex chat. The sign-in has opened; choose Retry when it finishes."}},
+      "ar": {"stringUnit": {"state": "translated","value": "سجّل الدخول إلى ChatGPT للسحابة لنقل محادثة Codex هذه. فُتح تسجيل الدخول؛ اختر إعادة المحاولة عند انتهائه."}},
+      "bs": {"stringUnit": {"state": "translated","value": "Prijavite se na ChatGPT za Cloud da biste premjestili ovaj Codex chat. Prijava je otvorena; odaberite Pokušaj ponovo kada završi."}},
+      "da": {"stringUnit": {"state": "translated","value": "Log ind på ChatGPT til Cloud for at flytte denne Codex-chat. Login er åbnet; vælg Prøv igen, når det er færdigt."}},
+      "de": {"stringUnit": {"state": "translated","value": "Melde dich für Cloud bei ChatGPT an, um diesen Codex-Chat zu verschieben. Die Anmeldung ist geöffnet; wähle danach Erneut versuchen."}},
+      "es": {"stringUnit": {"state": "translated","value": "Inicia sesión en ChatGPT para la nube para mover este chat de Codex. El inicio de sesión se ha abierto; elige Reintentar cuando termine."}},
+      "fr": {"stringUnit": {"state": "translated","value": "Connectez-vous à ChatGPT pour le Cloud afin de déplacer cette discussion Codex. La connexion est ouverte ; choisissez Réessayer une fois terminée."}},
+      "it": {"stringUnit": {"state": "translated","value": "Accedi a ChatGPT per il Cloud per spostare questa chat di Codex. L'accesso è stato aperto; scegli Riprova al termine."}},
+      "ja": {"stringUnit": {"state": "translated","value": "この Codex チャットを移動するには、Cloud 用に ChatGPT にサインインしてください。サインインを開きました。完了したら「再試行」を選んでください。"}},
+      "km": {"stringUnit": {"state": "translated","value": "ចូល ChatGPT សម្រាប់ Cloud ដើម្បីផ្លាស់ទីការជជែក Codex នេះ។ ការចូលបានបើកហើយ សូមជ្រើស ព្យាយាមម្ដងទៀត នៅពេលវាបញ្ចប់។"}},
+      "ko": {"stringUnit": {"state": "translated","value": "이 Codex 채팅을 옮기려면 Cloud용 ChatGPT에 로그인하세요. 로그인이 열렸습니다. 끝나면 다시 시도를 선택하세요."}},
+      "nb": {"stringUnit": {"state": "translated","value": "Logg på ChatGPT for Cloud for å flytte denne Codex-chatten. Påloggingen er åpnet; velg Prøv igjen når den er ferdig."}},
+      "pl": {"stringUnit": {"state": "translated","value": "Zaloguj się do ChatGPT dla chmury, aby przenieść ten czat Codex. Logowanie zostało otwarte; po jego zakończeniu wybierz Ponów."}},
+      "pt-BR": {"stringUnit": {"state": "translated","value": "Entre no ChatGPT para a nuvem para mover este chat do Codex. O login foi aberto; escolha Tentar novamente quando terminar."}},
+      "ru": {"stringUnit": {"state": "translated","value": "Войдите в ChatGPT для облака, чтобы перенести этот чат Codex. Вход открыт; когда он завершится, выберите «Повторить»."}},
+      "th": {"stringUnit": {"state": "translated","value": "ลงชื่อเข้าใช้ ChatGPT สำหรับ Cloud เพื่อย้ายแชท Codex นี้ เปิดการลงชื่อเข้าใช้แล้ว เลือกลองอีกครั้งเมื่อเสร็จ"}},
+      "tr": {"stringUnit": {"state": "translated","value": "Bu Codex sohbetini taşımak için Cloud için ChatGPT'ye giriş yapın. Giriş açıldı; bittiğinde Yeniden Dene'yi seçin."}},
+      "uk": {"stringUnit": {"state": "translated","value": "Увійдіть у ChatGPT для хмари, щоб перенести цей чат Codex. Вхід відкрито; коли він завершиться, виберіть «Повторити»."}},
+      "vi": {"stringUnit": {"state": "translated","value": "Đăng nhập ChatGPT cho Cloud để chuyển cuộc trò chuyện Codex này. Đăng nhập đã mở; chọn Thử lại khi hoàn tất."}},
+      "zh-Hans": {"stringUnit": {"state": "translated","value": "要移动此 Codex 聊天，请为 Cloud 登录 ChatGPT。登录已打开；完成后选择“重试”。"}},
+      "zh-Hant": {"stringUnit": {"state": "translated","value": "要移動此 Codex 聊天，請為 Cloud 登入 ChatGPT。登入已開啟；完成後選擇「重試」。"}}
     }},
     "cloud.move.loginUnsupported": {
       "extractionState": "manual",

@@ -140,6 +140,11 @@ struct World {
 }
 
 async fn world() -> World {
+    world_bound(None).await
+}
+
+/// `world`, with the proxy's mirror bound set (`Config::mirror_bound`).
+async fn world_bound(bound: Option<std::time::Duration>) -> World {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().to_owned();
     let work = root.join("work");
@@ -159,6 +164,9 @@ async fn world() -> World {
     cfg.upstream = format!("http://{upstream}");
     cfg.tenant = "team-a".to_owned();
     cfg.stats_file = Some(root.join("stats.json"));
+    if let Some(bound) = bound {
+        cfg.mirror_bound = bound;
+    }
     let state = cmux_git_cache::State::new(cfg).unwrap();
     let proxy = listen_proxy(state.clone()).await;
     World { _tmp: tmp, tmp: root, fake, proxy, upstream, state, head }
@@ -485,4 +493,62 @@ async fn a_partial_clone_keeps_no_full_mirror() {
         "the whole clone did not go upstream"
     );
     assert!(!cmux_git_cache::mirror::Mirrors::filled(&dir));
+}
+
+/// A warm mirror whose git then stalls: its alternates file becomes a FIFO no one writes, so every
+/// git that opens its object store blocks, as a walk over many promisor packs or a held lock does
+/// on a busy host. Returns how long the next clone through the proxy took.
+#[cfg(unix)]
+async fn stalled_mirror_clone(bound: std::time::Duration) -> std::time::Duration {
+    let w = world_bound(Some(bound)).await;
+    assert!(clone(&w, "a", Some(GOOD), "2").await);
+    for _ in 0..100 {
+        if stat(&w, "keptPacks") == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let (ok, err) = clone_with(&w, "b", Some(GOOD), "2", None).await;
+    assert!(ok && err.contains("served by cache"), "warm clone before the stall: {err}");
+    let fifo = w.state.mirrors.dir("team-a", "o/r").join("objects/info/alternates");
+    std::fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let started = std::time::Instant::now();
+    let (ok, err) = clone_with(&w, "c", Some(GOOD), "2", None).await;
+    let took = started.elapsed();
+    // Lets every git still blocked on the FIFO go (a writer's open and close gives them EOF), so
+    // the runtime's shutdown does not wait on them; the thread ends with the test process.
+    let release = fifo.clone();
+    std::thread::spawn(move || {
+        loop {
+            let _ = std::fs::OpenOptions::new().write(true).open(&release);
+        }
+    });
+    assert!(ok, "{err}");
+    assert_eq!(git_ok(&w.tmp.join("c"), &["rev-parse", "HEAD"]), w.head);
+    assert!(!err.contains("served by cache"), "{err}");
+    eprintln!(
+        "stalled mirror, bound {} s: clone took {:.1} s, fallbacks {}",
+        bound.as_secs(),
+        took.as_secs_f64(),
+        stat(&w, "fallbacks")
+    );
+    took
+}
+
+/// The stalled mirror costs a fetch its bound, then upstream answers it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stalled_mirror_falls_back_within_its_bound() {
+    let took = stalled_mirror_clone(std::time::Duration::from_secs(2)).await;
+    assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
+}
+
+/// The same harness with no bound in effect (the behaviour before `mirror_bound`), for the before
+/// number: `cargo test -p cmux-git-cache --test tenant -- --ignored stalled --nocapture`.
+#[cfg(unix)]
+#[ignore = "before-number harness: waits out the mirror's own git timeouts (minutes)"]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stalled_mirror_without_a_bound() {
+    stalled_mirror_clone(std::time::Duration::from_secs(3600)).await;
 }

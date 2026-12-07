@@ -102,6 +102,26 @@ async function settle() {
   });
 }
 
+/// Moves the pointer onto `element`, waits out ui/Tooltip's open delay on the real clock, and reads the
+/// tooltip's words (undefined when none opened).
+async function tooltipOn(element: HTMLElement): Promise<string | undefined> {
+  const view = dom!.window;
+  await act(async () => {
+    for (const type of ["pointerover", "pointerenter", "pointermove"])
+      element.dispatchEvent(new view.PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+    for (const type of ["mouseover", "mouseenter", "mousemove"])
+      element.dispatchEvent(new view.MouseEvent(type, { bubbles: true }));
+    // timeout: a test's wait for the tooltip; past it the test's own assertion fails.
+    const deadline = Date.now() + 5000;
+    while (!view.document.querySelector('[role="tooltip"]') && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const tip = view.document.querySelector('[role="tooltip"]');
+  // The one tooltip look: the glass label.
+  if (tip) expect(tip.className).toContain("ui-tooltip ui-glass");
+  return tip?.textContent ?? undefined;
+}
+
 /** A menu item's label, without the key it names (Edit message's ↩). */
 const itemLabel = (item: Element) =>
   [...item.childNodes]
@@ -1507,4 +1527,73 @@ test("a thumbnail whose first read failed is read again, not left blank", async 
   await until(() => reads === 2 && !!slot()?.querySelector("img"), actTurn);
   expect(reads).toBe(2);
   expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QQ==");
+});
+
+test("when the harness cannot steer mid-turn, the row action says Stop & send while running and Send now while idle", async () => {
+  const edits: [string, QueueEdit][] = [];
+  const container = installDom();
+  const draw = (opts: { running: boolean; canSteer: boolean; hasRunningSubagents: boolean }) =>
+    act(async () => {
+      root = root ?? createRoot(container);
+      root.render(
+        <ComposerQueue
+          queue={queue}
+          chat="c"
+          running={opts.running}
+          canSteer={opts.canSteer}
+          hasRunningSubagents={opts.hasRunningSubagents}
+          t={t}
+          onChange={async (id, edit) => {
+            edits.push([id, edit]);
+            return true;
+          }}
+          onRemove={async () => true}
+        />,
+      );
+    });
+
+  await draw({ running: true, canSteer: false, hasRunningSubagents: false });
+  const [btn] = actions(container, "p-1");
+  expect(btn!.dataset.action).toBe("steer");
+  expect(btn!.dataset.interrupt).toBe("true");
+  expect(btn!.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
+  expect(btn!.textContent?.trim()).toBe("composer.queueStopAndSend");
+  // What Stop & send stops is its ui/Tooltip, the glass label a title tooltip draws too, not a native title.
+  expect(btn!.hasAttribute("title")).toBe(false);
+  expect(await tooltipOn(btn!)).toBe("composer.queueStopAndSendTooltip");
+
+  // The pointer still on it: running subagents are named too.
+  await draw({ running: true, canSteer: false, hasRunningSubagents: true });
+  const [btnWithSubagents] = actions(container, "p-1");
+  expect(btnWithSubagents).toBe(btn);
+  expect(btnWithSubagents!.hasAttribute("title")).toBe(false);
+  expect(await tooltipOn(btnWithSubagents!)).toBe("composer.queueStopAndSendSubagentsTooltip");
+  const menuItems = await openMenu(container, "p-1");
+  expect(menuItems[0]).toBe("composer.queueStopAndSend");
+
+  // While idle (e.g. queue paused after an error or stop), no turn is running to stop or steer: its
+  // tooltip goes at once, and the button stays the same element.
+  await draw({ running: false, canSteer: false, hasRunningSubagents: true });
+  const [idleNonSteerBtn] = actions(container, "p-1");
+  expect(idleNonSteerBtn).toBe(btn);
+  expect(dom!.window.document.querySelector('[role="tooltip"]')).toBeNull();
+  expect(idleNonSteerBtn!.dataset.interrupt).toBeUndefined();
+  expect(idleNonSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
+  expect(idleNonSteerBtn!.textContent?.trim()).toBe("steer.sendNow");
+  expect(idleNonSteerBtn!.hasAttribute("title")).toBe(false);
+  const idleMenuItems = await openMenu(container, "p-1");
+  expect(idleMenuItems[0]).toBe("steer.sendNow");
+
+  await draw({ running: false, canSteer: true, hasRunningSubagents: false });
+  const [idleSteerBtn] = actions(container, "p-1");
+  expect(idleSteerBtn!.dataset.interrupt).toBeUndefined();
+  expect(idleSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
+  expect(idleSteerBtn!.hasAttribute("title")).toBe(false);
+  // Its own look, as before: the row's action classes on a native button.
+  expect(idleSteerBtn!.tagName).toBe("BUTTON");
+  expect(idleSteerBtn!.type).toBe("button");
+  expect(idleSteerBtn!.className).toBe("acpmux-queued-action acpmux-queued-steer");
+
+  await act(async () => idleSteerBtn!.click());
+  expect(edits).toEqual([["p-1", { op: "steer" }]]);
 });

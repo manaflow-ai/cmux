@@ -53,8 +53,11 @@ enum Cmd {
 
 #[derive(Args, Clone)]
 struct ChatArgs {
-    /// An AutoCloud machine, over the Cloud carrier (needs `login`). Signed in and with no target,
-    /// the chat goes to your AutoCloud machine anyway, starting one when there is none.
+    /// An AutoCloud machine, over the Cloud carrier (needs `cmux autocloud login`, its own sign-in:
+    /// `cmux login` does not carry over). Signed in that way and with no target, the chat goes to
+    /// your AutoCloud machine anyway, starting one when there is none (in builds where Cloud v1 is
+    /// off, it says AutoCloud is not available); not signed in, it stays on this machine and says
+    /// why.
     #[arg(long, conflicts_with_all = ["host", "via", "new_machine", "local"])]
     machine: Option<String>,
     /// Start a new AutoCloud machine for this chat (needs `login`).
@@ -318,15 +321,19 @@ async fn chat(mut args: ChatArgs) -> Result<()> {
         && args.beside.is_empty()
         && !args.local;
     let saved = login::load();
+    let kill_switch = std::env::var(start::KILL_SWITCH).ok();
     let wants_cloud = args.new_machine
-        || (untargeted
-            && start::on_by_default(
-                std::env::var(start::KILL_SWITCH).ok().as_deref(),
-                saved.is_some(),
-            ));
+        || (untargeted && start::on_by_default(kill_switch.as_deref(), saved.is_some()));
+    // The default is AutoCloud: a chat with no target that stays here says why and the fix.
+    let local_note = (untargeted && !wants_cloud)
+        .then(|| start::local_note(kill_switch.as_deref(), saved.is_some()))
+        .flatten();
+    if let Some(note) = &local_note {
+        eprintln!("{note}");
+    }
     if wants_cloud {
         let Some(session) = &saved else {
-            bail!("not signed in: run `cmux-autocloud login` first");
+            bail!("not signed in: run `cmux autocloud login` first");
         };
         let id = start::ensure_machine(
             &start::api_base(&args.api),
@@ -379,6 +386,12 @@ async fn chat(mut args: ChatArgs) -> Result<()> {
         next_prompt: 0,
     };
     app.readiness.advance(Phase::SignedIn);
+    if let Some(note) = local_note
+        && !plain
+    {
+        // The full-screen view covers stderr: the note is the transcript's first line too.
+        app.transcript.items.push(transcript::Item::Note(note));
+    }
 
     let (tx, mut rx) = mpsc::unbounded_channel::<AppEvent>();
     let ctx = Ctx {
@@ -736,62 +749,5 @@ async fn attach(link: &Link, session: &str) -> Result<Vec<Value>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn app() -> App {
-        App {
-            spec: Spec::Local,
-            sides: Vec::new(),
-            focus: 0,
-            beside: Vec::new(),
-            readiness: Readiness::default(),
-            transcript: Transcript::default(),
-            session: Some("first".to_owned()),
-            link_note: String::new(),
-            reconnects: 0,
-            input: String::new(),
-            scroll: 0,
-            ticks: 0,
-            generation: 0,
-            link: None,
-            early: Vec::new(),
-            first_prompt: None,
-            sent_any: false,
-            turns_at_send: 0,
-            failures: 0,
-            next_prompt: 0,
-        }
-    }
-
-    #[test]
-    fn a_side_opens_once_takes_the_focus_and_tab_cycles() {
-        let mut a = app();
-        a.side_opened("s2".to_owned(), &[]);
-        a.side_opened("s3".to_owned(), &[]);
-        // A re-attach after a drop adds nothing.
-        a.side_opened("s2".to_owned(), &[]);
-        assert_eq!(a.sides.iter().map(|s| s.session.as_str()).collect::<Vec<_>>(), ["s2", "s3"]);
-        assert_eq!(a.focus, 2);
-        a.focus_next();
-        assert_eq!(a.focus, 0);
-        a.focus_next();
-        assert_eq!(a.focus, 1);
-    }
-
-    #[test]
-    fn a_prompt_goes_to_the_focused_chat_and_close_keeps_the_first() {
-        let mut a = app();
-        a.side_opened("s2".to_owned(), &[]);
-        a.prompt_focused("to the side".to_owned());
-        assert_eq!(a.sides.first().map(|s| s.transcript.unconfirmed().len()), Some(1));
-        assert!(a.transcript.unconfirmed().is_empty());
-        a.close_focused();
-        assert!(a.sides.is_empty());
-        assert_eq!(a.focus, 0);
-        // The first chat is never closed.
-        a.close_focused();
-        a.prompt_focused("to the first".to_owned());
-        assert_eq!(a.transcript.unconfirmed().len(), 1);
-    }
-}
+#[path = "tests.rs"]
+mod tests;

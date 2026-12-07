@@ -54,8 +54,6 @@ EXEMPT = {
         "submits a fleet-client step that times each harness raw and through acpmux on a quiet fleet Mac; builds nothing here, no Xcode",
     ("chat-move-nightly-readback.yml", "readback-fleet"):
         "submits a fleet-client step that moves a chat in a published NIGHTLY on a display Mac; builds nothing, no Xcode",
-    ("cloud-mvp-nightly-readback.yml", "readback-fleet"):
-        "submits a fleet-client step that reads a published NIGHTLY back on a display Mac; builds nothing, no Xcode",
     ("cmux-next-crash-notice.yml", "notice"):
         "crashes the installed NIGHTLY and reads its restart notice with a shell probe; builds nothing, no Xcode",
     ("nightly-next-launch-smoke.yml", "smoke"):
@@ -67,7 +65,6 @@ EXEMPT = {
     ("cmux-tui.yml", "lint"): "Rust only; no Xcode",
     ("cmux-rd-windows.yml", "live-macos-viewer"):
         "Rust only (the cmux-rd bench, VideoToolbox through the image's SDK); no Swift or xcodebuild",
-    ("gateway-e2e.yml", "mac"): "runs the published cmux CLI and Bun against the inference gateway; builds nothing, no Xcode",
     ("machine-vault-e2e.yml", "e2e"): "runs the published cmux CLI and a disposable user's join; builds nothing, no Xcode",
     ("cmux-tui.yml", "test"): "Rust only; no Xcode",
     ("cmux-next-daemon-macos-shadow.yml", "cmux-next-daemon-macos-shadow"):
