@@ -142,6 +142,20 @@ class Lane:
     def created_tab(self, reply: dict):
         return next((str(item) for item in (reply or {}).get("created") or [] if str(item).startswith("tab_")), None)
 
+    def person_open(self, engine: str, kind: str):
+        """A new cmux browser tab on a page as a person opens one (`debug.new_tab bench_create`: the action runs with a
+        person's origin, so the tab shows in the action's own turn, as a key's does; `action.run` from a socket is a
+        script's, whose tab waits for the daemon first). (token, the wall time just before the ask, the app's own
+        times after the action: its main-thread time, its tab shown, its browser view, its page painted)."""
+        token = self.token()
+        began = time.time()
+        reply = self.arm.call("debug.new_tab", {"action": "bench_create", "command": "new_browser", "run": f"openBrowser.{engine}",
+                                                "url": self.pages.url(kind, token)}, timeout=60)
+        app = {k: round(reply[k], 1) for k in ("key_ms", "visible_ms", "chrome_ms", "page_ms") if number(reply.get(k)) is not None}
+        if reply.get("error"):
+            app["error"] = str(reply["error"])[:160]
+        return token, began, app
+
     def cmux_open(self, engine: str, kind: str):
         """A new cmux browser tab on a page: (tab, token, the wall time just before the action, the reply)."""
         token = self.token()
@@ -205,15 +219,36 @@ class Lane:
                         if made.get("targetId"):
                             self.chrome.close_tab(made["targetId"])
                     else:
-                        tab, token, began, reply = self.cmux_open(side, kind)
-                        entry[side] = self.page_marks(token, began) if tab else {"error": str(reply.get("error") or reply)[:160]}
-                        self.close(tab)
+                        token, began, app = self.person_open(side, kind)
+                        entry[side] = dict(self.page_marks(token, began), app=app)
+                        if not app.get("error"):
+                            self.arm.act("closeTab")  # the tab the action made is the one in front
                     if CONTENT_MARK not in (entry.get(side) or {}):
                         misses[side] = misses.get(side, 0) + 1
                     time.sleep(0.3)
                 self.pair(row, entry)
             self.say(f"{row}: " + ", ".join(f"{side} {(spread([(p.get(side) or {}).get(CONTENT_MARK) for p in self.pairs[row]]) or {}).get('p50')} ms"
                                            for side in ("chromium", "webkit", "chrome")))
+
+    def browser_new_script(self):
+        """The same new tab asked for by a script (`action.run` from the socket, as `cmux browser open` and an agent
+        ask): its tab is the daemon's before the app shows it. One page kind; the person's path is `browser_new`."""
+        row = "browser_new_script:light"
+        for index in range(self.rounds):
+            entry: dict = {"round": index}
+            for engine in ENGINES:
+                tab, token, began, reply = self.cmux_open(engine, "light")
+                entry[engine] = self.page_marks(token, began) if tab else {"error": str(reply.get("error") or reply)[:160]}
+                self.close(tab)
+                time.sleep(0.3)
+            if self.chrome:
+                token = self.token()
+                began = time.time()
+                made = self.chrome.new_tab(self.pages.url("light", token))
+                entry["chrome"] = self.page_marks(token, began)
+                if made.get("targetId"):
+                    self.chrome.close_tab(made["targetId"])
+            self.pair(row, entry)
 
     def browser_stages(self):
         """Where a new cmux browser tab's time goes before its page asks for its address: the app's own bench of the
@@ -568,6 +603,7 @@ class Lane:
             self.cef_report("before")
             self.step("browser_new", self.browser_new)
             self.cef_report("after_new")
+            self.step("browser_new_script", self.browser_new_script)
             self.step("browser_stages", self.browser_stages)
             self.step("browser_switch", self.browser_switch)
             self.cef_report("after_switch")
