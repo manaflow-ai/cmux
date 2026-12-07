@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c 'f=\"${CLAUDE_PROJECT_DIR:-.}/scripts/agent_scan_guard.py\"; [ -f \"$f\" ] || exit 0; command -v python3 >/dev/null || exit 0; exec python3 -I \"$f\"'",
+            "command": "bash -c 'd=${CLAUDE_PROJECT_DIR:-.}; f=$(mktemp) || exit 0; trap \"rm -f -- \\\"$f\\\"\" EXIT; git -C \"$d\" show origin/feat-cmux-next:scripts/ci/guards-from-base.sh > \"$f\" 2>/dev/null || exit 0; bash \"$f\" \"$d\" --guard scripts/agent_scan_guard.py'",
             "timeout": 5
           }
         ]

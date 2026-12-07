@@ -42,6 +42,9 @@ private nonisolated struct SidebarSplashPayload: Encodable, Sendable {
     var workspaceTextX: Double
     var titleFontSize: Double
     var titleFontFamily: String?
+
+    /// The payload as the JSON Splash reads (`SplashSidebarMetrics`).
+    var json: Data? { try? JSONEncoder().encode(self) }
 }
 
 extension SidebarView {
@@ -197,6 +200,6 @@ extension SidebarView {
             titleFontSize: Double(font.pointSize),
             titleFontFamily: familyName
         )
-        return try? JSONEncoder().encode(payload)
+        return payload.json
     }
 }

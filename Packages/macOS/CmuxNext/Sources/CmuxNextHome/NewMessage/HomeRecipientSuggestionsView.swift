@@ -34,7 +34,7 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
     /// A line shown instead of rows (the + button with nobody to pick).
     private(set) var emptyText: String?
     /// Each recipient row's look and line under its name, by row (computed once per ``show(rows:empty:highlightFirst:)``).
-    private var lines: [Int: (look: HomeRecipientLook, detail: String)] = [:]
+    private var lines: [Int: (name: String, look: HomeRecipientLook, detail: String)] = [:]
 
     let table = NSTableView()
     let scroll = OverlayScrollView()
@@ -217,10 +217,11 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
         case .inviteToTeam(let address, let team):
             let title = HomeConversationStrings.inviteAddressToTeam(address.description, team: team)
             return entryCell(name: title, detail: nil, symbol: "person.2.badge.plus", avatar: nil, label: title)
-        case .recipient(let item):
-            let line = lines[row] ?? (look(item), Self.detail(item))
-            return entryCell(name: item.label, detail: line.detail, symbol: nil, avatar: line.look.avatar,
-                             label: "\(item.label), \(line.detail)")
+        case .recipient:
+            // `show` caches every recipient row's name and line with its rows, so the row reads no Rust answer.
+            guard let line = lines[row] else { return nil }
+            return entryCell(name: line.name, detail: line.detail, symbol: nil, avatar: line.look.avatar,
+                             label: "\(line.name), \(line.detail)")
         }
     }
 
@@ -305,17 +306,17 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
     /// Each recipient row's look and the line under its name. A line that, with its name, reads the
     /// same as another row's gets when the recipient was last active; still alike, a number ("2").
     private static func lines(for rows: [HomeRecipientSuggestion],
-                              look: (HomeRecipient) -> HomeRecipientLook) -> [Int: (look: HomeRecipientLook, detail: String)] {
-        var result: [Int: (look: HomeRecipientLook, detail: String)] = [:]
+                              look: (HomeRecipient) -> HomeRecipientLook) -> [Int: (name: String, look: HomeRecipientLook, detail: String)] {
+        var result: [Int: (name: String, look: HomeRecipientLook, detail: String)] = [:]
         for (index, row) in rows.enumerated() {
             guard case .recipient(let item) = row else { continue }
             let shown = look(item)
-            result[index] = (shown, ([detail(item)] + [shown.tag].compactMap { $0 }).joined(separator: " \u{00B7} "))
+            result[index] = (item.label, shown, ([detail(item)] + [shown.tag].compactMap { $0 }).joined(separator: " \u{00B7} "))
         }
         func collisions() -> [String: [Int]] {
             Dictionary(grouping: result.keys.sorted(), by: { index -> String in
-                guard case .recipient(let item) = rows[index] else { return "" }
-                return "\(item.label)\u{0}\(result[index]?.detail ?? "")"
+                guard let line = result[index] else { return "" }
+                return "\(line.name)\u{0}\(line.detail)"
             }).filter { $0.value.count > 1 }
         }
         for indices in collisions().values {

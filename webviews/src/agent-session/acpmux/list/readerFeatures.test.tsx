@@ -159,7 +159,7 @@ async function mount(list: List, props: Partial<VirtualTranscriptProps> & { rows
     async wheel(delta: number) {
       await act(async () => {
         scroller.dispatchEvent(new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: delta }));
-        // scroll-writer-ok: the reader's own scroll, as a browser moves the view.
+        // The reader's own scroll, as a browser moves the view.
         scroller.scrollTop += delta;
         scroller.dispatchEvent(new dom.window.Event("scroll", { bubbles: true }));
       });
@@ -697,7 +697,7 @@ for (const list of LISTS) {
       const { scroller, up, latest } = chat;
       // Scrolled up to the top: only Jump to latest shows.
       await act(async () => {
-        // scroll-writer-ok: a view moved by no input, as a browser moves it.
+        // A view moved by no input, as a browser moves it.
         scroller.scrollTop = 0;
         scroller.dispatchEvent(new dom.window.Event("scroll"));
       });
@@ -719,7 +719,7 @@ for (const list of LISTS) {
         const { scroller } = chat;
         // Up in the reply, put there by no input of the reader's.
         await act(async () => {
-          // scroll-writer-ok: a view moved by no input, as a browser moves it.
+          // A view moved by no input, as a browser moves it.
           scroller.scrollTop = VIEWPORT * 2;
           scroller.dispatchEvent(new dom.window.Event("scroll"));
         });
@@ -732,7 +732,7 @@ for (const list of LISTS) {
             doc.dispatchEvent(new dom.window.MouseEvent("pointerup", { bubbles: true, clientX: 200, clientY: 300 }));
           } else text.dispatchEvent(new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: -40 }));
           // The view moves inside that input's hold: a row settling for the press, the wheel's own step.
-          // scroll-writer-ok: the browser's own move of the view.
+          // The browser's own move of the view.
           scroller.scrollTop = VIEWPORT * 2 - 40;
           scroller.dispatchEvent(new dom.window.Event("scroll"));
         });
@@ -750,7 +750,7 @@ for (const list of LISTS) {
       const { scroller, up } = chat;
       // A little above the latest row, put there by no input: Jump to latest stays away, Jump up shows.
       await act(async () => {
-        // scroll-writer-ok: a view moved by no input, as a browser moves it.
+        // A view moved by no input, as a browser moves it.
         scroller.scrollTop = scrollerEnd(scroller) - 40;
         scroller.dispatchEvent(new dom.window.Event("scroll"));
       });

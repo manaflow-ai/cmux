@@ -30,6 +30,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import glaeda_log  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 CLASSES = ROOT / "scripts/ci/nightly-steps/nightly-cause-classes.json"
 WORKFLOW = "nightly.yml"
@@ -145,7 +148,8 @@ def status(repo: str, gh: Gh = gh_json, text: Gh = gh_text, now: datetime | None
         if job is None:
             continue
         try:
-            lines = error_lines(text(f"repos/{repo}/actions/jobs/{job['id']}/logs"))
+            kept = glaeda_log.cached_job_log(repo, job["id"])  # this host's glaeda-gh kept it: no API call
+            lines = error_lines(kept if kept is not None else text(f"repos/{repo}/actions/jobs/{job['id']}/logs"))
         except subprocess.CalledProcessError:
             lines = []
         klass = classify(job["name"], step, "\n".join(lines))

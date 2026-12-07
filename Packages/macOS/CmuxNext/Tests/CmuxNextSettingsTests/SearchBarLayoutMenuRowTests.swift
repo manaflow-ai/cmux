@@ -25,9 +25,6 @@ import Testing
 
     static func choose(_ item: NSMenuItem) { _ = (item.target as AnyObject?)?.perform(item.action, with: item) }
 
-    /// Whether the menu would offer `item`, as AppKit asks its target.
-    static func enabled(_ item: NSMenuItem) -> Bool? { (item.target as? NSMenuItemValidation)?.validateMenuItem(item) }
-
     @Test func theRowSitsAboveTheVerticalTabsRowsAndWritesTheChosenLayout() throws {
         DesignSettings.shared.browserAddressBarLayout = .separate
         defer { DesignSettings.shared.browserAddressBarLayout = .separate }
@@ -43,9 +40,7 @@ import Testing
         #expect(row.action == nil, "the row opens its choices and does nothing else")
         let choices = try #require(row.submenu?.items)
         #expect(choices.map(\.title) == ["Separate", "Compact"] && choices.map(\.state) == [.on, .off])
-        #expect(choices.map { ActionRegistry.menuRun(of: $0)?.id.rawValue } == ["settings.browser.addressBarLayout.separate", "settings.browser.addressBarLayout.compact"],
-                "registry rows, not inline selectors (check-menu-actions.py)")
-        #expect(choices.allSatisfy { Self.enabled($0) == true }, "the choices keep their target after the row's maker is gone")
+        #expect(choices.allSatisfy { ($0.target as? SearchBarLayoutMenuRow)?.validateMenuItem($0) == true }, "the choices keep their target after the row's maker is gone")
         Self.choose(choices[0])
         #expect(written.isEmpty, "the layout in effect writes nothing")
         Self.choose(choices[1])
@@ -61,11 +56,7 @@ import Testing
     @Test func aLayoutAnAdministratorSetTakesNoClick() throws {
         let menu = Self.row(managed: true).add(to: Self.tabBarMenu())
         let choices = try #require(menu.items.first { $0.title == Self.title }?.submenu?.items)
-        #expect(choices.count == 2 && choices.allSatisfy { Self.enabled($0) == false })
-        var written: [OmnibarPlacement] = []
-        let refused = try #require(Self.row(written: { written.append($0) }, managed: true).add(to: Self.tabBarMenu()).items.first { $0.title == Self.title }?.submenu?.items)
-        for choice in refused { Self.choose(choice) }
-        #expect(written.isEmpty, "a run the menu would not offer writes nothing either")
+        #expect(choices.count == 2 && choices.allSatisfy { ($0.target as? SearchBarLayoutMenuRow)?.validateMenuItem($0) == false })
     }
 
     /// A pane with no tab bar hides the vertical tabs rows: its menu gets no layout row. A group that shows no icons

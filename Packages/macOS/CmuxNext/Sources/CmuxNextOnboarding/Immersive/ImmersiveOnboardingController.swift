@@ -68,7 +68,7 @@ public final class ImmersiveOnboardingController {
     }
     /// Tightly framed floating tooltip window for the Beat 2 browser omnibar coachmark (`cmux.com →`).
     private var coachmarkWindow: ImmersiveStageWindow?
-    private var coachmarkView: OmnibarCoachmarkCardNSView?
+    private var coachmarkView: OmnibarCoachmarkCard?
     private var isOmnibarTypedNonEmpty = false
     private var lastCoachmarkFrame: NSRect = .zero
     private var spotlightMaskView: OnboardingSpotlightMaskView?
@@ -634,7 +634,7 @@ public final class ImmersiveOnboardingController {
         if coachmarkWindow == nil {
             let anchor = overlayWindow?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             let cmWin = makeStageWindow(frame: NSRect(x: anchor.midX, y: anchor.midY, width: 448, height: 126), acceptsKey: false, ignoresMouse: false, level: StageLayer.tourHUD)
-            let cmView = OmnibarCoachmarkCardNSView(frame: NSRect(origin: .zero, size: NSSize(width: 448, height: 126))) { [weak self] in
+            let cmView = OmnibarCoachmarkCard(frame: NSRect(origin: .zero, size: NSSize(width: 448, height: 126))) { [weak self] in
                 self?.state.triggerTourShortcut("visitWebsite")
             }
             cmWin.contentView = cmView
@@ -2980,7 +2980,7 @@ private final class SidebarClickPointerNSView: NSView {
 
 /// Pure AppKit Beat 2 omnibar popover coachmark with integrated top-center caret and quick-fill button.
 @MainActor
-private final class OmnibarCoachmarkCardNSView: NSView {
+private final class OmnibarCoachmarkCard: NSView {
     override var isFlipped: Bool { true }
 
     private let bubbleLayer = CAShapeLayer()
