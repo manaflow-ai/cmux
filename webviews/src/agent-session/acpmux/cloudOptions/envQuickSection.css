@@ -1,16 +1,23 @@
-/* Cloud options > Environment variables (EnvQuickSection.tsx): native cmux NEXT glass-surface KEY / VALUE
-   popover with omnibar-rounded filled inputs, folder/repo scope pill, global eye toggle, quiet vault hint,
-   and viewport-adaptive vertical scrolling. */
+/* Cloud options > Environment variables (EnvQuickSection.tsx): native cmux NEXT KEY / VALUE
+   auto-saving popover with fixed 30% / 70% columns (zero layout shift for the trailing × column),
+   borderless-at-rest omnibar-rounded filled inputs, header with scope pill + vault subline,
+   calm row-hover remove actions, and smooth scroll-edge fade. */
 
 .cloud-options-envq {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  width: min(440px, calc(100vw - 32px));
+  width: min(468px, calc(100vw - 32px));
   max-width: 100%;
-  padding: 10px 12px;
+  padding: 12px 14px 10px;
   box-sizing: border-box;
   color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-header {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .cloud-options-envq-head {
@@ -24,7 +31,7 @@
 .cloud-options-envq-title-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
 }
 
@@ -33,16 +40,17 @@
   font-size: var(--text-control);
   line-height: var(--text-control--line-height);
   font-weight: var(--weight-emphasis, 600);
+  letter-spacing: -0.01em;
   color: var(--ds-color-fg, var(--agent-text));
 }
 
 .cloud-options-envq-scope {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
-  height: 22px;
-  padding: 0 8px;
+  height: 20px;
+  padding: 0 7px;
   border-radius: 999px;
   background: var(--ds-color-hover, color-mix(in srgb, currentColor 7%, transparent));
   color: var(--cmux-text-secondary, var(--agent-muted));
@@ -54,6 +62,7 @@
   display: inline-flex;
   flex: none;
   align-items: center;
+  opacity: 0.85;
 }
 
 .cloud-options-envq-name {
@@ -64,7 +73,8 @@
 
 .cloud-options-envq-eye {
   flex: none;
-  border-radius: var(--ds-radius-lg, 8px);
+  width: 24px;
+  border-radius: var(--cmux-button-radius, var(--ds-radius-control, 7px));
   color: var(--cmux-text-secondary, var(--agent-muted));
 }
 
@@ -73,90 +83,164 @@
   color: var(--ds-color-fg, var(--agent-text));
 }
 
+.cloud-options-envq-vault-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: var(--cmux-text-secondary, var(--agent-muted));
+  font-size: 11.5px;
+  line-height: 1.35;
+  opacity: 0.85;
+}
+
+.cloud-options-envq-vault-note svg {
+  flex: none;
+  opacity: 0.75;
+}
+
+/* Fixed 30% Key / 70% Value + permanent 24px trailing action column so adding/removing rows never shifts layout. */
 .cloud-options-envq-cols,
 .cloud-options-envq-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 7fr) 24px;
   align-items: center;
-  gap: 8px;
-}
-
-.cloud-options-envq-cols[data-has-actions],
-.cloud-options-envq-row[data-has-actions] {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) 24px;
+  gap: 6px;
 }
 
 .cloud-options-envq-cols {
-  margin-bottom: -4px;
-  padding-inline: 2px;
+  margin-bottom: -5px;
   color: var(--cmux-text-secondary, var(--agent-muted));
-  font-size: var(--text-caption);
-  line-height: var(--text-caption--line-height);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+
+.cloud-options-envq-cols > span {
+  padding-inline-start: 2px;
 }
 
 .cloud-options-envq-rows {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: min(260px, 42vh);
+  gap: 5px;
+  max-height: min(244px, 40vh);
   margin: 0;
-  padding: 1px 0;
+  padding: 2px 0;
   overflow-y: auto;
   list-style: none;
+  scrollbar-width: thin;
 }
 
-/* Omnibar-rounded filled fields matching cmux NEXT's native input surface. */
+.cloud-options-envq-rows[data-scroll-bottom]:not([data-scroll-top]) {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
+}
+
+.cloud-options-envq-rows[data-scroll-top]:not([data-scroll-bottom]) {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 100%);
+}
+
+.cloud-options-envq-rows[data-scroll-top][data-scroll-bottom] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 18px,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 calc(100% - 22px), transparent 100%);
+}
+
+/* Reserve exact row height during initial load so the footer never jumps vertically. */
+.cloud-options-envq-skeleton {
+  height: 28px;
+  border-radius: var(--cmux-input-radius, var(--ds-radius-md, 8px));
+  background: var(--ds-color-hover, color-mix(in srgb, currentColor 6%, transparent));
+}
+
+/* Native cmux NEXT borderless-at-rest filled fields: clean omnibar-rounded surface, subtle edge on hover/focus. */
 .cloud-options-envq-input.ui-input {
   width: 100%;
   min-width: 0;
-  height: 30px;
-  padding-inline: 10px;
+  height: 28px;
+  padding-inline: 9px;
   box-sizing: border-box;
-  border-radius: var(--cmux-input-radius, var(--ds-radius-lg, 9px));
-  background: var(--ui-input-glass-underlay, var(--ds-color-hover, color-mix(in srgb, currentColor 6%, transparent)));
-  box-shadow: inset 0 0 0 1px var(--ui-line, color-mix(in srgb, currentColor 9%, transparent));
+  border: 0;
+  border-radius: var(--cmux-input-radius, var(--ds-radius-md, 8px));
+  background: var(--ds-color-hover, color-mix(in srgb, currentColor 6%, transparent));
+  box-shadow: none;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-caption);
   line-height: 1.3;
   transition:
     background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
-    box-shadow var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+    box-shadow var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.cloud-options-envq-input-key.ui-input {
+  font-weight: 500;
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-input-value.ui-input[type="password"] {
+  color: var(--cmux-text-secondary, var(--agent-muted));
+  letter-spacing: 0.08em;
+}
+
+.cloud-options-envq-input-value.ui-input[type="password"]:focus,
+.cloud-options-envq-input-value.ui-input[type="text"] {
+  color: var(--ds-color-fg, var(--agent-text));
+  letter-spacing: normal;
+}
+
+/* Slightly quieter surface on the trailing blank add row to separate saved rows from the add slot. */
+.cloud-options-envq-row[data-envq-blank] .cloud-options-envq-input.ui-input {
+  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 4%, transparent);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px) color-mix(in srgb, var(--ds-color-fg, currentColor) 7%, transparent);
 }
 
 .cloud-options-envq-input.ui-input:hover:not(:disabled, :read-only) {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-color-fg, currentColor) 16%, transparent);
+  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 8%, transparent);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px) color-mix(in srgb, var(--ds-color-fg, currentColor) 12%, transparent);
 }
 
 .cloud-options-envq-input.ui-input:focus {
-  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 7%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-color-fg, currentColor) 28%, transparent);
+  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 9%, transparent);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px)
+    var(--ds-color-muted, color-mix(in srgb, var(--ds-color-fg, currentColor) 28%, transparent));
 }
 
+/* Quiet × buttons at rest so multi-row lists stay calm; brighten on row hover/focus with zero layout shift. */
 .cloud-options-envq-action,
 .cloud-options-envq-spacer {
   flex: none;
   width: 24px;
+  height: 24px;
+  border-radius: var(--cmux-button-radius, var(--ds-radius-control, 7px));
   color: var(--cmux-text-secondary, var(--agent-muted));
+}
+
+.cloud-options-envq-action {
+  opacity: 0.32;
+  transition:
+    opacity var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
+    background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.cloud-options-envq-row:hover .cloud-options-envq-action,
+.cloud-options-envq-row:focus-within .cloud-options-envq-action,
+.cloud-options-envq-action:hover,
+.cloud-options-envq-action:focus-visible {
+  opacity: 1;
 }
 
 .cloud-options-envq-action:hover:not(:disabled) {
   color: var(--ds-color-fg, var(--agent-text));
-}
-
-.cloud-options-envq-vault-note {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding-inline: 2px;
-  color: var(--cmux-text-secondary, var(--agent-muted));
-  font-size: var(--text-caption);
-  line-height: var(--text-caption--line-height);
-}
-
-.cloud-options-envq-vault-note svg {
-  flex: none;
-  opacity: 0.8;
 }
 
 .cloud-options-envq-status {
@@ -182,25 +266,21 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: 24px;
   padding-top: 8px;
-  border-top: 1px solid var(--ui-line, color-mix(in srgb, currentColor 9%, transparent));
+  border-top: var(--cmux-hairline, 1px) solid
+    var(--ds-color-separator, var(--ui-line, color-mix(in srgb, currentColor 9%, transparent)));
 }
 
 .cloud-options-envq-open.ui-btn {
   margin: 0;
   padding-inline: 6px;
   margin-inline-start: -6px;
-  border-radius: var(--ds-radius-lg, 8px);
+  border-radius: var(--cmux-button-radius, var(--ds-radius-control, 7px));
   color: var(--cmux-text-secondary, var(--agent-muted));
   font-size: var(--text-caption);
 }
 
 .cloud-options-envq-open.ui-btn:hover:not(:disabled) {
   color: var(--ds-color-fg, var(--agent-text));
-}
-
-.cloud-options-envq-save.ui-btn {
-  height: 26px;
-  padding-inline: 12px;
-  border-radius: var(--ds-radius-lg, 8px);
 }
