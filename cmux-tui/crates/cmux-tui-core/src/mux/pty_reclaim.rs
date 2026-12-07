@@ -592,9 +592,7 @@ impl Mux {
                             || runtime.terminal_last_input().is_some()
                             || runtime.terminal_last_command().is_some(),
                         shell,
-                        interactive_shell: runtime.spawn_argv().is_some_and(|argv| {
-                            crate::workspace_registry::relaunch_store::is_interactive_shell(&argv)
-                        }),
+                        interactive_shell: self.runs_interactive_shell(&host, &runtime),
                         holds_foreground: None,
                         resumable_agent: resumable.contains(&id),
                     },
@@ -602,6 +600,25 @@ impl Mux {
                 }
             })
             .collect()
+    }
+}
+
+impl Mux {
+    /// Whether terminal `host` runs an interactive shell (no `-c`, no script): by its launch argv,
+    /// else, for a terminal adopted from the holder after a restart (it keeps no argv: the
+    /// adoption passes the session's options), by its relaunch record, which the launch wrote.
+    fn runs_interactive_shell(&self, host: &str, runtime: &Surface) -> bool {
+        use crate::workspace_registry::relaunch_store::{RelaunchKind, is_interactive_shell};
+        match runtime.spawn_argv() {
+            Some(argv) if !argv.is_empty() => is_interactive_shell(&argv),
+            _ => matches!(
+                self.workspace_registry
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .terminal_relaunch_record(host),
+                Ok(Some(record)) if record.kind == RelaunchKind::Shell
+            ),
+        }
     }
 }
 

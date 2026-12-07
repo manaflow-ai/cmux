@@ -95,12 +95,13 @@ pub(crate) struct ParkFacts {
     pub(crate) used: bool,
     /// The program the terminal started is a shell (or login(1) that starts one).
     pub(crate) shell: bool,
-    /// The terminal's launch argv starts an interactive shell: no `-c`, no script
-    /// (`relaunch_store::is_interactive_shell`); false when the argv is unknown.
+    /// The terminal runs an interactive shell: no `-c`, no script (its launch argv, else its
+    /// relaunch record for a terminal adopted after a restart); false when neither is known.
     pub(crate) interactive_shell: bool,
     /// The shell (the PTY child, or login(1)'s shell) holds the terminal's foreground process
-    /// group and is still a shell (not a program it `exec`ed): no job runs in the foreground. `None`: not read (it is read only for a shell with
-    /// no prompt mark and no children, [`at_prompt_without_marks`]); a failed read is `false`.
+    /// group and is still a shell (not a program it `exec`ed): no job runs in the foreground.
+    /// `None`: not read (it is read only for a shell with no prompt mark and no children,
+    /// [`at_prompt_without_marks`]); a failed read is `false`.
     pub(crate) holds_foreground: Option<bool>,
     /// An agent TUI is idle in it with a session a respawn resumes (the agent roster).
     pub(crate) resumable_agent: bool,
