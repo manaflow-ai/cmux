@@ -28,6 +28,14 @@ use serde_json::{Value, json};
 mod common_bundle;
 use common_bundle::bundle;
 
+/// A report line on stderr that shows in a passing run too: libtest captures
+/// only the print macros, so the fleet log keeps what each page sent.
+macro_rules! report {
+    ($($arg:tt)*) => {{
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 /// How long a page may take to report its first color (a cold CEF start, the
 /// page's load and its stylesheets).
 const FIRST_WITHIN: Duration = Duration::from_secs(45);
@@ -340,7 +348,7 @@ fn rb_page_carries_the_pages_own_background_from_its_properties_not_its_frames()
     for (id, color) in expect {
         let viewer = viewers.get_mut(id).unwrap();
         viewer.wait_for(id, color, FIRST_WITHIN);
-        eprintln!("page_background {id}: {:?}", viewer.changes());
+        report!("page_background {id}: {:?}", viewer.changes());
         assert_eq!(
             viewer.changes(),
             vec![color],
@@ -353,7 +361,7 @@ fn rb_page_carries_the_pages_own_background_from_its_properties_not_its_frames()
     // across 8 s of scrolling (frames whose top row is the header, the hero or text).
     let scroll = viewers.get_mut("scroll").unwrap();
     scroll.watch(Duration::from_secs(8));
-    eprintln!("page_background scroll after 8 s: {:?}", scroll.changes());
+    report!("page_background scroll after 8 s: {:?}", scroll.changes());
     assert_eq!(scroll.changes(), vec!["#ffffff"], "scroll: {:?}", scroll.seen());
 
     // The runtime theme switch: exactly one change, to the dark color.
@@ -362,7 +370,7 @@ fn rb_page_carries_the_pages_own_background_from_its_properties_not_its_frames()
     let asked = Instant::now();
     dark.store(true, Ordering::SeqCst);
     let changed = switch.wait_for("switch-page", "#101418", Duration::from_secs(15));
-    eprintln!("page_background switch: dark after {:?}", changed.saturating_duration_since(asked));
+    report!("page_background switch: dark after {:?}", changed.saturating_duration_since(asked));
     switch.watch(Duration::from_secs(4));
     assert_eq!(switch.changes(), vec!["#ffffff", "#101418"], "switch: {:?}", switch.seen());
 
@@ -377,10 +385,10 @@ fn rb_page_carries_the_pages_own_background_from_its_properties_not_its_frames()
             );
         }
         let first = viewer.got.first().map(|m| m.body.to_string()).unwrap_or_default();
-        eprintln!("page_background {id}: first rb.page {first}");
+        report!("page_background {id}: first rb.page {first}");
         let colored = viewer.got.iter().find(|m| m.body["background"].is_string());
         let colored = colored.map(|m| m.body.to_string()).unwrap_or_default();
-        eprintln!("page_background {id}: first rb.page with a color {colored}");
+        report!("page_background {id}: first rb.page with a color {colored}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
