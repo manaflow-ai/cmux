@@ -71,6 +71,7 @@ fn a_restarted_daemon_extends_from_the_kept_trust() {
     let kept: KeptTrust = serde_json::from_slice(&std::fs::read(trust_file(&hub, id)).unwrap())
         .expect("the seal keeps its trust in the pack store");
     assert_eq!(kept.build, crate::build_info::build());
+    assert_eq!(kept.format, PACK_LINES_FORMAT);
     assert_eq!(kept.sealed, first.manifest.segments.iter().filter(|s| s.sealed).count());
     assert!(kept.sealed >= 2, "{kept:?}");
 
@@ -94,14 +95,23 @@ fn a_restarted_daemon_extends_from_the_kept_trust() {
     append(&hub, &session, 2_500, &mut seed);
     assert!(!hub.seal_pack(id).unwrap().unwrap().extended, "a bumped stamp packs whole");
 
-    // Another build's trust is not this one's.
+    // Another build of the same lines format keeps the trust (a relaunch is not a re-check).
+    hub.pack_checked.lock().unwrap().clear();
+    let path = trust_file(&hub, id);
+    let mut same: KeptTrust = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    same.build = "1111111 2026-01-02".into();
+    std::fs::write(&path, serde_json::to_vec(&same).unwrap()).unwrap();
+    append(&hub, &session, 2_500, &mut seed);
+    assert!(hub.seal_pack(id).unwrap().unwrap().extended, "another build, same format: trusted");
+
+    // Another lines format's trust is not this one's.
     hub.pack_checked.lock().unwrap().clear();
     let path = trust_file(&hub, id);
     let mut other: KeptTrust = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    other.build = "0000000 2026-01-01".into();
+    other.format = PACK_LINES_FORMAT + 1;
     std::fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
     append(&hub, &session, 2_500, &mut seed);
-    assert!(!hub.seal_pack(id).unwrap().unwrap().extended, "another build's trust packs whole");
+    assert!(!hub.seal_pack(id).unwrap().unwrap().extended, "another format's trust packs whole");
 
     // A manifest whose first sealed segment is not the one checked.
     hub.pack_checked.lock().unwrap().clear();
