@@ -19,6 +19,7 @@ import { receiveTransitionSlot } from "../../../slots/receiveTransition";
 import { InboxNoticeCard } from "../conversation/InboxNoticeCard";
 import { type InboxMessage } from "../conversation/inboxNotice";
 import { PendingSteer } from "../conversation/PendingSteer";
+import { InlineQueueControls } from "../conversation/InlineQueueControls";
 import { DeliveryFailure } from "../conversation/PromptDelivery";
 import { resendsItself } from "../conversation/promptDeliveryModel";
 import { SentFromLine } from "../conversation/SentFromLine";
@@ -180,13 +181,15 @@ export const MessageRow = memo(
                 row={row}
                 text={row.text ?? ""}
                 pending={
-                  !readOnly && steerControls(row)
-                    ? (actions, queued) => (
-                        <PendingSteer row={row} send={editQueued} queued={queued}>
-                          {actions}
-                        </PendingSteer>
-                      )
-                    : undefined
+                  row.inlineQueue === "queued" || row.inlineQueue === "starting"
+                    ? () => <InlineQueueControls row={row} readOnly={readOnly} />
+                    : !readOnly && steerControls(row)
+                      ? (actions, queued) => (
+                          <PendingSteer row={row} send={editQueued} queued={queued}>
+                            {actions}
+                          </PendingSteer>
+                        )
+                      : undefined
                 }
               />
             </>
