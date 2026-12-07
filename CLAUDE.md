@@ -23,6 +23,7 @@ Put it in your running cmux and use it (screenshot, video, click) before compile
 
 - **A web or daemon change needs no build**: run `cmux app try .` first, before asking for a dev build; else a tagged build. Never bypass the PATH guards ([verification rules](skills/cmux-dev-workflow/references/verification-rules.md)).
 - Never quit, kill, relaunch or replace the user's cmux (`/Applications/cmux.app`, `com.cmuxterm.app`) or set `CMUX_ALLOW_REPLACING_RUNNING_CMUX`; reproduce in a copy.
+- Never kill a `cmux-holder`, `cmux-tui` or `cmux` process you did not start, even one that looks orphaned (parent 1, old `--owner ...@pid`): a holder keeps every terminal of a session, and its `ps` line says `--status in use: N open terminals of cmux pid P`. Out of PTYs: report the holder and its count, never kill it (2026-12-06, 434 sessions lost).
 - Never poll GitHub: `gh pr checks N` once; no `--watch`, `gh run watch` or sleep loops.
 - No profanity in code, comments, commit messages, PR titles or copy, quoted or not: reword a teammate's quote in neutral terms (`scripts/check-profanity.py`; the pre-push hook and CI run it).
 - Worktrees: `python3 scripts/cmux_worktree.py add -b BRANCH PATH origin/feat-cmux-next`; never symlink node_modules or share a Cargo target ([worktrees](skills/cmux-dev-workflow/SKILL.md#worktrees)).

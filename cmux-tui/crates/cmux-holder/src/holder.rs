@@ -354,6 +354,15 @@ pub(crate) fn token_file_adopts(path: &Path, token: &[u8; 32]) -> bool {
 static SIGNAL_WRITE: AtomicI32 = AtomicI32::new(-1);
 /// launchd (or init) asked the holder to end: logout or shutdown.
 static TERMINATE: AtomicBool = AtomicBool::new(false);
+/// The sender of the last SIGTERM the holder refused (0: none since the
+/// loop last read it): the loop writes it to [`SIGNALS_LOG`].
+static REFUSED_SIGTERM_FROM: AtomicI32 = AtomicI32::new(0);
+
+/// Beside `holder.token`: one line per SIGTERM the holder refused, with
+/// the sender's pid and program. On 2026-12-06 an agent sent a live
+/// holder SIGTERM (refused), then SIGKILL to it and its 548 descendants;
+/// nothing recorded who.
+pub const SIGNALS_LOG: &str = "holder-signals.log";
 
 /// Whether this process reaches its login session's services, through which
 /// user lookups go. A process that outlives its login session keeps a dead
@@ -420,10 +429,13 @@ extern "C" fn on_sigterm(_: libc::c_int, info: *mut libc::siginfo_t, _: *mut lib
         return;
     }
     // SAFETY: the kernel passes a valid siginfo to an SA_SIGINFO handler.
-    if unsafe { sender_pid(info) } == 1 {
+    let sender = unsafe { sender_pid(info) };
+    if sender == 1 {
         TERMINATE.store(true, Ordering::Relaxed);
-        wake_loop();
+    } else {
+        REFUSED_SIGTERM_FROM.store(sender.max(-1), Ordering::Relaxed);
     }
+    wake_loop();
 }
 
 #[cfg(target_vendor = "apple")]
@@ -503,6 +515,30 @@ impl Holder {
     pub(crate) fn set_title(&mut self, title: crate::title::Title) {
         self.title = Some(title);
         self.show_title();
+    }
+
+    /// Write who sent the SIGTERM the holder just refused to
+    /// [`SIGNALS_LOG`] beside its token file. Best effort.
+    fn log_refused_sigterm(&self) {
+        let sender = REFUSED_SIGTERM_FROM.swap(0, Ordering::Relaxed);
+        if sender == 0 {
+            return;
+        }
+        let Some(dir) = self.token_file.as_deref().and_then(Path::parent) else { return };
+        let wall = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+        let linked = self.link.as_ref().and_then(|link| link.peer_pid);
+        let line = format!(
+            "{} refused SIGTERM from pid {sender} ({}); {} terminals open; linked cmux pid {}\n",
+            wall.as_secs(),
+            program_of(sender).unwrap_or_else(|| "?".to_owned()),
+            self.terminals.len(),
+            linked.map_or_else(|| "none".to_owned(), |pid| pid.to_string()),
+        );
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(SIGNALS_LOG))
+            .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
     }
 
     fn show_title(&mut self) {
@@ -689,6 +725,7 @@ impl Holder {
         let idle = self.terminals.is_empty() && self.link.is_none();
         self.idle_since = if idle { Some(self.idle_since.unwrap_or(now)) } else { None };
         self.show_title();
+        self.log_refused_sigterm();
         Ok(())
     }
 
@@ -1723,6 +1760,25 @@ fn peer_uid(fd: RawFd) -> Option<libc::uid_t> {
     let (mut uid, mut gid) = (0, 0);
     // SAFETY: out-pointers to live locals.
     (unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } == 0).then_some(uid)
+}
+
+/// The executable of process `pid`, for the signals log.
+#[cfg(target_vendor = "apple")]
+fn program_of(pid: i32) -> Option<String> {
+    let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the buffer is PROC_PIDPATHINFO_MAXSIZE bytes.
+    let len = unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+    (len > 0).then(|| String::from_utf8_lossy(&buffer[..len as usize]).into_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn program_of(pid: i32) -> Option<String> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(|path| path.display().to_string())
+}
+
+#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+fn program_of(_pid: i32) -> Option<String> {
+    None
 }
 
 /// The pid of the process at the other end of a Unix socket.

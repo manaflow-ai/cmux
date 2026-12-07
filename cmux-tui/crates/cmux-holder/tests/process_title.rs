@@ -21,6 +21,8 @@ use cmux_holder::client::{Event, HolderClient, launch_with};
 mod support;
 
 const TOKEN: [u8; 32] = [0x5d; 32];
+/// The session file a holder watches (`cmux_holder::TOKEN_FILE_ENV`).
+const TOKEN_FILE_NAME: &str = concat!("holder.", "token");
 
 fn holder_binary() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_cmux-holder"))
@@ -131,6 +133,65 @@ fn a_holder_without_the_slot_keeps_its_command_line() {
     sync(&mut client, 2);
     let line = ps_command(holder.0.id());
     assert!(line.ends_with(&format!("--socket {}", socket.display())), "{line:?}");
+    drop(client);
+    drop(holder);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A SIGTERM from anyone but launchd leaves a linked holder and its
+/// terminals running, and the holder writes who sent it beside its token
+/// file (`holder-signals.log`). On 2026-12-06 nothing recorded the sender.
+#[test]
+fn a_refused_sigterm_is_logged_with_its_sender() {
+    let dir = support::unique_dir("cmps");
+    let socket = dir.join("h.sock");
+    let token_file = dir.join(TOKEN_FILE_NAME);
+    std::fs::write(&token_file, b"").unwrap();
+    let holder = Holder(
+        launch_with(holder_binary(), &socket, &TOKEN, |command| {
+            command
+                .arg(cmux_holder::STATUS_FLAG)
+                .arg(cmux_holder::reserved_status())
+                .env(cmux_holder::TOKEN_FILE_ENV, &token_file);
+        })
+        .unwrap(),
+    );
+    let pid = holder.0.id();
+    let (mut client, _) = HolderClient::connect(&socket, &TOKEN).unwrap();
+    let request = cmux_holder::SpawnRequest {
+        id: [9; 16],
+        cols: 80,
+        rows: 24,
+        cwd: b"/tmp".to_vec(),
+        argv: vec![b"/bin/sleep".to_vec(), b"600".to_vec()],
+        env: vec![b"PATH=/usr/bin:/bin".to_vec()],
+        ..cmux_holder::SpawnRequest::default()
+    };
+    client.spawn(1, &request).unwrap();
+    sync(&mut client, 3);
+
+    // SAFETY: a plain kill(2) of the holder this test started.
+    assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) }, 0);
+    // The holder still answers on the same link.
+    sync(&mut client, 4);
+    let log = dir.join(cmux_holder::holder::SIGNALS_LOG);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let text = loop {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        if !text.is_empty() || Instant::now() >= deadline {
+            break text;
+        }
+        std::thread::yield_now();
+    };
+    let me = std::process::id();
+    assert!(
+        text.contains(&format!("refused SIGTERM from pid {me} (")),
+        "the sender is named: {text:?}"
+    );
+    assert!(text.contains("1 terminals open"), "{text:?}");
+    assert!(text.contains(&format!("linked cmux pid {me}")), "{text:?}");
+    assert!(ps_command(pid).contains("in use"), "the holder still runs");
+
     drop(client);
     drop(holder);
     let _ = std::fs::remove_dir_all(dir);
