@@ -133,7 +133,9 @@ class VerifyJobTests(unittest.TestCase):
         self.assertEqual(self.verify["runs-on"], VERIFY_RUNS_ON)
 
     def test_reads_the_run_only(self):
-        self.assertEqual(self.verify["permissions"], {"contents": "read", "actions": "read"})
+        # id-token: write mints the run's OIDC token for the build ref pack fetch from the fleet artifact store
+        # (CMUX_STORE_PY in nightly.yml); it grants no write to the repository or the run.
+        self.assertEqual(self.verify["permissions"], {"contents": "read", "actions": "read", "id-token": "write"})
 
     def test_waits_for_each_signing_upload_before_its_download(self):
         for wait_name, download_name in (("Wait for the signed app", "Download signed app"),

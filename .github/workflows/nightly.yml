@@ -130,12 +130,86 @@ concurrency:
 permissions: {}
 
 env:
+  # The fleet's own artifact store, for files one job of this run hands to another (Leo, 2026-12-05, about
+  # upload/download-artifact: "HOW DO WE JUST DO IT FUCKING OURSELVES"). A step runs
+  # `python3 -c "$CMUX_STORE_PY" put KEY PATH...` or `... get KEY DEST`, with id-token: write: it fetches the CI
+  # service's client (`cmux-ci store`) through the run's OIDC token, checks each file against the service's manifest
+  # and runs it. Keys are scoped to this workflow run. Any failure exits non-zero and the caller falls back.
+  CMUX_STORE_PY: |
+    import hashlib, json, os, subprocess, sys, tempfile, urllib.parse, urllib.request
+    from pathlib import Path
+    URL = os.environ.get('CMUX_CI_PUBLIC_URL', 'https://gh-events.cmux.com/github/ci')
+    def token():
+        base = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
+        req = urllib.request.Request(base + ('&' if '?' in base else '?') + 'audience=cmux-fleet-client',
+                                     headers={'Authorization': 'bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
+        with urllib.request.urlopen(req, timeout=30) as res:
+            return json.load(res)['value']
+    def call(tok, path):
+        req = urllib.request.Request(URL, method='POST', data=json.dumps({'op': 'call', 'method': 'GET', 'path': path}).encode(),
+                                     headers={'Content-Type': 'application/json', 'User-Agent': 'cmux-ci', 'Authorization': 'Bearer ' + tok})
+        with urllib.request.urlopen(req, timeout=60) as res:
+            return res.read()
+    root = Path(os.environ.get('RUNNER_TEMP') or tempfile.gettempdir()) / 'cmux-store-client'
+    names = ('fleet_client.py', 'artifact_store.py')
+    def broken(why):
+        # The store itself failed, not a key that was never stored: the step's store_broken output turns
+        # check-artifact-store-hop red, so a broken store never hides behind the github.com fallback.
+        print(f'::error title=fleet artifact store::{why}', flush=True)
+        if os.environ.get('GITHUB_OUTPUT'):
+            with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                out.write('store_broken=true\n')
+        sys.exit(3)
+    if not all((root / n).is_file() for n in names):
+        try:
+            tok = token()
+            files = json.loads(call(tok, '/v1/client/manifest')).get('files') or {}
+            root.mkdir(parents=True, exist_ok=True)
+            for n in names:
+                data = call(tok, '/v1/client/files/' + n)
+                if not files.get(n) or hashlib.sha256(data).hexdigest() != files[n]:
+                    broken(f'{n} is not in, or does not match, the CI service client manifest')
+                (root / n).write_bytes(data)
+        except Exception as error:
+            broken(f'fetching the store client failed: {type(error).__name__}: {error}')
+    def store(*args):
+        return subprocess.run([sys.executable, str(root / 'artifact_store.py'), *args],
+                              env=dict(os.environ, CMUX_CI_REACH='public')).returncode
+    rc = store(*sys.argv[1:])
+    if rc == 0:
+        sys.exit(0)
+    # A get whose key does not resolve was never stored (the writer had no ready mirror): the caller falls back quietly.
+    if sys.argv[1:2] == ['get'] and store('resolve', sys.argv[2]) != 0:
+        sys.exit(f'cmux store: {sys.argv[2]} is not in the store; the caller falls back')
+    broken(f'cmux store {" ".join(sys.argv[1:3])} failed (exit {rc})')
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CREATE_DMG_VERSION: 8.0.0
   CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
 
 jobs:
+  # The build ref pack's hop through the fleet artifact store (CMUX_STORE_PY) falls back to a github.com checkout
+  # on any failure, so a broken store would only make the nightly slower and nobody would see it. A store failure
+  # (its client not served, a put or get the store refused; not a key that was never stored) sets store_broken in
+  # the job that met it, and this job turns the run red on it while the build, signing and publish go on.
+  check-artifact-store-hop:
+    needs: [resolve-nightly-cmux-tui-client, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly]
+    if: "!cancelled() && (needs.resolve-nightly-cmux-tui-client.outputs.store_broken == 'true' || needs.build-nightly-app.outputs.store_broken == 'true' || needs.build-sign-notarize-nightly.outputs.store_broken == 'true' || needs.verify-signed-nightly.outputs.store_broken == 'true')"
+    permissions: {}
+    # Keyless and seconds long: the Linux lane VM like report-nightly-failure, every attempt (it needs no Mac).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-gcp-nightly-x64' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || 'cmux-gcp-secret-jit-x64' }}
+    timeout-minutes: 2
+    steps:
+      - name: Fail on a broken artifact store hop
+        env:
+          WRITER: ${{ needs.resolve-nightly-cmux-tui-client.outputs.store_broken }}
+          BUILD: ${{ needs.build-nightly-app.outputs.store_broken }}
+          SIGN: ${{ needs.build-sign-notarize-nightly.outputs.store_broken }}
+          VERIFY: ${{ needs.verify-signed-nightly.outputs.store_broken }}
+        run: |
+          echo "::error title=fleet artifact store::the build ref pack hop fell back to github.com because the store failed (put: ${WRITER:-ok}; build: ${BUILD:-ok}; sign: ${SIGN:-ok}; verify: ${VERIFY:-ok}); the failing step's ::error says why"
+          exit 1
+
   # Main's first-attempt decide, on its own read budget. GITHUB_TOKEN draws on the repository's
   # Actions installation, which every cmux workflow shares; on 2026-11-28 it ran dry minutes into
   # each hour, so the :19 and :35 ticks' decides waited for the :55 reset (run 46134617044,
@@ -1946,6 +2020,7 @@ jobs:
     outputs:
       daemon_build: ${{ steps.remote_daemon.outputs.build }}
       daemon_version: ${{ steps.remote_daemon.outputs.version }}
+      store_broken: ${{ steps.source-pack-download.outputs.store_broken }}
     # !cancelled(): a failed or skipped picker leaves its outputs empty and the build takes the
     # literal label below; it never skips the build.
     if: "!cancelled() && (needs.decide.result == 'success' || needs.decide-main.result == 'success' && needs.decide-main.outputs.should_build != '') && (needs.decide-main.outputs.should_build || needs.decide.outputs.should_build) == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *')"
@@ -2002,15 +2077,14 @@ jobs:
       # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. A hosted Blacksmith Mac has no host mirror:
       # it checks out the build ref from the depth-1 pack resolve-nightly-cmux-tui-client made from its host's mirror
       # earlier in this run. The submodules then come from the cache store (below). No pack or any failure empties the workspace and the checkout below runs as before.
-      - name: Download this run's build ref pack
+      - name: Fetch this run's build ref pack
         id: source-pack-download
         if: startsWith(runner.name, 'blacksmith-')
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: cmux-nightly-source-${{ (needs.decide-main.outputs.head_sha || needs.decide.outputs.head_sha) }}
-          path: ${{ runner.temp }}/nightly-source-pack
+        env:
+          SHA: ${{ needs.decide-main.outputs.head_sha || needs.decide.outputs.head_sha }}
+        run: python3 -c "$CMUX_STORE_PY" get "nightly-source-$SHA" "$RUNNER_TEMP/nightly-source-pack"
 
       - name: Check out the build ref from this run's pack
         id: source-pack
@@ -2506,9 +2580,12 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-gcp-nightly-x64' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || 'cmux-gcp-secret-jit-x64' }}
     permissions:
       contents: read
+      # The build ref pack through the fleet artifact store (CMUX_STORE_PY): the run's OIDC token.
+      id-token: write
     timeout-minutes: ${{ vars.CI_CLASSIC_NIGHTLY_MINI != '' && 150 || 30 }}
     outputs:
       commit: ${{ steps.resolve.outputs.commit }}
+      store_broken: ${{ steps.source-pack-store.outputs.store_broken }}
     steps:
       # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
       # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
@@ -2574,18 +2651,14 @@ jobs:
           echo "packed=true" >> "$GITHUB_OUTPUT"
           echo "packed $SHA from the host mirror for hosted Macs: $(du -m "$p/source.tar" | cut -f1) MB"
 
-      - name: Upload the build ref pack for hosted Macs
+      - name: Store the build ref pack for hosted Macs
+        id: source-pack-store
         if: steps.source-pack.outputs.packed == 'true'
         continue-on-error: true
         timeout-minutes: 3
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: cmux-nightly-source-${{ (needs.decide-main.outputs.head_sha || needs.decide.outputs.head_sha) }}
-          path: ${{ runner.temp }}/nightly-source-pack/source.tar
-          # Git's packs are already compressed.
-          compression-level: 0
-          if-no-files-found: ignore
-          retention-days: 1
+        env:
+          SHA: ${{ needs.decide-main.outputs.head_sha || needs.decide.outputs.head_sha }}
+        run: python3 -c "$CMUX_STORE_PY" put "nightly-source-$SHA" "$RUNNER_TEMP/nightly-source-pack/source.tar"
 
       # The fast arm64 build bundles its own compiled client instead.
       - name: Resolve cmux-tui client commit
@@ -2776,6 +2849,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # The build ref pack through the fleet artifact store (CMUX_STORE_PY): the run's OIDC token.
+      id-token: write
     # The pinned trusted mini while pick-classic-prepare-runner saw it idle (attempt 1 of main's push or
     # schedule only); a re-run takes the Blacksmith pick below.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_CLASSIC_NIGHTLY_MINI != '' && github.ref == 'refs/heads/main' && vars.CI_CLASSIC_NIGHTLY_MINI || github.run_attempt == 1 && vars.CI_SEED_TRUSTED_POOL != '' && vars.CI_NIGHTLY_TRUSTED_RUNNER != '' && needs.pick-classic-prepare-runner.outputs.trusted == 'true' && fromJSON(format('["{0}", "{1}"]', vars.CI_SEED_TRUSTED_POOL, vars.CI_NIGHTLY_TRUSTED_RUNNER)) || github.run_attempt > 1 && needs.pick-classic-sign-runner.outputs.attempt != github.run_attempt && needs.pick-classic-sign-runner.outputs.alternate || needs.pick-classic-sign-runner.outputs.runner || 'blacksmith-6vcpu-macos-26' }}
@@ -3024,6 +3099,9 @@ jobs:
     # environment's deployment branch policy: main, tags v*).
     environment: release
     needs: [decide-main, decide, build-nightly-app, prepare-nightly-variant, pick-classic-sign-runner]
+    # A leg whose store fetch broke sets it (check-artifact-store-hop); the other legs leave it unset.
+    outputs:
+      store_broken: ${{ steps.source-pack-download.outputs.store_broken }}
     # !cancelled() and each original need's success, not the implicit success(): a failed or timed-out
     # pick-classic-sign-runner then leaves its outputs empty and the runs-on literal takes the job.
     if: "!cancelled() && (needs.decide.result == 'success' || needs.decide-main.result == 'success' && needs.decide-main.outputs.should_build != '') && needs.build-nightly-app.result == 'success' && needs.prepare-nightly-variant.result == 'success' && (needs.decide-main.outputs.should_build || needs.decide.outputs.should_build) == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && (needs.decide-main.outputs.build_only || needs.decide.outputs.build_only) != 'true'"
@@ -3031,6 +3109,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # The build ref pack through the fleet artifact store (CMUX_STORE_PY): the run's OIDC token.
+      id-token: write
     # A literal ephemeral label: a repository variable must not move a signing
     # job onto a machine that is reused between jobs. Blacksmith is trusted
     # like GitHub-hosted for signing, and no nightly job takes a GitHub-hosted
@@ -3085,15 +3165,14 @@ jobs:
       # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. A hosted Blacksmith Mac has no host mirror:
       # it checks out the build ref from the depth-1 pack resolve-nightly-cmux-tui-client made from its host's mirror
       # earlier in this run. No pack or any failure empties the workspace and the checkout below runs as before.
-      - name: Download this run's build ref pack
+      - name: Fetch this run's build ref pack
         id: source-pack-download
         if: startsWith(runner.name, 'blacksmith-')
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: cmux-nightly-source-${{ (needs.decide-main.outputs.head_sha || needs.decide.outputs.head_sha) }}
-          path: ${{ runner.temp }}/nightly-source-pack
+        env:
+          SHA: ${{ needs.decide-main.outputs.head_sha || needs.decide.outputs.head_sha }}
+        run: python3 -c "$CMUX_STORE_PY" get "nightly-source-$SHA" "$RUNNER_TEMP/nightly-source-pack"
 
       - name: Check out the build ref from this run's pack
         id: source-pack
@@ -3763,10 +3842,15 @@ jobs:
     # (scripts/ci/wait_for_run_artifact.py); signing that ends without the upload fails it there.
     needs: [decide-main, decide, build-nightly-app, prepare-nightly-variant, pick-classic-sign-runner]
     if: "!cancelled() && (needs.decide.result == 'success' || needs.decide-main.result == 'success' && needs.decide-main.outputs.should_build != '') && needs.build-nightly-app.result == 'success' && needs.prepare-nightly-variant.result == 'success' && (needs.decide-main.outputs.should_build || needs.decide.outputs.should_build) == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && (needs.decide-main.outputs.build_only || needs.decide.outputs.build_only) != 'true'"
+    # A leg whose store fetch broke sets it (check-artifact-store-hop); the other legs leave it unset.
+    outputs:
+      store_broken: ${{ steps.source-pack-download.outputs.store_broken }}
     permissions:
       contents: read
       # The run's artifact and job lists, read by "Wait for the signed app".
       actions: read
+      # The build ref pack through the fleet artifact store (CMUX_STORE_PY): the run's OIDC token.
+      id-token: write
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt > 1 && needs.pick-classic-sign-runner.outputs.attempt != github.run_attempt && needs.pick-classic-sign-runner.outputs.alternate || needs.pick-classic-sign-runner.outputs.runner || 'blacksmith-6vcpu-macos-26' }}
     # 30 min for the checks, plus the wait for signing to upload the app.
     timeout-minutes: 120
@@ -3787,15 +3871,14 @@ jobs:
       # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. A hosted Blacksmith Mac has no host mirror:
       # it checks out the build ref from the depth-1 pack resolve-nightly-cmux-tui-client made from its host's mirror
       # earlier in this run. No pack or any failure empties the workspace and the checkout below runs as before.
-      - name: Download this run's build ref pack
+      - name: Fetch this run's build ref pack
         id: source-pack-download
         if: startsWith(runner.name, 'blacksmith-')
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: cmux-nightly-source-${{ (needs.decide-main.outputs.head_sha || needs.decide.outputs.head_sha) }}
-          path: ${{ runner.temp }}/nightly-source-pack
+        env:
+          SHA: ${{ needs.decide-main.outputs.head_sha || needs.decide.outputs.head_sha }}
+        run: python3 -c "$CMUX_STORE_PY" get "nightly-source-$SHA" "$RUNNER_TEMP/nightly-source-pack"
 
       - name: Check out the build ref from this run's pack
         id: source-pack
