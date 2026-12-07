@@ -21,7 +21,9 @@ public final class ScreenModel: Identifiable {
                 layoutValue = newValue
                 return
             }
+            let changed = layoutValue != newValue
             withMutation(keyPath: \.layout) { layoutValue = newValue }
+            if changed { rowChanged() }
         }
     }
     @ObservationIgnored private var layoutValue: LayoutNode
@@ -36,7 +38,9 @@ public final class ScreenModel: Identifiable {
                 columnList = newValue
                 return
             }
+            let changed = columnList != newValue
             withMutation(keyPath: \.columns) { columnList = newValue }
+            if changed { rowChanged() }
         }
     }
     @ObservationIgnored private var columnList: [ColumnSnapshot]
@@ -53,15 +57,19 @@ public final class ScreenModel: Identifiable {
                 zoomedValue = newValue
                 return
             }
+            let changed = zoomedValue != newValue
             withMutation(keyPath: \.zoomedPane) { zoomedValue = newValue }
+            if changed { rowChanged() }
         }
     }
     @ObservationIgnored private var zoomedValue: PaneID?
     public internal(set) var defaultPane: PaneID?
     /// The daemon's active screen of its workspace, as of the last snapshot or screen record
     /// (no event moves it in between): where a `move-tab-to-workspace` lands.
-    public internal(set) var isActive: Bool
-    /// Held with ``layout``. Every write, held or not, recounts the unread tally (``adoptUnread()``).
+    public internal(set) var isActive: Bool { didSet { if isActive != oldValue { rowChanged() } } }
+    /// Held with ``layout``. Every write, held or not, recounts the unread tally (``adoptUnread()``). A sidebar row
+    /// draws its workspace's pane shape from ``layout``, ``columns``, ``zoomedPane``, ``isActive`` and this list: each
+    /// reports its workspace's row when it changed (``rowChanged(tab:)``), a held tree once at the hold's end.
     public internal(set) var panes: [PaneModel] {
         get {
             access(keyPath: \.panes)
@@ -69,7 +77,9 @@ public final class ScreenModel: Identifiable {
         }
         set {
             if treeBeforeHold == nil {
+                let same = paneList.elementsEqual(newValue, by: ===)
                 withMutation(keyPath: \.panes) { paneList = newValue }
+                if !same { rowChanged() }
             } else {
                 paneList = newValue
             }
@@ -207,10 +217,12 @@ public final class ScreenModel: Identifiable {
     func publishHeldTree() {
         guard let before = treeBeforeHold else { return }
         treeBeforeHold = nil
-        if before.layout != layoutValue { withMutation(keyPath: \.layout) {} }
-        if before.columns != columnList { withMutation(keyPath: \.columns) {} }
-        if !before.panes.elementsEqual(paneList, by: ===) { withMutation(keyPath: \.panes) {} }
-        if before.zoomed != zoomedValue { withMutation(keyPath: \.zoomedPane) {} }
+        var changed = false
+        if before.layout != layoutValue { withMutation(keyPath: \.layout) {}; changed = true }
+        if before.columns != columnList { withMutation(keyPath: \.columns) {}; changed = true }
+        if !before.panes.elementsEqual(paneList, by: ===) { withMutation(keyPath: \.panes) {}; changed = true }
+        if before.zoomed != zoomedValue { withMutation(keyPath: \.zoomedPane) {}; changed = true }
+        if changed { rowChanged() } // the row's pane shape reads all four
     }
 
 }

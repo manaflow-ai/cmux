@@ -162,7 +162,7 @@ final class BrowserImportOfferService {
 
     /// `browser.import_offer` and `debug.browser_import_offer`: where the card stands (``BrowserImportOfferReadout``).
     func readout() -> JSONValue {
-        let cards = (services?.cache.browsers ?? [:]).compactMapValues { $0.chrome?.cookieImportCardReadout.map { BrowserImportOfferReadout.Card(showing: $0.showing, waitsForFocus: $0.waitsForFocus, seen: $0.seen) } }
+        let cards = (services?.cache.browsers.all ?? [:]).compactMapValues { $0.chrome?.cookieImportCardReadout.map { BrowserImportOfferReadout.Card(showing: $0.showing, waitsForFocus: $0.waitsForFocus, seen: $0.seen) } }
         return BrowserImportOfferReadout.json(state: state, bannerOn: banner?.isOn != false, offered: isOffered, shownThisLaunch: shownThisLaunch, cards: cards, browsers: browsers?.map(\.browser.displayName))
     }
 

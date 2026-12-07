@@ -116,8 +116,8 @@ extension AgentTabStore {
         let tabs = AgentTabStore(build: services.environment.build, registry: services.registry, environment: services.agentPaneEnvironment ?? ProcessInfo.processInfo.environment, showcase: services.environment.showcase,
                                  linkScheme: services.linkScheme, settings: services.settings, paneShared: AgentPaneShared(openPanel: services.openPanel, eventSources: services.personInput.sources, apps: services.apps.client, actAsMe: services.personInput.actAsMe, flickerLog: AgentPageFlickerLog.forAppRun(), focusLoss: { [weak focusLog = services.focusLog] window, detail in focusLog?.pageInputBlurred(window: window, detail: detail) }, hostMarks: services.personInput.hostMarks, computerUseState: { [weak services] in services.map { let setup = $0.onboarding.computerUseSetup; return AgentPaneComputerUseState(phase: (setup.rechecking ? .starting : setup.phase).rawValue, granted: setup.permissions.accessibility && setup.permissions.screenRecording) } }, projectPalette: { [weak services] in services?.palette }, viewerAnnotations: ViewerAnnotationRelay(chat: { [weak services] owner in services.flatMap { ChatQuoteDelivery.chat(for: owner, services: $0) } }, fallback: { [weak services] annotation in services.map { ChatQuoteDelivery(services: $0).deliver(annotation: annotation) } ?? false })),
                                  attentionTabs: services.attentionTabs,
-                                 daemons: services.acpmuxDaemons, updates: services.daemonUpdates, peerApprover: services.peerApprover, secondCopy: services.environment.secondCopy)
-        CloudFrontedChats.wire(tabs, services: services); tabs.onRemoteChatStarted = { [weak services] host, session, cwd, harness in // the Cloud chats Mac tabs show in place first (cmux#47677)
+                                 daemons: services.acpmuxDaemons, updates: services.daemonUpdates, peerApprover: services.peerApprover, secondCopy: services.environment.secondCopy, rows: services.rowChanges)
+        tabs.workspacesOfHandle = { [weak services] handle in services?.machines.daemons.compactMap { $0.store.workspace(handle: handle)?.id } ?? [] }; CloudFrontedChats.wire(tabs, services: services); tabs.onRemoteChatStarted = { [weak services] host, session, cwd, harness in // the Cloud chats Mac tabs show in place first (cmux#47677)
             guard let services else { return }
             // A moved chat's cards, and with `cloud.addFolderLive` every Cloud chat's (CloudAccessAsks).
             let moved = services.cloud.movedChats.started(host: host, session: session, remoteChat: cwd, harness: harness)
@@ -184,7 +184,7 @@ extension AgentTabStore {
         tabs.cloudMachines.wire(services)
         services.cloud.portChanged = { [weak tabs] change in
             guard let tabs, change.isBrowserPreview else { return }
-            for (key, view) in tabs.views where tabs.remoteMachineID(of: key.key, machine: key.machine) == change.machineID {
+            for (key, view) in tabs.views.entries where tabs.remoteMachineID(of: key.key, machine: key.machine) == change.machineID {
                 view.cloudPreviewPortOpened(port: change.port, process: change.process, machineID: change.machineID, state: change.state.rawValue, known: change.known)
             }
         }

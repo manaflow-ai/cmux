@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextDaemon
 import CmuxNextDesign
 public import CmuxNextTabs
@@ -15,6 +15,9 @@ public import Observation
 /// selection observes pane X only, and a selection in another pane re-runs
 /// nothing that read this one. A read never writes an observed value;
 /// `resolve` writes the selection only when it changes.
+///
+/// A sidebar row reads both, so each has one place that writes it (`set` for a selection, `focus(_:in:)` for a
+/// focused pane): it compares, then names the workspace whose row may show something else (``rows``).
 @MainActor @Observable
 public final class TabSelectionMemory {
     private let selected = ObservedMap<String, String>()
@@ -33,15 +36,27 @@ public final class TabSelectionMemory {
     /// Every selection change here reports to it; `resolve` asks it for the tab after a close.
     @ObservationIgnored public let closeRule = TabCloseSelection()
 
-    public init() {}
+    /// Where this memory says whose sidebar row changed.
+    public let rows: WorkspaceRowChanges
 
-    private func set(_ tab: String?, in pane: String, standIn: String? = nil) {
+    public init(rows: WorkspaceRowChanges) { self.rows = rows }
+
+    #if DEBUG
+    /// A memory whose row changes nobody hears (tests).
+    public convenience init() { self.init(rows: WorkspaceRowChanges()) }
+    #endif
+
+    /// The one write of a pane's selection. It knows panes, not workspaces: it names `workspace` when the caller
+    /// passes it (a caller inside an observation, where the lookup of a pane's workspace must not be read), else
+    /// the workspace that holds `pane`.
+    private func set(_ tab: String?, in pane: String, standIn: String? = nil, workspace: String? = nil) {
         let old = selected[pane]
         guard old != tab else { return }
         selected[pane] = tab
         revision &+= 1
         changes.updateValue(tab, forKey: pane)
         if let tab { closeRule.selected(tab, after: old, in: pane, standIn: standIn) }
+        if let workspace { rows.changed(workspace) } else { rows.changed(pane: pane) }
     }
 
     /// Each pane whose selection changed (set, replaced or dropped: nil) since the last call, with its selection
@@ -57,9 +72,10 @@ public final class TabSelectionMemory {
     }
 
     /// Selects `tab` in `pane`. `standIn`: the tab whose place `tab` took (a stand-in's daemon tab, what a
-    /// New Tab page turned into): the two are one item to the close-selection rule.
-    public func select(_ tab: String, in pane: String, standIn: String? = nil) {
-        set(tab, in: pane, standIn: standIn)
+    /// New Tab page turned into): the two are one item to the close-selection rule. `workspace`: the id of the
+    /// workspace that holds `pane`, from a caller that has it (here and in the writes below).
+    public func select(_ tab: String, in pane: String, standIn: String? = nil, workspace: String? = nil) {
+        set(tab, in: pane, standIn: standIn, workspace: workspace)
     }
 
     /// Selects `tab` in `pane` for a jump that writes the selection itself, before any pane controller hears of
@@ -67,10 +83,10 @@ public final class TabSelectionMemory {
     /// action, not the CLI, the socket or a script. A person's jump is a gesture to the close-selection rule, as
     /// a click on the tab is, and the rule must hear of the gesture before the selection changes: a mark that
     /// comes after it is not read. Nothing when the pane selects `tab` already.
-    public func jump(to tab: String, in pane: String, byPerson: Bool) {
+    public func jump(to tab: String, in pane: String, byPerson: Bool, workspace: String? = nil) {
         guard selected[pane] != tab else { return }
         if byPerson { closeRule.personSelects(tab, in: pane) }
-        set(tab, in: pane)
+        set(tab, in: pane, workspace: workspace)
     }
 
     /// Selects `tab`, which this window just made in `pane`, now that the pane lists it (`tabs`). `replaced`: the
@@ -78,22 +94,24 @@ public final class TabSelectionMemory {
     /// stand-in `tabs` no longer lists and the store's record of its creation names no other tab (`standIn`, as for
     /// `resolve`). The close-selection rule keeps the two as one item. A stand-in that became another tab that
     /// `tabs` lists is that tab before the selection moves: a new tab made from that tab gets it as its opener.
-    public func selectMade(_ tab: String, in pane: String, inPlaceOf replaced: String?, tabs: [String],
+    public func selectMade(_ tab: String, in pane: String, inPlaceOf replaced: String?, tabs: [String], workspace: String? = nil,
                            standIn fate: (String) -> StandInFate = { _ in .ended }) {
         _ = closeRule.standIns(of: pane, lists: tabs, fate: fate)
         let standIn = replaced ?? selected[pane].flatMap { old in
             ProvisionalTab.isProvisional(old) && !tabs.contains(old) && (fate(old).tab ?? tab) == tab ? old : nil
         }
-        set(tab, in: pane, standIn: standIn)
+        set(tab, in: pane, standIn: standIn, workspace: workspace)
     }
 
     public func selection(in pane: String) -> String? { selected[pane] }
 
     /// Records `pane` as the one this window last focused in `workspace`. A focus that stays on
-    /// the same pane (every key typed into it) writes nothing, so no sidebar row re-maps.
+    /// the same pane (every key typed into it) writes nothing, so no sidebar row re-maps. The one write of a
+    /// workspace's focused pane: it names `workspace`.
     public func focus(_ pane: String, in workspace: String) {
         guard focused[workspace] != pane else { return }
         focused[workspace] = pane
+        rows.changed(workspace)
     }
 
     /// Records a settled focus: `pane` in `workspace`, nothing when either is nil (no shown workspace or pane).
@@ -104,9 +122,12 @@ public final class TabSelectionMemory {
 
     /// Takes a saved window's last focused panes (`focusedPanes` per workspace, `pane` in the `shown`
     /// workspace), so the sidebar rows show each workspace's focused tab from the first frame after a relaunch.
+    /// Names the workspaces whose focused pane is another one after it, in one report.
     public func restoreFocus(_ focusedPanes: [String: String], shown: String?, pane: String?) {
-        for (workspace, pane) in focusedPanes { focus(pane, in: workspace) }
-        focus(pane, in: shown)
+        rows.batch {
+            for (workspace, pane) in focusedPanes { focus(pane, in: workspace) }
+            focus(pane, in: shown)
+        }
     }
 
     /// The pane this window last focused in `workspace`; nil before any focus there.
@@ -124,7 +145,7 @@ public final class TabSelectionMemory {
     /// `tabs` does not list it yet, the result is the stand-in: nothing closed. Asked only for a stand-in that has
     /// an opener relation or is selected.
     public func resolve(pane: String, tabs: [String], defaultIndex: Int, hidden: Set<String> = [], groups: [String: String] = [:],
-                        replaced: [StripTabID: StripTabID] = [:], closing: () -> Set<String> = { [] },
+                        replaced: [StripTabID: StripTabID] = [:], workspace: String? = nil, closing: () -> Set<String> = { [] },
                         standIn fate: (String) -> StandInFate = { _ in .ended }) -> String? {
         let earlierGroups = lastGroups[pane] ?? [:]
         lastGroups[pane] = groups.isEmpty ? nil : groups
@@ -138,7 +159,7 @@ public final class TabSelectionMemory {
         var order = tabs
         defer { lastOrder[pane] = order; closeRule.settle(pane, lists: tabs, waiting: waiting, closing: closing) }
         guard !tabs.isEmpty else {
-            set(nil, in: pane)
+            set(nil, in: pane, workspace: workspace)
             return nil
         }
         if let current = selected[pane] {
@@ -146,7 +167,7 @@ public final class TabSelectionMemory {
             if ProvisionalTab.isProvisional(current), let tab = fate(current).tab {
                 // The selected stand-in became a tab that the pane lists: no tab closed, the selection stays on the item.
                 if tabs.contains(tab) {
-                    set(tab, in: pane, standIn: current)
+                    set(tab, in: pane, standIn: current, workspace: workspace)
                     return tab
                 }
                 // Its tab is in the records and `tabs` does not list it yet: no tab closed. The selection stays on the
@@ -157,12 +178,12 @@ public final class TabSelectionMemory {
             if let old = lastOrder[pane], old.contains(current) {
                 let pick = closeRule.successor(of: current, old: old, tabs: tabs, hidden: hidden,
                                                groups: earlierGroups.merging(groups) { _, now in now }) ?? tabs[0]
-                closeRule.closeSelects { set(pick, in: pane) } // the close's own move: the rule does not hear of it
+                closeRule.closeSelects { set(pick, in: pane, workspace: workspace) } // the close's own move: the rule does not hear of it
                 return pick
             }
         }
         let pick = tabs[min(max(defaultIndex, 0), tabs.count - 1)]
-        set(pick, in: pane)
+        set(pick, in: pane, workspace: workspace)
         return pick
     }
 

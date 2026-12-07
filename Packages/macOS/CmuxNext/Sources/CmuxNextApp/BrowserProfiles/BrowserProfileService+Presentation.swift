@@ -46,7 +46,7 @@ extension BrowserProfileService {
     /// only the strips whose badge changed map again. Pushing every strip here re-ran every pane
     /// snapshot twice at each launch, with nothing changed (cx-8w027.23, I2).
     func refreshPresentation() {
-        for (key, entry) in services.cache.browsers {
+        for (key, entry) in services.cache.browsers.all {
             entry.state.profileBadge = toolbarBadge(forTab: key)
             entry.state.profileName = BrowserToolbarHandlers.profileName(forTab: key, services: services)
         }

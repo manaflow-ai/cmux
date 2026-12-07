@@ -33,7 +33,7 @@ extension DaemonStore {
             _ = intentLog.append(intent, transaction: transaction, shownAt: shownAt)
             return
         }
-        verifyMirrorUnchanged(before: "intent")
+        verifyMirrorUnchanged(before: "intent"); rows.begin(); defer { rows.end() } // its rows are named once
         guard intentLog.append(intent, transaction: transaction, shownAt: shownAt) else { return }
         if !intentLog.setShown(IntentOverlay.show(intent, in: self), at: intentLog.entries.count - 1) { reportMirrorViolation("intent log is empty after an append") }
         recomputeSidebarIfNeeded()
@@ -119,7 +119,7 @@ extension DaemonStore {
     /// intents waiting for one. Nested calls run `body` directly.
     func withOverlayLifted<T>(writer: String = "daemon apply", snapshot: Bool = false, _ body: () -> T) -> T {
         guard !overlayLifted else { return body() }
-        verifyMirrorUnchanged(before: writer)
+        verifyMirrorUnchanged(before: writer); rows.begin(); defer { rows.end() } // one apply names each changed row once
         overlayLifted = true
         let held = holdOverlayPublication()
         liftOverlay()

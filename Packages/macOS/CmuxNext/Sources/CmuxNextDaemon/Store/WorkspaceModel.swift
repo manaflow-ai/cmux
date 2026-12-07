@@ -9,9 +9,9 @@ public final class WorkspaceModel: Identifiable {
     public internal(set) var handle: WorkspaceHandle
     /// Durable resource id (`ws_…`) on registry daemons.
     public internal(set) var resourceID: ResourceID?
-    public internal(set) var name: String
-    public internal(set) var nameSource: WorkspaceNameSource
-    public internal(set) var nameRevision: UInt64
+    public internal(set) var name: String { didSet { if name != oldValue { rowChanged() } } }
+    public internal(set) var nameSource: WorkspaceNameSource { didSet { if nameSource != oldValue { rowChanged() } } }
+    public internal(set) var nameRevision: UInt64 { didSet { if nameRevision != oldValue { rowChanged() } } }
     /// The screens in order. While the store holds them (a pending create's overlay takes its stand-in screen out
     /// and puts it back around each daemon batch), writes are held and the lift publishes only the net change, once.
     public internal(set) var screens: [ScreenModel] {
@@ -24,8 +24,10 @@ public final class WorkspaceModel: Identifiable {
                 screenList = newValue
                 return
             }
+            let same = screenList.elementsEqual(newValue, by: ===)
             withMutation(keyPath: \.screens) { screenList = newValue }
             adoptUnread()
+            if !same { rowChanged() }
         }
     }
     @ObservationIgnored private var screenList: [ScreenModel] = []
@@ -36,30 +38,30 @@ public final class WorkspaceModel: Identifiable {
     /// Screen group runs in screen order (`screen-groups-v1`).
     public internal(set) var screenGroups: [ScreenGroupSnapshot]
     public internal(set) var group: WorkspaceGroupID?
-    public internal(set) var color: String?
-    public internal(set) var icon: String?
-    public internal(set) var title: String?
+    public internal(set) var color: String? { didSet { if color != oldValue { rowChanged() } } }
+    public internal(set) var icon: String? { didSet { if icon != oldValue { rowChanged() } } }
+    public internal(set) var title: String? { didSet { if title != oldValue { rowChanged() } } }
     /// Closed by the daemon at its next start (incognito); from the daemon's
     /// state resources (`DaemonStore.session`).
-    public internal(set) var ephemeral = false
+    public internal(set) var ephemeral = false { didSet { if ephemeral != oldValue { rowChanged() } } }
     /// The folder new agent chats of this workspace start in, set by the user with "Choose
     /// Folder…" (`workspace.agent_folder.set`); from the daemon's state resources.
     public internal(set) var agentFolder: String?
     /// The person's notes for the workspace (Edit Workspace Description…,
     /// `workspace-description-v1`); from the daemon's state resources.
-    public internal(set) var workspaceDescription: String?
+    public internal(set) var workspaceDescription: String? { didSet { if workspaceDescription != oldValue { rowChanged() } } }
     /// The task lane the person pinned (Mark as Done, Set Workspace Status,
     /// `workspace-status-v1`); nil is automatic. From the daemon's state resources.
-    public internal(set) var taskStatus: WorkspaceTaskStatus?
+    public internal(set) var taskStatus: WorkspaceTaskStatus? { didSet { if taskStatus != oldValue { rowChanged() } } }
     /// Who made the workspace and why (`extra.created_by`): the person, an agent session or a
     /// script; nil on a daemon that does not say. From the daemon's state resources.
-    public internal(set) var createdBy: WorkspaceCreator?
+    public internal(set) var createdBy: WorkspaceCreator? { didSet { if createdBy != oldValue { rowChanged() } } }
     /// Status line, progress, and newest log line hooks and the CLI report
     /// (`workspace_status.*`); from the daemon's state resources.
-    public internal(set) var status: WorkspaceStatus?
+    public internal(set) var status: WorkspaceStatus? { didSet { if status != oldValue { rowChanged() } } }
     /// The checklist, in list order (`workspace_checklist.*`, `workspace-checklist-v1`); from the
     /// daemon's state resources. Empty without items or on a daemon that keeps none.
-    public internal(set) var checklist: [WorkspaceChecklistItem] = []
+    public internal(set) var checklist: [WorkspaceChecklistItem] = [] { didSet { if checklist != oldValue { rowChanged() } } }
     /// Screen groups come from the daemon's state resources.
     @ObservationIgnored var screenGroupsFromState = false
     /// Cmd-N's stand-in pane this workspace took over, and the daemon's surface of its first tab (the New Tab page),
@@ -74,16 +76,16 @@ public final class WorkspaceModel: Identifiable {
     public internal(set) var keepAwake = false
     /// Marked unread by hand (`notification-mark-unread-v1`), apart from
     /// notification markers; cleared when the workspace is used.
-    public internal(set) var markedUnread: Bool { didSet { noteUnreadChange() } }
+    public internal(set) var markedUnread: Bool { didSet { noteUnreadChange(); if markedUnread != oldValue { rowChanged() } } }
     /// `home` for the store's home workspace (`workspace-kind-v1`).
-    public internal(set) var kind: String?
+    public internal(set) var kind: String? { didSet { if kind != oldValue { rowChanged() } } }
     /// The app of an app workspace (`app-screens-v1`): its one pane shows the
     /// app without a tab strip.
     public internal(set) var app: String?
     /// The daemon's recovery workspace (`workspace-recovered-v1`); nil on older daemons.
     public internal(set) var recovered: Bool?
     /// Daemon rollup (`notification-ack-v1`); nil on older daemons.
-    public internal(set) var daemonUnreadCount: Int? { didSet { noteUnreadChange() } }
+    public internal(set) var daemonUnreadCount: Int? { didSet { noteUnreadChange(); if daemonUnreadCount != oldValue { rowChanged() } } }
 
     /// A stand-in Cmd-N shows before the daemon has the workspace (``ProvisionalWorkspace``):
     /// its handle names no daemon workspace, so no command may target it yet.
@@ -143,7 +145,7 @@ public final class WorkspaceModel: Identifiable {
     }
 
     /// Unread tabs in the mirrored screens, assigned only when the count changes.
-    public private(set) var mirroredUnreadTabs = 0
+    public private(set) var mirroredUnreadTabs = 0 { didSet { if mirroredUnreadTabs != oldValue { rowChanged() } } }
     /// Its screens' unread count (``UnreadTally``), kept by ``recountUnread()``.
     @ObservationIgnored private(set) var unread = UnreadTally()
     /// The store that sums this workspace.
@@ -262,7 +264,7 @@ public final class WorkspaceModel: Identifiable {
     func publishHeldScreens() {
         guard let before = screensBeforeHold else { return }
         screensBeforeHold = nil
-        if !before.elementsEqual(screenList, by: ===) { screens = screenList }
+        if !before.elementsEqual(screenList, by: ===) { screens = screenList; rowChanged() } // the setter sees the list it already holds
     }
 
     func setName(_ value: String) { if name != value { name = value } }

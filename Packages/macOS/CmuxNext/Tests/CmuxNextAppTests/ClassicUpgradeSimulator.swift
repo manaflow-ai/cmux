@@ -370,7 +370,7 @@ final class ClassicUpgradeSimulator {
         let top = SidebarTopProjection.make(services.sidebarLayout, machines: services.machines, room: room.rawValue)
         return services.windows.registry.value.windows.map { window in
             let members = Set(window.ownedIDs)
-            return SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: window.ownedIDs, profile: room, top: top).flatMap { section in
+            return SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: window.ownedIDs, profile: room, selection: TabSelectionMemory(), top: top).flatMap { section in
                 var loose: [String] = []
                 var groups: [[String]] = []
                 for node in section.nodes {

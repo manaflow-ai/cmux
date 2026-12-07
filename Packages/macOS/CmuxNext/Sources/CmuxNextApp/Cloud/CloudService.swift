@@ -676,7 +676,7 @@ final class CloudService {
         }
         let local = machines.local
         let session = CloudMachineSession(machine: machine, appLink: CloudLinkSession(key: CloudLinkKey(machine: machine.id), resolver: resolver),
-                                          localIdentity: { [weak local] in local?.identity }, mainWork: mainWork)
+                                          localIdentity: { [weak local] in local?.identity }, mainWork: mainWork, rows: local.store.rows)
         session.daemon.workTracker = machines.local.workTracker
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
         session.daemon.paneNotReadyText = machines.local.paneNotReadyText; agentCredentials.watchLink(session.daemon.store, machine: machine.id) // its chats' credentials again on each reconnect

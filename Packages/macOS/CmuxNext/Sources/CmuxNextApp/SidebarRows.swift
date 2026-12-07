@@ -87,8 +87,9 @@ final class SidebarRows {
     /// (sidebar churn: at 400 workspaces each set arranged and compared every row). A changed `elsewhere` shows again.
     /// `shownAt`: the sidebar document's `shownChanges` `live` was built at; a newer one with creates in flight shows
     /// again, since a create waiting for the current row may draw now.
+    /// `delta`: what changed since the last call, when the caller can vouch for it (`SidebarRowsDelta`); nil: unknown.
     func show(_ live: [SidebarRowSection]? = nil, shownAt: UInt64? = nil, creating: (rows: [PendingWorkspaceRows.Row], home: String?)? = nil,
-              unlessShown: Bool = false, elsewhere: Set<String>? = nil) {
+              unlessShown: Bool = false, elsewhere: Set<String>? = nil, delta: SidebarRowsDelta? = nil) {
         let sameElsewhere = elsewhere == nil || elsewhere == self.elsewhere
         if let elsewhere { self.elsewhere = elsewhere }
         let reprojected = live != nil && shownAt != liveShownAt && !(creating ?? self.creating).rows.isEmpty
@@ -104,6 +105,7 @@ final class SidebarRows {
         edits.applyFolds(to: &sections)
         sections = SidebarChatMove.applying(chatMoves, to: sections, moving: CloudMoveStrings.movingRow)
         // Manual order only (Leo 2026-10-20): a row state shows as a badge; attention order is the Priority view's.
+        _ = delta // the model takes it with its sections once it sets them by node id
         model.setSections(sections)
     }
 

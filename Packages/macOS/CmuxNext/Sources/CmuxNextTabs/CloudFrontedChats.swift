@@ -73,6 +73,9 @@ public final class CloudFrontedChats {
     /// The Mac tab that shows the chat of Cloud workspace `workspace`.
     public func mac(showingWorkspace workspace: String) -> AgentTabKey? { fronts.first { $0.value.workspace == workspace }?.key }
 
+    /// The Mac tab that shows Cloud tab `key` in place, whatever its machine; nil at once when no tab fronts any.
+    public func mac(showingTab key: String) -> AgentTabKey? { fronts.isEmpty ? nil : fronts.first { $0.value.key == key }?.key }
+
     /// Every Mac tab currently fronting a Cloud chat on `machine`.
     public func macs(onMachine machine: String) -> [AgentTabKey] {
         fronts.compactMap { $0.value.machine == machine ? $0.key : nil }

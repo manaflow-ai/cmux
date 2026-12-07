@@ -436,7 +436,7 @@ final class SidebarPullRequestStore {
         // Drop what the tree no longer shows (closed workspaces, ended sessions).
         let kept = asks.union(asking)
         let pruned = answers.filter { kept.contains($0.key) }
-        if pruned.count != answers.count { answers = pruned } // a set always notifies the tree's observation
+        if pruned.count != answers.count { let dropped = Set(answers.keys).subtracting(pruned.keys); answers = pruned; rowsChanged(dropped) } // a set always notifies the tree's observation
         asked = asked.filter { kept.contains($0.key) }
         failures = failures.filter { kept.contains($0.key) }
         scheduleRecheck()
@@ -461,17 +461,15 @@ final class SidebarPullRequestStore {
             let read = await fetch(reader, keys)
             guard let self else { return }
             asking.subtract(keys)
+            var changed: Set<String> = []
             // A folder or URL whose read failed keeps its last answer and waits longer; one GitHub has
             // no pull request for clears.
             for key in keys {
-                guard let answer = read[key] else {
-                    failures[key, default: 0] += 1
-                    continue
-                }
+                guard let answer = read[key] else { failures[key, default: 0] += 1; continue }
                 failures[key] = nil
-                if answers[key] != answer { answers[key] = answer }
+                if answers[key] != answer { answers[key] = answer; changed.insert(key) }
             }
-            scheduleRecheck()
+            scheduleRecheck(); rowsChanged(changed)
         }
     }
 

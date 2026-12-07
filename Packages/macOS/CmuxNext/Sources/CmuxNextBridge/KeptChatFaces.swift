@@ -134,6 +134,7 @@ extension AgentTurnStateStore {
     /// Once the watch is up this does nothing: its facts are newer.
     public func seed(_ kept: KeptChatFaces) {
         guard !watching, !kept.faces.isEmpty else { return }
+        rowWrites += 1; defer { endRowWrite() }
         if localHost == nil, let host = kept.localHost { localHost = host }
         for host in kept.mirroredHosts where !mirroredHosts.contains(host) { mirroredHosts.insert(host) }
         for face in kept.faces where self.sessions[face.session] == nil {

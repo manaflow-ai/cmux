@@ -33,7 +33,7 @@ import CmuxNextCloudUI
 /// and flushed on quit (WindowRecordSaver).
 final class WindowManager {
     unowned let services: AppServices
-    let registry = WindowRegistryStore()
+    let registry: WindowRegistryStore
     private(set) var controllers: [WindowController] = [] { didSet { services.windowsDidChange() } } // none left: background mode (cx-ghagp)
     /// Per-window state by window id, for every registered window.
     var states: [String: WindowState] = [:]
@@ -50,7 +50,7 @@ final class WindowManager {
     /// A refused record is logged and counted, not shown (the person cannot act on it).
     private(set) lazy var sessionRegistrar = SessionRegistrar(machines: services.machines)
     /// New workspaces windows asked for before the daemon reported them (`WorkspaceClaims`).
-    var claims = WorkspaceClaims()
+    var claims = WorkspaceClaims() { didSet { services.rowChanges.changed(entriesOf: claims.pending, from: oldValue.pending) } } // a claimed workspace's row reads its window's kind (`isIncognito(workspace:)`): each write names the workspaces whose claim differs; `pending` holds only creates in flight and incognito workspaces, so the compare is small
     /// Switcher hidden (#48355): a workspace moved into a window on another space, selected there once its pin shows it while the
     /// window still shows what it showed at the move (`since`) or that workspace: a pick made since wins.
     var pinSelections: [String: (window: String, since: String?)] = [:]
@@ -118,7 +118,7 @@ final class WindowManager {
     var incognitoHistoryReset: (() -> Void)? // clears in-memory omnibar history for incognito session
 
     init(services: AppServices) {
-        self.services = services
+        self.services = services; registry = WindowRegistryStore(rows: services.rowChanges) // the app's sidebar row changes: a row reads its window's members
         WindowActivation.didOrder = { [weak self] window, inFront in self?.windowDidOrder(window, inFront: inFront) }
     }
 
@@ -179,7 +179,7 @@ final class WindowManager {
     /// The window's state, created on first use.
     func state(for windowID: String) -> WindowState {
         if let state = states[windowID] { return state }
-        let state = registry.closeSelection.watch(WindowState(id: windowID, focusInput: services.focusInput), gesture: ActionRunScope.isPersonsAction)
+        let state = registry.closeSelection.watch(WindowState(id: windowID, focusInput: services.focusInput, rows: services.rowChanges), gesture: ActionRunScope.isPersonsAction)
         state.onProfileChange = { [weak self] in self?.registry.spaceEntered(windowID); self?.spaceDidChange() }
         states[windowID] = state
         return state
@@ -256,7 +256,7 @@ final class WindowManager {
         // The closed launch window stood for the saved window it would have become.
         if closedLaunchWindowID != nil, let front = restoredRegistry.frontOpen(where: hasMirroredWorkspace) { restoreClosed.closed(front) }
         for record in document.windows where states[record.id] == nil {
-            let state = registry.closeSelection.watch(WindowState(record: record, focusInput: services.focusInput), gesture: ActionRunScope.isPersonsAction)
+            let state = registry.closeSelection.watch(WindowState(record: record, focusInput: services.focusInput, rows: services.rowChanges), gesture: ActionRunScope.isPersonsAction)
             state.onProfileChange = { [weak self, id = record.id] in self?.registry.spaceEntered(id); self?.spaceDidChange() }
             states[record.id] = state
         }

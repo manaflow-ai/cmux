@@ -132,6 +132,7 @@ extension AgentTurnStateStore {
         let summary = Self.remoteSummary(untrusted)
         guard let localHost, let session = summary["sessionId"] as? String, Self.isRemoteSessionID(session), Self.isRemoteHost(host),
               !machine.isEmpty, host != localHost, !mirroredHosts.contains(host) else { return }
+        rowWrites += 1; defer { endRowWrite() }
         let key = Self.remoteKey(host: host, session: session)
         let wire = untrusted[Self.wireKey] as? String
         if untrusted[Self.detachedKey] as? Bool == true {
@@ -166,9 +167,8 @@ extension AgentTurnStateStore {
                 dropRemote(host: flooder) // the host noting the most, never every machine's names
             }
             if remoteSessions.keys.lazy.filter({ $0.hasPrefix(host + "\u{0}") }).count >= Self.remoteLimitPerHost { dropRemote(host: host) }
-            record = Session()
-            remoteSessions[key] = record
-            if let signal = awaited.removeValue(forKey: key) { signal.made &+= 1 }
+            record = Session(id: session, store: self)
+            keep(record, key: key, remote: true) // a row that read no record reads this one now
         }
         let title = Self.plainName(AgentTurnStates.title(summary))
         let generatedTitle = Self.plainName(AgentTurnStates.title(summary, includingPrompt: false))
@@ -198,8 +198,9 @@ extension AgentTurnStateStore {
 
     /// Drops the noted names whose key `drops` picks, clearing each record so a reader holding it reads it unnamed.
     private func dropRemote(_ drops: (String) -> Bool) {
+        rowWrites += 1; defer { endRowWrite() }
         for key in remoteSessions.keys where drops(key) {
-            let record = remoteSessions.removeValue(forKey: key)
+            let record = keep(nil, key: key, remote: true)
             record?.title = nil
             record?.generatedTitle = nil
             record?.sessionName = nil

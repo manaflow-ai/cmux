@@ -277,7 +277,7 @@ enum RemoteBrowserPages {
                 hosts.append(.object(row))
             }
             let failure: JSONValue = lastLocalFailure.map(JSONValue.string) ?? .null
-            let pages: [String: JSONValue] = services.cache.browsers.compactMapValues { entry in
+            let pages: [String: JSONValue] = services.cache.browsers.all.compactMapValues { entry in
                 (entry.tab as? MachineBrowserPageTab).map { JSONValue.string($0.messageText) }
             }
             return ["sessions": .array(rows), "local_hosts": .array(hosts), "machine_pages": .object(pages),

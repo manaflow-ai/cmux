@@ -85,7 +85,7 @@ extension PaneController {
         guard stripModel.selectedID != id || currentTabKey != id.rawValue, let state else { return }
         DebugTabSwitch.mark(self, "focus")
         BenchSpans.measure("switch.select") {
-            state.selection.select(id.rawValue, in: paneKey)
+            state.selection.select(id.rawValue, in: paneKey, workspace: workspace?.workspace.id)
             setStripSelection(id)
         }
         DebugTabSwitch.mark(self, "strip")

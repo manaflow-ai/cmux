@@ -79,7 +79,7 @@ import Testing
         func pass() {
             feed.beginPass(inputs: 0)
             let sections = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: SidebarRowFanOutTests.keys,
-                                                  profile: state.profileID, pageFace: services.sidebarPageFace,
+                                                  profile: state.profileID, selection: self.state.selection, pageFace: services.sidebarPageFace,
                                                   tabTitle: SidebarBridge.tabTitle(services), rows: feed.rowSource)
             listed = feed.fill(sections).flatMap(\.workspaces).count
         }

@@ -153,8 +153,13 @@ extension AgentTabMap where Value == String {
 
     /// Removes each alias of `machine`, or of no machine, that names tab id `id` or that is `id`'s own.
     public mutating func removeAliases(of id: String, machine: String) {
-        for (key, value) in storage where (key.machine == machine || key.machine.isEmpty) && (value == id || key.key == id) {
-            _ = removeValue(forKey: key)
+        for key in aliasKeys(of: id, machine: machine) { _ = removeValue(forKey: key) }
+    }
+
+    /// The keys ``removeAliases(of:machine:)`` removes.
+    public func aliasKeys(of id: String, machine: String) -> [AgentTabKey] {
+        storage.compactMap { key, value in
+            (key.machine == machine || key.machine.isEmpty) && (value == id || key.key == id) ? key : nil
         }
     }
 }

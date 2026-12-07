@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextDaemon
 import Foundation
 public import Observation
@@ -10,7 +11,8 @@ public import Observation
 ///
 /// Each tab is held weakly by its record's identity: a closed tab's entry never names a later tab.
 /// The app owns one (`AppServices.cloudStartTitles`): the start's runner writes it, the tab strip, the sidebar row
-/// and the workspace name read it.
+/// and the workspace name read it. Every write of a title goes through one place (`write`), which names each tab
+/// whose title is another one after it (``rows``).
 @MainActor @Observable
 public final class AgentCloudStartTitles {
     private struct Entry {
@@ -26,6 +28,8 @@ public final class AgentCloudStartTitles {
     /// same tab, which keeps its title (cmux#55540). A tab with no resource id yet is held by its record only. The latest
     /// ``handedKept`` are kept; a chat open that long has its own title.
     private var handed: [String: String] = [:]
+    /// Each handed chat's tab id (``handed``'s keys), to name the tab when its title leaves past ``handedKept``.
+    @ObservationIgnored private var handedTabs: [String: String] = [:]
     private var handedOrder: [String] = []
     static let handedKept = 32
     /// New Tab pages whose Send started a Cloud chat (cmux#51000): marked from the Send, kept when the start fails (its
@@ -38,7 +42,23 @@ public final class AgentCloudStartTitles {
     /// New Cloud Chat's own workspaces (cmux#45947): each row reads as Cloud from the click, before a Send names its chat.
     private var cloudWorkspaces: Set<String> = []
 
-    public init() {}
+    /// Where a title lent or taken back says whose sidebar row changed.
+    public let rows: WorkspaceRowChanges
+
+    public init(rows: WorkspaceRowChanges) { self.rows = rows }
+
+    #if DEBUG
+    /// Titles whose row changes nobody hears (tests).
+    public convenience init() { self.init(rows: WorkspaceRowChanges()) }
+    #endif
+
+    /// The one write of the titles (``titles``, ``handed``, ``inPlace``): runs `body`, which concerns `tabs`, and names
+    /// each of them whose title (``title(of:)``, ``inPlaceTitle(of:)``) is another one after it.
+    private func write(_ tabs: TabModel..., body: () -> Void) {
+        let before = tabs.map { [title(of: $0), inPlaceTitle(of: $0)] }
+        body()
+        for (tab, was) in zip(tabs, before) where was != [title(of: tab), inPlaceTitle(of: tab)] { rows.changed(tab: tab.id) }
+    }
 
     /// The title `tab` reads while it starts a Cloud chat, or shows the chat one started; nil for any other tab.
     public func title(of tab: TabModel) -> String? {
@@ -75,9 +95,11 @@ public final class AgentCloudStartTitles {
 
     /// The Send of `tab` starts a Cloud chat whose first prompt is `task`; `untitled` when it names nothing (only attachments).
     public func begin(_ tab: TabModel, task: String, untitled: String) {
-        titles = titles.filter { $0.value.tab != nil }
-        inPlace = inPlace.filter { titles[$0] != nil && $0 != ObjectIdentifier(tab) }
-        titles[ObjectIdentifier(tab)] = Entry(tab: tab, title: Self.title(task: task) ?? untitled)
+        write(tab) {
+            titles = titles.filter { $0.value.tab != nil }
+            inPlace = inPlace.filter { titles[$0] != nil && $0 != ObjectIdentifier(tab) }
+            titles[ObjectIdentifier(tab)] = Entry(tab: tab, title: Self.title(task: task) ?? untitled)
+        }
         cloudSends = cloudSends.filter { $0.value.tab != nil }
         cloudSends[ObjectIdentifier(tab)] = Mark(tab: tab)
     }
@@ -103,14 +125,14 @@ public final class AgentCloudStartTitles {
     /// the tab keeps its start's title for that chat (``inPlaceTitle(of:)``), past ``end(_:)``.
     public func opened(_ tab: TabModel) {
         if cloudSends[ObjectIdentifier(tab)] != nil { cloudSends[ObjectIdentifier(tab)] = nil }
-        if titles[ObjectIdentifier(tab)]?.tab === tab { inPlace.insert(ObjectIdentifier(tab)) }
+        if titles[ObjectIdentifier(tab)]?.tab === tab, !inPlace.contains(ObjectIdentifier(tab)) { write(tab) { inPlace.insert(ObjectIdentifier(tab)) } }
     }
 
     /// The start of `tab` ended (refused, failed or handed over): it reads as its page again. A tab that shows its chat in place
     /// keeps the title for that chat.
     public func end(_ tab: TabModel) {
         guard !inPlace.contains(ObjectIdentifier(tab)) else { return }
-        if titles[ObjectIdentifier(tab)] != nil { titles[ObjectIdentifier(tab)] = nil }
+        if titles[ObjectIdentifier(tab)] != nil { write(tab) { titles[ObjectIdentifier(tab)] = nil } }
     }
 
     /// The chat opened as `opened` on its machine: it takes the title `origin` reads. `origin` keeps it until its start
@@ -118,10 +140,18 @@ public final class AgentCloudStartTitles {
     /// and its row "workspace-NNN" while the chat's page painted (cmux#55540).
     public func hand(from origin: TabModel, to opened: TabModel) {
         guard let title = title(of: origin) else { return }
-        titles[ObjectIdentifier(opened)] = Entry(tab: opened, title: title)
-        guard let id = opened.resourceID?.rawValue else { return }
-        if handed.updateValue(title, forKey: id) == nil { handedOrder.append(id) }
-        while handedOrder.count > Self.handedKept { handed[handedOrder.removeFirst()] = nil }
+        write(opened) {
+            titles[ObjectIdentifier(opened)] = Entry(tab: opened, title: title)
+            guard let id = opened.resourceID?.rawValue else { return }
+            if handed.updateValue(title, forKey: id) == nil { handedOrder.append(id) }
+            handedTabs[id] = opened.id
+        }
+        while handedOrder.count > Self.handedKept {
+            // The chat that long open loses the lent title: its tab reads its own from now.
+            let left = handedOrder.removeFirst()
+            handed[left] = nil
+            if let tab = handedTabs.removeValue(forKey: left) { rows.changed(tab: tab) }
+        }
     }
 
     /// The title a start whose first prompt is `task` reads as: the prompt's naming line, as acpmux titles a chat by it.

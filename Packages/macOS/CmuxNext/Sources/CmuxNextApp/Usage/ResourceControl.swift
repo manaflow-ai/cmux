@@ -140,7 +140,7 @@ extension ResourceControl {
             let kind: String
             let scoped: AgentTabKey?
         }
-        let browsers = services.cache.browsers.compactMap { key, entry in (entry.tab as? CEFTab)?.browserID.map { Source(browser: $0, key: key, kind: "browser", scoped: nil) } }
+        let browsers = services.cache.browsers.all.compactMap { key, entry in (entry.tab as? CEFTab)?.browserID.map { Source(browser: $0, key: key, kind: "browser", scoped: nil) } }
         let agents = services.madeAgentTabs?.views.entries.compactMap { entry in
             services.cache.cef.browserID(showing: entry.value.focusTarget).map { Source(browser: $0, key: entry.key.key, kind: "agent", scoped: entry.key) }
         } ?? []

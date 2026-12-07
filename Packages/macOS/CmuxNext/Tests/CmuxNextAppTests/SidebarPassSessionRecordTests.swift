@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextBridge
 @testable import CmuxNextDaemon
 import Foundation
 import Observation
@@ -130,7 +131,7 @@ import Testing
         fixture.reset()
         fixture.refetch(Self.personal(revision: 2, seen: 2_000, icon: "🚀"))
         #expect(fixture.passes == 1, "a machine icon change runs the pass once")
-        let header = SidebarBridge.sections(fixture.services.machines, doc: fixture.services.sidebarDoc, profile: .defaultProfile)
+        let header = SidebarBridge.sections(fixture.services.machines, doc: fixture.services.sidebarDoc, profile: .defaultProfile, selection: TabSelectionMemory())
             .lazy.compactMap(\.machine).first { $0.kind == .local }
         #expect(header?.icon == .emoji("🚀"), "the header draws the new icon")
         fixture.refetch(Self.personal(revision: 3, seen: 3_000, icon: "🚀", reversed: true))

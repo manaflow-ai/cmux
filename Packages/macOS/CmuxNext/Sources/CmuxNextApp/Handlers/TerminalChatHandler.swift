@@ -173,7 +173,7 @@ enum TerminalChatHandler {
                                     follows: follows, watchesFirst: watchesFirst, asker: asker)
             }
             // Two tabs from here: the terminal reads as itself beside the chat that follows it (`TerminalChatTabs.faces`).
-            tabs.terminalChat.dropFace(tab.surface)
+            tabs.terminalChat.naming(tab.surface) { $0.dropFace(tab.surface) }
             if let existing {
                 guard invocation.allowsViewChange else { return .done }
                 return try swap(placing(chat: existing, terminal: tab.id, services), toTerminal: false) { _ = services.revealTab(existing); return true }

@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextDesign
 public import Observation
 
@@ -14,11 +14,20 @@ public import Observation
 /// so hiding it once it was seen hid the spinner of every turn that chat ran after (cmux#48270).
 @MainActor @Observable
 public final class SidebarStatusSeenStore {
-    private var seen: [String: Set<StatusReport>] = [:]
+    /// Not observed: a reader observes its workspace's revision, so a look at one row wakes no other row.
+    @ObservationIgnored private var seen: [String: Set<StatusReport>] = [:]
     /// One revision per workspace keeps a look at one row from waking every row.
     private let revisions = ObservedMap<String, UInt64>()
+    /// Where a look says whose sidebar row changed. The shared ``StatusMapping``'s store is made before the app is:
+    /// the app sets this once (``StatusMapping/rows``).
+    @ObservationIgnored public var rows: WorkspaceRowChanges
 
-    public init() {}
+    public init(rows: WorkspaceRowChanges) { self.rows = rows }
+
+    #if DEBUG
+    /// A store whose row changes nobody hears (tests).
+    public convenience init() { self.init(rows: WorkspaceRowChanges()) }
+    #endif
 
     /// Reports whose exact state has not been seen in `workspace`.
     public func visible(_ reports: [StatusReport], workspaceID: String?) -> [StatusReport] {
@@ -32,7 +41,8 @@ public final class SidebarStatusSeenStore {
     /// Marks the current row's reports as seen: every symbol is read on sight, as the blue dot
     /// is (Leo: "all these symbols, they need to be treated the same as the blue dot."). A changed
     /// report remains visible because its state, label, source, or update time changes its identity.
-    /// The kept set is the current one, so reports that went away are forgotten.
+    /// The kept set is the current one, so reports that went away are forgotten. The one write of the seen
+    /// reports: it names `workspaceID` when its row hides a report it showed.
     @discardableResult
     public func markSeen(_ reports: [StatusReport], workspaceID: String) -> Bool {
         let current = Set(reports.filter { $0.state.isVisible && !Self.isLive($0.state) })
@@ -42,6 +52,7 @@ public final class SidebarStatusSeenStore {
         // Forgetting reports that went away hides nothing new: no row needs to redraw.
         guard !current.isSubset(of: old) else { return false }
         revisions[workspaceID] = (revisions[workspaceID] ?? 0) &+ 1
+        rows.changed(workspaceID)
         return true
     }
 
