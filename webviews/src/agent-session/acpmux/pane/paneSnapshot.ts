@@ -90,6 +90,7 @@ import type { ComposerHandle, ComposerWake } from "../Composer";
 import { composerReadback, takeExternalInto } from "../composer/externalAttach";
 import type { FolderContinuation } from "../folderContinuation";
 import type { ComposerAttachment } from "../attachments";
+import { seedAdoption } from "../newtab/seedAdoption";
 import { PICKER_LABELS } from "../composerPickerModel";
 import { openComposerControl } from "../composerControls";
 import { openPicker } from "../pickerOpeners";
@@ -2072,6 +2073,83 @@ export function paneSnapshotEffect({
         textTurn: (owner, gesture) =>
           send(CONTINUE_PROMPT, [], undefined, false, gesture.promptId, owner, false, undefined, gesture),
       });
+      // A new chat's seeded start: the prompt that goes by itself, the harness and model the chat starts
+      // on. The connect runs it with its handshake's seed; a prewarmed page that a new chat adopted after
+      // its handshake runs it with the seed its adopt event carried (`chat.seed`, newtab/seedAdoption.ts).
+      let seededStartRan = false;
+      const startSeeded = async (seeded: { peer?: string; cwd?: string; sessionId?: string }) => {
+        seededStartRan = true;
+        // Onboarding's first task runs once without a Send press. If the chat cannot start, the
+        // prompt waits in the composer.
+        const prompt = pendingPrompt;
+        const attachments = pendingAttachments ?? [];
+        // A seeded prompt naming `@computer-use` while Computer Use is not ready on this Mac (or for
+        // a chat on another machine, which has none) waits in the composer and the chat says why
+        // (CMUX-682). Native New Tab and palette prompts seed ones that would otherwise go by themselves.
+        const heldForComputerUse =
+          !!prompt &&
+          holdsForComputerUseSetupRef.current(
+            prompt,
+            false,
+            seeded.peer || client.startsOnSend ? "machine" : "here",
+            false,
+          );
+        if (heldForComputerUse) restorePrompt(prompt, attachments);
+        const hasPrompt = !heldForComputerUse && Boolean(prompt || attachments.length);
+        const harness = pendingHarness;
+        const model = pendingModel;
+        // The picker's effort with its model (a Cloud start), held under its kind's id (heldOptions.ts).
+        const options = pendingEffort ? { [HELD_EFFORT_ID]: pendingEffort } : undefined;
+        const ticket = pendingTicket;
+        pendingPrompt = undefined;
+        pendingAttachments = undefined;
+        pendingHarness = undefined;
+        pendingModel = undefined;
+        pendingEffort = undefined;
+        pendingTicket = undefined;
+        // The seeded prompt goes with its ticket, under the ticket's promptId.
+        if (hasPrompt && ticket) heldPrompt.keep(ticket);
+        // A chat seeded with an agent starts on it, the prompt queued on the switch; a failed switch
+        // hands it back to the composer.
+        if (seeded.peer && !seeded.sessionId && !client.attachedSession() && !client.adopted) {
+          // The Environment picker's action owns peer creation and persistence; an explicit host uses
+          // it too, with no second session/new handler.
+          await window.cmuxAcpmuxActions!["chat.new"]!({
+            peer: seeded.peer,
+            cwd: seeded.cwd,
+            harness,
+            model,
+          }).catch((error: unknown) => {
+            // The handshake succeeded. A rejected folder/model is a creation failure on this connection,
+            // not a reason to reconnect and repeat session/new forever.
+            console.warn("agent pane: the new chat on the machine did not start", error);
+            if (!cancelled && directClient.current === client)
+              // retry-prompt-ok: starting a chat again makes a new session.
+              client.notice(knownRefusalText(error) ?? translate("chat.newFailed"));
+          });
+        } else if (harness && hasPrompt) {
+          void harnessSwitch.switchTo(harness, seeded.cwd, {
+            model,
+            ...(options ? { options } : {}),
+          });
+          void send(prompt ?? "", attachments, undefined, false, ticket?.promptId, undefined, true).catch(
+            () => undefined,
+          );
+        } else if (hasPrompt)
+          void send(prompt ?? "", attachments, undefined, false, ticket?.promptId, undefined, true).catch(
+            (error: unknown) => {
+              if (!isTrustRefusal(error)) restorePrompt(prompt ?? "", attachments);
+            },
+          );
+        // A new chat seeded with the harness/model starts on them with the first Send; no session opens before that.
+        // A model-only seed stays sessionless until the first Send; AcpmuxDirectClient retains
+        // it in its host config and ensureSession() carries it into session/new.
+        else if (harness && !client.adopted && client.startsOnSend)
+          void harnessSwitch.switchTo(harness, seeded.cwd, {
+            model,
+            ...(options ? { options } : {}),
+          });
+      };
       window.cmuxAcpmuxActions = {
         // In-page only: `accepted`: the composer holds the prompt until acpmux takes it.
         // `fromTrust`: a trust-held prompt, with its id and ticket.
@@ -2258,6 +2336,24 @@ export function paneSnapshotEffect({
           }
           const ids = Array.isArray(sessionIds) ? sessionIds : [sessionId];
           for (const id of ids) if (id) client.prefetch(String(id));
+        },
+        // The host's spare page taking a new chat's seed after its handshake (AgentPaneSeedAdopter.swift):
+        // the client starts the chat as if handshaken with it. Before the connect's own seeded start ran
+        // (an adoption that came while connecting), that start takes it.
+        "chat.seed": async (params) => {
+          const seed = seedAdoption(params);
+          if (!seed) return undefined;
+          newTabStartGeneration.current += 1;
+          harnessSwitch.cancel();
+          client.seedNewChat(seed);
+          pendingPrompt = seed.prompt ?? pendingPrompt;
+          pendingAttachments = seed.promptAttachments ?? pendingAttachments;
+          pendingTicket = seed.promptTicket ?? pendingTicket;
+          pendingHarness = seed.harness ?? pendingHarness;
+          pendingModel = seed.model ?? pendingModel;
+          pendingEffort = seed.effort ?? pendingEffort;
+          if (seededStartRan) await startSeeded(seed.cwd ? { cwd: seed.cwd } : {});
+          return true;
         },
         // The host's spare page taking a tab's chat (adoptSession): opened as a pick is.
         "chat.adopt": async ({ sessionId }) => {
@@ -3267,76 +3363,7 @@ export function paneSnapshotEffect({
       else if (client.rebound) void persistSession(client.rebound);
       // A `#turn-<turnId>` link that opened this tab: scroll once the turn's row renders.
       if (typeof host.revealTurn === "string") revealRef.current(host.revealTurn);
-      // Onboarding's first task runs once without a Send press. If the chat cannot start, the
-      // prompt waits in the composer.
-      const prompt = pendingPrompt;
-      const attachments = pendingAttachments ?? [];
-      // A seeded prompt naming `@computer-use` while Computer Use is not ready on this Mac (or for
-      // a chat on another machine, which has none) waits in the composer and the chat says why
-      // (CMUX-682). Native New Tab and palette prompts seed ones that would otherwise go by themselves.
-      const heldForComputerUse =
-        !!prompt &&
-        holdsForComputerUseSetupRef.current(
-          prompt,
-          false,
-          host.peer || client.startsOnSend ? "machine" : "here",
-          false,
-        );
-      if (heldForComputerUse) restorePrompt(prompt, attachments);
-      const hasPrompt = !heldForComputerUse && Boolean(prompt || attachments.length);
-      const harness = pendingHarness;
-      const model = pendingModel;
-      // The picker's effort with its model (a Cloud start), held under its kind's id (heldOptions.ts).
-      const options = pendingEffort ? { [HELD_EFFORT_ID]: pendingEffort } : undefined;
-      const ticket = pendingTicket;
-      pendingPrompt = undefined;
-      pendingAttachments = undefined;
-      pendingHarness = undefined;
-      pendingModel = undefined;
-      pendingEffort = undefined;
-      pendingTicket = undefined;
-      // The seeded prompt goes with its ticket, under the ticket's promptId.
-      if (hasPrompt && ticket) heldPrompt.keep(ticket);
-      // A chat seeded with an agent starts on it, the prompt queued on the switch; a failed switch
-      // hands it back to the composer.
-      if (host.peer && !host.sessionId && !client.attachedSession() && !client.adopted) {
-        // The Environment picker's action owns peer creation and persistence; an explicit host uses
-        // it too, with no second session/new handler.
-        await window.cmuxAcpmuxActions["chat.new"]!({
-          peer: host.peer,
-          cwd: host.cwd,
-          harness,
-          model,
-        }).catch((error: unknown) => {
-          // The handshake succeeded. A rejected folder/model is a creation failure on this connection,
-          // not a reason to reconnect and repeat session/new forever.
-          console.warn("agent pane: the new chat on the machine did not start", error);
-          if (!cancelled && directClient.current === client)
-            // retry-prompt-ok: starting a chat again makes a new session.
-            client.notice(knownRefusalText(error) ?? translate("chat.newFailed"));
-        });
-      } else if (harness && hasPrompt) {
-        void harnessSwitch.switchTo(harness, host.cwd, {
-          model,
-          ...(options ? { options } : {}),
-        });
-        void send(prompt ?? "", attachments, undefined, false, ticket?.promptId, undefined, true).catch(
-          () => undefined,
-        );
-      } else if (hasPrompt)
-        void send(prompt ?? "", attachments, undefined, false, ticket?.promptId, undefined, true).catch(
-          (error: unknown) => {
-            if (!isTrustRefusal(error)) restorePrompt(prompt ?? "", attachments);
-          },
-        );
-      // A new chat seeded with the harness/model starts on them with the first Send; no session opens before that.
-      // A model-only seed stays sessionless until the first Send; AcpmuxDirectClient retains
-      // it in its host config and ensureSession() carries it into session/new.
-      else if (harness && !client.adopted && client.startsOnSend)
-        void harnessSwitch.switchTo(harness, host.cwd, {
-          model,
-          ...(options ? { options } : {}),
-        });
+      await startSeeded(host);
     } catch (error) {
       if (!cancelled && !onboardingPinned) {
         acpWire.lifecycle("handshake failed", { message: String(error) });
