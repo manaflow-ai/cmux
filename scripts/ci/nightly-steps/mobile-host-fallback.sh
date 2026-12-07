@@ -14,7 +14,7 @@
 set -euo pipefail
 [[ $# -eq 2 ]] || { echo "usage: $0 ARCHS OUT" >&2; exit 2; }
 archs="$1"; out="$2"
-arch_key="$(tr ' ' '\n' <<<"$archs" | sed '/^$/d' | sort -u | paste -sd- -)"
+arch_key="$(tr ' ' '\n' < <(printf '%s\n' "$archs") | sed '/^$/d' | sort -u | paste -sd- -)"
 mkdir -p "$(dirname "$out")"
 
 has_archs() {

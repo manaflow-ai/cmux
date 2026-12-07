@@ -775,7 +775,7 @@ jobs:
     needs: [target, rust]
     # After the rust job: skipped when the change has no rust layer.
     if: ${{ (!cancelled() && inputs.look_result == '' && needs.target.outputs.ok == 'true' && (needs.rust.result == 'success' || needs.rust.result == 'skipped')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
     permissions: {}
     steps:
@@ -966,7 +966,8 @@ jobs:
           url="$(sed -n 's/^url=//p' "$RUNNER_TEMP/result.out")"
           reason="$(sed -n 's/^reason=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"
           echo "hot verify: the fleet's look: $reason" | tee -a "$GITHUB_STEP_SUMMARY"
-          { echo "url=$url"; [[ -n "$url" ]] && echo "tar=true" || echo "tar=false"; echo "reason=$reason"; } >> "$GITHUB_OUTPUT"
+          { echo "url=$url"; [[ -n "$url" ]] && echo "tar=true" || echo "tar=false"; echo "reason=$reason"
+            echo "lost=$(sed -n 's/^lost=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"; } >> "$GITHUB_OUTPUT"
       # The fleet step's out.tar, from the fleet artifact store's signed link (the controller's look_result): data
       # from a fleet worker, unpacked and checked below before anything is published.
       - name: Download the look's out.tar
@@ -1033,8 +1034,15 @@ jobs:
           LAYERS: ${{ inputs.layers }}
           EVENT_AT: ${{ inputs.event_at }}
           KIND: ${{ inputs.kind }}
+          LOST: ${{ steps.result.outputs.lost }}
         run: |
           set -uo pipefail
+          # A look lost at the controller's 3 h queue bound gets no second look: its pool was full for 3 h and a second
+          # look queues behind the same backlog (2026-11-25 10Z: 211 looks queued, 40 of 64 runs red, job 139144453097).
+          if [[ "${LOST:-}" == queue ]]; then
+            echo "hot verify: no fleet Mac took the look within the queue bound; no second look for ${HEAD_SHA:0:12} (the next head's look, or the merge commit's, still runs)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # gh is gh_budget_wait.sh (a rate limit waits for its reset). An HTTP 500 from the dispatch API ended this
           # step red twice in 13 sampled reds on 2026-11-25 (runs 45709542537, 45710724221), green on a rerun: a
           # failure that is not a rate limit is tried again, at most 3 tries, 20 s doubling.
@@ -1108,8 +1116,10 @@ jobs:
             # reads a .txt line by line); a hit there withholds every file.
             if python3 scripts/ci/pr_media_privacy.py check --path-prefix "$PR" "$hv/text/hv-text.txt"; then
               if compgen -G "$hv/media/*" >/dev/null; then
-                if python3 scripts/pr-media.py --pr "$PR" --repo "$GITHUB_REPOSITORY" --force "$hv/media"; then
-                  uploaded=(--uploaded)
+                # Its output names each file it put up: a gif it could not make is left out, and so is its link.
+                if python3 scripts/pr-media.py --pr "$PR" --repo "$GITHUB_REPOSITORY" --force "$hv/media" \
+                    | tee "$hv/pr-media.out"; then
+                  uploaded=(--uploaded --uploaded-log "$hv/pr-media.out")
                 else
                   echo "::warning title=hot verify::pr-media refused or failed the upload; the comment carries no shots"
                 fi

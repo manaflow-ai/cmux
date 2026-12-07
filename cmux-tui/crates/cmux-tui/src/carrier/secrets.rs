@@ -19,8 +19,10 @@
 //! - `{"op": "use-github-login"}`: this Mac's own `gh` login for github.com,
 //!   read here from gh (`gh auth token`, with every GitHub token variable
 //!   removed from its env so only gh's own keyring or hosts file answers),
-//!   never passed in by the app; the answer names its `login`.
-//!   No gh login here: `error_code` `no_gh_login`.
+//!   never passed in by the app; the answer names its `login`. With no gh
+//!   login, the GitHub token git itself keeps for github.com, once GitHub
+//!   accepted it (`git_login.rs`, cmux#73991).
+//!   Neither here: `error_code` `no_gh_login`.
 //! - `{"op": "replace-git-host-token", "host": H, "token"?: T}`: a token the
 //!   app holds for host `H`; without `token`, the machine's token for `H` is
 //!   removed (`forget`).
@@ -251,8 +253,28 @@ fn gh_line(args: &[&str]) -> Option<Zeroizing<String>> {
     (!line.is_empty()).then(|| Zeroizing::new(line.to_owned()))
 }
 
-/// This Mac's own gh login for github.com: its token and its login name.
+/// This Mac's own GitHub login for github.com: its token and its login name.
+/// gh's login first; with none, the token git itself keeps for github.com,
+/// once GitHub accepted it (`git_login`, cmux#73991).
 fn own_github_login() -> Option<(Zeroizing<String>, Option<String>)> {
+    own_github_login_with(gh_github_login, super::git_login::login_here)
+}
+
+/// [`own_github_login`] with its two sources given, for tests.
+pub(super) fn own_github_login_with(
+    gh: impl FnOnce() -> Option<(Zeroizing<String>, Option<String>)>,
+    git: impl FnOnce() -> Option<(super::github_login_sync::Local, Zeroizing<String>)>,
+) -> Option<(Zeroizing<String>, Option<String>)> {
+    if let Some(login) = gh() {
+        return Some(login);
+    }
+    let (local, token) = git()?;
+    let super::github_login_sync::Local::Valid { login, .. } = local else { return None };
+    Some((token, Some(login)))
+}
+
+/// This Mac's gh login for github.com: its token and its login name.
+fn gh_github_login() -> Option<(Zeroizing<String>, Option<String>)> {
     let token = gh_line(&["auth", "token", "--hostname", GITHUB_HOST])?;
     if !cmux_remote::secrets::files::is_git_host_token(&token) {
         return None;
@@ -391,6 +413,28 @@ fn ready_for(machine: &str, op: Op) -> Result<(Ready, Option<Sync>), Value> {
     Ok((ready, Some(Sync { step: prepared.step, carried: prepared.carried })))
 }
 
+/// `op` and its step once the dial named the person's role on the machine
+/// ([`super::github_login_carry::for_role`]): on a teammate's machine a
+/// `sync-github-login` carry turns into a forget. Every other op is kept.
+fn for_role(op: Ready, sync: Option<Sync>, vmk: Option<contract::Vmk>) -> (Ready, Option<Sync>) {
+    let Some(Sync { step, carried }) = sync else { return (op, None) };
+    let Ready::GitHost { host, token, login } = op else {
+        return (op, Some(Sync { step, carried }));
+    };
+    let prepared = super::github_login_carry::Prepared { step, token, login, carried };
+    let prepared = super::github_login_carry::for_role(prepared, vmk);
+    let op = Ready::GitHost { host, token: prepared.token, login: prepared.login };
+    (op, Some(Sync { step: prepared.step, carried: prepared.carried }))
+}
+
+/// `use-github-login` on a teammate's machine (the grant's `vmk` is `team`):
+/// refused with `shared_machine` before anything is sealed, so a person's own
+/// login (gh's or git's) never lands where every member runs as one user.
+/// `sync-github-login` turns into a forget there instead (`for_role`).
+fn shared_machine_refusal(own_login: bool, vmk: Option<contract::Vmk>) -> Option<Value> {
+    (own_login && vmk == Some(contract::Vmk::Team)).then(|| failure("shared_machine", None, false))
+}
+
 /// Seal `op` to `daemon_key` for `machine`.
 fn sealed(daemon_key: &[u8; 32], machine: &str, op: Ready) -> Result<WorkspaceRequest, Value> {
     match op {
@@ -440,6 +484,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(request) => request,
         Err(line) => return print(&line),
     };
+    let own_login = matches!(request.op, Op::UseGithubLogin {});
     let (op, sync) = match ready_for(&args.machine, request.op) {
         Ok(ready) => ready,
         Err(line) => return print(&line),
@@ -463,8 +508,15 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(source) => Arc::new(source),
         Err(failure) => return dial_failed(&failure),
     };
-    let identity = match noise_key::device_identity() {
-        Ok(identity) => identity,
+    // Sealed to the machine daemon's key, never to this one: a dial key of
+    // its own serves as well (`noise_key::dial_identity`).
+    let identity = match noise_key::dial_identity() {
+        Ok((identity, why)) => {
+            if let Some(why) = why {
+                eprintln!("cmux carrier: dialing with a key for this session only: {why}");
+            }
+            identity
+        }
         Err(why) => return dial_failed(&Failure::fatal(contract::Step::Handshake, why)),
     };
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread().enable_all().build() else {
@@ -494,13 +546,19 @@ pub(super) fn run(args: &[String]) -> i32 {
         let dialed = match client::dial(&plan).await {
             Ok(dialed) => dialed,
             Err(failure) => {
-                return self::failure(failure.step.error_code(), None, failure.retryable);
+                return (self::failure(failure.step.error_code(), None, failure.retryable), sync);
             }
         };
+        // A teammate's machine (the grant's `vmk`): never this person's login.
+        if let Some(refused) = shared_machine_refusal(own_login, dialed.vmk) {
+            return (refused, sync);
+        }
+        let (op, sync) = for_role(op, sync, dialed.vmk);
         // The exchange and the shutdown stay inside the same deadline.
-        exchange(dialed, &machine, op, plan.deadline).await
+        (exchange(dialed, &machine, op, plan.deadline).await, sync)
     });
     runtime.shutdown_timeout(super::STDIO_SHUTDOWN_TIMEOUT);
+    let (line, sync) = line;
     let line = match sync {
         Some(Sync { step, carried }) => {
             let dir = super::github_login_carry::records_dir();

@@ -652,6 +652,71 @@ async fn timed_out_credential_command_reports_its_stderr_length() {
     assert!(message.ends_with("timed out after 200 ms; stderr: 19 bytes"), "{message}");
 }
 
+/// A client ticket command whose answer comes only when the test writes it:
+/// `cat` of a FIFO, a slow peer on tokio's paused clock. The writer is a
+/// blocking task, which keeps the clock from moving on its own (tokio holds
+/// auto-advance while one runs) until `done` is sent: only `advance` moves it.
+#[cfg(unix)]
+fn fifo_ticket_command() -> (
+    tempfile::TempDir,
+    RelayCredentialSource,
+    std::sync::mpsc::Sender<Option<&'static str>>,
+    std::sync::mpsc::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("ticket");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let source = RelayCredentialSource::command("/bin/cat", [fifo.as_os_str().to_owned()]);
+    let (answer_tx, answer_rx) = std::sync::mpsc::channel::<Option<&'static str>>();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let writer = tokio::task::spawn_blocking(move || {
+        if let Ok(Some(answer)) = answer_rx.recv() {
+            std::fs::write(&fifo, answer).unwrap();
+        }
+        let _ = done_rx.recv();
+    });
+    (dir, source, answer_tx, done_tx, writer)
+}
+
+/// A client's ticket command that answers 12 s in (a busy machine, a slow
+/// service) is used: it was killed at a fixed 10 s and asked again from
+/// scratch, so a slow answer never came. No real time passes.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_client_ticket_command_answering_after_10_s_is_used() {
+    let (_dir, source, answer, done, writer) = fifo_ticket_command();
+    let started = Instant::now();
+    let fetch = tokio::spawn(async move { source.fetch().await });
+    // The fetch starts its command and its timeout before the clock moves.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::advance(Duration::from_secs(12)).await;
+    answer.send(Some("slow-ticket\n")).unwrap();
+    let credential = fetch.await.unwrap().unwrap();
+    assert_eq!(credential.expose(), "slow-ticket");
+    assert!(started.elapsed() >= Duration::from_secs(12), "{:?}", started.elapsed());
+    done.send(()).unwrap();
+    writer.await.unwrap();
+}
+
+/// A client's ticket command that never answers still ends, at its bound.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_hung_client_ticket_command_still_ends() {
+    let (_dir, source, answer, done, writer) = fifo_ticket_command();
+    let fetch = tokio::spawn(async move { source.fetch().await });
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::advance(DAEMON_TICKET_COMMAND_TIMEOUT).await;
+    let message = fetch.await.unwrap().unwrap_err().to_string();
+    assert!(message.contains("timed out after 35000 ms"), "{message}");
+    drop(answer);
+    done.send(()).unwrap();
+    writer.await.unwrap();
+}
 #[cfg(unix)]
 #[tokio::test]
 async fn background_registration_retries_a_failing_ticket_command_until_shutdown() {
@@ -2023,7 +2088,7 @@ fn early_request(address: std::net::SocketAddr) -> ConnectRequest {
 }
 
 /// A registration's config as its loop holds it: the endpoint already the WebSocket URL.
-fn standby_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
+pub(super) fn standby_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
     RelayDaemonConfig {
         endpoint: Url::parse(&format!("ws://{address}/v1/relay")).unwrap(),
         slot: "standby-slot".into(),
@@ -2069,7 +2134,7 @@ async fn a_standby_waits_registered_and_becomes_the_circuit_the_relay_pairs() {
         );
         // Pair one; the others stay registered and unpaired.
         let mut socket = waiting.remove(0);
-        send_test_control(&mut socket, &RelayControl::Ping { nonce: 9 }).await;
+        send_test_control(&mut socket, &RelayControl::Ping { nonce: 9, pausing: false }).await;
         assert!(matches!(receive_test_control(&mut socket).await, RelayControl::Pong { nonce: 9 }));
         send_test_control(
             &mut socket,
@@ -2550,4 +2615,66 @@ fn a_refused_ticket_or_grant_is_retryable_and_names_its_code() {
     let terminal = relay_rejection("invalid-connect");
     assert!(!terminal.is_retryable_carrier_failure());
     assert!(terminal.to_string().contains("(relay code invalid-connect)"), "{terminal}");
+}
+
+#[test]
+fn relay_close_words_name_the_code_and_a_clean_reason() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    assert_eq!(relay_close_words(None), "the relay closed the circuit with no close code");
+    let empty = CloseFrame { code: CloseCode::Away, reason: "".into() };
+    assert_eq!(relay_close_words(Some(&empty)), "the relay closed the circuit (close 1001)");
+    let noisy = CloseFrame {
+        code: CloseCode::Error,
+        reason: format!("peer\n\u{7}gone{}", "x".repeat(400)).into(),
+    };
+    let words = relay_close_words(Some(&noisy));
+    assert!(words.starts_with("the relay closed the circuit (close 1011: peergone"), "{words}");
+    assert!(!words.contains('\n') && !words.contains('\u{7}'), "{words}");
+    assert!(words.len() < 200, "reason was not bounded: {words}");
+}
+
+// Every session-move page dial that failed since 19:09Z said only
+// "link closed during handshake": the relay's close code and reason were dropped, so nobody
+// could tell a relay-side close from the source dropping the link. The link keeps them now,
+// and the handshake error carries them (keeping the prefix the carrier contract matches).
+#[tokio::test]
+async fn relay_circuit_close_frame_reaches_the_handshake_error() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        socket
+            .close(Some(CloseFrame {
+                code: CloseCode::Error,
+                reason: "circuit peer disconnected".into(),
+            }))
+            .await
+            .unwrap();
+        while socket.next().await.is_some() {}
+    });
+    let socket =
+        match connect_relay_socket_once(&endpoint, None, 1 << 16, &RelayTls::default()).await {
+            Ok(socket) => socket,
+            Err(_) => panic!("relay WebSocket dial failed"),
+        };
+    let link =
+        RelayCircuitLink::new_with_framing("test", 1 << 16, RelayCircuitFraming::Single, socket);
+    assert_eq!(link.closed_by(), None);
+    assert!(link.receive().await.unwrap().is_none(), "a Close frame ends the link");
+    let who = link.closed_by().expect("the relay's close was not kept");
+    assert!(who.contains("close 1011: circuit peer disconnected"), "{who}");
+
+    let error = crate::crypto::CryptoError::UnexpectedEof { closed_by: Some(who) };
+    let text = error.to_string();
+    assert!(
+        text.starts_with("link closed during handshake: the relay closed the circuit"),
+        "{text}"
+    );
+    server.await.unwrap();
 }

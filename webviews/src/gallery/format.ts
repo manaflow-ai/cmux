@@ -23,12 +23,13 @@ import type { MockOptions } from "../pages/settings/mockProvider";
 import type { MockEndpoint } from "../pages/settings/mockAgents";
 import type { BranchPickerGroup } from "../diff/generated/protocol";
 import type { SourceOption } from "../toolbar-model";
+import type { CloudEnvironment } from "../pages/cloud/environmentModel";
+import type { CloudEnvironmentsState } from "../pages/settings/ops";
 import type {
   AccountsState,
   AgentsState,
   ChannelSwitch,
   ChannelsState,
-  CloudEnvironmentsState,
   DevicesState,
   HarnessesState,
   HostLists,
@@ -60,9 +61,13 @@ export type SettingsPageVariant = VariantBase & {
   options?: MockOptions;
   host?: Partial<HostLists>;
   accounts?: AccountsState;
-  environments?: CloudEnvironmentsState;
-  /** The first `reads` environment refreshes find the list unread (`environments` as given); the next serves `then`. */
+  /** Settings > Projects & Setup: the account's Cloud environments the platform lists. */
+  environments?: CloudEnvironment[];
+  /** Settings > Cloud > Default Image: the old `cmux.settings.environments.state` the Default Image editor reads. */
+  legacyEnvironments?: CloudEnvironmentsState;
+  /** The first `reads` legacy refreshes find the list unread (`legacyEnvironments` as given); the next serves `then`. */
   environmentsLate?: { reads: number; then: CloudEnvironmentsState };
+  /** Settings > Privacy and Security > Shared Links fixture state; default the mock's shares. */
   sharedLinks?: SharesState;
   library?: LibraryListing;
   /** The CLI refuses every library change with this text (a preview is open). */

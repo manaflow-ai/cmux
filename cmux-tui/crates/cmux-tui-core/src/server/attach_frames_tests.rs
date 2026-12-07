@@ -10,11 +10,12 @@ use serde_json::{Value, json};
 
 use super::tests::captured_writer;
 use super::{
-    BoundedOutbound, ClientTransport, Command, MessageWriter, disconnect_client, handle_command,
-    write_line_outbound_item,
+    BoundedOutbound, ClientTransport, Command, ConnectionSurfaceScheduler, MessageWriter,
+    disconnect_client, handle_command, handle_connection_frame, write_line_outbound_item,
 };
 use crate::panic_free::RecoverPoison;
 use crate::{Mux, Surface, SurfaceOptions};
+use cmux_link::token::VmKind;
 
 const FRAMES: &str = "attach-frames-v1";
 
@@ -311,6 +312,57 @@ fn only_a_local_unix_connection_negotiates_frames() {
             transport.as_str()
         );
         disconnect_client(&mux, viewer.client, false);
+    }
+    mux.shutdown();
+}
+
+#[test]
+fn carrier_role_and_owner_phone_unix_connections_never_negotiate_frames() {
+    let (mux, _surface) = quiet_surface("attach-frames-carrier-stamped");
+    let scheduler =
+        Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
+    let stamps = [
+        cmux_link::carrier_role::line(Some(VmKind::Owner)),
+        cmux_link::carrier_role::line(Some(VmKind::Team)),
+        cmux_link::carrier_role::line(None),
+        cmux_link::owner_phone::line("install-phone"),
+    ];
+    for stamp in &stamps {
+        // Stamped before set-client-info (the real `cmux-remote` MuxControl order).
+        let viewer = connect(&mux, ClientTransport::Unix, &[]);
+        handle_connection_frame(
+            &mux,
+            viewer.client,
+            ClientTransport::Unix,
+            stamp,
+            &viewer.writer,
+            &scheduler,
+        );
+        mux.control_clients()
+            .set_info(viewer.client, Some("carrier".into()), None, Some(vec![FRAMES.into()]))
+            .unwrap();
+        assert!(
+            !mux.control_clients().supports_capability(viewer.client, FRAMES),
+            "stamp before set-client-info must refuse {FRAMES}: {stamp}"
+        );
+        disconnect_client(&mux, viewer.client, false);
+
+        // Stamped after set-client-info: strips the already-negotiated capability.
+        let late = connect(&mux, ClientTransport::Unix, &[FRAMES]);
+        assert!(mux.control_clients().supports_capability(late.client, FRAMES));
+        handle_connection_frame(
+            &mux,
+            late.client,
+            ClientTransport::Unix,
+            stamp,
+            &late.writer,
+            &scheduler,
+        );
+        assert!(
+            !mux.control_clients().supports_capability(late.client, FRAMES),
+            "stamp after set-client-info must strip {FRAMES}: {stamp}"
+        );
+        disconnect_client(&mux, late.client, false);
     }
     mux.shutdown();
 }

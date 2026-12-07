@@ -421,6 +421,8 @@ async fn a_model_probe_runs_its_agent_outside_the_home_folder() {
     let hub = Hub::new(cfg, store);
     hub.begin_startup(false);
     hub.finish_startup().await;
+    // A background probe waits for the lists' first read (or the startup bound): read them.
+    hub.models_catalog().await;
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     let mut cwd = String::new();
     while cwd.is_empty() && std::time::Instant::now() < deadline {
@@ -476,6 +478,8 @@ async fn the_model_probes_start_only_the_listed_harnesses() {
     hub.set_probe_only(Some(["used".to_owned()].into()));
     hub.begin_startup(false);
     hub.finish_startup().await;
+    // A background probe waits for the lists' first read (or the startup bound): read them.
+    hub.models_catalog().await;
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while !report("used").exists() && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -658,8 +662,8 @@ fn start_waits(hub: &Hub, name: &str) -> usize {
         .count()
 }
 
-/// Leo, 2026-10-31: "I TSHOULDN'T FUCKING MATTER IF MY COMPUTER IS LOADED" / "I SHOULD BE ALWAYS
-/// ABLE TO SATRT NEW FUCKGN CHATS". On a host at load ~390 the person's new chats failed with "no
+/// Leo, 2026-10-31: "I tshouldn't matter if my computer is loaded" / "I should be always
+/// able to satrt new chats". On a host at load ~390 the person's new chats failed with "no
 /// harness session within 90s". The person's start has no deadline: past `agentStartTimeoutMs` it
 /// keeps waiting and says so (`agent_start_waiting`), and the chat starts once its agent answers.
 #[tokio::test]

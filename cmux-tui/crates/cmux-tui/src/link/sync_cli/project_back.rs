@@ -1,33 +1,14 @@
-//! Bring Back over a projected folder (RFD 0007; Leo: "each chat gets its own copy-on-write layer
-//! over the projection so nothing touches the person's files until it comes back"). What the
-//! agent wrote sits in the projection's upper layer on the machine; this brings it here in
-//! O(edits):
+//! Bring Back over a projected folder (RFD 0007): edits live in the upper layer on the machine
+//! and return in O(edits):
+//! 1. List upper layer & whiteouts (`projection.layer`), pruning cache/build folders.
+//! 2. Compare Mac stats against the starting manifest ([`record_snapshot`]), planning writes,
+//!    deletes, mode changes, and conflicts while leaving git-ignored paths on the machine.
+//! 3. Fetch only needed files in bounded batches (`projection.files`) and plan `.git` three-way.
+//! 4. Apply in one verified transaction (`place`), writing conflicts beside Mac files.
+//! 5. Free the machine projection (`projection.brought_back` / `projection.drop`) and stop this
+//!    machine's helper server.
 //!
-//! 1. the machine's listing of the upper layer and whiteouts (`projection.layer`, no bytes),
-//!    with the dependency, cache and build folders the agent made (`node_modules`, a Cargo
-//!    `target`) counted, not listed: they stay on the machine (`kept_on_machine` in the summary);
-//! 2. this Mac's stat of each path they touch, against the manifest the session started from
-//!    (kept here by `serve`, [`record`]), planned by [`cmux_projection::way_back::plan`]: writes,
-//!    deletes, mode changes and named conflicts. New paths this Mac's git ignores stay there;
-//! 3. only the files the plan writes or names come over (`projection.files`, in batches of
-//!    bounded paths and bytes), and the upper's
-//!    `.git` files of each repository go through the HEAD and index three-way
-//!    ([`super::git_back::plan_from_layer`]), never copied as files;
-//! 4. one transaction here ([`super::place`]): every file replaced or deleted is checked to be
-//!    still the one planned (its SHA-256 taken at plan time), and any failure puts back what
-//!    changed. A conflict's machine version is written beside this Mac's file
-//!    (`NAME.cmux-sync-conflict`, [`super::merge::write_conflict`]); this Mac's is never replaced.
-//!    A git conflict stops everything before a file changes.
-//! 5. Only once all of that applied does the machine free the projection: brought back at the
-//!    mark it read (`projection.brought_back`; `projection.drop` on a machine whose listing has no
-//!    mark): unmount, delete the upper layer and cache. This Mac then stops the folder's server.
-//!    An upper layer the agent wrote to since it was read stays on the machine, mounted again on
-//!    the next dial (`edited_since` in the summary), and so does this Mac's record of it.
-//!
-//! ```text
-//! cmux link project back --socket S --at REMOTE FOLDER [--keep]
-//! cmux link project release --socket S --at REMOTE FOLDER [--why archived|deleted]
-//! ```
+//! `cmux link project back|release --socket S --at REMOTE FOLDER [--keep|--why archived|deleted]`
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader, Read as _, Seek as _, Write as _};
@@ -51,18 +32,35 @@ use super::{Back, git_back, merge, names};
 
 /// How long a Bring Back dial waits for the machine's answer line.
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
+/// The pauses before Bring Back asks again when the machine gave no answer at all (its link not up
+/// yet, or closed without a word while the machine wakes or restarts): about 15 s in all.
+const NO_ANSWER_PAUSES: &[Duration] = &[
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+/// Bring Back's reads (`projection.layer`, `projection.files`): asked again as well after one
+/// whole wait went unanswered, since the machine may take a read twice.
+const BRING_BACK_READ: Patience = Patience { pauses: NO_ANSWER_PAUSES, silent_again: 1 };
+/// Bring Back's marks (`projection.brought_back`, `projection.drop`, release, detach): never asked
+/// again after a whole wait, since the machine may have done it and only its answer was lost.
+const BRING_BACK_MARK: Patience = Patience { pauses: NO_ANSWER_PAUSES, silent_again: 0 };
+/// A dial asked once: every other caller of [`dial_answer_within`] has its own wait and retry.
+const ONCE: Patience = Patience { pauses: &[], silent_again: 0 };
 /// The name a folder is asked about by in `git check-ignore` (never made).
 const PROBE: &str = ".cmux-ignore-probe";
 /// The largest single file Bring Back takes.
 const MAX_FILE: u64 = 64 * 1024 * 1024 * 1024;
 
-/// What `serve` keeps for Bring Back: which folder a projection is, and its manifest beside it
-/// (`<name>.manifest`).
+/// What `serve` keeps for Bring Back: which folder a projection is, and its manifest beside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Recorded {
     pub name: String,
     pub remote: String,
     pub local: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 fn records_dir() -> anyhow::Result<PathBuf> {
@@ -71,23 +69,76 @@ fn records_dir() -> anyhow::Result<PathBuf> {
         .context("this Mac has no state folder")
 }
 
-/// Keeps projection `name`'s manifest (`encoded`) and folders for Bring Back.
-pub(crate) fn record(name: &str, remote: &str, local: &Path, encoded: &[u8]) -> anyhow::Result<()> {
+/// Keeps projection `name`'s manifest (`snapshot`) and folders for Bring Back.
+pub(super) fn record_snapshot(
+    machine: Option<&str>,
+    name: &str,
+    remote: &str,
+    local: &Path,
+    snapshot: &super::project::snapshot::Snapshot,
+) -> anyhow::Result<()> {
     let dir = records_dir()?;
     std::fs::create_dir_all(&dir)?;
-    let manifest = dir.join(format!("{name}.manifest"));
-    let temp = dir.join(format!(".{name}.manifest.{}", std::process::id()));
-    std::fs::write(&temp, encoded)?;
-    std::fs::rename(&temp, &manifest)?;
-    let recorded =
-        Recorded { name: name.to_owned(), remote: remote.to_owned(), local: local.to_path_buf() };
+    snapshot.copy_to(&dir.join(format!("{name}.manifest")))?;
+    let recorded = Recorded {
+        name: name.to_owned(),
+        remote: remote.to_owned(),
+        local: local.to_path_buf(),
+        machine: machine.filter(|id| !id.is_empty()).map(str::to_owned),
+    };
     std::fs::write(dir.join(format!("{name}.json")), serde_json::to_vec(&recorded)?)?;
     Ok(())
 }
 
-/// The projection recorded for `local` at `remote`, when that folder is projected.
-pub(crate) fn recorded(local: &Path, remote: &str) -> Option<Recorded> {
-    records_at(local, remote).ok()?.next()
+/// The projection recorded for `local` at `remote` on `socket`: prefers the live server for this
+/// machine, else the newest record of this machine ([`of_machine`]; any record only when the
+/// machine has no id).
+pub(crate) fn recorded(socket: &Path, local: &Path, remote: &str) -> Option<Recorded> {
+    let machine = super::project::machine_id(socket).filter(|id| !id.is_empty());
+    let serving = super::project::projected_at(machine.as_deref(), remote)
+        .filter(|on| std::fs::canonicalize(local).is_ok_and(|local| local == on.local))
+        .map(|on| super::project::chat_name(&on.chat));
+    let dir = records_dir().ok()?;
+    let mut found = of_machine(
+        records_at(local, remote).ok()?.collect(),
+        machine.as_deref(),
+        serving.as_deref(),
+    );
+    found.sort_by_key(|record| {
+        std::fs::metadata(dir.join(format!("{}.json", record.name)))
+            .and_then(|meta| meta.modified())
+            .ok()
+    });
+    pick(found, serving.as_deref())
+}
+
+/// Of one folder's RECORDS, the ones a Bring Back from `machine` may use: that machine's own, and the
+/// one its live server serves. Another machine's record, or one from before records named their
+/// machine, is a projection that machine had: Bring Back followed one left by an earlier move to a
+/// machine since deleted (the projected folder path is the same on every machine) and failed with
+/// "no projection chat-move-... here" on every try, though the chat had been copied, not projected
+/// (cloud-move-latency on cmux NIGHTLY b5b3ecb, 2026-12-04 09:4xZ). With no such record the pull
+/// is the copy's or the seed's. A machine with no id keeps every record, as before.
+fn of_machine(
+    records: Vec<Recorded>,
+    machine: Option<&str>,
+    serving: Option<&str>,
+) -> Vec<Recorded> {
+    let Some(id) = machine else { return records };
+    records
+        .into_iter()
+        .filter(|rec| rec.machine.as_deref() == Some(id) || serving == Some(rec.name.as_str()))
+        .collect()
+}
+
+/// Of one folder's RECORDS, oldest first: the one named SERVING, else the newest.
+fn pick(records: Vec<Recorded>, serving: Option<&str>) -> Option<Recorded> {
+    if let Some(serving) = serving
+        && let Some(record) = records.iter().find(|record| record.name == serving)
+    {
+        return Some(record.clone());
+    }
+    records.into_iter().next_back()
 }
 
 /// Every projection recorded on this Mac (none when it has no records).
@@ -159,7 +210,7 @@ pub(crate) fn back_command(args: &[String]) -> anyhow::Result<Value> {
     let socket = socket.context("--socket is required")?;
     let at = at.context("--at is required")?;
     let folder = folder.context("the folder is required")?;
-    let found = recorded(&folder, &at)
+    let found = recorded(&socket, &folder, &at)
         .with_context(|| format!("{} is not a projected folder at {at}", folder.display()))?;
     match bring_back(&socket, &found, keep) {
         Back::Done(summary) => Ok(summary),
@@ -195,12 +246,12 @@ pub(crate) fn release_command(args: &[String]) -> anyhow::Result<Value> {
     let socket = socket.context("--socket is required")?;
     let at = at.context("--at is required")?;
     let folder = folder.context("the folder is required")?;
-    let found = recorded(&folder, &at)
+    let found = recorded(&socket, &folder, &at)
         .with_context(|| format!("{} is not a projected folder at {at}", folder.display()))?;
     let line = json!({"cmd": "projection.release", "name": found.name, "why": why});
     match dial_answer(&socket, &line)? {
         Ok(answer) => {
-            let _ = super::project::stop_server(&found.remote);
+            let _ = super::project::stop_released_server(&socket, &found);
             forget(&found.name);
             Ok(json!({"ok": true, "released": true,
                       "freed_bytes": field(&answer, "/data/freed_bytes")}))
@@ -232,7 +283,15 @@ pub(crate) fn detach_command(args: &[String]) -> anyhow::Result<Value> {
     let socket = socket.context("--socket is required")?;
     let at = at.context("--at is required")?;
     let folder = folder.context("the folder is required")?;
-    let found = detach_record(records_at(&folder, &at)?, name.as_deref())
+    let mut candidates: Vec<Recorded> = records_at(&folder, &at)?.collect();
+    if name.is_none()
+        && candidates.len() > 1
+        && let Some(machine) = super::project::machine_id(&socket).filter(|id| !id.is_empty())
+        && candidates.iter().any(|rec| rec.machine.as_deref() == Some(machine.as_str()))
+    {
+        candidates.retain(|rec| rec.machine.as_deref() == Some(machine.as_str()));
+    }
+    let found = detach_record(candidates.into_iter(), name.as_deref())
         .with_context(|| format!("selecting the projection of {} at {at}", folder.display()))?;
     let mut line = json!({"cmd": "projection.detach", "name": found.name});
     if let Some(chat) = chat {
@@ -303,15 +362,11 @@ fn layer_of(socket: &Path, name: &str, prune: bool) -> anyhow::Result<(Listing, 
     let bytes =
         field(&answer, "/data/bytes").as_u64().context("the machine sent no listing size")?;
     let mark = field(&answer, "/data/mark").as_str().map(str::to_owned);
-    let mut raw = Vec::new();
-    (&mut reader).take(bytes).read_to_end(&mut raw)?;
-    anyhow::ensure!(raw.len() as u64 == bytes, "the machine's listing ended early");
+    let raw = body(&mut reader, bytes, "listing")?;
     let layer = Layer::decode(&raw)?;
     let mut kept = KeptOnMachine::default();
     if let Some(more) = field(&answer, "/data/pruned_bytes").as_u64() {
-        let mut raw = Vec::new();
-        (&mut reader).take(more).read_to_end(&mut raw)?;
-        anyhow::ensure!(raw.len() as u64 == more, "the machine's pruned list ended early");
+        let raw = body(&mut reader, more, "pruned list")?;
         kept.pruned = Layer::decode_pruned(&raw)?;
         kept.totals = field(&answer, "/data/kept_on_machine").clone();
     }
@@ -419,7 +474,8 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
         let line =
             json!({"cmd": "projection.files", "name": found.name, "paths_bytes": list.len()});
         let (_, mut reader) = dial(socket, &line, &list)?;
-        let arrived = layer::receive_files(&mut reader, batch, &received, MAX_FILE)?;
+        let arrived = layer::receive_files(&mut reader, batch, &received, MAX_FILE)
+            .map_err(|error| broke_off(error, "files"))?;
         for (path, came) in batch.iter().zip(&arrived) {
             if !came {
                 bail!("{path} went away on the machine during Bring Back; nothing changed here");
@@ -491,7 +547,7 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
             Ok(answer) => {
                 dropped = field(&answer, "/data/dropped").as_bool() == Some(true);
                 freed_bytes = field(&answer, "/data/freed_bytes").as_u64();
-                let _ = super::project::stop_server(&found.remote);
+                let _ = super::project::stop_released_server(socket, found);
                 forget(&found.name);
             }
             Err(answer)
@@ -1020,7 +1076,7 @@ fn apply(
 /// One request-only dial (`projection.brought_back`, `projection.release`): the machine's answer,
 /// `Err` with it when refused.
 fn dial_answer(socket: &Path, line: &Value) -> anyhow::Result<Result<Value, Value>> {
-    dial_answer_within(socket, line, ANSWER_WAIT)
+    dial_answer_with(socket, line, ANSWER_WAIT, &BRING_BACK_MARK)
 }
 
 /// [`dial_answer`], waiting up to `wait` for the answer (a pin fetches before it answers).
@@ -1029,7 +1085,16 @@ pub(super) fn dial_answer_within(
     line: &Value,
     wait: Duration,
 ) -> anyhow::Result<Result<Value, Value>> {
-    let (answer, _) = dial_raw(socket, line, &[], wait)?;
+    dial_answer_with(socket, line, wait, &ONCE)
+}
+
+fn dial_answer_with(
+    socket: &Path,
+    line: &Value,
+    wait: Duration,
+    patience: &Patience,
+) -> anyhow::Result<Result<Value, Value>> {
+    let (answer, _) = dial_raw(socket, line, &[], wait, patience)?;
     Ok(if field(&answer, "/ok").as_bool() == Some(true) { Ok(answer) } else { Err(answer) })
 }
 
@@ -1039,14 +1104,16 @@ pub(super) fn field<'a>(answer: &'a Value, pointer: &str) -> &'a Value {
     answer.pointer(pointer).unwrap_or(&NULL)
 }
 
-/// One Bring Back dial: `line` (with an id added) and `body`, then the machine's answer line,
+/// One Bring Back read (`projection.layer`, `projection.files`): `line` (with an id added) and
+/// `body`, then the machine's answer line,
 /// refused unless ok; the stream after it.
 fn dial(
     socket: &Path,
     line: &Value,
     body: &[u8],
-) -> anyhow::Result<(Value, BufReader<UnixStream>)> {
-    let (answer, reader) = dial_raw(socket, line, body, ANSWER_WAIT)?;
+) -> anyhow::Result<(Value, Steady<BufReader<UnixStream>>)> {
+    let (answer, reader) = dial_raw(socket, line, body, ANSWER_WAIT, &BRING_BACK_READ)?;
+    let reader = Steady { inner: reader, wait: ANSWER_WAIT };
     if field(&answer, "/ok").as_bool() != Some(true) {
         let code = answer.get("error_code");
         if code.is_none_or(|code| code.as_str() == Some("projection.unavailable")) {
@@ -1057,31 +1124,200 @@ fn dial(
     Ok((answer, reader))
 }
 
-/// [`dial`], ok or not.
+/// How a dial asks again when the machine gave no answer.
+struct Patience {
+    /// The pause before each new ask after the machine could not be reached or closed the link
+    /// without a word: one ask more than pauses, then the dial fails naming every ask.
+    pauses: &'static [Duration],
+    /// Asks more after a whole wait went unanswered, for a request the machine may take twice
+    /// (a listing or a read, never a mark or a drop).
+    silent_again: usize,
+}
+
+/// Why a dial got no answer line.
+#[derive(Debug)]
+enum NoAnswer {
+    /// Nothing listened at the link's socket (the link not started, or restarting).
+    Unreachable(std::io::Error),
+    /// The link took the request and closed without a word: the machine asleep, restarting or
+    /// out of reach (its link drops the circuit it cannot carry).
+    Closed,
+    /// The whole wait passed with no answer line. A socket read past its timeout reads as
+    /// `WouldBlock` on macOS ("Resource temporarily unavailable (os error 35)") and `TimedOut`
+    /// on Linux: never shown as such.
+    Silent,
+}
+
+impl NoAnswer {
+    fn of_io(error: std::io::Error) -> Result<Self, std::io::Error> {
+        use std::io::ErrorKind::{
+            BrokenPipe, ConnectionAborted, ConnectionReset, TimedOut, UnexpectedEof, WouldBlock,
+        };
+        match error.kind() {
+            WouldBlock | TimedOut => Ok(Self::Silent),
+            BrokenPipe | ConnectionAborted | ConnectionReset | UnexpectedEof => Ok(Self::Closed),
+            _ => Err(error),
+        }
+    }
+
+    fn of_connect(error: std::io::Error) -> Result<Self, std::io::Error> {
+        use std::io::ErrorKind::{ConnectionRefused, NotFound};
+        match error.kind() {
+            ConnectionRefused | NotFound => Ok(Self::Unreachable(error)),
+            _ => Self::of_io(error),
+        }
+    }
+
+    fn why(&self, socket: &Path, wait: Duration) -> String {
+        match self {
+            Self::Unreachable(error) => {
+                format!("the machine's link at {} is not up ({error})", socket.display())
+            }
+            Self::Closed => "the machine closed the link without answering (asleep, restarting \
+                             or out of reach)"
+                .to_owned(),
+            Self::Silent => format!("the machine did not answer within {wait:?}"),
+        }
+    }
+}
+
+/// [`dial`], ok or not: asked again as `patience` says while the machine gives no answer.
 fn dial_raw(
     socket: &Path,
     line: &Value,
     body: &[u8],
     wait: Duration,
+    patience: &Patience,
 ) -> anyhow::Result<(Value, BufReader<UnixStream>)> {
-    let mut stream = UnixStream::connect(socket)
-        .with_context(|| format!("cannot reach the machine at {}", socket.display()))?;
+    let began = Instant::now();
+    let (mut asks, mut silent) = (0usize, 0usize);
+    loop {
+        asks += 1;
+        let missed = match ask_once(socket, line, body, wait)? {
+            Ok(answered) => return Ok(answered),
+            Err(missed) => missed,
+        };
+        let again = match missed {
+            NoAnswer::Silent => {
+                silent += 1;
+                silent <= patience.silent_again && asks <= patience.pauses.len()
+            }
+            NoAnswer::Unreachable(_) | NoAnswer::Closed => asks <= patience.pauses.len(),
+        };
+        if !again {
+            let why = missed.why(socket, wait);
+            if asks == 1 {
+                bail!("{why}");
+            }
+            bail!("{why}; asked {asks} times over {} s", began.elapsed().as_secs());
+        }
+        std::thread::sleep(patience.pauses[asks - 1]);
+    }
+}
+
+/// One ask: the machine's answer line and the stream after it, or why it gave none.
+fn ask_once(
+    socket: &Path,
+    line: &Value,
+    body: &[u8],
+    wait: Duration,
+) -> anyhow::Result<Result<(Value, BufReader<UnixStream>), NoAnswer>> {
+    let mut stream = match UnixStream::connect(socket) {
+        Ok(stream) => stream,
+        Err(error) => {
+            return match NoAnswer::of_connect(error) {
+                Ok(missed) => Ok(Err(missed)),
+                Err(error) => Err(anyhow::Error::new(error)
+                    .context(format!("cannot reach the machine at {}", socket.display()))),
+            };
+        }
+    };
     let mut line = line.clone();
     if let Some(fields) = line.as_object_mut() {
         fields.insert("id".to_owned(), json!(1));
     }
     let mut bytes = serde_json::to_vec(&line)?;
     bytes.push(b'\n');
-    stream.write_all(&bytes)?;
-    stream.write_all(body)?;
-    stream.flush()?;
+    let sent = stream
+        .write_all(&bytes)
+        .and_then(|()| stream.write_all(body))
+        .and_then(|()| stream.flush());
+    if let Err(error) = sent {
+        return Ok(Err(NoAnswer::of_io(error)?));
+    }
     stream.set_read_timeout(Some(wait))?;
     let mut reader = BufReader::with_capacity(256 * 1024, stream);
     let mut answer = String::new();
-    reader.read_line(&mut answer)?;
+    match reader.read_line(&mut answer) {
+        Ok(0) => return Ok(Err(NoAnswer::Closed)),
+        Ok(_) => {}
+        // A partial line before the cut is still a machine that never answered.
+        Err(error) => return Ok(Err(NoAnswer::of_io(error)?)),
+    }
+    if answer.trim().is_empty() {
+        return Ok(Err(NoAnswer::Closed));
+    }
     let answer: Value = serde_json::from_str(answer.trim())
         .with_context(|| format!("the machine answered {answer:?}"))?;
-    Ok((answer, reader))
+    Ok(Ok((answer, reader)))
+}
+
+/// The stream after a machine's answer line, read to its end: a read that would block (a spurious
+/// `EAGAIN`, or `EINTR`) is read again, and only a whole wait of silence fails, named as that,
+/// never as "Resource temporarily unavailable (os error 35)".
+struct Steady<R> {
+    inner: R,
+    wait: Duration,
+}
+
+impl<R: std::io::Read> std::io::Read for Steady<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+        let silent_since = Instant::now();
+        loop {
+            match self.inner.read(buf) {
+                Err(error) if matches!(error.kind(), Interrupted | WouldBlock | TimedOut) => {
+                    if silent_since.elapsed() >= self.wait {
+                        return Err(std::io::Error::new(
+                            TimedOut,
+                            format!(
+                                "the machine went silent for {:?} in the middle of its answer",
+                                self.wait
+                            ),
+                        ));
+                    }
+                    if error.kind() != Interrupted {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }
+                read => return read,
+            }
+        }
+    }
+}
+
+/// Exactly `bytes` of the machine's `what` from `reader`, however many reads it takes; an end
+/// before them is named as the copy breaking off, never taken as a shorter `what`.
+fn body(reader: &mut impl std::io::Read, bytes: u64, what: &str) -> anyhow::Result<Vec<u8>> {
+    let mut raw = Vec::new();
+    reader.take(bytes).read_to_end(&mut raw).map_err(|error| broke_off(error.into(), what))?;
+    anyhow::ensure!(
+        raw.len() as u64 == bytes,
+        "the machine's {what} ended early ({} of {bytes} bytes); nothing changed here",
+        raw.len()
+    );
+    Ok(raw)
+}
+
+/// A stream read that failed part way, in words: Bring Back changed nothing yet.
+fn broke_off(error: anyhow::Error, what: &str) -> anyhow::Error {
+    let ended = error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|io| io.kind() == std::io::ErrorKind::UnexpectedEof);
+    if ended {
+        return anyhow::anyhow!("the machine's {what} ended early; nothing changed here");
+    }
+    error.context(format!("the machine's {what} broke off; nothing changed here"))
 }
 
 #[cfg(test)]

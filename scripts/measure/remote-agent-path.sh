@@ -14,7 +14,7 @@
 # Leaves nothing on the remote but its own temp files, which it removes.
 set -euo pipefail
 bin="$1" route="$2" state="$3" n="${4:-20}" mib="${5:-64}"
-read -r -a route_flags <<< "${REMOTE_ROUTE_FLAGS:-}"
+read -r -a route_flags < <(printf '%s\n' "${REMOTE_ROUTE_FLAGS:-}")
 run() { "$bin" remote exec "$route" --state-dir "$state" "${route_flags[@]}" "$@"; }
 now_ms() { date +%s%3N; }
 pct() { sort -n | awk -v p="$1" '{a[NR]=$1} END {i=int((NR-1)*p+0.5)+1; print a[i]}'; }

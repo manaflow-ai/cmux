@@ -40,6 +40,10 @@ import unittest
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 SPEC = importlib.util.spec_from_file_location("cmux_machine_channel", ROOT / "scripts/ci/cmux-machine-channel.py")
 channel = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(channel)
@@ -605,9 +609,10 @@ class LinuxReleasePoint(unittest.TestCase):
 
     def point(self, payload, *extra, run_id="1", release_key=None):
         scratch = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
-               "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
-               "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id}
+        env = git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
+            "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
+            "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id})
         if release_key is not None:
             env["LINUX_RELEASE_SIGNING_KEY"] = release_key
         return subprocess.run(["bash", "scripts/ci/cmux-machine-channel-point.sh", str(payload), str(scratch),
@@ -786,10 +791,11 @@ class LinuxReleasePoint(unittest.TestCase):
                 f"{appcast_commit}</cmux:sourceCommit></item>") if appcast_commit else "<item/>"
         (self.r2 / "nightly-appcast.xml").write_text(f"<rss><channel>{item}<item>"
                                                      f"<cmux:sourceCommit>{'0' * 40}</cmux:sourceCommit></item></channel></rss>")
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
-               "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
-               "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id,
-               "FOLLOW_APPCAST": "https://files.cmux.com/nightly-appcast.xml"}
+        env = git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
+            "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
+            "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id,
+            "FOLLOW_APPCAST": "https://files.cmux.com/nightly-appcast.xml"})
         return subprocess.run(["bash", "scripts/ci/cmux-linux-nightly-follow.sh", str(self.tmp / f"follow-{run_id}"),
                                *([channel] if channel else [])],
                               cwd=self.repo, env=env, text=True, capture_output=True)
@@ -798,10 +804,11 @@ class LinuxReleasePoint(unittest.TestCase):
         """scripts/ci/linux-release-sign.sh for RELEASE_COMMIT against the fake R2 (no gh: a run that finds
         the commit's file published never downloads its build)."""
         shutil.copy(ROOT / "scripts/ci/linux-release-sign.sh", self.repo / "scripts/ci/")
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
-               "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
-               "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id, "GITHUB_SHA": RELEASE_COMMIT,
-               "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "unused"}
+        env = git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
+            "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
+            "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id, "GITHUB_SHA": RELEASE_COMMIT,
+            "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "unused"})
         return subprocess.run(["bash", "scripts/ci/linux-release-sign.sh", str(self.tmp / f"sign-{run_id}"),
                                "feat-cmux-next", *mode], cwd=self.repo, env=env, text=True, capture_output=True)
 
@@ -1501,6 +1508,17 @@ class CloudMachineRolloutStep(unittest.TestCase):
         # The same commit (point-linux adding aarch64) keeps its own share in either ring.
         self.assertEqual(first("customer", 0, inventory, internal_ring=True, commit="d" * 40)[0], 100)
 
+    def test_turning_the_ring_off_lets_the_next_build_reach_every_machine(self):
+        """Rollback: with the variables unset the next build signs no rollout field; it replaces a ringed file at
+        0% customer, and every machine, ours and customers', reads 100%."""
+        self.assert_ok(self.point(self.ring_build(0, 10)))
+        self.assert_ok(self.point(self.build(commit="d" * 40, committed_at=COMMITTED_AT + 60, key="2" * 64,
+                                             pct=None), run_id="70"))
+        value = self.verified(self.CHANNEL, "cloud-machine", "cmux-cloud-machine-update")
+        self.assertEqual(value["commit"], "d" * 40)
+        self.assertNotIn("rollout", value)
+        self.assertEqual((pointer.rollout_pct(value), pointer.internal_pct(value)), (100, 100))
+
     def test_the_stepper_and_first_share_stay_off_unless_the_variable_is_set(self):
         """Never flipped on here: the scheduled job and both first-share points run only with
         vars.CLOUD_MACHINE_FIRST_PCT set, and the inventory stub writes no file without its URL."""
@@ -1511,6 +1529,10 @@ class CloudMachineRolloutStep(unittest.TestCase):
         self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=('), 2)
         # The internal ring is off unless both variables are set.
         self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" || -z "$CLOUD_MACHINE_INTERNAL_FIRST_PCT" ]]'), 2)
+        # The artifacts fallback point signs the same shares: no Cloud machine publisher skips the ring.
+        artifacts = (workflows / "cmux-tui-artifacts.yml").read_text()
+        self.assertEqual(artifacts.count('rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")'), 1)
+        self.assertEqual(artifacts.count('scripts/ci/cmux-machine-channel-first-pct.sh "$dir" internal)")'), 1)
         out = self.tmp / "inv.json"
         env = {k: v for k, v in os.environ.items() if k != "CLOUD_MACHINE_INVENTORY_URL"}
         r = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-machine-channel-inventory.sh"), self.BUILD,
@@ -1550,9 +1572,10 @@ class LinuxReleaseAliases(unittest.TestCase):
 
     def walk(self, trees):
         scratch = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
-               "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
-               "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": "9", "FAKE_TREE_KEYS": json.dumps(trees)}
+        env = git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
+            "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
+            "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": "9", "FAKE_TREE_KEYS": json.dumps(trees)})
         result = subprocess.run(["bash", "scripts/ci/cmux-linux-release-aliases.sh", str(scratch), "--window", "4"],
                                 cwd=self.repo, env=env, text=True, capture_output=True)
         self.assert_ok(result)
@@ -1788,10 +1811,11 @@ class CloudMachinePoint(unittest.TestCase):
 
     def point(self, payload, *extra, run_id="1", env_extra=None, ok=True):
         scratch = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
-               "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
-               "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id,
-               "FAKE_TREE_KEYS": json.dumps(self.trees), **(env_extra or {})}
+        env = git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
+            "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
+            "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id,
+            "FAKE_TREE_KEYS": json.dumps(self.trees), **(env_extra or {})})
         result = subprocess.run(["bash", "scripts/ci/cmux-machine-channel-point.sh", str(payload), str(scratch),
                                  *extra], cwd=self.repo, env=env, text=True, capture_output=True)
         if ok:
@@ -1826,6 +1850,57 @@ class CloudMachinePoint(unittest.TestCase):
             result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2")
             self.assertIn("moves unjudged", result.stdout)
         self.assertEqual(self.published(), (self.D, OTHER))
+
+    def skew_step(self, commit, code, lines):
+        # The workflow's skew step (cmux-machine-channel-skew.sh) against a fake check; its verdict file and summary.
+        shutil.copy(ROOT / "scripts/ci/cmux-machine-channel-skew.sh", self.repo / "scripts/ci/")
+        self.fake_skew(code, "\n".join(lines))
+        verdict, summary = self.tmp / "skew.txt", self.tmp / "summary.md"
+        result = subprocess.run(["bash", "scripts/ci/cmux-machine-channel-skew.sh", commit, str(verdict)],
+                                cwd=self.repo, text=True, capture_output=True,
+                                env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return verdict, summary.read_text()
+
+    def test_the_skew_step_names_the_shipped_build_and_method_and_the_point_holds_on_its_verdict(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        verdict, summary = self.skew_step(self.D, 1, [
+            "::error::protocol skew: nightly 249ce9c515d: the page there sends session/load, which this relay no "
+            "longer allows",
+            "::error::protocol skew: cmux-tui/src/x.rs:9: a new decoder refuses unknown fields (deny_unknown_fields)",
+            "::error::protocol skew: stable build 812: its commit could not be resolved (no sourceCommit, no notes "
+            "head), so it was not judged",
+            "protocol skew: 3 refusal(s) against base, nightly 249ce9c515d, stable 0123456789a"])
+        self.assertIn("**Held.**", summary)
+        self.assertIn("| nightly 249ce9c515d | the page there sends session/load, which this relay no longer allows |",
+                      summary)
+        self.assertIn("| every shipped build | cmux-tui/src/x.rs:9: a new decoder", summary)
+        self.assertIn("| stable build 812 | its commit could not be resolved", summary)
+        self.assertIn("Judged: base, nightly 249ce9c515d, stable 0123456789a.", summary)
+        # The point reads the step's verdict, not a second run: the check now passes, and the channel still holds.
+        self.fake_skew(0, "protocol skew: 0 refusal(s) against base")
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2", ok=False,
+                            env_extra={"CLOUD_CHANNEL_SKEW_RESULT": str(verdict)})
+        self.assertIn("the verdict of the skew step", result.stdout)
+        self.assertIn("would refuse a Mac app still shipped", result.stdout)
+        self.assertEqual((self.moves(), self.published()), (1, (self.B, THIN)))
+
+    def test_a_skew_verdict_for_another_commit_is_ignored(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        verdict, summary = self.skew_step(self.C, 1, ["::error::protocol skew: base: x",
+                                                      "protocol skew: 1 refusal(s) against base"])
+        self.assertIn("| the running channel's commit | x |", summary)
+        self.fake_skew(0, "protocol skew: 0 refusal(s) against base")
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2",
+                            env_extra={"CLOUD_CHANNEL_SKEW_RESULT": str(verdict)})
+        self.assertNotIn("the verdict of the skew step", result.stdout)
+        self.assertEqual(self.published(), (self.D, OTHER))
+
+    def test_a_skew_step_that_could_not_judge_says_so(self):
+        _, summary = self.skew_step(self.D, 2, ["protocol skew: the channel's commit could not be read (x)"])
+        self.assertIn("**Not judged** (exit 2)", summary)
+        _, summary = self.skew_step(self.D, 0, ["protocol skew: 0 refusal(s) against base, nightly 249ce9c515d"])
+        self.assertIn("**Pass.**", summary)
 
     def moves(self):
         log = self.tmp / "uploads.log"
@@ -1883,7 +1958,7 @@ class CloudMachinePoint(unittest.TestCase):
     def test_same_tree_is_only_for_the_cloud_machine_channel(self):
         payload = LinuxReleasePoint.payload(self)
         scratch = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "SIGNING_KEY": self.pem}
+        env = git_fixture_env.fixture_env({"PATH": f"{self.bin}:{os.environ['PATH']}", "SIGNING_KEY": self.pem})
         result = subprocess.run(["bash", "scripts/ci/cmux-machine-channel-point.sh", str(payload), str(scratch),
                                  "--same-tree"], cwd=self.repo, env=env, text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
