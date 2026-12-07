@@ -82,7 +82,7 @@ pub(crate) struct Servers {
 pub(crate) const CENSUS_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// `budget` stretched with this host's load (`hung_holder::load_stretch`, at most 8x). A fixed
-/// 3 s never fit a loaded host: cosmic-gray at load ~195 on 15 cores (2026-12-07) took 1.8-2.6 s
+/// 3 s never fit a loaded host: a 15-core Mac at load ~195 (2026-12-07) took 1.8-2.6 s
 /// for `ps -axo` alone, so every pass missed it and 532 of 2,000 idle refusals were "not known",
 /// idle harnesses held up for good (Leo: "if they're idle they shouldn't be taking resources").
 pub(crate) fn under_load(budget: std::time::Duration) -> std::time::Duration {
@@ -242,7 +242,7 @@ impl LaunchServers {
     /// child of the harness runs exactly its argv. None when the harness cannot be read in time;
     /// `Unknown` when only its configs miss the budget, so the idle pass reads them again
     /// (`retry`). Before, that miss left an adopted harness with no servers known, so its own
-    /// `--mcp-config` server (a `python3 lane_hands_mcp.py`) read as other work and kept it up
+    /// `--mcp-config` server (a `python3` script) read as other work and kept it up
     /// for good after a daemon restart on a loaded host.
     #[cfg(unix)]
     pub(crate) async fn read_live(

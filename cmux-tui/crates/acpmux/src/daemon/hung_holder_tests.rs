@@ -253,7 +253,7 @@ fn a_bundle_daemon_run_through_the_acpmux_symlink_is_acpmux() {
     assert!(!is_acpmux_exe_of(Path::new("/bin/sleep"), [started_as, resolved]));
 }
 
-// The idle census's 3 s budget stretches with the load: cosmic-gray at load ~195 on 15 cores
+// The idle census's 3 s budget stretches with the load: a 15-core Mac at load ~195
 // (2026-12-07) took 1.8-2.6 s for `ps -axo` alone, so every idle pass missed a fixed 3 s and 532
 // of 2,000 idle refusals were "not known".
 #[test]
