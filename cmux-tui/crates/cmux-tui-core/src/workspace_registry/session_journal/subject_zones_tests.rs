@@ -285,7 +285,7 @@ fn a_large_index_of_an_older_build_is_backfilled_in_short_steps_and_dropped_at_t
              INSERT OR IGNORE INTO journal_subject_index(sequence, kind, id)
              SELECT sequence, 'tab',
                     printf('tab_%016x%016x',
-                      (((sequence * 8 + n) * 2654435761) % 60000) * 0x9E3779B97F4A7C15,
+                      (((sequence * 8 + n) * 2654435761) % 60000) * 0x9E3779B97F4,
                       ((sequence * 8 + n) * 2654435761) % 60000)
              FROM record, subject",
             [rows / 8],
