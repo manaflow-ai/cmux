@@ -20,6 +20,12 @@ pub(super) async fn run(
         let _phase = gauges.phase("wait for store");
         hub.wait_store().await;
     }
+    // A chat a person's client shows is adopted as it is asked for, beside everything below
+    // (`hub/adopt_order.rs`); the task ends with this start's adoption.
+    {
+        let asked = hub.clone();
+        hub.scope.spawn_until_cancelled("adopt-asked", async move { asked.adopt_asked().await });
+    }
     // The list's kept order first, before any log is read (`list_order.rs`): a list page
     // or usage pass that comes before the logs are read waits for this sort alone, not
     // for adoption and every log as well. After the ready line, so start stays instant.

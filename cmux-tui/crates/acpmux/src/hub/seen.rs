@@ -87,6 +87,10 @@ impl Hub {
     pub fn attach_count_from(&self, session: &Session, delta: i32, visible: bool, person: bool) {
         if person && visible {
             self.touch(session);
+            if delta > 0 {
+                // Its host, when a restart left one, is adopted first (`adopt_order.rs`).
+                self.person_shows(session);
+            }
         }
         let was_attended = self.attended(session);
         let seen = session.seq.load(Ordering::SeqCst);
@@ -159,7 +163,9 @@ impl Hub {
                 if before == Look::Idle && !was_attended {
                     self.count_running_turn(session, seq);
                 }
-                self.mark_seen(session)
+                self.mark_seen(session);
+                // Only a person's client attends (`server/view.rs` `attach`).
+                self.person_shows(session);
             }
         }
         self.left_off(session, was_attended, seen_through.map_or(seq, |t| t.min(seq)));

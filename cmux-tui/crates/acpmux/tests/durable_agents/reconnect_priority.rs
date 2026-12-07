@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "shown_first.rs"]
+mod shown_first;
+
 /// A prompt must prioritize its chat's log before waiting for adoption, while the pending
 /// prompt still stays behind the turn the adopted host owns (covered by restart_reattach).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
