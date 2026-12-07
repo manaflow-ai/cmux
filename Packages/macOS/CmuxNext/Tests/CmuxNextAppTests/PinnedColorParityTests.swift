@@ -58,6 +58,9 @@ import Testing
         root.addSubview(list)
         window.orderFrontRegardless()
         list.reload(animated: false)
+        // The band marks its shown item as the app does (`SidebarView+Sections` sets it from the selection); one
+        // sidebar has one shown workspace, so a selected case selects the pinned item and the list row both, to compare.
+        if selected { list.activeTopItem = pinnedItem.id }
         list.layoutSubtreeIfNeeded()
         for view in list.rowViews.values { view.needsDisplay = true; view.layoutSubtreeIfNeeded(); view.displayIfNeeded() }
         for region in list.blockRegions {
