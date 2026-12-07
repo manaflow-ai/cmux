@@ -77,8 +77,9 @@ enum AgentPaneGitWriteReply {
     /// may use", cmux#76281). The root is the host's own reply, never a folder the page names, and never the home
     /// folder or above.
     static func grantMadeWorktree(_ reply: [String: Any], model: AgentPaneModel) async {
-        guard reply["ok"] as? Bool == true, let root = (reply["value"] as? [String: Any])?["root"] as? String,
-              root.hasPrefix("/") else { return }
+        // The host's reply is `{value: {root, branch, …}, replayed}` (what the page reads as `reply.value.root`).
+        let worktree = (reply["value"] as? [String: Any])?["value"] as? [String: Any]
+        guard reply["ok"] as? Bool == true, let root = worktree?["root"] as? String, root.hasPrefix("/") else { return }
         let homeFolder = model.transport.homeFolder
         let (made, home) = await Task.detached(priority: .userInitiated) {
             (AcpmuxPathPolicy.canonical(root).flatMap { AcpmuxPathPolicy.isDirectory($0) ? $0 : nil },

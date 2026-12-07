@@ -888,7 +888,9 @@ export function drawPaneBody({
           // Settings' `agentPane.emptyChatComposerPosition`: "center" sits a new chat's composer in the
           // middle of the pane (styles.css); absent, it docks at the bottom as always.
           data-empty-chat-composer={
-            freshView && !showNewTab && emptyChatComposerPosition === "center" ? "center" : undefined
+            freshView && !showNewTab && !heldGitHubDraft && emptyChatComposerPosition === "center"
+              ? "center"
+              : undefined
           }
           // The transcript runs the pane's height under the bottom stack (bottomStack.css) while the
           // stage shows it; a new chat's hero, a handoff review, the diff and the inspector keep it in flow.

@@ -2433,6 +2433,10 @@ export function NewTabScreen(props: Props) {
     // so the chip read the folder and the Cloud chat started in none.
     const cwd = typedCwd === undefined ? undefined : pickedFolderPath(typedCwd, home);
     placePicked.current = true;
+    if (!repository && heldAsk.current) {
+      heldAsk.current = undefined;
+      giveBackClone();
+    }
     setLocalGitHubPick(cwd && repository ? { cwd, name: repository } : undefined);
     // A folder here moves the chat off another machine onto This Mac, for the next new chat too.
     if (machine) rememberNewChatPlace({ kind: "local" });
@@ -2463,6 +2467,10 @@ export function NewTabScreen(props: Props) {
   // after a folder pick (the picker returns no focus itself).
   const pickMachine = (next?: { peer: string; folder?: string }) => {
     placePicked.current = true;
+    if (heldAsk.current) {
+      heldAsk.current = undefined;
+      giveBackClone();
+    }
     setLocalGitHubPick(undefined);
     // The next new chat, here or in a new workspace, starts on this machine too (cmux#46019).
     rememberNewChatPlace(next ? { kind: "machine", peer: next.peer } : { kind: "local" });

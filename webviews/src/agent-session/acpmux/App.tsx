@@ -9197,6 +9197,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         // The repo Return checked out: its held prompt goes once this folder is the chat's.
         if (heldGitHubSend.current === pick) {
           setDeferredGitHub(undefined);
+          setWorktreeCreating(false);
           setHeldGitHubFolder(folder);
         }
         // A chat that started meanwhile keeps its folder; the worktree gets its own new chat.
@@ -9242,12 +9243,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         });
       return pick;
     },
-    [trustVisit],
+    [trustVisit, giveBackGitHubDraft],
   );
   // Return checked a GitHub repo out first (checkOutGitHubOnSend): the prompt goes once its folder is
   // the chat's, whether the draft's chat or the new chat the checkout started.
   useSendAfterCheckout(
     heldGitHubFolder !== undefined &&
+      !cloningGitHub &&
       freshChat &&
       (snapshot.sessionId ? snapshot.summary?.cwd : projectDraft) === heldGitHubFolder,
     () => {
