@@ -18,7 +18,6 @@
 //!  "accessToken": "…", "refreshToken": "…"}
 //! ```
 
-use std::io::{Read as _, Write as _};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cmux_cloud_config::handoff::{self, MintAnswer};
@@ -29,36 +28,7 @@ use serde_json::{Value, json};
 // timeout: one call's bound; the app bounds the whole handoff and opens the page as it is after it.
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// `Some(exit code)` when `args` is `cloud web-session`.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (_global, command_args) = super::parse_globals(args).ok()?;
-    let [cloud, noun, rest @ ..] = command_args.as_slice() else { return None };
-    if cloud != "cloud" || noun != "web-session" {
-        return None;
-    }
-    let answer = if rest.is_empty() {
-        let mut input = Vec::new();
-        match std::io::stdin().read_to_end(&mut input) {
-            Ok(_) => run_blocking(&input),
-            Err(_) => failed("invalid", None),
-        }
-    } else {
-        failed("invalid", None)
-    };
-    let mut stdout = std::io::stdout().lock();
-    let written = writeln!(stdout, "{answer}").and_then(|()| stdout.flush());
-    Some(if written.is_ok() { 0 } else { 1 })
-}
-
-fn run_blocking(input: &[u8]) -> Value {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime.block_on(run(input)),
-        Err(_) => failed("invalid", None),
-    }
-}
-
-fn failed(step: &str, status: Option<u16>) -> Value {
+pub(super) fn failed(step: &str, status: Option<u16>) -> Value {
     match status {
         Some(status) => json!({"kind": "failed", "step": step, "status": status}),
         None => json!({"kind": "failed", "step": step}),

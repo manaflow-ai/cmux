@@ -22,7 +22,6 @@
 //! Every refusal's `code` is one the CLI maps to its exit code: `handoff_invalid`, `other_user`,
 //! `not_signed_in`, `sso_required`, `rate_limited`, `invalid_params` or `unavailable`.
 
-use std::io::{Read as _, Write as _};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -37,41 +36,6 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_DEVICE: usize = 64;
 /// Longest `expected_user`, as cmux-api takes it.
 const MAX_USER: usize = 128;
-/// Largest stdin request read; a hand-off request is well under 1 KiB.
-const MAX_INPUT: u64 = 65_536;
-
-/// `Some(exit code)` when `args` is `cloud auth-handoff-relay`.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (_global, command_args) = super::parse_globals(args).ok()?;
-    let [cloud, noun, rest @ ..] = command_args.as_slice() else { return None };
-    if cloud != "cloud" || noun != "auth-handoff-relay" {
-        return None;
-    }
-    let answer = if rest.is_empty() {
-        let mut input = zeroize::Zeroizing::new(Vec::new());
-        match std::io::stdin().take(MAX_INPUT).read_to_end(&mut input) {
-            Ok(_) => relay_blocking(&input),
-            Err(_) => refusal("invalid_params", "the request could not be read"),
-        }
-    } else {
-        refusal(
-            "invalid_params",
-            "cmux cloud auth-handoff-relay takes its request as JSON on stdin",
-        )
-    };
-    let mut stdout = std::io::stdout().lock();
-    let written = writeln!(stdout, "{answer}").and_then(|()| stdout.flush());
-    Some(if written.is_ok() && answer.get("ok") == Some(&Value::Bool(true)) { 0 } else { 1 })
-}
-
-fn relay_blocking(input: &[u8]) -> Value {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime.block_on(relay(input)),
-        Err(error) => refusal("unavailable", &error.to_string()),
-    }
-}
-
 /// `{ok: false, error: {code, message}}`.
 pub(super) fn refusal(code: &str, message: &str) -> Value {
     json!({ "ok": false, "error": { "code": code, "message": message } })

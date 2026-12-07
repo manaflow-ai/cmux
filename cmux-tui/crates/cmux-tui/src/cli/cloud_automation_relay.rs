@@ -11,7 +11,6 @@
 //! {"api": "https://api.cmux.dev", "credential": "…"|null, "request": {"op": "automation.list", "params": {}}}
 //! ```
 
-use std::io::{Read as _, Write as _};
 use std::time::Duration;
 
 use cmux_cloud_wire::automation;
@@ -22,38 +21,6 @@ use super::cloud_client_session::secure_origin;
 /// The app's bound on one Cloud call.
 // timeout: the app's bound; a Cloud call that never answers fails that call.
 const TIMEOUT: Duration = Duration::from_secs(20);
-
-/// `Some(exit code)` when `args` is `cloud automation-relay`.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (_global, command_args) = super::parse_globals(args).ok()?;
-    let [cloud, noun, rest @ ..] = command_args.as_slice() else { return None };
-    if cloud != "cloud" || noun != "automation-relay" {
-        return None;
-    }
-    let answer = if rest.is_empty() {
-        let mut input = Vec::new();
-        match std::io::stdin().read_to_end(&mut input) {
-            Ok(_) => relay_blocking(&input),
-            Err(_) => automation::refusal("invalid_params", "the request could not be read"),
-        }
-    } else {
-        automation::refusal(
-            "invalid_params",
-            "cmux cloud automation-relay takes its request as JSON on stdin",
-        )
-    };
-    let mut stdout = std::io::stdout().lock();
-    let written = writeln!(stdout, "{answer}").and_then(|()| stdout.flush());
-    Some(if written.is_ok() && answer.get("ok") == Some(&Value::Bool(true)) { 0 } else { 1 })
-}
-
-fn relay_blocking(input: &[u8]) -> Value {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime.block_on(relay(input)),
-        Err(error) => automation::refusal("owner.unreachable", &error.to_string()),
-    }
-}
 
 /// Forwards one stdin request.
 pub(super) async fn relay(input: &[u8]) -> Value {
