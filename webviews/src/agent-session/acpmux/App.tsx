@@ -8600,7 +8600,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The first report waits for late-drawing row parts (math, diagrams, host-read images) to
   // settle, at most OPEN_SETTLE_MAX_MS: the host shows the page at its final layout, not one that
   // moves under the reader (https://github.com/manaflow-ai/cmux/issues/48498).
-  const heightsSettled = useHeightsSettledFor(showsWhatItIs);
+  const heightsSettled = useHeightsSettledFor(showsWhatItIs, adoptingSession ?? shownSessionId);
   // The chat under the copy is drawn from acpmux's answer (or the open failed, or the chat is gone): the
   // copy's takeover, which waits for it when the page drew only what it kept, may end (live.ts
   // `swapChatSnapshot`).
