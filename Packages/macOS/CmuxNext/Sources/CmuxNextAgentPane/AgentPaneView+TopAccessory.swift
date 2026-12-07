@@ -54,6 +54,9 @@ public import CmuxNextDesignTokens
     /// Whether the bar shows now: there is one and the page draws its New Tab view.
     var shows: Bool { view != nil && drawsNewTab }
 
+    /// The page lies under a bar now, shown or reserved for one not attached yet (a parked spare): it shares no tab row.
+    var coversTop: Bool { shownHeight > 0 }
+
     private var shownHeight: CGFloat {
         if shows { return max(0, height()) }
         guard drawsNewTab, let reservedHeight else { return 0 }

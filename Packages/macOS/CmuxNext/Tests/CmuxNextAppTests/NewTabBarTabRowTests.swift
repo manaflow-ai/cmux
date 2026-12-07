@@ -61,11 +61,33 @@ import Testing
         #expect(view.tabRowCoverHeight == 0, "the pane laid the New Tab page's ground as under the strip")
     }
 
-    /// A chat (no bar) still takes the row it is offered, and a New Tab page whose bar left (a prompt sent) takes it then.
+    /// A chat (no bar) still takes the row it is offered.
     @Test func aChatTakesTheTabRowItIsOffered() throws {
         let chat = try Self.page(newTab: false)
         chat.offerTabRow(height: 34, trailingInset: 20, in: NSView())
         #expect((chat.model.tabRow.offered?.height ?? 0) > 0, "a chat's header tools left the tab row")
+    }
+
+    /// A New Tab page whose bar left (a prompt sent: the page left its New Tab view) takes the row at the next offer.
+    @Test func aNewTabPageWhoseBarLeftTakesTheTabRow() throws {
+        let view = try Self.page(newTab: true)
+        view.topBar.set(NSView()) { 34 }
+        view.offerTabRow(height: 34, trailingInset: 20, in: NSView())
+        try #require((view.model.tabRow.offered?.height ?? 0) == 0, "setup: the page under its bar took the row")
+        view.model.newTabViewLeft = true
+        view.offerTabRow(height: 34, trailingInset: 20, in: NSView())
+        #expect((view.model.tabRow.offered?.height ?? 0) > 0, "the page stayed out of the tab row after its bar left")
+        #expect(view.tabRowToolsWidth ?? 0 > 0, "the chat's tools did not come back to the row")
+    }
+
+    /// A parked spare reserves its bar's height before the bar attaches (``AgentPaneTopBar/reserveHeight(_:)``): it lies
+    /// under that room, not under the strip, so it takes no row either.
+    @Test func aSpareWithAReservedBarIsOfferedNoTabRow() throws {
+        let view = try Self.page(newTab: true)
+        view.topBar.reserveHeight { 34 }
+        view.offerTabRow(height: 34, trailingInset: 20, in: NSView())
+        #expect((view.model.tabRow.offered?.height ?? 0) == 0, "the spare took the tab row under its reserved bar")
+        #expect(view.tabRowToolsNeed == nil)
     }
 
     @Test func aChatStillSharesTheTabRow() throws {

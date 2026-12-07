@@ -40,8 +40,8 @@ import Testing
     }
 
     /// The New Tab page's row rests where a browser tab's does, in both address bar layouts: Back, Forward and Reload at
-    /// the same frames and the field starting at the same x. Before, the page's row had no navigation group, so its
-    /// field started about 70 pt to the left and every switch slid the field and faded the buttons.
+    /// the same frames and the field starting at the same x. The row had no navigation group from 041fa2482071 (#75189)
+    /// until #76546, so its field started about 60 pt to the left and every switch slid the field and faded the buttons.
     @Test(arguments: [OmnibarPlacement.separate, .compact])
     func aNewTabPageRowRestsAsABrowserTabRow(layout: OmnibarPlacement) {
         DesignSettings.shared.browserAddressBarLayout = layout
