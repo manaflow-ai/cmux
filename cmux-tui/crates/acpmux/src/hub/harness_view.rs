@@ -5,6 +5,12 @@ use super::*;
 use crate::config::folder_profiles::{self, FolderProfile};
 use cmux_json::JsonSet as _;
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread walked every chat in a daemon for a harness's `reported` row.
+    pub(super) static SESSION_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Hub {
     /// Every configured harness: its profile, family, defaults, launcher and
     /// probe problems, and a profile file's display, capability, auth and
@@ -150,3 +156,7 @@ fn folder_profile_row(fp: &FolderProfile) -> Value {
     }
     row
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "harness_view_tests.rs"]
+mod tests;

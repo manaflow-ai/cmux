@@ -1130,6 +1130,8 @@ impl Hub {
     /// that agent is open (the phone's New Task). Definitions only: a chat's current values
     /// stay with that chat. None when nothing is known.
     pub(super) fn reported_options(&self, agent: &str, profile: &HarnessProfile) -> Option<Value> {
+        #[cfg(test)]
+        super::harness_view::SESSION_WALKS.with(|w| w.set(w.get() + 1));
         let all: Vec<Arc<Session>> =
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
         let of_agent: Vec<Arc<Session>> = all
