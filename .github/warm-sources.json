@@ -31,7 +31,7 @@
     "cmux-next-web-bundle-publish.yml:cas": {"class": "webview", "warm": [], "exempt": "cold: builds only the cas-publish binary to cut the already-built web archive into cas/1 objects"},
     "cmux-next.yml:dev-landing-place": {"class": "pr-release-compile", "warm": [], "exempt": "places the dev compile on a fleet host; compiles nothing itself"},
     "cmux-next.yml:release-compile-revert": {"class": "pr-release-compile", "warm": [], "exempt": "finds the merge that broke the Release compile and opens its revert pull request; compiles nothing"},
-    "cmux-rd-windows-host-build.yml:build": {"class": "windows-rust", "warm": [], "exempt": "cold: Windows builds the cmux-rd release executable from the locked Cargo graph"},
+    "cmux-rd-windows.yml:build": {"class": "windows-rust", "warm": [], "exempt": "cold: Windows builds the cmux-rd release executable from the locked Cargo graph"},
     "cmux-tui-build-package.yml:cross-build-windows": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cmux-tui-spec.yml:remote-web-wasm": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cmux-tui-spec.yml:remote-web-interop": {"class": "linux-rust", "warm": ["actions-cache"]},
