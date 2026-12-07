@@ -2346,3 +2346,41 @@ async fn a_wait_on_a_chat_only_the_hub_reaches_is_held_there_in_bounded_slices()
     assert_eq!(params["sessions"], json!([session]));
     assert_eq!(params["afterSeq"], json!({session.as_str(): 4}));
 }
+
+/// The Background tasks panel of a chat only the hub reaches lists that chat's subagents, as a
+/// chat here does. Before, the hub carried no `_acpmux/subagents`, so the app's read was refused
+/// (`mesh.read_unsupported`) and the panel said "Nothing runs in the background" while helpers ran
+/// (Leo, 2026-11-24: "this bugged? or had an ultra slow load").
+#[tokio::test]
+async fn the_background_tasks_list_of_a_chat_only_the_hub_reaches_names_its_subagents() {
+    let b = machine_b();
+    let meta = json!({"acpmux": {"harness": "fake", "name": "helpers"}});
+    let made = call(
+        &b,
+        "session/new",
+        json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": meta}),
+    )
+    .await;
+    let session = made["sessionId"].as_str().unwrap().to_owned();
+    {
+        let held = b.resolve(&session).unwrap();
+        let mut tree = held.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        for (id, name) in [("h1", "Reads the CI log"), ("h2", "Checks the worktree")] {
+            let mut params = json!({"sessionId": session, "update": {"sessionUpdate": "subagent_spawned",
+                "subagentSessionId": id, "name": name, "background": true}});
+            tree.annotate(&mut params);
+        }
+    }
+    let here = call(&b, method::MUX_SUBAGENT_LIST, json!({"sessionId": session})).await;
+    assert_eq!(here["running"].as_array().map(Vec::len), Some(2), "{here}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let a = machine_b();
+    let mesh: Arc<dyn MeshHub> = Arc::new(Loopback::new(&b, dir.path(), "person-1"));
+    let _ = a.mesh.set(mesh);
+    let far =
+        call(&a, method::MUX_SUBAGENT_LIST, json!({"sessionId": format!("machine-b/{session}")}))
+            .await;
+    assert_eq!(far["running"], here["running"], "{far}");
+    assert_eq!(far["ended"], here["ended"], "{far}");
+}
