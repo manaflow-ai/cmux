@@ -14,6 +14,7 @@ import {
   watch,
 } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
 import type {
@@ -36,6 +37,7 @@ import {
   PROJECTION_LIST_ENTRIES,
   PROJECTION_READ_BYTES,
   PROJECTION_CHANGED_DIRS,
+  folderHome,
 } from "@cloud-ts/protocol/ext/folder";
 import type { CloudClient, LiveSocket } from "./index.ts";
 
@@ -255,7 +257,8 @@ export class ProjectionSource {
     return out;
   }
 
-  projection(): FolderProjection {
+  /** `home`: the person's home directory, which `home` in the answer is the folder's path from. */
+  projection(home = homedir()): FolderProjection {
     const st = lstatSync(this.root);
     // A folder on a disk that takes `README` for `readme` (macOS's default): the machine looks names up the same way.
     let fold = false;
@@ -263,7 +266,11 @@ export class ProjectionSource {
       const other = this.root === this.root.toUpperCase() ? this.root.toLowerCase() : this.root.toUpperCase();
       fold = other !== this.root && lstatSync(other).ino === st.ino;
     } catch {}
-    return { v: 1, name: this.name, root: { n: "", t: "d", m: st.mode & 0o7777, s: 0, mt: Math.floor(st.mtimeMs) }, ...(fold ? { fold: true } : {}) };
+    let from: string | undefined;
+    try {
+      from = folderHome(this.root, realpathSync(home));
+    } catch {}
+    return { v: 1, name: this.name, ...(from ? { home: from } : {}), root: { n: "", t: "d", m: st.mode & 0o7777, s: 0, mt: Math.floor(st.mtimeMs) }, ...(fold ? { fold: true } : {}) };
   }
 
   /** The real path of `path` (from the folder), refusing anything that is not inside the folder. */
