@@ -123,10 +123,14 @@ pub fn target(old: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
     if !exists(&first) {
         return first;
     }
-    (2u64..)
-        .map(|n| parent.join(format!("{base} {n}")))
-        .find(|path| !exists(path))
-        .expect("an unbounded range finds a free name")
+    let mut n = 2u64;
+    loop {
+        let path = parent.join(format!("{base} {n}"));
+        if !exists(&path) {
+            return path;
+        }
+        n = n.saturating_add(1);
+    }
 }
 
 #[cfg(test)]
