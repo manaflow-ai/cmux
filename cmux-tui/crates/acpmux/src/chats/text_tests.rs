@@ -351,6 +351,64 @@ fn a_gone_chats_text_leaves_every_saved_file_at_once() {
     remove_saved(&text.path);
 }
 
+/// The live daemon (2026-12-07) wrote its whole texts file (80 MB) when 16,812 chats left the
+/// chat index, though none of them had text in it (each was read empty). A chat gone with no text
+/// in the texts file rewrites only the metadata.
+#[test]
+fn a_gone_chat_with_no_saved_text_does_not_rewrite_the_texts_file() {
+    let text = index();
+    let read = |entry: &ChatEntry| match entry.session_id.as_str() {
+        "e" => Some(Vec::new()),
+        id => Some(vec![turn("x", &format!("{id} {}", "words ".repeat(400)))]),
+    };
+    text.update(&[chat("a", 1), chat("b", 1), chat("e", 1)], &read);
+    let data = text.path.with_extension("data");
+    let before = std::fs::read(&data).expect("the texts file");
+    let (saves, _) = text.saves();
+    text.update(&[chat("a", 1), chat("b", 1)], &read);
+    let (after_saves, _) = text.saves();
+    assert_eq!(after_saves, saves + 1, "the metadata is saved at once without the gone chat");
+    assert_eq!(std::fs::read(&data).expect("the texts file"), before, "the texts file is kept");
+    let again = ChatText::new(text.path.clone());
+    again.load();
+    assert_eq!(again.held().0, 2);
+    remove_saved(&text.path);
+}
+
+/// A chat let go of for room keeps its text in the texts file (no doc holds it). When it is then
+/// gone from the chat index, its text leaves the disk at once, also after a restart.
+#[test]
+fn a_chat_let_go_of_for_room_then_gone_leaves_every_saved_file() {
+    let path = std::env::temp_dir().join(format!("acpmux-text-{}.json", uuid::Uuid::now_v7()));
+    let text = ChatText::with_total(path.clone(), 4096);
+    let read = |entry: &ChatEntry| {
+        let words = match (entry.session_id.as_str(), entry.updated_ms) {
+            ("a", _) => format!("alphasecretword {}", "a ".repeat(500)),
+            (_, 1) => "bravo".to_owned(),
+            _ => "bravo ".repeat(580),
+        };
+        Some(vec![turn("x", &words)])
+    };
+    let holds_secret = || {
+        saved_files(&path).iter().any(|(_, bytes)| bytes.windows(15).any(|w| w == b"alphasecretword"))
+    };
+    text.update(&[chat("b", 1), chat("a", 1)], &read);
+    assert_eq!(text.held().0, 2);
+    text.make_save_due();
+    text.update(&[chat("b", 2), chat("a", 1)], &read);
+    assert_eq!(text.held().0, 1, "a was let go of for room");
+    assert!(holds_secret(), "a's text is still in the texts file, held by no doc");
+    let again = ChatText::with_total(path.clone(), 4096);
+    again.load();
+    again.update(&[chat("b", 2)], &read);
+    assert!(!holds_secret(), "a gone chat let go of for room left its text on the disk");
+    let last = ChatText::with_total(path.clone(), 4096);
+    last.load();
+    assert_eq!(last.held().0, 1);
+    assert_eq!(last.search(&needle("bravo")).len(), 1);
+    remove_saved(&path);
+}
+
 #[test]
 fn a_gone_chat_leaves_the_saved_copy_at_once_and_the_first_pass_marks_it_filled() {
     let text = index();
