@@ -394,7 +394,6 @@ mod restore_writer;
 pub(crate) mod restricted;
 mod resume;
 mod retention;
-mod review_brief;
 pub(crate) mod review_queue;
 #[cfg(test)]
 mod review_queue_tests;
