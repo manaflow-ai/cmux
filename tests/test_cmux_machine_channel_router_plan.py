@@ -40,7 +40,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ROUTER = ROOT / ".github/workflows/pr-router.yml"
 CHANNEL = ROOT / ".github/workflows/cmux-machine-channel.yml"
 PLAN = "scripts/ci/cmux-machine-channel-pr-plan.sh"
-READS = (PLAN, "scripts/ci/cmux_machine_channel_head_built.py", "scripts/ci/cmux_tui_tree_key.py", "scripts/ci/timeout.sh",
+READS = (PLAN, "scripts/ci/cmux_machine_channel_head_built.py", "scripts/ci/cmux_machine_channel_pr_head.py",
+         "scripts/ci/cmux_tui_tree_key.py", "scripts/ci/timeout.sh",
          "scripts/cmux-next/cmux-tui-build-profiles.json", "scripts/cmux-next/cmux-tui-tree-inputs.txt")
 INPUTS = ("build", "x86_64_target_set", "aarch64_target_set", "lto", "artifact_prefix")
 
@@ -70,7 +71,8 @@ class RouterAnswersThePlan(unittest.TestCase):
         # A failure leaves the answer empty and the callee's plan job answers: it never fails the router.
         self.assertTrue(step["continue-on-error"])
         self.assertLess(step["timeout-minutes"], route["timeout-minutes"])
-        sparse = route["steps"][0]["with"]["sparse-checkout"].split()
+        checkout = next(s for s in route["steps"] if "sparse-checkout" in s.get("with", {}))
+        sparse = checkout["with"]["sparse-checkout"].split()
         for path in READS:
             self.assertIn(path, sparse)
         for name in INPUTS:

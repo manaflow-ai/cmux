@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("pr_head", ROOT / "scripts/ci/cmux_machine_channel_pr_head.py")
@@ -226,6 +228,26 @@ class TreeKeyCliTest(unittest.TestCase):
     def test_tree_key_reads_a_real_key(self):
         import re
         self.assertRegex(pr_head.tree_key("HEAD"), re.compile(r"^[0-9a-f]{40}$"))
+
+    def test_local_key_does_not_fetch(self):
+        key = "a" * 40
+        with mock.patch.object(pr_head.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, key)) as run:
+            self.assertEqual(pr_head.tree_key(MERGE), key)
+        run.assert_called_once()
+
+    def test_missing_key_fetches_once_before_retry(self):
+        key = "a" * 40
+        outcomes = [
+            subprocess.CompletedProcess([], 1, ""),
+            subprocess.CompletedProcess([], 0, "true\n"),
+            subprocess.CompletedProcess([], 0),
+            subprocess.CompletedProcess([], 0, key),
+        ]
+        with mock.patch.object(pr_head.subprocess, "run", side_effect=outcomes) as run:
+            self.assertEqual(pr_head.tree_key(HEAD), key)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands[0], commands[3])
+        self.assertEqual(commands[2][-3:], ["--depth=1", "origin", HEAD])
 
     def test_the_workflow_calls_the_cli_as_it_parses(self):
         text = (ROOT / ".github/workflows/cmux-machine-channel.yml").read_text()
