@@ -23,7 +23,7 @@ public final class GlassMenu {
     /// Called once when the menu closes, whether a row ran or not.
     public var onClose: (() -> Void)?
 
-    let panel = NativePopupPanel(identifier: "cmux.glass-menu")
+    let panel = NativePopupPanel(identifier: GlassMenu.panelIdentifier)
     let host: NativePopupHost
     let list = GlassMenuListView()
     let surface: OverlaySurfaceView
@@ -72,6 +72,22 @@ public final class GlassMenu {
 
     /// Whether the menu is on screen.
     public var isShown: Bool { host.isShown }
+
+    /// Hovers, as the pointer would, the enabled row titled each of `titles` in turn in the glass menus on screen (the
+    /// newest layer first), so each opens its submenu. False when `titles` is empty or the first names no such row.
+    /// Captures: a capture slot's app never takes posted keys (`debug.object_menu`, tour:account-menu-teams-only).
+    static let panelIdentifier = "cmux.glass-menu"
+
+    public static func hoverShownRows(_ titles: [String]) -> Bool {
+        func rows(_ view: NSView) -> [PopupRowView] { ((view as? PopupRowView).map { [$0] } ?? []) + view.subviews.flatMap(rows) }
+        for (index, title) in titles.enumerated() {
+            let panels = NSApp.windows.reversed().filter { $0.isVisible && $0.identifier?.rawValue == panelIdentifier }
+            guard let row = panels.compactMap(\.contentView).flatMap(rows).first(where: { $0.isEnabled && $0.titleLabel.stringValue == title })
+            else { return index > 0 }
+            row.onHover?()
+        }
+        return !titles.isEmpty
+    }
 
     /// Opens the menu over `anchor` (a control in a window) in `anchor`'s theme: above it with its
     /// leading edges lined up (`preferred` .above, the sidebar's bottom-left), or below. `trailing`

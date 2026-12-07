@@ -23,13 +23,13 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     }
 
     /// The menu, laid out as the Codex app's account menu (``ProfileMenuSpec``): the current profile's row (its
-    /// `avatar`, a chevron to its options and Accounts…), New Workspace and New Window with their shortcuts, then
+    /// `avatar`, a chevron to Accounts…), New Workspace and New Window with their shortcuts, then
     /// Extensions ›, History ›, Cloud, Settings… and Check for Updates…, then Help. ``addAccountRows(to:who:avatar:)``
     /// swaps the profile's row for the signed-in person's and ends the menu with Sign Out or Sign In.
     public func make(profile: ProfileMenuProfile, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec()) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = true
-        menu.addItem(profileRow(profile, avatar: avatar, actions: spec.profileActions, accounts: spec.accounts))
+        menu.addItem(profileRow(profile, avatar: avatar, accounts: spec.accounts))
         let sections: [[NSMenuItem]] = [
             spec.creation.compactMap(row),
             spec.submenus.compactMap(submenuRow) + [spec.cloud, spec.settings, spec.updates].compactMap(row),
@@ -74,13 +74,9 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
             if who == nil, let signInBackend { Self.addBackendLine(signInBackend, to: item, in: menu) }
         }
         guard let who, let name = who.first else { return }
-        // The profile's own options move into who it is's submenu, under the teams: one account row.
-        var options: [NSMenuItem] = []
-        if let first = menu.items.first, first.identifier?.rawValue == "profileMenu.currentProfile" {
-            menu.removeItem(first)
-            options = Self.takeRows(of: first.submenu).filter { $0.identifier?.rawValue != "cmux.action.\(spec.accounts.action.rawValue)" }
-        }
-        let person = personRow(name: name, email: who.count > 1 ? who[1] : nil, avatar: avatar, options: options, accounts: spec.accounts)
+        // Who it is replaces the profile's row: one account row.
+        if let first = menu.items.first, first.identifier?.rawValue == "profileMenu.currentProfile" { menu.removeItem(first) }
+        let person = personRow(name: name, email: who.count > 1 ? who[1] : nil, avatar: avatar, accounts: spec.accounts)
         menu.insertItem(person, at: 0)
     }
 
@@ -149,15 +145,15 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     }
 
     /// Who is signed in: one row, the email as its second line where the system draws one (macOS 14.4), opening the
-    /// teams, the browser profile's `options` and Accounts…, a section each.
-    private func personRow(name: String, email: String?, avatar: NSImage?, options: [NSMenuItem],
-                           accounts: ProfileMenuSpec.Row) -> NSMenuItem {
+    /// teams the account belongs to and Accounts…, a section each. Nothing else: no browser profile options, no
+    /// Create Team (``ProfileMenuSpec``).
+    private func personRow(name: String, email: String?, avatar: NSImage?, accounts: ProfileMenuSpec.Row) -> NSMenuItem {
         let person = NSMenuItem(title: name, action: nil, keyEquivalent: "")
         person.image = avatar
         person.identifier = NSUserInterfaceItemIdentifier("profileMenu.person")
         if #available(macOS 14.4, *), let email { person.subtitle = email }
         var rows: [NSMenuItem] = []
-        for section in [teamRows(), options.filter { !$0.isSeparatorItem }, row(accounts).map { [$0] } ?? []] where !section.isEmpty {
+        for section in [teamRows(), row(accounts).map { [$0] } ?? []] where !section.isEmpty {
             if !rows.isEmpty { rows.append(.separator()) }
             rows += section
         }
@@ -192,18 +188,13 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         }
     }
 
-    /// The current profile, its avatar and a submenu with its options and Accounts…. A
-    /// checkmark and section header are unnecessary with one current profile.
-    private func profileRow(_ profile: ProfileMenuProfile, avatar: NSImage?, actions: [ActionID],
-                            accounts: ProfileMenuSpec.Row) -> NSMenuItem {
+    /// The current profile, its avatar and a submenu with Accounts…. The browser profile's own options live in the
+    /// browser toolbar's profile menu, not here (``ProfileMenuSpec``).
+    private func profileRow(_ profile: ProfileMenuProfile, avatar: NSImage?, accounts: ProfileMenuSpec.Row) -> NSMenuItem {
         let item = NSMenuItem(title: profile.name, action: nil, keyEquivalent: "")
         item.image = avatar
         item.identifier = NSUserInterfaceItemIdentifier("profileMenu.currentProfile")
-        var rows = actions.compactMap(boundMenuItem)
-        if let accounts = row(accounts) {
-            if !rows.isEmpty { rows.append(.separator()) }
-            rows.append(accounts)
-        }
+        let rows = row(accounts).map { [$0] } ?? []
         if !rows.isEmpty {
             let sub = NSMenu(title: profile.name)
             sub.autoenablesItems = true

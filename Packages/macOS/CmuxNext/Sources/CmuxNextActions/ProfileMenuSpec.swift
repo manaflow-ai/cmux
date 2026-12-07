@@ -11,6 +11,10 @@
 /// action the build does not register is left out, and a submenu with no row is left out (items whose feature does
 /// not exist are omitted, not disabled).
 ///
+/// The account row's submenu is the teams and Accounts… only (Austin, 2026-12-06: "remove the browser profile stuff
+/// and only include your teams in here, people can't make teams for now"): no browser profile options (the browser
+/// toolbar's profile menu, the palette and Settings > Browser Profiles have them) and no Create Team row.
+///
 /// Lawrence, 2026-11-24, of the first Codex-style menu: "show chief/show chief pet is not useful. fix. we should
 /// have new workspace and new window shortcuts still. should show extensions and history still. new window good
 /// too." The sidebar's Chief row and the View menu show the Chief and its pet. Bookmarks, Downloads, Developers,
@@ -32,8 +36,6 @@ public nonisolated struct ProfileMenuSpec: Sendable {
         public var symbol: String
     }
 
-    /// The signed-out profile row's submenu: the current browser profile's options.
-    public var profileActions: [ActionID]
     /// New Workspace (⌘N) and New Window (⇧⌘N), under the account row: the File menu's own actions, their
     /// shortcuts shown.
     public var creation: [Row]
@@ -58,9 +60,6 @@ public nonisolated struct ProfileMenuSpec: Sendable {
     public var help: [ActionID]
 
     public init() {
-        // The current profile's submenu: its own options (real switching and
-        // creating come with the profiles lane).
-        profileActions = ["browserProfile.rename", "browserProfile.setColor", "browserProfile.setIcon", "browserProfile.manageExtensions"]
         creation = [
             Row(action: "newTab", title: nil, symbol: "plus"),
             Row(action: "newWindow", title: nil, symbol: "macwindow"),
