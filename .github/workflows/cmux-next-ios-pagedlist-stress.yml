@@ -95,7 +95,9 @@ jobs:
     # No secret in this job: the lab's mock data drives the list.
     # CI v2 (RFD 0106 steps 8/9): the job names only what it needs, one simulator, 6 cores and 16 GiB, and its
     # own per-run label; the CI controller grants an owned Mac with that much free a one-job runner carrying it.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g"]', github.run_id, github.run_attempt)) }}
+    # The stress harness requires the Xcode 27.2 simulator/runtime floor. Keep that capability on the grant so the
+    # controller cannot place the job on an older macOS 26 image that only has Xcode 26.x installed.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g","xcode-27.2"]', github.run_id, github.run_attempt)) }}
     timeout-minutes: 150
     steps:
       - name: Checkout
