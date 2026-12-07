@@ -1405,28 +1405,8 @@ jobs:
             cp "cmux-tui/target/${{ matrix.target }}/release/cmux-agent-screen-detection${{ matrix.ext }}" \
               "dist/cmux-agent-screen-detection-${{ matrix.target }}${{ matrix.ext }}"
           fi
-          if [[ -n "${{ matrix.compatibility_target }}" ]]; then
-            cp "$binary" "dist/cmux-tui-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$hook_binary" "dist/cmux-tui-hook-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$acpmux_binary" "dist/cmux-tui-acpmux-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$app_host_binary" "dist/cmux-tui-app-host-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            if [[ -n "$cloud_server_binary" ]]; then
-              cp "$cloud_server_binary" "dist/cmux-tui-cloud-server-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$browser_host_binary" ]]; then
-              cp "$browser_host_binary" "dist/cmux-tui-browser-host-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$terminal_host_binary" ]]; then
-              cp "$terminal_host_binary" "dist/cmux-tui-host-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$holder_binary" ]]; then
-              cp "$holder_binary" "dist/cmux-tui-holder-${{ matrix.compatibility_target }}"
-            fi
-            if [[ -n "$agent_detector_binary" ]]; then
-              cp "$agent_detector_binary" "dist/cmux-tui-agent-screen-detection-${{ matrix.compatibility_target }}"
-            fi
-            cp "$relay_binary" "dist/cmux-relay-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-          fi
+          # The -unknown-linux-gnu names are the same bytes as the musl ones: the artifact carries each
+          # binary once and every publisher recreates the gnu copies (scripts/ci/restore-linux-gnu-copies.sh).
           ls -la dist
 
       # Prune and record the warm target only after "Stage binary" has copied every binary out
