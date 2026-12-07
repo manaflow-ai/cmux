@@ -36,6 +36,34 @@ fn bounds_are_the_stated_ones() {
     assert!(STARTING_STALL >= S(60));
 }
 
+// A starved daemon is not a hung one: on a loaded host the stall bounds stretch with the runnable
+// threads per core, so a runtime stall of 18-45 s at load 290 on 15 cores (cosmic-gray,
+// 2026-12-06) is waited out, not replaced by the next CLI that dials.
+#[test]
+fn stall_bounds_stretch_with_load_per_core() {
+    // Idle or unreadable: the stated bounds.
+    assert_eq!(Bounds::for_load(None, 15), Bounds::DEFAULT);
+    assert_eq!(Bounds::for_load(Some(3.0), 15), Bounds::DEFAULT);
+    assert_eq!(Bounds::for_load(Some(f64::NAN), 15), Bounds::DEFAULT);
+    assert_eq!(Bounds::for_load(Some(50.0), 0).serving, SERVING_STALL.mul_f64(MAX_STRETCH));
+    // Two runnable threads per core: twice the bounds, the probe unchanged.
+    let b = Bounds::for_load(Some(30.0), 15);
+    assert_eq!(b.serving, S(30));
+    assert_eq!(b.starting, S(240));
+    assert_eq!(b.probe, PROBE_BOUND);
+    // cosmic-gray at load 290 on 15 cores: stretched to the cap.
+    let b = Bounds::for_load(Some(290.0), 15);
+    assert_eq!(b.serving, S(120));
+    assert_eq!(b.starting, MAX_STARTING_STALL);
+    // Its measured stalls (p50 18 s, max 45 s) no longer read as hung; a 29-minute one still does.
+    assert!(!stalled(S(18), Some((Phase::Serving, S(18))), b));
+    assert!(!stalled(S(45), Some((Phase::Serving, S(45))), b));
+    assert!(stalled(S(29 * 60), Some((Phase::Serving, S(29 * 60))), b));
+    assert!(stalled(S(29 * 60), Some((Phase::Starting, S(29 * 60))), b));
+    // Before: the same 18 s stall at the fixed bounds was a replace.
+    assert!(stalled(S(18), Some((Phase::Serving, S(18))), Bounds::DEFAULT));
+}
+
 #[test]
 fn beat_of_reads_only_the_named_pid_and_its_phase() {
     let dir = tempfile::tempdir().unwrap();
