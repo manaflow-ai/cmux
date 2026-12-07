@@ -214,7 +214,6 @@
         "cloud-harness-matrix.yml",
         "cloud-journey-pr.yml",
         "cloud-journey-teammate.yml",
-        "cloud-machine-channel-journey.yml",
         "cloud-machine-count-probe.yml",
         "cloud-rd-link-readback.yml",
         "cloud-resume-matrix.yml",
@@ -825,12 +824,6 @@
     },
     {
       "path": ".github/workflows/cloud-journey-teammate.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-machine-channel-journey.yml",
       "area": "cloud-backend",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"

@@ -50,8 +50,12 @@ describe("backend.yml sparse checkouts", () => {
     return [{ name, job, paths }]
   })
 
-  it("finds the cone-mode jobs (journey-production among them)", () => {
-    expect(sparse.map((s) => s.name)).toContain("journey-production")
+  // journey-production, the job run 44764045780 broke in, left with the deploy journeys (#75518); every remaining
+  // cone-mode job is still checked below.
+  it("no deploy job runs a Cloud machine journey (#75518)", () => {
+    expect(Object.keys(workflow.jobs).filter((name) => name.startsWith("journey-"))).toEqual([])
+    const journeySteps = jobs.flatMap(([name, job]) => (job.steps ?? []).filter((s: any) => String(s.run ?? "").includes("cloud-journey-ci.sh")).map(() => name))
+    expect(journeySteps).toEqual([])
   })
 
   for (const { name, job, paths } of sparse) {
@@ -66,37 +70,6 @@ describe("backend.yml sparse checkouts", () => {
       expect(missing).toEqual([])
     })
   }
-})
-
-/**
- * journey-production runs every Cloud journey on the model stub (Leo, 2026-11-30: "id rather we just remove all the
- * true calls to models"). Its real-model leg was the job's only red on feat-cmux-next (run 47198097944, 2026-12-03):
- * the one login slot spent (HTTP 429), the team-mode fallback found no inference gateway online, and the reply read
- * "No cmux inference gateway is online for this team" after a good promote. The after-promote stub step continues on
- * error for the rollback step, so a verdict step carries its red into the job.
- */
-describe("journey-production's journeys", () => {
-  const steps = () => workflow.jobs["journey-production"].steps as any[]
-  const journeys = () => steps().filter((s) => String(s.run ?? "").includes("cloud-journey-ci.sh"))
-
-  it("every journey runs on the model stub with no Claude login or model secret", () => {
-    expect(journeys().map((s) => s.name)).toEqual(["Cloud journey after the promote (model stub)", "Cloud journey (prod)"])
-    for (const step of journeys()) {
-      const env = (step.env ?? {}) as Record<string, string>
-      expect(env.JOURNEY_MODEL).toBe("stub")
-      expect(Object.keys(env).filter((k) => /OAUTH|CODEX_AUTH|ANTHROPIC|OPENAI/.test(k))).toEqual([])
-      expect(Object.values(env).filter((v) => /secrets\.(\w*OAUTH\w*|CODEX_AUTH\w*|ANTHROPIC\w*|OPENAI\w*)/.test(String(v)))).toEqual([])
-    }
-  })
-
-  it("journeys a deploy once: the prod step only when the after-promote one did not run, whose red fails the job", () => {
-    const stub = steps().find((s) => s.id === "stub")
-    expect(stub["continue-on-error"]).toBe(true)
-    expect(steps().find((s) => s.name === "Cloud journey (prod)").if).toBe("always() && steps.stub.outcome == 'skipped'")
-    const verdict = steps().find((s) => s.name === "Cloud journey after the promote (verdict)")
-    expect(verdict.if).toBe("always() && steps.stub.outcome == 'failure'")
-    expect(verdict.run).toContain("exit 1")
-  })
 })
 
 /**

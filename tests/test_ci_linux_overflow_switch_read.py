@@ -87,7 +87,6 @@ REMAINING: dict[str, int] = {
     "cloud-journey-pr.yml": 1,
     "cloud-journey-prod.yml": 2,
     "cloud-journey-teammate.yml": 1,
-    "cloud-machine-channel-journey.yml": 3,
     "cloud-ops-served-by-platform.yml": 1,
     "cloud-probes.yml": 1,
     "cloud-prod-test-sweep.yml": 1,

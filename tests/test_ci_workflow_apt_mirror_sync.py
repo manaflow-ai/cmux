@@ -30,7 +30,6 @@ LEGACY = {
     ".github/actions/pr-media-publish/action.yml": 1,
     ".github/workflows/app-ffi-release.yml": 1,
     ".github/workflows/app-store-shelf.yml": 1,
-    ".github/workflows/backend.yml": 1,
     ".github/workflows/cloud-capture-provision.yml": 1,
     ".github/workflows/cloud-chief-machine.yml": 1,
     ".github/workflows/cloud-harness-matrix.yml": 1,
