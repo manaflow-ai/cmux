@@ -824,13 +824,19 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// memory for each stretch of text, once or twice a frame.
     private func defersStreamChange() -> Bool {
         guard Self.mergesReloads, steady != nil, source.pagesHistory, loaded, !surface.following, !surface.holdsTranscript,
-              collectionView.isDragging || collectionView.isDecelerating,
-              reweigh.isEmpty, forced.isEmpty, topJump == nil, let shownShape, shownShape == shape() else { return false }
+              isMoving, reweigh.isEmpty, forced.isEmpty, topJump == nil, let shownShape, shownShape == shape() else { return false }
         // The running turn is not in the list at all.
         if endsBeforeNewest { return true }
         guard let running = pace?.trailingTurn ?? source.runningTurn(), let first = shownTurns[running]?.ids.first,
               let top = layout.top(of: first) else { return false }
         return top > collectionView.bounds.maxY + 4 * max(collectionView.bounds.height, 1)
+    }
+
+    /// When the list last moved, and whether it is moving: under a finger, in a fling, or moved a
+    /// moment ago by anything else (a programmatic scroll, the scroll bench's flings).
+    private var movedAt: CFTimeInterval = 0
+    private var isMoving: Bool {
+        collectionView.isDragging || collectionView.isDecelerating || CACurrentMediaTime() - movedAt < 0.1
     }
 
     /// The reload a deferred change asked for, now.
@@ -1019,6 +1025,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         scrollDelegate?.scrollViewDidScroll?(scrollView)
+        movedAt = CACurrentMediaTime()
         readAheadIfNear()
         steadyWarmNear()
         measureStreamIfNear()
