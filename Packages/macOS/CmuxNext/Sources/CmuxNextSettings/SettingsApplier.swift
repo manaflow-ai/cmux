@@ -129,7 +129,8 @@ public final class SettingsApplier {
         if design.borders != snapshot.borders { design.borders = snapshot.borders }
         let drawnMenus = SidebarDrawnMenusSetting().value(in: snapshot.root)
         if design.sidebarDrawnMenus != drawnMenus { design.sidebarDrawnMenus = drawnMenus }
-        if design.liquidGlass != snapshot.liquidGlass { design.liquidGlass = snapshot.liquidGlass }
+        let liquidGlass = LiquidGlassSetting.effective(in: snapshot)
+        if design.liquidGlass != liquidGlass { design.liquidGlass = liquidGlass }
         if design.fontSmoothing != snapshot.fontSmoothing { design.fontSmoothing = snapshot.fontSmoothing }
         let appFont = AppFontSetting().value(in: snapshot.root)
         if design.appFont != appFont { design.appFont = appFont }
