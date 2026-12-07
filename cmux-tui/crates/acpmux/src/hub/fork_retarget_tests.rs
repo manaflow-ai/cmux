@@ -422,6 +422,71 @@ async fn a_fork_on_its_own_harness_runs_the_model_it_names() {
     assert_eq!(live(&hub), before, "a refused model change left a fork");
 }
 
+/// A Cloud v2 chat (the bridge harness) lists only its own agent's models once it has started,
+/// while its `session/fork` answer lists every agent's: the fork has no thread yet, so it can run
+/// any of them. A switch to another agent's model in a started Cloud chat (`claude/...` from a
+/// DeepSeek chat) forks onto it in place, as a local chat's does; it was refused before the fork
+/// was made, because the chat's list does not name it (cmux#76325). A model neither lists is still
+/// refused, with no fork left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_runs_a_model_its_fork_lists_though_the_chat_does_not() {
+    use crate::config::{Config, StoreMode};
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls.jsonl");
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let cfg = json!({"harnesses": {"bridge": {"argv": ["python3", fake], "family": "bridge",
+                        "env": {"FAKE_PICKER": "1",
+                                "FAKE_MODELS": "deepseek/flash",
+                                "FAKE_FORK_MODELS": "deepseek/flash,claude/claude-fable-5-2,codex/gpt-5.6",
+                                "FAKE_CALLS": calls.to_str().unwrap()}}},
+                     "defaultHarness": "bridge",
+                     "titles": {"generate": false}});
+    let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let parent = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+        .await
+        .unwrap();
+    hub.prompt(&parent, vec![json!({"type":"text", "text":"ONE"})], "test", false).await.unwrap();
+
+    let fork = hub
+        .fork_to(
+            &parent,
+            to_model("bridge", "claude/claude-fable-5-2"),
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(fork.meta().harness, "bridge");
+    assert_eq!(fork.meta().parent_id.as_deref(), Some(parent.id.as_str()));
+    let sid = fork.meta().agent_session_id.expect("started before the reply");
+    assert_eq!(last_model_set(&calls, &sid).as_deref(), Some("claude/claude-fable-5-2"));
+    let current = |s: &Session| {
+        s.meta().models.and_then(|m| m["currentModelId"].as_str().map(str::to_owned))
+    };
+    assert_eq!(current(&fork).as_deref(), Some("claude/claude-fable-5-2"));
+    // The chat keeps its own model and list.
+    assert_eq!(current(&parent).as_deref(), Some("deepseek/flash"));
+    let parent_listed = parent.meta().models.unwrap()["availableModels"].as_array().unwrap().len();
+    assert_eq!(parent_listed, 1);
+
+    let before = live(&hub);
+    let refused = hub
+        .fork_to(&parent, to_model("", "claude/no-such-model"), None, None, Default::default(), None, true)
+        .await
+        .err()
+        .expect("refused");
+    assert_eq!(refused.code, -32602, "{}", refused.message);
+    assert!(refused.message.contains("claude/no-such-model"), "{}", refused.message);
+    assert_eq!(live(&hub), before, "a refused model change left a fork");
+}
+
 /// A switch onto another harness takes its model as `-m HARNESS/MODEL` spells it, and one the
 /// harness does not list fails the switch, not its first prompt (fork-hammer 2026-11-22:
 /// `--harness claude -m claude/haiku` forked, then every prompt failed "There's an issue with

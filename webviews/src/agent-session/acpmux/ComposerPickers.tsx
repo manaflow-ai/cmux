@@ -83,6 +83,7 @@ import {
   useCloudInference,
   withCloudSwitchEntries,
   withIncludedEntries,
+  cloudV2ForkTarget,
   type IncludedOffer,
 } from "./cloudV2Inference";
 
@@ -349,10 +350,11 @@ export function ComposerPickers({
   // Every chat's menu is the one shared picker of all harnesses and models (cmux#55750: "it should be the same picker here so i can fork to a different agent as well"). A started chat that can fork holds another harness's pick for its next message (`forks`); one that cannot (no session, no daemon forks, Quick Composer) switches in place. No menu narrows to its own harness.
   // On Cloud (cmux#51731) the picker lists the machine's agents, none of this Mac's profiles (cloudPickerEntries.ts); a started Cloud chat that cannot fork opens a new Cloud chat on the pick (`cloudSwitch`).
   const sessionId = summary?.sessionId;
-  // A started Cloud v2 chat never forks in place (its thread is the machine's): a pick of another entry opens a new
-  // Cloud chat on it (`cloudSwitch`).
+  // A started Cloud v2 chat forks as a local one does (cmux#76325): a pick of another entry is held, and the next
+  // message forks the chat onto the bridge on that pick (cloudV2ForkTarget), on the chat's machine with its
+  // conversation, in this pane. Only one that cannot fork opens a new Cloud chat on the pick (`cloudSwitch`).
   const v2Chat = isCloudV2Chat(summary);
-  const forks = locked && fork === true && !!sessionId && !v2Chat;
+  const forks = locked && fork === true && !!sessionId;
   const onCloud = pickerOnCloud(snapshot);
   // Only a level the person picked (chip, menu row, model's level) writes the level a new chat draws (chipMemory.ts); session-reported levels never do (Leo 2026-11-28: "Backend option lists must not overwrite them."). Fast and other options use `sendOption` directly. `levelPlace` is this render's `chipHarness`/`chipPlace`.
   const levelPlace = useRef<{ harness?: string; place?: ChipPlace }>({});
@@ -408,7 +410,7 @@ export function ComposerPickers({
   const pickerEntries = v2
     ? onCloud && !v2Chat
       ? cloudNewEntries(included)
-      : v2Chat && cloudSwitch
+      : v2Chat && locked
         ? withCloudSwitchEntries(
             v2Entries,
             cloudNewEntries(includedAll),
@@ -696,7 +698,14 @@ export function ComposerPickers({
   // (forkHold.ts; Leo 2026-11-06: "it should only need to necessarily fork when you enter a
   // message on that new model"). Leaving the chat, closing the composer, or losing the fork drops
   // the held pick (review of #37196, F2).
-  const forkTargets = forks ? switchTargets(snapshot.catalog, summary?.harness) : [];
+  // A Cloud v2 chat's targets are its picker's other entries whose agent Cloud v2 runs.
+  const v2ForkTo = (entry: string, model?: string) =>
+    cloudV2ForkTarget(includedAll, entry, model, (id) => allEntries.find((item) => item.id === id)?.family);
+  const forkTargets = !forks
+    ? []
+    : v2Chat
+      ? switchTargets(pickerEntries, summary?.harness).filter((entry) => v2ForkTo(entry.id) !== undefined)
+      : switchTargets(snapshot.catalog, summary?.harness);
   // One set per target list, so the menus' lists are not rebuilt every render.
   const targetsKey = forkTargets.map((target) => target.id).join("\u0000");
   const targetSet = useMemo(() => new Set(targetsKey ? targetsKey.split("\u0000") : []), [targetsKey]);
@@ -712,10 +721,13 @@ export function ComposerPickers({
     const canHoldSameHarness = picked.harness === harness && sessionDroppedModel(picked.model, summary?.configOptions);
     if (!forks || !sessionId || (!canHoldSameHarness && !forkTargets.some((target) => target.id === picked.harness)))
       return;
-    rememberChoice({ harness: picked.harness, ...(picked.model ? { model: picked.model } : {}) });
+    // A Cloud chat's pick is no pick for this Mac's next chat (as `cloudSwitch` leaves it).
+    const target = v2Chat ? v2ForkTo(picked.harness, picked.model) : undefined;
+    if (!target) rememberChoice({ harness: picked.harness, ...(picked.model ? { model: picked.model } : {}) });
     holdFork({
       sessionId,
       harness: picked.harness,
+      ...(target ? { target } : {}),
       ...(picked.model ? { model: picked.model } : {}),
       ...(picked.effort ? { effort: picked.effort } : {}),
       ...(picked.fast ? { fast: true } : {}),
@@ -1693,7 +1705,11 @@ export function ComposerPickers({
 
   // A held pick of another harness's model: the chip names it with its effort (typed, else the
   // model's default) and a fork mark (ModelPicker), as the next message runs it.
-  const heldEntry = held ? allEntries.find((entry) => entry.id === held.harness) : undefined;
+  // A Cloud v2 chat's entries (an included model's provider) are its picker's, not acpmux's.
+  const heldEntry = held
+    ? (allEntries.find((entry) => entry.id === held.harness) ??
+      pickerEntries.find((entry) => entry.id === held.harness))
+    : undefined;
   const heldCatalog = held
     ? pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === held.harness)
     : undefined;
@@ -1731,7 +1747,12 @@ export function ComposerPickers({
     ? (v2Chip?.mark ?? cloudV2Agent(shown))
     : chipHarness;
   const chipFace = held
-    ? faceFor(held.model, heldName ?? held.harness, held.harness, heldDetail ? { detail: heldDetail } : {})
+    ? faceFor(
+        held.model,
+        heldName ?? held.harness,
+        heldEntry?.mark ?? held.harness,
+        heldDetail ? { detail: heldDetail } : {},
+      )
     : faceFor(named.id, modelName ?? t(PICKER_LABELS.model), chipMark, {
         ...(quickDetail ? { detail: quickDetail } : {}),
         ...(quickShort ? { detailShort: quickShort } : {}),

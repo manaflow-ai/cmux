@@ -80,7 +80,11 @@ const OPUS = "claude/claude-opus-5-5";
 
 /// The composer's chips for a chat on the Cloud v2 bridge, as acpmux lists the bridge: a harness named
 /// "Cloud V2" beside the person's agents. `summary` is the chat's; `sessions` the pane's listed rows.
-async function mountBridgeChat(summary: Record<string, unknown> | undefined, more: Record<string, unknown> = {}) {
+async function mountBridgeChat(
+  summary: Record<string, unknown> | undefined,
+  more: Record<string, unknown> = {},
+  props: Record<string, unknown> = {},
+) {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
@@ -130,6 +134,7 @@ async function mountBridgeChat(summary: Record<string, unknown> | undefined, mor
         onHarness={() => undefined}
         showPlan={false}
         harnessesListed
+        {...props}
       />
     );
   }
@@ -268,4 +273,88 @@ test("a running bridge chat's model menu is its agent's: no bridge mark or name,
   expect(text).not.toContain("Codex");
   expect(text).not.toContain("Cloud V2");
   expect(text).not.toMatch(/\bCV\b/);
+});
+
+const DEEPSEEK = "deepseek-ai/deepseek-v41-flash-1017";
+
+// The person's screenshot (cmux#76325): a started Cloud chat on the plan's included DeepSeek V4.1 Flash picked Claude
+// Code's Fable 5.2, and the chat did not switch: the pick opened a new Cloud chat in another tab, with none of the
+// conversation. As on this Mac, the pick is held, and the next message forks the chat onto it in this pane: on the
+// bridge (the fork stays on the chat's machine with its conversation), running `claude/claude-fable-5-2`.
+test("a started Cloud chat's pick of another model is held, and its next message forks the chat onto it", async () => {
+  const { cloudInference } = await import("../src/agent-session/acpmux/cloudV2Inference");
+  const { heldFork, sendHeldFork, clearHeldFork } = await import("../src/agent-session/acpmux/forkHold");
+  const { takeNativePosts } = await import("../src/agent-session/acpmux/native");
+  cloudInference.hear({
+    "cmux.cloud": {
+      inference: {
+        state: "included",
+        tier: "zdr",
+        default: { agent: "claude", model: DEEPSEEK, tier: "zdr", consent_needed: false },
+        offer: [
+          {
+            id: `included:${DEEPSEEK}`,
+            agent: "claude",
+            model: DEEPSEEK,
+            name: "DeepSeek V4.1 Flash",
+            provider: "Particle",
+            tier: "zdr",
+            rank: 1,
+          },
+        ],
+      },
+    },
+  });
+  await mountBridgeChat(
+    {
+      sessionId: "s-switch",
+      model: `claude/${DEEPSEEK}`,
+      turnCount: 1,
+      models: [{ id: `claude/${DEEPSEEK}`, name: "DeepSeek V4.1 Flash" }],
+      configOptions: [
+        {
+          id: "effort",
+          name: "Effort",
+          category: "thought_level",
+          currentValue: "low",
+          options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+        },
+      ],
+    },
+    { canFork: true, canHandoff: true },
+    { fork: true },
+  );
+  takeNativePosts();
+  try {
+    await click(host.querySelector<HTMLButtonElement>('button[data-menu="Model"]')!);
+    const tab = [...(menu()?.querySelectorAll<HTMLElement>('.acpmux-cols-rail [role="tab"]') ?? [])].find(
+      (item) => item.getAttribute("aria-label") === "Claude Code",
+    );
+    expect(tab).toBeDefined();
+    await click(tab!);
+    const fable = [...(menu()?.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]') ?? [])].find(
+      (row) => /^(Claude )?Fable 5\.2$/.test(row.querySelector(".acpmux-cols-name")?.textContent ?? ""),
+    );
+    expect(fable).toBeDefined();
+    await click(fable!);
+    // Held for the next message, on the bridge: no new Cloud chat, nothing sent yet.
+    const held = heldFork("s-switch");
+    expect(held?.target).toEqual({ harness: "cloud-v2", model: "claude/claude-fable-5-2" });
+    expect(takeNativePosts()["action.run"]).toBeUndefined();
+    expect(chip()).toContain("Fable 5.2");
+    expect(chip()).toContain("Your next message forks this chat");
+    neverBridge();
+    // The send forks onto it in this pane (`chat.switchModel`), on the bridge and the picked model.
+    const forks: Record<string, unknown>[] = [];
+    await sendHeldFork("s-switch", {
+      fork: async (params) => {
+        forks.push(params);
+        return "s-fork";
+      },
+    });
+    expect(forks).toHaveLength(1);
+    expect(forks[0]).toMatchObject({ harness: "cloud-v2", model: "claude/claude-fable-5-2" });
+  } finally {
+    clearHeldFork("s-switch");
+  }
 });

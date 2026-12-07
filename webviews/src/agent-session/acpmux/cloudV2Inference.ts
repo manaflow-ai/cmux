@@ -10,6 +10,7 @@ import { useSyncExternalStore } from "react";
 import { CLOUD_INFERENCE_OPTION, consentView, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
 import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
+import { CLOUD_V2_HARNESS, cloudV2Model } from "./cloudV2";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -142,6 +143,22 @@ export function includedPick(
   const offer = model ? listed.find((candidate) => candidate.model === model) : listed[0];
   if (!offer) return { harness: entry, ...(model ? { model } : {}) };
   return { harness: offer.agent, model: offer.model, offer };
+}
+
+/// What a started Cloud v2 chat forks onto for a pick of another entry in its picker (cmux#76325): the bridge,
+/// on `<agent>/<model>` (cloudV2Model). The fork stays on the chat's machine with its conversation, and its first
+/// message runs on the pick, in the same pane, as a local chat's switch does (forkHold.ts). An included entry's
+/// pick is the agent that runs it (includedPick). Undefined for an agent Cloud v2 does not run. `family` names an
+/// entry's harness family (`claude-sr` is `claude`).
+export function cloudV2ForkTarget(
+  offers: readonly IncludedOffer[],
+  entry: string,
+  model: string | undefined,
+  family: (harness: string) => string | undefined,
+): { harness: string; model: string } | undefined {
+  const to = includedPick(offers, entry, model);
+  const bridged = cloudV2Model(to.harness, family(to.harness), to.model);
+  return bridged ? { harness: CLOUD_V2_HARNESS, model: bridged } : undefined;
 }
 
 /// The row's second line: the plan covers it, and which data tier it runs in.

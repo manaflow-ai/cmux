@@ -22,6 +22,9 @@ export type HeldFork = {
   /// A typed combo's effort and Fast ("gpt high fast"), applied with the model.
   effort?: string;
   fast?: boolean;
+  /// What the fork starts on when it is not `harness` and `model` as the menu names them: a Cloud v2 chat's pick
+  /// of Claude's Fable 5.2 forks onto the bridge with `claude/claude-fable-5-2` (cloudV2ForkTarget, cmux#76325).
+  target?: { harness: string; model?: string };
 };
 
 const held = new Map<string, HeldFork>();
@@ -83,9 +86,10 @@ export function sendHeldFork(
 ): Promise<string> | undefined {
   const pick = heldFork(sessionId);
   if (!pick) return undefined;
+  const to = pick.target ?? pick;
   return fork({
-    harness: pick.harness,
-    ...(pick.model ? { model: pick.model } : {}),
+    harness: to.harness,
+    ...(to.model ? { model: to.model } : {}),
     ...(pick.effort ? { effort: pick.effort } : {}),
     ...(pick.fast ? { fast: true } : {}),
   }).then(
