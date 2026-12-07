@@ -126,10 +126,37 @@ Gaps this doc closes:
 
 Terminal frames do not wait for any of these (section 4).
 
-### 1.4 Enforcement (no CI gate)
+### 1.4 Enforcement (a CI ratchet, a pre-push gate, a runtime benchmark)
+
+The rule: main-thread work for a change is proportional to what changed, never to the size of the session. In
+Swift: no shared `@Observable` value that per-item code reads (session-sized data is read through keyed cells,
+`ObservedMap` in `CmuxNextCompat`, or keyed change sets); every write to observed state compares first and skips when
+nothing changes (a `removeValue(forKey:)` of an absent key, or an equal value, still notifies every reader); no walk
+over every workspace, tab or row on a change path, no nested tracking per item, no main-actor hop per item, no
+formatter made per call, no FFI call per item on a hot path. Why it is enforced in CI: one unguarded
+`fronts.removeValue(forKey:)` in `CloudFrontedChats.rekey` re-ran every tab title, sidebar row and link-place item
+for each new agent chat tab, 0.7 to 1.3 s of main-thread stall per new tab, 56 to 60% of main in the Observation
+runtime, in a NIGHTLY with 1,451 workspaces (2026-12-05); the pre-push rules below existed and it landed anyway.
+
 
 - **Construction:** sections 2 and 3. A loop over all workspaces or tabs on main is a review finding at least major
   (REVIEW-STANDARD.md), the same as a blocking call.
+- **CI (every pull request that touches Mac Swift, 2026-12-06):** the `main-thread-ratchet` step
+  (`ci/steps.d/main-thread-ratchet.toml`, job `linux`, `land_gate`) runs `scripts/cmux-next/main-thread-ratchet.py
+  check`: the nine line rules below (`quiet-write`, `observable-generic`, `per-call-formatter`, `hot-path-ffi`,
+  `store-scan`, `item-shared-read`, `nested-tracking`, `main-hop-per-item`, `observation-scope`) over the whole tree,
+  against `scripts/cmux-next/main-thread-ratchet.tsv`, which lists each existing hit by rule, file, line and code. A
+  hit the ratchet does not hold fails the step, with the rule's fix (a keyed cell, a compare before the write, the
+  store's index, ...) and an annotation on the line; per rule the ratchet may not grow over the base, so a new hit
+  cannot be listed, only fixed or escaped with the rule's `// <rule>-allow: <why>` comment a reviewer reads. A
+  matched row ignores line numbers and follows a moved file. After a fix, `main-thread-ratchet.py update` drops the
+  row (a stale row only notes). In CI `main-hop-per-item` refuses like the others; pre-push it still only warns.
+  Each rule has a refused and a passing snippet in `tests/test_cmux_next_main_thread_ratchet.py` (lane
+  `linux-guard`), beside the rule suites `tests/test_cmux_next_guardrails_perf_classes.py` and
+  `tests/test_cmux_next_guardrails_observation.py`.
+- **Runtime (the half a lexical rule cannot see):** the large-session benchmark (cmux#76385, branch
+  `feat-cmux-next-large-session-stress`) counts the work per action at 30, 1,500 and 15,000 workspaces; work that
+  grows with the session there is the bug, whatever the line looks like.
 - **Pre-push (early warning, added lines only; landed in #40127):** G2's rule `observation-onchange`, and the rule
   `observation-scope`: an `ObservationStream` / `ObservationLoop` / `withObservationTracking` / `track(shape:)`
   closure that walks a session-wide collection (`workspaces`, `allWorkspaces`, `tabs`, `allTabs`, `liveTabs`,
@@ -137,9 +164,31 @@ Terminal frames do not wait for any of these (section 4).
   item fields. Escape `// observation-scope-allow: <why the read set is bounded>`. The two escapes are not
   `// observation-allow:`, which is the escape of the older rule `raw-observation` (a direct
   `withObservationTracking` outside the tracked wrappers): one comment for all three would let a reviewed raw tracking
-  hide a session-wide walk. These are `guardrails.py` rules (`scripts/cmux-next/guardrails.py --list`); they are not
-  CI jobs, steps or perf-gate rows. The rule is lexical: it does not find a walk in a function that the closure calls
+  hide a session-wide walk. These are `guardrails.py` rules (`scripts/cmux-next/guardrails.py --list`); CI runs them
+  through the ratchet above. The rule is lexical: it does not find a walk in a function that the closure calls
   (`Self.chats(models)`, O1-O7 below), so the runtime check stays the proof.
+- **Pre-push, session-scale wakes (2026-12-03):** a session of about 1,200 workspaces kept main busy in 95% of the
+  samples while the person did nothing. The causes were a few classes of small mistakes, each in many places: a
+  change to one item did work that grows with the session. These `guardrails.py` rules refuse the classes a line
+  shows. Like every line rule, pre-push they judge only the lines a push adds: existing hits never refuse there; CI
+  judges the whole tree against the ratchet above. `scripts/cmux-next/guardrails.py --tree-hits RULE[,RULE]` lists
+  the hits in the tree.
+
+  | Rule | Refuses | Escape | Hits on 2026-12-03 |
+  | --- | --- | --- | --- |
+  | `quiet-write` | A write to an observed stored collection of an `@Observable` class that may change nothing: `removeValue(forKey:)`, `[key] = nil`, `remove(_:)`, `removeAll(where:)`, `x = x.filter { }`, with no condition before it that reads the collection. The class is found in the same file, or in `Name.swift` for an extension. A toggle, a loop over the collection's own keys, the removal of a key the function just put in, `init` and `@ObservationIgnored` pass. | `// quiet-write-allow:` | 60 (1 false) |
+  | `observable-generic` | An `@Observable` class generic by itself or by context: each property access makes a key path at run time. | `// observable-generic-allow:` | 3 |
+  | `per-call-formatter` | A formatter, or a regex from a fixed pattern, made in a function body or a computed property. A `static let`, a stored property, `init` and a pattern from an argument pass. | `// per-call-formatter-allow:` | 70 |
+  | `hot-path-ffi` | A JSON coder or an FFI rules call in a `// perf-hot:` function or a list row view. | `// hot-path-ffi-allow:` | 0 |
+  | `store-scan` | A find by an indexed key (`id`, `resourceID`, `key`, `===`) over `store.workspaces`, `allWorkspaces` or `topology.workspaces`, or their screens, panes and tabs. A group's own list, a wire reply, `firstIndex` and an unkeyed field pass. | `// store-scan-allow:` | 35 (2 false) |
+  | `item-shared-read` | A read of a shared value (a settings `snapshot`, `windows.active`, `registry.value.<call>`, the session's `workspaces`) in an `ObservedItems` / `ObservedItemsFeed` item closure. | `// item-shared-read-allow:` | 1 |
+  | `nested-tracking` | An observation opener in an observation closure, or a call there to a function of the same file that arms one. | `// nested-tracking-allow:` | 0 |
+  | `main-hop-per-item` | Warning only: a `Task { @MainActor in` or `MainActor.run` directly in a `for` loop (not `for await`) or a `.forEach` closure. | `// main-hop-per-item-allow:` | 5 (2 bounded loops) |
+
+  Not lexical, so the runtime record and the large-session benchmark guard them: a write of an
+  unchanged value to a plain observed property, a mutating call on an observed struct property, a shared read in a
+  helper that a per-item closure calls, a tracking that a function of another file arms, and a hop per entry from a
+  per-entry tracking's `onChange:`.
 - **Runtime (Debug, bench builds and NIGHTLY):** G3's per-owner record; a task over 8 ms writes one `stall` record with
   its owner and stack (the watchdog does this today for scheduled tasks at its threshold: 50 ms by default, 8 ms in
   the benches; this design makes 8 ms the threshold in Debug, bench builds and NIGHTLY, which step 0 owns with G3; G1
