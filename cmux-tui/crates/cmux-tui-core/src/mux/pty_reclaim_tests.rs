@@ -191,3 +191,23 @@ fn a_burst_of_new_workspaces_never_runs_out_of_ptys() {
     assert_eq!(refused, 0, "every new workspace got its shells");
     assert!(most <= MAX, "PTYs in use stay under the machine's cap: {most}");
 }
+
+#[test]
+fn the_no_park_diagnostic_counts_each_reason_and_says_the_shells_are_live() {
+    let now = 200 * HOUR_MS;
+    let candidates = [
+        with(idle(1, 0), |f| f.attached = true),
+        with(idle(2, 0), |f| f.attached = true),
+        with(idle(3, 0), |f| f.prompt_since_ms = None),
+        idle(4, now - 60 * 1000),
+        ReclaimCandidate { surfaces: Vec::new(), ..idle(5, 0) },
+    ];
+    assert!(pick_reclaim(&candidates, now, 10, false).is_empty());
+    assert_eq!(
+        unparked_reasons(&candidates, now, false),
+        "attached 2, idle_too_short 1, no_prompt 1, no_tab 1"
+    );
+    assert_eq!(unparked_reasons(&[], now, false), "no running shell has a tab");
+    assert!(LIVE_SHELLS_NOTE.contains("not a leak"));
+    assert!(LIVE_SHELLS_NOTE.contains("ending cmux-holder or its shells ends them"));
+}

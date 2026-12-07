@@ -54,6 +54,47 @@ pub(crate) const RECLAIM_MIN_IDLE_AT_LIMIT: Duration = Duration::from_secs(60);
 /// The most often the headroom is read when nothing failed.
 pub(crate) const RECLAIM_CHECK_EVERY: Duration = Duration::from_secs(2);
 
+/// Said with every "PTYs low" diagnostic. On 2026-12-06 an agent read the holder's PTYs as a leak
+/// (a `cmux-holder` with parent 1, up for 44 hours, whose `--owner` names a daemon pid long gone,
+/// holding 434 PTYs) and killed it and its shells: 408 terminals ended. The holder is the
+/// session's PTY owner across daemon restarts and updates; every PTY it holds is a running shell
+/// that a tab shows, and the daemon that runs now holds a copy of each. A leak is a PTY the daemon
+/// holds and the holder does not.
+pub(crate) const LIVE_SHELLS_NOTE: &str = "The shells on the terminal holder are live sessions, \
+     not a leak: ending cmux-holder or its shells ends them. Free PTYs by closing tabs or \
+     workspaces, or with park-tabs.";
+
+/// Why no candidate could be parked, by reason, most common first (`attached 120, no_prompt 80`).
+pub(crate) fn unparked_reasons(
+    candidates: &[ReclaimCandidate],
+    now_ms: u64,
+    at_limit: bool,
+) -> String {
+    let floor = if at_limit { RECLAIM_MIN_IDLE_AT_LIMIT } else { RECLAIM_MIN_IDLE };
+    let floor_ms = floor.as_millis() as u64;
+    let mut counts: HashMap<&'static str, usize> = HashMap::new();
+    for candidate in candidates {
+        let reason = if candidate.surfaces.is_empty() {
+            "no_tab"
+        } else if let Some(refusal) = park_refusal(&candidate.facts, ParkRules::PRESSURE) {
+            refusal.as_str()
+        } else if let Some(since) = candidate.facts.prompt_since_ms {
+            // As `pick_reclaim` measures it: since the prompt or the last output, the later.
+            let quiet = now_ms.saturating_sub(since.max(candidate.last_output_ms.unwrap_or(0)));
+            if quiet < floor_ms { "idle_too_short" } else { "parkable" }
+        } else {
+            "no_prompt"
+        };
+        *counts.entry(reason).or_insert(0) += 1;
+    }
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    if counts.is_empty() {
+        return "no running shell has a tab".into();
+    }
+    counts.iter().map(|(reason, n)| format!("{reason} {n}")).collect::<Vec<_>>().join(", ")
+}
+
 /// One terminal as a reclaim pass, `park-tabs` and the freeing timer see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReclaimCandidate {
@@ -285,7 +326,8 @@ impl Mux {
         let released = self.release_ended_terminal_ptys();
         if released > 0 {
             self.report_internal_diagnostic(format!(
-                "PTYs low ({used} of {max} in use): {released} ended terminals still held a PTY"
+                "PTYs low ({used} of {max} in use): {released} ended terminals still held a PTY in \
+                 the daemon (released now)"
             ));
         }
         let want = want.saturating_sub(released);
@@ -312,8 +354,10 @@ impl Mux {
         let at_limit = forced || max.saturating_sub(used) < PTY_FLOOR;
         let surfaces = pick_reclaim(&candidates, now_ms, want, at_limit);
         if surfaces.is_empty() {
+            let why = unparked_reasons(&candidates, now_ms, at_limit);
             self.report_internal_diagnostic(format!(
-                "PTYs low ({used} of {max} in use) and no idle shell can be parked"
+                "PTYs low ({used} of {max} in use) and no idle shell can be parked ({why}). \
+                 {LIVE_SHELLS_NOTE}"
             ));
             return Vec::new();
         }
