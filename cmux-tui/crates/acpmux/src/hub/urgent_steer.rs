@@ -71,8 +71,7 @@ impl Hub {
                 // Named as acpmux's: the agent's harness stops only a step waiting on the model,
                 // and the turn it ends says acpmux stopped it, not the person (`STEP_BY_WATCHDOG`).
                 let mut params = super::queue_edit::step_now_params(&session, &sid, &prompt_id);
-                #[allow(clippy::indexing_slicing, reason = "serde_json::Value keyed index: the params and record here are objects built a few lines up")]
-                params["by"] = json!(crate::claude_stdio::STEP_BY_WATCHDOG);
+                if let Some(o) = params.as_object_mut() { o.insert(("by").to_string(), json!(crate::claude_stdio::STEP_BY_WATCHDOG)); }
                 let ask = child.request(method::MUX_STEP_NOW, params);
                 let answer = tokio::time::timeout(STEP_NOW_WAIT, ask).await;
                 let stopped = matches!(&answer, Ok(Ok(v)) if v["interrupted"] == true);
@@ -83,8 +82,7 @@ impl Hub {
                 tracing::warn!(session = %session.id, turn = %turn_id, step, stopped, held = ?held, "a blocker's steer sat unread; asked to stop the agent's step for it");
                 let mut record = json!({"promptId": prompt_id, "turnId": turn_id, "step": step, "stopped": stopped, "by": crate::claude_stdio::STEP_BY_WATCHDOG});
                 if let Some(held) = held {
-                    #[allow(clippy::indexing_slicing, reason = "serde_json::Value keyed index: the params and record here are objects built a few lines up")]
-                    record["held"] = json!(held);
+                    if let Some(o) = record.as_object_mut() { o.insert(("held").to_string(), json!(held)); }
                 }
                 hub.append(&session, "mux", "steer_unread_stepped", record);
             }

@@ -688,15 +688,11 @@ pub(super) fn step_now_params(session: &Session, sid: &str, prompt_id: &str) -> 
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .persons
         .contains(prompt_id);
-    let mut params = json!({"sessionId": sid});
     if persons {
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "serde_json::Value keyed index: the params and record here are objects built a few lines up"
-        )]
-        params["_meta"][crate::claude_stdio::PERSON_STEER_NOW] = json!(true);
+        json!({"sessionId": sid, "_meta": {(crate::claude_stdio::PERSON_STEER_NOW): true}})
+    } else {
+        json!({"sessionId": sid})
     }
-    params
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

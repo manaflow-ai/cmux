@@ -288,11 +288,9 @@ impl Hub {
         }
         let mut params = json!({"sessionId": agent_sid, "prompt": wire_blocks});
         // Its promptId names it to a withdraw (`queue_edit.rs` `withdraw`).
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "serde_json::Value keyed index: the params and record here are objects built a few lines up"
-        )]
-        params["_meta"] = json!({"steer": true, "promptId": prompt_id});
+        if let Some(o) = params.as_object_mut() {
+            o.insert(("_meta").to_string(), json!({"steer": true, "promptId": prompt_id}));
+        }
         // Until the agent answers it, Send now can stop the agent's step for it
         // (`queue_edit.rs`); a queued prompt sent now stops it right away.
         // The person's own words: a stop of the agent's step for them is the person's
@@ -336,11 +334,9 @@ impl Hub {
             now.step.remove(&prompt_id) || opts.steer_now
         };
         if step_now {
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "serde_json::Value keyed index: the params and record here are objects built a few lines up"
-            )]
-            params["_meta"]["steerNow"] = json!(true);
+            if let Some(o) = params.get_mut("_meta").and_then(|m| m.as_object_mut()) {
+                o.insert(("steerNow").to_string(), json!(true));
+            }
             // The person's own words stop the step: no line after them may say no one asked
             // for the stop (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`, only for an
             // agent's or acpmux's message sent now).
@@ -365,11 +361,9 @@ impl Hub {
             && !crate::prompt_uploads::any(&blocks)
             && !super::digest::inbox_digest::is_digest(opts.provenance.as_ref())
         {
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "serde_json::Value keyed index: the params and record here are objects built a few lines up"
-            )]
-            params["_meta"]["batch"] = json!({"from": from});
+            if let Some(o) = params.get_mut("_meta").and_then(|m| m.as_object_mut()) {
+                o.insert(("batch").to_string(), json!({"from": from}));
+            }
         } else if !step_now
             && super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
             && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref())
