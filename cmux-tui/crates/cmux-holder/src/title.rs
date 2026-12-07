@@ -60,7 +60,6 @@ impl Status {
 /// The reserved argument's bytes, when the command line has one.
 pub(crate) struct Title {
     /// Address and length (an address, so the holder stays `Send`).
-    #[cfg(target_vendor = "apple")]
     slot: Option<(usize, usize)>,
     shown: Option<Status>,
 }
@@ -69,12 +68,8 @@ impl Title {
     /// Find the value after [`STATUS_FLAG`] in this process's arguments.
     /// Call before any thread exists; the holder is single-threaded.
     pub(crate) fn find() -> Self {
-        Self {
-            #[cfg(target_vendor = "apple")]
-            // SAFETY: the holder is single-threaded; see `apple_slot`.
-            slot: unsafe { apple_slot() },
-            shown: None,
-        }
+        // SAFETY: the holder is single-threaded; see `os_slot`.
+        Self { slot: unsafe { os_slot() }, shown: None }
     }
 
     /// Show `status`, when it changed.
@@ -83,7 +78,6 @@ impl Title {
             return;
         }
         self.shown = Some(status);
-        #[cfg(target_vendor = "apple")]
         if let Some((start, len)) = self.slot {
             let start = start as *mut u8;
             let text = status.text();
@@ -93,7 +87,7 @@ impl Title {
                 // at NULs, and the count of them must stay as it was.
                 let byte = bytes.get(index).copied().filter(|byte| *byte != 0).unwrap_or(b' ');
                 // SAFETY: `start..start + len` is the reserved argument's
-                // bytes (`apple_slot`), short of its NUL.
+                // bytes (`os_slot`), short of its NUL.
                 unsafe { start.add(index).write(byte) };
             }
         }
@@ -106,7 +100,7 @@ impl Title {
 ///
 /// No other thread may read or write the process's arguments meanwhile.
 #[cfg(target_vendor = "apple")]
-unsafe fn apple_slot() -> Option<(usize, usize)> {
+unsafe fn os_slot() -> Option<(usize, usize)> {
     // SAFETY: dyld's own argc/argv, valid for the life of the process.
     let (argc, argv) = unsafe { (*libc::_NSGetArgc(), *libc::_NSGetArgv()) };
     if argv.is_null() {
@@ -124,4 +118,40 @@ unsafe fn apple_slot() -> Option<(usize, usize)> {
     // SAFETY: NUL-terminated.
     let len = unsafe { std::ffi::CStr::from_ptr(value) }.to_bytes().len();
     (len > 0).then_some((value as usize, len))
+}
+
+/// The bytes of the argument after [`STATUS_FLAG`], short of its NUL: on
+/// Linux `/proc/<pid>/cmdline` (what `ps` reads) is the memory from the
+/// process's `arg_start` to its `arg_end` (`/proc/self/stat` fields 48 and 49).
+///
+/// # Safety
+///
+/// No other thread may read or write the process's arguments meanwhile.
+#[cfg(target_os = "linux")]
+unsafe fn os_slot() -> Option<(usize, usize)> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    // Fields after the command name, which may hold spaces: the first is field 3.
+    let fields: Vec<&str> = stat.get(stat.rfind(')')? + 1..)?.split_whitespace().collect();
+    let start: usize = fields.get(48 - 3)?.parse().ok()?;
+    let end: usize = fields.get(49 - 3)?.parse().ok()?;
+    if start == 0 || end <= start {
+        return None;
+    }
+    // SAFETY: `start..end` is this process's argument area, mapped for its life.
+    let area = unsafe { std::slice::from_raw_parts(start as *const u8, end - start) };
+    let mut offset = 0;
+    let mut after_flag = false;
+    for arg in area.split(|byte| *byte == 0) {
+        if after_flag {
+            return (!arg.is_empty()).then_some((start + offset, arg.len()));
+        }
+        after_flag = arg == STATUS_FLAG.as_bytes();
+        offset += arg.len() + 1;
+    }
+    None
+}
+
+#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+unsafe fn os_slot() -> Option<(usize, usize)> {
+    None
 }

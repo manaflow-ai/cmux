@@ -10,7 +10,7 @@
 //! it keeps open, and that ending it closes them; and while no daemon is
 //! linked, that it waits for cmux and ends its terminals by itself.
 
-#![cfg(target_vendor = "apple")]
+#![cfg(any(target_vendor = "apple", target_os = "linux"))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -28,7 +28,7 @@ fn holder_binary() -> &'static Path {
 
 /// `ps`'s command column for `pid`: what a person or an agent reads.
 fn ps_command(pid: u32) -> String {
-    let output = Command::new("/bin/ps")
+    let output = Command::new("ps")
         .args(["-ww", "-o", "command=", "-p"])
         .arg(pid.to_string())
         .output()
