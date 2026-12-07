@@ -1,15 +1,16 @@
 import AppKit
 import CmuxHomeCore
 
-/// cmux: the Chief pane's web videos (HomeWebVideos, HomeMapping+WebVideos): a ready one plays in its bubble and opens
-/// large like an attachment video; its card loads it on the click, or opens the link in the browser when no video came.
+/// cmux: the Chief pane's linked videos (HomeWebVideos, HomeMapping+WebVideos): a ready one plays in its bubble and opens
+/// large like an attachment video; a web video's card loads it on the click, or opens the link in the browser when no
+/// video came; a local video's card (missing, or no movie) shows the file in Finder.
 extension HomeProjection {
     /// Redraws a message's web video parts when one changed (loading, ready, refused), in place.
     func refreshWebVideo(_ source: String) {
         guard !stopped, let store = controller.store else { return }
         for item in shown where !item.isRetracted {
             let names = item.parts.contains { part in
-                if case .text(let text, _) = part { return text.contains(source) }
+                if case .text(let text, _) = part { return HomeMapping.namesVideo(text, source) }
                 return false
             }
             let id = HomeMapping.id(item, aliases: aliases)
@@ -58,6 +59,23 @@ extension HomeProjection {
     /// the link in the browser, a loading one waits; true when `attachment` is a web video's.
     func openWebVideoCard(_ attachment: ID) -> Bool {
         guard let source = HomeWebVideos.source(attachment) else { return false }
+        if let path = HomeWebVideos.localPath(source) {
+            switch webVideos.state(source) {
+            // A ready one's Open in its menu opens the file itself, as an attachment's does (attachmentFile).
+            case .ready: return false
+            case .failed:
+                // Finder shows the file, or its folder when nothing is there (yet): the bubble plays it once the file
+                // changes and the reply draws again (HomeWebVideos.stamp).
+                let file = URL(fileURLWithPath: path)
+                if FileManager.default.fileExists(atPath: path) {
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                } else if FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path) {
+                    NSWorkspace.shared.activateFileViewerSelecting([file.deletingLastPathComponent()])
+                }
+            case .idle, .loading, .needsClick: break
+            }
+            return true
+        }
         switch webVideos.state(source) {
         case .idle, .needsClick: webVideos.load(source)
         case .failed: if let url = WebLink.url(source) { controller.onOpenLink(url, false) }
@@ -72,6 +90,8 @@ extension HomeProjection {
     /// (`HomeAttachmentOpen.namedCopy`); nil for any other part.
     func webVideoFile(_ message: ID, _ attachment: ID) async -> URL? {
         guard let source = HomeWebVideos.source(attachment), let file = webVideos.file(source) else { return nil }
+        // A file on this Mac already has its name and place: Open With and Save As take it as it is.
+        if HomeWebVideos.localPath(source) != nil { return file }
         let name = webVideo(message, attachment)?.fileName ?? file.lastPathComponent
         let hash = file.deletingPathExtension().lastPathComponent
         let opener = HomeAttachmentOpen(folder: HomeMedia.directory)

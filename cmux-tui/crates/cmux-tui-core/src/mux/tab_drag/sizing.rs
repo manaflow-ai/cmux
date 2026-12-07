@@ -165,12 +165,44 @@ impl Mux {
         keep_focus: bool,
         transaction: Option<String>,
     ) -> anyhow::Result<TabDragOutcome> {
+        self.move_tab_to_split_keyed_as(
+            actor,
+            surface,
+            pane,
+            edge,
+            ratio,
+            sizing,
+            keep_focus,
+            None,
+            transaction,
+        )
+    }
+
+    /// [`Self::move_tab_to_split_with_sizing_as`] whose new pane takes the caller-minted public
+    /// id `pane_id` (`tab-split-client-pane-v1`), refused with `pane_id_exists` when a live or
+    /// deleted resource has it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn move_tab_to_split_keyed_as(
+        self: &Arc<Self>,
+        actor: &Actor,
+        surface: SurfaceId,
+        pane: PaneId,
+        edge: TabDropEdge,
+        ratio: Option<f32>,
+        sizing: Option<SplitSizingPolicy>,
+        keep_focus: bool,
+        pane_id: Option<PanePublicId>,
+        transaction: Option<String>,
+    ) -> anyhow::Result<TabDragOutcome> {
         validate_split_ratio(ratio)?;
-        self.commit_tab_drag(
+        self.commit_tab_drag_keyed(
             actor,
             surface,
             TabDragDestination::Split { pane, edge, ratio, keep_focus, around: None, sizing },
             transaction,
+            None,
+            pane_id,
+            None,
         )
     }
 
@@ -185,6 +217,34 @@ impl Mux {
         ratio: Option<f32>,
         sizing: Option<SplitSizingPolicy>,
         respawn: SplitRespawn,
+        transaction: Option<String>,
+    ) -> anyhow::Result<TabDragOutcome> {
+        self.move_tab_to_split_respawning_keyed_as(
+            actor,
+            surface,
+            pane,
+            edge,
+            ratio,
+            sizing,
+            respawn,
+            None,
+            transaction,
+        )
+    }
+
+    /// [`Self::move_tab_to_split_respawning_with_sizing_as`] with caller-minted `pane_id`
+    /// (`tab-split-client-pane-v1`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn move_tab_to_split_respawning_keyed_as(
+        self: &Arc<Self>,
+        actor: &Actor,
+        surface: SurfaceId,
+        pane: PaneId,
+        edge: TabDropEdge,
+        ratio: Option<f32>,
+        sizing: Option<SplitSizingPolicy>,
+        respawn: SplitRespawn,
+        pane_id: Option<PanePublicId>,
         transaction: Option<String>,
     ) -> anyhow::Result<TabDragOutcome> {
         validate_split_ratio(ratio)?;
@@ -221,7 +281,7 @@ impl Mux {
             pane,
             destination,
             respawn,
-            None,
+            pane_id,
             transaction,
         )
     }
