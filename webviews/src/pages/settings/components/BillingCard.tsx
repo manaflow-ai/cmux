@@ -8,6 +8,8 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
+import { CLOUD_PLANS, isCloudPlanId } from "../../../agent-session/acpmux/cloudPlans";
+import { useT } from "../../../agent-session/acpmux/i18n";
 import { useStore } from "../context";
 import { BillingInference } from "./BillingInference";
 import type { BillingMeter, BillingSummary } from "../ops";
@@ -202,6 +204,7 @@ export function BillingCardView({
   onSeats,
   onSharedData,
 }: BillingCardViewProps) {
+  const p = useT();
   const title = (
     <h3 className="group-title" id="billing-card-title">
       {t("settingsPage.billing.title")}
@@ -241,7 +244,15 @@ export function BillingCardView({
           "settingsPage.billing.periodEnds",
           intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(summary.period_end_ms)),
         );
-  const anyOver = summary.meters.some((meter) => meter.state === "over");
+  // Running low on anything the next plan has more of (a meter near or past its limit, a model quota four fifths
+  // used): the upgrade leads, where otherwise it is one quiet button among the others.
+  const runningLow =
+    summary.meters.some((meter) => meter.state === "over" || meter.state === "near") ||
+    (summary.account_usage?.bars ?? []).some((bar) => !bar.member && bar.limit > 0 && bar.used / bar.limit >= 0.8);
+  // The button names the plan it leads to where the page knows it ("Upgrade to cmux NEXT Pro").
+  const upgradeLabel = isCloudPlanId(summary.upgrade_plan)
+    ? p("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[summary.upgrade_plan].name })
+    : t("settingsPage.billing.upgrade");
   return (
     <section
       className="group"
@@ -275,12 +286,13 @@ export function BillingCardView({
               {summary.has_plan && summary.upgrade_plan && onUpgrade && (
                 <Button
                   size="sm"
-                  variant={anyOver ? "solid" : "subtle"}
+                  variant={runningLow ? "solid" : "subtle"}
                   data-billing-action="upgrade"
+                  {...(runningLow ? { "data-billing-nudge": "" } : {})}
                   disabled={busy}
                   onClick={() => onUpgrade(summary.upgrade_plan!)}
                 >
-                  {t("settingsPage.billing.upgrade")}
+                  {upgradeLabel}
                 </Button>
               )}
               {summary.has_plan && onManageBilling && (
