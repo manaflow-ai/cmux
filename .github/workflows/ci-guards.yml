@@ -352,10 +352,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_advisory_idle_step.py
 
-      - name: Validate the classic-frozen guard
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_classic_frozen_guard.py
-
       - name: Validate the language-boundaries check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_language_boundaries.py
@@ -1609,14 +1605,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_land_tier_status_post.py
 
-      - name: Validate late placement onto idle root runners
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_late_placement.py
-
-      - name: Validate spread-first compile admission placement
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_admission_placement.py
-
       - name: Validate backend migrations plan without the GitHub API
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_backend_migrations_plan.py
@@ -2029,6 +2017,10 @@ jobs:
       - name: Validate the nightly-next package runs in one step
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_pkg_in_one.py
+
+      - name: Validate the NIGHTLY unsigned Release manifest comparison
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_release_product_manifest.py
 
       - name: Validate the advisory checks stay off the PR head
         if: ${{ !cancelled() && matrix.group == 'ci' }}

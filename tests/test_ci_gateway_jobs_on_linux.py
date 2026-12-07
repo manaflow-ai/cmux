@@ -34,6 +34,9 @@ GATEWAY_MAC = frozenset({
     "cmux-next.yml#daemon-test-fleet",
     "cmux-next.yml#dev-release-fleet",
     "cmux-next.yml#swift-test-fleet",
+    # The fast tier fallback when the Linux fleet client has no verdict: one ledger-admitted fleet Mac step, frozen to the
+    # label like its siblings above (the controller is tailnet-only: no cmux-linux route; 2026-12-05-fast-tier-grant-label.md).
+    "cmux-next.yml#fast-tier-mac-fleet",
     # #68742: the CEF shim compile on the pull request that changes it, one fleet step; its client is the
     # controller's, sha256-checked (tests/test_ci_cmux_ci_client_guarded.py FALLBACK).
     "cmux-next-cef-shim-compile.yml#shim-compile-fleet",
