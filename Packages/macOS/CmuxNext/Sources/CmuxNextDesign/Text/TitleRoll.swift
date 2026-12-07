@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextWakeups
 import CoreImage
 
 /// A renamed title rolls its words as the agent chat's live line does when a tool call changes
@@ -112,13 +113,16 @@ struct TitleRollEnd {
     /// never comes (a tree no window draws yet, a stalled main thread) must not leave two titles.
     /// The new words are on the model values already, so only the copy needs removing.
     func expire(after seconds: TimeInterval) {
-        Task { @MainActor [out, text, host] in
-            try? await Task.sleep(for: .seconds(seconds + 0.25))
-            out.removeFromSuperlayer()
-            guard host.sublayers?.contains(where: { $0.name == MotionGate.rollOutName }) != true,
-                  text.superlayer === host else { return }
-            text.removeAnimation(forKey: MotionGate.blurPath)
-            text.filters = nil
+        let timer = DemandTimer(owner: "titleRoll.expire")
+        let held = MainBound(self)
+        timer.schedule(after: .seconds(seconds + 0.25)) { @MainActor in
+            let end = held.value
+            _ = timer // the deadline lives until it fires
+            end.out.removeFromSuperlayer()
+            guard end.host.sublayers?.contains(where: { $0.name == MotionGate.rollOutName }) != true,
+                  end.text.superlayer === end.host else { return }
+            end.text.removeAnimation(forKey: MotionGate.blurPath)
+            end.text.filters = nil
         }
     }
 
@@ -134,4 +138,10 @@ struct TitleRollEnd {
             }
         }
     }
+}
+
+/// Layers handed to a main-actor deadline: only that action reads them.
+private struct MainBound<Value>: @unchecked Sendable { // main-proof: read only on the main actor, by the deadline's action
+    let value: Value
+    init(_ value: Value) { self.value = value }
 }
