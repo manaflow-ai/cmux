@@ -126,6 +126,10 @@ import Testing
         set(PerfDashboardSampler.portSwitch, "\(collector.port)")
         PerfDashboardSampler.shared.startIfRequested()
         #expect(collector.posts == 0, "nothing is sent while the switch is off")
+        // One launch's collector from the launch environment (a bench run): on with the switch off, nothing stored.
+        #expect(PerfDashboardSampler.ingestURL(environment: [:]) == nil)
+        #expect(PerfDashboardSampler.ingestURL(environment: [PerfDashboardSampler.launchVariable: "127.0.0.1:17351"])?.absoluteString
+            == "http://127.0.0.1:17351/ingest")
         set(DevSwitch.perfDashboard.name, "on")
 
         // What the chat reports while it runs, from the main thread and from another one.

@@ -12,6 +12,7 @@
 //   perf.dashboard        off | on      off by default; off means no display link, no timer, no observer
 //   perf.dashboard.host   the collector Mac's address (an IP, a .local name or a Tailscale name)
 //   perf.dashboard.port   optional (default 17350 over http, 443 over https)
+// One launch, nothing stored: the launch environment's CMUX_MOBILE_PERF_DASHBOARD=HOST[:PORT].
 // A host ending in `.ts.net` is reached over https (`tailscale serve`); any other over plain http, which
 // the app's `NSAllowsLocalNetworking` allows for IP addresses, `.local` and unqualified names.
 // The collector is `scripts/perf-dashboard.py`. Only numbers, the names above and the build's label
@@ -58,16 +59,31 @@ public final class PerfDashboardSampler {
         reconfigure()
     }
 
+    /// One launch's collector, `HOST` or `HOST:PORT`, in the launch environment: on for that launch
+    /// whatever the switches say, and nothing is stored (a bench run on a shared simulator,
+    /// `scripts/chat-scroll-bench.sh --dashboard`).
+    static let launchVariable = "CMUX_MOBILE_PERF_DASHBOARD"
+
     /// The collector's ingest URL, or nil when the switch is off or no host is set.
-    static func ingestURL(in defaults: UserDefaults = .standard) -> URL? {
+    static func ingestURL(in defaults: UserDefaults = .standard,
+                          environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
+        if let launch = environment[launchVariable], !launch.isEmpty {
+            let parts = launch.split(separator: ":", maxSplits: 1).map(String.init)
+            return ingestURL(host: parts[0], port: parts.count > 1 ? Int(parts[1]) : nil)
+        }
         guard DevSwitch.perfDashboard.current(in: defaults) == "on",
-              let host = defaults.string(forKey: DevSwitches.key(hostSwitch)), DevSwitches.isValidValue(host)
+              let host = defaults.string(forKey: DevSwitches.key(hostSwitch))
         else { return nil }
+        return ingestURL(host: host, port: defaults.string(forKey: DevSwitches.key(portSwitch)).flatMap { Int($0) })
+    }
+
+    private static func ingestURL(host: String, port: Int?) -> URL? {
+        guard DevSwitches.isValidValue(host) else { return nil }
         let secure = host.lowercased().hasSuffix(".ts.net")
         var components = URLComponents()
         components.scheme = secure ? "https" : "http"
         components.host = host
-        if let port = defaults.string(forKey: DevSwitches.key(portSwitch)).flatMap({ Int($0) }), (1...65535).contains(port) {
+        if let port, (1...65535).contains(port) {
             components.port = port
         } else if !secure {
             components.port = defaultPort
