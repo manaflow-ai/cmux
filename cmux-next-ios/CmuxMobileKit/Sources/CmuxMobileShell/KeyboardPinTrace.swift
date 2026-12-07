@@ -161,6 +161,7 @@ final class KeyboardPinTrace: NSObject {
             parts.append(String(format: "field=%@ fy=%.2f fb=%.2f fx=%.1f fw=%.1f fr=%d",
                                 field.accessibilityIdentifier ?? "?", rect.minY, rect.maxY, rect.minX, rect.width,
                                 field.isFirstResponder ? 1 : 0))
+            parts.append(Self.caretReading(field, in: window))
             // Timed when read: a late callback still carries its frame's timestamp.
             let keyboardTop = Self.keyboardRect(in: window)?.minY ?? window.bounds.maxY
             fieldSteps.add(time: CACurrentMediaTime() - start, bottom: rect.maxY, keyboardTop: keyboardTop)
@@ -377,6 +378,92 @@ final class KeyboardPinTrace: NSObject {
             if let nested = sub.subviews.last(where: isVertical) { return nested }
         }
         return nil
+    }
+
+    /// Chief's caret and the field it shows in, as drawn (ChiefComposerCaretUITests; Aziz,
+    /// 2026-12-06: "the cursor for the text I'm writing ... gets focused above the single line I'm
+    /// looking at outside visible bounds"). On screen, in points: `cr=<top>,<bottom>,<x>,<opacity>`
+    /// UIKit's drawn cursor (`cr=-` when it draws none; `crn=` cursor views in the window, `crk=` the
+    /// one's class and `crp=` its superview's), `crm=<top>,<bottom>,<x>` the caret rect
+    /// UIKit gives for the selection's end, `vis=<top>,<bottom>` the text's visible region (the text
+    /// view's bounds within the field's glass), `gl=<top>,<bottom>` the glass, then the text view's
+    /// `tvo=` content offset, `tvc=` content height, `tvh=` bounds height and `tvs=` scrolling, the
+    /// selection `sel=<location>,<length>`, the text's UTF-16 length `tl=`, the laid-out lines `ln=`
+    /// (the empty line after a final newline counts), `lp=<line height>,<leading>`, and
+    /// `cv=<top>,<bottom>` the composer the glass sits in and `cc=<top>,<bottom>` the view that holds
+    /// it. Only for a TextKit 1 field (Chief's): reading `layoutManager` turns a TextKit 2 view into
+    /// TextKit 1.
+    static func caretReading(_ field: UIView, in window: UIWindow) -> String {
+        guard let text = field as? UITextView, text.textLayoutManager == nil else { return "cr=- crm=-" }
+        let probe = MobileKeyboardProbe()
+        let visible = probe.onScreen(text, in: window)
+        var glass: UIView? = text.superview
+        while let current = glass, !(current is UIVisualEffectView) { glass = current.superview }
+        let glassRect = glass.map { probe.onScreen($0, in: window) } ?? visible
+        let shown = visible.intersection(glassRect)
+        var parts: [String] = []
+        // UIKit's cursor view, wherever its selection display put it in the window (the text view,
+        // or a container beside it): the one nearest the text view.
+        var cursors: [UIView] = []
+        func collect(_ view: UIView) {
+            if view.isHidden { return }
+            if NSStringFromClass(type(of: view)).localizedCaseInsensitiveContains("cursor"), view.bounds.width < 8, view.bounds.height > 4 {
+                cursors.append(view)
+                return
+            }
+            view.subviews.forEach(collect)
+        }
+        collect(window)
+        let cursor = cursors.first { $0.isDescendant(of: text) } ?? cursors.first { glass.map($0.isDescendant(of:)) ?? false }
+            ?? cursors.min { abs(probe.onScreen($0, in: window).midY - visible.midY) < abs(probe.onScreen($1, in: window).midY - visible.midY) }
+        if let cursor {
+            let rect = probe.onScreen(cursor, in: window)
+            let opacity = (cursor.layer.presentation() ?? cursor.layer).opacity
+            parts.append(String(format: "cr=%.2f,%.2f,%.2f,%.2f crn=%d crk=%@ crp=%@", rect.minY, rect.maxY, rect.minX, opacity, cursors.count,
+                                NSStringFromClass(type(of: cursor)), cursor.superview.map { NSStringFromClass(type(of: $0)) } ?? "-"))
+        } else {
+            parts.append("cr=- crn=0")
+        }
+        if let range = text.selectedTextRange {
+            let rect = Self.onScreen(text.caretRect(for: range.end), of: text, in: window)
+            parts.append(String(format: "crm=%.2f,%.2f,%.2f", rect.minY, rect.maxY, rect.minX))
+        } else {
+            parts.append("crm=-")
+        }
+        let manager = text.layoutManager
+        var lines = 0
+        manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: text.textContainer)) { _, _, _, _, _ in lines += 1 }
+        if !manager.extraLineFragmentRect.isEmpty { lines += 1 }
+        let font = text.font ?? UIFont.preferredFont(forTextStyle: .body)
+        let selection = text.selectedRange
+        parts.append(String(format: "vis=%.2f,%.2f gl=%.2f,%.2f tvo=%.2f tvc=%.2f tvh=%.2f tvs=%d sel=%d,%d tl=%d ln=%d lp=%.3f,%.3f",
+                            shown.minY, shown.maxY, glassRect.minY, glassRect.maxY, text.contentOffset.y,
+                            text.contentSize.height, text.bounds.height, text.isScrollEnabled ? 1 : 0,
+                            selection.location, selection.length, (text.text as NSString?)?.length ?? 0, lines,
+                            font.lineHeight, font.leading))
+        let composer = glass?.superview
+        for (key, view) in [("cv", composer), ("cc", composer?.superview)] {
+            if let view {
+                let rect = probe.onScreen(view, in: window)
+                parts.append(String(format: "%@=%.2f,%.2f", key, rect.minY, rect.maxY))
+            } else {
+                parts.append("\(key)=-")
+            }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    /// `rect` in `view`'s bounds, on screen as drawn (presentation layers, as `MobileKeyboardProbe`).
+    static func onScreen(_ rect: CGRect, of view: UIView, in window: UIWindow) -> CGRect {
+        var layer: CALayer? = view.layer
+        var result = rect
+        while let current = layer, current !== window.layer {
+            let drawn = current.presentation() ?? current
+            guard let superlayer = current.superlayer else { break }
+            result = drawn.convert(result, to: superlayer.presentation() ?? superlayer)
+            layer = superlayer
+        }
+        return result
     }
 
     /// The keyboard as drawn, window coordinates; nil when none is on screen.
