@@ -7,7 +7,7 @@ import Testing
 /// Before, every lookup read `tabListRevision`: one batch about one workspace woke one reader per tab of the session.
 /// Counts at W = 200 and W = 2,000 workspaces must be equal: what a batch wakes is what it changed.
 @MainActor @Suite struct TabLookupWaitsTests {
-    static let sizes = [200, 2_000]
+    nonisolated static let sizes = [200, 2_000]
 
     /// Workspace `w` (1...): screen `w`, pane `w`, two tabs with surfaces `w * 10` and `w * 10 + 1`.
     static func tree(_ count: Int) -> DaemonTree {
