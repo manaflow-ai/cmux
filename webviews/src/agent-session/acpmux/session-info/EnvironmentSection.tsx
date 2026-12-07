@@ -27,10 +27,17 @@ import { Switch } from "../../../ui/Switch";
 import "../../../ui/controls.css";
 import { CloudRepositoryPicker } from "./CloudRepositoryPicker";
 import { loadAttachedCloudRepos, type AttachedCloudRepo, type PendingCloudRepo } from "./cloudRepositoryPickerModel";
-import { type Summary, REMOTE_CONTROL_ICON, MACHINE_KIND_LABELS } from "./environmentSectionModel";
+import {
+  type Summary,
+  REMOTE_CONTROL_ICON,
+  SESSION_INFO_MACHINE_MOVES,
+  SESSION_INFO_MACHINE_WORDS,
+} from "./environmentSectionModel";
 import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./screenSharing";
 import { WithFacts } from "../chips/FactsHoverCard";
 import { useMachineCard, useMachineName } from "../useMachineCard";
+import { refreshCloudMachines, useCloudMachines } from "../cloudMachines";
+import { useMachineRefresh } from "../environmentPickerModel";
 import { MachineRowMenu } from "../machine/MachineRowMenu";
 import type { MachineChooserLook } from "../machine/MachineChip";
 import {
@@ -120,6 +127,7 @@ export function EnvironmentSection({
   cloudLook = "where",
   cloudToggleLook = "rainbow",
   machinePlaceLook = "menu",
+  machineMoves = SESSION_INFO_MACHINE_MOVES,
   machineChooserLook,
   onSave,
   onOpenFolder,
@@ -148,6 +156,9 @@ export function EnvironmentSection({
   cloudToggleLook?: HybridLook;
   /// How the machine row offers the chat's place when AutoCloud's choices come (`cloud.modes`).
   machinePlaceLook?: MachinePlaceLook;
+  /// Whether the machine row offers moving the chat (its menu, the place choices, Runs On); off by default
+  /// (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
+  machineMoves?: boolean;
   /** The machine row menu's chooser look (MachineChip.tsx `MachineChooserLook`): gallery-only alternates; `list` ships. */
   machineChooserLook?: MachineChooserLook;
   /// Saves this machine and folder as a reusable environment, when the App offers it.
@@ -169,10 +180,18 @@ export function EnvironmentSection({
   const machine = chatMachine(summary, machineName, peerKinds, place);
   // A Cloud v2 chat's machine (cloudV2.ts): its size and state are the bridge's word, and the app has no route to
   // its screen, so View screen is not offered.
-  const v2Machine = useMemo(() => cloudV2Machine(summary, t, machine.name ?? ""), [summary, t, machine.name]);
+  // The account's machine list names the chat's v2 machine and says its own state (cloudV2.ts `cloudV2Machine`);
+  // read again while the panel shows a v2 chat, so Awake or Asleep is the machine's word now.
+  const listed = useCloudMachines();
+  const v2Chat = isCloudV2Chat(summary);
+  useMachineRefresh(v2Chat, refreshCloudMachines);
+  const v2Machine = useMemo(
+    () => cloudV2Machine(summary, t, machine.name ?? "", listed),
+    [summary, t, machine.name, listed],
+  );
   const screenSharing = useScreenSharing(
     summary?.sessionId,
-    isCloudV2Chat(summary) ? undefined : screenSharingKind(machine),
+    v2Chat ? undefined : screenSharingKind(machine),
   );
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -186,10 +205,10 @@ export function EnvironmentSection({
   const canUseCloudRepositories = Boolean(cloudSession && cloudRepositoryAvailable);
   // The machine row picks the chat's place (Local, AutoCloud, Cloud) when the app offers AutoCloud's
   // choices; its name stays, and the choice stands where the kind word was.
-  const machinePlace = cloud?.modes?.length ? cloud : undefined;
+  const machinePlace = machineMoves && cloud?.modes?.length ? cloud : undefined;
   // A started chat's machine row opens the composer machine chip's own menu (MachineRowMenu.tsx): the moves, the
   // devices by name, a move's Cancel or Retry, and the place choices at its foot. The other looks are gallery-only.
-  const rowMenuSession = machinePlaceLook === "menu" ? summary?.sessionId : undefined;
+  const rowMenuSession = machineMoves && machinePlaceLook === "menu" ? summary?.sessionId : undefined;
   const placeInline = machinePlace && machinePlaceLook !== "stacked" && !rowMenuSession;
   // A Cloud chat's machine card under its row: the composer's machine chip's own card and data (useMachineCard: size,
   // Awake or Asleep, its last readings, Wake machine). Leo, 2026-12-01: "i feel like the session info could still use
@@ -213,7 +232,7 @@ export function EnvironmentSection({
   const { card: machineCardView } = useMachineCard(cloudComputer, cloudComputer !== undefined);
   // The cloud rows that stand in Remote Control's place: Keep Running, or Runs On while the machine row offers no
   // choices. The machine row's choices alone leave Remote Control where it is until its slider replaces it.
-  const cloudRows = cloud && (cloud.setLit || !cloud.modes?.length) ? cloud : undefined;
+  const cloudRows = cloud && (cloud.setLit || (machineMoves && !cloud.modes?.length)) ? cloud : undefined;
   const branch = summary?.branch;
   const project = chatProject(summary, repository);
   const repositoryUrl = repository ? `https://github.com/${repository}` : undefined;
@@ -312,7 +331,7 @@ export function EnvironmentSection({
               <MachinePlace control={machinePlace} look={machinePlaceLook} />
             ) : (
               <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
-                {t(MACHINE_KIND_LABELS[machine.kind])}
+                {t(SESSION_INFO_MACHINE_WORDS[machine.kind])}
               </span>
             )}
           </>
@@ -345,7 +364,7 @@ export function EnvironmentSection({
       )}
       {/* Leo, 2026-12-04: "why do we show all this in progress stuff? we dont need them we just need it to work fast... let's have only the context menu selection thing and put it in session info only". The menu row's end word is
           the move's status (Copying, Failed) and its menu has Cancel and Retry: no step line under it. */}
-      {cloud && <MachinePlaceStatus control={cloud} moveLine={!rowMenuSession} />}
+      {cloud && <MachinePlaceStatus control={cloud} moveLine={!rowMenuSession} gateLine={machineMoves} />}
       {machineCardView && (
         <li className="acpmux-session-info-machine-card" data-testid="session-info-machine-card">
           {machineCardView.header}
@@ -450,7 +469,9 @@ export function EnvironmentSection({
         </Row>
       )}
       {screenSharingLook === "grouped" && screenSharingRows}
-      {cloud && <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} />}
+      {cloud && (
+        <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} runsOn={machineMoves} />
+      )}
       {!cloudRows && remoteControl && (
         <li className="acpmux-session-info-row">
           <Icon name={remoteControlIcon} size={ROW_ICON} row fit />

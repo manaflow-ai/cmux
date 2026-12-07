@@ -346,6 +346,15 @@ impl Hub {
                 meta.insert(crate::claude_stdio::PERSON_STEER_NOW.into(), json!(true));
             }
         }
+        // A blocker's notice names the rule that may move or stop the step for it, since Claude
+        // Code words that as the person's (`urgent_steer.rs`).
+        if !step_now
+            && super::inbox::is_notice(opts.provenance.as_ref())
+            && super::urgent_steer::carries_blocker(opts.provenance.as_ref())
+            && let Some(prompt) = params.get_mut("prompt").and_then(Value::as_array_mut)
+        {
+            prompt.push(json!({"type": "text", "text": super::urgent_steer::URGENT_STEER_NOTE}));
+        }
         // Another session's plain message goes in with the other agents' messages waiting for
         // this step, as one message (claude_stdio `steer_batch.rs`). One read now goes alone at
         // once, and so do a family message (its gate holds until it is written), a slash command
