@@ -6506,7 +6506,7 @@ jobs:
       deltas_appcast: ${{ steps.deltas-inputs.outputs.appcast }}
       deltas_min_system: ${{ steps.deltas-inputs.outputs.min_system }}
       deltas_dmg_sha256: ${{ steps.deltas-inputs.outputs.dmg_sha256 }}
-      left: ${{ steps.one-leave.outputs.superseded }}
+      left: ${{ steps.one-leave.outputs.superseded == 'true' || steps.remote_daemon.outputs.superseded == 'true' }}
       left_pending: ${{ steps.one-leave.outputs.pending }}
       # The attempt that ran this job uploads its nightly-next-github-<run>-<attempt> feed; a rerun of failed jobs keeps it.
       attempt: ${{ github.run_attempt }}
