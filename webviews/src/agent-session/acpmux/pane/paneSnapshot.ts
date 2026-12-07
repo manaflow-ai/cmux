@@ -1603,7 +1603,6 @@ export function paneSnapshotEffect({
         mock ? "daemon" : "native",
         undefined,
         carriedChat,
-        turnRewind !== undefined ? (state) => cloudCheckpoints.current?.observeHiddenTurn(state) : undefined,
       );
       carriedChat = undefined;
       if (cancelled) {

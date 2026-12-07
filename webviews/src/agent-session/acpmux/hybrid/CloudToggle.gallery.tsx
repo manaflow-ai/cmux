@@ -80,16 +80,16 @@ const SPOT_NOTES = {
 } as const;
 
 const LOOK_NOTES: Record<HybridLook, string> = {
-  rainbow: "Rainbow stroke on the cloud when lit; dull muted outline when off.",
-  sky: "Sky blue tint when lit.",
-  fill: "Solid filled cloud when lit.",
+  rainbow: "Rainbow: the lit cloud is the rainbow, and an arc rises behind it once on turn-on.",
+  sky: "Sky: one accent fill, the same arc in one color. The tasteful one.",
+  aurora: "Aurora: the cloud in the text's ink over a soft rainbow light that blooms on turn-on.",
 };
 
 const variants: Record<string, { note: string; props: Props }> = {};
 for (const page of ["chat", "newtab"] as const) {
   for (const spot of ["above", "below"] as const) {
     const where = `${page}-${spot}` as const;
-    for (const look of ["rainbow", "sky", "fill"] as const) {
+    for (const look of ["rainbow", "sky", "aurora"] as const) {
       variants[`${where}-${look}`] = {
         note: `${SPOT_NOTES[where]} ${LOOK_NOTES[look]}`,
         props: { page, spot, look, state: "on" },

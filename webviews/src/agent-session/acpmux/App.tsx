@@ -5120,7 +5120,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const composerModeRows = useMemo(
     () => ({
       mode: sandboxModeRows.mode,
-      environment: sandboxModeRows.environment,
       cloudOptions: sandboxModeRows.cloudOptions,
       // An empty local chat offers Cloud, not Sandboxed (`emptyLocalChat`).
       ...(sandboxOffered ? {} : { sandbox: false as const }),
@@ -5130,7 +5129,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the row's pick reads the latest handler (pickAutoRef)
     [
       sandboxModeRows.mode,
-      sandboxModeRows.environment,
       sandboxModeRows.cloudOptions,
       sandboxOffered,
       autoRow !== undefined,
