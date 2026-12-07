@@ -203,8 +203,13 @@ final class ChiefComposerCaretUITests: XCTestCase {
             run.holdAt(place, 0.8, "a hold \(place.rawValue)")
             run.watch(3, "after a hold \(place.rawValue)")
             if !run.keyboard.exists { run.field.tap() }
+            // A tap inside a selected word keeps it selected: first a tap away from it.
+            run.tapLineEnd(1, "a tap at the line's end, away from any selection")
             run.tapLineStart(1, "the caret back at the start")
         }
+        // His draft again, as it was at each jump (nothing selected, nothing typed over).
+        run.clear()
+        run.hisDraft("his draft again")
 
         // His first jump came 2.6 s after a Return typed at the start (8.6 s), two letters typed
         // and deleted, then a backspace that took the Return back (12.0 s): the field went from
