@@ -11,7 +11,7 @@ import type {
   ProjectionErrorCode,
   ProjectionFetch,
 } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_MAX_BYTES, FOLDER_NS, PROJECTION_BULK_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_MAX_BYTES, FOLDER_NS, PROJECTION_BULK_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES, folderHomeParts } from "@cloud-ts/protocol/ext/folder";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx } from "./types.ts";
 
@@ -228,7 +228,8 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
             arrive(id, { error: "bad folder projection" });
             return fail(400, "bad_projection", "bad folder projection");
           }
-          arrive(id, { projection: { v: 1, name: pr.name, root: { n: "", t: "d", m: Number(pr.root.m) & 0o7777, s: 0, mt: Number(pr.root.mt) || 0 }, ...(pr.fold === true ? { fold: true } : {}) } });
+          const home = folderHomeParts(pr.home) ? (pr.home as string) : undefined;
+          arrive(id, { projection: { v: 1, name: pr.name, ...(home ? { home } : {}), root: { n: "", t: "d", m: Number(pr.root.m) & 0o7777, s: 0, mt: Number(pr.root.mt) || 0 }, ...(pr.fold === true ? { fold: true } : {}) } });
           return json({ ok: true });
         }
         const m = (b as { manifest?: FolderManifest }).manifest;

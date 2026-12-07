@@ -56,6 +56,7 @@ import { repickCloudChat, type RepickMachine } from "../cloudRepick";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { HarnessHealthNotice } from "../HarnessHealthNotice";
 import { Notice } from "../NoticeSlot";
+import { Button } from "../../../ui/Button";
 import { AutoResumeNotice } from "../AutoResumeNotice";
 import { AutoSizeDock } from "../place/PlaceMounts";
 import { liveAutoResume, type TurnPhase } from "../turnPhase";
@@ -67,6 +68,7 @@ import { InstructionsNotice, type InstructionsFailure } from "../header/Instruct
 import { FolderChoice } from "../FolderChoice";
 import { WorktreeFailure } from "../startFolder";
 import { WorktreeSetupNotice } from "../worktreeSetup";
+import type { HeldCloneDraft } from "../localCloneStart";
 import { MissingFolder } from "../missingFolder";
 import { chooseChatFolder } from "../missingFolderModel";
 import { ManagedBanner } from "../ManagedBanner";
@@ -236,6 +238,8 @@ export type PaneComposerDeps = {
   /// New Tab page's Hybrid control (hybrid/newTabHybrid.ts), before a chat exists; undefined with AutoCloud off.
   newTabPlaceControl?: React.ReactNode;
   worktreeCreatingHere: boolean;
+  /// The prompt the chat shows with its clone step (LocalCloneStart): the line above the composer would say it twice.
+  heldGitHubDraft: HeldCloneDraft | undefined;
   worktreeSetupHere: boolean;
   worktreeSetupFolder: string | undefined;
   worktreeCreating: false | { sessionId?: string | undefined; visit?: string | undefined; repo?: string | undefined };
@@ -333,8 +337,9 @@ export type PaneComposerDeps = {
   /// The repository the chip names while it waits for Return.
   pendingGitHub: string | undefined;
   /// Return on a GitHub repo chosen with This Mac picked: starts its checkout and holds the prompt until it is the
-  /// folder. False when the chip names no such repo.
-  checkOutGitHubOnSend(): boolean;
+  /// folder. `held`: the prompt left the composer and the chat shows it with the clone as its first step
+  /// (LocalCloneStart, cmux#76281); `waiting`: it stays in the composer. False when the chip names no such repo.
+  checkOutGitHubOnSend(draft: { text: string; attachments: ComposerAttachment[] }): false | "held" | "waiting";
   openEmptyProject: (() => void) | undefined;
   pickSourceProject(cwd: string, peer?: string): Promise<void>;
   cloudPicked: boolean;
@@ -511,6 +516,7 @@ export function drawPaneComposer({
   setShareOpen,
   notices,
   worktreeCreatingHere,
+  heldGitHubDraft,
   worktreeSetupHere,
   worktreeSetupFolder,
   worktreeCreating,
@@ -938,7 +944,11 @@ export function drawPaneComposer({
             )}
             {/* New Worktree: Creating worktree…, then the worktree recipe's setup in the same line
               (worktreeSetup.tsx), for the chat in that worktree, until it is dismissed. */}
-            <Notice id="worktree-creating" tier="status" when={worktreeCreatingHere || worktreeSetupHere}>
+            <Notice
+              id="worktree-creating"
+              tier="status"
+              when={(worktreeCreatingHere && !heldGitHubDraft) || worktreeSetupHere}
+            >
               <WorktreeSetupNotice
                 callNative={callNative}
                 folder={worktreeSetupFolder}
@@ -968,7 +978,8 @@ export function drawPaneComposer({
                   </a>
                 )}{" "}
                 {cloudV2TurnNotice?.consent && (
-                  <button
+                  <Button
+                    bare
                     type="button"
                     className="acpmux-folder-choice-button"
                     data-action="review-consent"
@@ -976,7 +987,7 @@ export function drawPaneComposer({
                     onClick={() => void cloudInference.askConsent({ onAgreed: dismissCloudV2TurnNotice })}
                   >
                     {t("cloudIncluded.review")}
-                  </button>
+                  </Button>
                 )}{" "}
                 {/* A plan limit: the share used, then Upgrade, Buy credits, the data-tier switch, own login (the
                   start card's own row), with its Not now as the dismiss. */}
@@ -987,14 +998,15 @@ export function drawPaneComposer({
                     onDismiss={dismissCloudV2TurnNotice}
                   />
                 ) : (
-                  <button
+                  <Button
+                    bare
                     type="button"
                     className="acpmux-folder-choice-button"
                     data-action="dismiss"
                     onClick={dismissCloudV2TurnNotice}
                   >
                     {t("sideQuestion.dismiss")}
-                  </button>
+                  </Button>
                 )}
               </output>
             </Notice>
@@ -1274,7 +1286,8 @@ export function drawPaneComposer({
               if (holdsForComputerUseSetup(text, false, computerUsePlace, false)) return false;
               setComputerUseAsked(undefined);
               // A GitHub repo on the chip with This Mac picked: Return checks it out here first (cmux#53226).
-              if (!sandboxing && checkOutGitHubOnSend()) return false;
+              const checkout = sandboxing ? false : checkOutGitHubOnSend({ text, attachments: chips ?? [] });
+              if (checkout) return checkout === "held";
               if (cloudPicked) {
                 if (cloudSourceWaiting) return false;
                 const once = cloudFolderOnce.current;

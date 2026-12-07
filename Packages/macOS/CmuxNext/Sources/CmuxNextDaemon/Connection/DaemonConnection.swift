@@ -72,17 +72,17 @@ public actor DaemonConnection {
     /// Workspaces the next first-terminal request makes too (``makesWorkspace(with:)``), by key.
     var workspacesToMake: [WorkspaceKey: NewTerminalWorkspace] = [:]
     /// Quiet handoff (`DaemonConnection+QuietHandoff`): requests in flight, the waits for none, and
-    /// the requests held while a handoff runs (nil: none runs).
+    /// the requests held while a handoff runs (nil: none runs; open: they pass while it waits for quiet).
     var inFlight = 0
     var quietWaiters: [CheckedContinuation<Void, Never>] = []
     var handoffHold: [UInt64: CheckedContinuation<Void, Never>]?
     var handoffHoldNext: UInt64 = 0
     var handoffQueue: [CheckedContinuation<Void, Never>] = []
-    var handoffHoldTimer: DemandTimer?
+    var handoffHoldTimer: DemandTimer?, handoffHoldOpen = false
     /// Shows a request refused because it names a pane still opening (``PaneNotReady``); see ``observePaneNotReady(_:)``.
     private var paneNotReadyObserver: (@Sendable (PaneNotReady) -> Void)?
-    /// The launch's first snapshot, fetched right after the handshake (``prefetchSnapshot()``).
-    var prefetchedSnapshot: (serial: UInt64, fetch: Task<(tree: DaemonTree, barrier: UInt64), any Error>)?
+    /// The launch's first snapshot, fetched right after the handshake (``prefetchSnapshot()``); and the first tree's kept tabs (``KeptTabsOfFirstTree``).
+    var prefetchedSnapshot: (serial: UInt64, fetch: Task<(tree: DaemonTree, barrier: UInt64), any Error>)?, keptTabs = KeptTabsOfFirstTree()
 
     public init(
         configuration: Configuration = Configuration(),
