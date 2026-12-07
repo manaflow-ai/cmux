@@ -446,6 +446,9 @@ struct Seen {
     /// Why each failed or refused one did, by kind (`dial`, `ws`, then the step and its cut:
     /// `status:close:1012`, `status:error:daemon.restarting`, `attach:timeout`, ...).
     why: std::collections::BTreeMap<String, u64>,
+    /// Records an attach page held that the client had already got (the rest of the duplicates
+    /// came live, on a connection after one that had them).
+    dup_from_page: u64,
     /// The `seq` of each record of the watched chat delivered (a page's or live), in order.
     seqs: Vec<u64>,
 }
@@ -577,6 +580,9 @@ async fn dial_attached(
     };
     for e in page["events"].as_array().into_iter().flatten() {
         if let Some(seq) = e["seq"].as_u64() {
+            if seen.seqs.contains(&seq) {
+                seen.dup_from_page += 1;
+            }
             seen.seqs.push(seq);
         }
     }
@@ -759,14 +765,14 @@ async fn handoff_gap_path5_through_the_hub_carrier_across_take_overs_under_load(
         seen.refused,
         gaps.len()
     );
-    println!("handoff-gap-path5: why={:?}", seen.why);
+    println!("handoff-gap-path5: why={:?} dup_from_page={}", seen.why, seen.dup_from_page);
     let result = json!({
         "schema": "acpmux.handoff-gap-path5.v1", "path": "hub-carrier-take-over",
         "n": gaps.len(), "take_overs": take_overs, "p50_ms": p50, "p95_ms": p95, "max_ms": max,
         "failed_requests": seen.failed, "refused_connects": seen.refused, "redials": seen.redials,
         "lost_events": lost, "duplicate_events": duplicated, "unknown_turns": unknown_turns,
         "unreached": unreached, "events_seen": seen.seqs.len(), "gaps_ms": gaps,
-        "failed_why": seen.why,
+        "failed_why": seen.why, "duplicates_from_page": seen.dup_from_page,
     });
     println!("HANDOFF_GAP_PATH5 {result}");
     if let Some(dir) = std::env::var_os("ACPMUX_HANDOFF_GAP_OUT") {
