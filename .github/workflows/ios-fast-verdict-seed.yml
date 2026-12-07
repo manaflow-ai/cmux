@@ -32,7 +32,7 @@ jobs:
   due:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Is an iOS fast verdict seed due
-    runs-on: cmux-linux
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 35 || 5 }}
     permissions:
       contents: read

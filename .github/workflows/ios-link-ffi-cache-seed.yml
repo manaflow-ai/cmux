@@ -102,7 +102,7 @@ jobs:
     concurrency:
       group: ios-link-ffi-cache-seed-fleet-${{ github.ref }}-${{ needs.key.outputs.key }}
       cancel-in-progress: false
-    runs-on: cmux-linux
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40  # the reader waits up to 600 s queued plus 1500 s running
     permissions:
       contents: read
@@ -272,7 +272,7 @@ jobs:
     concurrency:
       group: ios-link-ffi-cache-seed-r2-${{ github.ref }}-${{ needs.key.outputs.key }}
       cancel-in-progress: false
-    runs-on: cmux-linux
+    runs-on: cmux-linux # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 15
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     steps:
