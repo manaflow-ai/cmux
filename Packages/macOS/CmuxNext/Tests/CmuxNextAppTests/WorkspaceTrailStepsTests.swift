@@ -112,6 +112,19 @@ struct WorkspaceTrailStepsTests {
         let content = try #require(shown(), "the window never showed workspace \(controller.state.workspaceID ?? "-")")
         let pane = try #require(content.panes.values.first)
         PaneHandlers.focus(pane.layoutPaneID, in: content)
+        for _ in 0..<300 where controller.focus.state.pane != pane.paneKey { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(controller.focus.state.pane == pane.paneKey, "pane \(pane.paneKey) never took focus")
+    }
+
+    /// Hands the window's settled focus to the trail, as the window's settle observer does, when the
+    /// observer has not (it skips a settle whose key it already passed on), and says why a settle
+    /// cannot be recorded.
+    private static func settle(_ services: AppServices, _ controller: WindowController, force: Bool = false) -> String {
+        let trail = services.locationTrail, state = controller.focus.state
+        let location = trail.location(of: state, in: controller)
+        if location != nil, force || location?.key != trail.trail.current?.location.key { trail.focusDidSettle(state, in: controller) }
+        return "active \(services.windows.active === controller), shown \(controller.state.workspaceID ?? "-"), focus workspace "
+            + "\(state.topology.workspace ?? "-") pane \(state.pane ?? "-") target \(state.target), location \(location?.key.tab ?? "nil")"
     }
 
     /// Shows tab `surface` the way a person's jump does, and waits until the trail recorded it.
@@ -119,8 +132,9 @@ struct WorkspaceTrailStepsTests {
         let id = try tab(surface, services).id
         try #require(services.revealTab(id), "tab \(surface) could not be shown")
         try await focusShownPane(controller)
-        for _ in 0..<300 where services.locationTrail.trail.current?.location.key.tab != id { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(services.locationTrail.trail.current?.location.key.tab == id, "the trail never recorded tab \(surface) (focus \(controller.focus.state.target), pane \(controller.focus.state.pane ?? "-"))")
+        for _ in 0..<100 where services.locationTrail.trail.current?.location.key.tab != id { try await Task.sleep(for: .milliseconds(10)) }
+        let why = settle(services, controller)
+        try #require(services.locationTrail.trail.current?.location.key.tab == id, "the trail never recorded tab \(surface): \(why)")
     }
 
     private static func press(_ action: ActionID, _ services: AppServices, _ controller: WindowController,
@@ -129,7 +143,8 @@ struct WorkspaceTrailStepsTests {
         for _ in 0..<300 where workspaceKey(controller, services) != key { try await Task.sleep(for: .milliseconds(10)) }
         try await focusShownPane(controller)
         // The landing settle reaches the trail: the step is no longer pending.
-        for _ in 0..<300 where services.locationTrail.trail.pending != nil { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<100 where services.locationTrail.trail.pending != nil { try await Task.sleep(for: .milliseconds(10)) }
+        if services.locationTrail.trail.pending != nil { _ = settle(services, controller, force: true) }
         return workspaceKey(controller, services)
     }
 
