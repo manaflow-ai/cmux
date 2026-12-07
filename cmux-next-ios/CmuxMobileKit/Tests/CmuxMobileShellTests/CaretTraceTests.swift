@@ -40,7 +40,8 @@ import Testing
     /// Its file is a rolling file in the app's Documents, about 2 MB a file, three files.
     @Test @MainActor func theFileIsInDocumentsAndRollsAtAboutTwoMegabytes() {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        #expect(CaretTrace.directory.standardizedFileURL == documents.appendingPathComponent("caret-trace").standardizedFileURL)
+        // Paths, not URLs: the folder's URL ends in `/`, a URL built from a missing path does not.
+        #expect(CaretTrace.directory.standardizedFileURL.path == documents.appendingPathComponent("caret-trace").standardizedFileURL.path)
         #expect((1_000_000...2_100_000).contains(CaretTrace.fileCap))
         #expect(CaretTrace.keptFiles == 3)
     }
