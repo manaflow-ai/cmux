@@ -1,6 +1,7 @@
 public import Foundation
 public import Observation
 public import CmuxNextDesign
+import CmuxNextCompat
 
 /// Input and output of the layout engine for one workspace.
 ///
@@ -107,12 +108,11 @@ public final class LayoutModel {
         _ = designStyleGeneration
         if let cachedStyle, cachedStyle.key == key { return cachedStyle.value }
         let design: LayoutStyle
-        if styleTrackingArmed {
+        if styleTracking != nil {
             // A tracking is live: it already watches every setting this reads.
             design = baseStyle.applyingDesignMetrics()
         } else {
-            styleTrackingArmed = true
-            design = withObservationTracking {
+            let tracked = CancellableTracking.track {
                 baseStyle.applyingDesignMetrics()
             } onChange: { [weak self] in
                 // A will-set: the new value is not stored yet. Drop the cache
@@ -122,6 +122,8 @@ public final class LayoutModel {
                 if Thread.isMainThread { MainActor.assumeIsolated { self?.cachedStyle = nil } } // main-proof: checked on this line
                 Task { @MainActor in self?.designStyleDidChange() }
             }
+            design = tracked.value
+            styleTracking = tracked.registration.held
         }
         let value = key.resolved(design: design)
         cachedStyle = (key, value)
@@ -144,11 +146,11 @@ public final class LayoutModel {
     /// `style` observe it.
     private var designStyleGeneration = 0
 
-    /// One tracking of the design settings is live at a time.
-    @ObservationIgnored private var styleTrackingArmed = false
+    /// One tracking of the design settings is live at a time; it ends with the model.
+    @ObservationIgnored private var styleTracking: CancellableTracking.Held?
 
     private func designStyleDidChange() {
-        styleTrackingArmed = false
+        styleTracking = nil
         cachedStyle = nil
         designStyleGeneration &+= 1
     }
