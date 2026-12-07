@@ -2,6 +2,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextBrowser
+import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextSettingsWindow
 import CmuxNextTabs
@@ -9,10 +10,8 @@ import CmuxNextTabs
 /// `debug.object_menu {menu, folders?, choose?, window?}` (DEBUG builds, captures of the workspace, tab and pane
 /// right-click menus: `tour:object-menu-copy`). Opens the menu a person's right-click opens, then, in a later
 /// call, its folders, so a change to those menus can show a before and after.
-/// - `menu: "workspace"`: a right-click on the shown workspace's sidebar row (`debug.mouse`'s `row`), the
-///   sidebar's own menu (`SidebarContextMenus`).
-/// - `menu: "tab"`: the focused pane's selected tab's menu (`PaneController.contextMenu(for: .tab)`), opened
-///   over the middle of the pane's tab strip.
+/// - `menu: "workspace"`: a right-click on the shown workspace's sidebar row (`SidebarContextMenus`, `debug.mouse`'s `row`).
+/// - `menu: "tab"`: the focused pane's selected tab's menu (`PaneController.contextMenu(for: .tab)`), over its strip.
 /// - `menu: "pane"`: the pane's menu, the one the tab strip's empty space opens (`.emptyStrip`).
 /// - `menu: "browserMore"`: the page's More menu on glass; `folders` open in place, `dismiss` closes it (no posted keys).
 /// - `menu: "browserProfile"`: the page's toolbar profile menu; `style` (`card`, `cardFlat`, `list`) opens a look of
@@ -104,6 +103,7 @@ enum DebugObjectMenu {
             if params["dismiss"]?.boolValue == true { glass.close() } else if !glass.openSubmenus(folders) { return failure("no \(folders) in More") }
             return .object(answer)
         }
+        if choice == nil, GlassMenu.hoverShownRows(folders) { return .object(answer) } // another glass menu's (sidebar.profileMenu)
         if !folders.isEmpty || choice != nil {
             let events: [NSEvent]
             if let menu = services.debugFixtures.objectMenu {

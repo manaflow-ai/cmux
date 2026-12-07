@@ -3,6 +3,6 @@
   "steps": [
     {"title": "Launch", "wait": 3, "shot": false},
     {"title": "The account menu", "rpc": {"method": "action.run", "params": {"action": "sidebar.profileMenu"}}, "wait": 1.5},
-    {"title": "Its first row's submenu", "rpc": {"method": "debug.object_menu", "params": {"folders": [""]}}, "wait": 1.5}
+    {"title": "Its first row's submenu", "rpc": {"method": "debug.object_menu", "params": {"folders": ["Default"]}}, "wait": 1.5}
   ]
 }
