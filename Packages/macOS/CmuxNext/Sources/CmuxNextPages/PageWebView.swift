@@ -60,7 +60,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// Chromium page shows the document.
     let scriptTarget: PageScriptTarget
     /// The engine the page shows in and, for WebKit, why (``PageEnginePolicy``).
-    public internal(set) var engineDecision: PageEngineDecision
+    public internal(set) var engineDecision: PageEngineDecision { didSet { if oldValue.engine != engineDecision.engine { superview?.needsLayout = true } } }
     /// The Chromium page while one shows the document (PageWebView+Chromium.swift). Its host places the page by its engine: it lays out again.
     var chromiumSession: PageChromiumSession? { didSet { if (oldValue == nil) != (chromiumSession == nil) { superview?.needsLayout = true } } }
     /// App health's feed for this page, from the page host it was made with (``PageChromiumHosting/healthFeed``).

@@ -49,8 +49,7 @@ chmod +x "$tmp/bin/curl" "$tmp/slowbin/tar"
 REAL_TAR="$(command -v tar)"; export REAL_TAR
 export PATH="$tmp/slowbin:$tmp/bin:$PATH" FAKE_BUCKET="$tmp/bucket" RUNNER_OS=Linux RUNNER_ARCH=X64
 export CI_CACHE_R2_PUBLIC_URL=https://pub.example
-# The runner host's shared object store (CMUX_HOST_OBJECT_CACHE) would serve another run's k1, whose random
-# bytes differ: the fake bucket is the only source here.
+# A metal runner exports its host object store; a fixed key like k1 there is another run's archive (run 47584833820).
 unset GITHUB_OUTPUT CMUX_LAN_CACHE_SOCKET CMUX_HOST_OBJECT_CACHE || true
 export CMUX_LAN_CACHE_SOCKET="$tmp/no-socket"
 

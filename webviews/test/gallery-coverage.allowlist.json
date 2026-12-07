@@ -89,8 +89,6 @@
     "agent-session/acpmux/rows/PlanBuildRow.tsx#PlanBuildRow",
     "agent-session/acpmux/rows/PresetApprovalRow.tsx#PresetApprovalRow",
     "agent-session/acpmux/rows/PresetApprovalRow.tsx#ReadOnlyPresetApprovalRow",
-    "agent-session/acpmux/rows/PromptCoachRow.tsx#PromptCoachRow",
-    "agent-session/acpmux/rows/PromptCoachRow.tsx#ReadOnlyPromptCoachRow",
     "agent-session/acpmux/rows/SubagentStartedRow.tsx#SubagentStartedRow",
     "agent-session/acpmux/rows/WalkthroughRow.tsx#WalkthroughRow",
     "agent-session/acpmux/session-info/WindowedRows.tsx#WindowedRows",

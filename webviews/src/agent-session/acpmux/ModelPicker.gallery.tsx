@@ -373,7 +373,7 @@ const startedFork: ModelPickerProps = {
 
 /// The same chat with a Codex model held for its next message: the chip names it with its effort
 /// and the fork mark, and the menus mark what the chat ran in `used`'s look. `glyph` ships (the
-/// history glyph after the running model and its provider, a hairline ring on the chat's own tab);
+/// undo glyph after the running model and its provider, a hairline ring on the chat's own tab);
 /// `dot` and `caption` are the versions it was chosen over.
 const heldCodex = curated.catalog.find((entry) => entry.id === "codex")!.models[0]!;
 const startedHeld = (used: UsedLook): ModelPickerProps => ({
@@ -835,7 +835,7 @@ export default componentEntry<GalleryProps>({
     // The "used here" mark's versions, each on the chat's own tab beside the held Codex pick, the
     // rail listing every harness the chat can fork to (Leo 2026-11-06: "Everybody wants to see the
     // models").
-    // C, shipped: the history glyph after the running model, a hairline ring on its tab; hovering
+    // C, shipped: the undo glyph after the running model, a hairline ring on its tab; hovering
     // the glyph says "In this chat".
     "started-chat-used-glyph": { props: startedHeld("glyph"), play: openOwnTab },
     // A: a dot after the running model's name and on its tab.

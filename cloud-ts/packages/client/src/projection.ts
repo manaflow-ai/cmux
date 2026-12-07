@@ -2,22 +2,41 @@ import { execFile } from "node:child_process";
 import {
   closeSync,
   constants,
-  type FSWatcher,
   fstatSync,
   lstatSync,
   openSync,
+  readFileSync,
   readSync,
   readlinkSync,
   realpathSync,
   type Stats,
+  type FSWatcher,
   watch,
-  readFileSync,
 } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
-import { basename, join, resolve, sep, isAbsolute } from "node:path";
+import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
-import type { FolderProjection, ProjectedEntry, ProjectionAsk, ProjectionChanged, ProjectionChanges, ProjectionErrorCode, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_NS, PROJECTION_CHANGED_DIRS, PROJECTION_FORGOT_PATHS, PROJECTION_LIST_ENTRIES, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import type {
+  FolderProjection,
+  ProjectedEntry,
+  ProjectionAsk,
+  ProjectionBulk,
+  ProjectionErrorCode,
+  ProjectionFetch,
+  ProjectionListing,
+  ProjectionWalk,
+  ProjectionChanged,
+  ProjectionChanges,
+} from "@cloud-ts/protocol/ext/folder";
+import {
+  FOLDER_NS,
+  PROJECTION_BULK_FILE_BYTES,
+  PROJECTION_BULK_FILES,
+  PROJECTION_FORGOT_PATHS,
+  PROJECTION_LIST_ENTRIES,
+  PROJECTION_READ_BYTES,
+  PROJECTION_CHANGED_DIRS,
+} from "@cloud-ts/protocol/ext/folder";
 import type { CloudClient, LiveSocket } from "./index.ts";
 
 // This computer's half of a projected folder (protocol/src/ext/folder.ts): a folder too big to
@@ -124,6 +143,9 @@ const SENT_MAX = 400_000;
 /** This many questions for such directories within this long: the machine is walking everything. */
 const SCAN_ASKS = 3;
 const SCAN_MS = 20_000;
+/** The most directories of tracked files the folder's own listing brings, and how long git is waited for to name them. */
+const TRACKED_DIRS = 8000;
+const TRACKED_MS = 2000;
 /** How long an answer is filled past the asked directory before it goes as it is. */
 const PROJECTION_FILL_MS = 1200;
 type Filled = { dirs: Record<string, ProjectedEntry[]>; next?: string };
@@ -135,7 +157,7 @@ export class ProjectionSource {
   readonly root: string;
   readonly name: string;
   /** Counted for the log: listings, directories listed, reads, bytes read. */
-  readonly stats = { lists: 0, dirs: 0, reads: 0, bytes: 0, refused: 0, ready: 0 };
+  readonly stats = { lists: 0, dirs: 0, reads: 0, bytes: 0, refused: 0, ready: 0, bulks: 0, tracked: 0 };
   /** Credential-named files that were listed after all, by full path: git tracks them. */
   private readonly shown = new Set<string>();
   /** Set to hear of every listing (`CMUX_CLOUD_V2_PROJECTION_TRACE`). */
@@ -298,6 +320,33 @@ export class ProjectionSource {
   }
 
   /**
+   * The directories that hold what git tracks here, each after the one it is in: what `git status` asks about
+   * first, one name at a time and many at once, with no walk to say where it goes next. Brought with the
+   * folder's own listing they are one answer; left to be asked for they were a question each (860 of them, and
+   * 14 s, in a checkout of 4,000 files). None when this is not a checkout, or git does not say in time.
+   */
+  private trackedDirs(): Promise<string[]> {
+    return new Promise((done) =>
+      execFile("git", ["-C", this.root, "ls-files", "-z"], { timeout: TRACKED_MS, maxBuffer: 64 * 1024 * 1024 }, (err, out) => {
+        if (err || typeof out !== "string") return done([]);
+        const dirs = new Set<string>();
+        for (const f of out.split("\0")) {
+          for (let at = f.lastIndexOf("/"); at > 0; ) {
+            const d = f.slice(0, at);
+            if (dirs.has(d)) break;
+            dirs.add(d);
+            at = d.lastIndexOf("/");
+          }
+        }
+        const depth = new Map<string, number>();
+        for (const d of dirs) depth.set(d, d.split("/").length);
+        const ok = [...dirs].filter((d) => !d.split("/").some((n) => badPart(n) || projectionHides(n)));
+        done(ok.sort((x, y) => depth.get(x)! - depth.get(y)! || (x < y ? -1 : 1)).slice(0, TRACKED_DIRS));
+      }),
+    );
+  }
+
+  /**
    * Directories whose entries a listing answer already carried, each with the names of the
    * directories in it worth looking into: a later answer does not carry it again unasked, and
    * passes through it to the ones below without reading it again.
@@ -362,7 +411,7 @@ export class ProjectionSource {
         void r.result.then((o) => { for (const k of Object.keys(o.dirs)) this.sent.delete(k); }, () => {}); // prettier-ignore
       }
       // The folder itself is what a machine asks first: one that asks again starts over (it restarted), knowing nothing.
-      if (path === "") this.forgetSent();
+      if (path === "") this.startOver();
       if (this.sent.size > SENT_MAX) this.forgetSent();
       out = await this.fill(path, budget, walk, scan, { stop: false }, fillMs);
     }
@@ -411,6 +460,22 @@ export class ProjectionSource {
     this.allAt = ++this.seq;
   }
 
+  /** The count at which a machine last began with nothing while the watch was on: all it holds was sent after it. */
+  private rootAt: number | undefined;
+
+  /**
+   * A machine asked for the folder itself: it holds nothing (it never asks that again while it holds anything), so
+   * what it is sent from here on is all it has. With the watch on, every change in that is known and nothing has
+   * to be read again; saying "anything may have changed" here made the machine ask again for every directory it
+   * had just been sent, one question each, before git's first answer. Without the watch it cannot be said.
+   */
+  private startOver() {
+    if (!this.watcher || this.blind) return this.forgetSent();
+    this.sent.clear();
+    this.changed.clear();
+    this.rootAt = this.seq;
+  }
+
   /** A name changed at `rel` (from the folder): its directory is one the machine reads again, if it was sent it. */
   private note(rel: string | null) {
     this.seq++;
@@ -456,8 +521,10 @@ export class ProjectionSource {
     this.watchFolder();
     const at = `${this.epoch}:${this.seq}`;
     const [epoch, n] = since.split(":");
-    const from = Number(n);
-    if (this.blind || epoch !== this.epoch || !Number.isSafeInteger(from) || from < this.allAt) return { at, all: true };
+    // A machine that never asked before holds only what it was sent since it began (`startOver`).
+    const first = since === "" && this.rootAt !== undefined && this.rootAt >= this.allAt;
+    const from = first ? this.rootAt! : Number(n);
+    if (this.blind || (!first && epoch !== this.epoch) || !Number.isSafeInteger(from) || from < this.allAt) return { at, all: true };
     const dirs: string[] = [];
     for (const [dir, seq] of this.changed) {
       // The machine asked with `since`: it has what changed up to there.
@@ -487,8 +554,10 @@ export class ProjectionSource {
     // In a walk's order nothing counts as sent: the machine may have forgotten what an earlier walk was
     // sent (it forgets what a walk is done with), and a second walk must not ask for every directory by itself.
     const inOrder = walk !== undefined || scan;
+    /** Once what git tracks is in the answer: those are passed through, not read a second time. */
+    let seeded = false;
     const read = (rel: string): Promise<ProjectedEntry[] | null | undefined> =>
-      !inOrder && !under(rel) && this.sent.has(rel)
+      (seeded && rel in dirs) || (!inOrder && !under(rel) && this.sent.has(rel))
         ? Promise.resolve(null)
         : this.listAt(rel).catch((e) => {
             if (rel === path) throw e;
@@ -578,6 +647,20 @@ export class ProjectionSource {
       }
       return true;
     };
+    if (path === "") {
+      // The folder itself is asked for once, first: with it comes every directory git tracks something in.
+      const tracked = await this.trackedDirs();
+      if (tracked.length) {
+        put(path, await read(path));
+        for (let i = 0; i < tracked.length && count < budget && !over(); i += DIR_PARALLEL) {
+          const batch = tracked.slice(i, i + DIR_PARALLEL);
+          const listed = await Promise.all(batch.map(read));
+          for (let k = 0; k < batch.length; k++) if (listed[k]) put(batch[k]!, listed[k]);
+        }
+        this.stats.tracked += Object.keys(dirs).length - 1;
+        seeded = true;
+      }
+    }
     if (!(await sweep([path]))) return { dirs };
     // Room left: what is beside the asked directory, then beside its parent, a few levels up. Not up to
     // the folder itself: what is beside a whole checkout is another checkout, which nobody asked about.
@@ -617,17 +700,52 @@ export class ProjectionSource {
       }
       this.stats.reads++;
       this.stats.bytes += got;
+      this.trace?.(`read ${path} off=${off} len=${got}`);
       return got === want ? buf : buf.subarray(0, got);
     } finally {
       closeSync(fd);
     }
   }
 
-  async answer(ask: ProjectionFetch): Promise<{ json: ProjectionListing | ProjectionChanges } | { bytes: Uint8Array }> {
+  /**
+   * Many small files at once (`ProjectionFetch` `bulk`): each by the same rules as `read`, so nothing comes this
+   * way that a read would refuse. A file that cannot be read is left out, and so is everything past the answer's size.
+   */
+  bulk(paths: string[]): ProjectionBulk {
+    const files: Record<string, string> = {};
+    let total = 0;
+    let read = 0;
+    for (const path of paths.slice(0, PROJECTION_BULK_FILES)) {
+      if (typeof path !== "string" || !path) continue;
+      const before = { reads: this.stats.reads, bytes: this.stats.bytes };
+      const trace = this.trace;
+      this.trace = undefined; // one line for the question, not one per file
+      try {
+        const bytes = this.read(path, 0, PROJECTION_BULK_FILE_BYTES);
+        if (total + bytes.length > PROJECTION_READ_BYTES) {
+          Object.assign(this.stats, before);
+          break;
+        }
+        total += bytes.length;
+        read++;
+        files[path] = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+      } catch {
+        // Gone, hidden, or not a file: the machine asks for it by itself if something reads it.
+      } finally {
+        this.trace = trace;
+      }
+    }
+    this.stats.bulks++;
+    this.trace?.(`bulk ${paths.length} asked -> ${read} files, ${total} bytes (first ${paths[0] ?? "-"})`);
+    return { files };
+  }
+
+  async answer(ask: ProjectionFetch): Promise<{ json: ProjectionListing | ProjectionBulk | ProjectionChanges } | { bytes: Uint8Array }> {
     if (ask.op === "changes") return { json: this.changes(typeof ask.since === "string" ? ask.since : "") };
     if (ask.op === "list" && ask.only === true) return { json: await this.listOnly(ask.path) };
     if (ask.op === "list") return { json: await this.list(ask.path, undefined, Array.isArray(ask.forgot) ? ask.forgot : [], ask.walk) };
     if (ask.op === "read") return { bytes: this.read(ask.path, ask.off, ask.len) };
+    if (ask.op === "bulk" && Array.isArray(ask.paths)) return { json: this.bulk(ask.paths) };
     throw new ProjectionError("EIO");
   }
 }
@@ -667,7 +785,7 @@ export function serveProjections(client: CloudClient, o: { log?: (line: string) 
     if (socket && sources.size) socket.send({ op: "ext", ns: FOLDER_NS, type: "serve", body: { ids: [...sources.keys()] } });
     // What each folder was asked for since the last line, for the log.
     for (const [id, src] of sources) {
-      const line = `${src.stats.lists} listings (${src.stats.dirs} directories, ${src.stats.ready} ready before asked), ${src.stats.reads} reads (${src.stats.bytes} bytes), ${src.stats.refused} refused`;
+      const line = `${src.stats.lists} listings (${src.stats.dirs} directories, ${src.stats.ready} ready before asked), ${src.stats.reads} reads (${src.stats.bytes} bytes, ${src.stats.bulks} questions for many), ${src.stats.refused} refused`;
       if (said.get(id) !== line && src.stats.lists + src.stats.reads > 0) o.log?.(`projection ${src.name} ${id}: ${line}`);
       said.set(id, line);
     }
@@ -714,6 +832,10 @@ export function serveProjections(client: CloudClient, o: { log?: (line: string) 
       sources.set(id, src);
       start();
       register();
+      // A folder served again by a new process (the app was opened again, `cloud serve` began) may have changed while
+      // nobody answered for it, and its machine had stopped asking (it asks a computer that is away seldom): it is
+      // told once, and asks now. For a folder whose chat has not started yet nobody is told.
+      tell(id);
       return src;
     },
     announce: register,

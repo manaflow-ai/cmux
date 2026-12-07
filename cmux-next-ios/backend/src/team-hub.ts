@@ -8,6 +8,7 @@ import { userTeams } from "./stack.ts"
 import { locationHintOf, relayPlacement, relayRoomName } from "./placement.ts"
 import { RegionLearner } from "./region-pick.ts"
 import { FIRST_GRANT, MIB, MibBucket, newTicket, RELAY_CLOSE, ticketsMatch, userMibPerMinute, type BudgetAnswer, type MibBucketState } from "./relay-access.ts"
+import { keyFingerprint, MinuteWindow, parseWakeResult, STANDBY_OPENS_PER_MINUTE, STANDBY_SKEW_MS, verifyStandby, WAKE_WAIT_MS, WAKES_PER_MINUTE, type WakeRequest } from "./standby.ts"
 
 /** Per-socket identity, set by the Worker after auth and device checks (never by the client). */
 export interface Attachment {
@@ -32,6 +33,20 @@ export interface Attachment {
   /** The peer relay this Mac socket offers (`peer_relay`, PROTOCOL.md "Peer relays"): in its presence while it is open. */
   peerRelay?: { url: string; atMs: number }
 }
+
+/**
+ * A Mac's standby socket (PROTOCOL.md "Starting cmux from a phone"): the helper that holds it while cmux is closed.
+ * It has no `kind` and no `teamId`, so no signaling path (open, broadcast, admission, reap of Mac sockets) ever
+ * takes it for the Mac's signaling socket; it is tagged `standby:<deviceId>`, never `<deviceId>`.
+ */
+interface StandbyAttachment {
+  standby: true
+  deviceId: string
+  connectedAt: number
+  replaced?: boolean
+}
+
+const standbyTag = (deviceId: string) => `standby:${deviceId}`
 
 /** Cloudflare's codes for where a request entered: colo (`SJC`), country (`US`), continent (`NA`). */
 export interface Ingress {
@@ -258,6 +273,8 @@ export interface MacPresence {
   quietMs?: number
   /** The model kind from the device registration, for per-device glyphs. */
   kind?: string | null
+  /** The Mac's standby socket is open (PROTOCOL.md "Starting cmux from a phone"): a paired phone may start cmux there. */
+  standby?: boolean
   /** The peer relay the Mac offers its owner's other devices (PROTOCOL.md "Peer relays"); only while `online`. */
   peerRelay?: PeerRelayOffer
   /**
@@ -428,6 +445,11 @@ export class TeamHub extends DurableObject<Env> {
   private ownerKey: string | null | undefined
   /** The central relay region pick's learner (RFD 0142 O2); its tables are made on first use, only with `LINK_RELAY_CENTRAL_PICK=on`. */
   private regionLearner: RegionLearner | undefined
+  /** Standby socket opens per Mac, and wakes of this user (PROTOCOL.md "Starting cmux from a phone"); memory only. */
+  private readonly standbyOpens = new MinuteWindow(STANDBY_OPENS_PER_MINUTE)
+  private readonly wakeWindow = new MinuteWindow(WAKES_PER_MINUTE)
+  /** Wakes sent to a standby socket, waiting for its `wake_result`, by request id. */
+  private readonly pendingWakes = new Map<string, (r: { result: string; reason?: string }) => void>()
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -484,6 +506,9 @@ export class TeamHub extends DurableObject<Env> {
     addColumn("sessions", "responder_ticket")
     // Sessions whose relay object has had a join: their live relay sockets close when the session ends.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS relay_sessions (session_id TEXT PRIMARY KEY)`)
+    // Each Mac's standby key (PROTOCOL.md "Starting cmux from a phone"): its public point and the newest
+    // `issuedAtMs` a standby socket was opened with (an older one is a replay). Never in the database.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS standby_keys (device_id TEXT PRIMARY KEY, public_key TEXT NOT NULL, last_issued INTEGER NOT NULL, updated_at INTEGER NOT NULL)`)
   }
 
   // ---- RPC from the Worker -------------------------------------------------------------------
@@ -513,7 +538,8 @@ export class TeamHub extends DurableObject<Env> {
       else await tx.delete("turn-credentials")
     })
     const reapAt = this.reapSilentMacs(Date.now())
-    const next = Math.min(iceUntil ?? Infinity, reapAt ?? Infinity)
+    const standbyAt = this.reapSilentStandby(Date.now())
+    const next = Math.min(iceUntil ?? Infinity, reapAt ?? Infinity, standbyAt ?? Infinity)
     if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next)
   }
 
@@ -553,6 +579,22 @@ export class TeamHub extends DurableObject<Env> {
       const mac = this.macRow(att.deviceId)
       console.log(JSON.stringify({ event: "mac_silent_closed", deviceId: att.deviceId, quietMs: now - heard }))
       if (mac) this.broadcast(mac.team_id, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
+    }
+    return next
+  }
+
+  /** Closes every standby socket not heard for ``GONE_MS`` (4005 `silent`), and returns when the next one would be. */
+  private reapSilentStandby(now: number): number | undefined {
+    let next: number | undefined
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = this.standbyOf(ws)
+      if (!att || att.replaced || ws.readyState !== WebSocket.OPEN) continue
+      const heard = Math.max(att.connectedAt, this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0)
+      if (now - heard < GONE_MS) {
+        next = Math.min(next ?? Infinity, heard + GONE_MS)
+        continue
+      }
+      this.closeStandby(ws, 4005, "silent")
     }
     return next
   }
@@ -683,6 +725,9 @@ export class TeamHub extends DurableObject<Env> {
       } catch {}
     }
     this.live.delete(deviceId)
+    // Its standby key goes too, and the helper's socket with it (PROTOCOL.md "Starting cmux from a phone").
+    this.sql.exec(`DELETE FROM standby_keys WHERE device_id = ?`, deviceId)
+    for (const ws of this.ctx.getWebSockets(standbyTag(deviceId))) this.closeStandby(ws, 4002, "removed", false)
     for (const r of this.sql.exec<{ session_id: string }>(`SELECT session_id FROM sessions WHERE initiator = ? OR responder = ?`, deviceId, deviceId).toArray()) {
       this.sessions.delete(r.session_id)
       this.closeRelay(r.session_id, RELAY_CLOSE.removed, "removed")
@@ -722,7 +767,7 @@ export class TeamHub extends DurableObject<Env> {
     // Before `meta` (the owner key names the relay objects) goes.
     for (const r of this.sql.exec<{ session_id: string }>(`SELECT session_id FROM relay_sessions`).toArray())
       this.closeRelay(r.session_id, RELAY_CLOSE.removed, "removed")
-    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions"]) this.sql.exec(`DELETE FROM ${t}`)
+    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions", "standby_keys"]) this.sql.exec(`DELETE FROM ${t}`)
     this.ownerKey = null
   }
 
@@ -1141,10 +1186,175 @@ export class TeamHub extends DurableObject<Env> {
     this.deliverMailbox(ws, att.deviceId)
   }
 
+  // ---- Starting cmux from a phone (PROTOCOL.md, `mac-standby-v1`) ------------------------------
+
+  /**
+   * `PUT /v1/devices/:deviceId/standby`: keeps the Mac's standby public key (replacing an earlier one, whose socket
+   * closes 4000 `replaced`). `mac` seeds the Mac's presence row when this hub has none yet (a hub made after the Mac
+   * registered), so the standby flag has a row to show on.
+   */
+  async setStandbyKey(owner: HubOwner, deviceId: string, publicKey: string, mac: SeedMac & { userId: string; projectId: string }): Promise<{ deviceId: string; keyFingerprint: string; updatedAt: string }> {
+    this.bind(owner)
+    const now = Date.now()
+    this.sql.exec(
+      `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at, machine_id, model_kind)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM forgotten WHERE device_id = ?) ON CONFLICT(device_id) DO NOTHING`,
+      deviceId,
+      mac.name,
+      mac.userId,
+      mac.projectId,
+      mac.teamId,
+      mac.lastSeenAt ? Date.parse(mac.lastSeenAt) : null,
+      mac.machineId ?? null,
+      mac.modelKind ?? null,
+      deviceId
+    )
+    const known = this.sql.exec<{ public_key: string }>(`SELECT public_key FROM standby_keys WHERE device_id = ?`, deviceId).toArray()[0]
+    if (known?.public_key !== publicKey) {
+      // A new key: the old one's socket no longer speaks for this Mac, and its replay mark starts over.
+      this.sql.exec(
+        `INSERT INTO standby_keys (device_id, public_key, last_issued, updated_at) VALUES (?, ?, 0, ?)
+         ON CONFLICT(device_id) DO UPDATE SET public_key = excluded.public_key, last_issued = 0, updated_at = excluded.updated_at`,
+        deviceId,
+        publicKey,
+        now
+      )
+      for (const ws of this.ctx.getWebSockets(standbyTag(deviceId))) this.closeStandby(ws, 4000, "replaced")
+    } else {
+      this.sql.exec(`UPDATE standby_keys SET updated_at = ? WHERE device_id = ?`, now, deviceId)
+    }
+    return { deviceId, keyFingerprint: await keyFingerprint(publicKey), updatedAt: new Date(now).toISOString() }
+  }
+
+  /** `DELETE /v1/devices/:deviceId/standby`: forgets the key and closes the standby socket. */
+  async clearStandby(owner: HubOwner, deviceId: string): Promise<void> {
+    this.bind(owner)
+    this.sql.exec(`DELETE FROM standby_keys WHERE device_id = ?`, deviceId)
+    for (const ws of this.ctx.getWebSockets(standbyTag(deviceId))) this.closeStandby(ws, 4002, "removed")
+  }
+
+  /**
+   * `POST /v1/devices/:deviceId/wake`: forwards a phone's signed request to the Mac's standby socket and waits for
+   * its helper's answer (at most `STANDBY_WAKE_WAIT_MS`, else `sent`). The hub never checks the phone's signature:
+   * it has no phone keys, and the helper refuses what it cannot verify.
+   */
+  async wake(owner: HubOwner, deviceId: string, request: WakeRequest): Promise<{ result: string; reason?: string } | { error: "unavailable" | "rate_limited" }> {
+    this.bind(owner)
+    const ws = this.standbySocket(deviceId)
+    if (!ws) return { error: "unavailable" }
+    if (!this.wakeWindow.take("user")) return { error: "rate_limited" }
+    const id = crypto.randomUUID()
+    const configured = Number(this.env.STANDBY_WAKE_WAIT_MS)
+    const waitMs = Number.isFinite(configured) && configured > 0 ? configured : WAKE_WAIT_MS
+    const answer = new Promise<{ result: string; reason?: string }>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingWakes.delete(id)
+        resolve({ result: "sent" })
+      }, waitMs)
+      this.pendingWakes.set(id, (r) => {
+        clearTimeout(timer)
+        this.pendingWakes.delete(id)
+        resolve(r)
+      })
+    })
+    try {
+      ws.send(JSON.stringify({ type: "wake", id, request }))
+    } catch {
+      this.pendingWakes.get(id)?.({ result: "sent" })
+    }
+    const r = await answer
+    console.log(JSON.stringify({ event: "mac_wake", deviceId, result: r.result, reason: r.reason ?? null }))
+    return r
+  }
+
+  /** The standby socket's upgrade, from the Worker's `GET /v1/standby` once it found the Mac in this space. */
+  private async standbyUpgrade(req: Request): Promise<Response> {
+    const ownerKey = req.headers.get("x-cmux-mobile-owner-key")
+    const space = req.headers.get("x-cmux-mobile-space") ?? ""
+    const deviceId = req.headers.get("x-cmux-standby-device") ?? ""
+    const issuedAtMs = Number(req.headers.get("x-cmux-standby-issued"))
+    const signature = req.headers.get("x-cmux-standby-signature") ?? ""
+    if (!ownerKey || !UUID.test(deviceId)) return new Response("standby refused", { status: 401 })
+    try {
+      this.bind({ ownerKey, space })
+    } catch {
+      return new Response("wrong hub", { status: 500 })
+    }
+    if (!this.standbyOpens.take(deviceId)) return new Response("rate limited", { status: 429 })
+    const key = this.sql.exec<{ public_key: string; last_issued: number }>(`SELECT public_key, last_issued FROM standby_keys WHERE device_id = ?`, deviceId).toArray()[0]
+    const now = Date.now()
+    const fresh = Number.isSafeInteger(issuedAtMs) && Math.abs(now - issuedAtMs) <= STANDBY_SKEW_MS && (!key || issuedAtMs > Number(key.last_issued))
+    if (!key || !fresh || !(await verifyStandby(key.public_key, deviceId, space, issuedAtMs, signature))) {
+      console.log(JSON.stringify({ event: "standby_refused", deviceId, key: !!key, fresh }))
+      return new Response("standby refused", { status: 401 })
+    }
+    this.sql.exec(`UPDATE standby_keys SET last_issued = ? WHERE device_id = ?`, issuedAtMs, deviceId)
+    for (const old of this.ctx.getWebSockets(standbyTag(deviceId))) this.closeStandby(old, 4000, "replaced", false)
+    const pair = new WebSocketPair()
+    const [client, server] = [pair[0], pair[1]]
+    this.ctx.acceptWebSocket(server, [standbyTag(deviceId)])
+    const att: StandbyAttachment = { standby: true, deviceId, connectedAt: now }
+    server.serializeAttachment(att)
+    this.attachments.set(server, att as unknown as Attachment)
+    await this.armReap(now + GONE_MS)
+    server.send(JSON.stringify({ type: "standby_hello", deviceId }))
+    this.announceStandby(deviceId)
+    return new Response(null, { status: 101, webSocket: client })
+  }
+
+  /** A standby socket's frame: only `wake_result` (the app ping is answered by the runtime). */
+  private standbyMessage(ws: WebSocket, att: StandbyAttachment, message: string | ArrayBuffer) {
+    if (att.replaced) return
+    if (typeof message !== "string" || !this.take(ws, "text") || message.length > MAX_TEXT_FRAME) return this.error(ws, "bad_request", "a standby socket only answers wakes")
+    let f: Record<string, unknown>
+    try {
+      f = JSON.parse(message) as Record<string, unknown>
+    } catch {
+      return this.error(ws, "bad_request", "invalid JSON")
+    }
+    if (typeof f !== "object" || f === null || f.type !== "wake_result") return this.error(ws, "bad_request", "a standby socket only answers wakes")
+    const r = parseWakeResult(f)
+    if (!r) return this.error(ws, "bad_request", "wake_result needs an id and a result")
+    this.pendingWakes.get(r.id)?.({ result: r.result, ...(r.reason ? { reason: r.reason } : {}) })
+  }
+
+  private standbyOf(ws: WebSocket): StandbyAttachment | undefined {
+    const att = this.attach(ws) as unknown as Partial<StandbyAttachment> | undefined
+    return att?.standby === true ? (att as StandbyAttachment) : undefined
+  }
+
+  /** The Mac's open standby socket, if any. */
+  private standbySocket(deviceId: string): WebSocket | undefined {
+    return this.ctx.getWebSockets(standbyTag(deviceId)).find((w) => w.readyState === WebSocket.OPEN && !this.standbyOf(w)?.replaced)
+  }
+
+  /** Closes one standby socket (marked first, so its close event announces nothing twice) and tells the Mac's team. */
+  private closeStandby(ws: WebSocket, code: number, reason: string, announce = true) {
+    const att = this.standbyOf(ws)
+    if (!att) return
+    const wasOpen = !att.replaced
+    if (wasOpen) {
+      const marked = { ...att, replaced: true }
+      ws.serializeAttachment(marked)
+      this.attachments.set(ws, marked as unknown as Attachment)
+    }
+    try {
+      ws.close(code, reason)
+    } catch {}
+    if (wasOpen && announce) this.announceStandby(att.deviceId)
+  }
+
+  /** The Mac's presence, to its team's sockets, after its standby socket opened or closed. */
+  private announceStandby(deviceId: string) {
+    const mac = this.macRow(deviceId)
+    if (mac) this.broadcast(mac.team_id, JSON.stringify({ type: "presence", mac: this.presenceOf(deviceId) }))
+  }
+
   // ---- WebSocket -------------------------------------------------------------------------------
 
   override async fetch(req: Request): Promise<Response> {
     if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("expected websocket", { status: 426 })
+    if (new URL(req.url).pathname === "/standby") return this.standbyUpgrade(req)
     let att = JSON.parse(req.headers.get("x-cmux-mobile-attachment") ?? "null") as Attachment | null
     // The Worker's fast path: only the caller's identity, device id and team; the device row is this hub's.
     const claim = JSON.parse(req.headers.get("x-cmux-mobile-claim") ?? "null") as { userId: string; projectId: string; deviceId: string; ownerKey: string; teamId: string; space?: string } | null
@@ -1232,6 +1442,8 @@ export class TeamHub extends DurableObject<Env> {
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const standby = this.standbyOf(ws)
+    if (standby) return this.standbyMessage(ws, standby, message)
     const att = this.attach(ws)
     if (att.replaced) return
     if (typeof message === "string") {
@@ -1350,6 +1562,7 @@ export class TeamHub extends DurableObject<Env> {
   }
 
   private gone(ws: WebSocket) {
+    if (this.standbyOf(ws)) return this.closeStandby(ws, 1000, "bye")
     const att = this.attach(ws)
     try {
       ws.close(1000, "bye")
@@ -1555,6 +1768,7 @@ export class TeamHub extends DurableObject<Env> {
     if (!r) return undefined
     const ws = this.open(deviceId)
     const quietMs = ws ? this.quietMs(ws, Date.now()) : undefined
+    const standby = this.standbySocket(deviceId) !== undefined
     // What the Mac said before it let go: for an offline Mac, and for an online one only when it said `sleep` (its socket
     // stays half open while it sleeps). A `quit` still on an open socket is the moment before its close.
     const reason = isOfflineReason(r.offline_reason) && (!ws || r.offline_reason === "sleep") ? r.offline_reason : undefined
@@ -1569,6 +1783,7 @@ export class TeamHub extends DurableObject<Env> {
       kind: r.model_kind ?? null,
       ...(quietMs !== undefined ? { quietMs } : {}),
       ...(ws && this.attach(ws).peerRelay ? { peerRelay: { deviceId, userId: r.owner_user_id, ...this.attach(ws).peerRelay! } } : {}),
+      ...(standby ? { standby: true } : {}),
       ...(reason ? { offlineReason: reason, ...(r.offline_at ? { offlineAt: new Date(r.offline_at).toISOString() } : {}) } : {})
     }
   }
@@ -1595,6 +1810,7 @@ export class TeamHub extends DurableObject<Env> {
       ...(p.kind ? { kind: p.kind } : {}),
       ...(p.quietMs !== undefined ? { quietMs: p.quietMs } : {}),
       ...(p.peerRelay ? { peerRelay: p.peerRelay } : {}),
+      ...(p.standby ? { standby: true } : {}),
       ...(p.offlineReason ? { offlineReason: p.offlineReason, ...(p.offlineAt ? { offlineAt: p.offlineAt } : {}) } : {})
     }
   }

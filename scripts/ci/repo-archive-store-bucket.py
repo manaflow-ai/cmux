@@ -30,6 +30,8 @@ BUCKET = "cmux-repo-archive"
 PREFIX = "repo-archive/"
 EXPIRE_DAYS = 7
 RULE_ID = "repo-archive-expire-superseded"
+SEALED = "repo-archive"  # sealed file names: SEALED-write.sealed, SEALED-read.sealed
+NOTE = "d-d301c6c7ba"  # (kache-store-bucket.py sets its own bucket, rule, tokens, SEALED and NOTE)
 TOKENS = {
     # sealed file suffix: (token name, permission group)
     "write": (f"{BUCKET}-publisher", "Workers R2 Storage Bucket Item Write"),
@@ -107,7 +109,7 @@ def assert_private(fix):
         print("r2.dev was on; turned it off")
     custom = api(f"r2/buckets/{BUCKET}/domains/custom").get("domains", [])
     if custom:
-        raise RuntimeError(f"{BUCKET} has {len(custom)} custom domain(s); the repo store must have none")
+        raise RuntimeError(f"{BUCKET} has {len(custom)} custom domain(s); this store must have none")
     rules = (api(f"r2/buckets/{BUCKET}/lifecycle") or {}).get("rules", [])
     others = [r for r in rules if r.get("id") != RULE_ID]
     ours = [r for r in rules if r.get("id") == RULE_ID]
@@ -169,9 +171,9 @@ def create(out_dir):
             "store": f"https://{acct}.r2.cloudflarestorage.com/{BUCKET}",
             "access_key_id": token["id"],
             "secret_access_key": hashlib.sha256(token["value"].encode()).hexdigest(),
-            "note": f"d-d301c6c7ba: {permission} on {BUCKET} only ({name})",
+            "note": f"{NOTE}: {permission} on {BUCKET} only ({name})",
         }).encode()
-        path = os.path.join(out_dir, f"repo-archive-{kind}.sealed")
+        path = os.path.join(out_dir, f"{SEALED}-{kind}.sealed")
         with open(path, "wb") as f:
             f.write(seal(credential, pubkey))
         print(f"minted token id {token['id']} ({permission} on {BUCKET}); sealed: {path}")

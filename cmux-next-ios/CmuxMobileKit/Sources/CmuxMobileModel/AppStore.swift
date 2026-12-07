@@ -5,6 +5,9 @@ import Observation
 @MainActor
 @Observable
 public final class AppStore {
+    /// Whether the person is moving the Workspaces list too fast to read it: the list says so,
+    /// and what brings it a change of structure waits for it (`ListMotion`).
+    @ObservationIgnored public let listMotion = ListMotion()
     public var teams: [Team] { didSet { refreshAttentionCount() } }
     public var activeTeamID: String { didSet { refreshAttentionCount() } }
     /// Every Mac's workspaces. Setting the same value again changes nothing
@@ -139,6 +142,10 @@ public final class AppStore {
     public var macConnection: [String: MacConnection] = [:]
     /// Live mode: Macs still starting cmux while this phone waits for their list (``MacStarting``).
     public internal(set) var macStarting: [String: MacStarting] = [:]
+    /// Live mode: which offline Macs this phone can start cmux on, and each start it asked for (``MacStarts``).
+    public var macStarts = MacStarts()
+    /// Asks a Mac to start cmux (the offline empty state's Start cmux); the live coordinator sets it.
+    @ObservationIgnored public var startMac: (@MainActor (String) -> Void)?
     /// What each Mac's host said it does (`version` service `capabilities`), for
     /// Macs this phone has linked to. Absent: unknown (older host, or never linked).
     public var macCapabilities: [String: Set<String>] = [:]
@@ -163,6 +170,19 @@ public final class AppStore {
     public private(set) var groupFoldsRevision = 0
     /// The clock group edits are confirmed against (tests set it).
     @ObservationIgnored public var now: () -> Date = Date.init
+    /// What each Mac said it closed, and why (`ClosedLedger`): a screen showing it lands at once.
+    @ObservationIgnored public internal(set) var closedOnMac: [String: ClosedLedger] = [:]
+    /// The workspace whose page is on screen (its id), set by that page: a close of it keeps its
+    /// row until the page has gone, so the list shows the row leave (`releaseClosedRow`).
+    @ObservationIgnored public var workspaceOnScreen: String?
+    /// Closed workspaces whose rows stay until their page has left the screen.
+    @ObservationIgnored public internal(set) var heldClosedRows: Set<String> = []
+    /// Bumped by each close a Mac says (`noteClosed`): a page on what closed reads it to leave at
+    /// once, even when the list it sees has not changed (its own row is held, `heldClosedRows`).
+    public internal(set) var closedRevision = 0
+    /// The line for the screen the person was moved to after what they used closed, outside a
+    /// workspace page (the Workspaces list, a chat pushed from Home): shown once, then cleared.
+    public var closeNotice: CloseNotice?
 
     /// Forgets the group edits not yet shown back (sign-out, another account).
     public func resetGroupEdits() {
@@ -290,7 +310,8 @@ public final class AppStore {
         var next = next
         groupEdits.apply(to: &next, now: now())
         groupFolds.apply(to: &next)
-        let merged = Self.reconciled(workspaces, macID: macID, with: next, keeping: pendingWorkspaceIDs)
+        if !heldClosedRows.isEmpty { heldClosedRows.subtract(next.map(\.id)) }
+        let merged = Self.reconciled(workspaces, macID: macID, with: next, keeping: pendingWorkspaceIDs.union(heldClosedRows))
         if merged != workspaces { workspaces = merged }
     }
 
@@ -301,15 +322,30 @@ public final class AppStore {
     /// count moved by the changed rows alone. A busy Mac publishes once a display frame
     /// (`WorkspaceSync`), and each row written on its own copied, compared and recounted the
     /// whole list per row.
-    public func updateWorkspaces(macID: String, rows: [Workspace]) {
+    ///
+    /// `keepingPlaces`: the rows come from a tree whose order the store does not hold yet (a long
+    /// list's whole tree waits its turn, `WorkspaceSync.flushPublication`). Each keeps the place
+    /// the store has for it (its position in the Mac's order, its pin, its group) and takes the
+    /// rest: a row's position there is its index among every row, so one workspace added at the
+    /// top renumbers them all, and a row written with its new number among rows still at their
+    /// old ones read as a move.
+    public func updateWorkspaces(macID: String, rows: [Workspace], keepingPlaces: Bool = false) {
         guard !rows.isEmpty else { return }
         var rows = rows
         groupEdits.apply(to: &rows, now: now())
         groupFolds.apply(to: &rows)
         var changes: [(index: Int, row: Workspace)] = []
-        for row in rows {
-            guard !pendingWorkspaceIDs.contains(row.id), let index = index(ofWorkspace: row.id, macID: macID),
-                  workspaceStorage[index] != row else { continue }
+        for var row in rows {
+            guard !pendingWorkspaceIDs.contains(row.id), let index = index(ofWorkspace: row.id, macID: macID) else { continue }
+            if keepingPlaces {
+                let held = workspaceStorage[index]
+                row.isPinned = held.isPinned
+                row.pinIndex = held.pinIndex
+                row.pinItemID = held.pinItemID
+                row.sidebarIndex = held.sidebarIndex
+                row.group = held.group
+            }
+            guard workspaceStorage[index] != row else { continue }
             changes.append((index, row))
         }
         guard !changes.isEmpty else { return }

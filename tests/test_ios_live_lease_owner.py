@@ -78,7 +78,10 @@ class IosLiveLeaseOwner(unittest.TestCase):
                         XDG_CACHE_HOME=str(self.tmp / "cache"), IOS_LIVE_HOSTS="fakehost",
                         IOS_LIVE_SLOTS_PER_HOST="3",
                         # No launchd supervisor: on a Mac, slot-take would load one for the scratch host's HOME.
-                        IOS_LIVE_SUPERVISE="0")
+                        IOS_LIVE_SUPERVISE="0",
+                        # A test run starts here, whatever Security session runs these tests (a root one starts it in
+                        # the GUI domain: the test below).
+                        IOS_LIVE_TEST_SESSION="here")
         self.checkouts = {}
         for name in ("a", "b"):
             d = self.tmp / f"checkout-{name}"
@@ -269,6 +272,46 @@ class IosLiveLeaseOwner(unittest.TestCase):
         (run,) = list(tests.iterdir())
         self.assertEqual((run / "rc").read_text().strip(), "4")
         self.assertFalse((run / "rc.pending").exists())
+
+    def test_a_root_security_session_starts_the_run_in_the_gui_domain(self) -> None:
+        # cmux28/2, run 20261205T231944Z-13980: reach landed in a Tailscale SSH login, the root Security session, so
+        # the run's Mac app read the system domain's default keychain (System.keychain) and every Keychain write got
+        # errSecWrPerm (-61): "paired phones not saved: keychainRefused". Such a run now starts as a one-shot launchd
+        # job in the user's GUI domain, with the caller's environment, and is booted out once it has ended.
+        log = self.tmp / "launchctl.log"
+        fake = self.tmp / "launchd-bin"
+        fake.mkdir()
+        (fake / "launchctl").write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, plistlib, subprocess, sys\n"
+            "a = sys.argv[1:]\n"
+            "with open(os.environ['FAKE_LAUNCHCTL_LOG'], 'a') as f:\n"
+            "    f.write(' '.join(a[:2] + ([plistlib.load(open(a[2], 'rb'))['Label']] if a[0] == 'bootstrap' else []))"
+            " + '\\n')\n"
+            "if a[0] == 'bootstrap':\n"
+            "    job = plistlib.load(open(a[2], 'rb'))\n"
+            "    assert oct(os.stat(a[2]).st_mode & 0o777) == '0o600'\n"
+            "    subprocess.Popen(job['ProgramArguments'], env=job['EnvironmentVariables'], cwd=job['WorkingDirectory'],\n"
+            "                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,\n"
+            "                     start_new_session=True)\n")
+        (fake / "launchctl").chmod(0o755)
+        client, tests = self.start_test(IOS_LIVE_TEST_SESSION="gui", FAKE_STEP_RC="4", FAKE_LAUNCHCTL_LOG=str(log),
+                                        PATH=f"{fake}{os.pathsep}{self.env['PATH']}")
+        self.wait_started(client)
+        (self.tmp / "go").touch()
+        rc, out, err = self.finish(client)
+        self.assertEqual(rc, 4, f"{out}\n{err}")
+        self.assertRegex(out, r"ios-live: test \S+ exit 4; waited ")
+        (run,) = list(tests.iterdir())
+        self.assertEqual((run / "rc").read_text().strip(), "4")
+        self.assertIn("the run starts in gui/", (run / "run.log").read_text())
+        label = f"com.cmux.ios-live.test.{run.name}"
+        calls = log.read_text().splitlines()
+        self.assertIn(f"bootstrap gui/{os.getuid()} {label}", calls)
+        self.assertIn(f"bootout gui/{os.getuid()}/{label}", calls)
+        # The plist held the caller's environment: gone once launchd has it; the label goes with the bootout.
+        self.assertFalse((run / "launchd.plist").exists())
+        self.assertFalse((run / "launchd-label").exists())
 
     def host_status(self, run: Path, **extra: str) -> subprocess.CompletedProcess:
         """host.sh test-status for slot 1's run RUN, as the client's reach call runs it on the host."""

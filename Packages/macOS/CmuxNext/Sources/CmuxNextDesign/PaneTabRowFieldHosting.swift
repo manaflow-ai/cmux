@@ -16,7 +16,9 @@ public nonisolated struct PaneTabRowFieldOffer: Equatable, Sendable {
     public var width: CGFloat
     /// The pane's own buttons at the row's trailing end.
     public var trailingInset: CGFloat
-    /// From the field to the first tab.
+    /// From the field to the first tab: what shows before a field at the row's start, so the field rests as far from
+    /// the first tab as from the pane's edge (Lucas 2026-12-05: "ensure that the spacing is consistent here"). That is
+    /// the strip's gap before its first tab (``tabInset``), less what a line covers of the pane's leading edge.
     public var gap: CGFloat
     /// The window is not main: the tabs dim their selection fill, and the field's fill with them.
     public var dims: Bool

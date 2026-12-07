@@ -1054,6 +1054,13 @@ class WorkflowShape(unittest.TestCase):
         # The bound covers that 457 s reset after a first gap, inside the light jobs' 15 minutes.
         self.assertGreaterEqual(wait, 457 + 300)
         self.assertIn("CI_POOL_TOKEN_1", post["env"]["POOL_TOKENS"])
+        # 2026-11-25 to 11-27 the secrets were never set and POOL_TOKENS ran empty, unseen (job 140219559972): an empty
+        # pool says so on every run; a set one says nothing.
+        done, _ = run_post('[[ "$*" == *statuses/* ]] && exit 0; exit 1', POOL_TOKENS=" ")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("::warning title=CI pool tokens::POOL_TOKENS is empty", done.stdout)
+        done, _ = run_post('[[ "$*" == *statuses/* ]] && exit 0; exit 1', POOL_TOKENS="pool1 pool2")
+        self.assertNotIn("CI pool tokens", done.stdout)
 
     def test_web_tools_install_only_for_web_changes_or_the_webviews_checks(self):
         steps = job(workflow())["steps"]
@@ -3473,21 +3480,25 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
             self.assertIn(phase, ctrl[0]["run"])
             self.assertIn(opt_out, ctrl[0]["if"])
             self.assertIn("Actions fallback", ctrl[0]["run"])
+            if job_name == "compile-rust":
+                # The dispatch (landing verdict) reads the controller too, on the head and base resolve chose.
+                self.assertIn("github.event_name == 'workflow_dispatch'", ctrl[0]["if"])
+                self.assertIn("needs.resolve.outputs.head_sha", ctrl[0]["env"]["HEAD_SHA"])
+                self.assertIn("needs.resolve.outputs.base", ctrl[0]["env"]["BASE_SHA"])
+                self.assertIn("inputs.pr", ctrl[0]["env"]["PR"])
 
         guard_steps = [s for s in fg["jobs"]["static-checks"]["steps"]
                        if "fast_gate_static_checks.py" in s.get("run", "")]
         self.assertEqual(len(guard_steps), 1)
         self.assertIn("steps.controller.outputs.verdict != 'pass'", guard_steps[0]["if"])
 
+        # cmux-tui-spec.yml's clippy job reads no controller verdict: a controller pass skipped its clippy step, and
+        # with it the draw ratchet, frame work contracts, changed-module tests and host identity tests, which the
+        # controller's clippy-changed mode (scripts/ci/feat-parity-check.sh) does not run (job 145868679609).
+        # tests/test_ci_tui_clippy_skipped_stops_job.py keeps that step unconditional.
         tui_spec = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-spec.yml").read_text())
         ts_steps = tui_spec["jobs"]["clippy"]["steps"]
-        ctrl = [s for s in ts_steps if s.get("id") == "controller"]
-        self.assertEqual(len(ctrl), 1)
-        self.assertIn("fast-clippy-changed", ctrl[0]["run"])
-        self.assertIn("CI_TUI_SPEC_CLIPPY_CONTROLLER", ctrl[0]["if"])
-        clippy = [s for s in ts_steps if s.get("id") == "clippy"]
-        self.assertEqual(len(clippy), 1)
-        self.assertIn("steps.controller.outputs.verdict != 'pass'", clippy[0]["if"])
+        self.assertEqual([s for s in ts_steps if s.get("id") == "controller"], [])
 
     def test_feat_parity_check_declares_static_checks_and_compile_rust(self):
         text = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
