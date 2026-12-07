@@ -224,9 +224,13 @@ class BrokenTip(unittest.TestCase):
     def test_the_hold_builds_again_once_the_tip_moves_past_the_failed_base(self):
         hold = self.text[self.text.index("  _pair-hold)"):]
         hold = hold[:hold.index("ensure_device")]
+        self.assertIn("hold_heal", hold)
+        heal = self.text[self.text.index("hold_heal() {"):]
+        heal = heal[:heal.index("\n}\n")]
         for needle in ('failed="$(state_get failed_base)"', '! lock_busy "$drive_lock"', '"$tip" != "$failed"',
                        'bash "$self" pair-start'):
-            self.assertIn(needle, hold)
+            self.assertIn(needle, heal)
+        # Its behavior (a vanished Mac app with no failed_base, once per tip): tests/test_ios_live_pair_selfheal.py.
 
 
 class StaleMirror(unittest.TestCase):
