@@ -186,6 +186,30 @@ class BaseBesideMerge(unittest.TestCase):
 
 
 class ConcurrencyReuse(unittest.TestCase):
+    def test_actions_bootstrap_is_reusable_only_with_tracked_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            source = repo / "scripts/ci/api_call_log"
+            source.mkdir(parents=True)
+            for name in ("env.sh", "sitecustomize.py", "isolated.py"):
+                (source / name).write_text(name)
+
+            for slot in ("first-runner", "second-runner"):
+                runner_temp = Path(tmp, slot)
+                bootstrap = runner_temp / "api-call-log"
+                (bootstrap / "py").mkdir(parents=True)
+                for name in ("env.sh", "py/sitecustomize.py", "py/isolated.py"):
+                    (bootstrap / name).write_text(Path(name).name)
+                with patch.dict(os.environ, {
+                    "RUNNER_TEMP": str(runner_temp),
+                    "BASH_ENV": str(bootstrap / "env.sh"),
+                    "PYTHONPATH": str(bootstrap / "py"),
+                    "API_CALL_LOG_DIR": str(bootstrap),
+                }):
+                    self.assertEqual(mod.concurrency_bootstrap(repo), "api-call-log")
+                    (bootstrap / "py/sitecustomize.py").write_text("other startup code")
+                    self.assertIsNone(mod.concurrency_bootstrap(repo))
+
     def test_key_binds_both_trees_and_runner_image(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -212,7 +236,9 @@ class ConcurrencyReuse(unittest.TestCase):
             def key(base=base_a):
                 return mod.concurrency_key(repo, base, "HEAD", guards)
 
-            with patch.dict(os.environ, {"ImageOS": "fixture", "ImageVersion": "one"}):
+            with patch.dict(os.environ, {
+                "ImageOS": "fixture", "ImageVersion": "one", "BASH_ENV": "", "PYTHONPATH": "",
+            }):
                 initial = key()
                 self.assertRegex(initial, re.compile(r"^[0-9a-f]{64}$"))
                 commit(repo / "unrelated.txt", "same comparison")
