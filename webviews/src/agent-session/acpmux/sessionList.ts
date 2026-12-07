@@ -1,4 +1,5 @@
 // Session sidebar model: row contents and project grouping, following the acpmux TUI sidebar (crates/acpmux/src/tui/render).
+import { isRawMachineId } from "./machineCardText";
 import { type AutoSession, autoSessionOf, heldInCloud } from "./autoSession/autoSession";
 import { type Translate, translate } from "./i18n";
 import { withoutRelayLabel, withoutRelayLabelOfMessage } from "./conversation/relayEnvelope";
@@ -791,7 +792,9 @@ export type SessionPlace =
 
 export function sessionPlace(session: AcpmuxSessionEntry, groupHost?: string, t: Translate = translate): SessionPlace {
   const host = cloudHost(session);
-  if (host && host !== groupHost) return { kind: "cloud", label: host, branch: session.branch };
+  // A pool lease's name or a raw id is no name for a person (`isRawMachineId`): the row says Cloud.
+  if (host && host !== groupHost)
+    return { kind: "cloud", label: isRawMachineId(host) ? t("composer.cloud") : host, branch: session.branch };
   // An Auto chat of this Mac that the Cloud runs reads as a Cloud chat, with the composer's Where
   // menu word and no machine name.
   if (!host && heldInCloud(session.autoSession))
