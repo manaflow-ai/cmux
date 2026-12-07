@@ -319,12 +319,15 @@ body {
   overflow: hidden auto;
 }
 
-/* The reading column: `ch` is measured in the body font at its size. */
+/* The reading column: `ch` is measured in the body font at its size. Extra 16px on the left
+   (48px total with default 32px page padding) keeps prose consistently clear of the outline rail
+   in both the standalone Markdown viewer and the Files page's Markdown preview. */
 .md-doc {
   box-sizing: content-box;
   max-width: var(--cmux-md-content-width);
   margin: 0 auto;
-  padding: calc(var(--cmux-md-page-padding) * 1.25) var(--cmux-md-page-padding) calc(var(--cmux-md-page-padding) * 3);
+  padding: calc(var(--cmux-md-page-padding) * 1.25) var(--cmux-md-page-padding)
+    calc(var(--cmux-md-page-padding) * 3) calc(var(--cmux-md-page-padding) + var(--ds-space-4));
   font-family: var(--cmux-md-font-family);
   /* `--cmux-md-zoom`: the viewer's Cmd-= / Cmd-- size over the default (fontZoom.ts). */
   font-size: calc(var(--cmux-md-font-size) * var(--cmux-md-zoom, 1));
