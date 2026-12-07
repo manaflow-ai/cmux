@@ -51,12 +51,16 @@ import Testing
         var revision: UInt64 = 1
         var sequence: UInt64 = 0
         var nextWorkspace: Int
+        /// Each confirmed workspace as the daemon last sent it, by store id: a move sends it again.
+        var entities: [String: WorkspaceSnapshot] = [:]
 
         init(_ count: Int, grouped: Bool) {
             nextWorkspace = count
-            store.apply(snapshot: DaemonTree(workspaceRevision: 1, workspaces: (0..<count).map {
+            let listed = (0..<count).map {
                 WorkspaceJoinLeaveStoreWorkTests.workspace($0, group: grouped ? WorkspaceJoinLeaveStoreWorkTests.group($0) : nil)
-            }, groups: grouped ? WorkspaceJoinLeaveStoreWorkTests.groups : []))
+            }
+            for entity in listed { entities[WorkspaceModel.identity(entity)] = entity }
+            store.apply(snapshot: DaemonTree(workspaceRevision: 1, workspaces: listed, groups: grouped ? WorkspaceJoinLeaveStoreWorkTests.groups : []))
             store.onWorkspaceListChanged = { [unowned self] in self.hookRuns += 1 }
         }
 
@@ -82,12 +86,36 @@ import Testing
         /// workspace takes its stand-in over).
         @discardableResult
         func daemonAdds(at index: Int? = nil, key: String? = nil, group: WorkspaceGroupID? = nil) -> DaemonStore.Followup {
+            store.apply(added(at: index, key: key, group: group))
+        }
+
+        /// The event of a new daemon workspace (see ``daemonAdds(at:key:group:)``), at the next workspace revision.
+        func added(at index: Int? = nil, key: String? = nil, group: WorkspaceGroupID? = nil) -> DaemonEvent {
             revision += 1
             nextWorkspace += 1
             var entity = WorkspaceJoinLeaveStoreWorkTests.workspace(nextWorkspace, key: key, group: group)
             // As `create-workspace` answers a Cmd-N: the workspace without a tab (its first tab comes with the intent's transaction).
             if key != nil { entity.screens = [] }
-            return store.apply(.workspaceAdded(WorkspaceDelta(workspace: entity.id, index: index, entity: entity, workspaceRevision: revision)))
+            entities[WorkspaceModel.identity(entity)] = entity
+            return .workspaceAdded(WorkspaceDelta(workspace: entity.id, index: index, entity: entity, workspaceRevision: revision))
+        }
+
+        /// The event of the daemon moving confirmed workspace `model` to `index`, into `group` when given (`.some(nil)`: out of its group).
+        func moved(_ model: WorkspaceModel, to index: Int, group: WorkspaceGroupID?? = nil) -> DaemonEvent? {
+            guard var entity = entities[model.id] else { return nil }
+            revision += 1
+            if let group { entity.group = group }
+            entities[model.id] = entity
+            return .workspaceMoved(WorkspaceDelta(workspace: model.handle, index: index, entity: entity, workspaceRevision: revision))
+        }
+
+        /// One daemon batch of `events`, applied under one lift of the overlay.
+        @discardableResult
+        func batch(_ events: [DaemonEvent]) -> DaemonStore.Followup {
+            store.apply(batch: events.map { event in
+                sequence += 1
+                return DaemonEventEnvelope(sequence: sequence, event: event)
+            })
         }
 
         /// The daemon closed the confirmed workspace `model`.
@@ -95,6 +123,7 @@ import Testing
         func daemonCloses(_ model: WorkspaceModel) -> DaemonStore.Followup {
             revision += 1
             let entity = WorkspaceSnapshot(id: model.handle, key: model.key, name: model.name, screens: [])
+            entities[model.id] = nil
             return store.apply(.workspaceClosed(WorkspaceDelta(workspace: model.handle, index: nil, entity: entity, workspaceRevision: revision)))
         }
 
@@ -202,24 +231,45 @@ import Testing
         }
     }
 
-    /// 600 random joins and leaves of every kind, in a grouped list: after each, the sections are those of a whole
-    /// flattening, the reported set is the list's, and the membership hook ran exactly when the set changed.
+    /// 1,500 random changes in a grouped list: joins and leaves of every kind, and the changes that flatten whole (a
+    /// move, a move into or out of a group), alone and in one batch with a join in either order, with Cmd-Ns
+    /// waiting meanwhile. After each, the sections are those of a whole flattening, the reported set is the list's,
+    /// and the membership hook ran exactly when the set changed. Not covered here: a snapshot between them (it always
+    /// flattens whole; `WorkspaceListHookTests` has its set).
     @Test func splicedSectionsAndSetEqualAWholeFlatteningAfterEveryChange() {
         let rig = Rig(40, grouped: true)
         var random = Random(state: 20_261_207)
         var pending: [(ClientTransactionID, WorkspaceKey)] = []
-        for step in 0..<600 {
+        func confirmed() -> [WorkspaceModel] { rig.store.workspaces.filter { !$0.isProvisional && rig.entities[$0.id] != nil } }
+        func someGroup() -> WorkspaceGroupID? { random.next(3) == 0 ? nil : Self.groups[random.next(Self.groups.count)].id }
+        for step in 0..<1_500 {
             let before = Set(rig.store.workspaces.map(\.listID)), runs = rig.hookRuns
-            let kind = random.next(7)
+            let kind = random.next(10)
             switch kind {
+            case 7:
+                let listed = confirmed()
+                if let event = rig.moved(listed[random.next(listed.count)], to: random.next(listed.count), group: random.next(2) == 0 ? nil : .some(someGroup())) {
+                    #expect(rig.store.apply(event) == .none)
+                }
+            case 8:
+                // One lift: a join (a splice) and a move (a whole flattening), in either order.
+                let listed = confirmed(), moves = random.next(2) == 0
+                var events: [DaemonEvent] = []
+                if moves, let event = rig.moved(listed[random.next(listed.count)], to: random.next(listed.count)) { events.append(event) }
+                events.append(rig.added(at: random.next(rig.store.workspaces.count + 1), group: someGroup()))
+                if !moves, let event = rig.moved(listed[random.next(listed.count)], to: random.next(listed.count)) { events.append(event) }
+                #expect(rig.batch(events) == .none)
+            case 9:
+                // One lift, two joins: the second is placed against a list that holds the first.
+                #expect(rig.batch([rig.added(at: random.next(rig.store.workspaces.count + 1), group: someGroup()), rig.added(at: 0, group: someGroup())]) == .none)
             case 0: pending.append(rig.cmdN())
             case 1 where !pending.isEmpty: rig.store.rejectIntent(pending.remove(at: random.next(pending.count)).0)
             case 2: rig.tick()
-            case 3: #expect(rig.daemonAdds(at: random.next(rig.store.workspaces.count + 1), group: random.next(3) == 0 ? nil : Self.groups[random.next(Self.groups.count)].id) == .none)
+            case 3: #expect(rig.daemonAdds(at: random.next(rig.store.workspaces.count + 1), group: someGroup()) == .none)
             case 4 where !pending.isEmpty: #expect(rig.daemonAdds(key: pending.remove(at: random.next(pending.count)).1.rawValue) == .none)
             case 5:
-                let confirmed = rig.store.workspaces.filter { !$0.isProvisional && $0.id != "ws-2" } // the ticks' workspace stays
-                if confirmed.count > 4 { #expect(rig.daemonCloses(confirmed[random.next(confirmed.count)]) == .none) }
+                let closable = confirmed().filter { $0.id != "ws-2" } // the ticks' workspace stays
+                if closable.count > 8 { #expect(rig.daemonCloses(closable[random.next(closable.count)]) == .none) }
             default: #expect(rig.daemonAdds() == .none)
             }
             let after = Set(rig.store.workspaces.map(\.listID))
