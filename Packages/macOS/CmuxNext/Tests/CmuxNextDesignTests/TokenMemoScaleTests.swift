@@ -66,13 +66,21 @@ import Testing
         let other = try #require(DensityPreset.allCases.map(\.tokens).first { $0.id != old.id })
         let before = computes()
         design.densityTokens = other
-        defer { design.densityTokens = old }
+        // Each row lays out in its own tracking, as `WorkspaceRowView` does.
         let clock = ContinuousClock(), start = clock.now
-        for _ in 0..<Self.readers { _ = SidebarRowTokens.current }
+        for _ in 0..<Self.readers {
+            _ = withObservationTracking { SidebarRowTokens.current } onChange: {}
+        }
         let elapsed = clock.now - start
         let window = computes() - before
-        print("TokenMemoScale app tokens: \(Self.readers) reads of SidebarRowTokens.current after a density change: \(window) computes, \(elapsed)")
+        // The next change wakes every row: its cost is what each row's tracking registered.
+        let changeStart = clock.now
+        design.densityTokens = old
+        let change = clock.now - changeStart
+        print("TokenMemoScale app tokens: \(Self.readers) tracked reads of SidebarRowTokens.current after a density change: "
+            + "\(window) computes, \(elapsed); the next density change woke them in \(change)")
         #expect(window <= 12, "\(window) token computes for \(Self.readers) row reads while a density change landed")
         #expect(elapsed < .milliseconds(250), "\(Self.readers) row reads took \(elapsed) while a density change landed")
+        #expect(change < .milliseconds(250), "the next density change took \(change) to wake \(Self.readers) rows")
     }
 }
