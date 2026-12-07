@@ -2421,14 +2421,18 @@ svg[data-icon-fill] {
 }
 /* A button's tooltip is the shared one every cmux page has (ui/titleTooltips.ts, from its
    `data-tooltip`). The pill drew its own here too, so two showed at once. */
-/* The "..." menu opens down from the pill. */
+/* The "..." menu opens down from the pill; its Display submenu opens to the left so it stays in view. */
 #options-menu.options-menu {
   position: absolute;
   right: 0;
   top: calc(100% + 8px);
   min-width: 248px;
-  max-height: calc(100vh - 120px);
-  overflow-y: auto;
+  overflow: visible;
+}
+.options-submenu {
+  left: auto;
+  right: calc(100% + 4px);
+  min-width: 236px;
 }
 /* A row with a detail ("Hide viewed files  3 of 30 viewed") widens the menu to show both whole. */
 #options-menu.options-menu:has(.menu-item[data-detail]) {
