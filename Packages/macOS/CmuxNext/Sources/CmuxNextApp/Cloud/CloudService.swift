@@ -80,6 +80,8 @@ final class CloudService {
     @ObservationIgnored var signedIn: @MainActor () -> Void = {} // an account just signed in: the App warms its spare (CloudStartChat.wireSetup), called only in front (CloudSpareReadiness.warmsAtSignIn)
     @ObservationIgnored private lazy var machineWire = CloudMachineWire(apiBaseURL: configuration.ownerAPIBaseURL(), auth: auth, cli: .cli(resources: Bundle.main.resourceURL, work: work), teams: { [weak self] active in guard let self else { return nil }; return await CloudMoveCLI.wireTeams(binary: self.move.cli, identity: self.installIdentity, active: active) }, onSpareReady: { [weak self] in self?.spareReadiness.prime($0, ready: true) }).onPausing { [weak self] in if let session = self?.machines.session($0), session.machine.status.isLive { session.suspend() } }.onAutoSize { [weak self] in self?.place.autoSize(frame: $0, team: $1) } // AutoSize notices go to Rust's feed (CloudPlaceFlows.autoSize); hears readiness in every team Rust's wireTeams names (the active one and the install token's); primes in the install token's team (CloudSpareReadiness.Dependencies.team); a machine the platform is about to pause parks its link before any list shows it (the list's live-to-paused edge repeats it harmlessly; a pause that never lands reconnects on the next attach)
     @ObservationIgnored private(set) lazy var spareReadiness = CloudSpareReadiness(CloudStartChat.spareReadiness(self)) // the warm spare keyed and linked ahead of its claim
+    /// Pre-warms a Cloud composer's local folder (preflight size + shared projection cache) while typing.
+    @ObservationIgnored private(set) lazy var folderPrewarm = CloudFolderPrewarm.live(cli: { [weak self] in self?.move.cli })
     /// The `credential` provider family on the local daemon (cx-wb5.63):
     /// app servers' Cloud API calls, sent with the install token.
     @ObservationIgnored private var credentialProvider: CloudCredentialProvider?
@@ -111,6 +113,8 @@ final class CloudService {
     /// The person's confirmation of a create (set by AppServices: a sheet in the active window, or the
     /// sidebar card for an agent's or a script's request while that sidebar shows); none answers false.
     @ObservationIgnored var confirmCreate: (@MainActor (CloudMachineCreateFlow.Prompt) async -> Bool)?
+    /// The Default Machine Size a create uses (one property per `@ObservationIgnored`: the Release build's macro needs it).
+    @ObservationIgnored var defaultMachineShape: (@MainActor () -> (cpu: Int, memoryMb: Int, diskMb: Int)?)?
     /// How a create no person started goes: asks first (`cloud.agentsStartWithoutAsking` off), idle-pauses (`labs.pauseAgentMachines`); unset, neither.
     @ObservationIgnored var agentCreatePolicy: @MainActor () -> CloudMachineCreatePolicy = { CloudMachineCreatePolicy() }
     /// At the plan's cap: the card's pick for a person's create (nil: Not now), and the notice naming the machine paused to make room.
@@ -193,7 +197,7 @@ final class CloudService {
             tokens: { try await auth.tokens() },
             teamID: { await auth.teamID })
         let configuration = self.configuration, paths = self.paths, deviceName = Self.deviceName
-        let clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, machineIO = auth.runningPersonCalls(on: CloudMachineIO(bundleResources: Bundle.main.resourceURL, cloudRoot: paths.root, work: work))
+        let clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, machineIO = auth.runningPersonCalls(on: CloudMachineIO(bundleResources: Bundle.main.resourceURL, cloudRoot: paths.root, work: work, daemonLink: machines.local.cloudAPILink))
         let install = { @Sendable (api: URL, folder: String) in
             MacInstallIdentity(
                 store: .forApp(directory: paths.root.appendingPathComponent(folder, isDirectory: true),
@@ -320,7 +324,7 @@ final class CloudService {
             await auth.awaitRestored()
             var scope: String?? // The account and team: a change fences the old link, machine wire and carriers before any await.
             for await accountScope in ObservationStream({ self.auth.isSignedIn ? "\(self.auth.user?.id ?? "")\u{0}\(self.auth.teamID ?? "")" : nil }) {
-                if let previous = scope ?? nil, previous != accountScope { self.desktopStreams.endAll(); self.spareReadiness.reset() }; let signedInNow = CloudSpareReadiness.warmsAtSignIn(previous: scope, now: accountScope); scope = accountScope // a spare's link made ahead too
+                if let previous = scope ?? nil, previous != accountScope { self.desktopStreams.endAll(); self.spareReadiness.reset(); self.folderPrewarm.reset() }; let signedInNow = CloudSpareReadiness.warmsAtSignIn(previous: scope, now: accountScope); scope = accountScope // a spare's link made ahead too
                 if accountScope != nil {
                     self.machineWire.stop()
                     // mayCallCloud also fences a managed team that is missing: no socket without its team scope.
@@ -400,7 +404,7 @@ final class CloudService {
             machineWire.stop()
             changes.stop()
             signedOutCreation.cancel()
-            desktopStreams.endAll(); spareReadiness.reset() // and a spare's link made ahead (`carrier serve`)
+            desktopStreams.endAll(); spareReadiness.reset(); folderPrewarm.reset() // and a spare's link made ahead (`carrier serve`)
             for session in machines.cloud {
                 session.daemon.policyBlock.set(true)
                 session.disconnect()
@@ -460,6 +464,7 @@ final class CloudService {
     /// after the account's machines were dropped (sign-out, another account),
     /// or after this app added or removed a machine, is stale.
     @ObservationIgnored private var listGeneration = 0
+    @ObservationIgnored var approvalScopeEpoch = 0 // bumped at account teardown: fences a keyed start still in flight
     /// Each plan read's turn: an older read that lands late does not replace a newer one.
     @ObservationIgnored private var planGeneration = 0
     /// Orders every read of machine records (a list, Machine Status's one record) by when it was asked.
@@ -471,6 +476,7 @@ final class CloudService {
     /// Omitted machines awaiting a newer status read; retired as soon as that read finishes.
     @ObservationIgnored private var deferredRecordRemovals: [String: Int] = [:]
     @ObservationIgnored private(set) lazy var confirm = CloudMachineConfirm(self) // a machine the app doesn't hold, asked of its own record
+    @ObservationIgnored private(set) lazy var goneSessions = GoneMachineSessions(home: machines.local) // a gone machine's home record and sidebar section (issue 74711)
 
     /// Lists the app server's machines and reconciles sessions: new live machines connect,
     /// gone machines disconnect, records update in place. A stale list (see
@@ -512,7 +518,7 @@ final class CloudService {
             hasLoadedMachines = true
             loadedAccount = account
             listedMachineIDs = CloudMachineConfirm.listed(list, previous: listedMachineIDs) { machines.session($0) != nil }
-            listLoadedAt = .now
+            listLoadedAt = .now; goneSessions.sweep(held: Set(machines.cloud.map(\.machineID))) { [weak self] id in if (try? await self?.machineRecord(id))?.status == .destroyed { self?.goneSessions.machineGone(id) } } // once: a recorded machine the list left out goes only on a destroyed record, never re-added
             return true
         } catch {
             guard listGeneration == generation, auth.isSignedIn, listAccount == account, unavailableReason == nil, !Task.isCancelled else { return false }
@@ -630,10 +636,9 @@ final class CloudService {
         }
     }
 
-    /// Remove the app session after an authoritative omission or destroyed detail; an omission may be a
-    /// filtered retired-provider row while the VM survives.
-    func removeConfirmedMachine(_ machineID: String, destructionConfirmed _: Bool) {
-        deferredRecordRemovals[machineID] = nil; listedMachineIDs.remove(machineID)
+    /// Remove the app session after an authoritative omission (maybe a retired-provider row of a live VM) or destroyed detail; only destruction (its record destroyed or not found) forgets its home record and sidebar section.
+    func removeConfirmedMachine(_ machineID: String, destructionConfirmed: Bool) {
+        deferredRecordRemovals[machineID] = nil; listedMachineIDs.remove(machineID); if destructionConfirmed { goneSessions.machineGone(machineID) }
         guard machines.session(machineID) != nil else { return }
         changes.removed(machineID)
         creations.machineRemoved(machineID)
@@ -687,6 +692,7 @@ final class CloudService {
     }
 
     func dropAllMachines() { // internal: a test signs out under an omission check
+        approvalScopeEpoch &+= 1 // an old account's keyed start still in flight never binds its signer
         // Account teardown must also fence a mutation that finishes after sign-out.
         // The next permitted refresh re-enables tracking for the current account.
         changes.stop()
@@ -708,12 +714,12 @@ final class CloudService {
     /// `creation` moves to its `creating` stage when the request is sent.
     /// `startedByPerson`: the person's own gesture in this app (`ownCreate`: one no agent, script or socket run started, sent as the person); any other
     /// create goes out at once on a paid plan (a person's create at the cap gets the cap card, ``CloudMachineCap``; ``agentCreatePolicy`` or the legacy opt-in `cloud.askBeforeAgentCreate` asks first) (``CloudMachineCreateFlow``); `askedBy` names the agent chat that asked.
-    /// `request`: `cloud new-machine`'s size and idle pause, sent with the create. A server that did
+    /// `folder`: a chat's folder, which names an unnamed machine. `request`: `cloud new-machine`'s size and idle pause, sent with the create. A server that did
     /// not store the idle pause gets it through `PUT /api/vm/{id}/idle-pause` right after.
     /// `proceed` checks that the same account still owns the request before a create or a pause
     /// at the cap, and after the server answers before the machine joins this Mac's list.
     func createMachine(name: String?, creation: CloudMachineCreation? = nil, startedByPerson: Bool, ownCreate: Bool = false, capCard: Bool = true, askedBy: String? = nil,
-                       request: CloudMachineRequest = CloudMachineRequest(),
+                       folder: String? = nil, request: CloudMachineRequest = CloudMachineRequest(),
                        onAppServerSent: (@MainActor @Sendable (String, CloudCreateRoute) async throws -> Void)? = nil,
                        proceed: () throws -> Void = {}) async throws -> CloudMachineSession {
         if let reason = unavailableReason { throw ActionFailure(message: reason) }
@@ -729,7 +735,7 @@ final class CloudService {
         } else if name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
             name = CloudMachine.defaultName(
                 taken: machines.cloud.map(\.machine.title) + creations.all.compactMap(\.pinnedMachineName) + machineNamesInFlight,
-                base: CloudStrings.defaultMachineName, numbered: CloudStrings.defaultMachineName(numbered:))
+                base: CloudStrings.defaultMachineName, numbered: CloudStrings.defaultMachineName(numbered:), folder: folder)
         }
         creation?.pinnedMachineName = name
         // Held until this create ends, typed names included, so a default picked meanwhile is another one.
@@ -803,6 +809,23 @@ final class CloudService {
             try await CloudMachinePower.run("cloud.machine.pause", machine: machineID, ops: appOps); machines.session(machineID)?.suspend(pausing: true)
         }
         changes.began(machineID: machineID) { [weak self] in _ = await self?.refresh() }; if !changes.isPushed(machineID) { await refresh() }; logger.info("paused machine \(machineID, privacy: .public)")
+    }
+
+    /// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). A chat no longer makes or wakes a v1 machine: `cloud.startChat`,
+    /// Move to Cloud, Start Cloud Session and the typing prewarm ask ``refuseV1Chat(off:)`` first. A machine that is
+    /// no chat's (New Cloud Machine, a Chief's computer, the Cloud Claude login's machine, Resume Machine) still
+    /// goes through ``createMachine`` and ``resumeMachine``: Cloud v2 has no counterpart for those yet.
+    /// Off in a test process, as the Rust guards are under `cfg(test)`, so the tests of the kept code still run it.
+    nonisolated static let cloudV1Off = !TestProcess.isCurrent
+
+    /// Whether a person's New Workspace follows `cloud.newWorkspacesInCloud` (`on`): never while v1 is off. Its
+    /// machine is the first Cloud's and the chats in it would run there, so the workspace opens on this Mac and
+    /// Settings no longer draws the switch (webviews `cloudBackendGates.ts`).
+    nonisolated static func newWorkspacesGoToCloud(_ on: Bool, off: Bool = cloudV1Off) -> Bool { on && !off }
+
+    /// Throws when a chat asks for a v1 machine while v1 is off.
+    static func refuseV1Chat(off: Bool = cloudV1Off) throws {
+        if off { throw ActionFailure(message: MiscHandlerStrings.cloud) }
     }
 
     func resumeMachine(_ machineID: String, origin: AppsRunRequest.Origin = .user) async throws {

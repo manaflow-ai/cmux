@@ -1507,7 +1507,8 @@ const spinners = (rows: AcpmuxRow[]) =>
     .filter((row) => row.kind === "compaction" && row.compaction)
     .map((row) => renderToStaticMarkup(createElement(CompactionNote, { compaction: row.compaction! })))
     .join("")
-    .split('class="cv-spinner"').length - 1;
+    // A running compaction draws the live line's shimmer, not a spinner icon (#66638); count those.
+    .split('data-compacting=""').length - 1;
 const compactionSteps = (prompt: string, preTokens: number): Step[] => [
   ["mux", "user_message", { text: prompt }],
   ["mux", "turn_started", {}],
@@ -1775,7 +1776,7 @@ test("a compaction running across three pages stays one row, and its live end en
   expect(spinners(rows())).toBe(0);
 });
 
-// Leo, 2026-10-21: "what the hell is this compaction fail? But it literally succeeded". A compaction
+// Leo, 2026-10-21: "what is this compaction fail? But it literally succeeded". A compaction
 // whose turn ended before its end was heard is noted as failed so it stops spinning, but Claude Code
 // never said it failed: the row says it ended, and only a failure Claude Code reports reads as one.
 test("a compaction whose end was never heard says it ended, not that it failed", () => {
@@ -1810,6 +1811,8 @@ const lateSteerHistory = (): Step[] => [
 ];
 const drawnKinds = (rows: AcpmuxRow[]) =>
   rows
+    // The hidden row opening the turn that carries the late steer draws nothing (#66969, `openCarriedTurn`).
+    .filter((row) => row.incoming?.kind !== "hidden")
     .filter((row) => row.kind === "user" || row.kind === "turnSummary" || row.kind === "notice")
     .map((row) => (row.kind === "user" ? row.text : row.kind));
 

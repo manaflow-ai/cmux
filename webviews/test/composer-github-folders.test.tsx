@@ -624,7 +624,7 @@ test("repository search survives an outside click, Back returns, and Escape clos
   }
 });
 
-test("Cloud lists this Mac's folders with the repositories but no typed paths; a Git URL row clones on the machine (cmux#53226, cmux#65405)", async () => {
+test("Cloud lists this Mac's folders with the repositories and a typed Mac path; a Git URL row clones on the machine (cmux#53226, cmux#65405)", async () => {
   const gh = host({ "github.status": ready, "github.repos.list": installed });
   rememberAddedRepo({ fullName: "acme/api", private: true }, 2);
   rememberAddedRepo({ fullName: "acme/web", private: false }, 1);
@@ -650,19 +650,22 @@ test("Cloud lists this Mac's folders with the repositories but no typed paths; a
     // This Mac's folders are listed too: a Cloud start copies the picked one to the machine.
     expect(labels(".ui-combobox-scroll [role=option]")).toEqual(["acme/api", "acme/web", "app", "notes"]);
     expect(option("acme/api")?.querySelector(".acpmux-location-action-icon svg")).toBeTruthy();
+    // A typed path of this Mac is offered too: the Cloud start copies it like a listed folder (#63257).
     await type("/Users/me/elsewhere");
-    expect(doc().querySelectorAll("[data-use-path]").length).toBe(0);
+    expect(doc().querySelector("[data-use-path]")?.textContent).toContain("/Users/me/elsewhere");
     await type("");
     await openSources();
     expect(labels(".acpmux-add-project-palette [data-source]")).toEqual([
       "GitHub repository",
       "Folder on a Cloud machine",
+      "Folder on this Mac",
       "Git URL",
       "Empty project",
     ]);
     expect(source("folders")?.querySelector(".acpmux-source-status")?.textContent).toBe("None yet");
     expect(source("url")).not.toBeNull();
-    expect(source("browse")).toBeNull();
+    // A folder of this Mac goes to Cloud as itself, so the panel chooses one here too.
+    expect(source("browse")).not.toBeNull();
     await press(source("folders")!);
     expect(message()).toBe("No Cloud folders yet");
     await key("Escape");

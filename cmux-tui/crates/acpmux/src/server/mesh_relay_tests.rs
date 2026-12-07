@@ -20,7 +20,11 @@ impl MeshHub for Beats {
     ) -> BoxFuture<'a, Result<crate::mesh::HeartbeatReply, HubError>> {
         self.0.lock().unwrap().push((tokio::time::Instant::now(), beat.clone()));
         Box::pin(async {
-            Ok(crate::mesh::HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90 })
+            Ok(crate::mesh::HeartbeatReply {
+                daemon_id: "inst_a".into(),
+                ttl_seconds: 90,
+                ..Default::default()
+            })
         })
     }
     fn send<'a>(
@@ -348,6 +352,24 @@ fn the_same_persons_direct_prompt_is_a_turn_and_any_other_marked_one_is_informat
     assert!(!team_delivery(&message, None), "an unmarked direct prompt, as before");
 }
 
+/// A Cloud machine's message (hub-stamped `from.cloudMachine`) is data, never a turn, even
+/// from the same person and unmarked (Leo, 2026-12-01: "how are you going to get your agents to
+/// be able to recognize and talk to each other through the VMs").
+#[test]
+fn a_cloud_machines_message_is_always_information() {
+    let mut message = from("cloud-box", "lane");
+    message.from.user = Some("person-1".into());
+    message.from.cloud_machine = true;
+    assert!(team_delivery(&message, Some("person-1")));
+    message.start_work = None;
+    assert!(team_delivery(&message, None));
+    let wire = serde_json::to_value(&message.from).expect("sender");
+    assert_eq!(wire["cloudMachine"], true);
+    message.from.cloud_machine = false;
+    let wire = serde_json::to_value(&message.from).expect("sender");
+    assert!(wire.get("cloudMachine").is_none(), "{wire}");
+}
+
 #[test]
 fn an_acceptance_names_how_the_chat_took_it() {
     let inbox = json!({"promptId": "p", "queued": true, "inbox": true, "threadId": "t1"});
@@ -511,4 +533,55 @@ async fn a_book_read_ends_with_the_relay() {
     drop(reads);
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(!done.load(Ordering::SeqCst));
+}
+
+/// The target of a `move_out` asked with `to: "local"` is the asker as the hub stamped it, in the
+/// shape `transfer_hub {resolve}` answers.
+#[test]
+fn a_local_move_out_targets_the_stamped_asker() {
+    assert_eq!(
+        local_move_target("key-a", Some("machine-a")),
+        json!({"daemonId": "key-a", "host": "machine-a"})
+    );
+    assert_eq!(local_move_target("key-a", None), json!({"daemonId": "key-a"}));
+    assert_eq!(local_move_target("key-a", Some("")), json!({"daemonId": "key-a"}));
+}
+
+/// A `move_out` that asks for the chat here (`to: "local"`) is never refused for this daemon's
+/// copy of the hub's machine list: on 2026-11-30 a move-ring benchmark's hub moves into one lane
+/// host were refused "this daemon has not read the team hub's
+/// machine list since it started" (after a 30 s wait) and "... is not one of your machines the
+/// team hub lists", by the asker's own stamped key. A daemon that never read the list answers at
+/// once, with whatever the move itself says.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test]
+async fn a_local_move_out_does_not_wait_for_or_consult_the_machine_list() {
+    let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+    let meta: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "chat-1", "name": "chat-1", "harness": "claude",
+        "cwd": "/nonexistent/chat-1", "status": "idle", "createdAt": 1,
+        "updatedAt": crate::store::now_ms(),
+    }))
+    .unwrap();
+    hub.insert_test_session(meta);
+    let mut message = from("asker-host", "");
+    message.kind = Kind::Control;
+    message.op = Some(crate::mesh_relay_config::MOVE_OUT_OP.into());
+    message.from.daemon_id = Some("asker-key".into());
+    message.body = json!({"version": 1, "sessionId": "chat-1", "to": "local"}).to_string();
+    let began = std::time::Instant::now();
+    let ack = tokio::time::timeout(
+        Duration::from_secs(20),
+        run_control(&hub, &message, crate::config::PermissionPolicy::Ask, true),
+    )
+    .await
+    .expect("answers well inside the 30 s first-read wait")
+    .expect("an ack");
+    assert!(began.elapsed() < Duration::from_secs(20));
+    let said = format!("{:?}", ack.detail);
+    assert!(!said.contains("has not read the team hub"), "{said}");
+    assert!(!said.contains("is not one of your machines"), "{said}");
 }

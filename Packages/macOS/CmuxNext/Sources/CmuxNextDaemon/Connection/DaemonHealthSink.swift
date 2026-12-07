@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import Foundation
 
 /// What the local daemon's launcher and connection tell app health (the shared health contract,
 /// parts `sessionDaemon`, `acpmux` and `pageHost`): read-only facts, never a decision. The kill,
@@ -17,7 +18,9 @@ public final class DaemonHealthSink: Sendable {
         case exited
         /// The owner `server ensure` waits on reported restore progress (a `--restore-progress` write).
         case restoring
-        /// A request ended in `DaemonError.timedOut` (the first since the last answer).
+        /// A request ended in `DaemonError.timedOut` (the first since the last answer), and no other
+        /// request was answered for ``answerSilence``: one slow request beside answered ones is no
+        /// lost connection.
         case requestTimedOut
         /// A request was answered after a timeout.
         case requestAnswered
@@ -34,12 +37,35 @@ public final class DaemonHealthSink: Sendable {
         var early: [Signal] = []
         var binding = false
         var timedOut = false
+        /// When a request was last answered (``now``), nil before the first answer.
+        var answeredAt: Double?
     }
 
     static let earlyLimit = 16
     private let state = Mutex(State())
+    private let now: @Sendable () -> Double
 
-    public init() {}
+    /// How long the daemon may answer nothing before a timed-out request reads as a lost connection,
+    /// and before app health may drop the socket (``answered(within:)``): the request deadline
+    /// (`DaemonConnection.defaultRequestTimeout`, 30 s) and the heartbeat's window. On Nightly at load
+    /// ~120 (cmux#73990, 2026-12-03) one request timed out while the daemon answered hundreds of others
+    /// (`put-session` p90 26.7 s, `identify` p90 15 s, `handoff_wait` long polls p50 25 s): the first
+    /// timeout said "disconnected", the repair ladder's second step dropped the socket 5 times in 3.5 h,
+    /// and every request in flight, a Cloud start's among them, failed "closed by client".
+    public static let answerSilence: Double = 30
+
+    public convenience init() { self.init(now: { ProcessInfo.processInfo.systemUptime }) }
+
+    /// `now`: the clock answers are timed on, in seconds (the system uptime; tests set it).
+    init(now: @escaping @Sendable () -> Double) {
+        self.now = now
+    }
+
+    /// Whether the daemon answered a request within the last `seconds`.
+    public func answered(within seconds: Double = DaemonHealthSink.answerSilence) -> Bool {
+        let at = state.withLock { $0.answeredAt }
+        return at.map { now() - $0 <= seconds } ?? false
+    }
 
     /// Sends every signal to `receiver` from now on, on the thread that saw it; the signals that came
     /// before go first.
@@ -82,8 +108,13 @@ public final class DaemonHealthSink: Sendable {
     }
 
     /// One request's end: only a change (the first timeout, the first answer after it) is a signal.
+    /// A timeout while another request was answered within ``answerSilence`` is none: the daemon is
+    /// busy, not gone, and the next timeout after that silence still says so.
     func noteRequest(timedOut: Bool) {
+        let at = now()
         let changed = state.withLock { state -> Bool in
+            if !timedOut { state.answeredAt = at }
+            if timedOut, let answered = state.answeredAt, at - answered <= Self.answerSilence { return false }
             guard state.timedOut != timedOut else { return false }
             state.timedOut = timedOut
             return true

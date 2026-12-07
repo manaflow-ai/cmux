@@ -113,6 +113,8 @@ mod dial_standby;
 mod registration_loop;
 #[path = "relay_registration_state.rs"]
 mod registration_state;
+#[path = "relay_pausing_mark.rs"]
+mod relay_pausing_mark;
 #[path = "relay_standby.rs"]
 mod standby;
 use crate::link::{FrameLink, LinkError};
@@ -124,6 +126,7 @@ use crate::provider::{
 use liveness::{
     CHECK_INTERVAL, CLOCK_JUMP, Check, ClockWatch, Ended, Liveness, Retry, random_unit,
 };
+pub use registration_loop::announce_registrations_pausing;
 use registration_loop::*;
 pub use registration_state::RegistrationState;
 #[cfg(test)]
@@ -145,7 +148,6 @@ const MAX_RELAY_CONTROL_MESSAGE_BYTES: usize = 16 * 1024;
 /// parks on the relay until the daemon restarts (65 s in one measured cold
 /// start). Past this, the open fails as a retryable transport error.
 pub(crate) const RELAY_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_CREDENTIAL_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 /// The bound on one callback credential fetch ([`RelayCredentialSource::callback`]). A
 /// callback asks a platform for a ticket (the hub carrier's `POST /v1/mesh/carrier`, itself
 /// bounded at 30 s); one that never answers (a mint that stalls) would hold a registration in
@@ -158,6 +160,13 @@ pub const CREDENTIAL_CALLBACK_TIMEOUT: Duration = Duration::from_secs(35);
 /// this leaves it 5 s more to start and exit, so a slow answer that still
 /// comes is used, not killed at 10 s and asked for again.
 pub const DAEMON_TICKET_COMMAND_TIMEOUT: Duration = Duration::from_secs(35);
+/// A client's relay ticket command's timeout ([`RelayCredentialSource::command`]).
+/// It was 10 s, a fixed ceiling on the command: one that asks a service for
+/// its ticket, as a daemon's does, answers slower on a busy machine, and one
+/// killed at 10 s is asked again from scratch, so a slow answer never came.
+/// The same bound as a daemon's: a slow answer is used, a hung command still
+/// ends.
+const DEFAULT_CREDENTIAL_COMMAND_TIMEOUT: Duration = DAEMON_TICKET_COMMAND_TIMEOUT;
 /// How much of a failed credential command's stderr its error keeps: the
 /// last bytes, where the reason usually is.
 const CREDENTIAL_COMMAND_STDERR_TAIL_BYTES: usize = 2 * 1024;
@@ -1079,7 +1088,7 @@ impl FrameLink for RelayCircuitLink {
                                 "relay circuit was rejected after establishment".into(),
                             ));
                         }
-                        Ok(RelayControl::Ping { nonce }) => {
+                        Ok(RelayControl::Ping { nonce, .. }) => {
                             self.send_control(&RelayControl::Pong { nonce }).await?;
                         }
                         Ok(RelayControl::Pong { .. }) => {}
@@ -1418,6 +1427,7 @@ async fn send_connect(
             generation,
             // `read_until_allocation` reads past `Parked` to the answer.
             accepts_parked: true,
+            wake: false,
             grant: grant.as_deref().map(ToOwned::to_owned),
             inline: standby::inline_wanted(),
         },
@@ -1461,7 +1471,7 @@ async fn read_until_allocation(
                     AllocationError::Terminal(relay_rejection(&code))
                 });
             }
-            RelayControl::Ping { nonce } => {
+            RelayControl::Ping { nonce, .. } => {
                 send_control(socket, &RelayControl::Pong { nonce })
                     .await
                     .map_err(AllocationError::Reconnect)?;

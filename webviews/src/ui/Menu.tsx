@@ -5,6 +5,7 @@ import {
   createContext,
   use,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -34,6 +35,7 @@ import { popupCollision, type UiPopupFlip } from "./openSide";
 import { usePopupPadding } from "./popupInset";
 import { isMousePress, trackPressRelease } from "./pressRelease";
 import { focusAfterEscape } from "./escapeFocus";
+import { focusRoute } from "./focusRoute";
 import { focusWithRing } from "./focusWithRing";
 import { useNativeFinalFocus } from "./useNativeFinalFocus";
 import { markPopupWithin } from "./popupWithin";
@@ -407,6 +409,11 @@ export interface MenuPopupProps {
    * drop-down (leo-workspace design/menus.md). The trigger says so with `data-field-trigger`.
    */
   matchTrigger?: boolean;
+  /**
+   * Aligns the currently checked radio item directly over the trigger (0 px X/Y text shift),
+   * like Linear and macOS NSPopUpButton.
+   */
+  itemAligned?: boolean;
   /** False for a custom layout with its own scrolling columns. */
   scroll?: boolean;
   /** The popup rule this menu follows instead of the shared one (ui/popupSettle.ts): "results" for a
@@ -445,6 +452,7 @@ export function MenuPopup({
   boundary,
   escapes = true,
   matchTrigger = false,
+  itemAligned = false,
   scroll = true,
   popupSettle,
   footer,
@@ -478,6 +486,139 @@ export function MenuPopup({
   // The popup's last node: Base UI asks where focus goes after the close fade, as it unmounts.
   const popupNode = useRef<HTMLElement | null>(null);
   const edges = useScrollEdges();
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const attachScroller = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollerRef.current = node;
+      edges(node);
+    },
+    [edges],
+  );
+  const scrollLoop = useRef<number | null>(null);
+  const growState = useRef<{
+    mode: "none" | "grow-down" | "grow-up";
+    initialHeight: number;
+    currentHeight: number;
+    maxHeight: number;
+    reachedMax: boolean;
+    adjusting: boolean;
+  } | null>(null);
+  const handleItemAlignedScroll = useCallback((scroller: HTMLDivElement): boolean => {
+    const gs = growState.current;
+    const node = popupNode.current;
+    if (!gs || gs.reachedMax || gs.mode === "none" || gs.adjusting || !node || !node.isConnected) {
+      return false;
+    }
+    const TOL = 1;
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const scrollTop = scroller.scrollTop;
+    const diff = gs.mode === "grow-down" ? maxScroll - scrollTop : scrollTop;
+    if (diff <= 0) return false;
+
+    const remaining = gs.maxHeight - gs.currentHeight;
+    if (remaining <= TOL) {
+      gs.reachedMax = true;
+      return false;
+    }
+
+    const delta = Math.min(diff, remaining);
+    const nextHeight = Math.ceil(gs.currentHeight + delta);
+    if (nextHeight <= gs.currentHeight) return false;
+
+    gs.adjusting = true;
+    gs.currentHeight = nextHeight;
+    node.style.setProperty("--item-align-h", `${nextHeight}px`);
+    node.style.setProperty("--item-align-max-h", `${nextHeight}px`);
+    if (gs.mode === "grow-up") {
+      node.style.setProperty("--item-align-shift-y", `${-(nextHeight - gs.initialHeight)}px`);
+    }
+
+    const newMaxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (gs.mode === "grow-down") {
+      const target = gs.maxHeight - nextHeight > TOL ? newMaxScroll : Math.min(newMaxScroll, scrollTop);
+      if (Math.abs(scroller.scrollTop - target) > TOL) {
+        scroller.scrollTop = target;
+      }
+    } else {
+      const overshoot = Math.max(0, diff - delta);
+      const target = Math.min(newMaxScroll, overshoot);
+      if (Math.abs(scroller.scrollTop - target) > TOL) {
+        scroller.scrollTop = target;
+      }
+    }
+
+    if (gs.maxHeight - nextHeight <= TOL) {
+      gs.reachedMax = true;
+    }
+    gs.adjusting = false;
+    return true;
+  }, []);
+  const stopAutoScroll = useCallback(() => {
+    if (scrollLoop.current !== null) {
+      cancelAnimationFrame(scrollLoop.current);
+      scrollLoop.current = null;
+    }
+  }, []);
+  const startAutoScroll = useCallback(
+    (direction: -1 | 1) => {
+      stopAutoScroll();
+      let last: number | null = null;
+      let carry = 0;
+      const step = (now: number) => {
+        const box = scrollerRef.current;
+        if (!box || !box.isConnected) {
+          scrollLoop.current = null;
+          return;
+        }
+        const dt = last === null ? 16 : Math.min(48, Math.max(0, now - last));
+        last = now;
+        carry += direction * dt * 0.34;
+        const px = Math.trunc(carry);
+        if (px !== 0) {
+          carry -= px;
+          const before = box.scrollTop;
+          box.scrollTop = before + px;
+          const grew = handleItemAlignedScroll(box);
+          if (!grew && box.scrollTop === before) {
+            scrollLoop.current = null;
+            return;
+          }
+        }
+        scrollLoop.current = requestAnimationFrame(step);
+      };
+      scrollLoop.current = requestAnimationFrame(step);
+    },
+    [handleItemAlignedScroll, stopAutoScroll],
+  );
+  useLayoutEffect(() => {
+    if (!menuOpen) stopAutoScroll();
+    return stopAutoScroll;
+  }, [menuOpen, stopAutoScroll]);
+  // Settings item-aligned selects open directly over their trigger: immediately activate and focus
+  // the checked option so its hover pill and aria/keyboard focus are live on frame 1.
+  useLayoutEffect(() => {
+    if (!itemAligned || !menuOpen) return;
+    const node = popupNode.current;
+    if (!node || !node.isConnected) return;
+    node.removeAttribute("data-pointer-left");
+    const checked = node.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+    focusRoute(checked, "person", "item-aligned menu opens on its checked row", { preventScroll: true });
+  }, [itemAligned, menuOpen]);
+  useEffect(() => {
+    if (!itemAligned || !menuOpen) return;
+    const focusCheckedIfPopupFocused = () => {
+      const node = popupNode.current;
+      if (!node || !node.isConnected) return;
+      const active = node.ownerDocument.activeElement;
+      if (active === node || !node.contains(active)) {
+        const checked = node.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+        focusRoute(checked, "person", "item-aligned menu keeps focus on its checked row", { preventScroll: true });
+      }
+    };
+    focusCheckedIfPopupFocused();
+    const frame = requestAnimationFrame(focusCheckedIfPopupFocused);
+    return () => cancelAnimationFrame(frame);
+  }, [itemAligned, menuOpen]);
   const keepPopup = useCallback(
     (node: HTMLElement | null) => {
       if (node) popupNode.current = node;
@@ -487,10 +628,133 @@ export function MenuPopup({
   );
   // Opens at its final size and keeps it while data arrives (popupSettle.ts).
   const attachPopup = usePopupSettle<HTMLElement>(keepPopup);
+  // Lock the checked radio item's text directly over the trigger's text (0 px X/Y shift)
+  // via Floating UI's offset middleware. When clipped by the top or bottom viewport edge,
+  // open anchored over the checked item and grow smoothly into the open viewport room as the
+  // user scrolls toward the clipped edge (macOS NSPopUpButton / Base UI Select behavior).
+  const alignedOffsets = useRef<{ sideOffset: number; alignOffset: number } | null>(null);
+  if (!menuOpen) {
+    alignedOffsets.current = null;
+    growState.current = null;
+  }
+  const resolveItemAligned = (alignSide: "start" | "center" | "end") => {
+    if (alignedOffsets.current) return alignedOffsets.current;
+    const node = popupNode.current;
+    const trigger = triggerRef?.current;
+    if (!node || !node.isConnected || !trigger) return null;
+    const checked = node.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+    if (!checked) return null;
+    node.style.removeProperty("--item-align-max-h");
+    node.style.removeProperty("--item-align-h");
+    node.style.removeProperty("--item-align-shift-y");
+    const scroller = scrollerRef.current ?? node.querySelector<HTMLElement>(".ui-popup-scroll");
+    if (scroller) scroller.scrollTop = 0;
+
+    const popRect = node.getBoundingClientRect();
+    const trigRect = trigger.getBoundingClientRect();
+    if (popRect.width === 0 || popRect.height === 0 || trigRect.height === 0) return null;
+    const checkedRect = checked.getBoundingClientRect();
+    const trigLabel = trigger.querySelector<HTMLElement>(".ui-select-value") ?? trigger;
+    const trigLabelRect = trigLabel.getBoundingClientRect();
+    const popStyle = globalThis.getComputedStyle?.(node);
+    const checkedStyle = globalThis.getComputedStyle?.(checked);
+    const rtl = checkedStyle?.direction === "rtl";
+    const checkedPadStart = checkedStyle
+      ? Number.parseFloat(rtl ? checkedStyle.paddingRight : checkedStyle.paddingLeft) || 0
+      : 0;
+    const padY =
+      (popStyle ? Number.parseFloat(popStyle.paddingTop) || 0 : 0) +
+      (popStyle ? Number.parseFloat(popStyle.paddingBottom) || 0 : 0);
+    const borderY =
+      (popStyle ? Number.parseFloat(popStyle.borderTopWidth) || 0 : 0) +
+      (popStyle ? Number.parseFloat(popStyle.borderBottomWidth) || 0 : 0);
+    const naturalH = scroller
+      ? Math.max(popRect.height, scroller.scrollHeight + padY + borderY)
+      : Math.max(popRect.height, node.scrollHeight);
+    const checkedCenterYUnscrolled = checkedRect.top - popRect.top + checkedRect.height / 2;
+
+    const EDGE = 12;
+    const MIN_VISIBLE = 104;
+    const vh = globalThis.innerHeight || 0;
+    const maxViewportH = vh > 0 ? Math.max(MIN_VISIBLE, vh - EDGE * 2) : naturalH;
+    const trigCenterY = trigRect.top + trigRect.height / 2;
+    const idealTop = trigCenterY - checkedCenterYUnscrolled;
+    const idealBottom = idealTop + naturalH;
+
+    let top = idealTop;
+    let availH = naturalH;
+    let initialScroll = 0;
+    let mode: "none" | "grow-down" | "grow-up" = "none";
+    let maxGrowH = Math.min(naturalH, maxViewportH);
+
+    if (vh > 0) {
+      if (idealTop >= EDGE && idealBottom <= vh - EDGE) {
+        // Fits completely with checked item aligned 0px over trigger.
+        top = idealTop;
+        availH = naturalH;
+      } else if (idealTop < EDGE) {
+        // Clipped at the top edge: pin top at EDGE, keep natural bottom (clamped to vh - EDGE),
+        // align checked item over trigger via scrollTop, and grow downward as the user scrolls up.
+        top = EDGE;
+        const bottom = Math.min(idealBottom, vh - EDGE);
+        availH = Math.max(Math.min(naturalH, MIN_VISIBLE), bottom - top);
+        maxGrowH = Math.min(naturalH, vh - EDGE - top);
+        const clippedTop = EDGE - idealTop;
+        const maxScroll = Math.max(0, naturalH - availH);
+        initialScroll = Math.max(0, Math.min(maxScroll, clippedTop));
+        if (availH < maxGrowH - 1) mode = "grow-down";
+      } else {
+        // Clipped at the bottom edge: pin bottom at vh - EDGE, keep natural top,
+        // and grow upward as the user scrolls down.
+        const bottom = vh - EDGE;
+        top = Math.max(EDGE, Math.min(idealTop, bottom - Math.min(naturalH, MIN_VISIBLE)));
+        availH = Math.max(Math.min(naturalH, MIN_VISIBLE), bottom - top);
+        maxGrowH = Math.min(naturalH, bottom - EDGE);
+        const maxScroll = Math.max(0, naturalH - availH);
+        initialScroll = Math.max(0, Math.min(maxScroll, checkedCenterYUnscrolled - (trigCenterY - top)));
+        if (availH < maxGrowH - 1 && initialScroll <= 1) mode = "grow-up";
+      }
+    }
+
+    const ceilAvailH = Math.ceil(availH);
+    const ceilMaxGrowH = Math.ceil(maxGrowH);
+    if (ceilAvailH < naturalH - 1) {
+      node.style.setProperty("--item-align-h", `${ceilAvailH}px`);
+      node.style.setProperty("--item-align-max-h", `${ceilAvailH}px`);
+      if (scroller) {
+        scroller.scrollTop = Math.round(initialScroll);
+        scroller.dispatchEvent(new Event("scroll"));
+      }
+    }
+    growState.current = {
+      mode,
+      initialHeight: ceilAvailH,
+      currentHeight: ceilAvailH,
+      maxHeight: ceilMaxGrowH,
+      reachedMax: mode === "none",
+      adjusting: false,
+    };
+
+    const trigTextStartInTrigger = rtl ? trigRect.right - trigLabelRect.right : trigLabelRect.left - trigRect.left;
+    const checkedTextStartInPopup =
+      (rtl ? popRect.right - checkedRect.right : checkedRect.left - popRect.left) + checkedPadStart;
+
+    const sideOffset = Math.round(top - trigRect.bottom);
+    const alignOffset =
+      alignSide === "end"
+        ? Math.round(trigRect.width - popRect.width + checkedTextStartInPopup - trigTextStartInTrigger)
+        : Math.round(trigTextStartInTrigger - checkedTextStartInPopup);
+    alignedOffsets.current = { sideOffset, alignOffset };
+    return alignedOffsets.current;
+  };
+  const itemAlignedSideOffset = (data: { align: "start" | "center" | "end" }) =>
+    resolveItemAligned(data.align)?.sideOffset ?? UI_ANCHOR_GAP;
+  const itemAlignedAlignOffset = (data: { align: "start" | "center" | "end" }) =>
+    resolveItemAligned(data.align)?.alignOffset ?? 0;
   const pointPlace = usePointerMenuPosition(popup, atPointer ? (triggerRef ?? null) : null);
   // No room above or below in the page: past the window's edge (popupHost.ts). Side menus stay.
   useEscapingPopup(
-    escapes && (side === "top" || side === "bottom") ? host : null,
+    escapes && !itemAligned && (side === "top" || side === "bottom") ? host : null,
     popup,
     () => anchorElement(anchor, popup),
     {
@@ -508,21 +772,47 @@ export function MenuPopup({
         positionMethod={positionMethod}
         anchor={pointPlace?.anchor ?? anchor}
         side={pointPlace?.side ?? side}
-        collisionAvoidance={popupCollision(flip)}
+        // A nested submenu stays on its inline axis: Base UI's default `fallbackAxisSide: "end"` drops a
+        // narrow-pane submenu onto `bottom`/`top` right over its parent menu when neither side has full
+        // width. `align: "flip"` keeps `flip` ahead of `shift` so wide panes still flip to `inline-start`,
+        // while `sticky` enables cross-axis shift to clamp the submenu inside narrow panes without clipping.
+        collisionAvoidance={
+          itemAligned
+            ? ({ side: "none", align: "shift", fallbackAxisSide: "none" } as const)
+            : nested && flip === true
+              ? ({ side: "flip", align: "flip", fallbackAxisSide: "none" } as const)
+              : popupCollision(flip)
+        }
+        sticky={nested && flip === true ? true : undefined}
         collisionPadding={atPointer ? 0 : padding}
         {...(collisionBoundary ? { collisionBoundary } : {})}
         align={align}
         // Base UI types both offsets as `number | OffsetFunction` (internals/useAnchorPositioning.d.ts) and calls a
         // function on each placement, so a look's tokens are read when the submenu opens, not when it mounts.
         // Unset, a submenu keeps today's offsets: flush with its row under menu-style-v2, else the anchor gap.
-        sideOffset={atPointer ? 0 : nested ? (flush ? flushSubmenuOffset : submenuOffset) : UI_ANCHOR_GAP}
-        {...(nested ? { alignOffset: flush ? flushSubmenuAlignOffset : submenuAlignOffset } : {})}
+        sideOffset={
+          atPointer
+            ? 0
+            : itemAligned
+              ? itemAlignedSideOffset
+              : nested
+                ? flush
+                  ? flushSubmenuOffset
+                  : submenuOffset
+                : UI_ANCHOR_GAP
+        }
+        {...(itemAligned
+          ? { alignOffset: itemAlignedAlignOffset }
+          : nested
+            ? { alignOffset: flush ? flushSubmenuAlignOffset : submenuAlignOffset }
+            : {})}
       >
         <BaseMenu.Popup
           data-pointer-menu={atPointer ? "" : undefined}
+          data-item-aligned={itemAligned ? "" : undefined}
           // A shifted popup may use the window's height, not only the room on its side (popupSurface.css).
-          data-popup-shift={flip === "shift" ? "" : undefined}
-          data-popup-settle={popupSettle}
+          data-popup-shift={flip === "shift" || itemAligned ? "" : undefined}
+          data-popup-settle={popupSettle ?? (itemAligned ? "own" : undefined)}
           // A point menu measures its rows, as does a menu that can escape to the host.
           ref={attachPopup}
           id={id}
@@ -546,7 +836,14 @@ export function MenuPopup({
           onPointerDown={() => {
             if (menu) menu.keyed.current = false;
           }}
+          onPointerMove={(event) => {
+            if (itemAligned) event.currentTarget.removeAttribute("data-pointer-left");
+          }}
+          onPointerLeave={(event) => {
+            if (itemAligned) event.currentTarget.setAttribute("data-pointer-left", "");
+          }}
           onKeyDown={(event) => {
+            if (itemAligned) event.currentTarget.removeAttribute("data-pointer-left");
             if (menu) menu.keyed.current = true;
             // Escape puts the keyboard back on the menu button (escapeFocus.ts). Its own Escape
             // only, not a submenu's (React carries that one up through the portal).
@@ -568,12 +865,84 @@ export function MenuPopup({
                     <PopupResizeGrips resize={resize} side={side} align={align === "end" ? "end" : "start"} />
                   )}
                   {scroll ? (
-                    <div ref={edges} className="ui-popup-scroll ui-scroll-edge-fade">
+                    <div
+                      ref={attachScroller}
+                      className="ui-popup-scroll ui-scroll-edge-fade"
+                      onScroll={itemAligned ? (event) => handleItemAlignedScroll(event.currentTarget) : undefined}
+                    >
                       {children}
                     </div>
                   ) : (
                     children
                   )}
+                  {itemAligned && scroll ? (
+                    <>
+                      <div
+                        className="ui-menu-scroll-arrow"
+                        data-dir="up"
+                        aria-hidden="true"
+                        onPointerEnter={() => startAutoScroll(-1)}
+                        onPointerLeave={stopAutoScroll}
+                        onPointerDown={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          const box = scrollerRef.current;
+                          if (!box) return;
+                          box.scrollTop -= 90;
+                          handleItemAlignedScroll(box);
+                        }}
+                        onWheel={(event) => {
+                          const box = scrollerRef.current;
+                          if (!box) return;
+                          box.scrollTop += event.deltaY;
+                          handleItemAlignedScroll(box);
+                        }}
+                      >
+                        <svg
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.7"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="m4.5 9.75 3.5-3.5 3.5 3.5" />
+                        </svg>
+                      </div>
+                      <div
+                        className="ui-menu-scroll-arrow"
+                        data-dir="down"
+                        aria-hidden="true"
+                        onPointerEnter={() => startAutoScroll(1)}
+                        onPointerLeave={stopAutoScroll}
+                        onPointerDown={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          const box = scrollerRef.current;
+                          if (!box) return;
+                          box.scrollTop += 90;
+                          handleItemAlignedScroll(box);
+                        }}
+                        onWheel={(event) => {
+                          const box = scrollerRef.current;
+                          if (!box) return;
+                          box.scrollTop += event.deltaY;
+                          handleItemAlignedScroll(box);
+                        }}
+                      >
+                        <svg
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.7"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="m4.5 6.25 3.5 3.5 3.5-3.5" />
+                        </svg>
+                      </div>
+                    </>
+                  ) : null}
                   {footer}
                 </PopupSurface>
               </MenuArms>
@@ -674,6 +1043,7 @@ export interface MenuItemProps {
   /** The row's place among all of a windowed menu's rows (only some are mounted). */
   "aria-posinset"?: number;
   "aria-setsize"?: number;
+  "aria-describedby"?: string;
   children: ReactNode;
 }
 
@@ -709,6 +1079,7 @@ export function MenuItem({
   controls,
   "aria-posinset": posinset,
   "aria-setsize": setsize,
+  "aria-describedby": ariaDescribedBy,
   destructive,
   async: isAsync,
   children,
@@ -770,6 +1141,7 @@ export function MenuItem({
       {...(expanded === undefined ? {} : { "aria-expanded": expanded })}
       {...(controls ? { "aria-controls": controls } : {})}
       {...(posinset === undefined ? {} : { "aria-posinset": posinset, "aria-setsize": setsize })}
+      {...(ariaDescribedBy ? { "aria-describedby": ariaDescribedBy } : {})}
       {...(keepsOpen === false ? { "data-keeps-open": "" } : {})}
       {...(pending ? { "aria-busy": true, "data-pending": "" } : {})}
       onPointerMove={(event) => {

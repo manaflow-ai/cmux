@@ -283,7 +283,7 @@ fn own_phone(hub: &Hub, name: &str) -> (String, String) {
 
 /// The owner's paired phone sends to a Claude chat started on the Mac and it runs; it changes
 /// its mode and stops it as the Mac would (Leo, 2026-11-14, refused with "Only the cmux app on
-/// this Mac can control a Claude chat started on this Mac": "wtf do i do these options dont do
+/// this Mac can control a Claude chat started on this Mac": "why do i do these options dont do
 /// anything").
 #[tokio::test]
 async fn the_owners_paired_phone_controls_a_claude_chat_the_mac_started() {
@@ -349,15 +349,17 @@ async fn a_removed_phone_is_refused() {
     let r = phone.prompt(&s, "before").await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
     hub.pairing.revoke(&id).unwrap();
+    // Its open connection runs nothing more (`server/pairing.rs` `gate`).
     let r = phone.prompt(&s, "after").await;
-    assert_eq!(reason(&r), "remote.local_claude_session", "{r}");
+    assert_eq!(reason(&r), "device.revoked", "{r}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
 /// The chat runs in the mode the Mac gave it, one that does not ask included (the stand-in Claude
 /// starts in `bypassPermissions`): the phone's own Full-access setting, on by default and the
-/// person's switch, is what lets it drive such a chat. Turned off, the phone is still not refused
-/// as a remote device (D13), but the Web's asking-mode rule holds it again at its next request.
+/// person's switch, is what lets it drive such a chat. Turned off, its open connection runs
+/// nothing more (`server/pairing.rs` `gate`), and the one it opens again is still not refused as a
+/// remote device (D13), but the Web's asking-mode rule holds it again.
 #[tokio::test]
 async fn the_phones_full_access_setting_off_puts_the_asking_rule_back() {
     let d = dir("phone-off");
@@ -371,6 +373,8 @@ async fn the_phones_full_access_setting_off_puts_the_asking_rule_back() {
     assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
     hub.pairing.set_full_access(&id, false).unwrap();
     let r = phone.prompt(&s, "off").await;
+    assert_eq!(reason(&r), "device.full_access_changed", "{r}");
+    let r = Client::device(&hub, &token, false).prompt(&s, "off").await;
     assert_eq!(reason(&r), "remote.mode_not_asking", "{r}");
     let _ = std::fs::remove_dir_all(&d);
 }

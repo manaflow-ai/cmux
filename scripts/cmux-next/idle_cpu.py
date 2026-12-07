@@ -107,6 +107,18 @@ def _urls(args) -> list:
 BROWSER_THREADS = ("CrBrowserMain", "Chrome_IOThread")
 
 
+def show_chat_page(client, workspace: str | None, settle_s: float = 5.0) -> dict:
+    """--show-chat: brings `workspace` (a chat made by --chats) to the front, as a person leaves the app on a chat,
+    and waits `settle_s` for its page to draw and its prompt to take focus. Returns what was shown, or why not."""
+    if not workspace:
+        return {"error": "no chat workspace to show"}
+    shown = client.action("goToWorkspace", workspace=workspace)
+    if isinstance(shown, dict) and (shown.get("error") or shown.get("code")):
+        return {"workspace": workspace, "error": str(shown)}
+    time.sleep(settle_s)  # test script: the shown chat page draws and its prompt takes focus before the idle
+    return {"workspace": workspace}
+
+
 @contextlib.contextmanager
 def host_load(count: int):
     """`count` busy-loop processes (children of this bench) while the block runs, each ended after it: a busy Mac,
@@ -120,6 +132,34 @@ def host_load(count: int):
             loop.kill()
         for loop in loops:
             loop.wait()
+
+
+def _renderers(events, processes: dict, threads: dict, start: float, end: float, seconds: float) -> list:
+    """Each renderer process on its own, busiest first: its pid, its page (Chromium's `process_labels`), the URLs any
+    event of the whole trace named for it (its page loaded before the window), its tasks per second in the window and
+    its three busiest threads and posting places. The task rows merge every renderer under one name."""
+    pids = [pid for pid, name in processes.items() if str(name).endswith("Renderer")]
+    labels = {e.get("pid"): str((e.get("args") or {}).get("labels", "")) for e in events
+              if e.get("ph") == "M" and e.get("name") == "process_labels"}
+    rows = []
+    for pid in pids:
+        urls: dict = {}
+        counts: dict = {}
+        for e in events:
+            if e.get("pid") != pid:
+                continue
+            for url in _urls(e.get("args")):
+                urls[url] = urls.get(url, 0) + 1
+            if e.get("name") == "ThreadControllerImpl::RunTask" and start <= e.get("ts", -1) <= end:
+                key = (threads.get((pid, e.get("tid")), str(e.get("tid"))), _posted_from(e.get("args") or {}))
+                counts[key] = counts.get(key, 0) + 1
+        top = sorted(counts.items(), key=lambda i: (-i[1], i[0]))[:3]
+        rows.append({"pid": pid, "name": processes[pid], "labels": [labels[pid]] if labels.get(pid) else [],
+                     "urls": [u for u, _ in sorted(urls.items(), key=lambda i: (-i[1], i[0]))[:5]],
+                     "per_s": round(sum(counts.values()) / seconds, 2),
+                     "top": [{"thread": t, "posted_from": f, "per_s": round(n / seconds, 2)} for (t, f), n in top]})
+    rows.sort(key=lambda r: (-r["per_s"], str(r["pid"])))
+    return rows
 
 
 def cef_trace_switches(path: str, seconds: int) -> str:
@@ -213,7 +253,7 @@ def cef_trace_tasks(trace, skip_s: float = 30.0, top: int = 40, window=None) -> 
     url_rows = [{"process": p, "url": u, "count": c, "per_s": round(c / seconds, 2)} for (p, u), c in urls.items()]
     url_rows.sort(key=lambda r: (-r["count"], r["process"], r["url"]))
     got = {"seconds": round(seconds, 1), "tasks": rows[:top], "browser_tasks": browser_rows[:top],
-           "events": event_rows[:top], "urls": url_rows[:top]}
+           "events": event_rows[:top], "urls": url_rows[:top], "renderers": _renderers(events, processes, threads, start, end, seconds)}
     if which:
         got["window"] = which
         got["trace_span_s"] = [round(min(stamps) / 1e6, 1), round(max(stamps) / 1e6, 1)]
@@ -690,6 +730,109 @@ def rows_of(procs: dict, spans: list) -> list[dict]:
     return rows
 
 
+def listening_sockets(lsof_out: str) -> list[str]:
+    """The unix socket paths in `lsof -F n` output (a connected end shows as `->0x...`, not a path)."""
+    return [line[1:] for line in lsof_out.splitlines() if line.startswith("n/")]
+
+
+def lsof_sockets(pid: int) -> list[str]:
+    try:
+        out = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-F", "n"], capture_output=True, text=True,
+                             timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return listening_sockets(out)
+
+
+def ask_socket(path: str, method: str, params: dict, timeout: float = 30) -> dict:
+    """One JSON-RPC request on a daemon's unix socket, its reply's `result` (or {"error": ...})."""
+    import socket as socketlib
+    try:
+        with socketlib.socket(socketlib.AF_UNIX, socketlib.SOCK_STREAM) as conn:
+            conn.settimeout(timeout)
+            conn.connect(path)
+            conn.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n").encode())
+            data = b""
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+                for line in data.split(b"\n")[:-1]:
+                    try:
+                        reply = json.loads(line)
+                    except ValueError:
+                        continue
+                    if reply.get("id") == 1:
+                        return reply["result"] if "result" in reply else {"error": reply.get("error")}
+    except OSError as error:
+        return {"error": f"{path}: {error}"}
+    return {"error": f"{path}: closed with no reply"}
+
+
+def socket_candidates(named: list[str]) -> list[str]:
+    """Where a daemon's listening socket may be, from the names lsof gives its unix sockets: once each, the
+    home's `acpmux.sock` first. A daemon binds at a short temporary name and renames it into place (lsof keeps
+    the bound name: `<home>/.bea0e0/s`, gone by the time anyone reads it, cmux20-bench 2026-12-01), so the
+    socket's own folder and the one above are asked for `acpmux.sock` too."""
+    out: list[str] = []
+    for path in named:
+        folder = os.path.dirname(path)
+        for candidate in (os.path.join(os.path.dirname(folder), "acpmux.sock"), os.path.join(folder, "acpmux.sock"), path):
+            if candidate not in out:
+                out.append(candidate)
+    return out
+
+
+def daemon_callers(rows: list[dict], minutes: float, ask=ask_socket) -> list[dict]:
+    """Who asked each acpmux daemon that woke for what over the measured time (`_acpmux/callers` on that daemon's
+    own socket): an idle daemon that wakes because a client asks (both of an idle app's daemons woke in a burst
+    every 30 s, cmux20-bench 2026-12-01) is named by its callers, which no thread trace of the daemon shows."""
+    since = int(math.ceil(minutes * 60)) + 60
+    out = []
+    for row in rows:
+        if row.get("kind") != "acpmux-daemon" or not (row.get("wakeups_per_s") or 0) > 0:
+            continue
+        entry: dict = {"pid": row["pid"]}
+        sockets = socket_candidates(lsof_sockets(row["pid"]))
+        errors = []
+        for path in sockets:
+            got = ask(path, "_acpmux/callers", {"sinceSecs": since, "top": 30, "by": "requests"})
+            if "error" in got:
+                errors.append(str(got["error"])[:200])
+                continue
+            entry["callers"] = got
+            entry["socket"] = path
+            break
+        if "callers" not in entry:
+            entry["error"] = {"sockets": sockets, "errors": errors}
+        out.append(entry)
+    return out
+
+
+# An idle app's clients reconnect to or reread from its daemon at most this often (per minute, per client and method).
+# Leo, 2026-12-01: "but the rendering shouldn't affect them". Hidden chat pages whose link dropped asked again
+# every few seconds, each time a full host lookup, a person-key enroll and a reread of their chat: 12 to 34 asks a
+# minute per method, hundreds of MB of answers per 10 minutes, while every chat waited on capacity.
+IDLE_REASK_PER_MIN = 1.0
+IDLE_REASK_METHODS = frozenset({"initialize", "_acpmux/status", "_acpmux/person_enroll", "_acpmux/connections",
+                                "_acpmux/events", "_acpmux/watch", "_acpmux/sessions"})
+
+
+def idle_reasks(entries: list[dict], budget: float = IDLE_REASK_PER_MIN) -> list[dict]:
+    """The (client, method) pairs of `daemon_callers` that asked an idle daemon more than `budget` times a minute:
+    reconnects (`initialize`), host lookups, enrolls and rereads. An idle app asks none of them on a timer."""
+    over = []
+    for entry in entries:
+        for caller in (entry.get("callers") or {}).get("callers") or []:
+            for method in caller.get("methods") or []:
+                rate = method.get("perMinute") or 0
+                if method.get("method") in IDLE_REASK_METHODS and rate > budget:
+                    over.append({"pid": entry.get("pid"), "client": caller.get("client"), "origin": caller.get("origin"),
+                                 "method": method["method"], "per_minute": rate})
+    return sorted(over, key=lambda row: -row["per_minute"])
+
+
 def top_lines(pids: list[int]) -> str:
     """`top` idle wakeups (idlew) and CPU of PIDS over one 5 s sample, as a cross-check."""
     if not pids:
@@ -911,6 +1054,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="after each window: one IDLE-CPU-WINDOW line per daemon and `sample` of the busiest process")
     parser.add_argument("--budget-cpu", type=float, default=1.0, help="CPU %% of one core per daemon process")
     parser.add_argument("--budget-wakeups", type=float, default=1.0, help="wakeups per second per daemon process")
+    parser.add_argument("--budget-reasks", type=float, default=IDLE_REASK_PER_MIN,
+                        help="reconnects, host lookups, enrolls and rereads per minute per client and method "
+                             "(idle_reasks)")
     parser.add_argument("--cef-switches", default=BENCH_CEF_SWITCHES,
                         help="extra Chromium switches, colon-separated (CMUX_NEXT_CEF_EXTRA_SWITCHES; development "
                              f"bundles of DEBUG builds); default {BENCH_CEF_SWITCHES} (see BENCH_CEF_SWITCHES), "
@@ -926,7 +1072,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                              "new run's")
     parser.add_argument("--wake-trace", type=int, default=0,
                         help="after the windows: the app's own wakeup ledger over them (debug.wakeups), its main run "
-                             "loop timers, and a System Trace of this many seconds (1-15; capped in size and "
+                             "loop timers, and a System Trace of this many seconds (1-40; capped in size and "
                              "refused below 30 GiB free, thread_wakes.record) naming each app thread's wakeups")
     parser.add_argument("--wake-trace-target", default="app", choices=WAKE_TRACE_TARGETS,
                         help="with --wake-trace: whose threads the System Trace names: the app (default) or the "
@@ -936,6 +1082,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Chromium's own startup trace for this many seconds (30-600; a ring buffer of "
                              f"{CEF_TRACE_BUFFER_KB >> 10} MiB in a temporary folder removed after): tasks per second for "
                              "each thread and the place that posted them, the first 30 s (startup) left out")
+    parser.add_argument("--show-chat", action="store_true",
+                        help="with --chats: show the last chat's page before the idle (goToWorkspace), so the idle "
+                             "is measured with an agent page shown and its prompt focused, as a person leaves it; "
+                             "without it a fresh launch ends on whichever page it restored, shown on some runs only")
     parser.add_argument("--host-load", type=int, default=0,
                         help="busy-loop processes run through the measured windows (0-64): the daemons' wakeups on "
                              "a busy Mac, where every timer wakes late")
@@ -947,12 +1097,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def check_args(args: argparse.Namespace) -> None:
     parser = args.parser
+    if args.show_chat and args.chats < 1:
+        parser.error("--show-chat needs --chats 1 or more (a chat page to show)")
     if not 0 <= args.host_load <= 64:
         parser.error("--host-load must be 0 to 64 loops")
     if args.cef_trace != 0 and not 30 <= args.cef_trace <= 600:
         parser.error("--cef-trace must be 0 (off) or 30 to 600 seconds")
-    if not 0 <= args.wake_trace <= 15:
-        parser.error("--wake-trace must be 0 (off) to 15 seconds")
+    import thread_wakes
+    if not 0 <= args.wake_trace <= thread_wakes.MAX_SECONDS:
+        parser.error(f"--wake-trace must be 0 (off) to {thread_wakes.MAX_SECONDS} seconds")
     if (args.windows < 1 or args.window <= 0 or args.minutes < 0 or args.chats < 0 or args.history < 0
             or not math.isfinite(args.writers) or not math.isfinite(args.window) or not math.isfinite(args.minutes)
             or args.writers < 0 or args.history_prompt_kb < 0 or (args.writers > 0 and args.history <= 0)):
@@ -997,6 +1150,8 @@ def main(argv: list[str] | None = None) -> int:
                 verdict.update(status=3, why=f"only {made} of {args.chats} chats were made")
                 return []
         result["chats_made"] = made
+        if args.show_chat:
+            result["shown_chat"] = show_chat_page(client, state.get("chat_workspace"))
         if args.peer_rows:
             return idle_with_owed_restart(process, bundle, client, env)
         log(f"idle-cpu: idle {args.minutes:g} min from now, no call into the app")
@@ -1079,7 +1234,7 @@ def main(argv: list[str] | None = None) -> int:
             result["cef_trace"] = read_cef_trace(cef_trace_dir, window=(measured_from, measured_to))
             result["cef_trace"]["measured_s"] = [round(measured_from, 1), round(measured_to, 1)]
             log("IDLE-CPU-CEF-TRACE " + json.dumps({k: v for k, v in result["cef_trace"].items()
-                                                    if k not in ("events", "urls", "browser_tasks")})[:6000])
+                                                    if k not in ("events", "urls", "browser_tasks", "renderers")})[:6000])
             for row in result["cef_trace"].get("browser_tasks", [])[:25]:
                 log("IDLE-CPU-CEF-BROWSER-TASK " + json.dumps(row)[:600])
             # One line per event: its naming arguments make a row long, and a cut line hides the rest.
@@ -1087,6 +1242,8 @@ def main(argv: list[str] | None = None) -> int:
                 log("IDLE-CPU-CEF-EVENT " + json.dumps(row)[:1500])
             for row in result["cef_trace"].get("urls", [])[:25]:
                 log("IDLE-CPU-CEF-URL " + json.dumps(row)[:600])
+            for row in result["cef_trace"].get("renderers", [])[:12]:
+                log("IDLE-CPU-CEF-RENDERER " + json.dumps(row)[:800])
         result["app_threads"] = threads
         result["renderer_threads"] = [{str(pid): groups for pid, groups in window.items()} for window in renderer_threads]
         result["pages"] = page_activity(lambda method, params=None: client.call(method, params, timeout=30))
@@ -1099,6 +1256,12 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:  # noqa: BLE001 - an older app or a closed socket: the run goes on
             result["health"] = {"error": str(error)}
         log("IDLE-CPU-HEALTH " + json.dumps(result["health"], sort_keys=True)[:4000])
+        result["daemon_callers"] = daemon_callers(rows, args.minutes)
+        for entry in result["daemon_callers"]:
+            log("IDLE-CPU-DAEMON-CALLERS " + json.dumps(entry, sort_keys=True)[:6000])
+        result["idle_reasks"] = idle_reasks(result["daemon_callers"], args.budget_reasks)
+        for row in result["idle_reasks"]:
+            log("IDLE-CPU-REASK " + json.dumps(row, sort_keys=True))
         result["chromium_dirs"] = chromium_dirs(Path(env["HOME"]))
         log("IDLE-CPU-CHROMIUM-DIRS " + json.dumps(result["chromium_dirs"][:24]))
         for index, groups in enumerate(threads):
@@ -1143,7 +1306,9 @@ def main(argv: list[str] | None = None) -> int:
         over = [row for row in rows if DAEMON_KINDS.match(row["kind"])
                 and (row["cpu_pct"] > args.budget_cpu or row["wakeups_per_s"] > args.budget_wakeups)]
         result["over_budget"] = [{k: row[k] for k in ("kind", "pid", "cpu_pct", "wakeups_per_s")} for row in over]
-        verdict["status"] = 1 if over else 0
+        # A client that keeps reconnecting or rereading fails too, whatever the CPU it cost on this Mac.
+        result["over_budget"] += [dict(row, kind="reask") for row in result.get("idle_reasks") or []]
+        verdict["status"] = 1 if result["over_budget"] else 0
         writers = state.get("writers")
         if writers is not None:
             result["writers"]["writes"] = writer_writes(writer_dir)

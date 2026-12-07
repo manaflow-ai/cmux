@@ -165,8 +165,8 @@ check, or edit the description, so it re-grades: a comment or review doesn't tri
 Adding `risk:human-ok` re-grades on its own.
 
 A high pull request with no verdict on its head passes with a warning in the job summary ("no
-review verdict on the head commit yet"), not a red check. It still lands only after an independent
-review passes. A BLOCK, FIX or change request as the newest verdict on the head also only warns here;
+review verdict on the head commit yet"), not a red check. The review runs beside it and does not gate
+the merge. A BLOCK, FIX or change request as the newest verdict on the head also only warns here;
 the lander refuses it. An unowned takeback is the one red.
 
 ## Ship risky behavior dark
