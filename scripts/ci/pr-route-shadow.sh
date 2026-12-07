@@ -34,18 +34,26 @@ if [[ -z "$remote" ]]; then
 fi
 fetch() { git fetch --no-recurse-submodules --quiet --no-tags "$@" "$remote" || true; }
 have() { git cat-file -e "$1^{commit}" 2>/dev/null; }
-have "$base" || fetch --depth=200 "$base"
-have "$base" || fetch --depth=1000 refs/heads/feat-cmux-next
+is_shallow="$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)"
+if [[ "$is_shallow" == true ]]; then
+  have "$base" || fetch --depth=200 "$base"
+  have "$base" || fetch --depth=1000 refs/heads/feat-cmux-next
+else
+  have "$base" || fetch "$base"
+  have "$base" || fetch refs/heads/feat-cmux-next
+fi
 have "$base" || { echo "pr-route-shadow: cannot fetch base $base" >&2; exit 3; }
-# merge-tree needs the merge base: deepen both sides until they meet.
-for depth in 200 1000 full; do
-  git merge-base "$base" "$head" >/dev/null 2>&1 && break
-  if [[ "$depth" == full ]]; then
-    [[ "$(git rev-parse --is-shallow-repository)" == true ]] && fetch --unshallow "$head" "$base"
-  else
-    fetch "--deepen=$depth" "$head" "$base"
-  fi
-done
+# merge-tree needs the merge base: deepen both sides until they meet (shallow clones only).
+if [[ "$is_shallow" == true ]]; then
+  for depth in 200 1000 full; do
+    git merge-base "$base" "$head" >/dev/null 2>&1 && break
+    if [[ "$depth" == full ]]; then
+      [[ "$(git rev-parse --is-shallow-repository)" == true ]] && fetch --unshallow "$head" "$base"
+    else
+      fetch "--deepen=$depth" "$head" "$base"
+    fi
+  done
+fi
 git merge-base "$base" "$head" >/dev/null 2>&1 || { echo "pr-route-shadow: $head and $base share no history here" >&2; exit 3; }
 tree="$(git merge-tree --write-tree "$base" "$head")" || { echo "pr-route-shadow: $head does not merge onto $base (GitHub routes no merge ref)" >&2; exit 3; }
 merge="$(GIT_AUTHOR_NAME=pr-route-shadow GIT_AUTHOR_EMAIL=ci@invalid GIT_COMMITTER_NAME=pr-route-shadow \
