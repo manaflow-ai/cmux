@@ -499,11 +499,8 @@ final class DiffTabHost: DiffTabHosting {
     }
 
     func recents() async -> JSONValue { await service?.recents.page() ?? ["items": .array([])] }
-
     func chooseFolder(start: URL?) async -> URL? { await service?.chooseFolder(start: start, for: key) }
-
     func opened(_ repository: DiffRepository, source: DiffOpenSource) { service?.opened(repository, source: source, in: key) }
-
     func openFile(_ file: URL, line: Int?, target: DiffFileTarget) -> Bool { service?.openFile(file, line: line, target: target, from: key) ?? false }
     func turn(for repository: String) -> DiffTurn? { service?.turn(for: key, in: repository) }
 }
