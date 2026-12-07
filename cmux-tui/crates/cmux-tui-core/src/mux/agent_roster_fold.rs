@@ -320,14 +320,14 @@ impl Mux {
             format!("cmux-hook-sequence:{sequence}")
         };
         let (harness, ended) = (agent_provider_identity(ingress), state == AgentState::Done);
-        // Only the person ending the session forgets its resume: an end the
-        // CLI reports because it lost its terminal (a kill, a crash, a
-        // host loss: reason `other`) is exactly the one to resume
+        // An end the CLI reports because it lost its terminal (a kill, a
+        // crash, a host loss: reason `other`) keeps the resume: it is
+        // exactly the one to resume. Any other end forgets it, as before
         // (2026-12-07: 432 terminals died at 23:53, and the three agents
         // whose SessionEnd reached the daemon lost their resume record).
         let forget = ended
-            && (ingress.kind != "agent.session.ended"
-                || crate::agent_hooks::session_end_is_person_exit(
+            && !(ingress.kind == "agent.session.ended"
+                && crate::agent_hooks::session_end_lost_its_terminal(
                     ingress
                         .payload
                         .get("normalized")

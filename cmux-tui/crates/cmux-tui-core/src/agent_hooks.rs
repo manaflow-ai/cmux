@@ -742,12 +742,13 @@ fn session_end_reason(native_event: &str, native: &Value) -> Option<String> {
     .then(|| reason.to_owned())
 }
 
-/// Whether a session end with `reason` is the person ending the session
-/// (`/exit`, Ctrl-D, logout): the same list the session ledger's hook uses
-/// (`cmux-tui-hook/session_ledger.rs`). Any other end (`other`: the CLI
-/// lost its terminal, a kill, a crash) leaves the session resumable.
-pub(crate) fn session_end_is_person_exit(reason: Option<&str>) -> bool {
-    matches!(reason, Some("prompt_input_exit" | "logout" | "exit" | "user_exit" | "quit"))
+/// Whether a session end with `reason` is the agent's CLI losing its
+/// terminal (Claude Code's `other`: a kill, a crash, a host loss): the
+/// session is the one to resume, so its relaunch record stays. A person's
+/// end (`prompt_input_exit`, `logout`, `clear`) and an end that names no
+/// reason (other harnesses) forget it, as before.
+pub(crate) fn session_end_lost_its_terminal(reason: Option<&str>) -> bool {
+    reason == Some("other")
 }
 
 fn is_resumable_opencode_interruption(source: &str, native_event: &str, native: &Value) -> bool {
