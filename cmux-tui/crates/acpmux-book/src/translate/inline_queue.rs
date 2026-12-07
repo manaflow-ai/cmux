@@ -1,5 +1,5 @@
 use super::{
-    BodyField, Error, Prompt, State, bounded, input::Output, json_string, prompt_hash, user,
+    BodyField, Change, Error, Prompt, State, bounded, input::Output, json_string, prompt_hash, user,
 };
 use crate::row::RowKind;
 use serde_json::value::RawValue;
@@ -110,7 +110,21 @@ impl State {
             prompt.row.field("inlineQueue", state);
         }
         body.write(prompt.row.id, out);
-        out.row(&prompt.row);
+        let mut row = prompt.row.clone();
+        if state.is_none() {
+            // A queue edit supplies the complete body and omits removed attachments.
+            // Row fields merge, so clear them in this update only.
+            for (field, raw) in [
+                ("images", body.images),
+                ("inlineParts", body.said.inline_parts),
+                ("pasted", body.said.pasted),
+            ] {
+                if raw.is_none() {
+                    row.fields.insert(field.into(), "[]".into());
+                }
+            }
+        }
+        out.emit(Change::Row(row));
         true
     }
 

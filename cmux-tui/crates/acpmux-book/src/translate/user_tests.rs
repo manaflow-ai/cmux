@@ -657,7 +657,7 @@ fn antigravity_queue_anchors_submission_and_keeps_execution_turn() {
         &[mux(
             2,
             "queued",
-            r#"{"promptId":"next","turnId":"next","text":"draft","inlineQueued":true}"#,
+            r#"{"promptId":"next","turnId":"next","text":"draft","images":[{}],"inlineParts":[{}],"pasted":[{}],"inlineQueued":true}"#,
         )],
     );
     let row = |ops: &[Op], status: &str| {
@@ -677,6 +677,16 @@ fn antigravity_queue_anchors_submission_and_keeps_execution_turn() {
     let edited =
         run(&mut state, &[mux(3, "queue_updated", r#"{"promptId":"next","text":"edited"}"#)]);
     assert_eq!(row(&edited, "queued"), Some(anchor));
+    let edited_fields = edited
+        .iter()
+        .find_map(|op| match &op.change {
+            Change::Row(row) if row.id == anchor.0 => Some(&row.fields),
+            _ => None,
+        })
+        .unwrap();
+    for field in ["images", "inlineParts", "pasted"] {
+        assert_eq!(edited_fields.get(field).map(String::as_str), Some("[]"));
+    }
     state = state.checkpoint().unwrap().restore().unwrap();
     assert!(state.open_rows().any(|row| row.id == anchor.0));
     let reordered = run(&mut state, &[mux(4, "queue_order", r#"{"order":["next"]}"#)]);
