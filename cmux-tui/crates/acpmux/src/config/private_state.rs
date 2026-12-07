@@ -2,8 +2,12 @@
 //! another user's ownership, group or world access and (macOS) extended ACLs. Re-exported by
 //! `config.rs`, so callers keep `crate::config::private_state_*`.
 
+#[cfg(all(unix, test))]
+use super::startup_seams;
 #[cfg(unix)]
-use super::refuse_lost_home;
+use super::{refuse_lost_home, state_ancestor};
+#[cfg(unix)]
+use anyhow::Context;
 use anyhow::Result;
 use std::path::Path;
 
