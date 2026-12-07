@@ -16,7 +16,10 @@ pub mod link;
 pub mod pty;
 pub mod ring;
 pub mod suspend;
+mod title;
 pub mod wire;
+
+pub use title::{STATUS_FLAG, STATUS_WIDTH, reserved_status};
 
 use std::io::{self, BufRead, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -264,6 +267,11 @@ pub fn serve(args: &[String]) -> io::Result<()> {
             "--owner" => {
                 args.next().ok_or_else(|| invalid("--owner takes a value"))?;
             }
+            // Room for the holder's status in its own command line
+            // (`title.rs`); the value is only reserved bytes.
+            STATUS_FLAG => {
+                args.next().ok_or_else(|| invalid("--status takes a value"))?;
+            }
             "--idle-exit-ms" => {
                 let millis = args.next().and_then(|value| value.parse::<u64>().ok());
                 let millis = millis.ok_or_else(|| invalid("--idle-exit-ms takes milliseconds"))?;
@@ -300,6 +308,7 @@ pub fn serve(args: &[String]) -> io::Result<()> {
     }
     let listener = UnixListener::bind(&socket)?;
     let mut holder = holder::Holder::new(listener, token)?;
+    holder.set_title(title::Title::find());
     holder.set_child_open_file_limit(child_open_file_limit);
     holder.set_orphan_grace(Some(orphan_grace));
     holder.set_token_file(token_file);

@@ -39,6 +39,8 @@ import ctypes, glob, json, os, plistlib, re, signal, struct, subprocess, sys, ti
 
 # A terminal host's argv (host_session.rs host_owner_args): `--owner <bundle>:<tag>@<daemon pid>`, each part
 # sanitized to [A-Za-z0-9._-].
+# A holder's `--status <text>` (title.rs): the text, up to the next ` --` flag, changes while the holder runs.
+STATUS = re.compile(r" --status .*?(?= --[a-z]|$)")
 OWNER = re.compile(r"(?:^|\s)--owner ([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)@(\d+)(?:\s|$)")
 # The daemon inside the bundle, relative to it.
 DAEMON = "/Contents/Resources/bin/cmux-tui "
@@ -220,7 +222,7 @@ class TagTeardown:
         roles = {}
         for pid, (ppid, start, command) in rows.items():
             known = self.seen.get((pid, start))
-            if known and known[0] == command:
+            if known and self._stable(known[0]) == self._stable(command):
                 roles[pid] = known[1]
         for pid, (ppid, start, command) in rows.items():
             if self.in_bundle(command):
@@ -289,6 +291,12 @@ class TagTeardown:
         """A process's own environment (same user only), exactly (procargs)."""
         found = procargs(pid)
         return found[1] if found else {}
+
+    @staticmethod
+    def _stable(command):
+        """`command` without a holder's `--status` value, which the holder rewrites in place while it runs
+        (cmux-holder title.rs: `in use: ...` while a daemon is linked, `waiting for cmux: ...` once it is gone)."""
+        return STATUS.sub(" --status -", command)
 
     @staticmethod
     def _flag(command, name):

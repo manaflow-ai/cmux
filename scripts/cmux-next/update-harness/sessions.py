@@ -120,6 +120,31 @@ def alive(pid):
         return True
 
 
+def pty_holders(bundle_id):
+    """Each holder of the app `bundle_id` (`--owner <bundle id>:` on its command line): pid, its `ps` line, how many
+    PTYs it keeps open (distinct devices) and how many descriptors of them. An update must leave this the same: the
+    same holder, as many PTYs."""
+    out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True).stdout
+    commands = {}
+    for line in out.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].isdigit() and f" --owner {bundle_id}:" in parts[1]:
+            commands[int(parts[0])] = parts[1]
+    if not commands:
+        return []
+    listed = subprocess.run(["lsof", "-nP", "-p", ",".join(map(str, commands))], capture_output=True, text=True).stdout
+    devices, fds = {}, {}
+    for line in listed.splitlines():
+        words = line.split()
+        # COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME: DEVICE is the PTY's major,minor.
+        if len(words) >= 9 and words[-1] == "/dev/ptmx" and words[1].isdigit():
+            pid = int(words[1])
+            devices.setdefault(pid, set()).add(words[5])
+            fds[pid] = fds.get(pid, 0) + 1
+    return [{"pid": pid, "ptys": len(devices.get(pid, ())), "fds": fds.get(pid, 0), "command": command}
+            for pid, command in sorted(commands.items())]
+
+
 class Terminal:
     """A counter in one terminal of the tag's cmux-tui session."""
 
@@ -189,7 +214,11 @@ class Terminal:
         self.term = terms[0]
         self.run("terminal", self.term, "write", "--text", f"perl {self.script} {self.file}\n")
         if not wait_path(self.file, lambda p: os.path.exists(p) and os.path.getsize(p) > 0, 30):
-            raise SystemExit("the counter did not start")
+            try:
+                screen = self.run("terminal", self.term, "screen", "read", "--lines", "30")
+            except SystemExit as error:
+                screen = str(error)
+            raise SystemExit(f"the counter did not start in {self.term}; tab create: {created[:800]}; screen: {screen[:2000]}")
         self.pid = self.process_pid()
         daemons = self.daemons(root)
         self.daemon_pids = [pid for pid, _, _ in daemons]

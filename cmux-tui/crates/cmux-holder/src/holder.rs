@@ -132,6 +132,9 @@ struct Link {
     rings: bool,
     /// The wire version the link settled on.
     version: u16,
+    /// The daemon's pid, when the socket tells it: the holder's title
+    /// names it (`title.rs`).
+    peer_pid: Option<i32>,
     /// The frame the socket took part of: it finishes first.
     current: Option<OutFrame>,
     /// Small frames, written before `bulk`.
@@ -328,6 +331,8 @@ pub struct Holder {
     /// The holder reached its login session's services when it started
     /// ([`session_services_reachable`]).
     session_services: bool,
+    /// What `ps` shows for the holder (`title.rs`).
+    title: Option<crate::title::Title>,
 }
 
 /// Unadoptable orphan's grace (token file gone/foreign). CI deletes
@@ -409,16 +414,21 @@ extern "C" fn on_sigchld(_: libc::c_int) {
     wake_loop();
 }
 
+pub use presence::SIGNALS_LOG;
+
 /// Only init/launchd's SIGTERM (logout) ends the holder, not group kills.
 extern "C" fn on_sigterm(_: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
     if info.is_null() {
         return;
     }
     // SAFETY: the kernel passes a valid siginfo to an SA_SIGINFO handler.
-    if unsafe { sender_pid(info) } == 1 {
+    let sender = unsafe { sender_pid(info) };
+    if sender == 1 {
         TERMINATE.store(true, Ordering::Relaxed);
-        wake_loop();
+    } else {
+        presence::refused_sigterm(sender);
     }
+    wake_loop();
 }
 
 #[cfg(target_vendor = "apple")]
@@ -489,6 +499,7 @@ impl Holder {
             unadoptable_grace: UNADOPTABLE_GRACE,
             sigchld,
             session_services: session_services_reachable(),
+            title: None,
         })
     }
 
@@ -665,6 +676,7 @@ impl Holder {
         }
         let idle = self.terminals.is_empty() && self.link.is_none();
         self.idle_since = if idle { Some(self.idle_since.unwrap_or(now)) } else { None };
+        self.tell_presence();
         Ok(())
     }
 
@@ -765,7 +777,7 @@ impl Holder {
                     }
                 },
             };
-            if !same_user(&stream) {
+            if !presence::same_user(&stream) {
                 continue;
             }
             if self.session_services && !session_services_reachable() {
@@ -841,6 +853,7 @@ impl Holder {
             self.retire(Retiring::new(old, Kind::Hello as u16, error_code::SUPERSEDED, message));
         }
         self.links += 1;
+        let peer_pid = presence::peer_pid(pending.stream.as_raw_fd());
         self.link = Some(Link {
             id: self.links,
             stream: pending.stream,
@@ -848,6 +861,7 @@ impl Holder {
             credit: version >= 2,
             rings: version >= wire::RING_VERSION,
             version,
+            peer_pid,
             current: None,
             urgent: VecDeque::new(),
             bulk: VecDeque::new(),
@@ -1684,39 +1698,8 @@ fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// The peer runs as this process's user (the threat model: other users only).
-fn same_user(stream: &UnixStream) -> bool {
-    peer_uid(stream.as_raw_fd()).is_some_and(|uid| {
-        // SAFETY: getuid has no failure mode.
-        uid == unsafe { libc::getuid() }
-    })
-}
-
-#[cfg(any(target_os = "macos", target_os = "freebsd"))]
-fn peer_uid(fd: RawFd) -> Option<libc::uid_t> {
-    let (mut uid, mut gid) = (0, 0);
-    // SAFETY: out-pointers to live locals.
-    (unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } == 0).then_some(uid)
-}
-
-#[cfg(target_os = "linux")]
-fn peer_uid(fd: RawFd) -> Option<libc::uid_t> {
-    // SAFETY: zeroed ucred is a valid out-buffer.
-    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut len = size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: SO_PEERCRED fills one ucred.
-    let ok = unsafe {
-        libc::getsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut cred as *mut libc::ucred).cast(),
-            &mut len,
-        )
-    } == 0;
-    ok.then_some(cred.uid)
-}
-
+#[path = "holder_presence.rs"]
+mod presence;
 #[path = "holder_suspend.rs"]
 mod suspend_frames;
 
