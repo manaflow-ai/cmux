@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextDesign
 public import Foundation
 public import Observation
@@ -24,9 +25,20 @@ public final class CloudFrontedChats {
 
     public static let defaultsKey = "cmux.cloud.frontedChats"
 
+    /// Every front, observed whole: only the readers of every front read it (the machine watch, the Mac tab of a
+    /// Cloud tab). A tab's title reads ``front(ofTab:machine:)``, one tab id's cell, so a front of one tab wakes the
+    /// readers of that tab only, never every tab's title (each sidebar row, each workspace's link places).
     private var fronts: [AgentTabKey: Front] = [:]
-    /// Workspaces a start is making for a Mac tab, held before they list (``hold(_:)``).
-    private var making: Set<String> = []
+    /// The fronts by Mac tab id, then machine: one cell per tab id a title read (``front(ofTab:machine:)``), kept
+    /// for the run like the slots of every `ObservedMap`, so a front that comes later wakes that tab's readers.
+    private let byTab = ObservedMap<String, [String: Front]>()
+    /// Workspaces a start is making for a Mac tab, held before they list (``hold(_:)``); readers read ``workspaceIDs``.
+    @ObservationIgnored private var making: Set<String> = []
+    /// Whether any Mac tab shows a Cloud chat or a start makes one, stored: written only when it flips.
+    public private(set) var hasFronts = false
+    /// The Cloud workspaces no window may take: each front's, and each one a start is making for a Mac tab. Stored and
+    /// written only when it changes, so a window's reconcile neither builds it nor wakes for a write that changes nothing.
+    public private(set) var workspaceIDs: Set<String> = []
     /// Provisional Mac tab ids the store renamed, to the id it gave each (``rekey(_:to:)``): kept past the tab
     /// store's own alias, which goes once the provisional tab does, long before a slow Cloud start fronts it.
     @ObservationIgnored private var renamed: [AgentTabKey: AgentTabKey] = [:]
@@ -56,16 +68,20 @@ public final class CloudFrontedChats {
 
     public init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
 
-    public var isEmpty: Bool { fronts.isEmpty && making.isEmpty }
-
-    /// The Cloud workspaces no window may take: each front's, and each one a start is making for a Mac tab.
-    public var workspaceIDs: Set<String> { making.union(fronts.values.map(\.workspace)) }
+    public var isEmpty: Bool { !hasFronts }
 
     /// The Cloud machine IDs currently fronted by any Mac tab.
     public var frontedMachineIDs: Set<String> { Set(fronts.values.map(\.machine)) }
 
-    /// The Cloud chat Mac tab `mac` shows, if it shows one.
-    public func front(of mac: AgentTabKey) -> Front? { fronts.isEmpty ? nil : fronts[mac] }
+    /// The Cloud chat Mac tab `mac` shows, if it shows one; observes that tab id only.
+    public func front(of mac: AgentTabKey) -> Front? { byTab[mac.key]?[mac.machine] }
+
+    /// The Cloud chat the Mac tab with id `tab` shows, if it shows one; observes that tab id only. `machine`, the
+    /// machine that lists the tab, is asked only when a front holds that id.
+    public func front(ofTab tab: String, machine: () -> String?) -> Front? {
+        guard let ofTab = byTab[tab], let listing = machine() else { return nil }
+        return ofTab[listing]
+    }
 
     /// The Mac tab that shows Cloud tab `cloud`.
     public func mac(showing cloud: AgentTabKey) -> AgentTabKey? { fronts.first { $0.value.tab == cloud }?.key }
@@ -121,7 +137,7 @@ public final class CloudFrontedChats {
     public func pruneMissingMacTabs(machine: String, existing: (String) -> Bool) -> Int {
         let stale = fronts.keys.filter { $0.machine == machine && !existing($0.key) }
         guard !stale.isEmpty else { return 0 }
-        for mac in stale { fronts.removeValue(forKey: mac) }
+        for mac in stale { set(mac, nil) }
         dropUnfrontedReconnects()
         persist()
         return stale.count
@@ -131,7 +147,7 @@ public final class CloudFrontedChats {
     public func machineGone(_ machine: String) {
         let affected = fronts(onMachine: machine)
         guard !affected.isEmpty else { return }
-        for (mac, _) in affected { fronts.removeValue(forKey: mac) }
+        for (mac, _) in affected { set(mac, nil) }
         clearAutoRetry(machine: machine)
         persist()
         for (mac, front) in affected { reshow(mac, front.tab) }
@@ -147,13 +163,14 @@ public final class CloudFrontedChats {
 
     /// Holds `workspace` out of every window while a start makes it. A start that fails keeps it held: its retry
     /// opens the same workspace, which never shows as a row.
-    public func hold(_ workspace: String) { making.insert(workspace) }
+    public func hold(_ workspace: String) { making.insert(workspace); held() }
 
     /// Mac tab `mac` shows `front` from now on. A start begun on a provisional tab (`pending_tab_…`, its creation
     /// not answered yet) fronts the tab it became (``rekey(_:to:)``).
     public func front(_ mac: AgentTabKey, with front: Front) {
         making.remove(front.workspace)
-        fronts[current(mac)] = front
+        set(current(mac), front)
+        held()
         persist()
     }
 
@@ -165,13 +182,10 @@ public final class CloudFrontedChats {
         guard old != new else { return }
         if renamed.count >= Self.renamedLimit { renamed.removeAll() }
         renamed[old] = new
-        // Read first: almost every renamed tab fronts nothing. `removeValue(forKey:)` of a key the dictionary does not
-        // hold is still a write of an observed property, and it ends every tracking that read the fronts (each tab's
-        // title: every sidebar row, every workspace's link places). In a session of 1,449 workspaces that write was
-        // 0.4 to 0.7 s of the main thread per created agent tab, inside the daemon store's drain.
+        // Read first: almost every renamed tab fronts nothing, and a write of the fronts wakes every reader of them.
         guard let front = fronts[old] else { return }
-        fronts[old] = nil
-        fronts[new] = front
+        set(old, nil)
+        set(new, front)
         persist()
     }
 
@@ -189,12 +203,12 @@ public final class CloudFrontedChats {
         // Measured 2026-12-03 in a session of about 1,200 workspaces: 13% of the main thread's busy samples
         // stood in that write's cancels, one per closed or released tab.
         if let front = fronts[tab] {
-            fronts[tab] = nil
+            set(tab, nil)
             persist()
             dropUnfrontedReconnects()
             closeCloud(front)
         } else if let mac = mac(showing: tab) {
-            fronts[mac] = nil
+            set(mac, nil)
             persist()
             dropUnfrontedReconnects()
             reshow(mac, tab)
@@ -204,7 +218,26 @@ public final class CloudFrontedChats {
     /// The fronts kept by the last run.
     public func restore() {
         guard let data = defaults()?.data(forKey: Self.defaultsKey), let entries = Kept.entries(data) else { return }
-        for entry in entries { fronts[AgentTabKey(machine: entry.machine, key: entry.key)] = entry.front }
+        for entry in entries { set(AgentTabKey(machine: entry.machine, key: entry.key), entry.front) }
+    }
+
+    /// Mac tab `mac` shows `front` (nil: none) from now: the whole list, that tab id's cell and the stored flags, each
+    /// written only when it changes.
+    private func set(_ mac: AgentTabKey, _ front: Front?) {
+        guard fronts[mac] != front else { return }
+        fronts[mac] = front
+        var ofTab: [String: Front] = [:]
+        for (key, value) in fronts where key.key == mac.key { ofTab[key.machine] = value }
+        byTab[mac.key] = ofTab.isEmpty ? nil : ofTab
+        held()
+    }
+
+    /// Writes ``hasFronts`` and ``workspaceIDs`` from the fronts and the held workspaces, each only when it changed.
+    private func held() {
+        let any = !fronts.isEmpty || !making.isEmpty
+        if hasFronts != any { hasFronts = any }
+        let ids = making.union(fronts.values.map(\.workspace))
+        if workspaceIDs != ids { workspaceIDs = ids }
     }
 
     private func persist() {
