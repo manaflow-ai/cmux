@@ -17,7 +17,6 @@
   "ci-web.yml:webviews-test-history",
   "ci.yml:ci-timing",
   "classic-api-guard.yml:classic-api",
-  "classic-frozen-guard.yml:classic-frozen",
   "cloud-capture-provision.yml:provision",
   "cloud-chat-proof.yml:flow",
   "cloud-chat-proof.yml:github-config",
