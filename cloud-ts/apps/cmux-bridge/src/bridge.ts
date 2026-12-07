@@ -134,6 +134,21 @@ export function keptHarnesses(statePath: string, baseUrl: string): HarnessInfo[]
   }
 }
 
+/**
+ * The models a started chat lists when it runs one of the plan's included models (`picked`, on `agent`): every
+ * included model of that agent, in the offer's order and by the offer's names, each id `<agent>/<model>`. Undefined
+ * when `picked` is not one of them (the chat lists its agent's own models).
+ */
+export function includedChatModels(
+  agent: string,
+  picked: string | undefined,
+  offers: readonly { agent: string; model: string; name?: string }[],
+): { id: string; name: string }[] | undefined {
+  const offered = offers.filter((x) => x.agent === agent);
+  if (!picked || !offered.some((x) => x.model === picked)) return undefined;
+  return offered.map((x) => ({ id: `${agent}/${x.model}`, name: x.name ?? x.model }));
+}
+
 /** Keeps the harnesses that have pickers (id, name, installed, lists), for a start no machine is awake to answer. */
 export function keepHarnesses(statePath: string, baseUrl: string, list: HarnessInfo[]) {
   const mine = list.filter((h) => h.options).map((h) => ({ id: h.id, name: h.name, available: h.available, options: h.options }));
@@ -622,7 +637,7 @@ export class Bridge {
     return s;
   }
 
-  private includedOffers?: { at: number; offers: { agent: string; model: string; efforts?: string[]; defaultEffort?: string }[] };
+  private includedOffers?: { at: number; offers: { agent: string; model: string; name?: string; efforts?: string[]; defaultEffort?: string }[] };
   /**
    * Whether a picked model is one the plan includes (the control plane's offer). Included models are named by their
    * provider (`particle-ai/particle-1`), so a harness's own model names are never asked about.
@@ -637,13 +652,14 @@ export class Bridge {
   }
 
   private async readIncludedOffers() {
-    const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown; efforts?: unknown; default_effort?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
+    const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown; name?: unknown; efforts?: unknown; default_effort?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
     const offers = (Array.isArray(said?.offer) ? said.offer : []).flatMap((o) =>
       typeof o.agent === "string" && typeof o.model === "string"
         ? [
             {
               agent: o.agent,
               model: o.model,
+              ...(typeof o.name === "string" && o.name ? { name: o.name } : {}),
               ...(Array.isArray(o.efforts) && o.efforts.every((e) => typeof e === "string") && o.efforts.length ? { efforts: o.efforts as string[], defaultEffort: typeof o.default_effort === "string" ? o.default_effort : (o.efforts[0] as string) } : {}),
             },
           ]
@@ -687,8 +703,12 @@ export class Bridge {
       if (infos.length) models.unshift(...of(s.agent, mine?.name ?? s.agent, mine?.options?.models));
       else models = (this.o.models ?? []).map((id) => ({ id, name: id }));
     }
-    const has = (id: string) => models.some((m) => m.id === id);
     const picked = (started ? o?.model : undefined) ?? s.model ?? o?.model ?? undefined;
+    // A started chat on one of the plan's included models lists the plan's other included models with it, named as
+    // the offer names them: the same route serves them all, so the chat can switch among them. The agent's own
+    // models are left out: that route does not serve them (a chat on the person's login is a new chat).
+    if (started && (await this.includedEfforts(s.agent, picked))) models = includedChatModels(s.agent, picked, this.includedOffers?.offers ?? []) ?? models;
+    const has = (id: string) => models.some((m) => m.id === id);
     // A configured list (no harness reported) has bare ids; every other id names its agent.
     const idOf = (m: string) => (has(m) && !has(`${s.agent}/${m}`) ? m : `${s.agent}/${m}`);
     let model = picked !== undefined ? idOf(picked) : has(`${s.agent}/default`) ? `${s.agent}/default` : models[0]?.id;

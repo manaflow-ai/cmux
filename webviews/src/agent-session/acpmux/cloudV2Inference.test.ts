@@ -139,7 +139,7 @@ test("the picker lists the included models under their provider's own entry, fir
   expect(listed.map((entry) => entry.id)).toEqual(["particle", "codex", "claude"]);
   expect(listed[0] as unknown).toEqual({
     id: "particle",
-    name: "Particle",
+    name: "cmux",
     // The provider's brand under an id no harness can have (shared/harnessIcons.ts providerMarkId).
     mark: "provider:cmux",
     pickable: true,
@@ -458,7 +458,7 @@ test("in shared-data mode the models it serves say shared-data and how much more
 test("a New Tab's Ask row names an included model's provider and its mark; any other pick is the agent's own", () => {
   const said = four();
   expect(includedAsk(said, true, "claude", "particle-ai/particle-1")).toEqual({
-    agent: "Particle",
+    agent: "cmux",
     mark: "provider:cmux",
     model: "Particle-1",
   });
