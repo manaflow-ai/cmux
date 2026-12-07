@@ -96,20 +96,18 @@ struct SidebarConformanceTests {
         #expect((report["model_rows"] as? Int ?? 0) >= 20, "the fixture's window lists its space's rows: \(report["model_rows"] ?? "none")")
     }
 
-    /// The oracle is not blind: a row of the model overwritten with another title (as a lost or wrong row patch
-    /// leaves it) is reported as a stale row, with its field.
-    @Test func theCheckSeesARowTheSidebarDidNotUpdate() async throws {
+    /// The comparison is not blind: the window's rows with one title changed, against the rows as they are, is one
+    /// stale row, named with its field.
+    @Test func theComparisonSeesAStaleRow() async throws {
         let fixture = try await Fixture(total: 40)
         defer { fixture.close() }
         _ = await fixture.diffs()
-        let model = fixture.bench.controller.sidebar.model
-        var wrong = try #require(model.sections.flatMap(\.workspaces).first)
+        let rows = fixture.bench.controller.sidebar.model.sections
+        var wrong = try #require(rows.flatMap(\.workspaces).first)
         wrong.title = "a title no store holds"
-        #expect(model.patchWorkspaces([wrong]))
-        let report = DebugSidebarConformance.check(fixture.bench.controller.sidebar, window: fixture.bench.state, services: fixture.bench.services, limit: 8)
-        let levels = report["levels"] as? [String: Int] ?? [:]
-        #expect((levels["rows"] ?? 0) > 0, "a wrong row in the model reads as conformant: \(Fixture.text(report))")
-        #expect(Fixture.text(report).contains("title"), "the diff does not name the field: \(Fixture.text(report))")
+        let report = SidebarListView.conformanceModelReport(shown: SidebarSection.patching([wrong], in: rows), fresh: rows, limit: 8)
+        #expect(report.levels["rows"] == 1 && report.count == 1, "one changed title is \(report.count) diffs: \(report.diffs)")
+        #expect(report.diffs.first?["field"] as? String == "title", "the diff does not name the field: \(report.diffs)")
     }
 
     /// This process's physical footprint, bytes (`task_info` `TASK_VM_INFO`).
