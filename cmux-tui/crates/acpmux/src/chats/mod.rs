@@ -715,3 +715,7 @@ mod follow_bench;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "parse_key_tests.rs"]
 mod parse_key_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "cache_save_tests.rs"]
+mod cache_save_tests;
