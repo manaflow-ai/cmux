@@ -541,3 +541,39 @@ test("with nothing known, presses during the read share it and open one sheet", 
   store.closeConsent();
   expect(store.consent()).toBeUndefined();
 });
+
+test("a started chat's own entry: every included model on an included chat, none of them on a login chat", async () => {
+  const { withCloudSwitchEntries } = await import("./cloudV2Inference");
+  const offer = (model: string, name: string) => ({
+    id: `included:${model}`,
+    agent: "claude",
+    model,
+    name,
+    provider: "Particle",
+    tier: "zdr" as const,
+    preselect: false,
+  });
+  const offers = [offer("particle-ai/particle-1", "Lil Cmux"), offer("moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro")];
+  // The bridge's one list, as the chat's own entry draws it: the agent's models, then the plan's.
+  const own = [
+    {
+      id: CLOUD_V2_HARNESS,
+      name: "Claude Code",
+      models: [
+        { id: "claude/opus", name: "Opus 5.5", shortName: "Opus 5.5" },
+        { id: "claude/particle-ai/particle-1", name: "Lil Cmux", shortName: "Lil Cmux" },
+        { id: "claude/moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", shortName: "Kimi K3.1 Pro" },
+      ],
+    },
+  ];
+  const ids = (entries: readonly { id: string; models: readonly { id: string }[] }[]) =>
+    entries.map((entry) => [entry.id, entry.models.map((row) => row.id)]);
+  const included = withCloudSwitchEntries(own, [], offers, "claude", "particle-ai/particle-1");
+  expect(ids(included)).toEqual([
+    [CLOUD_V2_HARNESS, ["claude/particle-ai/particle-1", "claude/moonshotai/kimi-k3.1-pro"]],
+  ]);
+  expect(included[0]!.name).toBe("cmux");
+  const login = withCloudSwitchEntries(own, [], offers, "claude", "opus");
+  expect(ids(login)).toEqual([[CLOUD_V2_HARNESS, ["claude/opus"]]]);
+  expect(login[0]!.name).toBe("Claude Code");
+});

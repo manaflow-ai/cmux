@@ -135,18 +135,22 @@ export function keptHarnesses(statePath: string, baseUrl: string): HarnessInfo[]
 }
 
 /**
- * The models a started chat lists when it runs one of the plan's included models (`picked`, on `agent`): every
- * included model of that agent, in the offer's order and by the offer's names, each id `<agent>/<model>`. Undefined
- * when `picked` is not one of them (the chat lists its agent's own models).
+ * `models` with the plan's included models of `agents` after them, each id `<agent>/<model>` and named as the offer
+ * names it; one already listed stays as it is. The app keeps one list of models for this bridge and refuses a pick
+ * that is not on it, so a chat can only move to an included model that the list names.
  */
-export function includedChatModels(
-  agent: string,
-  picked: string | undefined,
+export function withIncludedModels<M extends { id: string; name: string }>(
+  models: readonly M[],
   offers: readonly { agent: string; model: string; name?: string }[],
-): { id: string; name: string }[] | undefined {
-  const offered = offers.filter((x) => x.agent === agent);
-  if (!picked || !offered.some((x) => x.model === picked)) return undefined;
-  return offered.map((x) => ({ id: `${agent}/${x.model}`, name: x.name ?? x.model }));
+  agents: readonly string[],
+): (M | { id: string; name: string })[] {
+  const out: (M | { id: string; name: string })[] = [...models];
+  for (const offer of offers) {
+    const id = `${offer.agent}/${offer.model}`;
+    if (!agents.includes(offer.agent) || out.some((m) => m.id === id)) continue;
+    out.push({ id, name: offer.name ?? offer.model });
+  }
+  return out;
 }
 
 /** Keeps the harnesses that have pickers (id, name, installed, lists), for a start no machine is awake to answer. */
@@ -704,10 +708,11 @@ export class Bridge {
       else models = (this.o.models ?? []).map((id) => ({ id, name: id }));
     }
     const picked = (started ? o?.model : undefined) ?? s.model ?? o?.model ?? undefined;
-    // A started chat on one of the plan's included models lists the plan's other included models with it, named as
-    // the offer names them: the same route serves them all, so the chat can switch among them. The agent's own
-    // models are left out: that route does not serve them (a chat on the person's login is a new chat).
-    if (started && (await this.includedEfforts(s.agent, picked))) models = includedChatModels(s.agent, picked, this.includedOffers?.offers ?? []) ?? models;
+    // The plan's included models are listed with the agents that run them, before a chat starts and after: a chat
+    // on one of them can then move to another (the same route serves them all).
+    if (!this.includedOffers || Date.now() - this.includedOffers.at > 60_000) await this.readIncludedOffers();
+    const runs = started ? [s.agent] : [s.agent, ...infos.filter((h) => h.available).map((h) => h.id)];
+    models = withIncludedModels(models, this.includedOffers?.offers ?? [], runs);
     const has = (id: string) => models.some((m) => m.id === id);
     // A configured list (no harness reported) has bare ids; every other id names its agent.
     const idOf = (m: string) => (has(m) && !has(`${s.agent}/${m}`) ? m : `${s.agent}/${m}`);

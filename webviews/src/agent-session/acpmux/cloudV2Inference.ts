@@ -245,7 +245,12 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
           offers.some((listed) => listed.agent === agent && `${listed.agent}/${listed.model}` === row.id),
         ),
       }))
-    : [...own];
+    : // A chat on the person's own login keeps its agent's own models: the included ones are another entry's (a
+      // thread started on a login is pinned to it, so it cannot move to them in place).
+      own.map((entry) => ({
+        ...entry,
+        models: entry.models.filter((row) => !offers.some((listed) => `${listed.agent}/${listed.model}` === row.id)),
+      }));
   if (!stands || !fresh.some((entry) => entry.id === stands)) return [...lead, ...fresh];
   return fresh.flatMap((entry) => (entry.id === stands ? lead : [entry]));
 }
