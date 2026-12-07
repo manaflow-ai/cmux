@@ -148,27 +148,18 @@ envs=(
   CMUX_MOBILE_STRESS_STREAM=0
   CMUX_MOBILE_CHAT_BENCH=1
 )
+# The dashboard's collector, for this launch only (the app stores nothing; PerfDashboardSampler.launchVariable).
+[[ -z "$dashboard" ]] || envs+=("CMUX_MOBILE_PERF_DASHBOARD=$dashboard")
 envs+=(${extra[@]+"${extra[@]}"})
 find_log="find ~/$root/sims -path '*/Documents/chat-bench.log' -newer ~/$root/launch.env 2>/dev/null | head -n 1"
-# The app stores a switch a launch argument set, so the dashboard's is put back when the run ends: the slot's
-# next launch samples nothing.
-cleanup() {
-  on_host "rm -f ~/$root/launch.env" >/dev/null 2>&1 || true
-  # (Not the `cmux-dev://switch` link: iOS 27 asks "Open in cmux?" before a link `simctl openurl` sends.)
-  [[ -z "$dashboard" ]] || on_host "b=\$(sed -n 's/.*\"bundle_id\": *\"\([^\"]*\)\".*/\1/p' ~/$root/state.json | head -n 1); xcrun simctl --set \$HOME/$root/sims spawn cmux-ios-live-$slot defaults delete \${b:-dev.cmux.mobile} devswitch.perf.dashboard" >/dev/null 2>&1 || true
-}
-dash_args=""
-if [[ -n "$dashboard" ]]; then
-  dash_args=" -devswitch.perf.dashboard on -devswitch.perf.dashboard.host ${dashboard%%:*}"
-  [[ "$dashboard" != *:* ]] || dash_args+=" -devswitch.perf.dashboard.port ${dashboard##*:}"
-fi
+cleanup() { on_host "rm -f ~/$root/launch.env" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 on_host "find ~/$root/sims -path '*/Documents/chat-bench.*' -delete 2>/dev/null; printf '%s\n' $(printf '%q ' "${envs[@]}") > ~/$root/launch.env" \
   || die "could not write the launch environment on $host"
 
 launched=""
 for try in 1 2 3; do
-  detached "$root/logs/chat-bench-launch.log" "relaunch $(printf '%q' "$owner") -cmux-mobile-no-restore -cmuxMobile.setupComplete YES -AppleLanguages '(en)' -AppleLocale en_US$dash_args" \
+  detached "$root/logs/chat-bench-launch.log" "relaunch $(printf '%q' "$owner") -cmux-mobile-no-restore -cmuxMobile.setupComplete YES -AppleLanguages '(en)' -AppleLocale en_US" \
     && [[ "$(wait_rc "$root/logs/chat-bench-launch.log" 600 5)" == 0 ]] && { launched=1; break; }
   echo "chat-scroll-bench: relaunch $try did not go through on $host/$slot: $(on_host "tail -n 2 ~/$root/logs/chat-bench-launch.log" 2>/dev/null | tr '\n' ' ')" >&2
   sleep 20
