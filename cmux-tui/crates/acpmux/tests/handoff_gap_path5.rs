@@ -33,8 +33,11 @@
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
 // Stand-in agents only. The take-over count and the result folder are test-runner knobs.
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in()
-    .keep(&["ACPMUX_HANDOFF_GAP_OUT", "ACPMUX_HANDOFF_GAP_PATH5_TAKE_OVERS"]);
+const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
+    "ACPMUX_HANDOFF_GAP_OUT",
+    "ACPMUX_HANDOFF_GAP_PATH5_TAKE_OVERS",
+    "ACPMUX_HANDOFF_GAP_PATH5_RERUN",
+]);
 
 use acpmux::hub_carrier::{CarrierAnswer, HubCarrier, Tickets, Timings};
 use futures::{SinkExt, StreamExt};
@@ -449,6 +452,10 @@ struct Seen {
     /// Records an attach page held that the client had already got (the rest of the duplicates
     /// came live, on a connection after one that had them).
     dup_from_page: u64,
+    /// Status reads the cut met that went again on the next connection, as the acpmux peer
+    /// client sends a read in flight at a restart again (`peer_dual::rerun_on_restart`), by
+    /// the cut they met. Failed only when that one fails too.
+    reruns: std::collections::BTreeMap<String, u64>,
     /// The `seq` of each record of the watched chat delivered (a page's or live), in order.
     seqs: Vec<u64>,
 }
@@ -599,6 +606,10 @@ async fn carrier_probe(
     let mut seen = Seen::default();
     let mut conn: Option<Conn> = None;
     let mut first = true;
+    // `ACPMUX_HANDOFF_GAP_PATH5_RERUN=0`: the client of before (each cut read fails).
+    let rerun = std::env::var("ACPMUX_HANDOFF_GAP_PATH5_RERUN").map_or(true, |v| v != "0");
+    // The status read the cut met is owed on the next connection.
+    let mut owed = false;
     while !stop.load(Ordering::Relaxed) {
         if conn.is_none() {
             conn = dial_attached(&carrier, &daemon_key, &session, &mut seen).await;
@@ -615,12 +626,22 @@ async fn carrier_probe(
         let c = conn.as_mut().expect("dialed");
         match ask(c, "_acpmux/status", json!({}), &session, &mut seen.seqs).await {
             Some(result) => {
+                owed = false;
                 if let Some(pid) = result["pid"].as_u64() {
                     seen.answers.push((Instant::now(), pid));
                     heard.store(pid, Ordering::Relaxed);
                 }
             }
+            // A read the circuit's cut met (no answer of the daemon's own): once again on the
+            // next connection, without the wait between reads.
+            None if rerun && !owed && !c.cut.starts_with("error:") => {
+                *seen.reruns.entry(format!("status:{}", c.cut)).or_default() += 1;
+                owed = true;
+                conn = None;
+                continue;
+            }
             None => {
+                owed = false;
                 seen.failed += 1;
                 seen.note(format!("status:{}", c.cut));
                 conn = None;
@@ -765,7 +786,10 @@ async fn handoff_gap_path5_through_the_hub_carrier_across_take_overs_under_load(
         seen.refused,
         gaps.len()
     );
-    println!("handoff-gap-path5: why={:?} dup_from_page={}", seen.why, seen.dup_from_page);
+    println!(
+        "handoff-gap-path5: why={:?} reruns={:?} dup_from_page={}",
+        seen.why, seen.reruns, seen.dup_from_page
+    );
     let result = json!({
         "schema": "acpmux.handoff-gap-path5.v1", "path": "hub-carrier-take-over",
         "n": gaps.len(), "take_overs": take_overs, "p50_ms": p50, "p95_ms": p95, "max_ms": max,
@@ -773,6 +797,7 @@ async fn handoff_gap_path5_through_the_hub_carrier_across_take_overs_under_load(
         "lost_events": lost, "duplicate_events": duplicated, "unknown_turns": unknown_turns,
         "unreached": unreached, "events_seen": seen.seqs.len(), "gaps_ms": gaps,
         "failed_why": seen.why, "duplicates_from_page": seen.dup_from_page,
+        "reruns": seen.reruns.values().sum::<u64>(), "reruns_why": seen.reruns,
     });
     println!("HANDOFF_GAP_PATH5 {result}");
     if let Some(dir) = std::env::var_os("ACPMUX_HANDOFF_GAP_OUT") {
