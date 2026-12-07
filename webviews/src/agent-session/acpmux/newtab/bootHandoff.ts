@@ -144,6 +144,21 @@ export function handOffNewTabBoot(
 }
 
 /**
+ * Whether the prerendered `#nt-boot` composer must go now. A page loading a chat (no New Tab context, an
+ * adopted session, a picked chat) drops it at once, so neither its hidden text area nor its caret holds
+ * focus while the transcript loads (Leo: "you get an invisible text area there, and the focus is also
+ * there"). Any other page that draws something but the minimal New Tab drops it once that shows.
+ */
+export function newTabBootOutlivesPage(page: {
+  showsWhatItIs: boolean;
+  rendersMinimalNewTab: boolean;
+  loadsChat: boolean;
+}): boolean {
+  if (page.loadsChat) return true;
+  return page.showsWhatItIs && !page.rendersMinimalNewTab;
+}
+
+/**
  * Records in `sessionStorage` that this page document transitioned from New Tab to an actual chat
  * session (`__cmuxBecameChat`), matching `AgentPanePageHost.swift`'s document-start injection guard
  * so reloading an untouched New Tab keeps synchronous `window.__cmuxNewTabContext` injection while

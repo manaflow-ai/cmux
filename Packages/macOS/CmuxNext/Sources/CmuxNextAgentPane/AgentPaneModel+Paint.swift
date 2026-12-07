@@ -24,12 +24,16 @@ struct AgentPaneBootPaint {
 }
 
 extension AgentPaneModel {
-    /// Whether the prerendered New Tab boot frame has painted.
-    public var hasBootPainted: Bool { bootPaint.painted }
+    /// Whether the prerendered New Tab boot frame has painted. A page that became a chat has none to show:
+    /// its earlier boot frame is the New Tab composer, which must not stand in for the loading transcript.
+    public var hasBootPainted: Bool { newTab != nil && bootPaint.painted }
     /// Runs `body` once the page has drawn its first frame: now if it has.
     public func whenPainted(_ body: @escaping () -> Void) { if hasPainted { body() } else { paintWaiters.append(body) } }
     /// Runs `body` once the prerendered New Tab boot frame or the full page has painted: now if either has.
-    public func whenBootOrPainted(_ body: @escaping () -> Void) { if hasPainted { body() } else { bootPaint.whenPainted(body) } }
+    /// A chat's page waits for its own paint (``hasBootPainted``).
+    public func whenBootOrPainted(_ body: @escaping () -> Void) {
+        if hasPainted { body() } else if newTab == nil { whenPainted(body) } else { bootPaint.whenPainted(body) }
+    }
 
     /// Runs `body` once the page's handshake has completed: now if it has. Chains onto any prior waiter.
     public func whenHandshaked(_ body: @escaping () -> Void) {
