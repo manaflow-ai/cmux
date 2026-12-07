@@ -46,4 +46,32 @@ import Testing
         #expect(mirror.terminalLastOutputMs["term_7"] == nil)
         #expect(touched == [.terminal("term_7")], "dropping them is a change")
     }
+
+    /// htop and vim take the terminal for interaction: the daemon reports their command `in_use` and no `busy`.
+    /// `commandSinceMs` leaves it out (no spinner), and the close's question reads `inUseSinceMs`, so Cmd-W on htop
+    /// keeps its tab in place through the read instead of taking it out and bringing it back (a flash).
+    @Test @MainActor func anInteractiveCommandReachesTheTabAsInUseNotAsBusy() throws {
+        let changes = try delta(#"{"activity":{"state":"in_use","since_ms":"1700000000000"}}"#)
+        #expect(changes == [.terminal("term_7", nil, inUseSinceMs: 1_700_000_000_000)])
+        var mirror = SessionStateMirror()
+        var touched: Set<SessionStateMirror.Touched> = []
+        mirror.apply(changes[0], touched: &touched)
+        #expect(mirror.terminalInUseSinceMs["term_7"] == 1_700_000_000_000)
+        #expect(mirror.terminalBusySinceMs["term_7"] == nil)
+        #expect(touched == [.terminal("term_7")])
+
+        // A quiet command is busy, not in use; the end of the command clears both.
+        let running = try delta(#"{"activity":{"state":"running","since_ms":"1700000000000"},"busy":{"since_ms":"1700000000000"}}"#)
+        #expect(running == [.terminal("term_7", nil, busySinceMs: 1_700_000_000_000)])
+        mirror.apply(running[0])
+        #expect(mirror.terminalInUseSinceMs["term_7"] == nil)
+        mirror.apply(try delta("{}")[0])
+        #expect(mirror.terminalInUseSinceMs["term_7"] == nil && mirror.terminalBusySinceMs["term_7"] == nil)
+
+        let (_, tab, _) = try TabReadsTests.unreadTab()
+        tab.applyState(nil, progress: nil, inUseSinceMs: 1_700_000_000_000)
+        #expect(tab.inUseSinceMs == 1_700_000_000_000 && tab.commandSinceMs == nil)
+        tab.applyState(nil, progress: nil)
+        #expect(tab.inUseSinceMs == nil)
+    }
 }
