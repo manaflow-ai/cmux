@@ -149,6 +149,29 @@ RAW_HOME_KEY = "_raw_home"
 # The smallest size a RAW_LABEL_VARS variable may move to (memory_floor()): the cmux-tui tree build's fat-LTO legs
 # (cmux-tui-build-package.yml plan-build) were SIGKILLed out of memory on 4 and 2 vCPU on 2026-11-18.
 RAW_LABEL_MIN_VCPU = {"LINUX_BUILD_RUNNER": 8, "LINUX_RUNNER_DARWIN_CROSS": 8}
+# The size-tier labels (RFD 0106): cmux-linux-{2,4,8,16,32}vcpu, one owned one-job runner each, 4 GiB per vCPU. A tier
+# label is the same size ladder as blacksmith-Nvcpu-ubuntu-2404, so every size match below reads it as that label.
+TIER_LINUX = re.compile(r"^cmux-linux-(\d+)vcpu$")
+
+
+class TierAware:
+    """A label pattern that also matches the size-tier label of the Blacksmith label it describes."""
+
+    def __init__(self, pattern: str) -> None:
+        self.pattern = re.compile(pattern)
+
+    def match(self, label: object) -> "re.Match[str] | None":
+        if not isinstance(label, str):
+            return None
+        return self.pattern.match(TIER_LINUX.sub(r"blacksmith-\1vcpu-ubuntu-2404", label))
+
+    def search(self, label: object) -> "re.Match[str] | None":
+        return self.match(label)
+
+    def fullmatch(self, label: object) -> "re.Match[str] | None":
+        return self.match(label)
+
+
 BLACKSMITH_LINUX = re.compile(r"^blacksmith-(\d+)vcpu-(ubuntu-[a-z0-9.-]+)$")
 # While the overflow switch's record is set, the switch owns those variables (cloud_overflow_switch.py).
 OVERFLOW_RECORD = "CI_CLOUD_OVERFLOW_SAVED"
@@ -215,7 +238,7 @@ UTC = dt.timezone.utc
 # moves to the other sponsor. Leo, 2026-12-06: "we should use more of these linux things we're sponsored now AND by
 # blacksmith so we need to use more of them if possible"; "linux is better used on those sponsors i think".
 NAMESPACE_LINUX = re.compile(r"^nscloud-ubuntu-\d+\.\d+-amd64-(\d+)x(\d+)$")
-EPHEMERAL = re.compile(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+EPHEMERAL = TierAware(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
 
 
 def namespace(label: object) -> bool:
@@ -304,7 +327,7 @@ KEY = re.compile(r"^[a-z][a-z0-9_]*$")
 # it is set, so a stale one is red within the quarter hour. Outage capacity is an owned rung (GCP lane runners,
 # Freestyle, the Mac Linux VMs) declared as a pool member, never GitHub.
 HOSTED_OVERRIDE = "CI_LINUX_HOSTED_RUNNER"
-X64_UBUNTU = re.compile(r"^(?:blacksmith-\d+vcpu-ubuntu-\d+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+X64_UBUNTU = TierAware(r"^(?:blacksmith-\d+vcpu-ubuntu-\d+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
 
 
 def iso(moment: dt.datetime) -> str:
@@ -362,7 +385,7 @@ def members(spec: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(key for key in map(member_key, spec["members"]) if key is not None))
 
 
-X64_SIZE = re.compile(r"^blacksmith-(\d+)vcpu-(ubuntu-\d+)$")
+X64_SIZE = TierAware(r"^blacksmith-(\d+)vcpu-(ubuntu-\d+)$")
 
 
 def x64_vcpu(label: str) -> int:

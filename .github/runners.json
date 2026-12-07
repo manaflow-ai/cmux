@@ -76,7 +76,9 @@
         "cmux-fleet-linux-x64",
         "cmux-freestyle-linux-x64",
         "blacksmith-4vcpu-ubuntu-2404",
+        "cmux-linux-4vcpu",
         "blacksmith-16vcpu-ubuntu-2404",
+        "cmux-linux-16vcpu",
         "nscloud-ubuntu-24.04-amd64-4x16",
         "nscloud-ubuntu-24.04-amd64-16x64"
       ]
@@ -87,7 +89,9 @@
         "cmux-fleet-linux-x64",
         "cmux-freestyle-linux-x64",
         "blacksmith-2vcpu-ubuntu-2404",
+        "cmux-linux-2vcpu",
         "blacksmith-4vcpu-ubuntu-2404",
+        "cmux-linux-4vcpu",
         "nscloud-ubuntu-24.04-amd64-2x8",
         "nscloud-ubuntu-24.04-amd64-4x16"
       ]
@@ -97,7 +101,9 @@
       "members": [
         "glaeda-linux-arm64",
         "blacksmith-2vcpu-ubuntu-2404",
-        "blacksmith-4vcpu-ubuntu-2404"
+        "cmux-linux-2vcpu",
+        "blacksmith-4vcpu-ubuntu-2404",
+        "cmux-linux-4vcpu"
       ]
     },
     "linux_4": {
@@ -105,7 +111,9 @@
       "ephemeral_only": true,
       "members": [
         "blacksmith-4vcpu-ubuntu-2404",
-        "blacksmith-16vcpu-ubuntu-2404"
+        "cmux-linux-4vcpu",
+        "blacksmith-16vcpu-ubuntu-2404",
+        "cmux-linux-16vcpu"
       ]
     },
     "linux_8": {
@@ -114,9 +122,13 @@
         "cmux-fleet-linux-x64",
         "cmux-freestyle-linux-x64",
         "blacksmith-8vcpu-ubuntu-2404",
+        "cmux-linux-8vcpu",
         "blacksmith-4vcpu-ubuntu-2404",
+        "cmux-linux-4vcpu",
         "blacksmith-16vcpu-ubuntu-2404",
+        "cmux-linux-16vcpu",
         "blacksmith-32vcpu-ubuntu-2404",
+        "cmux-linux-32vcpu",
         "nscloud-ubuntu-24.04-amd64-8x32",
         "nscloud-ubuntu-24.04-amd64-4x16",
         "nscloud-ubuntu-24.04-amd64-16x64"
@@ -128,8 +140,11 @@
       "members": [
         "cmux-fleet-linux-x64",
         "blacksmith-16vcpu-ubuntu-2404",
+        "cmux-linux-16vcpu",
         "blacksmith-8vcpu-ubuntu-2404",
+        "cmux-linux-8vcpu",
         "blacksmith-32vcpu-ubuntu-2404",
+        "cmux-linux-32vcpu",
         "nscloud-ubuntu-24.04-amd64-16x64",
         "nscloud-ubuntu-24.04-amd64-8x32"
       ]
@@ -140,7 +155,9 @@
       "members": [
         "cmux-fleet-linux-x64",
         "blacksmith-32vcpu-ubuntu-2404",
+        "cmux-linux-32vcpu",
         "blacksmith-16vcpu-ubuntu-2404",
+        "cmux-linux-16vcpu",
         "nscloud-ubuntu-24.04-amd64-16x64"
       ]
     },
@@ -155,7 +172,9 @@
       "ephemeral_only": true,
       "members": [
         "blacksmith-2vcpu-ubuntu-2404",
-        "blacksmith-4vcpu-ubuntu-2404"
+        "cmux-linux-2vcpu",
+        "blacksmith-4vcpu-ubuntu-2404",
+        "cmux-linux-4vcpu"
       ]
     },
     "windows": {
