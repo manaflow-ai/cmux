@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Select } from "../../../ui/Select";
-import { parseDotenv, type DotenvPair } from "../../shared/dotenv";
+import { DOTENV_LINE_BREAK, parseDotenv, type DotenvPair } from "../../shared/dotenv";
 import { useCardWindow, windowGap } from "../cardWindow";
 import { useStore } from "../context";
 import { Icon } from "../icons";
@@ -47,7 +47,7 @@ const parseHosts = (text: string) =>
  * blank or a comment is `KEY=value`. */
 export const looksDotenv = (text: string) =>
   text
-    .split(/\r?\n/)
+    .split(DOTENV_LINE_BREAK)
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith("#"))
     .every((line) => /^(export\s+)?[A-Za-z_][A-Za-z0-9_.-]*=/.test(line)) && parseDotenv(text) !== null;

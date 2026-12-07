@@ -4,10 +4,9 @@
 // pasting a `.env` into any Key input (or multi-line / blank Value input), and immediate auto-save.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/environmentModel";
-import { parseDotenv } from "../../../pages/shared/dotenv";
+import { DOTENV_LINE_BREAK, parseDotenv } from "../../../pages/shared/dotenv";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useScrollEdges } from "../../../ui/scrollEdges";
 import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -73,10 +72,20 @@ function applyPatchFallback(environment: CloudEnvironment, patch: EnvironmentPat
   return { ...environment, env_vars: envVars, secrets, ...(files ? { files } : {}) };
 }
 
-function ensureTrailingBlank(list: QuickEnvRow[]): QuickEnvRow[] {
-  const last = list.at(-1);
-  if (last && last.name === "" && last.value === "" && !last.storedSecret) return list;
-  return [...list, { id: quickRowId(), name: "", value: "" }];
+/// Row height (28px) + vertical gap (5px), used to pre-fill the fixed viewport with ready-to-type Key/Value rows.
+const ROW_PITCH_PX = 33;
+const LIST_PADDING_Y_PX = 12;
+
+function ensureTrailingBlank(list: QuickEnvRow[], minRows = 1): QuickEnvRow[] {
+  const next = [...list];
+  const last = next.at(-1);
+  if (!last || last.name !== "" || last.value !== "" || last.storedSecret) {
+    next.push({ id: quickRowId(), name: "", value: "" });
+  }
+  while (next.length < minRows) {
+    next.push({ id: quickRowId(), name: "", value: "" });
+  }
+  return next;
 }
 
 export function EnvQuickSection({
@@ -89,7 +98,10 @@ export function EnvQuickSection({
   onOpenSetup,
 }: EnvQuickSectionProps) {
   const t = useT();
-  const scrollEdges = useScrollEdges();
+  const listNodeRef = useRef<HTMLUListElement | null>(null);
+  const [slotCount, setSlotCount] = useState(1);
+  const slotCountRef = useRef(1);
+  const focusRowIdRef = useRef<string | undefined>(undefined);
   const useCache = call === postNative;
   const [listing, setListing] = useState<Listing>(() =>
     useCache && cachedNativeEnvironments
@@ -157,6 +169,34 @@ export function EnvQuickSection({
     return [...merged];
   }, [environment, addedDirs]);
 
+  const attachList = useCallback((node: HTMLUListElement | null) => {
+    listNodeRef.current = node;
+  }, []);
+
+  useEffect(() => {
+    const el = listNodeRef.current;
+    if (!el || disabled) return;
+    const measure = () => {
+      const h = el.clientHeight;
+      if (h <= 0) return;
+      const fits = Math.max(1, Math.floor((h - LIST_PADDING_Y_PX + 5) / ROW_PITCH_PX));
+      if (fits !== slotCountRef.current) {
+        slotCountRef.current = fits;
+        setSlotCount(fits);
+        setRows((current) => {
+          const padded = ensureTrailingBlank(current, fits);
+          latestRowsRef.current = padded;
+          return padded;
+        });
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [disabled, listing.state, environment?.id]);
+
   // Sync editable rows when the target environment or active directory switches.
   const envSignature = environment
     ? `${environment.id}:${directory}:${environment.updated_at}:${environment.env_vars.length}:${environment.secrets.length}:${environment.files?.length ?? 0}`
@@ -165,7 +205,7 @@ export function EnvQuickSection({
     if (!environment || envSignature === syncedKey.current) return;
     syncedKey.current = envSignature;
     const base = quickRowsForDirectory(environment, directory);
-    setRows(disabled ? base : ensureTrailingBlank(base));
+    setRows(disabled ? base : ensureTrailingBlank(base, slotCountRef.current));
     setHeld({ secret: [], invalid: [] });
   }, [directory, disabled, environment, envSignature]);
 
@@ -221,6 +261,7 @@ export function EnvQuickSection({
                   ? { ...row, name: row.name.trim(), value: "", storedSecret: true }
                   : row,
               ),
+              slotCountRef.current,
             ),
           );
         }
@@ -267,7 +308,7 @@ export function EnvQuickSection({
     setHeld({ secret: [], invalid: [] });
     if (environment) {
       const base = quickRowsForDirectory(environment, nextDir);
-      const nextRows = disabled ? base : ensureTrailingBlank(base);
+      const nextRows = disabled ? base : ensureTrailingBlank(base, slotCountRef.current);
       latestRowsRef.current = nextRows;
       setRows(nextRows);
       syncedKey.current = `${environment.id}:${nextDir}:${environment.updated_at}:${environment.env_vars.length}:${environment.secrets.length}:${environment.files?.length ?? 0}`;
@@ -296,19 +337,35 @@ export function EnvQuickSection({
 
   const renderedRows: QuickEnvRow[] = readOnly
     ? rows.filter((row) => row.name !== "" || row.value !== "" || row.storedSecret)
-    : ensureTrailingBlank(rows);
+    : ensureTrailingBlank(rows, slotCount);
+
+  const firstBlankIndex = renderedRows.findIndex((row) => row.name === "" && row.value === "" && !row.storedSecret);
+
+  const addBlankRow = () => {
+    const fresh: QuickEnvRow = { id: quickRowId(), name: "", value: "" };
+    focusRowIdRef.current = fresh.id;
+    const next = [...ensureTrailingBlank(latestRowsRef.current, slotCountRef.current), fresh];
+    latestRowsRef.current = next;
+    setRows(next);
+  };
 
   const updateRow = (id: string, patch: Partial<Pick<QuickEnvRow, "name" | "value">>) => {
     setStatus((now) => (now.kind === "saved" || now.kind === "failed" ? { kind: "idle" } : now));
-    const list = ensureTrailingBlank(latestRowsRef.current);
-    const next = ensureTrailingBlank(list.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+    const list = ensureTrailingBlank(latestRowsRef.current, slotCountRef.current);
+    const next = ensureTrailingBlank(
+      list.map((row) => (row.id === id ? { ...row, ...patch } : row)),
+      slotCountRef.current,
+    );
     latestRowsRef.current = next;
     setRows(next);
     scheduleAutoSave(next, directory);
   };
 
   const removeRow = (id: string) => {
-    const next = ensureTrailingBlank(latestRowsRef.current.filter((row) => row.id !== id));
+    const next = ensureTrailingBlank(
+      latestRowsRef.current.filter((row) => row.id !== id),
+      slotCountRef.current,
+    );
     latestRowsRef.current = next;
     setRows(next);
     void commitRows(next, { targetDir: directory, reportInvalid: false });
@@ -317,7 +374,7 @@ export function EnvQuickSection({
   const pasteInto = (index: number, text: string, replaceAt: boolean): boolean => {
     const pairs = parseDotenv(text);
     if (!pairs) return false;
-    const next = ensureTrailingBlank(mergeQuickRows(renderedRows, index, pairs, replaceAt));
+    const next = ensureTrailingBlank(mergeQuickRows(renderedRows, index, pairs, replaceAt), slotCountRef.current);
     latestRowsRef.current = next;
     setRows(next);
     void commitRows(next, { targetDir: directory, reportInvalid: true });
@@ -538,18 +595,11 @@ export function EnvQuickSection({
             </div>
           </div>
         ) : (
-          <ul
-            ref={scrollEdges}
-            className="cloud-options-envq-rows ui-scroll-edge-fade"
-            aria-label={t("cloudOptions.env.title")}
-          >
+          <ul ref={attachList} className="cloud-options-envq-rows" aria-label={t("cloudOptions.env.title")}>
             {renderedRows.map((row, index) => {
-              const isBlank =
-                !readOnly &&
-                index === renderedRows.length - 1 &&
-                row.name === "" &&
-                row.value === "" &&
-                !row.storedSecret;
+              const isBlank = !readOnly && row.name === "" && row.value === "" && !row.storedSecret;
+              const isFirstBlank = isBlank && index === firstBlankIndex;
+              const isLastRow = index === renderedRows.length - 1;
               const isSecret = row.storedSecret === true;
               return (
                 <li
@@ -564,6 +614,16 @@ export function EnvQuickSection({
                     size="md"
                     className="cloud-options-envq-input cloud-options-envq-input-key"
                     type="text"
+                    ref={
+                      focusRowIdRef.current === row.id
+                        ? (node) => {
+                            if (!node) return;
+                            focusRowIdRef.current = undefined;
+                            node.focus();
+                            node.scrollIntoView?.({ block: "nearest" });
+                          }
+                        : undefined
+                    }
                     autoComplete="off"
                     autoCapitalize="off"
                     autoCorrect="off"
@@ -571,7 +631,7 @@ export function EnvQuickSection({
                     readOnly={readOnly || isSecret}
                     placeholder={t("cloudOptions.envQuick.key")}
                     aria-label={t("cloudOptions.envQuick.key")}
-                    data-envq-key={isBlank ? "blank" : row.name}
+                    data-envq-key={isFirstBlank ? "blank" : isBlank ? `blank-${index}` : row.name}
                     value={row.name}
                     onKeyDown={handleKeyDown}
                     onBlur={handleBlur}
@@ -594,15 +654,17 @@ export function EnvQuickSection({
                     readOnly={readOnly}
                     placeholder={isSecret ? MASKED_VALUE : t("cloudOptions.envQuick.value")}
                     aria-label={t("cloudOptions.envQuick.value")}
-                    data-envq-value={isBlank ? "blank" : row.name}
+                    data-envq-value={isFirstBlank ? "blank" : isBlank ? `blank-${index}` : row.name}
                     value={row.value}
                     onKeyDown={handleKeyDown}
                     onBlur={handleBlur}
                     onPaste={(event) => {
                       if (readOnly) return;
                       const text = event.clipboardData.getData("text/plain");
-                      // Multi-line .env paste or paste into a blank row's value fills rows; single-line values with `=` stay intact.
-                      if ((/\r?\n/.test(text.trim()) || (isBlank && !row.name)) && pasteInto(index, text, isBlank)) {
+                      // Multi-line .env paste (overrides the row pasted over) or paste into a blank row's value fills rows;
+                      // single-line values with `=` on an existing row stay intact.
+                      const isMultiLine = DOTENV_LINE_BREAK.test(text.trim());
+                      if ((isMultiLine || (isBlank && !row.name)) && pasteInto(index, text, true)) {
                         event.preventDefault();
                       }
                     }}
@@ -622,6 +684,19 @@ export function EnvQuickSection({
                       onClick={() => removeRow(row.id)}
                     >
                       <Icon name="action.close" size={12} />
+                    </Button>
+                  ) : !readOnly && isLastRow ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon
+                      className="cloud-options-envq-action cloud-options-envq-add-row"
+                      aria-label={t("cloudOptions.envQuick.addLabel")}
+                      title={t("cloudOptions.envQuick.addLabel")}
+                      data-envq-add-row=""
+                      onClick={addBlankRow}
+                    >
+                      <Icon name="action.add" size={12} />
                     </Button>
                   ) : (
                     <span className="cloud-options-envq-spacer" aria-hidden="true" />

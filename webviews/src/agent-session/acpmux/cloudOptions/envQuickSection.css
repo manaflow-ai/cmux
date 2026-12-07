@@ -357,6 +357,10 @@
     background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
 }
 
+.cloud-options-envq-add-row {
+  opacity: 0.65;
+}
+
 .cloud-options-envq-row:hover .cloud-options-envq-action,
 .cloud-options-envq-row:focus-within .cloud-options-envq-action,
 .cloud-options-envq-action:hover,

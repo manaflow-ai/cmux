@@ -153,7 +153,8 @@ export function quickRowsFromEnvironment(environment: CloudEnvironment): QuickEn
   ];
 }
 
-/// Merges pasted `.env` pairs into the editable rows at `index` (same Vercel semantics as `EnvironmentFields`).
+/// Merges pasted `.env` pairs into the editable rows at `index` (same Vercel semantics as `EnvironmentFields`),
+/// dropping excess empty placeholder slots so the viewport stays cleanly padded.
 export function mergeQuickRows(
   rows: readonly QuickEnvRow[],
   index: number,
@@ -170,7 +171,7 @@ export function mergeQuickRows(
     canReplace,
   );
   return merged
-    .filter((row) => row.id !== BLANK_ROW_ID || row.name !== "" || row.value !== "")
+    .filter((row) => row.name !== "" || row.value !== "" || row.storedSecret === true)
     .map((row) => (row.id === BLANK_ROW_ID ? { ...row, id: quickRowId() } : row));
 }
 

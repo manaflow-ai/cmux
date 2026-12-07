@@ -29,7 +29,7 @@ import {
   type EnvironmentDraft,
   type VariableDraft,
 } from "../../cloud/environmentModel";
-import { parseDotenv } from "../../shared/dotenv";
+import { DOTENV_LINE_BREAK, parseDotenv } from "../../shared/dotenv";
 import { EnvironmentStore } from "../../cloud/environmentStore";
 import { environmentErrorKeys, useEnvironmentReads } from "../../cloud/environmentView";
 import { L } from "../../cloud/strings";
@@ -686,6 +686,12 @@ function DirectoryEnvironmentValues({
                     aria-label={t(L.envValue)}
                     data-project-setup-nested-value={isBlank ? "blank" : row.name}
                     value={row.value}
+                    onPaste={(event) => {
+                      const text = event.clipboardData.getData("text/plain");
+                      if ((DOTENV_LINE_BREAK.test(text.trim()) || (isBlank && !row.name)) && pasteNested(index, text)) {
+                        event.preventDefault();
+                      }
+                    }}
                     onChange={(event) => updateNestedRow(row.id, { value: event.target.value })}
                   />
                   {!isBlank && (

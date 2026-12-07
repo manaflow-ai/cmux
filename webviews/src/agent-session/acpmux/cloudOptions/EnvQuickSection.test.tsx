@@ -448,3 +448,36 @@ test("a locked plan shows read-only rows with no remove buttons", async () => {
   expect(rowNames(container)).toEqual(["APP_URL"]);
   expect(container.querySelector("[data-envq-remove]")).toBeNull();
 });
+
+test("pasting a TextEdit .env with Unicode line separators into a filled row's value splits all rows and overrides it", async () => {
+  const { calls, call } = host([personal]);
+  const container = await render(call);
+  const existingValue = container.querySelector<HTMLInputElement>("[data-envq-value='APP_URL']")!;
+  const event = await paste(existingValue, "AUSTIN=1\nLAWRENCE=cringe\u2028LEO=troll\u2028LUCAS=joker");
+  expect(event.defaultPrevented).toBe(true);
+  expect(rowNames(container)).toEqual(["AUSTIN", "LAWRENCE", "LEO", "LUCAS"]);
+  expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
+    {
+      id: "env_personal",
+      patch: {
+        env_vars: [
+          { name: "AUSTIN", value: "1" },
+          { name: "LAWRENCE", value: "cringe" },
+          { name: "LEO", value: "troll" },
+          { name: "LUCAS", value: "joker" },
+        ],
+      },
+    },
+  ]);
+});
+
+test("last blank row shows an add button that appends another blank row", async () => {
+  const { call } = host([personal]);
+  const container = await render(call);
+  const blanksBefore = container.querySelectorAll("[data-envq-blank]").length;
+  const addButton = container.querySelector<HTMLButtonElement>("[data-envq-add-row]")!;
+  expect(addButton).not.toBeNull();
+  await act(async () => addButton.click());
+  await settleReact();
+  expect(container.querySelectorAll("[data-envq-blank]").length).toBe(blanksBefore + 1);
+});

@@ -2,7 +2,7 @@ import { useId, useRef, useState } from "react";
 import type { Strings } from "../shared/i18n";
 import { Button } from "../../ui/Button";
 import { Switch } from "../../ui/Switch";
-import { KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../shared/dotenv";
+import { DOTENV_LINE_BREAK, KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../shared/dotenv";
 import { L } from "./strings";
 import {
   DEFAULT_SECRET_HEADER,
@@ -170,7 +170,7 @@ export function EnvironmentValues({
               onPaste={(event) => {
                 // Only several lines read as a .env here: one value may well hold `=` (a base64 token).
                 const text = event.clipboardData.getData("text/plain");
-                if (/\r?\n/.test(text.trim()) && fill(index, text, false)) event.preventDefault();
+                if (DOTENV_LINE_BREAK.test(text.trim()) && fill(index, text, true)) event.preventDefault();
               }}
               onChange={(event) => edit(row.id, { value: event.target.value })}
             />
