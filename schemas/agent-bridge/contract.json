@@ -9,6 +9,7 @@
     "agent.avatar.set": "agent.avatar.set",
     "agent.mini": "agent.mini",
     "agent.mini.show": "agent.mini.show",
+    "annotations.changed": "annotations.changed",
     "app.action": "app.action",
     "attachment.sourceIcon": "attachment.sourceIcon",
     "browser.list": "browser.list",

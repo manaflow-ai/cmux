@@ -9,7 +9,7 @@ name: Cloud move matrix (signed in)
 # the step ends. Nothing secret is printed or uploaded. The script runs at script_at, else build_at, else this
 # workflow's own commit, so an unmerged script fix is measured at once with no merge to wait for. That grants
 # nothing new: an app built at build_at already runs in the same signed-in step.
-# Leo, 2026-12-07: "but why run a script FROM THERE / A SCRIPT IS A SCRIPT".
+# Leo, 2026-12-06: "but why run a script FROM THERE / A SCRIPT IS A SCRIPT".
 # Leo, 2026-12-05: "can we test thru cli and whatnot? to keep testing out various scenarios without needing to wait
 # for nightly/build?" and "SO? WHERE'S MOVE TO CLOUD AND BACK".
 #   gh workflow run cloud-move-matrix.yml --ref feat-cmux-next -f build_at=<40-char sha> -f harness=claude,codex
