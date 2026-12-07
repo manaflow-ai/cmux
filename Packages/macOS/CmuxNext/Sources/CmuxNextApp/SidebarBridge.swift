@@ -427,7 +427,7 @@ final class SidebarBridge {
                                                iconAsset: IconAssetImages.shared.sidebarIcon(owner: machines.local), rowSource: rows, listing: listing, workspaceFilter: workspaceFilter,
                                                harnessIcons: harnessIcons, faces: faces))
         let key: [AnyHashable] = [profile, ObjectIdentifier(doc), newTabPages, showsUnread, rowNewTabPages.map(ObjectIdentifier.init), faces.map(ObjectIdentifier.init)] // a remote machine's sections' inputs (RemoteSectionCache)
-        RemoteSectionCache.start(remote) // drops the slots of machines that left, even the last one
+        RemoteSectionCache.start(remote, machines: Set(machines.cloud.map(\.daemon.machineID) + machines.ssh.map(\.daemon.machineID) + machines.servers.map(\.daemon.machineID))) // drops the slots of machines that left
         let remotes: [(DaemonService, () -> SidebarMachine, Bool, String?)] = machines.cloud.map { cloud in (cloud.daemon, { CloudCreationRows.machine(cloud, compatibility: machines.compatibility(of: cloud.daemon), limits: machines.cloudLimits,
                                                                                  updates: machines.updates) }, showsUnread, Strings.untitledTerminal) } + machines.ssh.map { ssh in (ssh.daemon, { sshMachine(ssh, machines: machines) }, true, String?.none) }
         for (daemon, header, unread, terminalTitle) in remotes {

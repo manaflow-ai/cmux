@@ -212,12 +212,11 @@ struct SidebarRowsPassArmCostTests {
         #expect(walk.map(\.workspaces).map { $0.map(\.id) } == second.map(\.workspaces).map { $0.map(\.id) })
         // A machine that leaves drops its slot.
         _ = fixture.services.machines.removeSSH(fixture.remotes[5].machineID)
-        _ = fixture.pass()
-        _ = fixture.pass() // a pass drops the slots of machines the pass before it did not ask for
+        _ = fixture.pass() // the pass drops the slot of a machine that left
         #expect(fixture.cache.count == ids.count - 1)
     }
 
-    final class Fired: @unchecked Sendable { var count = 0 }
+    nonisolated final class Fired: @unchecked Sendable { var count = 0 }
 
     /// The tracked pass wakes when one cached machine changes: its slot goes stale and the pass reads the revision.
     @Test(.timeLimit(.minutes(3)))
