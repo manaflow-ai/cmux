@@ -296,7 +296,6 @@ enum AgentPaneContextMenu {
         var selectionActions: [NSMenuItem] = []
         var message: [NSMenuItem] = []
         var links: [NSMenuItem] = []
-        var attachments: [NSMenuItem] = []
         if let selection {
             let quote = Self.quote(selection)
             selectionActions.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.quoteInReply, symbol: "text.quote") {
@@ -334,12 +333,6 @@ enum AgentPaneContextMenu {
             if target.isPrompt {
                 message.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.editAndResend, symbol: "pencil") { actions.edit(target.text) })
             }
-            if let view = target.attachmentView {
-                // Where a sent prompt's attachments draw: the same `agentPane.attachmentView` as
-                // Settings' Attachment View and the composer's right-click (Leo, 2026-11-27: "it should
-                // be toggleable one or the other"). The page writes it, so every bubble redraws.
-                attachments = Self.attachmentViewRows(view) { actions.page("chat.menu.attachmentView", ["view": $0]) }
-            }
             if let rowId = target.rowId, let sessionId = target.sessionId {
                 // The rail owns bookmark state; this callback is the menu's explicit seam.
                 message.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.pinAsChapter, symbol: "bookmark") {
@@ -354,11 +347,6 @@ enum AgentPaneContextMenu {
                         actions.page("chat.side", ["throughSeq": String(seq)])
                     })
                 }
-            }
-            if let seq = target.forkSeq {
-                message.append(AgentForkMenu.item { destination in
-                    actions.page("chat.fork", ["throughSeq": String(seq), "placement": destination.rawValue])
-                })
             }
             // On a link, the part's Open Link stands for the message's.
             links = target.part?.link == nil ? linkItems(target.links, open: actions.open) : []
@@ -383,21 +371,12 @@ enum AgentPaneContextMenu {
             find.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.askAboutThis, symbol: "questionmark.bubble") {
                 actions.edit(Self.quote(selection) + AgentPaneMenuStrings.askAboutThisPrompt)
             })
-            add([image, opens, row, part, copies, selectionActions, message, links, attachments, inspectors, find], to: menu)
+            add([image, opens, row, part, copies, selectionActions, message, links, inspectors, find], to: menu)
             return
         }
         // Empty space (no message, no image, nothing to edit) gets the chat's own menu, its sections kept.
         let chat = target == nil && edits.isEmpty && image.isEmpty ? chatMenu.filter { $0.menu == nil } : []
-        add([header, image, opens, row, part, copies, message, links, attachments, chat, inspectors], to: menu)
-    }
-
-    /// Attachments Inline and Attachments at Top, the one in use checked (`view`: `inline` or `strip`).
-    static func attachmentViewRows(_ view: String, pick: @escaping (String) -> Void) -> [NSMenuItem] {
-        let inline = AgentPaneMenuAction.item(AgentPaneMenuStrings.attachmentsInline, symbol: "text.below.photo") { pick("inline") }
-        inline.state = view == "inline" ? .on : .off
-        let top = AgentPaneMenuAction.item(AgentPaneMenuStrings.attachmentsAtTop, symbol: "photo.on.rectangle.angled") { pick("strip") }
-        top.state = view == "strip" ? .on : .off
-        return [inline, top]
+        add([header, image, opens, row, part, copies, message, links, chat, inspectors], to: menu)
     }
 
     /// Adds the non-empty groups, split by separators.
