@@ -16,6 +16,7 @@ import sys
 import tempfile
 from threading import Event, Thread
 import time
+import traceback
 from urllib.request import Request, urlopen
 import uuid
 
@@ -466,6 +467,22 @@ def download_build(digest, destination):
         shutil.copyfileobj(response, out)
 
 
+def preserve_failure_artifacts(side, name, root, report_path):
+    destination = Path(f"{report_path}.failure")
+    destination.mkdir(parents=True, exist_ok=True)
+    details = subprocess.run([side, "logs", name], env={**os.environ, "CMUX_SIDE_ROOT": str(root / "side")},
+                             text=True, capture_output=True, check=False)
+    (destination / "side-instance-logs.txt").write_text(
+        details.stdout + ("\n" + details.stderr if details.stderr else ""))
+    (destination / "exception.txt").write_text(traceback.format_exc())
+    side_root = root / "side" / name
+    for filename in ("app.stdout.log", "app.stderr.log", "app-health.json", ".side-instance", "pid"):
+        source = side_root / filename
+        if source.is_file():
+            shutil.copy2(source, destination / filename)
+    print(f"workspace-open failure artifacts: {destination}", flush=True)
+
+
 def measure_copy(args):
     side = NEXT_SCRIPTS / "side-instance.sh"
     name = "wsopen-" + uuid.uuid4().hex[:8]
@@ -524,6 +541,8 @@ def measure_copy(args):
                     args.workspace_fill, args.streaming, expected_source=args.source, artifact_digest=args.sha256,
                     relaunch_app=launch if args.relaunch else None)
         finally:
+            if sys.exc_info()[0] is not None:
+                preserve_failure_artifacts(side, name, root, args.report)
             command = [side, "remove", name]
             # A shutdown helper can leave a final client.log while remove clears the copy's state.
             if subprocess.run(command, env=env).returncode:
