@@ -85,5 +85,13 @@ import Testing
         })
         await #expect(throws: SignedOut.self) { _ = try await signedOut.send("GET", "v1/account/usage") }
         #expect(await none.requests.isEmpty)
+
+        let blocked = CloudAccountAPI(baseURL: Self.origin, buildSpace: .nightly, bearer: { "access-1" },
+                                      team: { throw CloudAccessToken.Failure.managed }, transport: { request in
+            await none.note(request)
+            return (Data(), URLResponse())
+        })
+        await #expect(throws: CloudAccessToken.Failure.managed) { _ = try await blocked.send("GET", "v1/model-route/inference") }
+        #expect(await none.requests.isEmpty)
     }
 }

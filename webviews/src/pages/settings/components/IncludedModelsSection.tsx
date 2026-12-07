@@ -10,6 +10,7 @@
 // team whose admin has not allowed sharing, a member's switch stays on and says why; an admin has the team's.
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
 import { consentView, type ConsentPort, type InferenceTiers } from "../../../agent-session/acpmux/inferenceConsent";
 import { InferenceConsentDialog } from "../../../agent-session/acpmux/InferenceConsentDialog";
