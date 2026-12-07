@@ -220,6 +220,26 @@ pub(super) struct PendingMember {
 pub const APPROVER_DECISIONS_FIELD: &str = "approverDecisions";
 
 impl PermissionState {
+    /// A request's handler ended: no longer active, and a recovery folding the log now
+    /// (`hosts/journal.rs` `recovery_work`) does not admit it after this.
+    pub(super) fn finish_request(&mut self, key: AgentRequestKey) {
+        self.active_requests.remove(&key);
+        self.cancelled_requests.remove(&key);
+        if self.recovering > 0 {
+            self.unseen_finished.insert(key);
+        }
+    }
+
+    /// A withdrawal of a request with no pending ask: marked cancelled while its handler is
+    /// active, or kept for a recovery folding the log now to apply when it admits the request.
+    pub(super) fn withdraw_unasked(&mut self, key: AgentRequestKey) {
+        if self.active_requests.contains(&key) {
+            self.cancelled_requests.insert(key);
+        } else if self.recovering > 0 {
+            self.unseen_withdrawn.insert(key);
+        }
+    }
+
     /// The pending members of group `id` while it waits for a decision at `revision`: each
     /// one's permission id, its prompt's decision nonce and its request. None for no such
     /// group, one collecting, decided or at another revision, or a member whose prompt is gone.
