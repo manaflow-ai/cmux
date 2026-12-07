@@ -87,31 +87,34 @@ enum AgentSessionWorkspace {
             let answer = AgentSessionOpenAnswer.fields(session: session, tab: live?.tab, pane: live?.pane, workspace: listed ?? live.flatMap { services.daemon(for: $0.pane).store.workspace(containing: $0.pane.handle) })
             return Task { .success(answer) }
         }
-        let windows = services.windows
-        let destination = windows.active.flatMap { windows.isIncognito(window: $0.state.id) ? nil : $0.state.id }
-            ?? windows.registry.value.mostRecentOpen()
-        // A named predecessor in this window can accept the chat without redirecting it to another window.
-        if let group, let name,
-           let row = SidebarEdits.predecessor(named: name, inGroup: group, inEach: windows.controllers.filter { $0.state.id == destination }.map(\.sidebar.model.sections)) {
-            return reuse(row, session: session, key: key, host: host, focus: focus, parent: parent, services: services)
-        }
-        // A chat its tab would refuse (or, before localHost resolves, could not bind) makes no workspace: made first, its row listed and closed again (Leo, 2026-11-05).
-        if let refusal = WorkspaceCreation.sessionTabRefusal(host: host, on: daemon, tabs: services.agentTabs) { throw ActionFailure(message: refusal) }
-        let home = services.machines.local
-        let room = destination.flatMap { windows.states[$0]?.profileID }.flatMap { home.store.profile($0)?.id }
-        let placed = expectPlacement(key.rawValue, group: group, top: top, parent: parent, window: destination, windows: windows)
-        if let destination {
-            windows.claimNew(workspaceID: key.rawValue, window: destination)
-            if let room { home.expectPinBeforeCreate(session: daemon.store.registryID, key: key, room: room) }
-        }
-        // The lineage parent before the row lists, so the row nests under its caller from its first frame, never moves under it later.
-        SidebarSessionTreeFeed.shared.recordedParents.record(parent, of: AgentSessionParents.identity(host: targetHost, session: session))
-        // A caller's `name` (`agents chat new --name`) is pinned (#56422); `defaultName` stays automatic. No group: workspace and chat show now (P4) with Cmd-N's pending row at their slot, in a window whose space lists them (never drawn elsewhere first).
-        let nameSource: WorkspaceNameSource? = name == nil ? nil : .user, tabs = services.agentTabs, machine = MachineID(daemon.machineID), shownName = name ?? defaultName ?? SidebarMapping.nextWorkspaceName(in: daemon.store, reserved: PendingWorkspaceRows.shared.reservedNames(on: machine) { services.workspace(id: $0) != nil }), membership = WindowProfiles.membership(services.machines)
-        let window = (group == nil && tabs.showsWorkspaceAtOnce(on: daemon) && AgentTabStore.hostRefusal(host, localHost: tabs.localHost, chiefHost: tabs.chiefHost, daemonIsLocal: daemon.isLocal) == nil ? destination : nil).flatMap { window in membership.flatMap { membership in daemon.store.registryID.map { membership.contains(.init(session: $0, key: key.rawValue), in: windows.controller(for: window)?.state.profileID ?? .defaultProfile) } } ?? true ? window : nil }
-        let instant = window.flatMap { window in PendingWorkspaceRows.shared.add(creating: key.rawValue, window: window, machine: machine, name: shownName, opensPage: true, slot: placed.slot, byDefault: placed.rule, unpinned: true); return tabs.showWorkspace(key, name: shownName, nameSource: nameSource, index: nil, cwd: nil, token: nil, session: (session, host, true), firstTabKeyed: true, on: daemon, repair: repair) }
-        return Task { @MainActor in
-            do {
+        let coordinator = services.agentTabs.sessionOpenCoordinator
+        return try coordinator.start(session: session, host: host, refused: ActionFailure(message: AgentSessionOpenCoordinator.busyMessage)) {
+            let windows = services.windows
+            let destination = windows.active.flatMap { windows.isIncognito(window: $0.state.id) ? nil : $0.state.id }
+                ?? windows.registry.value.mostRecentOpen()
+            // A named predecessor in this window can accept the chat without redirecting it to another window.
+            if let group, let name,
+               let row = SidebarEdits.predecessor(named: name, inGroup: group, inEach: windows.controllers.filter { $0.state.id == destination }.map(\.sidebar.model.sections)) {
+                let work = reuse(row, session: session, key: key, host: host, focus: focus, parent: parent, services: services)
+                return work
+            }
+            // A chat its tab would refuse (or, before localHost resolves, could not bind) makes no workspace: made first, its row listed and closed again (Leo, 2026-11-05).
+            if let refusal = WorkspaceCreation.sessionTabRefusal(host: host, on: daemon, tabs: services.agentTabs) { throw ActionFailure(message: refusal) }
+            let home = services.machines.local
+            let room = destination.flatMap { windows.states[$0]?.profileID }.flatMap { home.store.profile($0)?.id }
+            let placed = expectPlacement(key.rawValue, group: group, top: top, parent: parent, window: destination, windows: windows)
+            if let destination {
+                windows.claimNew(workspaceID: key.rawValue, window: destination)
+                if let room { home.expectPinBeforeCreate(session: daemon.store.registryID, key: key, room: room) }
+            }
+            // The lineage parent before the row lists, so the row nests under its caller from its first frame, never moves under it later.
+            SidebarSessionTreeFeed.shared.recordedParents.record(parent, of: AgentSessionParents.identity(host: targetHost, session: session))
+            // A caller's `name` (`agents chat new --name`) is pinned (#56422); `defaultName` stays automatic. No group: workspace and chat show now (P4) with Cmd-N's pending row at their slot, in a window whose space lists them (never drawn elsewhere first).
+            let nameSource: WorkspaceNameSource? = name == nil ? nil : .user, tabs = services.agentTabs, machine = MachineID(daemon.machineID), shownName = name ?? defaultName ?? SidebarMapping.nextWorkspaceName(in: daemon.store, reserved: PendingWorkspaceRows.shared.reservedNames(on: machine) { services.workspace(id: $0) != nil }), membership = WindowProfiles.membership(services.machines)
+            let window = (group == nil && tabs.showsWorkspaceAtOnce(on: daemon) && AgentTabStore.hostRefusal(host, localHost: tabs.localHost, chiefHost: tabs.chiefHost, daemonIsLocal: daemon.isLocal) == nil ? destination : nil).flatMap { window in membership.flatMap { membership in daemon.store.registryID.map { membership.contains(.init(session: $0, key: key.rawValue), in: windows.controller(for: window)?.state.profileID ?? .defaultProfile) } } ?? true ? window : nil }
+            let instant = window.flatMap { window in PendingWorkspaceRows.shared.add(creating: key.rawValue, window: window, machine: machine, name: shownName, opensPage: true, slot: placed.slot, byDefault: placed.rule, unpinned: true); return tabs.showWorkspace(key, name: shownName, nameSource: nameSource, index: nil, cwd: nil, token: nil, session: (session, host, true), firstTabKeyed: true, on: daemon, repair: repair) }
+            let work: ActionResultWork = Task { @MainActor in
+                do {
                 // A Chief session may be starting on a busy host. Keep one generous deadline for
                 // workspace creation and its first chat tab; abandoning the tab after the short
                 // control deadline leaves the daemon's late about:blank commit as a bare row.
@@ -154,7 +157,9 @@ enum AgentSessionWorkspace {
                 _ = windows.createFailed(key.rawValue, error)
                 logger.error("agent.openSessionWorkspace failed: \(String(describing: error), privacy: .public)")
                 return .failure(ActionWorkFailure(log: "agent.openSessionWorkspace: \(error)"))
+                }
             }
+            return work
         }
     }
 

@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentActivity
-import CmuxNextAgentLanes
+public import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextChiefPetWiring
@@ -22,19 +22,6 @@ import Observation
 
 /// Makes an agent chat tab in a pane of a daemon, in a new split on that side of it when given (``AgentTabStore/open(in:of:session:seed:newTab:spare:linked:adopt:host:idempotencyKey:split:)``).
 typealias AgentTabOpen = (PaneID, DaemonService, SplitDirection?) throws -> AgentTabPending
-
-/// A store-committed agent chat tab: its tab id (`TabModel.id`) and surface.
-struct AgentTabCreated: Sendable, Equatable {
-    var key: String
-    var surface: SurfaceID
-}
-
-/// What the store answered a session bind.
-enum AgentSessionBindOutcome: Equatable {
-    case taken
-    case conflict
-    case failed
-}
 
 extension AgentTabStore {
     func shareScreen(of key: AgentTabKey, session: String?) -> AgentPaneActionRun { guard let registry = actionRegistry, let session, let (record, _) = record(for: key), let daemon = daemon(for: key) else { return .refused(Self.screenShareUnavailable) }; let host = hostKind(record, listedHere: daemon.isLocal); let lanes = AgentLaneStore.shared; let links = lanes.links(session); let kind = host == .local ? "local" : host == .chief ? "unsupported" : daemon.isLocal ? "remote" : MachineRegistry.isCloudMachineID(daemon.machineID) ? "cloud" : "remote"; return ScreenShareAction(localMachineID: MachineRegistry.localID, showsInApp: CmuxSignInOffer.signInReasons.contains).run(registry: registry, session: session, actualSession: sessions[key] ?? record.session ?? "", machineID: daemon.machineID, kind: kind, host: record.host, hostKind: host == .local ? "local" : host == .chief ? "chief" : "remote", peer: links?.peer, registryHost: Self.registryHost(of: daemon), localSummaryCurrent: lanes.live && links != nil, unavailable: Self.screenShareUnavailable) }
@@ -230,6 +217,7 @@ final class AgentTabStore {
     /// The session each tab's page reported, ahead of the store's echo of the bind and across a
     /// web content crash or a view rebuilt after the tab was released.
     var sessions: AgentTabMap<String> = .init()
+    let sessionOpenCoordinator = AgentSessionOpenCoordinator()
     /// A tab's page now shows another acpmux session (its first, or a `chat.select` switch).
     var onTabSession: @MainActor () -> Void = {}
     var firstSessionWaits: [String: @MainActor (String) -> Void] = [:] // by tab id: a hybrid Cloud send begins its move at the first session (``CloudHybridGUIStart``)
