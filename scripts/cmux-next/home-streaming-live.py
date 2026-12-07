@@ -35,6 +35,7 @@ Usage (under `zsh -lic`, for the account gateway route):
 """
 import argparse, fcntl, glob, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 import re
+import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import home_classic  # noqa: E402
 from state_wait import wait_until  # noqa: E402
@@ -458,8 +459,19 @@ def old_pills(conversation, session):
                               "tool": {"name": "mcp__optchat__spawn", "input": {"tasks": [f"Title: {task}\n{task}."]},
                                        "output": f"- {peer}: started"}},
                              {"id": "talk:0", "kind": "talk", "text": text}])
-        brain.request("conversation-op", conversation=conversation, idempotency_key=run,
-                      op={"kind": "message.send", "client_msg_id": run, "parts": [{"type": "text", "text": text}]})
+        # The owner refuses an agent's second text within 2 s of its first (`agent_rate`, MIN_AGENT_GAP_MS):
+        # the same retry as the Chief's outbox.
+        def send():
+            try:
+                return brain.request("conversation-op", conversation=conversation, idempotency_key=run,
+                                     op={"kind": "message.send", "client_msg_id": run,
+                                         "parts": [{"type": "text", "text": text}]}) or True
+            except RuntimeError as error:
+                if "agent_rate" not in str(error):
+                    raise
+                return None
+        if not wait(send, 15, step=0.5):
+            sys.exit(f"the owner kept refusing the reply {run} (agent_rate)")
 
     now_ms = stamp * 1000
     old, new = f"turn:optchat:old:{stamp}", f"turn:optchat:new:{stamp}"
@@ -471,14 +483,20 @@ def old_pills(conversation, session):
                            "started_at": now_ms - 3_000_000 + index},
                       steps=[{"id": "thought:0", "kind": "thought", "text": "filler"}])
     reply(new, "NEW reply: starting a1902 on the new task.", "a1902", "New task pill", now_ms)
-    owner = brain.request("conversation-run", conversation=conversation, run=old)
+    try:  # A build before the fix deleted the old run whole (`unknown_run`).
+        owner = brain.request("conversation-run", conversation=conversation, run=old)
+    except RuntimeError as error:
+        owner = {"error": str(error)}
 
     def pills():
-        # Each reply's agents row is one row keyed `agent-messages:<group hash>`; the two replies are the
-        # newest ones, so both rows are on screen.
-        keys = [r.get("key", "") for r in drive("rows").get("rows", [])]
-        agents = [k for k in keys if "agent-messages:" in k]
-        return {"old": len(agents) >= 2, "new": len(agents) >= 1, "agent_rows": len(agents), "rows": keys}
+        # Row keys (URL-encoded): `part:<reply client_msg_id>:0`, then that reply's agents row
+        # `part:agent-messages:<group hash>:0` right under it.
+        keys = [urllib.parse.unquote(r.get("key", "")) for r in drive("rows").get("rows", [])]
+
+        def has(reply):
+            return any(k == f"part:{reply}:0" and i + 1 < len(keys) and keys[i + 1].startswith("part:agent-messages:")
+                       for i, k in enumerate(keys))
+        return {"old": has(old), "new": has(new), "rows": keys}
 
     def snap(name):
         rpc("debug.window_snapshot", {"path": os.path.join(opts.out, f"old-pills-{name}.png")}, timeout=10)
@@ -490,7 +508,7 @@ def old_pills(conversation, session):
     # Give a late run read a moment to bring the old pill too, then the shot.
     after = wait(lambda: (p := pills())["old"] and p, 15) or pills()
     snap("2-after-restart")
-    result = {"owner_kept_old_run_steps": [s["id"] for s in owner.get("steps", [])],
+    result = {"owner_old_run": owner.get("error") or [s["id"] for s in owner.get("steps", [])],
               "pills_before_restart": before, "pills_after_restart": after}
     json.dump(result, open(os.path.join(opts.out, "old-pills.json"), "w"), indent=1)
     print(json.dumps(result, indent=1), flush=True)
