@@ -1026,9 +1026,56 @@ fn refuse_pending_claude(store: &Path) -> Result<(), LoginError> {
 }
 
 /// Reusing an already signed-in account also needs to respect a pending approval.
-pub(crate) async fn check_claude_login_available(cli: &Cli) -> Result<(), LoginError> {
-    let _guard = CLAUDE_ACCOUNT.lock().await;
-    refuse_pending_claude(&cli.store(Agent::Claude))
+pub(crate) async fn check_login_available(cli: &Cli, agent: Agent) -> Result<(), LoginError> {
+    if agent == Agent::Claude {
+        let _guard = CLAUDE_ACCOUNT.lock().await;
+        return refuse_pending_claude(&cli.store(agent));
+    }
+    if pending(agent, &cli.store(agent)) {
+        return Err(LoginError::new(reason::BUSY, format!("{} is signing in", agent.name())));
+    }
+    Ok(())
+}
+
+pub(crate) async fn codex_status(machine: &Machine, cli: &Cli) -> Result<Value, LoginError> {
+    machine.refuse_shared()?;
+    let output = tokio::time::timeout(
+        Duration::from_secs(5),
+        cli.command(&["login", "status"], &std::env::temp_dir())
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| LoginError::new(reason::FAILED, "Codex did not answer"))?
+    .map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            LoginError::new(reason::CLI_MISSING, "Codex is not installed")
+        } else {
+            LoginError::new(reason::FAILED, "Codex could not start")
+        }
+    })?;
+    let stdout = Zeroizing::new(output.stdout);
+    let stderr = Zeroizing::new(output.stderr);
+    let has_line = |expected: &str| {
+        [&stdout, &stderr]
+            .iter()
+            .any(|bytes| String::from_utf8_lossy(bytes).lines().any(|line| line.trim() == expected))
+    };
+    let signed_in = output.status.success() && has_line("Logged in using ChatGPT");
+    let stored_key = output.status.success()
+        && [&stdout, &stderr].iter().any(|bytes| {
+            String::from_utf8_lossy(bytes)
+                .lines()
+                .any(|line| line.trim().starts_with("Logged in using an API key"))
+        });
+    if !signed_in && !stored_key && !(!output.status.success() && has_line("Not logged in")) {
+        return Err(LoginError::new(reason::FAILED, "Codex sign-in status was not recognized"));
+    }
+    Ok(serde_json::json!({
+        "signedIn": signed_in,
+        "apiKey": stored_key || cli.var("OPENAI_API_KEY").is_some(),
+    }))
 }
 
 pub(crate) async fn claude_status(machine: &Machine, cli: &Cli) -> Result<Value, LoginError> {

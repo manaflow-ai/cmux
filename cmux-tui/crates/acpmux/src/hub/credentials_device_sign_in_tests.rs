@@ -68,6 +68,9 @@ fn codex_stub(root: &Path) -> PathBuf {
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
     let body = format!(
         "#!/bin/sh\n[ \"$1\" = login ] || exit 9\n\
+         if [ \"$2\" = status ]; then \
+         if [ -s \"$CODEX_HOME/auth.json\" ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi; \
+         echo 'Not logged in' >&2; exit 1; fi\n\
          echo call >> {calls}\n\
          printf '1. Open https://auth.openai.com/codex/device \\n2. Enter this one-time code\\n   ABCD-EFGH\\n'\n\
          i=0; while [ ! -e {approve} ]; do i=$((i+1)); [ $i -gt 600 ] && exit 3; sleep 0.05; done\n\
@@ -98,7 +101,13 @@ async fn paused_and_resumed() -> (Arc<Hub>, Arc<Session>, cmux_unix_socket::Test
     let dir = cmux_unix_socket::short_test_dir("cred-device");
     std::fs::set_permissions(dir.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .unwrap();
-    let first = hub_at(dir.path());
+    let (resumed, restored) = carried_then_resumed(dir.path()).await;
+    (resumed, restored, dir)
+}
+
+/// A chat started on the owner's credential at `root`, then paused and resumed with nothing carried.
+async fn carried_then_resumed(root: &Path) -> (Arc<Hub>, Arc<Session>) {
+    let first = hub_at(root);
     let req = NewRequest {
         cwd: Some(std::env::temp_dir()),
         credential: Some(credential()),
@@ -110,8 +119,7 @@ async fn paused_and_resumed() -> (Arc<Hub>, Arc<Session>, cmux_unix_socket::Test
     first.store.flush_session(&session.id).unwrap();
     first.shutdown_all().await;
     drop(first);
-    let (resumed, restored) = resume(dir.path(), &session.id);
-    (resumed, restored, dir)
+    resume(root, &session.id)
 }
 
 fn resume(root: &Path, id: &str) -> (Arc<Hub>, Arc<Session>) {
@@ -250,5 +258,108 @@ async fn a_team_machine_is_refused_and_offered_no_sign_in() {
     .unwrap()
     .unwrap_err();
     assert_eq!(e.data.unwrap_or_default()["errorKind"], "credentials.needs_mac");
+    hub.shutdown_all().await;
+}
+
+/// The broker, end to end on one of the person's own machines: Codex signs in once there with the
+/// device code, and every later Codex chat of theirs on that machine runs on that sign-in. A second
+/// new chat and a chat moved in from the Mac with nothing carried ask for no second step, and a
+/// work machine forked from this one keeps none of the sign-in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_device_sign_in_serves_a_second_chat_and_a_moved_chat_and_a_fork_keeps_none() {
+    // The first chat, nothing carried and no sign-in here: it names the device code step.
+    let (hub, first, dir) = paused_and_resumed().await;
+    let root = dir.path();
+    let store = root.join("home/.codex");
+    let (machine, cli) = cli(root);
+    // The harness a moved Codex chat names: the unmodified `codex app-server` on this machine.
+    {
+        let mut config = hub.config.write().await;
+        let moved: crate::config::HarnessProfile = serde_json::from_value(json!({
+            "argv": [cli.program, "app-server"], "family": "codex", "kind": "acp",
+            "env": {"HOME": root.join("home"), "CODEX_HOME": &store, "OPENAI_API_KEY": ""},
+        }))
+        .unwrap();
+        config.harnesses.insert("codex-moved".into(), moved);
+    }
+    let e = tokio::time::timeout(
+        Duration::from_secs(30),
+        hub.prompt(&first, text("hi"), "test", false),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    let data = e.data.clone().unwrap_or_default();
+    assert_eq!(data["errorKind"], "auth.signed_out", "{e:?}");
+    assert_eq!(data["signIn"]["kind"], "device_code", "{e:?}");
+
+    // Before the sign-in, a chat moved in with nothing carried cannot start here either.
+    let moved_meta = |id: &str| -> SessionMeta {
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": id, "name": "moved",
+            "harness": "codex-moved", "cwd": std::env::temp_dir(), "agentSessionId": "native",
+            "status": "idle", "createdAt": 1, "updatedAt": 1,
+            "credentialConnection": "source-only-binding", "credentialWithdrawn": true,
+        }))
+        .unwrap()
+    };
+    let mut before = moved_meta("moved-before");
+    let refused = hub.prepare_move_without_credential(&mut before).await.unwrap_err();
+    assert_eq!(refused.data.unwrap()["reason"], "credentials.needed");
+
+    // The person signs in once, on this machine, with the machine's own `codex`.
+    let started = login::start(&machine, &cli, Agent::Codex, None).await.expect("started");
+    assert_eq!(started.user_code.as_deref(), Some("ABCD-EFGH"));
+    std::fs::write(root.join("approve"), "").unwrap();
+    assert!(login::finish(&started.login_id, None, None).await.expect("finished").signed_in);
+    hub.prompt(&first, text("go on"), "test", false).await.expect("the first chat runs");
+
+    // A second chat, also with nothing carried: no second step, no token handed to it.
+    hub.shutdown_all().await;
+    drop(hub);
+    let (hub, second) = carried_then_resumed(root).await;
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        hub.prompt(&second, text("second"), "test", false),
+    )
+    .await
+    .unwrap()
+    .expect("a second chat on a signed-in machine was asked to sign in again");
+    assert_eq!(launched(&second).get(OPENAI_KEY), None, "no token was handed to the second chat");
+    {
+        let mut config = hub.config.write().await;
+        let moved: crate::config::HarnessProfile = serde_json::from_value(json!({
+            "argv": [cli.program, "app-server"], "family": "codex", "kind": "acp",
+            "env": {"HOME": root.join("home"), "CODEX_HOME": &store, "OPENAI_API_KEY": ""},
+        }))
+        .unwrap();
+        config.harnesses.insert("codex-moved".into(), moved);
+    }
+
+    // A chat moved in from the Mac, its binding withdrawn: it starts on the same sign-in.
+    let mut moved = moved_meta("moved-after");
+    hub.prepare_move_without_credential(&mut moved)
+        .await
+        .expect("a moved Codex chat on a signed-in machine was asked to sign in again");
+    assert!(moved.credential_connection.is_none());
+    assert!(!moved.credential_withdrawn);
+    assert_eq!(device_steps(root), 1, "one device step for every chat on this machine");
+
+    // A work machine forked from this one: its copy of the home loses the sign-in before any
+    // command runs, and no login variable reaches it.
+    let fork = root.join("fork-home");
+    std::fs::create_dir_all(fork.join(".codex")).unwrap();
+    std::fs::copy(store.join("auth.json"), fork.join(".codex/auth.json")).unwrap();
+    let fork_store = fork.join(".codex").display().to_string();
+    let paths = crate::placement::work_vm_login::login_paths(&fork, |k| {
+        (k == "CODEX_HOME").then(|| fork_store.clone())
+    });
+    crate::placement::work_vm_login::scrub_paths(&paths).unwrap();
+    assert!(!fork.join(".codex/auth.json").exists(), "a fork kept the Codex sign-in");
+    assert!(crate::placement::run_vm_env::dropped(std::ffi::OsStr::new(
+        "CMUX_CHATGPT_ACCESS_TOKEN"
+    )));
+    // The machine that signed in still holds its own.
+    assert!(login::signed_in_at(Agent::Codex, &store));
     hub.shutdown_all().await;
 }
