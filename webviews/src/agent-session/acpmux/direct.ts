@@ -166,7 +166,7 @@ import { deliverQuestionKeyRequest, isQuestionKeyRequest } from "./question/keyR
 import { DECISION_TEXT, PERMISSION_RECORD, permissionDecision } from "./permissions/record";
 import { isNotification, typedRequest } from "./protocol/client";
 import type { AcpmuxRequestName, AcpmuxRequests } from "./protocol/generated/methods";
-import type { SessionChanged, SessionSummary } from "./protocol/generated/types";
+import type { LastReturn, SessionChanged, SessionSummary } from "./protocol/generated/types";
 import { supportsPermissionGroups, type PermissionDecision } from "./permissions/protocol";
 import { AcpmuxRpcError, supportsHandoff } from "./handoff/protocol";
 import { sessionEnforcement } from "./handoff/review";
@@ -728,7 +728,7 @@ export function firstPageCut(page: readonly { msg?: unknown }[]): boolean {
   return false;
 }
 /// Max wait for idle before backfill.
-const BACKFILL_IDLE_MS = 80;
+const BACKFILL_IDLE_MS = 80; // motion-allow: a requestIdleCallback timeout for paging, not motion
 const OLDER_PAGE_BYTES = 2 * 1024 * 1024;
 /// Non-scrolling older ask (`loadOlder` `rising` false) reads a full 1 MiB page so background
 /// backfill brings complete older turns in one round trip.
@@ -5302,6 +5302,8 @@ export class AcpmuxDirectClient {
     const seenSeq = onScreen && onScreen.sessionId === this.selectedSessionId ? onScreen.seq : undefined;
     const line = this.since;
     const cutoverSeq = visible && attending && line?.sessionId === this.selectedSessionId ? line?.seq : undefined;
+    // What the person had read when this view was asked, before a frozen page's missed rows land.
+    const readTo = selected ? this.readThrough(selected) : undefined;
     this.viewSync = this.viewSync.then(async () => {
       await this.attaching;
       const sessionId = this.selectedSessionId;
@@ -5321,6 +5323,8 @@ export class AcpmuxDirectClient {
           this.quietHiddenHole = undefined;
         return;
       }
+      // Whether the page stayed shown since the last view it told acpmux: a return to it is in place.
+      const stayed = this.shownToAcpmux.visible;
       await this.typed("_acpmux/view", {
         sessionId,
         visible,
@@ -5328,9 +5332,12 @@ export class AcpmuxDirectClient {
         ...(cutoverSeq === undefined ? {} : { cutoverSeq }),
         ...(attending ? {} : seenSeq === undefined ? {} : { seenSeq }),
       }).then(
-        () => {
+        (done) => {
           if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
             this.shownToAcpmux = { sessionId, visible, attending, cutoverSeq };
+            // A chat picked while hidden has no cursor until its attach: read it now, from the attach.
+            if (visible && attending)
+              this.takeReturn(sessionId, done?.lastReturn, stayed, readTo ?? this.readThrough(sessionId));
             // `_acpmux/lagged {reason: "hidden"}` is queued before this reply (server/view.rs), so
             // any missed events are already tracked by `gapReads` / `lagRead`.
             if (visible) {
@@ -5344,6 +5351,27 @@ export class AcpmuxDirectClient {
         () => undefined,
       );
     });
+  }
+
+  /// acpmux's answer to the person's return (`_acpmux/view` `lastReturn`, hub/seen.rs): turns ended after
+  /// `since` while they were away. The page places the line from its own rows when it shows (`markSeen`),
+  /// but a page Chromium froze while hidden has not read those turns yet at that moment, found nothing
+  /// after its cursor, and then marked them seen as they arrived: no line. acpmux's count is the one the
+  /// daemon kept while the page could not run, so a return the page drew no line for takes it. acpmux
+  /// keeps a return while anyone attends the chat: one from before what the page read (`readTo`) is old,
+  /// and a chat never read (no cursor) draws no line, as in `markSeen`.
+  private takeReturn(
+    sessionId: string,
+    back: LastReturn | null | undefined,
+    stayed: boolean,
+    readTo: number | null | undefined,
+  ): void {
+    if (!back || back.turns <= 0 || this.since?.sessionId === sessionId || !pageShown()) return;
+    if (typeof readTo !== "number" || back.since < readTo) return;
+    const { since: seq, turns } = back;
+    this.since = { sessionId, seq, turns, ...(stayed ? { inPlace: true as const } : { lands: true as const }) };
+    this.placeSince();
+    this.syncView();
   }
 
   /// Records rows truly on screen, after layout changes (not per scroll); gated on page and attention.
@@ -5411,10 +5439,15 @@ export class AcpmuxDirectClient {
   }
 
   /// Cutover = persisted cursor + rows after it. No cursor: never focused, no line.
-  private markSeen(sessionId: string, inPlace = false): void {
+  /// The seq the person read the chat through: acpmux's cursor, or past it what the page sent as seen.
+  private readThrough(sessionId: string): number | null | undefined {
     const kept = this.cursor?.sessionId === sessionId ? this.cursor.seq : undefined;
     const sent = this.sentSeen?.sessionId === sessionId ? this.sentSeen.seq : undefined;
-    const cursor = typeof kept === "number" && sent !== undefined ? Math.max(kept, sent) : kept;
+    return typeof kept === "number" && sent !== undefined ? Math.max(kept, sent) : kept;
+  }
+
+  private markSeen(sessionId: string, inPlace = false): void {
+    const cursor = this.readThrough(sessionId);
     const previousCutover = this.since?.sessionId === sessionId ? this.since.seq : undefined;
     const turns = typeof cursor === "number" ? this.rows.turnsAfter(cursor) : 0;
     if (typeof cursor === "number" && turns > 0) {
@@ -14992,7 +15025,38 @@ export class AcpmuxDirectClient {
     const keptWindow = this.chatRows.drawKept(sessionId, this.capabilities);
     const tailToDraw = fullRefreshTail ?? (onScreen ? leftTail : undefined);
     let keptThrough = keptWindow ? 0 : this.drawKeptTail(sessionId, tailToDraw);
+    let detachedPrevious = false;
+    let early: EarlyAttach | undefined;
+    const earlyToken = this.copyAttaches;
     if (keptThrough === 0 && !onScreen && !keptWindow) {
+      // Overlap leaving the previous chat and requesting `_acpmux/attach` with the host tail IPC
+      // so a tail-cache miss never stalls the daemon round trip.
+      if (previousSessionId && previousSessionId !== sessionId) {
+        this.detachInBackground(previousSessionId);
+        detachedPrevious = true;
+      }
+      if (
+        previousSessionId !== sessionId &&
+        !this.detaching.has(sessionId) &&
+        !this.chatRows.asks(this.capabilities) &&
+        this.socket?.readyState === WebSocket.OPEN
+      ) {
+        const askedRow = this.sessions.find((session) => session.sessionId === sessionId);
+        if (typeof askedRow?.peer !== "string") {
+          const watch: AttachWatch = { sessionId, seen: new Map() };
+          this.attachWatch = watch;
+          early = {
+            sessionId,
+            generation,
+            watch,
+            switchAsked: false,
+            sent: this.sendAttach(sessionId, generation, true),
+            live: [],
+          };
+          early.sent.attaching.catch(() => undefined);
+          this.earlyAttach = early;
+        }
+      }
       // A chat only another tab read: the host's tail draws it here, one in-process round trip versus
       // a daemon one. A read-ahead already out (hover before press) is waited on briefly.
       const ahead = this.readingAhead.get(sessionId);
@@ -15008,6 +15072,15 @@ export class AcpmuxDirectClient {
       // history (peerCopy.ts).
       if (keptThrough === 0) keptThrough = await this.drawPeerCopy(sessionId, generation);
       if (generation === this.selectionGeneration) this.seedListedSummary();
+      if (
+        early &&
+        (generation !== this.selectionGeneration ||
+          this.selectedSessionId !== sessionId ||
+          earlyToken !== this.copyAttaches)
+      ) {
+        this.dropEarly(early, true);
+        early = undefined;
+      }
     }
     if (keptThrough > 0 || keptWindow) {
       this.drewKeptTail = true;
@@ -15035,13 +15108,19 @@ export class AcpmuxDirectClient {
       // round trip. Only a detach of this same chat (away and back) is awaited, since acpmux runs each
       // request on its own task and a late detach would drop the new subscription. A refused detach
       // never stops the open.
-      if (previousSessionId && previousSessionId !== sessionId) this.detachInBackground(previousSessionId);
+      if (!detachedPrevious && previousSessionId && previousSessionId !== sessionId)
+        this.detachInBackground(previousSessionId);
       const detaching = this.detaching.get(sessionId);
       if (detaching) await detaching;
       else if (previousSessionId === sessionId)
         await this.typed("_acpmux/detach", { sessionId }).catch(() => undefined);
       mine = this.copyAttaches;
-      await this.attach(sessionId, generation, keptThrough);
+      if (early && mine !== earlyToken) {
+        this.dropEarly(early, true);
+        early = undefined;
+      }
+      await this.attach(sessionId, generation, keptThrough, 1, early);
+      early = undefined;
       // A reconnect's attach took over: its outcome decides.
       if (mine !== this.copyAttaches) return sessionId;
       attachedOk = true;
@@ -15059,6 +15138,7 @@ export class AcpmuxDirectClient {
       }
       throw error;
     } finally {
+      if (early && this.earlyAttach === early) this.dropEarly(early, true);
       const kept =
         attachedOk &&
         keepHold !== undefined &&

@@ -245,8 +245,13 @@ fn leave_out(_top: &Path, _relative: &Path) -> bool {
 }
 
 /// Every file under `top`, as paths from it, links not followed. `.git` is not entered.
-fn walk(top: &Path, under: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in std::fs::read_dir(top.join(under)).context("reading the folder")? {
+/// `left`: the bytes the files may still add up to; past it the walk stops at once with
+/// [`TooLarge`]. Unbounded, a chat whose folder is a huge plain tree (the home folder that is no
+/// repository) listed every file under it before the size was checked, again on each retry:
+/// a NIGHTLY, 2026-12-03, walked its whole home folder about every 10 s until a read was
+/// interrupted (`os error 4`), and never reached the cap that ends the retries.
+fn walk(top: &Path, under: &Path, found: &mut Vec<PathBuf>, left: &mut u64) -> Result<()> {
+    for entry in read_dir(&top.join(under))? {
         let entry = entry?;
         let relative = under.join(entry.file_name());
         let kind = entry.file_type()?;
@@ -255,20 +260,34 @@ fn walk(top: &Path, under: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
         }
         if kind.is_dir() {
             if entry.file_name() != ".git" {
-                walk(top, &relative, found)?;
+                walk(top, &relative, found, left)?;
             }
         } else {
+            // A file that went away since the listing is no weight; `plain` skips it too.
+            let size = entry.metadata().map_or(0, |meta| meta.len());
+            *left = left.checked_sub(size).ok_or(TooLarge)?;
             found.push(relative);
         }
     }
     Ok(())
 }
 
+/// `read_dir`, asked again when a signal interrupted it (`EINTR`), as the C library's own
+/// directory reads do.
+fn read_dir(dir: &Path) -> Result<std::fs::ReadDir> {
+    match std::fs::read_dir(dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+            std::fs::read_dir(dir).context("reading the folder")
+        }
+        read => read.context("reading the folder"),
+    }
+}
+
 /// The files of `top` a tar takes, each with whether git tracks it. In a repository: what git
 /// tracks and what is untracked and not ignored. In the home folder's repository (`top` is then
 /// the chat's folder): the same, below `top` only, and in the home folder itself only what the
 /// repository tracks. Elsewhere: every file, none tracked.
-fn listed(top: &Path, home: Option<&Path>) -> Result<Vec<(PathBuf, bool)>> {
+fn listed(top: &Path, home: Option<&Path>, max: u64) -> Result<Vec<(PathBuf, bool)>> {
     let paths = |bytes: Vec<u8>, tracked: bool| -> Vec<(PathBuf, bool)> {
         bytes
             .split(|b| *b == 0)
@@ -298,7 +317,8 @@ fn listed(top: &Path, home: Option<&Path>) -> Result<Vec<(PathBuf, bool)>> {
         return Ok(files);
     }
     let mut found = Vec::new();
-    walk(top, Path::new(""), &mut found)?;
+    let mut left = max;
+    walk(top, Path::new(""), &mut found, &mut left)?;
     Ok(found.into_iter().map(|path| (path, false)).collect())
 }
 
@@ -309,7 +329,7 @@ fn plain(cwd: &Path, max: u64, home: Option<&Path>) -> Result<PlainFolder> {
     let mut tar = tar::Builder::new(Vec::new());
     tar.follow_symlinks(false);
     let mut total = 0u64;
-    for (relative, tracked) in listed(&top, home)? {
+    for (relative, tracked) in listed(&top, home, max)? {
         if !tracked && leave_out(&top, &relative) {
             continue;
         }
