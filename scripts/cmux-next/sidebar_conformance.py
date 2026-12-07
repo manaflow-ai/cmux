@@ -135,6 +135,9 @@ class Sidebar:
         return self.arm.call(method, params or {}, timeout=timeout)
 
     def act(self, action, target=None, focus=False, **args):
+        """A catalog action. `target`: a workspace id (sent as `workspace:<id>`) or a full target (`workspace-group:<id>`)."""
+        if target and ":" not in target:
+            target = f"workspace:{target}"
         return self.arm.act(action, target=target, focus=focus, **args)
 
     def setting(self, path, value):
@@ -345,11 +348,11 @@ class Sidebar:
             S("group_create", f"move_into_group_{index}", lambda ref=ref: self.act("moveWorkspaceToGroup", target=ref, group=group))
         S("group_edit", "rename", lambda: self.act("workspaceGroup.rename", target=group, name="conf renamed"),
           self.want(group, "name", "conf renamed", part="group_fields"))
-        S("group_edit", "color_red", lambda: self.act("workspaceGroup.color.red", target=group))
-        S("group_edit", "clear_color", lambda: self.act("workspaceGroup.clearColor", target=group))
+        S("group_edit", "color_red", lambda: self.act("workspaceGroup.color.red", target=f"workspace-group:{group}"))
+        S("group_edit", "clear_color", lambda: self.act("workspaceGroup.clearColor", target=f"workspace-group:{group}"))
         S("group_header", "member_ticks_open", lambda: self.call("debug.scale_fixture", {"tick": 30}))
         S("group_header", "member_unread_open", lambda: self.act("palette.markWorkspaceUnread", target=far))
-        S("group_fold", "collapse", lambda: self.act("workspaceGroup.collapse", target=group), lambda: [None if self.row(group).get("collapsed") else "the group's header row is not collapsed"])
+        S("group_fold", "collapse", lambda: self.act("workspaceGroup.collapse", target=f"workspace-group:{group}"), lambda: [None if self.row(group).get("collapsed") else "the group's header row is not collapsed"])
         S("group_header", "member_ticks_collapsed", lambda: self.call("debug.scale_fixture", {"tick": 30}))
         S("group_header", "member_rename_collapsed", lambda: self.act("renameWorkspace", target=far, name="conf in folded group"))
         for key, values in (("sidebar.groupHeader.memberCount", (False, True)), ("sidebar.groupHeader.unreadCount", (False, True)),
@@ -359,21 +362,21 @@ class Sidebar:
                 S("group_header", f"{key.split('.')[-1]}_{value}", lambda key=key, value=value: self.setting(key, value))
         S("reveal", "reveal_far_in_folded_group", lambda: self.act("sidebar.revealWorkspace", target=far),
           lambda: [None if self.row(far).get("view") else "the revealed row has no view"])
-        S("group_fold", "collapse_again", lambda: self.act("workspaceGroup.collapse", target=group))
-        S("group_fold", "expand", lambda: self.act("workspaceGroup.expand", target=group), lambda: [None if not self.row(group).get("collapsed") else "the group's header row is still collapsed"])
+        S("group_fold", "collapse_again", lambda: self.act("workspaceGroup.collapse", target=f"workspace-group:{group}"))
+        S("group_fold", "expand", lambda: self.act("workspaceGroup.expand", target=f"workspace-group:{group}"), lambda: [None if not self.row(group).get("collapsed") else "the group's header row is still collapsed"])
         S("group_fold", "collapse_all", lambda: self.act("workspaceGroup.collapseAll", focus=True))
         S("group_fold", "expand_all", lambda: self.act("workspaceGroup.expandAll", focus=True))
-        S("group_ops", "pin", lambda: self.act("workspaceGroup.togglePin", target=group))
-        S("group_ops", "unpin", lambda: self.act("workspaceGroup.togglePin", target=group))
-        S("group_ops", "archive", lambda: self.act("workspaceGroup.toggleArchive", target=group))
-        S("group_ops", "unarchive", lambda: self.act("workspaceGroup.toggleArchive", target=group))
-        S("group_ops", "move_down", lambda: self.act("workspaceGroup.moveDown", target=group))
-        S("group_ops", "move_to_top", lambda: self.act("workspaceGroup.moveToTop", target=group))
-        S("group_ops", "sort_by_name", lambda: self.act("workspaceGroup.sortByName", target=group))
+        S("group_ops", "pin", lambda: self.act("workspaceGroup.togglePin", target=f"workspace-group:{group}"))
+        S("group_ops", "unpin", lambda: self.act("workspaceGroup.togglePin", target=f"workspace-group:{group}"))
+        S("group_ops", "archive", lambda: self.act("workspaceGroup.toggleArchive", target=f"workspace-group:{group}"))
+        S("group_ops", "unarchive", lambda: self.act("workspaceGroup.toggleArchive", target=f"workspace-group:{group}"))
+        S("group_ops", "move_down", lambda: self.act("workspaceGroup.moveDown", target=f"workspace-group:{group}"))
+        S("group_ops", "move_to_top", lambda: self.act("workspaceGroup.moveToTop", target=f"workspace-group:{group}"))
+        S("group_ops", "sort_by_name", lambda: self.act("workspaceGroup.sortByName", target=f"workspace-group:{group}"))
         if members:
             S("reorder", "remove_from_group", lambda: self.act("removeWorkspaceFromGroup", target=members[0]))
         self.run_drag(group)
-        S("group_ops", "ungroup", lambda: self.act("workspaceGroup.ungroup", target=group))
+        S("group_ops", "ungroup", lambda: self.act("workspaceGroup.ungroup", target=f"workspace-group:{group}"))
 
     def run_settings(self):
         S, bench = self.scenario, self.arm.bench_ws
