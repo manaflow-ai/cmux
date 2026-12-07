@@ -14,19 +14,27 @@ struct SidebarGroupLine: Equatable {
     /// A group with no color: `frame` is its block, the header and its members (`SidebarNoColorGroupLook`), not a rail.
     var isBlock = false
     /// A block's members' rail (list coordinates): the rail a colored group draws over the same rows, at the same x, top
-    /// and width, drawn inside the block in a neutral color (Lawrence 2026-11-17: the host-made "Chief's workspaces", a
+    /// and width, drawn as a view of its own (``blockRailLine``) in a neutral color (Lawrence 2026-11-17: the host-made "Chief's workspaces", a
     /// group with no color, had no left rail). Nil for a rail line (its `frame` is the rail) and a collapsed group.
     var rail: CGRect?
 
-    /// `rail` in the line view's own coordinates (its `frame`'s origin at zero).
-    var localRail: CGRect? { rail?.offsetBy(dx: -frame.minX, dy: -frame.minY) }
+    /// A block's members' rail (`rail`) as a line of its own, in list coordinates: drawn as a colored group's rail is,
+    /// over the rows (`SidebarGroupLineViews.place`), while the block goes under them. Nil for any other line.
+    var blockRailLine: SidebarGroupLine? {
+        guard isBlock, let rail else { return nil }
+        return SidebarGroupLine(group: group, frame: rail, color: color, background: background, level: level)
+    }
+
+    /// The line draws over its rows' fills: a rail, inside their pill edge. A block or card goes under them, and a
+    /// tree's guide (`SidebarGroupBackgroundStyle.tree`) stays among them.
+    var drawsOverRows: Bool { !isBlock && background != .tree }
 
     /// How much of its color a rail at `level` draws: 1 at the top, then less per level.
     static func opacity(level: Int) -> CGFloat { max(0.35, 1 - 0.2 * CGFloat(level)) }
 }
 
 // The members' line (the Chrome tab group line): ONE view per open group
-// under the rows (SidebarGroupLineViews), from under the header bar to the
+// (SidebarGroupLineViews), over its rows' fills, from under the header bar to the
 // end of the last member row. Per-row pieces left gaps at the row spacing and
 // under the header (cx-qno.17 proof), so the line is drawn per group.
 extension SidebarListViewComponents {

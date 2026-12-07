@@ -47,19 +47,19 @@ import AppKit
         guard rows.count > 1 else { return rows.first.map { rowView(list, $0) } }
         let container = SidebarLiftBlockView(frame: NSRect(origin: .zero, size: block.size))
         // The group's members' line rides on the card as in the list (cx-qno.17): the list's own line view, the same
-        // shape and color, painted in the scope the card lands in. A block goes under the rows, a rail over their
-        // fills, inside the pill edge they share with the header (`SidebarGroupLineViews.place`).
-        let lineViews = lines(list, rows).map { line in
+        // shape and color, painted in the scope the card lands in. A block goes under the rows, a rail (a block's too) over
+        // their fills, inside the pill edge they share with the header (`SidebarGroupLine.drawsOverRows`).
+        let shown = lines(list, rows).flatMap { [$0] + ($0.blockRailLine.map { [$0] } ?? []) }
+        let lineViews = shown.map { line in
             let view = GroupLineView()
             view.frame = line.frame.offsetBy(dx: -block.minX, dy: -block.minY)
             view.isBlock = line.isBlock
-            view.rail = line.localRail
             view.color = line.color
             view.background = line.background
             view.strength = SidebarGroupLine.opacity(level: line.level)
-            return view
+            return (view, line.drawsOverRows)
         }
-        for view in lineViews where view.isBlock { container.addSubview(view) }
+        for (view, over) in lineViews where !over { container.addSubview(view) }
         for row in rows {
             let view = rowView(list, row)
             let rowFrame = list.frame(for: row)
@@ -67,7 +67,7 @@ import AppKit
             view.autoresizingMask = [.width]
             container.addSubview(view)
         }
-        for view in lineViews where !view.isBlock { container.addSubview(view) }
+        for (view, over) in lineViews where over { container.addSubview(view) }
         return container
     }
 
