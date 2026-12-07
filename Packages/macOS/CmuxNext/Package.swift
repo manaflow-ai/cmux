@@ -2897,10 +2897,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         // Browser tab hibernation policy (Memory Saver): which hidden pages freeze or are
         // discarded and when, from facts the App's BrowserHibernation coordinator feeds it
-        // (plans/cmux-next/tab-lifecycle.md). Pure values; no engine, no I/O.
+        // (plans/cmux-next/tab-lifecycle.md). The rules are Rust's (cmux-tab-discard over the app FFI); no engine, no I/O.
         .target(
             name: "CmuxNextHibernation",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CCmuxAppFFI",
                 "CmuxNextBridge",
                 "CmuxNextBrowserCore",
                 "CmuxNextCompat",

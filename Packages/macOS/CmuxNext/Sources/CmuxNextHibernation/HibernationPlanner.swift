@@ -1,14 +1,16 @@
+internal import CCmuxLayoutReducerFFI
 package import CmuxNextCompat
 package import CmuxNextSettings
 import Foundation
 
 /// Which hidden pages hibernate now, and when to look again
 /// (plans/cmux-next/tab-lifecycle.md). Pure: the App feeds it facts and a
-/// clock reading; `BrowserHibernation` performs the result.
+/// clock reading; `BrowserHibernation` performs the result. The rules are Rust's, the one copy
+/// (`cmux-tab-discard`, ops `tab_discard_*` over the app FFI): this side adds only the agent-opened split.
 package struct HibernationPlanner {
     package init() {}
     /// One hidden page that could hibernate.
-    package struct Candidate: Hashable {
+    package struct Candidate: Hashable, Encodable {
         package var key: String
         /// Seconds since the page was last visible.
         package var hiddenFor: Double
@@ -134,52 +136,22 @@ package struct HibernationPlanner {
         package var exemptions: [String: Exemption] = [:]
     }
 
-    /// Seconds hidden before a page hibernates; nil means never.
+    /// Seconds hidden before a page hibernates; nil means never (Rust `tab_discard_threshold`).
     package static func threshold(_ setting: BrowserHibernationSetting, pressure: MemoryPressureLevel) -> Double? {
-        guard let minutes = setting.hiddenMinutes else { return nil }
-        switch pressure {
-        case .normal: return minutes * 60
-        case .warning: return setting.mode == .aggressive ? 0 : min(minutes, 10) * 60
-        case .critical: return 0
-        }
+        rust("tab_discard_threshold", Request(setting, pressure: pressure), as: Seconds.self)?.seconds
     }
 
+    /// Why `candidate` never hibernates by the timeout or pressure (Rust `tab_discard_exemption`).
     package static func exemption(_ candidate: Candidate, setting: BrowserHibernationSetting) -> Exemption? {
-        if !setting.isEnabled { return .disabled }
-        if !candidate.canRestore { return .unsupported }
-        if candidate.hasAgentLease { return .agentLease }
-        if candidate.isDownloading { return .downloading }
-        if candidate.showsFormSubmission { return .formSubmission }
-        if candidate.hasDevTools { return .devTools }
-        if candidate.isCapturing { return .capturing }
-        if candidate.isPinned, !setting.includesPinnedTabs { return .pinned }
-        if setting.excludes(host: candidate.host) { return .excluded }
-        return nil
+        rust("tab_discard_exemption", Request(setting, candidate: candidate), as: Kept.self)?.exemption.flatMap(Exemption.init(rawValue:))
     }
 
-    /// Which hidden pages freeze now, and when the next one will: after
-    /// `freezeSeconds` hidden, whatever the hibernation mode, except pinned
-    /// tabs (unless they hibernate too), excluded hosts, open DevTools and capture.
+    /// Which hidden pages freeze now, and when the next one will: after `freezeSeconds` hidden, whatever
+    /// the hibernation mode, except pinned tabs (unless they hibernate too), excluded hosts, open DevTools,
+    /// capture and an agent's lease (Rust `tab_discard_freeze_plan`).
     package static func freezePlan(_ setting: BrowserHibernationSetting, candidates: [Candidate]) -> Plan {
-        var plan = Plan()
-        guard let threshold = setting.freezeSeconds else { return plan }
-        for candidate in candidates {
-            if candidate.hasDevTools || candidate.isCapturing || candidate.hasAgentLease || setting.excludes(host: candidate.host)
-                || (candidate.isPinned && !setting.includesPinnedTabs) { continue }
-            let remaining = threshold - candidate.hiddenFor
-            if remaining <= 0 {
-                plan.due.append(candidate.key)
-            } else {
-                plan.nextCheck = min(plan.nextCheck ?? remaining, remaining)
-            }
-        }
-        return plan
+        rust("tab_discard_freeze_plan", Request(setting, candidates: candidates), as: Reply.self)?.plan ?? Plan()
     }
-
-    /// The share of the timeout each doubling of recent focus buys: at the 30 minute default a
-    /// tab shown 15 times in the last hour (4 doublings) hibernates 20 minutes later than one
-    /// never shown. A share, not a fixed time, so a short timeout stays short.
-    package static let focusCreditPerDoubling: Double = 1.0 / 6
 
     /// Minutes a page an agent opened stays loaded while hidden and idle when `browser.hibernation` is not
     /// written (an agent's call or lease restarts its clock; the person's shows count as focus credit).
@@ -193,22 +165,8 @@ package struct HibernationPlanner {
         agents.mode = .minutes(min(setting.hiddenMinutes ?? agentPageMinutes, agentPageMinutes))
         return agents
     }
-    /// Seconds a page's memory counts as extra idleness under memory pressure: one minute per
-    /// 100 MB, at most 10. Without pressure memory is not scarce, so it does not count.
-    package static func memoryCredit(_ bytes: UInt64?) -> Double {
-        guard let bytes else { return 0 }
-        return min(Double(bytes) / Double(100 << 20), 10) * 60
-    }
 
-    /// How idle a page counts as: seconds hidden, plus its memory under pressure, less its
-    /// recent focus (a share of `timeout`, the seconds before a page is due). Larger is less valuable: it hibernates first and sooner.
-    package static func idleness(_ candidate: Candidate, pressure: MemoryPressureLevel, timeout: Double) -> Double {
-        let focus = log2(1 + Double(min(max(candidate.recentFocusCount, 0), 63))) * focusCreditPerDoubling * timeout
-        let memory = pressure == .normal ? 0 : memoryCredit(candidate.memoryBytes)
-        return candidate.hiddenFor + memory - focus
-    }
-
-    /// The pages to hibernate now, least valuable first, and when to look again.
+    /// The pages to hibernate now, least valuable first, and when to look again (Rust `tab_discard_plan`).
     ///
     /// A page is due once its idleness reaches the timeout (`browser.hibernation`; 10 minutes at
     /// most under pressure). Under memory pressure, when no page is due, the least valuable page
@@ -220,58 +178,90 @@ package struct HibernationPlanner {
     /// (`Candidate.agentOpened`) still goes after `agentPageMinutes` (`agentPageSetting`), on the same
     /// ranking, pace and exemptions: it stays in the strip and restores when shown.
     package static func plan(_ setting: BrowserHibernationSetting, pressure: MemoryPressureLevel, candidates: [Candidate]) -> Plan {
-        var plan = Plan()
-        if setting.isEnabled, !setting.discardsAutomatically {
-            let agents = candidates.filter(\.agentOpened)
-            if !agents.isEmpty { plan = self.plan(agentPageSetting(setting), pressure: pressure, candidates: agents) }
-            for candidate in candidates where !candidate.agentOpened {
-                plan.exemptions[candidate.key] = exemption(candidate, setting: setting) ?? .keepsState
-            }
-            return plan
+        guard setting.isEnabled, !setting.discardsAutomatically, candidates.contains(where: \.agentOpened) else {
+            return rustPlan(setting, pressure: pressure, candidates: candidates)
         }
-        guard let threshold = threshold(setting, pressure: pressure == .critical ? .warning : pressure) else {
-            for candidate in candidates { plan.exemptions[candidate.key] = .disabled }
-            return plan
-        }
-        let pace = Pace.at(pressure)
-        var ranked: [(key: String, idleness: Double, hiddenFor: Double, kept: Bool)] = []
-        for candidate in candidates {
-            if let exemption = exemption(candidate, setting: setting) {
-                plan.exemptions[candidate.key] = exemption
-                continue
-            }
-            // Only memory pressure takes a page that may show notifications (Chrome: urgent discards only).
-            if candidate.allowsNotifications, pressure == .normal {
-                plan.exemptions[candidate.key] = .notifications
-                continue
-            }
-            ranked.append((candidate.key, idleness(candidate, pressure: pressure, timeout: threshold), candidate.hiddenFor,
-                           pressure != .normal && candidate.recentlyKept))
-        }
-        ranked.sort {
-            if $0.kept != $1.kept { return !$0.kept }
-            return $0.idleness != $1.idleness ? $0.idleness > $1.idleness : $0.key < $1.key
-        }
-        // A page the person just left never goes, whatever its memory or the mode.
-        let oldEnough = ranked.filter { $0.hiddenFor >= pace.minimumHidden }
-        // Pages the probe just kept come last: only when no other page can go.
-        let fresh = oldEnough.filter { !$0.kept }
-        var due = fresh.filter { $0.idleness >= threshold }
-        if due.isEmpty, pressure != .normal { due = fresh }
-        if due.isEmpty { due = oldEnough.filter { $0.idleness >= threshold } }
-        if due.isEmpty, pressure != .normal { due = oldEnough }
-        plan.due = due.prefix(pace.perPass).map(\.key)
-        if due.count > plan.due.count || (pressure != .normal && !plan.due.isEmpty) {
-            plan.nextCheck = pace.interval
-        }
-        let dueKeys = Set(due.map(\.key))
-        for page in ranked where !dueKeys.contains(page.key) {
-            let young = pace.minimumHidden - page.hiddenFor
-            var wait = max(threshold - page.idleness, young)
-            // Under pressure any page old enough is relief: look again once this one is.
-            if pressure != .normal { wait = min(wait, max(young, pace.interval)) }
-            plan.nextCheck = min(plan.nextCheck ?? .infinity, max(wait, 0.001))
-        }
+        var plan = rustPlan(agentPageSetting(setting), pressure: pressure, candidates: candidates.filter(\.agentOpened))
+        plan.exemptions.merge(rustPlan(setting, pressure: pressure, candidates: candidates.filter { !$0.agentOpened }).exemptions) { $1 }
         return plan
+    }
+
+    private static func rustPlan(_ setting: BrowserHibernationSetting, pressure: MemoryPressureLevel, candidates: [Candidate]) -> Plan {
+        rust("tab_discard_plan", Request(setting, pressure: pressure, candidates: candidates), as: Reply.self)?.plan ?? Plan()
+    }
+
+    /// A `tab_discard_*` request: the setting in Rust's snake_case shape, and what the op reads of the rest.
+    private struct Request: Encodable {
+        var setting: BrowserHibernationSetting
+        var pressure: MemoryPressureLevel = .normal
+        var candidates: [Candidate]?
+        var candidate: Candidate?
+
+        init(_ setting: BrowserHibernationSetting, pressure: MemoryPressureLevel = .normal, candidates: [Candidate]? = nil,
+             candidate: Candidate? = nil) {
+            self.setting = setting
+            self.pressure = pressure
+            self.candidates = candidates
+            self.candidate = candidate
+        }
+
+        private enum Keys: String, CodingKey {
+            case setting, pressure, candidates, candidate, mode, exclusions
+            case includesPinnedTabs = "includes_pinned_tabs", freezeSeconds = "freeze_seconds"
+            case discardsAutomatically = "discards_automatically"
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var root = encoder.container(keyedBy: Keys.self)
+            var wire = root.nestedContainer(keyedBy: Keys.self, forKey: .setting)
+            switch setting.mode {
+            case .off: try wire.encode("off", forKey: .mode)
+            case .moderate: try wire.encode("moderate", forKey: .mode)
+            case .aggressive: try wire.encode("aggressive", forKey: .mode)
+            case .minutes(let minutes): try wire.encode(minutes, forKey: .mode)
+            }
+            try wire.encode(setting.exclusions, forKey: .exclusions)
+            try wire.encode(setting.includesPinnedTabs, forKey: .includesPinnedTabs)
+            try wire.encode(setting.freezeSeconds, forKey: .freezeSeconds)  // null: never freeze
+            try wire.encode(setting.discardsAutomatically, forKey: .discardsAutomatically)
+            try root.encode(pressure, forKey: .pressure)
+            try root.encodeIfPresent(candidates, forKey: .candidates)
+            try root.encodeIfPresent(candidate, forKey: .candidate)
+        }
+    }
+
+    private struct Reply: Decodable {
+        var due: [String]
+        var nextCheck: Double?
+        var exemptions: [String: String]
+        private enum CodingKeys: String, CodingKey { case due, nextCheck = "next_check", exemptions }
+        var plan: Plan { Plan(due: due, nextCheck: nextCheck, exemptions: exemptions.compactMapValues(Exemption.init(rawValue:))) }
+    }
+
+    private struct Seconds: Decodable { var seconds: Double? }
+    private struct Kept: Decodable { var exemption: String? }
+
+    /// One `cmux_layout_reducer_json` call; nil when it fails (nothing hibernates, nothing freezes).
+    private static func rust<T: Decodable>(_ operation: String, _ request: Request, as type: T.Type) -> T? {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase  // Candidate's fields; Request names its own keys
+        guard let data = try? encoder.encode(request) else { return nil }
+        var capacity = 4096 + (request.candidates?.count ?? 0) * 128
+        for _ in 0..<2 {
+            var output = [UInt8](repeating: 0, count: capacity)
+            var length = 0
+            let code: Int32 = data.withUnsafeBytes { bytes in
+                operation.withCString { op in
+                    output.withUnsafeMutableBytes { buffer in
+                        cmux_layout_reducer_json(bytes.bindMemory(to: UInt8.self).baseAddress, data.count, op,
+                                                 buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &length)
+                    }
+                }
+            }
+            if code == CMUX_LAYOUT_REDUCER_ERR_BUFFER, length > capacity { capacity = length; continue }
+            guard code == CMUX_LAYOUT_REDUCER_OK, length <= capacity else { return nil }
+            return try? JSONDecoder().decode(type, from: Data(output.prefix(length)))
+        }
+        return nil
     }
 }
