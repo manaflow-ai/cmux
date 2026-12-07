@@ -1,10 +1,11 @@
 import CmuxMobileTransport
+import CmuxSurfaceLatency
 import Foundation
 
 /// Reads artifacts from the Mac over the link's `file-preview` service (PROTOCOL.md):
 /// one channel per file, opened with `{"path": <absolute path>}`, a size header then data frames
-/// until the Mac closes it with `eof`. The Mac confines reads to workspace
-/// roots and refuses folders, so folders and paths outside a root explain why.
+/// until the Mac closes it with `eof`. The phone limits no path of its own (T45, Aziz: "Everything
+/// should be allowed by default."): the Mac decides each read, and its refusal shows as it comes.
 /// A file of any size opens: its bytes go to a local copy in the temporary
 /// folder as they arrive, and the preview reads that copy.
 public struct LinkFileArtifactSource: ArtifactSource {
@@ -65,7 +66,24 @@ public struct LinkFileArtifactSource: ArtifactSource {
     /// another viewer is using. Only a completed part file is published to its URL.
     static func read(path: String, over link: any MacLink, macName: String, for artifact: TerminalArtifact,
                      capacity: PreviewStorage.Capacity = PreviewStorage.availableCapacity,
-                     store: PreviewFileStore = .shared) async throws -> ManagedPreviewFile {
+                     store: PreviewFileStore = .shared,
+                     latency: SurfaceLatencyReporter = .shared) async throws -> ManagedPreviewFile {
+        // The `download` latency surface (OBSERVABILITY.md): the whole read, from opening the
+        // `file-preview` channel to the finished local copy, with its bytes when it succeeded.
+        let token = latency.begin()
+        do {
+            let (file, bytes) = try await fetch(path: path, over: link, macName: macName, for: artifact, capacity: capacity, store: store)
+            latency.finish(token, surface: .download, op: "file_preview", outcome: .ok, bytes: Int(clamping: bytes))
+            return file
+        } catch {
+            // A cancelled preview is a person's choice, not the link's.
+            if let outcome = LatencyOutcome.of(error) { latency.finish(token, surface: .download, op: "file_preview", outcome: outcome) }
+            throw error
+        }
+    }
+
+    private static func fetch(path: String, over link: any MacLink, macName: String, for artifact: TerminalArtifact,
+                              capacity: PreviewStorage.Capacity, store: PreviewFileStore) async throws -> (ManagedPreviewFile, Int64) {
         let file = try store.make(name: ArtifactLocalCopy.safeName(artifact.name,
             defaultExtension: artifact.kind == .video ? "mp4" : nil))
         // Keep the owner registered across awaits, including cancellation/failure.
@@ -80,10 +98,11 @@ public struct LinkFileArtifactSource: ArtifactSource {
         } catch let error as LinkError {
             throw Self.unavailable(error, path: path, macName: macName)
         }
+        var downloaded: Int64 = 0
         try await withTaskCancellationHandler {
             do {
                 let size = try await previewSize(channel, path: path, macName: macName)
-                _ = try await download(channel, to: part, path: path, macName: macName, expectedSize: size, capacity: capacity)
+                downloaded = try await download(channel, to: part, path: path, macName: macName, expectedSize: size, capacity: capacity)
                 try FileManager.default.moveItem(at: part, to: url)
             } catch {
                 await channel.close(code: "cancelled", reason: "preview ended")
@@ -92,7 +111,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
         } onCancel: {
             Task { await channel.close(code: "cancelled", reason: "preview cancelled") }
         }
-        return file
+        return (file, downloaded)
     }
 
     static func previewSize(_ channel: any LinkChannel, path: String, macName: String) async throws -> Int64 {
@@ -189,19 +208,10 @@ public struct LinkFileArtifactSource: ArtifactSource {
         var value: Bool { lock.withLock { fired } }
     }
 
-    /// Where the person shares a folder: a workspace open on the Mac in that folder, or the Mac's
-    /// Chat Folders setting (cmux-mobile-host's file roots and the Mac's workspace folders).
-    static let shareHint = "Open a workspace in that folder on the Mac, or add it in Settings › General › Chats › Chat Folders."
-
     static func unavailable(_ error: LinkError, path: String, macName: String) -> ArtifactUnavailable {
         let name = (path as NSString).lastPathComponent
         return switch error.code {
         case "not_found": ArtifactUnavailable("\(name) isn't on \(macName) anymore.")
-        case "forbidden" where error.message.contains("no workspace roots"):
-            // cmux-mobile-host shares no folder at all (CMUX_MOBILE_FILE_ROOTS empty).
-            // The Mac shares its Chat Folders (Settings › Chats): say where to add one.
-            ArtifactUnavailable("\(macName) isn't sharing folders with this phone. \(Self.shareHint)")
-        case "forbidden": ArtifactUnavailable("\(name) is outside the folders \(macName) shares with this phone. \(Self.shareHint)")
         case "bad_request": ArtifactUnavailable("\(name) isn't a regular file.")
         case "unknown_service": ArtifactUnavailable("Update cmux on \(macName) to preview this file.")
         default: ArtifactUnavailable(error.message.isEmpty ? "Couldn't read \(name) from \(macName)." : error.message)

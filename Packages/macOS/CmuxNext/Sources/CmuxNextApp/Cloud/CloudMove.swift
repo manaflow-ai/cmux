@@ -96,7 +96,7 @@ struct CloudMove {
         }
         // An unresolved move finishes on the machine it started on.
         if let machineID = left?.machineID, invocation["machine"] == nil { invocation.arguments["machine"] = .string(machineID) }
-        let cli = CloudMoveCLI(binary: binary, timeout: services.cloud.move.timeout)
+        let cli = CloudMoveCLI(binary: binary, timeout: services.cloud.move.timeout); if invocation["machine"] == nil { CloudStartChat.warmSpare(services) } // a create comes next and claims the spare: warmed now, as a start warms before its create, so the platform resumes it beside this move's folder read and create, not after the claim (machine stage 15.7-20.4 s, 2026-12-04)
         perform(tab: tab, invocation: invocation, session: session) { [invocation] progress in
             try await Self.updatingFirst(invocation) { invocation in
                 try await run(tab: tab, in: pane, record: record, session: session, cli: cli, invocation: invocation, progress: progress)
@@ -365,6 +365,7 @@ struct CloudMove {
         // No machine named: a new one, never one of the person's others (an old paused one may run an image the
         // carrier refuses, 409 cloud.carrier.image_unsupported, and its resume alone takes about 70 s).
         progress?.reaching(nil)
+        try CloudService.refuseV1Chat() // Cloud v1 is off: Cloud is cloud-ts (2026-12-04)
         let created: CloudMachineSession
         do {
             created = try await services.cloud.createMachine(name: nil, startedByPerson: invocation.origin == .user, askedBy: invocation.callerAgentSession,

@@ -6,7 +6,7 @@ import CmuxTheme
 import Foundation
 import Testing
 
-/// The `sidebar.groupLineLayout` gallery (Leo 2026-10-23, "WTF HAPPENED TO FOLLOWING CHROME"): the real sidebar list
+/// The `sidebar.groupLineLayout` gallery (Leo 2026-10-23, "What happened to following chrome"): the real sidebar list
 /// drawn offscreen in each layout, light and dark (Soft Blue), with an open group (a member selected), a subgroup and a
 /// collapsed group. Written as PNGs under `group-line-gallery/` in the package and bundled to `group-line-gallery.tar`
 /// for `cmux-ci run --artifact`. Runs only with `CMUX_TEST_REQUIRE_GUI=1`.
