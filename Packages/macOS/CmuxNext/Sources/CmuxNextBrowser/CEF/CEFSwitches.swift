@@ -144,6 +144,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // app's energy with 20 hidden tabs from about 0.24 to 4 mW (msg 2654).
         result.append("disable-stack-profiler")
         result.append(Self.persistentHistogramsOff)
+        // Cookies and passwords stay under the "v10" key every earlier build wrote (CEFSafeStorageKeyTag).
+        result.append(CEFSafeStorageKeyTag.userDataDirProtectionOff)
         // The PartitionAlloc memory reclaimer woke the app's main thread every 4 s at idle (its UI
         // thread; each delayed task there is a pump wake), here and in each renderer; an idle app
         // frees almost nothing for it to return between passes. (Chromium 154's disk-space poll,

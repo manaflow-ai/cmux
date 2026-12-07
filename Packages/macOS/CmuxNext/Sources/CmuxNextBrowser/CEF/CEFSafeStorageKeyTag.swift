@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CommonCrypto
 import Foundation
 import os
@@ -70,39 +71,48 @@ nonisolated enum CEFKeyTagMigration {
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cef.key-tag")
 
-    /// Runs ``run(root:password:fileManager:)`` with cmux's own item's password when Chromium will use that item
+    /// The keychain step before `CefInitialize`: ``CEFKeychainMigration/prepare(item:profileRoot:keychain:fileManager:)``,
+    /// then ``runIfNeeded(item:outcome:root:keychain:)``.
+    static func prepareKeychain(item: CEFKeychainItem, root: URL, keychain: any CEFKeychainAccess) -> CEFKeychainMigration.Outcome {
+        let outcome = CEFKeychainMigration.prepare(item: item, profileRoot: root, keychain: keychain)
+        runIfNeeded(item: item, outcome: outcome, root: root, keychain: keychain)
+        return outcome
+    }
+
+    /// Runs ``run(root:password:)`` with cmux's own item's password when Chromium will use that item
     /// (`outcome` of ``CEFKeychainMigration``); nil when it did not run.
     @discardableResult
     static func runIfNeeded(item: CEFKeychainItem, outcome: CEFKeychainMigration.Outcome, root: URL,
-                            keychain: any CEFKeychainAccess, fileManager: FileManager = .default) -> Outcome? {
+                            keychain: any CEFKeychainAccess) -> Outcome? {
         switch outcome {
         case .ownItemExists, .copiedSharedKey: break
         case .noKeychain, .freshProfile, .sharedKeyNotReadable, .addFailed: return nil
         }
-        if fileManager.fileExists(atPath: root.appending(path: markerName).path) { return .done }
+        if FileManager.checked.fileExists(atPath: root.appending(path: markerName).path) { return .done }
         guard var password = keychain.readWithoutUI(service: item.service, account: item.account), !password.isEmpty else {
             return nil
         }
         defer { password.resetBytes(in: 0 ..< password.count) }
-        let result = run(root: root, password: password, fileManager: fileManager)
+        let result = run(root: root, password: password)
         logger.notice("key tag: \(String(describing: result), privacy: .public)")
         return result
     }
 
-    static func run(root: URL, password: Data, fileManager: FileManager = .default) -> Outcome {
+    static func run(root: URL, password: Data) -> Outcome {
+        let files = FileManager.checked
         let marker = root.appending(path: markerName)
-        if fileManager.fileExists(atPath: marker.path) { return .done }
-        guard CEFKeychainMigration.hasProfile(root: root, fileManager: fileManager) else { return .freshProfile }
+        if files.fileExists(atPath: marker.path) { return .done }
+        guard files.fileExists(atPath: root.appending(path: "Local State").path) else { return .freshProfile }
         let from = deriveKey(password, salt: CEFSafeStorageKeyTag.userDataDirSalt)
         let to = deriveKey(password, salt: CEFSafeStorageKeyTag.currentSalt)
         guard !from.isEmpty, !to.isEmpty else { return .incomplete(rekeyed: 0) }
-        let profiles = (try? fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        let profiles = (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         var rekeyed = 0
         var failed = false
-        for profile in profiles where (try? profile.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+        for profile in profiles where (try? profile.blockingResourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
             for file in Set(columns.map(\.file)) {
                 let database = profile.appending(path: file)
-                guard fileManager.fileExists(atPath: database.path) else { continue }
+                guard files.fileExists(atPath: database.path) else { continue }
                 let targets = columns.filter { $0.file == file }.map { ($0.table, $0.column) }
                 if let count = rekey(database: database, targets: targets, from: from, to: to) {
                     rekeyed += count
@@ -113,7 +123,7 @@ nonisolated enum CEFKeyTagMigration {
             }
         }
         if failed { return .incomplete(rekeyed: rekeyed) }
-        fileManager.createFile(atPath: marker.path, contents: Data())
+        _ = files.createFile(atPath: marker.path, contents: Data())
         return .migrated(rekeyed: rekeyed)
     }
 
