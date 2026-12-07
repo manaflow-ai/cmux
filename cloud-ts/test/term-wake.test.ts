@@ -445,3 +445,32 @@ test("a machine that does not come back: a command and a terminal are told so wi
     removeDir(boundDir);
   }
 }, 30_000);
+
+test("termOpen registers its async wake with rt.waitUntil so edge runtimes hold the object alive", async () => {
+  const held: Promise<unknown>[] = [];
+  const rt = (app.control as unknown as { rt: { waitUntil(p: Promise<unknown>): void } }).rt;
+  const orig = rt.waitUntil.bind(rt);
+  rt.waitUntil = (p) => {
+    held.push(p);
+    orig(p);
+  };
+  try {
+    const m = await machine();
+    await app.control.pauseMachine(m.id);
+    const termId = `tw-wu-${++terms}`;
+    let opened = false;
+    await app.control.termOpen(m.id, termId, 80, 24, {
+      id: "sub-wu",
+      principal: null,
+      send: (msg) => {
+        if (msg.op === "term.data" && msg.termId === termId) opened = true;
+      },
+    });
+    expect(held.length).toBeGreaterThan(0);
+    await Promise.all(held);
+    await until(() => opened);
+    app.control.termClose(termId);
+  } finally {
+    rt.waitUntil = orig;
+  }
+}, 30_000);
