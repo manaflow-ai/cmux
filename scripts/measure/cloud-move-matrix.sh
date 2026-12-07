@@ -18,6 +18,7 @@
 #     --artifact .build/cloud-move-matrix/report.tgz --timeout 5400
 #   scenarios=LIST  comma list of scenario names (`cloud-move-matrix.py --list`), light, or all; default light
 #   harness=LIST    the agents to run each scenario on; default claude,codex
+#   large-mib=N     the large scenario's folder size in MiB (1-360, under the 384 MiB carry cap); default 360
 #   build-at=SHA    no NIGHTLY: build the app (its daemon and acpmux too) at commit SHA, e.g. an unmerged PR's head
 #   backend, build, dmg: as cloud-move-latency.sh
 # Prints CMM lines and the matrix table; report.tgz holds matrix.json, matrix.md and every CLI answer per scenario.
@@ -36,6 +37,10 @@ for arg in "$@"; do
     scenarios=*) scenarios="${arg#scenarios=}" ;;
     harness=*) harness="${arg#harness=}" ;;
     backend=*) backend="${arg#backend=}" ;;
+    large-mib=*)
+      large_mib="${arg#large-mib=}"
+      [[ "$large_mib" =~ ^[0-9]{1,3}$ ]] && (( large_mib >= 1 && large_mib <= 360 )) || { echo "large-mib takes 1-360" >&2; exit 2; }
+      export CMM_LARGE_MIB="$large_mib" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done

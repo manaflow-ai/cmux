@@ -205,9 +205,13 @@ def make_folder(root: Path, name: str, kind: str) -> Path:
     elif kind == "large":
         blobs = folder / "blobs"
         blobs.mkdir()
-        for i in range(LARGE_MIB // 8):
+        # 8 MiB blobs, the last one the remainder, so any size (10 MiB, 200 MiB) is carried exactly.
+        left, i = LARGE_MIB, 0
+        while left > 0:
+            mib = min(8, left)
             with open(blobs / f"b{i:03d}.bin", "wb") as fh:
-                fh.write(os.urandom(8 << 20))
+                fh.write(os.urandom(mib << 20))
+            left, i = left - mib, i + 1
         git(folder, "add", "-A")
         git(folder, "commit", "-q", "-m", f"{LARGE_MIB} MiB of random blobs")
     return folder

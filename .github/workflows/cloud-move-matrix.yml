@@ -63,6 +63,11 @@ on:
           - default
           - prod
           - staging
+      large_mib:
+        description: "The large scenario's folder size in MiB (1-360); empty = 360"
+        required: false
+        default: ""
+        type: string
       worker:
         description: "Run only on this fleet worker (a name from cmux-ci status); empty = any display Mac"
         required: false
@@ -124,6 +129,7 @@ jobs:
           HARNESS: ${{ inputs.harness }}
           BACKEND: ${{ inputs.backend }}
           WORKER: ${{ inputs.worker }}
+          LARGE_MIB: ${{ inputs.large_mib }}
           REF_SHA: ${{ github.sha }}
           CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
@@ -158,6 +164,10 @@ jobs:
             echo "::error::worker takes one fleet worker name"; exit 1
           fi
           args=("--arg=scenarios=$SCENARIOS" "--arg=harness=$HARNESS" "--arg=backend=$BACKEND")
+          if [ -n "$LARGE_MIB" ]; then
+            if ! printf '%s' "$LARGE_MIB" | grep -Eqx '[0-9]{1,3}'; then echo "::error::large_mib takes a number of MiB"; exit 1; fi
+            args+=("--arg=large-mib=$LARGE_MIB")
+          fi
           # A pinned worker never moves: the run measures that Mac or waits for it (cmux-ci --pin-strict).
           if [ -n "$WORKER" ]; then args+=(--target-worker "$WORKER" --pin-strict); fi
           if [ -n "$BUILD_AT" ]; then args+=("--arg=build-at=$BUILD_AT")
