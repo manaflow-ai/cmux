@@ -128,7 +128,7 @@ extension CloudFrontedChats {
 
 extension NewTabPage {
     static func opensOnCloud(_ request: AgentPaneOpenTab, chat: AgentTabKey, in pane: PaneController? = nil, services: AppServices, close: @escaping @MainActor () -> Void) -> Bool {
-        guard request.surface == nil, MacScreenPages.pairingLinkRefusal(for: request.text) == nil, let pick = CloudChatFocus.pick(terminal: request.kind == .terminal, browser: request.kind == .browser, text: request.text, run: request.run, keep: request.keep, picked: request.picked) else { return false }
+        guard MacScreenPages.pairingLinkRefusal(for: request.text) == nil, let pick = CloudChatFocus.pick(terminal: request.kind == .terminal, browser: request.kind == .browser, text: request.text, run: request.run, keep: request.keep, picked: request.picked) else { return false }
         let chatTab = services.agentTabs.tabKey(chat.key, machine: chat.machine).key
         let place = CloudToolPlace.resolve(fromChat: pane?.pane.tabs.contains { $0.id == chatTab || $0.id == chat.key } ?? true, splitDown: nil)
         switch pick {

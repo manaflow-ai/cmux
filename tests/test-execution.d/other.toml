@@ -34,6 +34,10 @@ path = "tests/test_agent_bridge_contract_ops.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_agent_instructions.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_agent_scan_guard.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Guards that agent hooks refuse find/rg/du walks of ~, / and the worktree farm (cmux#74402). Run it yourself: python3 tests/test_agent_scan_guard.py"
@@ -616,6 +620,16 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_language_boundaries.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_large_session_bench.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_bench.py"
+
+[[test]]
+path = "tests/test_large_session_summary.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_summary.py"
 
 [[test]]
 path = "tests/test_launch_tti_check.py"
@@ -1432,6 +1446,11 @@ reason = "No new CI tests (Lawrence 2026-10-23). Run it yourself: python3 tests/
 [[test]]
 path = "tests/test_swiftpm_test_product.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_tab_content_lane.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_tab_content_lane.py"
 
 [[test]]
 path = "tests/test_tab_popup_shown.py"
