@@ -19,6 +19,7 @@ import io
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator
 from unittest.mock import patch
 from pathlib import Path
 
@@ -163,24 +164,47 @@ def excludes(condition: str, other: str) -> bool:
     return any(clause and other.endswith("&& " + clause) for clause in negated_clauses(bare_condition(condition)))
 
 
+def merge_group_jobs(
+    workflows: dict[str, dict], workflow: str, callers: tuple[str, ...] = ()
+) -> Iterator[tuple[str, str, str]]:
+    """Yield job IDs, published check names and conditions through local workflow calls."""
+    for job_id, job in (workflows[workflow].get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        condition = str(job.get("if", ""))
+        if "merge_group" in condition and "!=" in condition:
+            continue
+        name = merge_group_name(str(job.get("name", job_id)))
+        if "uses" not in job:
+            yield job_id, name, condition
+            continue
+        local_prefix = "./.github/workflows/"
+        uses = str(job["uses"])
+        if not uses.startswith(local_prefix):
+            continue
+        target = uses.removeprefix(local_prefix)
+        ancestry = (*callers, workflow)
+        if target in ancestry or target not in workflows or "workflow_call" not in triggers(workflows[target]):
+            continue
+        for _, child_name, child_condition in merge_group_jobs(workflows, target, ancestry):
+            yield job_id, f"{name} / {child_name}", child_condition
+
+
 def merge_group_check_names() -> dict[str, list[str]]:
     """Collect check names that can be emitted for merge-group runs."""
+    workflows = {}
+    for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if isinstance(document, dict):
+            workflows[path.name] = document
     names: dict[str, list[str]] = {}
     # (workflow, check name) -> the `if` of each job already counted for it.
     seen: dict[tuple[str, str], list[str]] = {}
-    for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(document, dict) or "merge_group" not in triggers(document):
+    for workflow, document in workflows.items():
+        if "merge_group" not in triggers(document):
             continue
-        for job_id, job in (document.get("jobs") or {}).items():
-            if not isinstance(job, dict):
-                continue
-            # A job that excludes merge_group in its `if` never reports there.
-            condition = str(job.get("if", ""))
-            if "merge_group" in condition and "!=" in condition:
-                continue
-            name = merge_group_name(str(job.get("name", job_id)))
-            if path.name == "web-complexity-trusted.yml" and job_id == "complexity":
+        for job_id, name, condition in merge_group_jobs(workflows, workflow):
+            if workflow == "web-complexity-trusted.yml" and job_id == "complexity":
                 # The required workflow must publish its literal verdict on
                 # every event, including metadata edits and merge groups.
                 try:
@@ -190,11 +214,11 @@ def merge_group_check_names() -> dict[str, list[str]]:
                 name = REQUIRED_CHECK
             if any(
                 excludes(condition, prior) or excludes(prior, condition)
-                for prior in seen.get((path.name, name), [])
+                for prior in seen.get((workflow, name), [])
             ):
                 continue
-            seen.setdefault((path.name, name), []).append(condition)
-            names.setdefault(name, []).append(path.name)
+            seen.setdefault((workflow, name), []).append(condition)
+            names.setdefault(name, []).append(workflow)
     return names
 
 
