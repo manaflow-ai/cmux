@@ -7,6 +7,7 @@ import CmuxNextLayout
 import CmuxNextSettings
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-07: "make it all concentric with macos windows by default (but still
@@ -15,7 +16,7 @@ import Testing
 /// and the panes in the window's corners sit the gutter plus the pane padding inside it. Those
 /// cards kept the one 8 pt outer radius 4 pt inside a 16 pt window corner (concentric: 12 pt), so
 /// the gap widened toward the corner.
-@MainActor @Suite(.serialized, .closesItsWindows) struct FloatingPaneConcentricCornerTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct FloatingPaneConcentricCornerTests {
     private func load(_ style: ChromeStyle, radius: Double? = nil) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }
