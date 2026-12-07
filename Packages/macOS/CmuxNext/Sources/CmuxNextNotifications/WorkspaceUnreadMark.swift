@@ -9,7 +9,8 @@ public import CmuxNextDaemonService
 /// focusing or opening the workspace keeps it. Typing clears marks of the
 /// local daemon only (the notification service follows the local store).
 @MainActor
-public enum WorkspaceUnreadMark {
+public struct WorkspaceUnreadMark {
+    public init() {}
     public typealias Sent = (marked: Bool, at: ContinuousClock.Instant)
 
     /// The value last sent per workspace id.

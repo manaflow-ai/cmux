@@ -5,7 +5,8 @@ public import Foundation
 
 /// Pure notification helpers extracted from `NotificationCenterService` (unread ring calculation,
 /// banner ID/machine parsing, feed handoff policy, and policy clearing checks).
-public enum NotificationHelpers {
+public struct NotificationHelpers {
+    public init() {}
     /// The bit a marked tab's ring generation carries, apart from notification ids.
     public static let markRingBase: UInt64 = 1 << 63
     /// The bit an agent's attention ring carries, apart from manual marks.

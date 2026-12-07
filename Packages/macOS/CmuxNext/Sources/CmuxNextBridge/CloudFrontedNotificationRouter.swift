@@ -4,7 +4,8 @@ public import CmuxNextTabs
 /// Resolves Cloud-fronted chat pairings (`CloudFrontedChats`) between held Cloud workspaces/tabs and the fronting
 /// local Mac workspace/tab for sidebar unread dots, notification routing, and attention highlights.
 @MainActor
-public enum CloudFrontedNotificationRouter {
+public struct CloudFrontedNotificationRouter {
+    public init() {}
     /// The live Cloud tab fronted in place by local Mac tab `tab`, or nil when none.
     /// Reads only `tab`'s own cell in `fronts` so adding or changing another tab's front never wakes this row.
     public static func shown(by tab: TabModel, localMachineID: String, fronts: CloudFrontedChats,

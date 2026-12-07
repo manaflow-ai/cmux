@@ -8,7 +8,8 @@ public import CmuxNextDaemonService
 /// shows it as the tab's unread dot (and the workspace row's dot); a client
 /// clears it when the person views the tab (``entered(_:previous:)``).
 @MainActor
-public enum TabUnreadMark {
+public struct TabUnreadMark {
+    public init() {}
     /// What a toggle does to a tab.
     public enum Step: Equatable {
         /// The tab shows unread (a notification, the mark, or both): read it.
