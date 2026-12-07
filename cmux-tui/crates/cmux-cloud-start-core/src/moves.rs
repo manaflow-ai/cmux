@@ -10,6 +10,7 @@ pub mod bridge;
 pub mod chat_moves;
 pub mod cli;
 pub mod folder;
+pub mod host;
 pub mod handoff;
 pub mod landed;
 pub mod ledger;
