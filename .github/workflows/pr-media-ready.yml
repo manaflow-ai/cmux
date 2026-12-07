@@ -33,4 +33,18 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           REF: ${{ github.event.repository.default_branch }}
-        run: gh workflow run pr-media.yml --repo "$REPO" --ref "$REF" -f pr="$PR"
+        # Media is best-effort: an installation API rate limit (HTTP 403/429) must not turn the pull request red.
+        # Retry it twice inside the job's bound; still limited, warn and pass. Any other error still fails.
+        run: |
+          for attempt in 1 2 3; do
+            if out=$(gh workflow run pr-media.yml --repo "$REPO" --ref "$REF" -f pr="$PR" 2>&1); then
+              printf '%s\n' "$out"
+              exit 0
+            fi
+            printf '%s\n' "$out"
+            case "$out" in
+              *"rate limit"*|*"HTTP 429"*) [ "$attempt" -lt 3 ] && sleep 40 ;;
+              *) exit 1 ;;
+            esac
+          done
+          echo "::warning::PR media not dispatched for #$PR: API rate limit for this installation. Rerun: gh workflow run pr-media.yml -f pr=$PR"
