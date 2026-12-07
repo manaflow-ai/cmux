@@ -287,7 +287,7 @@ test("Upgrade names the next plan, and leads only when something is running low"
   const low = await renderCard(<BillingCard />, {
     setup: (provider) => {
       const billing = structuredClone(mockBilling.zeroUsage);
-      billing.meters[0] = { ...billing.meters[0]!, used: 300, left: 75, fraction: 0.8, state: "near" };
+      billing.meters[0] = { ...billing.meters[0]!, used: 30, left: 7.5, fraction: 0.8, state: "near" };
       provider.billing = billing;
     },
   });
