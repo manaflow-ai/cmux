@@ -5,8 +5,10 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -180,6 +182,78 @@ class BaseBesideMerge(unittest.TestCase):
         self.assertIn("| slow green | pass |  |", text)  # no base column for a guard green on the merge
         # merge and base in turn take two sleeps (3 s and more); beside each other, one and the export
         self.assertLess(took, 2.9, text)
+
+    def test_green_merge_stops_its_running_base_copy(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as tmp:
+            self._repo(root)
+            started = Path(tmp, "base-started")
+            finished = Path(tmp, "base-finished")
+            changed = Path(tmp, "changed.txt")
+            changed.write_text("x/y\n")
+            descendant = f"""
+from pathlib import Path
+import time
+
+Path({str(started)!r}).touch()
+time.sleep(5)
+Path({str(finished)!r}).touch()
+"""
+            guard = f"""
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+started = Path({str(started)!r})
+if Path("f.txt").read_text().splitlines() == ["a", "b"]:
+    deadline = time.monotonic() + 5
+    while not started.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert started.exists()
+else:
+    subprocess.run([sys.executable, "-c", {descendant!r}], check=True)
+"""
+            with mock.patch.object(mod, "GUARDS", [("green after base starts", ["python3", "-c", guard], ("x/",))]):
+                rc = mod.main(["--repo", root, "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+            self.assertEqual(rc, 0)
+            self.assertTrue(started.exists())
+            self.assertFalse(finished.exists())
+
+    def test_guard_timeout_returns_while_detached_child_holds_output(self):
+        with tempfile.TemporaryDirectory() as root:
+            descendant = """
+from pathlib import Path
+import sys
+import time
+
+print('stdout captured', flush=True)
+print('stderr captured', file=sys.stderr, flush=True)
+release = Path('release')
+deadline = time.monotonic() + 8
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(0.02)
+Path('finished').touch()
+"""
+            guard = f"""
+import subprocess
+import sys
+
+subprocess.Popen([sys.executable, '-c', {descendant!r}], start_new_session=True).wait()
+"""
+            release = Path(root, "release")
+            finished = Path(root, "finished")
+            try:
+                with mock.patch.object(mod, "TIMEOUT_S", 2):
+                    result, output, _ = mod.run(["python3", "-c", guard], Path(root))
+                self.assertEqual(result, 124)
+                self.assertIn("stdout captured", output)
+                self.assertIn("stderr captured", output)
+                self.assertFalse(finished.exists())
+            finally:
+                release.touch()
+                deadline = time.monotonic() + 1
+                while not finished.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
 
 
 if __name__ == "__main__":
