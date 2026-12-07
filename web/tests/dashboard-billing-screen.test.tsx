@@ -793,11 +793,26 @@ describe("cmux NEXT Cloud on Plan & billing", () => {
     expect(html).toContain("Subscribe to cmux NEXT Plus");
 
     proUser.clientReadOnlyMetadata = { cmuxPlan: "next_plus", cmuxNextPlan: "next_plus" };
-    const subscribed = await renderBillingPage();
-    expect(subscribed).toContain("Current cmux NEXT plan: cmux NEXT Plus");
-    expect(subscribed).toMatch(/data-next-plan="next_plus"[^>]*aria-current="true"/);
-    expect(subscribed).toContain("Upgrade to cmux NEXT Pro");
-    expect(subscribed).not.toContain("plan=next_plus");
+    subscriptionRows = [
+      stripeSubscriptionRow({
+        cancelAtPeriodEnd: false,
+        plan: "next_plus",
+        lookupKey: "cmux-next-plus-monthly-20",
+        unitAmount: 2000,
+      }),
+    ];
+    const grandfathered = await renderBillingPage();
+    expect(grandfathered).toContain("Current cmux NEXT plan: cmux NEXT Plus");
+    expect(grandfathered).toMatch(/data-next-plan="next_plus"[^>]*aria-current="true"[\s\S]*?\$20[\s\S]*?data-next-plan="next_pro"/);
+    expect(grandfathered).not.toMatch(/data-next-plan="next_plus"[^>]*aria-current="true"[\s\S]*?\$10[\s\S]*?data-next-plan="next_pro"/);
+    expect(grandfathered).toContain("Upgrade to cmux NEXT Pro");
+    expect(grandfathered).not.toContain("plan=next_plus");
+
+    // Without a readable Stripe price (e.g. App Store), omit the current card's price rather than showing the $10 new-sale offer.
+    subscriptionRows = [];
+    const unknownPrice = await renderBillingPage();
+    expect(unknownPrice).toMatch(/data-next-plan="next_plus"[^>]*aria-current="true"/);
+    expect(unknownPrice).not.toMatch(/data-next-plan="next_plus"[^>]*aria-current="true"[\s\S]*?\$10[\s\S]*?data-next-plan="next_pro"/);
   });
 
   test("a NEXT Pro subscriber sees it current and can upgrade to Max, while classic stays Free", async () => {

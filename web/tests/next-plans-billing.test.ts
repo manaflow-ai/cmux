@@ -131,6 +131,35 @@ describe("cmux NEXT subscription plans", () => {
     ]);
     expect(actions("next_pro")).toEqual([{ kind: "included" }, { kind: "current" }, { kind: "checkout", label: "upgrade" }]);
     expect(actions("next_max")).toEqual([{ kind: "included" }, { kind: "included" }, { kind: "current" }]);
+
+    // A grandfathered $20 NEXT Plus subscriber sees their actual billed price on the current card,
+    // while non-current cards keep the current new-sale offer prices.
+    expect(
+      nextPlanCards({
+        planId: "next_plus",
+        source: "subscription",
+        checkoutAvailable: all,
+        subscriptionPrice: { amountUsd: 20, interval: "month" },
+      }).map((card) => [card.offer.id, card.priceUsdPerMonth]),
+    ).toEqual([
+      ["next_plus", 20],
+      ["next_pro", 50],
+      ["next_max", 200],
+    ]);
+    // When subscribed with no readable USD Stripe price (e.g. App Store), omit the current card's
+    // price instead of presenting the $10 new-sale offer as what they pay.
+    expect(
+      nextPlanCards({
+        planId: "next_plus",
+        source: "subscription",
+        checkoutAvailable: all,
+        subscriptionPrice: null,
+      }).map((card) => [card.offer.id, card.priceUsdPerMonth]),
+    ).toEqual([
+      ["next_plus", null],
+      ["next_pro", 50],
+      ["next_max", 200],
+    ]);
   });
 
   test("a cmux-next lookup key, then checkout metadata, are the fallbacks", () => {
