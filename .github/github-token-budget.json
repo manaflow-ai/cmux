@@ -178,7 +178,7 @@
     "nightly-next-launch-smoke.yml: File the crash": "baseline 2026-11-04",
     "nightly-next-launch-smoke.yml: Roll the feed back": "baseline 2026-11-04",
     "nightly-next-launch-smoke.yml: Skip a build another run is smoking": "baseline 2026-11-04",
-    "nightly-next-tick.yml: Ask for a nightly of the tip, unless one is running": "polls (tests/test_ci_no_github_token_polling.py): one in-progress read, one dispatch, at most 12 run-id lookups 5 s apart, then gh run watch of main's promote run every 20 s (it ends within the job's 30 minutes)",
+    "nightly-next-tick.yml: Ask for a nightly of the tip, unless one is running": "one tip read and one in-progress run read, up to 5 jobs reads, and one dispatch; after dispatch, authenticated git ls-remote ref checks spend no REST budget and run every 20 s for at most 20 min",
     "nightly-next-tick.yml: Start the nightly-next train": "retry only: dispatches the train at most twice, then performs one best-effort run listing for the durable receipt",
     "nightly-next-train.yml: Run the train": "polls (tests/test_ci_no_github_token_polling.py): a train run: waits for its candidate builds, one run read per pending build every 60 s, within the train's cap (NIGHTLY_NEXT_TRAIN_CAP_MINUTES, default 120)",
     "nightly-next-verdict.yml: Check the verdict and write the document": "baseline 2026-11-04",
