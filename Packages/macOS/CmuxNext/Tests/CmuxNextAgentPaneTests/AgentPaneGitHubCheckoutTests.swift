@@ -120,6 +120,33 @@ struct AgentPaneGitHubCheckoutTests {
         #expect(config.contains("https://github.com/acme/api.git"))
     }
 
+    /// cmux#76281: the Send's one click starts the clone; by the time the worktree is made that click is spent (and a
+    /// big clone outlasts its 30 s anyway). The checkout and the chat's worktree are still the pane's roots, so the
+    /// chat the page starts there next (any harness) passes the folder check instead of "outside the folders this pane
+    /// may use".
+    @Test func theClonesOneClickMakesTheCheckoutAndTheChatsWorktreeRoots() async throws {
+        let rig = try await Self.rig()
+        defer { try? FileManager.default.removeItem(at: rig.scratch) }
+        let worktree = rig.scratch.appending(path: "worktrees/api/lane").path
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+        rig.model.onGitWrite = { write, cwd in
+            rig.sent.calls.append((write, cwd))
+            return Data(#"{"value":{"root":"\#(worktree)","branch":"cmux/lane"},"replayed":false}"#.utf8)
+        }
+        rig.model.transport.gestures.record()
+        let reply = await rig.model.respond(to: Self.request("acme/api"))
+        #expect(reply["ok"] as? Bool == true, "\(reply)")
+        let roots = rig.model.transport.addedRoots
+        #expect(roots.contains(try #require(AcpmuxPathPolicy.canonical(rig.root.appending(path: "acme/api").path))))
+        #expect(roots.contains(try #require(AcpmuxPathPolicy.canonical(worktree))))
+        // The page's own `workspace.useFolder` of the worktree, with no click left, answers ok and adds nothing new.
+        let used = await rig.model.respond(to: AgentPaneRequest(body: ["method": "workspace.useFolder", "params": ["cwd": worktree]]))
+        #expect(Self.value(used)?["status"] as? String == "ok", "\(used)")
+        // No click was ever given twice: a page script alone still clones nothing.
+        let scripted = await rig.model.respond(to: Self.request("acme/api", key: "k2"))
+        #expect((scripted["error"] as? [String: Any])?["code"] as? String == AgentPaneTransportError.gestureRequired.rawValue)
+    }
+
     /// A folder picked while the clone runs wins: the clone finishes (the next pick finds it), but no worktree is made.
     @Test func aFolderPickedDuringTheCloneMakesNoWorktree() async throws {
         let during = DuringClone()
