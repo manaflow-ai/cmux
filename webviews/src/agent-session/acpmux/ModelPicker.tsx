@@ -42,15 +42,7 @@ import { CHAT_COLUMN, MODEL_PICKER_MIN_HEIGHT, type ModelPickerProps } from "./m
 import { curatedSections, modelSections } from "./modelSections";
 import { ModelSearchIndex } from "./modelSearch";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
-import {
-  effortWords,
-  fitsQuery,
-  matchingModels,
-  modelEffort,
-  parseQuery,
-  settledWords,
-  type ParsedQuery,
-} from "./modelQuery";
+import { effortWords, modelEffort, parseQuery, settledWords, type ParsedQuery } from "./modelQuery";
 import { matchStrength, newestFirst, newestFirstBySection, newestFirstInPlaces } from "./modelRank";
 import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
@@ -246,15 +238,15 @@ function choicesFor(entry: HarnessChoice | undefined, lang?: string): ModelChoic
   return [...latest, ...older];
 }
 
-/// Models matching a typed query among `entries`, each with its harness, in rail order; used by
-/// the full picker's and the compact menu's search.
-function searchModels(
-  entries: readonly HarnessChoice[],
-  query: ParsedQuery,
-  lang?: string,
-): { model: ModelChoice; entry: HarnessChoice }[] {
-  const choices = entries.flatMap((entry) => choicesFor(entry, lang).map((model) => ({ model, entry })));
-  return matchingModels(choices, query, ({ model, entry }, parsed) => fitsQuery(model, entry.name, parsed));
+/// The search index of `entries`' models, each with its harness, in rail order: the compact menu's
+/// before its kept index is made (a `/model` command before the picker opened). An index made here
+/// reuses the last one's prepared fields.
+function modelIndex(entries: readonly HarnessChoice[], lang?: string): ModelSearchIndex<ModelChoice, HarnessChoice> {
+  return new ModelSearchIndex(
+    entries,
+    (entry) => choicesFor(entry, lang),
+    (entry) => entry.name,
+  );
 }
 
 /// A model as a row of compact-menu tab `family`, with its providers' rows if several.
@@ -1381,15 +1373,12 @@ export function ModelPicker(given: ModelPickerProps) {
     const search = (typed: ParsedQuery): QuickModel[] => {
       // Harnesses set up here first, then those a pick signs in first.
       const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
-      // The index's matches are searchModels' matches in the same order; a search before the picker
-      // ever opened (a typed /model command) has no index and searches once.
-      const found = quickIndex ? quickIndex.findInOrder(typed) : searchModels(quickSearchable, typed, lang);
+      // A search before the picker ever opened (a typed /model command) has no kept index and makes one.
+      const index = quickIndex ?? modelIndex(quickSearchable, lang);
+      const found = index.findInOrder(typed);
       // The words the matches were found by: all of them, unless none fit and an effort still being
-      // typed waited (matchingModels).
-      const words =
-        typed.typing && found[0] && !fitsQuery(found[0].model, found[0].entry.name, typed)
-          ? settledWords(typed)
-          : typed.words;
+      // typed waited.
+      const words = index.waited(typed) ? settledWords(typed) : typed.words;
       // A model several providers serve is one match, at its best-ranked provider's row.
       // One pass buckets the matches by harness (not one filter of every match per harness).
       const groupOf = new Map<ModelChoice, ModelChoice>();
@@ -1407,7 +1396,8 @@ export function ModelPicker(given: ModelPickerProps) {
           for (const member of group.offers ?? [group]) groupOf.set(byId.get(member.id)!, group);
       }
       const seen = new Set<ModelChoice>();
-      const rows = found.flatMap(({ model: match, entry }) => {
+      const text = words.join(" ");
+      const rows = found.flatMap(({ model: match, entry, at }) => {
         const model = groupOf.get(match) ?? match;
         if (seen.has(model)) return [];
         seen.add(model);
@@ -1425,7 +1415,9 @@ export function ModelPicker(given: ModelPickerProps) {
             ...(setup ? { setupNote: setup } : {}),
             ...(effort ? { effort } : {}),
             ...(typed.fast ? { fast: true } : {}),
-            match: matchStrength(model.name, words),
+            // As the full picker ranks (ModelSearchIndex.find): a match only by letters in order or
+            // a typo comes after every match that holds the typed words.
+            match: index.holdsWords(at, text) ? matchStrength(model.name, words) : 4,
           },
         ];
       });
