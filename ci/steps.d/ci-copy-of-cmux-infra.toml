@@ -1,0 +1,14 @@
+[step.ci-copy-of-cmux-infra]
+job = "linux"
+timeout = 120
+title = "scripts/ci and the CI guard tests are cmux-infra's copy"
+about = "test_scripts_ci_moved_to_cmux_infra.py: a new file under scripts/ci/ or a hand edit of a file .github/ci-infra.manifest lists is refused (edit it in manaflow-ai/cmux-infra), red only when this change adds it"
+inputs = [
+  "scripts/ci/**",
+  "tests/test_*",
+  ".github/ci-infra.manifest",
+  ".github/ci-infra.pin",
+]
+run = '''
+scripts/ci/new_red_only.sh "CI copy of cmux-infra" -- python3 tests/test_scripts_ci_moved_to_cmux_infra.py
+'''
