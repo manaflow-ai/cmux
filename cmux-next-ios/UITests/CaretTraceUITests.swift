@@ -6,6 +6,11 @@ import XCTest
 /// the keyboard's notifications, caret readings only where they changed, and the stop, and nothing
 /// after the stop. The launch argument's probe (`-cmux-mobile-kbd-pin-trace`, its `file=`) gives the
 /// app's Documents folder on the simulator.
+///
+/// XCUITest's `open(_:)` can start the app again to hand it the link (seen on iOS 27.2: the file's
+/// `ev=start` after the Off link, with the switch still on at launch, then its `ev=stop` once the
+/// link applied). So the test reads from the first start to the last stop, and both a start and a
+/// stop the switch made live, in one process, are in the file.
 final class CaretTraceUITests: XCTestCase {
     @MainActor
     func testTheSwitchWritesTheCaretToItsFileWhileOn() throws {

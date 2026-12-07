@@ -190,7 +190,7 @@ final class CaretTrace: NSObject {
         link?.isPaused = field == nil
     }
 
-    @objc private func tick(_ link: CADisplayLink) {
+    @objc private func tick(_: CADisplayLink) {
         guard let field = focused, field.isFirstResponder, let window = field.window else {
             focus(nil)
             return
@@ -213,7 +213,9 @@ final class CaretTrace: NSObject {
         let selection = field.selectedRange
         let key = parts.joined(separator: " ") + String(format: " %d,%d %.2f %d", selection.location, selection.length,
                                                        field.contentOffset.y, (field.text as NSString?)?.length ?? 0)
-        let now = link.targetTimestamp
+        // Now, not the link's target time: the first frame after the link resumes reports a target
+        // from before it paused (a reading timed before the focus line that resumed it).
+        let now = CACurrentMediaTime()
         if key != cursorsKey || now - cursorsRead > 0.25 || cursors.contains(where: { $0.window !== window || $0.isHidden }) {
             cursors = KeyboardPinTrace.cursorViews(in: window)
             cursorsRead = now
