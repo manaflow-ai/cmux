@@ -4171,36 +4171,6 @@
       "title" : "Sidebar for Tasks That Mention",
       "type" : "array"
     },
-    "cloud.addFolderLive" : {
-      "default" : true,
-      "description" : "Sources shows Add Folder, and a folder an agent asks for joins its chat. Copies are read-only; secret files never go.",
-      "title" : "Add Folders to Running Cloud Chats",
-      "type" : "boolean"
-    },
-    "cloud.agentMemory.follow" : {
-      "default" : true,
-      "description" : "Your CLAUDE.md, AGENTS.md, agents, commands, skills and Claude's memory notes follow you to Cloud machines. Never credentials or settings files. Agents' changes wait for you in Session Info; only you can change this. Off deletes your copy in the cloud and stops every push.",
-      "title" : "Carry Your Agent Memory to Cloud Machines",
-      "type" : "boolean"
-    },
-    "cloud.agentsStartWithoutAsking" : {
-      "default" : true,
-      "description" : "Agents, `cmux cloud` in a terminal and scripts create Cloud machines, move chats to Cloud and start sessions there with no card asking you first. Your plan's limits still apply. Only you can change this.",
-      "title" : "Let Agents Use Cloud Without Asking",
-      "type" : "boolean"
-    },
-    "cloud.autoCloud" : {
-      "default" : false,
-      "description" : "Auto runs a new chat on this Mac when it has room, else on a Cloud machine.",
-      "title" : "Auto Places Chats in Cloud",
-      "type" : "boolean"
-    },
-    "cloud.defaultImage" : {
-      "default" : "auto",
-      "description" : "The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine.",
-      "title" : "Default Image",
-      "type" : "string"
-    },
     "cloud.defaultMachineSize" : {
       "default" : "auto",
       "description" : "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max.",
@@ -4215,31 +4185,21 @@
       "title" : "Default Machine Size",
       "type" : "string"
     },
-    "cloud.newWorkspaceFolder" : {
-      "default" : "inherit",
-      "description" : "Current Folder copies your git working copy to the new machine.",
+    "cloud.githubAuthMode" : {
+      "default" : "unset",
+      "description" : "How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none.",
       "enum" : [
-        "inherit",
-        "empty"
+        "unset",
+        "app",
+        "local",
+        "none"
       ],
-      "title" : "New Cloud Workspaces Start In",
+      "title" : "Cloud GitHub Auth Mode",
       "type" : "string"
     },
-    "cloud.newWorkspacesInCloud" : {
-      "default" : false,
-      "description" : "Each new workspace gets its own Cloud machine, and its chats run there.",
-      "title" : "Run New Workspaces in Cloud",
-      "type" : "boolean"
-    },
-    "cloud.turnCheckpoints" : {
-      "default" : false,
-      "description" : "Back to Before This Turn restores the machine in seconds. Keeps the newest few.",
-      "title" : "Save a Checkpoint Before Each Cloud Chat Turn",
-      "type" : "boolean"
-    },
     "cloud.useMyGitHubLogin" : {
-      "default" : true,
-      "description" : "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+      "default" : false,
+      "description" : "Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine.",
       "title" : "Use My GitHub Login on Cloud Machines",
       "type" : "boolean"
     },

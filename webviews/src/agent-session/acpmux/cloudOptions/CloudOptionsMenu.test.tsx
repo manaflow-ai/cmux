@@ -215,20 +215,15 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
   await act(async () => snapshot.click());
 
   expect(patches).toEqual([{ team: undefined }, { size: "md" }, { snapshot: "snap_1" }]);
-  expect(calls).toContainEqual({ method: "cloud.spare.warm", params: { size: "md" } });
 });
 
-test("picking the default's row or a locked size does not trigger cloud.spare.warm", async () => {
-  const { calls, patches } = await openMenu({ size: "md" });
+test("picking the default's row clears the size pick", async () => {
+  const { patches } = await openMenu({ size: "md" });
   await openSubmenu(translate("cloudOptions.size"));
   const defaultRow = radioRows().find((row) => row.querySelector("[data-cloud-size-default]"))!;
   await act(async () => defaultRow.click());
   await settle();
   expect(patches).toEqual([{ size: undefined }]);
-
-  await openSubmenu(translate("cloudOptions.size"));
-  await act(async () => sizeRow("lg").click());
-  expect(calls.filter((entry) => entry.method === "cloud.spare.warm")).toEqual([]);
 });
 
 test("no Cloud plan locks the trigger: a lock on it, sizes show lock pills, Team still pickable, and cmux NEXT Plus's Upgrade first", async () => {

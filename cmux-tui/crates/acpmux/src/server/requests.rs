@@ -1868,8 +1868,6 @@ async fn dispatch_method(
             // The felt send-to-ack starts here, before the admission wait (`felt.rs`).
             let felt_started = std::time::Instant::now();
             let s = resolved_session(hub, resolved.as_ref(), &params)?;
-            // A Cloud VM's part of the send's start trace begins here (`send_trace.rs`).
-            crate::send_trace::received(&s.id, &params);
             // A delivery again names the generation it first reached (`outbox.rs`
             // `redeliver_open`): a session purged and made again under its id never runs it.
             if let Some(generation) =
@@ -2250,38 +2248,10 @@ async fn dispatch_method(
             if let Some(reader) = &reply_reader {
                 on_accepted = Some(reader.watch(on_accepted));
             }
-            let cloud_turn: Option<crate::cloud_rewind::CloudTurnEnvelope> =
-                match params.get("cloud_turn") {
-                    Some(value) => Some(
-                        serde_json::from_value(value.clone())
-                            .map_err(|_| RpcError::invalid_params("cloud_turn is malformed"))?,
-                    ),
-                    None => None,
-                };
-            if let Some(envelope) = cloud_turn.as_ref() {
-                if *conn.ended.borrow()
-                    || envelope.purpose != "execute"
-                    || envelope.session != s.id
-                    || prompt_id.as_deref() != Some(envelope.turn.as_str())
-                {
-                    return Err(RpcError::invalid_params(
-                        "cloud execution does not match this prompt",
-                    ));
-                }
-                s.validate_prepared(
-                    envelope.turn.as_str(),
-                    envelope.turn.as_str(),
-                    envelope.generation,
-                    &envelope.attempt_id,
-                    Some(&conn.id),
-                )
-                .map_err(|e| RpcError::invalid_params(e.to_string()))?;
-            }
             let on_accepted = super::felt::time_ack(felt_started, on_accepted);
             let mut opts = crate::hub::PromptOptions {
                 race_guard: None,
                 admission: Some(admission),
-                cloud_turn,
                 prompt_id,
                 message_id,
                 message_sender,
@@ -2706,9 +2676,6 @@ async fn dispatch_method(
             super::peer_status::wireguard_admit(hub, conn.origin, &params).await
         }
         "_acpmux/peer_status" => super::peer_status::peer_status(hub, conn.origin, &params).await,
-        super::autocloud_enroll::METHOD => {
-            super::autocloud_enroll::handle(hub, conn, &params).await
-        }
         // This daemon's copy of a peer session's events (`hub/peer_snapshot.rs`): transcripts
         // this machine's clients read, so for the app and the unix socket only.
         "_acpmux/peer_snapshot" if conn.origin.web_class() => Err(RpcError::invalid_params(
@@ -2768,17 +2735,6 @@ async fn dispatch_method(
         | "_acpmux/place_undo"
         | "_acpmux/place_get"
         | "_acpmux/place_cancel") => super::place_set::route(hub, m, &params).await,
-        // A new chat's place mode and where it starts with it (`chat_place.rs`): the composer's
-        // place picker and chip, on the same sockets `_acpmux/place` answers on.
-        "_acpmux/chat_place" | "_acpmux/chat_place_set"
-            if !matches!(conn.origin, Origin::Local | Origin::LocalApp) =>
-        {
-            Err(RpcError::invalid_params(
-                "_acpmux/chat_place answers on this machine's unix socket and the app's own pane only",
-            ))
-        }
-        "_acpmux/chat_place" => Ok(super::chat_place::read(hub, &params).await),
-        "_acpmux/chat_place_set" => super::chat_place::set(hub, &params).await,
         // Where a new Auto chat runs, from this machine's budget: the same clients as
         // `_acpmux/place` (its reason names this machine's numbers).
         method::MUX_PLACE_CHAT if !matches!(conn.origin, Origin::Local | Origin::LocalApp) => {
@@ -3136,16 +3092,13 @@ async fn dispatch_method(
                 .ok_or_else(|| RpcError::invalid_params("archived must be true or false"))?;
             hub.cold_archive_request(s, archived).await
         }
-        // Auto mode (`auto_session/surface.rs`): the chat's own machine switches it and settles
-        // its kept changes, and only for the person (`auto_gate.rs`).
         method::MUX_AUTO_SESSION_SET
         | method::MUX_AUTO_SESSION_MOVE
         | method::MUX_CHAT_MOVE
         | method::MUX_AUTO_SESSION_LEFTOVER
         | method::MUX_AUTO_SESSION_WAKE
         | method::MUX_AUTO_SESSION_TRANSCRIPT => {
-            // On the heap (`heap_future.rs`): this function's frame keeps one pointer for it.
-            heap(|| super::auto_gate::request(hub, conn, m, &params)).await
+            Err(RpcError::method_not_found(m))
         }
         // One tag with a session as its value: never another tag (`_acpmux/tag`).
         method::MUX_SIDE => {
@@ -3267,57 +3220,8 @@ async fn dispatch_method(
                 .ok_or_else(|| RpcError::invalid_params("machine is required"))?;
             let generation =
                 generation.ok_or_else(|| RpcError::invalid_params("generation is required"))?;
-            let authorization: crate::cloud_rewind::CloudTurnEnvelope = serde_json::from_value(
-                params
-                    .get("authorization")
-                    .cloned()
-                    .ok_or_else(|| RpcError::invalid_params("authorization is required"))?,
-            )
-            .map_err(|_| RpcError::invalid_params("authorization is malformed"))?;
-            let origin = cmux_cloud_client::backend::platform_origin_env()
-                .ok_or_else(|| RpcError::invalid_params("Cloud platform is not configured"))?;
-            let preparation = async {
-                crate::cloud_rewind::verify_preparation(
-                    &origin,
-                    workspace,
-                    machine,
-                    &s.id,
-                    prompt_id,
-                    generation,
-                    attempt_id,
-                    &authorization,
-                )
-                .await
-                .map_err(|e| {
-                    RpcError::new(-32000, format!("Cloud turn authorization refused: {e}"))
-                })?;
-                if *cancellation.borrow() || *conn.ended.borrow() {
-                    return Err(RpcError::invalid_params("preparation was canceled"));
-                }
-                s.prepare_turn(prompt_id, generation, attempt_id, &conn.id)
-                    .await
-                    .map_err(|e| RpcError::invalid_params(e.to_string()))
-            };
-            let result =
-                bounded_preparation(preparation, expires, ended, cancellation.clone()).await;
-            let (turn_id, queued, accepted, generation, attempt_id) = match result {
-                Ok(ready) => ready,
-                Err(error) => {
-                    // Also closes disconnect/cancel arriving after the waiter returned ready
-                    // but before its result could be handed to this connection.
-                    s.abandon_prepared(prompt_id, generation, attempt_id, &conn.id);
-                    return Err(error);
-                }
-            };
-            if accepted {
-                Ok(
-                    json!({"session": s.id, "turn": turn_id, "generation": generation, "attempt_id": attempt_id, "accepted": {"prompt_id": prompt_id, "turn_id": turn_id, "queued": queued}}),
-                )
-            } else {
-                Ok(
-                    json!({"session": s.id, "turn": turn_id, "generation": generation, "attempt_id": attempt_id, "queued": queued}),
-                )
-            }
+            let _ = (s, prompt_id, workspace, machine, generation, attempt_id, budget, expires, cancellation, ended);
+            Err(RpcError::invalid_params("cloud turn preparation is retired"))
         }
         method::AGENT_SESSION_TURN_ABANDON => {
             let s = hub.resolve(session_key(&params)?)?;

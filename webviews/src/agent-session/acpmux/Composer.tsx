@@ -185,7 +185,6 @@ import {
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { loadRecentCommandNames, recentCommands, rememberRecentCommand } from "./recentCommands";
 import { openPicker } from "./pickerOpeners";
-import type { RepickMachine } from "./cloudRepick";
 import { useExperimentSwitch } from "../../experiments/switches";
 import { experimentArm } from "../../experiments/experiment";
 import { promptSuggestionLook } from "./promptSuggestionLook.experiment";
@@ -497,8 +496,6 @@ type Props = {
   onProject?(cwd: string, peer?: string): void;
   /// A new chat's machine was picked with no known folder: the chat starts there.
   onComputer?(computer: string): void;
-  /// A Cloud chat before its first send: picking another Cloud machine moves it (see ComposerContext).
-  onRepick?(machine: RepickMachine): Promise<boolean>;
   /// Reports a selected account Cloud machine so typing can prewarm it before Send.
   onCloudMachinePicked?(machine: CloudMachine): void;
   projectChoices?: Project[];
@@ -532,8 +529,6 @@ type Props = {
   onMachineNotice?(text: string): void;
   /// The place control, for a started chat (see ComposerContext).
   placeControl?: React.ReactNode;
-  /// The New Tab page's Hybrid control, before a chat starts (see ComposerContext).
-  newTabPlaceControl?: React.ReactNode;
   offloads?: readonly OffloadKind[];
   /// Why each offered move would refuse now (see ComposerContext).
   offloadReasons?: OffloadReasons;
@@ -825,7 +820,6 @@ function ComposerFrame({
   localPaths,
   onProject,
   onComputer,
-  onRepick,
   onCloudMachinePicked,
   projectChoices,
   machineFolders,
@@ -847,7 +841,6 @@ function ComposerFrame({
   onMoveTo,
   onMachineNotice,
   placeControl,
-  newTabPlaceControl,
   offloads,
   offloadReasons,
   onRefreshMachines,
@@ -2881,7 +2874,6 @@ function ComposerFrame({
       onConnect={onConnect}
       {...(onOffload ? { onOffload } : {})}
       {...(placeControl ? { placeControl } : {})}
-      {...(newTabPlaceControl ? { newTabPlaceControl } : {})}
       {...(offloads ? { offloads } : {})}
       {...(offloadReasons ? { offloadReasons } : {})}
       summary={snapshot.summary}
@@ -2898,7 +2890,6 @@ function ComposerFrame({
       cloudV2={cloudV2On(snapshot.catalog)}
       environments={environments}
       {...(onComputer ? { onComputer } : {})}
-      {...(onRepick ? { onRepick } : {})}
       {...(onCloudMachinePicked ? { onCloudMachinePicked } : {})}
       onProject={
         onProject &&

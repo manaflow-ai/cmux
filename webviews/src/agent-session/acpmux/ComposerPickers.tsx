@@ -88,14 +88,7 @@ import {
 
 /// No included models: a picker that is not a new Cloud chat's.
 const NO_INCLUDED: readonly IncludedOffer[] = [];
-import {
-  cloudPickerEntries,
-  cloudServedEntries,
-  cloudSignedOut,
-  openCloudSettings,
-  pickerOnCloud,
-  useCloudFamilies,
-} from "./cloudPickerEntries";
+import { cloudPickerEntries, cloudServedEntries, openCloudSettings, pickerOnCloud } from "./cloudPickerEntries";
 import {
   cloudV2Agent,
   cloudV2ModelId,
@@ -433,9 +426,6 @@ export function ComposerPickers({
       : onCloud && cloudServed
         ? cloudServedEntries(allEntries, cloudServed)
         : allEntries;
-  // On Cloud, Claude Code and Codex are pickable once a connection serves their family; the rest show signed out with Cloud's set up button (cloudPickerEntries.ts `useCloudFamilies`).
-  const cloudFamilies = useCloudFamilies(legacyCloud && !cloudSetup);
-  const cloudSetUpNeeded = legacyCloud ? cloudSignedOut(pickerEntries, cloudFamilies.families) : undefined;
   // Installed launch configurations are separate from route-backed accounts in the model menu; Cloud has none.
   // A Cloud v2 chat has none either: the bridge's own launch profile ("Cloud V2") is no setup the person made.
   const profiles =
@@ -1855,20 +1845,7 @@ export function ComposerPickers({
           {...(onCloud ? { addAgentLabel: t("composer.cloudSetUpMore") } : {})}
           onSetUpPick={setUpPick}
           harnessFixed={forks}
-          // On Cloud this Mac's sign-in is irrelevant: the machine uses a Cloud-serving connection. A family
-          // with none lists as signed out, and its button runs Cloud's set up (cloudPickerEntries.ts).
-          {...(cloudSetUpNeeded
-            ? {
-                signedOut: pickableSignedOut(cloudSetUpNeeded, summary),
-                onLogIn: (_harness: string, family: string) => {
-                  const brand = family === "codex" ? CODEX_CONNECT_BRAND : CLAUDE_CONNECT_BRAND;
-                  if (claudeConnect.row?.brands.includes(brand)) claudeConnect.row.onConnect(brand);
-                  else cloudFamilies.setUp(family);
-                },
-              }
-            : signIn
-              ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn }
-              : {})}
+          {...(signIn ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn } : {})}
           {...(claudeConnect.row ? { claudeConnect: claudeConnect.row } : {})}
           {...(fastMode && (!reasoningMenu || (fastOffered && !held && !switching))
             ? { fastMode: { ...fastMode, lastOnValue: fastMode.lastOnValue ?? rememberedFastValue } }

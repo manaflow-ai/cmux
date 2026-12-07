@@ -158,10 +158,7 @@ struct PageFactory {
         provider.sounds = NotificationSoundImport(host: services, gate: services.notifications.soundGate) // AppServices lives as long as the app
         // Touch ID or the password, which every turn-on of Full access or Dedicated agent machine needs.
         provider.ownerConfirm = LocalDeviceOwnerAuthenticator()
-        provider.setMachineVmHost = { [weak services] id, on in
-            guard let services else { return nil }
-            return await services.cloudVmHost.set(id, on: on, reachable: services.settingsWindow.vmHostReach(id) == true)
-        }
+        provider.setMachineVmHost = { _, _ in nil }
         provider.agents = services.agentHarnesses
         let native = AppPageNativeProvider(services: services, page: .settings)
         let harnesses = SettingsHarnesses(
@@ -179,7 +176,7 @@ struct PageFactory {
         provider.harnessesState = { harnesses.state }
         provider.harnessesRun = { params, context in try await harnesses.run(params, context: context) }
         var returnFromModelSignIn: [String: @MainActor () -> Void] = [:]
-        let opened: AppServices.ModelSignInOpened = { owner, back in returnFromModelSignIn.updateValue(back, forKey: owner)?() }
+        let opened: @MainActor (String, @escaping @MainActor () -> Void) -> Void = { owner, back in returnFromModelSignIn.updateValue(back, forKey: owner)?() }
         let anchor: @MainActor () -> NSView? = { [weak native] in native?.anchor() }
         // The host's lookup starts the daemon; when it does not answer (no host of that kind, a lookup that
         // failed) the card still asks this build's own acpmux, as the Agents card's reads do.
@@ -204,22 +201,6 @@ struct PageFactory {
             closeSignInPage: { owner in returnFromModelSignIn.removeValue(forKey: owner)?() }
         )
         models.harnesses = harnesses
-        services.settingsClaudeLogin(beside: anchor, onOpened: opened).install(on: models, setup: services.cloud.setup)
-        models.onConnections = { [weak services] in
-            services?.cloud.setup.connectionsChanged()
-            services?.cloud.agentCredentials.credentialConnectionsChanged()
-        }
-        models.cloudRunnerConnectWait = CloudStartSession.connectWait
-        models.cloudUnlinkedMachines = { [weak services] in
-            guard let services else { return [] }
-            return Set(services.cloud.listedMachineIDs.filter { services.machines.session($0)?.daemon.isLive != true })
-        }
-        models.cloudHarnesses = { [weak services] subscription, offline in
-            guard let services else { return ([], false) }
-            let candidates = services.cloud.listedMachineIDs.subtracting(offline)
-            let confirmed = candidates.compactMap { services.machines.session($0)?.credentialHarnesses(subscription: subscription) }
-            return (Set(confirmed.flatMap { $0 }), confirmed.count < candidates.count)
-        }
         provider.models = models
         let cloud = services.cloud
         let environments = CloudEnvironmentsSettings(
@@ -235,7 +216,7 @@ struct PageFactory {
             approvedCall: { [weak cloud] op, id, confirm in
                 guard let cloud else { throw PageError.closed }
                 do { _ = try await cloud.appServerApprovedCall(op, args: .object(["environment": .string(id)]), confirm: confirm) }
-                catch CloudMachineCreateFlow.Failure.declined { return false }
+                catch is CancellationError { return false }
                 return true
             },
             confirm: { [weak services] title, body, button in
@@ -243,7 +224,7 @@ struct PageFactory {
                     CloudPresenter.confirm(title, body, button: button, identifier: CloudPresenter.environmentConfirmIdentifier,
                                            in: services?.windows.active?.window) { continuation.resume(returning: $0) }
                 }
-            }, defaultImage: { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultImage(in: $0.snapshot.root) } }) // rebuilt when stale
+            })
         provider.environments = environments
         provider.allotment = CloudAllotmentPage(available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true }, get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) })
         provider.cloudPlan = { [weak cloud] in CloudSettingsPlanPage.json(cloud?.machines.cloudLimits) }
@@ -267,7 +248,7 @@ struct PageFactory {
         provider.keys = SettingsKeys(requests: services.keyRequests, binary: { [bundled = services.bundledCLI] in await bundled.resolve() })
         provider.devicesWatching = { on in if on { devices.beginWatching() } else { devices.endWatching() } }
         let cli: @MainActor () async -> URL? = { [bundled = services.bundledCLI] in await bundled.resolve() }
-        let integrations = SettingsAgentIntegrations(cli: cli, agentTools: services.onboarding.agentTools), tokens = SettingsDeveloperTokens(cli: cli), archived = SettingsArchivedWorkspaces(host: .host(services), personOnly: RefusalStrings.personOnlyFromPage), mcpServers = SettingsMcpServers(cli: cli, home: { [weak services] in await services?.catalogAcpmux()?.home }, openPage: { [weak services] url in _ = services?.linkOpener.openWeb(url, from: services?.windows.active?.focusedPane, background: false) }), agentMcp = SettingsAgentMcpServers(cli: cli, enabled: { [weak settings] in settings?.snapshot.agentCustomization == true }, pickFolder: { [weak services] in await services?.viewers.picker.open(.init(choose: .folders))?.first }), agentHooks = SettingsAgentHooks(cli: cli, enabled: { [weak settings] in settings?.snapshot.agentCustomization == true }), hub = integrationsHub, autocloud = SettingsAutomationsCloud(cli: cli, enabled: { [weak settings] in settings?.snapshot.autoCloudLab == true }), connections = SettingsConnections(cli: cli, linkScheme: { [weak services] in services?.linkScheme ?? "cmux" }, openInBrowser: { [weak services] url in if services?.cloud.auth.openSignInInApp?(url) != true { LinkRouter.shared.open(url, in: .system) } }), agentSkills = SettingsAgentSkills(cli: cli, enabled: { [weak services] in services?.settings?.snapshot.agentCustomization == true }, workingFolder: { [weak services] in services.flatMap { s in s.windows.active.flatMap { s.fileExplorers.folder(focusedIn: $0) } } }, openFile: { [weak services] url in _ = services?.linkOpener.openFile(url, from: services?.windows.active?.focusedPane, asText: true) }), cloudAccess = services.cloudPlatformAccess, vault = SettingsVaultPart(vault: cloudAccess.vault()) { [weak provider] context in guard let provider else { throw SettingsPageProvider.personOnly }; try provider.requirePersonsGesture(context) }
+        let integrations = SettingsAgentIntegrations(cli: cli, agentTools: services.onboarding.agentTools), tokens = SettingsDeveloperTokens(cli: cli), archived = SettingsArchivedWorkspaces(host: .host(services), personOnly: RefusalStrings.personOnlyFromPage), mcpServers = SettingsMcpServers(cli: cli, home: { [weak services] in await services?.catalogAcpmux()?.home }, openPage: { [weak services] url in _ = services?.linkOpener.openWeb(url, from: services?.windows.active?.focusedPane, background: false) }), agentMcp = SettingsAgentMcpServers(cli: cli, enabled: { [weak settings] in settings?.snapshot.agentCustomization == true }, pickFolder: { [weak services] in await services?.viewers.picker.open(.init(choose: .folders))?.first }), agentHooks = SettingsAgentHooks(cli: cli, enabled: { [weak settings] in settings?.snapshot.agentCustomization == true }), hub = integrationsHub, autocloud = SettingsAutomationsCloud(cli: cli, enabled: { false }), connections = SettingsConnections(cli: cli, linkScheme: { [weak services] in services?.linkScheme ?? "cmux" }, openInBrowser: { [weak services] url in if services?.cloud.auth.openSignInInApp?(url) != true { LinkRouter.shared.open(url, in: .system) } }), agentSkills = SettingsAgentSkills(cli: cli, enabled: { [weak services] in services?.settings?.snapshot.agentCustomization == true }, workingFolder: { [weak services] in services.flatMap { s in s.windows.active.flatMap { s.fileExplorers.folder(focusedIn: $0) } } }, openFile: { [weak services] url in _ = services?.linkOpener.openFile(url, from: services?.windows.active?.focusedPane, asText: true) }), cloudAccess = services.cloudPlatformAccess, vault = SettingsVaultPart(vault: cloudAccess.vault()) { [weak provider] context in guard let provider else { throw SettingsPageProvider.personOnly }; try provider.requirePersonsGesture(context) }
         // Settings > Cloud > Included models: the control plane's status; agreeing to shared-data mode takes the person's own click.
         let includedModels = CloudInferenceSettingsPart(inference: services.cloud.includedInference, signedIn: { [weak cloud] in cloud?.isSignedIn == true }) { [weak provider] context in guard let provider else { throw SettingsPageProvider.personOnly }; try provider.requirePersonsGesture(context) }
         provider.parts = [SettingsArchivedWorkspaces.listOp: archived, SettingsArchivedWorkspaces.runOp: archived, SettingsIntegrationsHub.stateOp: hub, SettingsIntegrationsHub.runOp: hub, SettingsDeveloperTokens.stateOp: tokens, SettingsDeveloperTokens.runOp: tokens, SettingsConnections.stateOp: connections, SettingsConnections.runOp: connections, SettingsAutomationsCloud.stateOp: autocloud, SettingsAutomationsCloud.runOp: autocloud, "cmux.settings.integrations.state": integrations, "cmux.settings.integrations.run": integrations, "cmux.settings.agentTools.state": integrations, "cmux.settings.agentTools.run": integrations, SettingsMcpServers.stateOp: mcpServers, SettingsMcpServers.runOp: mcpServers, SettingsAgentMcpServers.stateOp: agentMcp, SettingsAgentMcpServers.runOp: agentMcp, SettingsAgentHooks.stateOp: agentHooks, SettingsAgentHooks.runOp: agentHooks, SettingsAgentSkills.stateOp: agentSkills, SettingsAgentSkills.runOp: agentSkills, CustomizeTryOnPage.op: CustomizeTryOnPage(cli: cli), SettingsCustomizeLibrary.op: SettingsCustomizeLibrary(cli: cli, settingsFile: { settings.file.url }), SettingsCustomizeLibrary.checklistOp: SettingsCustomizeLibrary(cli: cli, settingsFile: { settings.file.url }), SettingsAgentConfig.op: SettingsAgentConfig(cli: cli, enabled: { settings.snapshot.agentCustomization }, openFile: { [weak services] url in _ = services?.linkOpener.openFile(url, from: services?.windows.active?.focusedPane, asText: true) }), SettingsLooks.op: SettingsLooks(cli: cli, settingsFile: { settings.file.url }), SettingsBillingUsage.summaryOp: SettingsBillingUsage(cli: cli, planName: { BillingStrings.planName($0) }, accountUsage: { [weak cloud] in guard let cloud, cloud.isSignedIn else { return nil }; return await cloud.includedInference.accountUsage() }), SettingsAccountDelete.op: SettingsAccountDelete.confirming(configuration: services.cloud.configuration, auth: services.cloud.auth, labeler: { [labels = services.accounts.labels] in await labels.labeler() }, signOut: { [weak services] in await services?.cloud.signOut() }), AgentPaneCloudEnvironmentSettingsPart.op: AgentPaneCloudEnvironmentSettingsPart(run: cloudAccess.run), SettingsVaultPart.stateOp: vault, SettingsVaultPart.runOp: vault, CloudInferenceSettingsPart.getOp: includedModels, CloudInferenceSettingsPart.setOp: includedModels]

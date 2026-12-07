@@ -327,7 +327,7 @@ fn the_default_machine_trims_its_name() {
 fn a_plain_create_sends_its_size_and_name() {
     let params =
         create_params(&CreateInput { name: Some(" box ".into()), ..CreateInput::default() });
-    assert_eq!(params.op, "cloud.machine.place");
+    assert_eq!(params.op, "cloud.machine.create");
     assert_eq!(
         params.args,
         json!({ "name": "box", "size": { "cpu": 2, "memory_mb": 4096, "disk_mb": 20480 } })
@@ -485,51 +485,6 @@ fn a_late_refusal_or_approval_for_an_older_key_leaves_the_current_key_alone() {
 fn a_restart_goes_back_to_its_phase() {
     assert_eq!(restart_phase(false), "requesting");
     assert_eq!(restart_phase(true), "created");
-}
-
-#[test]
-fn an_unknown_place_falls_back_to_create_and_nothing_else_does() {
-    // The local supervisor (old bundled catalog), the Cloud app server, and cmux-api each word it their way.
-    for (code, message) in [
-        ("apps.op.unknown", "cmux/cloud has no op cloud.machine.place"),
-        ("cmux.cloud.unknown_op", "cloud.machine.place is not a Cloud op"),
-        ("cmux.cloud.invalid", "unknown mutation cloud.machine.place"),
-        ("cmux.cloud.invalid_args", "unknown op cloud.machine.place"),
-        ("validation.invalid", "unknown mutation cloud.machine.place"),
-        ("validation.invalid", "unknown op cloud.machine.place"),
-    ] {
-        assert_eq!(fallback_op(PLACE_OP, code, message), Some(CREATE_OP), "{code}: {message}");
-    }
-    // A real refusal of place (its params, the plan) is the answer: no second create.
-    assert_eq!(
-        fallback_op(PLACE_OP, "validation.invalid", "invalid cloud.machine.place params"),
-        None
-    );
-    assert_eq!(fallback_op(PLACE_OP, "cmux.cloud.plan_required", "needs a plan"), None);
-    // Only place falls back.
-    assert_eq!(
-        fallback_op(CREATE_OP, "apps.op.unknown", "cmux/cloud has no op cloud.machine.create"),
-        None
-    );
-    assert_eq!(fallback_op(BOOT_OP, "apps.op.unknown", "x"), None);
-}
-
-#[test]
-fn the_fallback_create_sends_its_own_key_derived_from_the_place_key() {
-    // Runs 46857805735, 46864699156: the same key replayed the approved place's stored
-    // `unknown op cloud.machine.place`, so the create never ran.
-    let key = "6f1c2d3e-0000-4000-8000-000000000001";
-    assert_eq!(fallback_key(key), format!("{key}:create"));
-    assert_ne!(fallback_key(key), key);
-    // A Retry of the same place key falls back to the same create key (its stored answer, no second machine).
-    assert_eq!(fallback_key(key), fallback_key(key));
-    // Never past the Cloud's 128 characters, and cut on a character boundary.
-    let long = "k".repeat(200);
-    assert_eq!(fallback_key(&long).len(), 128);
-    assert!(fallback_key(&long).ends_with(":create"));
-    let wide = "\u{e9}".repeat(100);
-    assert!(fallback_key(&wide).len() <= 128);
-    assert!(fallback_key(&wide).ends_with(":create"));
 }
 
 /// Every size's exact shape (cmux-platform Sizes.ts MACHINE_SIZES; `lgx` too, which a resize reaches and an exact

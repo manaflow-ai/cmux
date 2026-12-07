@@ -127,8 +127,6 @@ import CmuxPagePushBound
     /// The same wire's video range reader (`path, offset, length, handle`), for
     /// ``AgentPaneRemoteMedia``.
     var remoteMediaRange: (@Sendable (String, Int, Int, String?) async throws -> Data)?
-    /// Cloud repository actions use the current machine/attachment daemon frame connection.
-    public var cloudRepository: (@Sendable (String, [String: any Sendable], Duration?) async throws -> Data)?
     /// A `session/new` took the person's send gesture: the first `session/prompt` on that
     /// connection goes with it within ``startCreditLifetime``. On another machine the start needs
     /// that gesture; on this Mac it needs none but carries one it finds.
@@ -427,13 +425,9 @@ import CmuxPagePushBound
             remoteMediaRange = { path, offset, length, handle in
                 try await wire.loadRemoteMediaRange(path, offset: offset, length: length, handle: handle)
             }
-            cloudRepository = { method, params, timeout in
-                try await wire.cloudRepository(method: method, params: params, timeout: timeout)
-            }
         } else {
             remoteImageLoader = nil
             remoteMediaRange = nil
-            cloudRepository = nil
         }
         if !remoteWire { remoteHomeChosen = [] }
         startCredit.clear()
