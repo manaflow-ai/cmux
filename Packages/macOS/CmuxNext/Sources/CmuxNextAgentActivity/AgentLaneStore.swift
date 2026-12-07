@@ -1,6 +1,7 @@
 import CmuxNextWakeups
 public import Foundation
 public import Observation
+import os
 
 /// Every acpmux session's lane (cx-v9k2f): this Mac's and the acpmux peers' it mirrors, from the
 /// same `_acpmux/watch` as the turn states (`AgentTurnStateFeed`). The sidebar's Priority view,
@@ -26,7 +27,8 @@ public final class AgentLaneStore {
             return storage
         }
         set {
-            if storage != newValue { revision &+= 1 }
+            let old = storage
+            if old != newValue { revision &+= 1 }
             // This write tells every whole-map reader: a pending step notice has nothing left to tell.
             if stepNoticePending {
                 stepNoticePending = false
@@ -41,6 +43,12 @@ public final class AgentLaneStore {
             syncCells()
             syncChiefParticipants()
             syncNames()
+            if !sessionListeners.isEmpty {
+                var changed = Set<String>()
+                for (k, v) in newValue where old[k] != v { changed.insert(k) }
+                for k in old.keys where newValue[k] == nil { changed.insert(k) }
+                if !changed.isEmpty { notifySessionListeners(changed) }
+            }
         }
     }
 
@@ -99,6 +107,7 @@ public final class AgentLaneStore {
             let touched = nameIndex.move(session, from: nameBefore, to: lane.map { ($0.name, $0.createdAt) })
             for name in touched { syncName(name) }
         }
+        if before != lane, !sessionListeners.isEmpty { notifySessionListeners([session]) }
     }
 
     /// How long a whole-map reader of ``lanes`` may lag a step of a session's output (`set` with ``sameShape(_:_:)``):
@@ -184,6 +193,38 @@ public final class AgentLaneStore {
     public private(set) var revision: UInt64 = 0
     /// One observable cell per session a reader asked for (``lane(_:)``, ``links(_:)``).
     @ObservationIgnored private var cells: [String: AgentLaneCell] = [:]
+    @ObservationIgnored private var nextSessionListenerID: UInt64 = 1
+    @ObservationIgnored private var sessionListeners: [UInt64: (active: OSAllocatedUnfairLock<Bool>, body: @MainActor (Set<String>) -> Void)] = [:]
+
+    /// Cancellation token for `onSessionChanged`. Cancels automatically on deinit without hopping actors.
+    public final class SessionListenerToken: Sendable {
+        private let active: OSAllocatedUnfairLock<Bool>
+        init(active: OSAllocatedUnfairLock<Bool>) { self.active = active }
+        public func cancel() { active.withLock { $0 = false } }
+        deinit { cancel() }
+    }
+
+    /// Registers a push-up callback invoked with changed session IDs on every lane mutation (reentrancy-safe).
+    public func onSessionChanged(_ body: @escaping @MainActor (Set<String>) -> Void) -> SessionListenerToken {
+        let id = nextSessionListenerID
+        nextSessionListenerID &+= 1
+        let active = OSAllocatedUnfairLock(initialState: true)
+        sessionListeners[id] = (active, body)
+        return SessionListenerToken(active: active)
+    }
+
+    private func notifySessionListeners(_ sessions: Set<String>) {
+        let snapshot = Array(sessionListeners)
+        var dead: [UInt64] = []
+        for (id, entry) in snapshot {
+            if entry.active.withLock({ $0 }) {
+                entry.body(sessions)
+            } else {
+                dead.append(id)
+            }
+        }
+        for id in dead { sessionListeners.removeValue(forKey: id) }
+    }
     /// The acpmux socket whose watch fills the store (set by `AgentTurnStateFeed`), for requests
     /// about its sessions such as the Priority view's Archive.
     @ObservationIgnored public var socketPath: String?

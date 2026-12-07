@@ -7,7 +7,7 @@ public final class PaneModel: Identifiable {
     public internal(set) var handle: PaneID
     /// Durable resource id (`pane_…`) on registry daemons.
     public internal(set) var resourceID: ResourceID?
-    public internal(set) var name: String?
+    public internal(set) var name: String? { didSet { notifyBusPane() } }
     /// Daemon default tab; the window keeps its own selection.
     public internal(set) var defaultTabIndex: Int
     public internal(set) var focusedAt: UInt64
@@ -53,9 +53,11 @@ public final class PaneModel: Identifiable {
     /// the rest one time.
     private func writeTabs(_ change: (inout [TabModel]) -> Void) {
         guard tabsBeforeHold == nil else { return change(&tabList) }
+        let before = tabList
         withMutation(keyPath: \.tabs) { change(&tabList) }
         adoptUnread()
         noteFirstTab()
+        if !before.elementsEqual(tabList, by: ===) { notifyBusTabsChanged(from: before, to: tabList) }
     }
 
     /// Holds the publication of ``tabs`` and the list's own work (the unread count, the first tab, the group spans)
@@ -73,10 +75,33 @@ public final class PaneModel: Identifiable {
         guard let before = tabsBeforeHold else { return }
         tabsBeforeHold = nil
         liftedTabs = [:]
-        if !before.elementsEqual(tabList, by: ===) { withMutation(keyPath: \.tabs) {} }
+        if !before.elementsEqual(tabList, by: ===) {
+            withMutation(keyPath: \.tabs) {}
+            notifyBusTabsChanged(from: before, to: tabList)
+        }
         adoptUnread()
         noteFirstTab()
         recomputeSpans()
+    }
+
+    private func notifyBusPane() {
+        guard let ws = unreadScreen?.unreadWorkspace else { return }
+        ws.unreadStore?.bus.recordPaneChanged(handle, workspace: ws.id)
+    }
+
+    private func notifyBusTabsChanged(from old: [TabModel], to new: [TabModel]) {
+        guard let ws = unreadScreen?.unreadWorkspace, let bus = ws.unreadStore?.bus else { return }
+        let oldIDs = Set(old.map(\.id)), newIDs = Set(new.map(\.id))
+        let changed = oldIDs.symmetricDifference(newIDs)
+        bus.record { batch in
+            batch.panesChanged.insert(handle)
+            batch.workspacesChanged.insert(ws.id)
+            if changed.isEmpty {
+                for tab in new { batch.tabsChanged.insert(tab.id) }
+            } else {
+                batch.tabsChanged.formUnion(changed)
+            }
+        }
     }
 
     /// Takes the stand-in tab `surface` out for the overlay's lift. While the list is held the pane keeps the record

@@ -34,13 +34,26 @@ public struct NewRowCommand: Sendable {
         // The stand-in's terminal opens in the folder this create sends: its tab shows it from the key's frame.
         let intent = Intent.splitPane(pane: pane, direction: .down, ratio: 0.5, provisional: provisional.opening(in: options.cwd))
         // The target at send time (see ``NewColumnCommand``): a stand-in has become the daemon's pane.
-        let target: @MainActor @Sendable () async throws -> PaneID = { try await daemon.store.daemonTarget(pane) }
+        let target: @MainActor @Sendable () async throws -> PaneID = {
+            if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+            let resolved: PaneID
+            do { resolved = try await daemon.store.daemonTarget(pane) } catch {
+                if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+                throw error
+            }
+            if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+            return resolved
+        }
         let send = daemon.intendNowReporting("new-row", intent, transaction: transaction) { connection in
             try await RowCommands(connection).newRow(below: try await target(), height: height, options: sent)
         }
         return {
             // A failure is the real one (``NewTerminalTabCommand``, FC-1), never a fixed text that hides it.
-            let created = try await send().get()
+            let created: SurfaceCreated
+            do { created = try await send().get() } catch {
+                if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+                throw error
+            }
             daemon.store.creations.noteReply(transaction, surface: created.surface)
             guard !daemon.store.creations.wasCancelled(transaction) else { throw PaneSplitCancelled() }
             await daemon.store.applied(transaction, connection: daemon.connection)

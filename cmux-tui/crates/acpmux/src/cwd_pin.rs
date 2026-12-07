@@ -79,7 +79,14 @@ impl CwdPin {
                 fd
             }
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        // `O_PATH | O_DIRECTORY` opens execute-only (`0111`) directories on Linux without requiring
+        // read permission, and supports both `fstat` and `fchdir` (Linux >= 3.5).
+        // SAFETY: NUL-terminated path and valid open(2) flags.
+        let raw = unsafe {
+            libc::open(c_dir.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC)
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         // SAFETY: NUL-terminated path and valid open(2) flags.
         let raw = unsafe {
             libc::open(c_dir.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC)

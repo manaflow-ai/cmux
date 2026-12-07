@@ -52,7 +52,7 @@ final class SidebarBridge {
     let spaceCache = SpaceSectionsCache()
     /// Each row's content, observed per row: a status change patches one row, not the sidebar (rows lane). Its flushes
     /// run on the display frame (one commit with the scroll update); it keeps the rows of the window's other spaces.
-    let rowFeed: SidebarRowFeed
+    let rowFeed: SidebarRowFeed; let offscreenSync = SidebarOffscreenSync()
     let faceBuffers = SidebarFaceBatch() // the face rules' buffers its passes and band items reuse (`sections(faces:)`)
 
     static func driveMenuItem(_ services: AppServices) -> (CmuxNextSidebar.WorkspaceID, SidebarDriveCommand, String) -> NSMenuItem? { // the agent's terminals from its tab's daemon
@@ -133,7 +133,7 @@ final class SidebarBridge {
     }
 
     func teardown() {
-        sameTurn.cancel()
+        sameTurn.cancel(); offscreenSync.stop()
         rowFeed.reset()
         widthObservation?.cancel()
         sectionsPass?.cancel()
@@ -156,7 +156,7 @@ final class SidebarBridge {
         // Decorations go on after the feed: the pass names rows by stub (no title yet), and a patched row is undecorated.
         let feed = rowFeed, customization = services.sidebarCustomization, faces = faceBuffers, decor = SidebarDecorationCache()
         feed.onChange = { [weak self] changed in let d = customization.rowDecorations; self?.rows.patch(changed.map { $0.decorated(by: d) }) }
-        model.onRealizedWorkspacesChanged = { [weak feed] ids in feed?.setViewport(ids) }
+        model.onRealizedWorkspacesChanged = { [weak feed] ids in feed?.setViewport(ids) }; offscreenSync.start(feed: feed, stores: { [weak machines] in machines?.daemons.map(\.store) ?? [] })
         // `state.id` is read inside: the launch window adopts a saved id.
         // The layout too: removing the Home item lists the home workspace.
         // And the New Tab pages (a chat lists as a chat) and the muted set.
@@ -174,7 +174,7 @@ final class SidebarBridge {
         }) { [weak self] value in
             let ((sections, decorations, shownAt, projection), launching, failed, profiles, active, shown) = value
             guard let self else { return }
-            self.model.sectionCustomization = projection
+            self.offscreenSync.syncDaemons(); self.model.sectionCustomization = projection
             self.showProfiles(profiles, active: active, launching: launching)
             let creating = PendingWorkspaceRows.shared.rows(in: windowState.id).filter { row in
                 windowState.onboardingVisibleWorkspaceIDs.map { $0.contains(row.id) } ?? true

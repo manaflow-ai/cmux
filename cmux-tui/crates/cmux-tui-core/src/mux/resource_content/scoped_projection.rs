@@ -218,6 +218,7 @@ impl Mux {
     /// [`Self::resource_effect_projection_locked`] for a change confined to
     /// `workspaces`. Same fence contract: the caller holds registry -> state
     /// and commits the returned patch before releasing either.
+    #[allow(dead_code)]
     pub(crate) fn resource_effect_projection_scoped_locked(
         &self,
         registry: &WorkspaceRegistry,

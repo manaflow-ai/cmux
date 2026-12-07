@@ -30,9 +30,10 @@ extension SidebarGeometryTree {
     public mutating func remove(at index: Int) -> SidebarGeometryLeaf<ID>? {
         guard index >= 0, index < count, var r = root else { return nil }
         let removed = Self.removeLeaf(at: index, in: &r)
+        while case .branch(_, let children) = r, children.count == 1 { r = children[0] }
         switch r {
         case .leaf(_, let items) where items.isEmpty: root = nil
-        case .branch(_, let children) where children.count == 1: root = children[0]
+        case .branch(_, let children) where children.isEmpty: root = nil
         default: root = r
         }
         return removed
@@ -183,16 +184,40 @@ extension SidebarGeometryTree {
         guard children.count > 1 else { return }
         switch children[idx] {
         case .leaf(_, let items) where items.count < minChildren:
-            if idx + 1 < children.count, case .leaf(_, let right) = children[idx + 1], items.count + right.count <= maxChildren {
-                let merged = items + right; children[idx] = .leaf(summarize(merged), merged); children.remove(at: idx + 1)
-            } else if idx > 0, case .leaf(_, let left) = children[idx - 1], left.count + items.count <= maxChildren {
-                let merged = left + items; children[idx - 1] = .leaf(summarize(merged), merged); children.remove(at: idx)
+            if idx + 1 < children.count, case .leaf(_, let right) = children[idx + 1] {
+                if items.count + right.count <= maxChildren {
+                    let merged = items + right; children[idx] = .leaf(summarize(merged), merged); children.remove(at: idx + 1)
+                } else if right.count > minChildren {
+                    let newItems = items + [right[0]], newRight = Array(right.dropFirst())
+                    children[idx] = .leaf(summarize(newItems), newItems)
+                    children[idx + 1] = .leaf(summarize(newRight), newRight)
+                }
+            } else if idx > 0, case .leaf(_, let left) = children[idx - 1] {
+                if left.count + items.count <= maxChildren {
+                    let merged = left + items; children[idx - 1] = .leaf(summarize(merged), merged); children.remove(at: idx)
+                } else if left.count > minChildren, let stolen = left.last {
+                    let newLeft = Array(left.dropLast()), newItems = [stolen] + items
+                    children[idx - 1] = .leaf(summarize(newLeft), newLeft)
+                    children[idx] = .leaf(summarize(newItems), newItems)
+                }
             }
         case .branch(_, let sub) where sub.count < minChildren:
-            if idx + 1 < children.count, case .branch(_, let right) = children[idx + 1], sub.count + right.count <= maxChildren {
-                let merged = sub + right; children[idx] = .branch(summarize(merged), merged); children.remove(at: idx + 1)
-            } else if idx > 0, case .branch(_, let left) = children[idx - 1], left.count + sub.count <= maxChildren {
-                let merged = left + sub; children[idx - 1] = .branch(summarize(merged), merged); children.remove(at: idx)
+            if idx + 1 < children.count, case .branch(_, let right) = children[idx + 1] {
+                if sub.count + right.count <= maxChildren {
+                    let merged = sub + right; children[idx] = .branch(summarize(merged), merged); children.remove(at: idx + 1)
+                } else if right.count > minChildren {
+                    let newSub = sub + [right[0]], newRight = Array(right.dropFirst())
+                    children[idx] = .branch(summarize(newSub), newSub)
+                    children[idx + 1] = .branch(summarize(newRight), newRight)
+                }
+            } else if idx > 0, case .branch(_, let left) = children[idx - 1] {
+                if left.count + sub.count <= maxChildren {
+                    let merged = left + sub; children[idx - 1] = .branch(summarize(merged), merged); children.remove(at: idx)
+                } else if left.count > minChildren, let stolen = left.last {
+                    let newLeft = Array(left.dropLast()), newSub = [stolen] + sub
+                    children[idx - 1] = .branch(summarize(newLeft), newLeft)
+                    children[idx] = .branch(summarize(newSub), newSub)
+                }
             }
         default: break
         }

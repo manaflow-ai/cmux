@@ -202,11 +202,11 @@ extension SidebarListViewComponents {
         let old = displayed
         // Read before the loop below shows the new blocks: what this change pins and unpins (`SidebarPinMove`).
         let pins = pinMove(animated: animated && !old.rows.isEmpty)
-        displayed = layout; geometryAdapter.sync(layout: layout, metrics: metrics, options: options(includeGap: false))
+        displayed = layout
         spliceBase = nil // a reload sets it again for its own full layout
         // A splice's rows (added, taken out, moved; none for a row's new height) are its only change: nothing below walks
         // every row to find what changed. O(the splice's rows).
-        let splice = self.splice.flatMap { $0.holds(from: old, to: layout) ? $0 : nil }
+        let splice = self.splice.flatMap { $0.holds(from: old, to: layout) ? $0 : nil }; geometryAdapter.noteApplied(layout: layout, old: old, metrics: metrics, options: options(includeGap: false), splice: splice, resized: splice?.resized ?? [])
         onApply?(layout)
         groupEditing.adoptReidentified(from: old, to: layout)
         selectedRowKey = layout.selectedRowKey(for: model.selectedItem, in: model.sections)

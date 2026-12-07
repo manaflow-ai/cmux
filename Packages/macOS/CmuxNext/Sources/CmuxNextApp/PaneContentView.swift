@@ -22,7 +22,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     let paneScope = ThemeScope(level: .workspace)
     let backdropState = PaneBackdropState()
     var wallpaperBadge: AccountWallpaperBadge?
-    let chromeGate = ChromeTokenPauseGate()
+    let chromeGate = ChromeTokenPauseGate(); private var pausedHidesLoneTab: Bool?
     let contentHost = PaneContentAreaView()
     private(set) weak var content: NSView?
     let nativeToolOwner = PaneNativeToolOwner()
@@ -94,10 +94,10 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
 
     func setChromeTokensPaused(_ paused: Bool) {
         stripView.setTokenObservationPaused(paused); toolbar?.view.setRestObservationPaused(paused)
-        chromeGate.setPaused(paused, onResumeChanged: {
-            let d = DesignSettings.shared; barPosition = d.tabBarPosition; barOrder = d.tabBarOrder; toolbarPosition = d.browserToolbarPosition
-            paintPaneBackdrop(); refreshBandHeight(); needsLayout = true
-        }, start: { makeChromeTokenObservations() })
+        let prev = pausedHidesLoneTab; if paused { pausedHidesLoneTab = stripView.model.hidesLoneTab } else { pausedHidesLoneTab = nil }
+        var refreshed = false
+        chromeGate.setPaused(paused, onResumeChanged: { let d = DesignSettings.shared; barPosition = d.tabBarPosition; barOrder = d.tabBarOrder; toolbarPosition = d.browserToolbarPosition; paintPaneBackdrop(); refreshBandHeight(); needsLayout = true; refreshed = true }, start: { makeChromeTokenObservations() })
+        if !paused, let prev, prev != stripView.model.hidesLoneTab, !refreshed { refreshBandHeight(); needsLayout = true }
     }
 
     @available(*, unavailable)

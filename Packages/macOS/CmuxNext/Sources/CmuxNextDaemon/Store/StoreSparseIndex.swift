@@ -11,6 +11,7 @@ public import Observation
 public final class StoreSparseIndex {
     private struct TabFacts: Equatable {
         weak var tab: TabModel?
+        var order: UInt64
         var workspaceID: String?
         var isBrowser: Bool
         var terminalResource: String?
@@ -57,8 +58,11 @@ public final class StoreSparseIndex {
     @ObservationIgnored private var agentSessionMap: [ObjectIdentifier: TabModel] = [:]
     @ObservationIgnored private var agentGlanceMap: [ObjectIdentifier: TabModel] = [:]
 
+    @ObservationIgnored private var nextOrder: UInt64 = 1
     @ObservationIgnored private var heldDepth = 0
     @ObservationIgnored private var heldBefore: [ObjectIdentifier: TabFacts?] = [:]
+    @ObservationIgnored private var heldTerminalPresence: [String: Bool] = [:]
+    @ObservationIgnored private var heldFolderPresence: [String: Bool] = [:]
     @ObservationIgnored private var heldForcedBits: UInt16 = 0
     @ObservationIgnored weak var store: DaemonStore?
 
@@ -79,55 +83,48 @@ public final class StoreSparseIndex {
 
     public var browserTabs: [(tab: TabModel, workspace: WorkspaceModel)] {
         _ = browserTabsRevision
-        return browserMap.values.compactMap { tab in
-            guard let ws = unobservedWorkspace(holding: tab) else { return nil }
-            return (tab, ws)
-        }
+        return orderedWithWorkspace(browserMap)
     }
 
     public var terminalResourceIDs: [String] {
         _ = terminalResourceRevision
-        return Array(terminalCounts.keys)
+        return terminalCounts.keys.sorted()
     }
 
     public var faviconTabs: [(tab: TabModel, workspace: WorkspaceModel)] {
         _ = faviconsRevision
-        return faviconMap.values.compactMap { tab in
-            guard let ws = unobservedWorkspace(holding: tab) else { return nil }
-            return (tab, ws)
-        }
+        return orderedWithWorkspace(faviconMap)
     }
 
     public var folders: [String] {
         _ = foldersRevision
-        return Array(folderCounts.keys)
+        return folderCounts.keys.sorted()
     }
 
     public var attentionTabs: [(tab: TabModel, workspace: WorkspaceModel)] {
         _ = attentionRevision
-        return attentionMap.values.compactMap { tab in
-            guard let ws = unobservedWorkspace(holding: tab) else { return nil }
-            return (tab, ws)
-        }
+        return orderedWithWorkspace(attentionMap)
     }
 
     public var activeWorkTabs: [TabModel] {
         _ = activeWorkRevision
-        return Array(activeWorkMap.values)
+        return activeWorkMap.keys.sorted { (facts[$0]?.order ?? 0) < (facts[$1]?.order ?? 0) }.compactMap { activeWorkMap[$0] }
     }
 
     public var agentSessionTabs: [(tab: TabModel, workspace: WorkspaceModel)] {
         _ = agentSessionRevision
-        return agentSessionMap.values.compactMap { tab in
-            guard let ws = unobservedWorkspace(holding: tab) else { return nil }
-            return (tab, ws)
-        }
+        return orderedWithWorkspace(agentSessionMap)
     }
 
     public var agentGlanceTabs: [(tab: TabModel, workspace: WorkspaceModel)] {
         _ = agentGlanceRevision
-        return agentGlanceMap.values.compactMap { tab in
-            guard let ws = unobservedWorkspace(holding: tab) else { return nil }
+        return orderedWithWorkspace(agentGlanceMap)
+    }
+
+    private func orderedWithWorkspace(_ map: [ObjectIdentifier: TabModel]) -> [(tab: TabModel, workspace: WorkspaceModel)] {
+        let ordered = map.keys.sorted { (facts[$0]?.order ?? 0) < (facts[$1]?.order ?? 0) }
+        return ordered.compactMap { oid in
+            guard let tab = map[oid], let ws = unobservedWorkspace(holding: tab) else { return nil }
             return (tab, ws)
         }
     }
@@ -180,6 +177,20 @@ public final class StoreSparseIndex {
                 netBits |= Self.diffBits(from: before, to: after)
             }
         }
+        if !heldTerminalPresence.isEmpty {
+            let terms = heldTerminalPresence
+            heldTerminalPresence.removeAll(keepingCapacity: true)
+            for (term, wasPresent) in terms where (terminalCounts[term] != nil) != wasPresent {
+                netBits |= Self.bitTerminal; break
+            }
+        }
+        if !heldFolderPresence.isEmpty {
+            let dirs = heldFolderPresence
+            heldFolderPresence.removeAll(keepingCapacity: true)
+            for (dir, wasPresent) in dirs where (folderCounts[dir] != nil) != wasPresent {
+                netBits |= Self.bitFolder; break
+            }
+        }
         if netBits != 0 { bump(netBits) }
     }
 
@@ -187,9 +198,7 @@ public final class StoreSparseIndex {
         var bits: UInt16 = 0
         let oldB = old?.isBrowser ?? false, newB = new?.isBrowser ?? false
         if oldB != newB || (newB && old?.workspaceID != new?.workspaceID) { bits |= bitBrowser }
-        if old?.terminalResource != new?.terminalResource { bits |= bitTerminal }
         if old?.faviconKey != new?.faviconKey || (new?.faviconKey != nil && old?.workspaceID != new?.workspaceID) { bits |= bitFavicon }
-        if old?.absFolder != new?.absFolder { bits |= bitFolder }
         let oldA = old?.hasAttention ?? false, newA = new?.hasAttention ?? false
         if oldA != newA || (newA && old?.workspaceID != new?.workspaceID) { bits |= bitAttention }
         if (old?.isActiveWork ?? false) != (new?.isActiveWork ?? false) { bits |= bitActiveWork }
@@ -213,6 +222,11 @@ public final class StoreSparseIndex {
     // MARK: Incremental Maintenance
 
     func clearAll() {
+        if heldDepth > 0 {
+            for (oid, fact) in facts { recordBeforeHold(oid, old: fact) }
+            for term in terminalCounts.keys where heldTerminalPresence[term] == nil { heldTerminalPresence[term] = true }
+            for dir in folderCounts.keys where heldFolderPresence[dir] == nil { heldFolderPresence[dir] = true }
+        }
         for fact in facts.values { fact.tab?.sparseIndex = nil }
         facts.removeAll(keepingCapacity: true)
         var dirty: UInt16 = 0
@@ -224,7 +238,7 @@ public final class StoreSparseIndex {
         if !activeWorkMap.isEmpty { activeWorkMap.removeAll(keepingCapacity: true); dirty |= Self.bitActiveWork }
         if !agentSessionMap.isEmpty { agentSessionMap.removeAll(keepingCapacity: true); dirty |= Self.bitAgentSession }
         if !agentGlanceMap.isEmpty { agentGlanceMap.removeAll(keepingCapacity: true); dirty |= Self.bitAgentGlance }
-        markDirty(dirty, forced: true)
+        if heldDepth == 0 { markDirty(dirty) }
     }
 
     func indexTab(_ tab: TabModel, workspaceID: String?) {
@@ -232,9 +246,17 @@ public final class StoreSparseIndex {
         let oid = ObjectIdentifier(tab)
         let old = facts[oid]
         recordBeforeHold(oid, old: old)
-        let next = Self.extract(tab, workspaceID: workspaceID)
+        let order = old?.order ?? allocateOrder()
+        let next = Self.extract(tab, workspaceID: workspaceID, order: order)
         applyTransition(oid: oid, tab: tab, old: old, new: next)
         facts[oid] = next
+        if let store, old == nil || old?.workspaceID != workspaceID {
+            let pane = store.index.pane(holding: tab)?.handle
+            store.bus.recordTabChanged(tab.id, pane: pane, workspace: workspaceID)
+            if let oldWS = old?.workspaceID, oldWS != workspaceID {
+                store.bus.record { $0.workspacesChanged.insert(oldWS) }
+            }
+        }
     }
 
     func removeTab(_ tab: TabModel) {
@@ -243,6 +265,25 @@ public final class StoreSparseIndex {
         guard let old = facts.removeValue(forKey: oid) else { return }
         recordBeforeHold(oid, old: old)
         applyTransition(oid: oid, tab: tab, old: old, new: nil)
+        if let store {
+            let pane = store.index.pane(holding: tab)?.handle
+            store.bus.recordTabChanged(tab.id, pane: pane, workspace: old.workspaceID)
+        }
+    }
+
+    /// Emits a bus delta for a tab property (`pinned`, `gitBranch`, etc.) that affects places/UI
+    /// without changing sparse-index buckets.
+    func notifyTabBus(_ tab: TabModel) {
+        guard let store else { return }
+        let wsID = unobservedWorkspace(holding: tab)?.id ?? facts[ObjectIdentifier(tab)]?.workspaceID
+        let pane = store.index.pane(holding: tab)?.handle
+        store.bus.recordTabChanged(tab.id, pane: pane, workspace: wsID)
+    }
+
+    private func allocateOrder() -> UInt64 {
+        let id = nextOrder
+        nextOrder &+= 1
+        return id
     }
 
     /// Called synchronously when a workspace's name/title changes: bumps `attentionRevision` only if
@@ -260,7 +301,7 @@ public final class StoreSparseIndex {
         guard let old = facts[oid] else { return }
         recordBeforeHold(oid, old: old)
         let wsID = unobservedWorkspace(holding: tab)?.id ?? old.workspaceID
-        let next = Self.extract(tab, workspaceID: wsID)
+        let next = Self.extract(tab, workspaceID: wsID, order: old.order)
         let forceAtt = notifyAttentionContent && (old.hasAttention || next.hasAttention)
         let forceWork = notifyActiveWorkContent && (old.isActiveWork || next.isActiveWork)
         applyTransition(oid: oid, tab: tab, old: old, new: next, forceAttention: forceAtt, forceActiveWork: forceWork)
@@ -288,10 +329,12 @@ public final class StoreSparseIndex {
         // 2. Terminal resource
         if old?.terminalResource != new?.terminalResource {
             if let oldTerm = old?.terminalResource, let c = terminalCounts[oldTerm] {
+                if heldDepth > 0, heldTerminalPresence[oldTerm] == nil { heldTerminalPresence[oldTerm] = true }
                 if c <= 1 { terminalCounts[oldTerm] = nil; dirty |= Self.bitTerminal } else { terminalCounts[oldTerm] = c - 1 }
             }
             if let newTerm = new?.terminalResource {
                 let c = terminalCounts[newTerm] ?? 0
+                if heldDepth > 0, heldTerminalPresence[newTerm] == nil { heldTerminalPresence[newTerm] = (c > 0) }
                 terminalCounts[newTerm] = c + 1
                 if c == 0 { dirty |= Self.bitTerminal }
             }
@@ -304,10 +347,12 @@ public final class StoreSparseIndex {
         // 4. Absolute folder
         if old?.absFolder != new?.absFolder {
             if let oldDir = old?.absFolder, let c = folderCounts[oldDir] {
+                if heldDepth > 0, heldFolderPresence[oldDir] == nil { heldFolderPresence[oldDir] = true }
                 if c <= 1 { folderCounts[oldDir] = nil; dirty |= Self.bitFolder } else { folderCounts[oldDir] = c - 1 }
             }
             if let newDir = new?.absFolder {
                 let c = folderCounts[newDir] ?? 0
+                if heldDepth > 0, heldFolderPresence[newDir] == nil { heldFolderPresence[newDir] = (c > 0) }
                 folderCounts[newDir] = c + 1
                 if c == 0 { dirty |= Self.bitFolder }
             }
@@ -341,18 +386,13 @@ public final class StoreSparseIndex {
         markDirty(dirty)
     }
 
-    private static func extract(_ tab: TabModel, workspaceID: String?) -> TabFacts {
-        let isBrowser = tab.kind == .browser
-        let faviconKey: String? = if isBrowser, let fav = tab.faviconURL { "\(tab.url ?? "")\t\(fav)" } else { nil }
-        let absFolder: String? = tab.cwd.flatMap { $0.hasPrefix("/") ? $0 : nil }
-        let hasAttention = tab.attention?.requestID != nil
-        let isActiveWork = tab.agent != nil || !tab.programStatus.isEmpty || tab.presence != nil
-            || tab.commandSinceMs != nil || tab.titleActivity != nil
-        let agentSessionKey: String? = tab.agentSession.map { "\($0.host)\t\($0.session ?? "")" }
-        let hasGlance = agentSessionKey != nil || (tab.agent != nil && !tab.dead)
-        return TabFacts(tab: tab, workspaceID: workspaceID, isBrowser: isBrowser,
-                        terminalResource: tab.terminalResourceID?.rawValue, faviconKey: faviconKey,
-                        absFolder: absFolder, hasAttention: hasAttention, isActiveWork: isActiveWork,
-                        agentSessionKey: agentSessionKey, hasGlance: hasGlance)
+    private static func extract(_ tab: TabModel, workspaceID: String?, order: UInt64) -> TabFacts {
+        let isBrowser = tab.kind == .browser, terminalResource: String? = tab.kind == .pty ? tab.terminalResourceID?.rawValue : nil
+        let faviconKey: String? = isBrowser ? tab.faviconURL.map { "\(tab.url ?? "")\t\($0)" } : nil
+        let absFolder: String? = tab.cwd.flatMap { $0.hasPrefix("/") ? $0 : nil }, hasAttention = tab.attention?.requestID != nil
+        let isActiveWork = tab.agent != nil || !tab.programStatus.isEmpty || tab.presence != nil || tab.commandSinceMs != nil || tab.titleActivity != nil
+        let agentSessionKey: String? = tab.agentSession.map { "\($0.host)\t\($0.session ?? "")" }, hasGlance = agentSessionKey != nil || (tab.agent != nil && !tab.dead)
+        return TabFacts(tab: tab, order: order, workspaceID: workspaceID, isBrowser: isBrowser, terminalResource: terminalResource, faviconKey: faviconKey,
+                        absFolder: absFolder, hasAttention: hasAttention, isActiveWork: isActiveWork, agentSessionKey: agentSessionKey, hasGlance: hasGlance)
     }
 }

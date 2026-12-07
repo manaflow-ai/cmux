@@ -331,10 +331,11 @@ impl Command {
         if self.stdin.is_none() && self.stdin_path.is_none() {
             self.stdin = Some(Stdio::null());
         }
-        for stream in [&mut self.stdout, &mut self.stderr] {
-            if stream.is_none() {
-                *stream = Some(Stdio::piped());
-            }
+        if self.stdout.is_none() && self.stdout_path.is_none() {
+            self.stdout = Some(Stdio::piped());
+        }
+        if self.stderr.is_none() {
+            self.stderr = Some(Stdio::piped());
         }
         self.spawn()?.wait_with_output()
     }
@@ -357,10 +358,11 @@ impl Command {
         if self.stdin.is_none() && self.stdin_path.is_none() {
             self.stdin = Some(Stdio::null());
         }
-        for stream in [&mut self.stdout, &mut self.stderr] {
-            if stream.is_none() {
-                *stream = Some(Stdio::piped());
-            }
+        if self.stdout.is_none() && self.stdout_path.is_none() {
+            self.stdout = Some(Stdio::piped());
+        }
+        if self.stderr.is_none() {
+            self.stderr = Some(Stdio::piped());
         }
         let mut child = self.spawn_leading()?;
         let started = Instant::now();
@@ -457,6 +459,8 @@ impl Command {
         if let Some(dir) = &self.cwd {
             command.current_dir(dir);
         }
+        let stdout_was_none = self.stdout.is_none();
+        let stderr_was_none = self.stderr.is_none();
         if let Some(stdio) = self.stdin.take() {
             command.stdin(stdio.into_std());
         }
@@ -466,6 +470,14 @@ impl Command {
         if let Some(stdio) = self.stderr.take() {
             command.stderr(stdio.into_std());
         }
+        #[cfg(unix)]
+        let mut inherit_owned = std::mem::take(&mut self.inherit);
+        #[cfg(unix)]
+        let mut cwd_fd_owned = self.cwd_fd.take();
+        #[cfg(unix)]
+        let stdin_path_owned = self.stdin_path.take();
+        #[cfg(unix)]
+        let stdout_path_owned = self.stdout_path.take();
         #[cfg(windows)]
         let contain = contain || self.owned;
         #[cfg(windows)]
@@ -494,23 +506,53 @@ impl Command {
                 command.process_group(pgid);
             }
             if self.new_session
-                || !self.inherit.is_empty()
-                || self.stdin_path.is_some()
-                || self.stdout_path.is_some()
-                || self.cwd_fd.is_some()
+                || !inherit_owned.is_empty()
+                || stdin_path_owned.is_some()
+                || stdout_path_owned.is_some()
+                || cwd_fd_owned.is_some()
                 || self.nice_floor.is_some()
                 || self.reset_signals
             {
+                use std::collections::BTreeSet;
+                use std::os::fd::{AsRawFd, FromRawFd};
+                // Relocate every inherited source FD (and `cwd_fd`) above all target FD numbers
+                // BEFORE `pre_exec`, matching `spawn_apple.rs`, so sequential `dup2(src, target)`
+                // calls can never clobber a later action's source descriptor.
+                let mut targets: BTreeSet<RawFd> = [0, 1, 2].into_iter().collect();
+                for &(_, at) in &inherit_owned {
+                    targets.insert(at);
+                }
+                let floor = targets.iter().max().map_or(3, |max| max + 1);
+                let dup_above = |fd: &OwnedFd| -> io::Result<OwnedFd> {
+                    // SAFETY: F_DUPFD_CLOEXEC duplicates our owned fd at >= floor with FD_CLOEXEC.
+                    let raw = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, floor) };
+                    if raw < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    // SAFETY: `raw` is a freshly duplicated descriptor owned here.
+                    Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+                };
+                for (fd, _) in &mut inherit_owned {
+                    if targets.contains(&fd.as_raw_fd()) {
+                        *fd = dup_above(fd)?;
+                    }
+                }
+                if let Some(fd) = cwd_fd_owned.as_mut()
+                    && targets.contains(&fd.as_raw_fd())
+                {
+                    *fd = dup_above(fd)?;
+                }
+
                 // The std path has no posix_spawn file actions: setsid and
                 // each inherited descriptor go in a pre_exec hook (only
-                // async-signal-safe calls; the copies are this builder's).
+                // async-signal-safe calls; the copies are kept alive until spawn returns).
                 let new_session = self.new_session;
                 let reset_signals = self.reset_signals;
-                let cwd_fd = self.cwd_fd.as_ref().map(std::os::fd::AsRawFd::as_raw_fd);
+                let cwd_fd = cwd_fd_owned.as_ref().map(AsRawFd::as_raw_fd);
                 let nice_floor = self.nice_floor;
                 // (path, also onto 1, also onto 2): stdout and stderr not set
                 // become copies of the opened descriptor.
-                let stdin_path = match &self.stdin_path {
+                let stdin_path = match &stdin_path_owned {
                     Some(path) => Some((
                         std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(
                             path.as_os_str(),
@@ -518,12 +560,12 @@ impl Command {
                         .map_err(|_| {
                             io::Error::new(io::ErrorKind::InvalidInput, "a NUL byte in a path")
                         })?,
-                        self.stdout.is_none() && self.stdout_path.is_none(),
-                        self.stderr.is_none(),
+                        stdout_was_none && stdout_path_owned.is_none(),
+                        stderr_was_none,
                     )),
                     None => None,
                 };
-                let stdout_path = match &self.stdout_path {
+                let stdout_path = match &stdout_path_owned {
                     Some(path) => Some(
                         std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(
                             path.as_os_str(),
@@ -534,13 +576,10 @@ impl Command {
                     ),
                     None => None,
                 };
-                let inherit: Vec<(RawFd, RawFd)> = self
-                    .inherit
-                    .iter()
-                    .map(|(fd, at)| (std::os::fd::AsRawFd::as_raw_fd(fd), *at))
-                    .collect();
-                // SAFETY: setsid, open, dup2, fcntl, fchdir, getpriority, setpriority are
-                // async-signal-safe and touch only the child's own state.
+                let inherit: Vec<(RawFd, RawFd)> =
+                    inherit_owned.iter().map(|(fd, at)| (fd.as_raw_fd(), *at)).collect();
+                // SAFETY: setsid, open, dup2, fcntl, fchdir, getpriority, setpriority, sigemptyset
+                // are async-signal-safe and touch only the child's own state.
                 unsafe {
                     command.pre_exec(move || {
                         if let Some(fd) = cwd_fd
@@ -554,7 +593,8 @@ impl Command {
                         if reset_signals {
                             libc::signal(libc::SIGPIPE, libc::SIG_DFL);
                             libc::signal(libc::SIGHUP, libc::SIG_DFL);
-                            let empty: libc::sigset_t = std::mem::zeroed();
+                            let mut empty: libc::sigset_t = std::mem::zeroed();
+                            libc::sigemptyset(&mut empty);
                             libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut());
                         }
                         // After setsid: a terminal opened here becomes the
@@ -596,8 +636,16 @@ impl Command {
                             }
                         }
                         if let Some(min_nice) = nice_floor {
+                            #[cfg(target_os = "linux")]
+                            let errno_ptr = libc::__errno_location();
+                            #[cfg(not(target_os = "linux"))]
+                            let errno_ptr: *mut libc::c_int = std::ptr::null_mut();
+                            if !errno_ptr.is_null() {
+                                *errno_ptr = 0;
+                            }
                             let now = libc::getpriority(libc::PRIO_PROCESS, 0);
-                            if now < min_nice {
+                            let get_ok = errno_ptr.is_null() || *errno_ptr == 0;
+                            if get_ok && now < min_nice {
                                 libc::setpriority(libc::PRIO_PROCESS, 0, min_nice);
                             }
                         }
@@ -607,13 +655,13 @@ impl Command {
             }
         }
         #[cfg(unix)]
-        let child = command.spawn()?;
-        #[cfg(unix)]
-        {
-            self.inherit.clear();
-            self.cwd_fd = None;
-            self.stdout_path = None;
-        }
+        let child = {
+            let spawned = command.spawn();
+            // Keep relocated descriptors alive across `command.spawn()`, then drop them.
+            drop(inherit_owned);
+            drop(cwd_fd_owned);
+            spawned?
+        };
         #[cfg(unix)]
         return Ok(Child::from_std(child));
         #[cfg(windows)]

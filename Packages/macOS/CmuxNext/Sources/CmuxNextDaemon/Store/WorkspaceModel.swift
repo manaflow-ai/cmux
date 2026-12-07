@@ -44,7 +44,7 @@ public final class WorkspaceModel: Identifiable {
     public internal(set) var ephemeral = false { didSet { notifyBus() } }
     /// The folder new agent chats of this workspace start in, set by the user with "Choose
     /// Folder…" (`workspace.agent_folder.set`); from the daemon's state resources.
-    public internal(set) var agentFolder: String?
+    public internal(set) var agentFolder: String? { didSet { notifyBus() } }
     /// The person's notes for the workspace (Edit Workspace Description…,
     /// `workspace-description-v1`); from the daemon's state resources.
     public internal(set) var workspaceDescription: String?

@@ -78,6 +78,13 @@ extension DaemonStore {
         withOverlayLifted(writer: "intent rejection") { settleIntent(transaction, .rejected) }
     }
 
+    /// A pending creation the person closed before its command was sent: leaves the log cleanly
+    /// without recording a refusal rollback, and wakes any creates waiting on its stand-in.
+    public func discardCancelledIntent(_ transaction: ClientTransactionID) {
+        guard intentLog.contains(transaction) else { return }
+        withOverlayLifted(writer: "cancelled creation discard") { settleIntent(transaction, .rejected) }
+    }
+
     /// The pending intents in order.
     public var pendingIntents: [Intent] { intentLog.entries.map(\.kind) }
 
@@ -109,9 +116,56 @@ extension DaemonStore {
         guard let removed = intentLog.remove(transaction) else { return }
         intentSettlements.append((transaction, settlement))
         noteIntentLeft(removed, rejected: settlement == .rejected)
+        if settlement == .rejected { recordRejectedIntentOnBus(removed) }
         // A refused create held a guessed tab that was another create's: guess it again.
         if settlement == .rejected, !removed.createdConfirmed, let surface = removed.createdSurface {
             ProvisionalTab.reguess(surface, in: self)
+        }
+    }
+
+    /// Ensures rolling back an intent emits a net bus delta even when lift/restore recording was suspended.
+    private func recordRejectedIntentOnBus(_ entry: PendingIntent) {
+        switch entry.kind {
+        case .tabName(let surface, _), .tabPinned(let surface, _):
+            if let tab = index.tabsBySurface[surface] {
+                bus.recordTabChanged(tab.id, pane: index.pane(holding: tab)?.handle, workspace: sparse.unobservedWorkspace(holding: tab)?.id)
+            }
+        case .moveTab(let surface, let toPane, _):
+            let tab = index.tabsBySurface[surface]
+            let fromPane = tab.flatMap(index.pane(holding:))?.handle
+            let fromWS = tab.flatMap(sparse.unobservedWorkspace(holding:))?.id
+            let toWS = index.panesByHandle[toPane].flatMap(index.screen(holding:)).flatMap(index.workspace(holding:))?.id
+            bus.record { batch in
+                if let tab { batch.tabsChanged.insert(tab.id) }
+                if let fromPane { batch.panesChanged.insert(fromPane) }
+                batch.panesChanged.insert(toPane)
+                if let fromWS { batch.workspacesChanged.insert(fromWS) }
+                if let toWS { batch.workspacesChanged.insert(toWS) }
+            }
+        case .closeTabs(let surfaces):
+            bus.record { batch in
+                for surface in surfaces {
+                    guard let tab = index.tabsBySurface[surface] else { continue }
+                    batch.tabsChanged.insert(tab.id)
+                    if let pane = index.pane(holding: tab)?.handle { batch.panesChanged.insert(pane) }
+                    if let ws = sparse.unobservedWorkspace(holding: tab)?.id { batch.workspacesChanged.insert(ws) }
+                }
+            }
+        case .paneName(let pane, _):
+            let ws = index.panesByHandle[pane].flatMap(index.screen(holding:)).flatMap(index.workspace(holding:))?.id
+            bus.recordPaneChanged(pane, workspace: ws)
+        case .workspaceName(let key, _), .workspaceColor(let key, _), .workspacePlace(let key, _, _):
+            if let ws = workspacesByKey[key] { bus.record { $0.workspacesChanged.insert(ws.id) } }
+        case .createTab(let pane, let provisional):
+            let ws = index.panesByHandle[pane].flatMap(index.screen(holding:)).flatMap(index.workspace(holding:))?.id
+            bus.recordTabChanged(provisional.tabResourceID?.rawValue ?? "tab:\(provisional.surface.rawValue)", pane: pane, workspace: ws)
+        case .splitPane(let pane, _, _, let provisional):
+            let ws = index.panesByHandle[pane].flatMap(index.screen(holding:)).flatMap(index.workspace(holding:))?.id
+            bus.record { batch in
+                batch.panesChanged.insert(pane); batch.panesChanged.insert(provisional.handle)
+                if let ws { batch.workspacesChanged.insert(ws) }
+            }
+        default: break
         }
     }
 
@@ -121,7 +175,7 @@ extension DaemonStore {
         verifyMirrorUnchanged(before: writer)
         overlayLifted = true; sparse.beginHold(); bus.beginHold()
         let held = holdOverlayPublication()
-        liftOverlay()
+        bus.withRecordingSuspended { liftOverlay() }
         let result = body()
         for intent in intentLog.removeDue(appliedSequence: appliedSequence, snapshot: snapshot, awaiting: { ProvisionalSplit.awaitsRecords($0, snapshot: snapshot, in: self) }) {
             intentSettlements.append((intent.transaction, .applied))
@@ -131,7 +185,7 @@ extension DaemonStore {
         releaseStandInTargets()
         releaseSettledProvisionalWorkspaces()
         let confirmedTabs = debugTabCensus()
-        restoreOverlay()
+        bus.withRecordingSuspended { restoreOverlay() }
         overlayLifted = false
         publishOverlayNetChange(held)
         recomputeSidebarIfNeeded()

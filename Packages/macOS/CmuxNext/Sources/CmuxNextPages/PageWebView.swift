@@ -819,7 +819,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
-        applyTheme()
+        applyTheme(); if visible { hiddenDefer.flush(bit: 2) { applyUIScale() } }
         windowDidChangeChrome()
         if shouldFocusOnAttach, window != nil {
             shouldFocusOnAttach = false

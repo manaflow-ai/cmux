@@ -393,6 +393,12 @@ pub fn harness_cpu_ticks(pid: u32) -> Option<u64> {
     imp::cpu_ticks(pid)
 }
 
+/// `root` and its descendants (up to `max`, inclusive of `root`), read with no process listing.
+#[cfg(target_os = "macos")]
+pub(crate) fn tree_pids(root: u32, max: usize) -> Vec<u32> {
+    imp::tree_pids(root, max)
+}
+
 /// `root` and the processes under it, read the same way as a start's harness tree (only the
 /// descendants of a process acpmux spawned and holds, no process listing; at most 64 on macOS,
 /// 256 on Linux). Elsewhere `root` alone. The host budget's per-session use reads it
@@ -590,16 +596,31 @@ mod imp {
 
     /// [`tree`] with its bound `max`.
     fn tree_bounded(root: libc::c_int, max: usize) -> Vec<(libc::c_int, libc::c_int)> {
+        if root <= 0 {
+            return Vec::new();
+        }
         let max = max.max(1);
         let mut all = vec![(root, 0)];
         let mut next = 0;
-        let mut kids = vec![0 as libc::c_int; max];
+        let mut kids = vec![0 as libc::c_int; max.min(64)];
         while next < all.len() && all.len() < max {
             let parent = all[next].0;
-            let bytes = libc::c_int::try_from(std::mem::size_of_val(kids.as_slice())).unwrap_or(0);
-            // SAFETY: the buffer holds `bytes` bytes of pids, which the kernel fills.
-            let n = unsafe { libc::proc_listchildpids(parent, kids.as_mut_ptr().cast(), bytes) };
-            let n = usize::try_from(n).unwrap_or(0).min(max);
+            let n = loop {
+                let Ok(bytes) = libc::c_int::try_from(std::mem::size_of_val(kids.as_slice()))
+                else {
+                    break 0;
+                };
+                // SAFETY: the buffer holds `bytes` bytes of pids, which the kernel fills.
+                let got =
+                    unsafe { libc::proc_listchildpids(parent, kids.as_mut_ptr().cast(), bytes) };
+                let count = usize::try_from(got).unwrap_or(0);
+                if count >= kids.len() && kids.len() < max {
+                    let next_len = kids.len().saturating_mul(2).min(max);
+                    kids.resize(next_len, 0);
+                    continue;
+                }
+                break count.min(kids.len());
+            };
             for kid in kids[..n].iter().copied() {
                 if all.len() == max {
                     break;

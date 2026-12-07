@@ -419,6 +419,16 @@ impl Mux {
             targets.iter().filter_map(|target| surface_screen_id(state, *target)),
         );
         let selection_before = active_tree_selection(state);
+        let mut affected_workspaces: Vec<WorkspacePublicId> = Vec::new();
+        for surface in &targets {
+            if let Some((index, _)) = state.pane_of(*surface).and_then(|pane| state.screen_of(pane))
+            {
+                let ws = state.workspaces[index].public_id.clone();
+                if !affected_workspaces.contains(&ws) {
+                    affected_workspaces.push(ws);
+                }
+            }
+        }
         let mut projected = state.clone();
         let (runtime, removed, _) =
             remove_terminal_content_from_state(self, &mut projected, terminal_public_id);
@@ -444,8 +454,13 @@ impl Mux {
             Some(emptied) => emptied.was_active && !projected.workspaces.is_empty(),
             None => selection_before != active_tree_selection(&projected),
         };
-        let mut projection =
-            self.resource_effect_projection_locked(registry, &mut projected, json!({}))?;
+        let mut projection = self.close_projection_locked(
+            registry,
+            state,
+            &mut projected,
+            &affected_workspaces,
+            workspace_close.is_some(),
+        )?;
 
         let mut preserved_terminal = false;
         projection.patch.changes.retain(|change| match change {
@@ -540,7 +555,10 @@ impl Mux {
     ) -> anyhow::Result<CommittedResourceClose> {
         let lifecycle = workspace.map(|workspace| self.workspace_lifecycle(workspace));
         let workspace_lifecycle = lifecycle.as_ref().map(|lifecycle| lifecycle.lock().unwrap());
-        let notifications = self.tree_decorations();
+        let notifications = match workspace {
+            Some(workspace) => self.tree_decorations_of_workspace(workspace),
+            None => self.tree_decorations(),
+        };
         let mut registry = self.workspace_registry.lock().unwrap();
         let mut state = self.lock_state_pinned(&registry).unwrap();
         let slots = resolve_slots(&state, &registry)?;
@@ -568,26 +586,29 @@ impl Mux {
             close_sizing,
         )?;
         // A tab, pane or screen close that keeps its workspace changes that
-        // workspace only: project it alone, as a create does, so the close's
-        // registry and state hold follows the workspace, not the session
-        // (CLI-1: a CLI `tab close` took 1 s under load). A workspace close,
-        // a terminal close, a close that empties its workspace and a target
-        // that no longer lives in its stored workspace take the full
-        // projection; a scoped walk that meets a change outside its scope
-        // falls back to it.
-        let scoped = matches!(
-            operation,
-            ResourceOperation::TabClose
-                | ResourceOperation::PaneClose
-                | ResourceOperation::ScreenClose
-        ) && plan.workspace_close.is_none();
+        // workspace only: `changed_workspaces_projection_locked` reads and
+        // states only that workspace (skipping `WorkspaceRows::All` and
+        // `SetWorkspaceOrder`). A close that emptied its workspace shifts only
+        // workspaces from its pre-close index onward (`WorkspaceRows::From`).
         let mut projection = match target_workspace {
-            Some(workspace) if scoped => self.resource_effect_projection_scoped_locked(
-                &registry,
-                &mut plan.state,
-                &[workspace],
-                json!({}),
-            )?,
+            Some(workspace)
+                if matches!(
+                    operation,
+                    ResourceOperation::TabClose
+                        | ResourceOperation::PaneClose
+                        | ResourceOperation::ScreenClose
+                        | ResourceOperation::WorkspaceClose
+                ) =>
+            {
+                self.close_projection_locked(
+                    &registry,
+                    &state,
+                    &mut plan.state,
+                    std::slice::from_ref(&workspace),
+                    plan.workspace_close.is_some()
+                        || operation == ResourceOperation::WorkspaceClose,
+                )?
+            }
             _ => self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?,
         };
         // Full projection derives terminal tombstones from detached tabs, but

@@ -59,8 +59,19 @@ public struct NewTerminalTabCommand: Sendable {
         // The target at send time (as Cmd-D, New Column and New Row): a Ctrl-` pressed on a stand-in whose create is in
         // flight (a split's, Cmd-N's first pane) waits for it and names the daemon's pane that took it over, never the
         // stand-in (``DaemonStore/daemonTarget(_:)``). P0 STATUS 2080: refused there before, no terminal.
-        let target: @MainActor @Sendable () async throws -> PaneID = { try await daemon.store.daemonTarget(pane) }
+        let cancelled: @MainActor @Sendable () -> Bool = { daemon.store.creations.wasCancelled(transaction) }
+        let target: @MainActor @Sendable () async throws -> PaneID = {
+            if daemon.store.creations.wasCancelled(transaction) { throw NewTerminalTabCancelled() }
+            let resolved: PaneID
+            do { resolved = try await daemon.store.daemonTarget(pane) } catch {
+                if daemon.store.creations.wasCancelled(transaction) { throw NewTerminalTabCancelled() }
+                throw error
+            }
+            if daemon.store.creations.wasCancelled(transaction) { throw NewTerminalTabCancelled() }
+            return resolved
+        }
         let send = daemon.intendNowReporting("new-tab", intent, transaction: transaction) { connection in
+            if await cancelled() { throw NewTerminalTabCancelled() }
             var sent = sent
             if let cwd, let start = await cwd.value { sent.cwd = start }
             return try await connection.newTab(in: try await target(), options: sent)
@@ -69,7 +80,11 @@ public struct NewTerminalTabCommand: Sendable {
             // A failure is the real one (the stand-in is gone then): the daemon's own answer, a lost connection, a pane
             // still opening (``PaneNotReady``) or a stand-in whose create failed (``PendingPaneNotCreated``). FC-1: a
             // fixed "the daemon refused the new tab" for all of them hid why the first new tab after launch failed.
-            let created = try await send().get()
+            let created: SurfaceCreated
+            do { created = try await send().get() } catch {
+                if daemon.store.creations.wasCancelled(transaction) { throw NewTerminalTabCancelled() }
+                throw error
+            }
             ProvisionalTab.created(transaction, surface: created.surface, in: daemon.store)
             guard !daemon.store.creations.wasCancelled(transaction) else { throw NewTerminalTabCancelled() }
             return created

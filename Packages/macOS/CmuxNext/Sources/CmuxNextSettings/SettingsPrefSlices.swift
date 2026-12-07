@@ -162,13 +162,15 @@ public final class SettingsPrefSlices {
     func sync(loaded: CmuxConfigSnapshot, preview: CmuxConfigSnapshot?) {
         rawSnapshot = loaded
         rawPreviewSnapshot = preview
-        refresh(&snapshotCells, from: loaded)
-        refresh(&appliedCells, from: preview ?? loaded)
+        // Snapshot cells before invoking callbacks so reentrant `slice`/`onChange` calls
+        // never violate Swift exclusivity on `snapshotCells` / `appliedCells`.
+        for cell in Array(snapshotCells.values) { cell.refresh(from: loaded) }
+        for cell in Array(appliedCells.values) { cell.refresh(from: preview ?? loaded) }
     }
 
     func syncPreview(_ preview: CmuxConfigSnapshot?) {
         rawPreviewSnapshot = preview
-        refresh(&appliedCells, from: preview ?? rawSnapshot)
+        for cell in Array(appliedCells.values) { cell.refresh(from: preview ?? rawSnapshot) }
     }
 
     private func cell<Value: Equatable>(
@@ -180,10 +182,5 @@ public final class SettingsPrefSlices {
         let created = SliceCell(keyPath: keyPath, initial: snapshot[keyPath: keyPath])
         table[keyPath] = created
         return created
-    }
-
-    private func refresh(_ table: inout [PartialKeyPath<CmuxConfigSnapshot>: any SliceUpdating], from snapshot: CmuxConfigSnapshot) {
-        guard !table.isEmpty else { return }
-        for cell in Array(table.values) { cell.refresh(from: snapshot) }
     }
 }

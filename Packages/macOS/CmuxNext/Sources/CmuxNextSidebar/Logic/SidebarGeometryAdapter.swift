@@ -15,6 +15,7 @@ final class SidebarGeometryAdapter {
     private(set) var tree = SidebarGeometryTree<SidebarRowKey>()
     private(set) var activeMetrics = SidebarGeometryMetrics()
     private(set) var isProjected = false
+    private var sourceMetrics: SidebarLayoutMetrics?
     private var expanded = false
     private var rowCount = 0
     private var lastRealizedWorkspaces: Set<WorkspaceID> = []
@@ -23,6 +24,7 @@ final class SidebarGeometryAdapter {
     func sync(layout: SidebarLayout, metrics base: SidebarLayoutMetrics, options: SidebarLayoutOptions) {
         let m = base.resolved(for: options)
         let gm = Self.geometryMetrics(from: m)
+        sourceMetrics = base
         activeMetrics = gm
         expanded = options.expanded && !options.workspacesAsTabs
         rowCount = layout.rows.count
@@ -31,22 +33,82 @@ final class SidebarGeometryAdapter {
             tree = SidebarGeometryTree()
             return
         }
-        tree = SidebarGeometryTree(Self.leaves(from: layout.rows, metrics: m))
+        tree = SidebarGeometryTree(Self.leaves(from: layout, metrics: m), leadingTopPadding: layout.leadingTopPadding)
+    }
+
+    /// Updates adapter state after `SidebarListView.apply` without rebuilding the full B-tree:
+    /// O(1) while the tree is lazy (no density switch yet), or incremental O(log W) on 1-row splices/resizes when warm.
+    func noteApplied(
+        layout: SidebarLayout, old: SidebarLayout, metrics base: SidebarLayoutMetrics,
+        options: SidebarLayoutOptions, splice: SidebarListSplice?, resized: [SidebarRowKey] = []
+    ) {
+        let m = base.resolved(for: options)
+        let gm = Self.geometryMetrics(from: m)
+        let nextExpanded = options.expanded && !options.workspacesAsTabs
+        let valid = layout.gapY == nil && layout.pinnedChatsY == nil && layout.earlierChatsY == nil && !layout.rows.isEmpty
+        let hadWarmTree = !tree.isEmpty && nextExpanded == expanded && sourceMetrics == base && valid && tree.leadingTopPadding == layout.leadingTopPadding
+        sourceMetrics = base
+        activeMetrics = gm
+        expanded = nextExpanded
+        rowCount = layout.rows.count
+        isProjected = false
+        guard hadWarmTree, let splice else {
+            if !tree.isEmpty { tree = SidebarGeometryTree() }
+            return
+        }
+        if !resized.isEmpty, splice.inserted.isEmpty, splice.removed.isEmpty, splice.moved.isEmpty, tree.count == layout.rows.count {
+            for key in resized {
+                guard let pos = layout.position(of: key) else { tree = SidebarGeometryTree(); return }
+                tree.replace(at: pos, with: Self.makeLeaf(layout: layout, at: pos, metrics: m, gm: gm))
+            }
+            return
+        }
+        if splice.inserted.count == 1, splice.removed.isEmpty, splice.moved.isEmpty,
+           tree.count + 1 == layout.rows.count, let pos = layout.position(of: splice.inserted[0]) {
+            tree.insert(Self.makeLeaf(layout: layout, at: pos, metrics: m, gm: gm), at: pos)
+            if pos > 0 { tree.replace(at: pos - 1, with: Self.makeLeaf(layout: layout, at: pos - 1, metrics: m, gm: gm)) }
+            return
+        }
+        if splice.removed.count == 1, splice.inserted.isEmpty, splice.moved.isEmpty,
+           tree.count == layout.rows.count + 1, let oldPos = old.position(of: splice.removed[0]), oldPos < tree.count {
+            _ = tree.remove(at: oldPos)
+            if oldPos > 0, oldPos - 1 < layout.rows.count {
+                tree.replace(at: oldPos - 1, with: Self.makeLeaf(layout: layout, at: oldPos - 1, metrics: m, gm: gm))
+            }
+            return
+        }
+        tree = SidebarGeometryTree()
+    }
+
+    /// Updates adapter state after an in-place group fold (`SidebarListView.foldGroup`).
+    func noteFolded(layout: SidebarLayout, metrics base: SidebarLayoutMetrics, options: SidebarLayoutOptions) {
+        sourceMetrics = base
+        activeMetrics = Self.geometryMetrics(from: base.resolved(for: options))
+        expanded = options.expanded && !options.workspacesAsTabs
+        rowCount = layout.rows.count
+        isProjected = false
+        if !tree.isEmpty { tree = SidebarGeometryTree() }
     }
 
     /// Re-evaluates document height in O(1) and returns whether this adapter can serve O(log W)
     /// frames for `nextBase` without rebuilding `SidebarLayout` or row caches.
     func canReproject(for layout: SidebarLayout, options: SidebarLayoutOptions) -> Bool {
-        guard !tree.isEmpty, tree.count == layout.rows.count, layout.gapY == nil,
-              layout.pinnedChatsY == nil, layout.earlierChatsY == nil else { return false }
-        return (options.expanded && !options.workspacesAsTabs) == expanded
+        guard layout.gapY == nil, layout.pinnedChatsY == nil, layout.earlierChatsY == nil, !layout.rows.isEmpty else { return false }
+        let wantExpanded = options.expanded && !options.workspacesAsTabs
+        if !tree.isEmpty { return tree.count == layout.rows.count && wantExpanded == expanded }
+        return sourceMetrics != nil && wantExpanded == expanded
     }
 
-    /// Applies new density/scale metrics in O(1) without rebuilding the tree.
+    /// Applies new density/scale metrics in O(1) (building the B-tree lazily once if not yet warm).
     func applyMetrics(_ nextBase: SidebarLayoutMetrics, options: SidebarLayoutOptions, to layout: inout SidebarLayout) -> Bool {
         guard canReproject(for: layout, options: options) else { return false }
+        if tree.isEmpty, let base = sourceMetrics {
+            sync(layout: layout, metrics: base, options: options)
+            guard !tree.isEmpty, tree.count == layout.rows.count else { return false }
+        }
         let m = nextBase.resolved(for: options)
         let gm = Self.geometryMetrics(from: m)
+        sourceMetrics = nextBase
         activeMetrics = gm
         isProjected = true
         layout.totalHeight = tree.totalHeight(with: gm)
@@ -100,7 +162,7 @@ final class SidebarGeometryAdapter {
 
     /// Visible row index range overlapping `[minY, maxY]` in O(log W).
     func visibleRange(minY: CGFloat, maxY: CGFloat, fallback: SidebarLayout) -> Range<Int> {
-        guard isProjected, tree.count == fallback.rows.count else {
+        guard isProjected, fallback.projectedGeometry != nil, tree.count == fallback.rows.count else {
             return fallback.rowIndices(from: minY, to: maxY)
         }
         return tree.visibleRange(minY: minY, maxY: maxY, metrics: activeMetrics)
@@ -108,7 +170,7 @@ final class SidebarGeometryAdapter {
 
     /// Exact `(y, height)` for row `index` in O(log W), stamping `layout.rows[index]` if projected.
     func resolvedRow(at index: Int, in layout: inout SidebarLayout) -> SidebarRow {
-        guard isProjected, index >= 0, index < layout.rows.count,
+        guard isProjected, layout.projectedGeometry != nil, index >= 0, index < layout.rows.count,
               let f = tree.frame(at: index, metrics: activeMetrics) else {
             return layout.rows[index]
         }
@@ -123,7 +185,7 @@ final class SidebarGeometryAdapter {
 
     /// Exact O(log W) hit-test under active projected metrics.
     func row(atY y: CGFloat, in layout: inout SidebarLayout) -> SidebarRow? {
-        guard isProjected, tree.count == layout.rows.count else { return layout.row(at: y) }
+        guard isProjected, layout.projectedGeometry != nil, tree.count == layout.rows.count else { return layout.row(at: y) }
         guard let idx = tree.index(atY: y, metrics: activeMetrics) else { return nil }
         return resolvedRow(at: idx, in: &layout)
     }
@@ -149,60 +211,75 @@ final class SidebarGeometryAdapter {
         )
     }
 
-    nonisolated static func leaves(from rows: [SidebarRow], metrics m: SidebarLayoutMetrics) -> [SidebarGeometryLeaf<SidebarRowKey>] {
+    nonisolated static func leaves(from layout: SidebarLayout, metrics m: SidebarLayoutMetrics) -> [SidebarGeometryLeaf<SidebarRowKey>] {
         let gm = geometryMetrics(from: m)
         var out: [SidebarGeometryLeaf<SidebarRowKey>] = []
-        out.reserveCapacity(rows.count)
-        for i in rows.indices {
-            let row = rows[i]
-            let kind: SidebarGeometryLeaf<SidebarRowKey>.Kind
-            var statusLines: UInt16 = 0
-            var statusBlocks: UInt16 = 0
-            var hasProgress = false
-            switch row.key {
-            case .section:
-                kind = .sectionHeader
-            case .emptySection, .emptyGroup:
-                kind = .emptyRow
-            case .block:
-                kind = .fixed(row.height)
-            case .workspace:
-                if let content = row.content {
-                    let extraLines = (content.detail == nil ? 0 : 1) + (content.meta == nil ? 0 : 1)
-                    kind = extraLines == 0 ? .oneLine : extraLines == 1 ? .twoLine : .threeLine
-                    statusLines = UInt16(content.status?.lines.count ?? 0)
-                    statusBlocks = content.status != nil ? 1 : 0
-                    hasProgress = content.status != nil && content.progress != nil
-                } else {
-                    kind = .oneLine
-                }
-            default:
-                kind = .oneLine
-            }
-            var leaf = SidebarGeometryLeaf(
-                id: row.key, kind: kind, statusLines: statusLines, statusBlocks: statusBlocks,
-                hasProgressBar: hasProgress, isNavigable: { if case .workspace = row.key { true } else { false } }(),
-                isStickyHeader: { if case .section = row.key { true } else if case .group = row.key { true } else { false } }()
-            )
-            // Capture any custom row height delta not represented by the standard parametric terms.
-            let parametricH = leaf.rowHeight(with: gm)
-            if abs(row.height - parametricH) > 0.001 { leaf.fixedDelta = row.height - parametricH }
-            // Classify trailing gap to next row cleanly so density spacing scales proportionally.
-            if i + 1 < rows.count {
-                let rawGap = rows[i + 1].y - row.maxY
-                if abs(rawGap - m.rowSpacing) <= 0.001 {
-                    leaf.rowGapAfter = true
-                } else if abs(rawGap - m.sectionSpacing) <= 0.001 {
-                    leaf.sectionGapAfter = true
-                } else if abs(rawGap - (m.rowSpacing + m.sectionSpacing)) <= 0.001 {
-                    leaf.rowGapAfter = true
-                    leaf.sectionGapAfter = true
-                } else {
-                    leaf.extraGapAfter = rawGap
-                }
-            }
-            out.append(leaf)
+        out.reserveCapacity(layout.rows.count)
+        for i in layout.rows.indices {
+            out.append(makeLeaf(layout: layout, at: i, metrics: m, gm: gm))
         }
         return out
+    }
+
+    nonisolated static func makeLeaf(
+        layout: SidebarLayout, at i: Int, metrics m: SidebarLayoutMetrics, gm: SidebarGeometryMetrics
+    ) -> SidebarGeometryLeaf<SidebarRowKey> {
+        let rows = layout.rows
+        let row = rows[i]
+        let kind: SidebarGeometryLeaf<SidebarRowKey>.Kind
+        var statusLines: UInt16 = 0
+        var statusBlocks: UInt16 = 0
+        var hasProgress = false
+        switch row.key {
+        case .section:
+            kind = .sectionHeader
+        case .emptySection, .emptyGroup:
+            kind = .emptyRow
+        case .block:
+            kind = .fixed(row.height)
+        case .workspace:
+            if let content = row.content {
+                let extraLines = (content.detail == nil ? 0 : 1) + (content.meta == nil ? 0 : 1)
+                kind = extraLines == 0 ? .oneLine : extraLines == 1 ? .twoLine : .threeLine
+                statusLines = UInt16(content.status?.lines.count ?? 0)
+                statusBlocks = content.status != nil ? 1 : 0
+                hasProgress = content.status != nil && content.progress != nil
+            } else {
+                kind = .oneLine
+            }
+        default:
+            kind = .oneLine
+        }
+        var leaf = SidebarGeometryLeaf(
+            id: row.key, kind: kind, statusLines: statusLines, statusBlocks: statusBlocks,
+            hasProgressBar: hasProgress, isNavigable: { if case .workspace = row.key { true } else { false } }(),
+            isStickyHeader: { if case .section = row.key { true } else if case .group = row.key { true } else { false } }()
+        )
+        let parametricH = leaf.rowHeight(with: gm)
+        if abs(row.height - parametricH) > 0.001 { leaf.fixedDelta = row.height - parametricH }
+        if layout.rowGaps.count == rows.count {
+            let flags = layout.rowGaps[i]
+            leaf.rowGapAfter = (flags & 1) != 0
+            leaf.sectionGapAfter = (flags & 2) != 0
+        } else if i + 1 < rows.count {
+            let rawGap = rows[i + 1].y - row.maxY
+            if abs(rawGap - m.rowSpacing) <= 0.001 {
+                leaf.rowGapAfter = true
+            } else if abs(rawGap - m.sectionSpacing) <= 0.001 {
+                leaf.sectionGapAfter = true
+            } else if abs(rawGap - (m.rowSpacing + m.sectionSpacing)) <= 0.001 {
+                leaf.rowGapAfter = true
+                leaf.sectionGapAfter = true
+            } else {
+                leaf.extraGapAfter = rawGap
+            }
+        } else {
+            if case .block = row.key {
+                leaf.rowGapAfter = false
+            } else {
+                leaf.rowGapAfter = true
+            }
+        }
+        return leaf
     }
 }

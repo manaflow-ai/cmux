@@ -756,7 +756,7 @@ public final class AgentPaneView: NSView {
             // The composer's + > Attach files or images opens without making a panel (PageOpenPanel).
             openPanel?.warmWhenIdle()
             // The window's toasts stay clear of its composer.
-            toastAvoidanceMoved()
+            toastAvoidanceMoved(); if !isHiddenOrHasHiddenAncestor { hiddenDefer.flush(bit: 2) { applyZoom() } }
             // A chat (not a new tab's page) shown before the launch's pane region is ready: the restored front tab is a chat.
             // Chats outside the focused pane wait for that region (`AgentTabStore.deferAtLaunch`); `cmux app launch-times`, CMUX-119.
             if model.newTab == nil, !LaunchReveal.shared.isReady(.pane) { AgentPaneLaunchTimings.shared.mark(LaunchPriorChat.frontMark) }

@@ -69,14 +69,27 @@ public struct PaneSplitCommand: Sendable {
         // split's stand-in, which the daemon does not know ("unknown pane"); by the time this goes out (the workspace's
         // creates run in order, each once the store holds the one before) the daemon's pane has taken it over
         // (``DaemonStore/daemonHandle(showing:)``). P0 2026-10-30: a quick second Cmd-D made no pane, 12 of 12.
-        let target: @MainActor @Sendable () async throws -> PaneID = { try await daemon.store.daemonTarget(pane) }
+        let target: @MainActor @Sendable () async throws -> PaneID = {
+            if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+            let resolved: PaneID
+            do { resolved = try await daemon.store.daemonTarget(pane) } catch {
+                if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+                throw error
+            }
+            if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+            return resolved
+        }
         let send = daemon.intendNowReporting("split", intent, transaction: transaction) { connection in
             try await connection.split(try await target(), direction: direction, before: before, options: sent)
         }
         return {
             // A failure is the real one (``NewTerminalTabCommand``, FC-1): the daemon's answer, a lost connection,
             // ``PaneNotReady`` or ``PendingPaneNotCreated``, never a fixed text that hides it.
-            let created = try await send().get()
+            let created: SurfaceCreated
+            do { created = try await send().get() } catch {
+                if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+                throw error
+            }
             daemon.store.creations.noteReply(transaction, surface: created.surface)
             guard !daemon.store.creations.wasCancelled(transaction) else { throw PaneSplitCancelled() }
             // The store holds the daemon's pane before the next create of this workspace resolves its target.

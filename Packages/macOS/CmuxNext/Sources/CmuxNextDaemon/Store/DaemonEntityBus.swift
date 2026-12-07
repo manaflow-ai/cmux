@@ -77,6 +77,7 @@ public final class DaemonEntityBus {
     private var tabListeners: [String: [UInt64: Listener<DaemonDeltaBatch>]] = [:]
 
     private var heldDepth = 0
+    private var suspendedDepth = 0
     private var pending = DaemonDeltaBatch()
 
     /// Number of flushed non-empty batches (tests & diagnostics).
@@ -155,7 +156,14 @@ public final class DaemonEntityBus {
         if heldDepth == 0 { flushPending() }
     }
 
+    func withRecordingSuspended<T>(_ body: () -> T) -> T {
+        suspendedDepth += 1
+        defer { suspendedDepth -= 1 }
+        return body()
+    }
+
     func record(_ edit: (inout DaemonDeltaBatch) -> Void) {
+        guard suspendedDepth == 0 else { return }
         if heldDepth > 0 {
             edit(&pending)
             return
@@ -163,6 +171,17 @@ public final class DaemonEntityBus {
         var batch = DaemonDeltaBatch()
         edit(&batch)
         emit(batch)
+    }
+
+    func recordFullReset() {
+        record { $0.fullReset = true }
+    }
+
+    func recordPaneChanged(_ pane: PaneID, workspace: String?) {
+        record { batch in
+            batch.panesChanged.insert(pane)
+            if let workspace { batch.workspacesChanged.insert(workspace) }
+        }
     }
 
     func recordTabChanged(_ tabID: String, pane: PaneID?, workspace: String?) {
@@ -199,38 +218,62 @@ public final class DaemonEntityBus {
         guard !batch.isEmpty else { return }
         flushes &+= 1
         guard hasListeners else { return }
-        deliver(batch, to: &deltaListeners)
-        if batch.touchesWorkspaceList { deliver(batch, to: &listListeners) }
+        // Snapshot each listener map BEFORE invoking callbacks so reentrant registrations or
+        // nested emits never violate Swift exclusivity (`Simultaneous accesses`).
+        deliver(batch, snapshot: Array(deltaListeners)) { dead in
+            for id in dead { deltaListeners[id] = nil }
+        }
+        if batch.touchesWorkspaceList {
+            deliver(batch, snapshot: Array(listListeners)) { dead in
+                for id in dead { listListeners[id] = nil }
+            }
+        }
         if batch.fullReset {
-            for key in Array(workspaceListeners.keys) { deliverKeyed(batch, key: key, in: &workspaceListeners) }
-            for key in Array(paneListeners.keys) { deliverKeyed(batch, key: key, in: &paneListeners) }
-            for key in Array(tabListeners.keys) { deliverKeyed(batch, key: key, in: &tabListeners) }
+            for key in Array(workspaceListeners.keys) { deliverWorkspace(batch, key: key) }
+            for key in Array(paneListeners.keys) { deliverPane(batch, key: key) }
+            for key in Array(tabListeners.keys) { deliverTab(batch, key: key) }
             return
         }
         let workspaces = batch.workspacesAdded.union(batch.workspacesRemoved).union(batch.workspacesChanged)
-        for id in workspaces where workspaceListeners[id] != nil { deliverKeyed(batch, key: id, in: &workspaceListeners) }
-        for pane in batch.panesChanged where paneListeners[pane] != nil { deliverKeyed(batch, key: pane, in: &paneListeners) }
-        for tab in batch.tabsChanged where tabListeners[tab] != nil { deliverKeyed(batch, key: tab, in: &tabListeners) }
+        for id in workspaces where workspaceListeners[id] != nil { deliverWorkspace(batch, key: id) }
+        for pane in batch.panesChanged where paneListeners[pane] != nil { deliverPane(batch, key: pane) }
+        for tab in batch.tabsChanged where tabListeners[tab] != nil { deliverTab(batch, key: tab) }
     }
 
-    private func deliver(_ batch: DaemonDeltaBatch, to map: inout [UInt64: Listener<DaemonDeltaBatch>]) {
-        guard !map.isEmpty else { return }
+    private func deliver(_ batch: DaemonDeltaBatch, snapshot: [(UInt64, Listener<DaemonDeltaBatch>)], prune: ([UInt64]) -> Void) {
+        guard !snapshot.isEmpty else { return }
         var dead: [UInt64] = []
-        for (id, listener) in Array(map) {
+        for (id, listener) in snapshot {
             if listener.active.withLock({ $0 }) { listener.body(batch) } else { dead.append(id) }
         }
-        for id in dead { map[id] = nil }
+        if !dead.isEmpty { prune(dead) }
     }
 
-    private func deliverKeyed<K: Hashable>(_ batch: DaemonDeltaBatch, key: K, in table: inout [K: [UInt64: Listener<DaemonDeltaBatch>]]) {
-        guard let map = table[key] else { return }
-        var dead: [UInt64] = []
-        for (id, listener) in Array(map) {
-            if listener.active.withLock({ $0 }) { listener.body(batch) } else { dead.append(id) }
+    private func deliverWorkspace(_ batch: DaemonDeltaBatch, key: String) {
+        guard let map = workspaceListeners[key] else { return }
+        deliver(batch, snapshot: Array(map)) { dead in
+            guard var current = workspaceListeners[key] else { return }
+            for id in dead { current[id] = nil }
+            workspaceListeners[key] = current.isEmpty ? nil : current
         }
-        guard !dead.isEmpty, var current = table[key] else { return }
-        for id in dead { current[id] = nil }
-        table[key] = current.isEmpty ? nil : current
+    }
+
+    private func deliverPane(_ batch: DaemonDeltaBatch, key: PaneID) {
+        guard let map = paneListeners[key] else { return }
+        deliver(batch, snapshot: Array(map)) { dead in
+            guard var current = paneListeners[key] else { return }
+            for id in dead { current[id] = nil }
+            paneListeners[key] = current.isEmpty ? nil : current
+        }
+    }
+
+    private func deliverTab(_ batch: DaemonDeltaBatch, key: String) {
+        guard let map = tabListeners[key] else { return }
+        deliver(batch, snapshot: Array(map)) { dead in
+            guard var current = tabListeners[key] else { return }
+            for id in dead { current[id] = nil }
+            tabListeners[key] = current.isEmpty ? nil : current
+        }
     }
 
     private func allocateID() -> UInt64 {

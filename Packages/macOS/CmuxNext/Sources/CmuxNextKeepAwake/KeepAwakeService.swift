@@ -42,18 +42,24 @@ public final class KeepAwakeService {
         apply()
         observation = Task { [weak self] in
             await settings.waitForLoad(atLeast: 1)
-            // Driven directly from `store.sparse.activeWorkTabs` (0 per-workspace Tasks; inspects only active tabs).
-            for await (sessions, chatWorks, _) in ObservationStream({
-                (settings.prefs.slice(\.sessions), AgentTurnStateStore.shared.hasWorkingSession, store.sparse.activeWorkRevision)
+            // Driven directly from `store.sparse.activeWorkTabs` (0 per-workspace Tasks; inspects
+            // only active tabs inside `ObservationStream` so `lastOutputMs`, `dead`, `commandRecheck`,
+            // and `programStatus` updates on active tabs wake KeepAwake without touching idle tabs).
+            for await snapshot in ObservationStream({
+                let sessions = settings.prefs.slice(\.sessions)
+                let chatWorks = AgentTurnStateStore.shared.hasWorkingSession
+                let activeTabs = store.sparse.activeWorkTabs
+                let cmds = sessions.keepAwakeForCommands ? KeepAwakeCommands.of(activeTabs) : KeepAwakeCommands()
+                let working = chatWorks || StatusMapping.shared.isWorking(tabs: activeTabs)
+                return (sessions: sessions, commands: cmds, working: working)
             }) {
                 guard let self else { return }
-                let activeTabs = store.sparse.activeWorkTabs
-                self.commands = sessions.keepAwakeForCommands ? KeepAwakeCommands.of(activeTabs) : KeepAwakeCommands()
+                self.commands = snapshot.commands
                 var next = self.policy
-                (next.agents, next.phone) = (sessions.keepAwake, sessions.phoneKeepAwake)
-                next.phoneWhileConnected = sessions.phoneKeepsAwakeWhileConnected
-                next.agentsWorking = chatWorks || StatusMapping.shared.isWorking(tabs: activeTabs)
-                next.commands = sessions.keepAwakeForCommands
+                (next.agents, next.phone) = (snapshot.sessions.keepAwake, snapshot.sessions.phoneKeepAwake)
+                next.phoneWhileConnected = snapshot.sessions.phoneKeepsAwakeWhileConnected
+                next.agentsWorking = snapshot.working
+                next.commands = snapshot.sessions.keepAwakeForCommands
                 next.commandsRunning = self.planCommands()
                 self.policy = next
             }

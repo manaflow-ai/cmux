@@ -33,7 +33,7 @@ public final class NewTabPlacesKept {
     private var busWatch: Task<Void, Never>?
     private var busTokens: [ObjectIdentifier: DaemonBusToken] = [:]
     private var busRowIndex: [ObjectIdentifier: Int] = [:]
-    private var busWorkspaces: [WorkspaceModel] = []
+    private var busCachedRows: [ObjectIdentifier: NewTabPlaces.Rows] = [:]
     private var busFolderHolders: [String: Int] = [:]
     private var busFolderIndex: [String: Int] = [:]
     /// The call of `changed` that waits for its turn: the changes of one turn make one call.
@@ -74,27 +74,41 @@ public final class NewTabPlacesKept {
                 changed()
             }
         }
-        let rebuildAll: @MainActor ([DaemonStore]) -> Void = { [weak self] list in
+        let rebuildAll: @MainActor ([DaemonStore], Bool) -> Void = { [weak self] list, forceRemap in
             guard let self else { return }
             let all = list.flatMap(\.workspaces)
-            self.busWorkspaces = all
             var nextIndex: [ObjectIdentifier: Int] = [:]
             nextIndex.reserveCapacity(all.count)
+            var nextCache: [ObjectIdentifier: NewTabPlaces.Rows] = [:]
+            nextCache.reserveCapacity(all.count)
             var built: [NewTabPlaces.Rows] = []
             built.reserveCapacity(all.count)
             for ws in all {
-                guard let mapped = makeRows(ws) else { continue }
-                nextIndex[ObjectIdentifier(ws)] = built.count
+                let oid = ObjectIdentifier(ws)
+                let mapped: NewTabPlaces.Rows?
+                if !forceRemap, let cached = self.busCachedRows[oid] {
+                    mapped = cached
+                } else {
+                    mapped = makeRows(ws)
+                }
+                guard let mapped else { continue }
+                nextIndex[oid] = built.count
+                nextCache[oid] = mapped
                 built.append(mapped)
             }
             self.busRowIndex = nextIndex
+            self.busCachedRows = nextCache
             self.keep(built)
             self.rebuildBusFolderHolders(built)
             notify()
         }
         busWatch = Task { [weak self] in
             for await trigger in ObservationStream({ ObservationTrigger(stores()) }) {
-                guard let self, let list = trigger.value else { self?.busTokens.removeAll(); return }
+                guard let self, let list = trigger.value else {
+                    self?.busTokens.removeAll()
+                    self?.busCachedRows.removeAll()
+                    return
+                }
                 let keepIDs = Set(list.map(ObjectIdentifier.init))
                 for key in Array(self.busTokens.keys) where !keepIDs.contains(key) { self.busTokens[key] = nil }
                 for store in list {
@@ -102,26 +116,38 @@ public final class NewTabPlacesKept {
                     guard self.busTokens[key] == nil else { continue }
                     self.busTokens[key] = store.bus.onDeltas { [weak self] batch in
                         guard let self else { return }
+                        if batch.fullReset {
+                            if let current = stores() { rebuildAll(current, true) }
+                            return
+                        }
                         if batch.touchesWorkspaceList {
-                            if let current = stores() { rebuildAll(current) }
+                            // Remap ONLY added/changed workspaces; reuse cached rows for all untouched workspaces.
+                            for wsID in batch.workspacesChanged.union(batch.workspacesAdded) {
+                                if let ws = store.workspace(indexedID: wsID) {
+                                    self.busCachedRows[ObjectIdentifier(ws)] = nil
+                                }
+                            }
+                            if let current = stores() { rebuildAll(current, false) }
                             return
                         }
                         var anyChanged = false
                         for wsID in batch.workspacesChanged {
-                            guard let ws = store.workspace(indexedID: wsID),
-                                  let pos = self.busRowIndex[ObjectIdentifier(ws)],
+                            guard let ws = store.workspace(indexedID: wsID) else { continue }
+                            let oid = ObjectIdentifier(ws)
+                            guard let pos = self.busRowIndex[oid],
                                   self.rows?.indices.contains(pos) == true,
                                   let old = self.rows?[pos],
                                   let next = makeRows(ws),
                                   old != next else { continue }
                             self.rows?[pos] = next
+                            self.busCachedRows[oid] = next
                             if old.folders != next.folders { self.patchBusFolders(old: old.folders, new: next.folders) }
                             anyChanged = true
                         }
                         if anyChanged { notify() }
                     }
                 }
-                rebuildAll(list)
+                rebuildAll(list, false)
             }
         }
     }

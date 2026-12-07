@@ -52,8 +52,16 @@ public struct NewBrowserTabCommand: Sendable {
         let provisional = ProvisionalTab(), transaction = ClientTransactionID.generate(), store = daemon.store
         store.intend(.createTab(pane: pane, provisional: provisional.browser(url: url, engine: engine, profile: profile)), transaction: transaction)
         return Pending(tab: provisional.id, surface: provisional.surface) { handOver in
+            if store.creations.wasCancelled(transaction) {
+                store.discardCancelledIntent(transaction)
+                throw NewBrowserTabCancelled()
+            }
             let surface: SurfaceID
             do { surface = try await create() } catch {
+                if store.creations.wasCancelled(transaction) {
+                    store.discardCancelledIntent(transaction)
+                    throw NewBrowserTabCancelled()
+                }
                 store.rejectIntent(transaction)
                 throw error
             }

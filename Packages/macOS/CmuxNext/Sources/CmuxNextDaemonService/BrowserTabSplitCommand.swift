@@ -88,9 +88,20 @@ public struct BrowserTabSplitCommand: Sendable {
                                            splitID: daemon.supports(DaemonCapability.splitClientSplitID.rawValue) ? provisional.splitID : nil,
                                            around: insertion?.around, sizing: atomicPolicy)
         return { create in
+            if store.creations.wasCancelled(transaction) {
+                store.discardCancelledIntent(transaction)
+                if let sizing { layout?.cancelSplitSizing(sizing) }
+                handOver?(tab.id, nil)
+                return nil
+            }
             let surface: SurfaceID
             do { surface = try await create(request) } catch {
                 handOver?(tab.id, nil)
+                if store.creations.wasCancelled(transaction) {
+                    store.discardCancelledIntent(transaction)
+                    if let sizing { layout?.cancelSplitSizing(sizing) }
+                    return nil
+                }
                 store.rejectIntent(transaction)
                 if let sizing { layout?.cancelSplitSizing(sizing) }
                 throw error

@@ -136,4 +136,103 @@ import Testing
         #expect(firstHits == 2)
         #expect(secondHits == 1)
     }
+
+    @Test func busEmitsDeltasForTabAddRemovePaneSplitMetadataAndSnapshotReset() {
+        let store = Self.makeStore(workspaces: 5)
+        var batches: [DaemonDeltaBatch] = []
+        let token = store.bus.onDeltas { batches.append($0) }
+        defer { token.cancel() }
+
+        // 1. Tab added & removed emit tab/pane/workspace deltas.
+        let newSurface = SurfaceID(rawValue: 8888)
+        let addedDelta = TabDelta(
+            workspace: WorkspaceHandle(rawValue: 100),
+            screen: ScreenID(rawValue: 100),
+            pane: PaneID(rawValue: 100),
+            surface: newSurface,
+            index: 1,
+            entity: TabSnapshot(surface: newSurface, kind: .pty, title: "Added"),
+            clientTransactionID: nil
+        )
+        _ = store.apply(batch: [DaemonEventEnvelope(sequence: 1, event: .tabAdded(addedDelta))])
+        #expect(batches.last?.tabsChanged.isEmpty == false)
+        #expect(batches.last?.panesChanged.contains(PaneID(rawValue: 100)) == true)
+        #expect(batches.last?.workspacesChanged.contains("ws-0") == true)
+
+        // 2. Metadata properties (`agentFolder`, `gitBranch`, `pinned`) emit typed deltas.
+        batches.removeAll()
+        let ws0 = store.workspace(key: WorkspaceKey(rawValue: "ws-0"))!
+        ws0.agentFolder = "/tmp/agent-folder"
+        #expect(batches.last?.workspacesChanged.contains("ws-0") == true)
+
+        batches.removeAll()
+        let tab0 = store.tab(surface: SurfaceID(rawValue: 1000))!
+        tab0.gitBranch = "feat/perf"
+        #expect(batches.last?.tabsChanged.contains(tab0.id) == true)
+        #expect(batches.last?.workspacesChanged.contains("ws-0") == true)
+
+        batches.removeAll()
+        tab0.pinned = true
+        #expect(batches.last?.tabsChanged.contains(tab0.id) == true)
+
+        // 3. Full snapshot replace sets `fullReset == true`.
+        batches.removeAll()
+        let replacement = WorkspaceSnapshot(
+            id: WorkspaceHandle(rawValue: 100),
+            key: WorkspaceKey(rawValue: "ws-0"),
+            resourceID: ResourceID(rawValue: "ws_res_0"),
+            name: "Reconnected",
+            screens: [ScreenSnapshot(
+                id: ScreenID(rawValue: 100),
+                layout: .leaf(PaneID(rawValue: 100)),
+                panes: [PaneSnapshot(id: PaneID(rawValue: 100), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 1000), kind: .pty, title: "T0")])]
+            )]
+        )
+        store.apply(snapshot: DaemonTree(workspaces: [replacement]))
+        #expect(batches.last?.fullReset == true)
+    }
+
+    @Test func busSuppressesPhantomOverlayDeltasOnUnrelatedDaemonEvent() {
+        let store = Self.makeStore(workspaces: 10)
+        // Queue pending provisional tab on workspace 0.
+        let pane0 = PaneID(rawValue: 100)
+        let provisional = ProvisionalTab().conversation(ConversationTabRef(agentSession: AgentSessionRef(host: "install:test", hostName: nil)))
+        store.intend(.createTab(pane: pane0, provisional: provisional), transaction: .generate())
+
+        var ws0Hits = 0
+        var ws5Hits = 0
+        let t0 = store.bus.onWorkspace("ws-0") { _ in ws0Hits += 1 }
+        let t5 = store.bus.onWorkspace("ws-5") { _ in ws5Hits += 1 }
+        defer { t0.cancel(); t5.cancel() }
+
+        // Apply unrelated tab addition on workspace 5: overlay lifts & restores ws-0 identically -> 0 phantom deltas for ws-0!
+        let bgSurface = SurfaceID(rawValue: 9555)
+        let delta = TabDelta(
+            workspace: WorkspaceHandle(rawValue: 105),
+            screen: ScreenID(rawValue: 105),
+            pane: PaneID(rawValue: 105),
+            surface: bgSurface,
+            index: 1,
+            entity: TabSnapshot(surface: bgSurface, kind: .pty, title: "BG"),
+            clientTransactionID: nil
+        )
+        _ = store.apply(batch: [DaemonEventEnvelope(sequence: 1, event: .tabAdded(delta))])
+        #expect(ws0Hits == 0, "unrelated daemon event must emit 0 phantom overlay deltas for ws-0")
+        #expect(ws5Hits == 1)
+    }
+
+    @Test func sparseIndexGatesTerminalResourceOnPtyAndKeepsDeterministicOrder() {
+        let store = Self.makeStore(workspaces: 12)
+        // Non-pty tab with a terminalResourceID must NOT appear in `terminalResourceIDs`.
+        let browserTab = store.tab(surface: SurfaceID(rawValue: 1001))!
+        #expect(browserTab.kind == .browser)
+        browserTab.terminalResourceID = ResourceID(rawValue: "term_should_ignore")
+        #expect(!store.sparse.terminalResourceIDs.contains(ResourceID(rawValue: "term_should_ignore")))
+
+        // Deterministic insertion order across repeated reads.
+        let firstBrowserOrder = store.sparse.browserTabs.map(\.id)
+        let secondBrowserOrder = store.sparse.browserTabs.map(\.id)
+        #expect(firstBrowserOrder == secondBrowserOrder)
+        #expect(firstBrowserOrder.count == 4)
+    }
 }

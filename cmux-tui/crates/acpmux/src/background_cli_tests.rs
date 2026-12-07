@@ -110,10 +110,10 @@ fn a_background_child_starts_at_the_agent_tiers_nice() {
         return;
     }
     let nice_of = |background: bool| {
-        let mut cmd = std::process::Command::new("sh");
+        let mut cmd = cmux_process::Command::new("sh");
         cmd.args(["-c", "nice"]);
         if background {
-            lower_at_exec_std(&mut cmd);
+            lower_at_exec(&mut cmd);
         }
         let out = cmd.output().expect("sh runs");
         String::from_utf8_lossy(&out.stdout).trim().parse::<i32>().expect("nice prints a number")

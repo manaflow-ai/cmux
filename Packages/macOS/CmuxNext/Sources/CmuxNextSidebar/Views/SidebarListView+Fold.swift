@@ -27,6 +27,7 @@ extension SidebarListViewComponents {
         guard displayed.fold(group, collapsed: group.isCollapsed, in: section, metrics: metrics, options: o) else {
             return reload(animated: true)
         }
+        geometryAdapter.noteFolded(layout: displayed, metrics: metrics, options: o)
         SidebarPerfCounters.add(.groupFolds)
         groups[id] = group
         // The row caches hold what the layout shows: a space page kept from them (`SidebarSpacePage`) is compared with

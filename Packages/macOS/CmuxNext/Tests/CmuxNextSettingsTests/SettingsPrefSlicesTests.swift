@@ -85,4 +85,27 @@ import Testing
         #expect(loadedSeen.count == 1)
         #expect(appliedSeen == [!flipped, flipped, !flipped])
     }
+
+    @Test func reentrantSliceAccessAndRegistrationDuringChangeCallbackDoesNotTrap() async throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "cn-pref-reentrant-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let settings = try await makeSettings(home: home)
+
+        var reentrantValues: [Bool] = []
+        var nestedToken: SettingsPrefToken?
+        let t1 = settings.prefs.onChange(\.browserShowBookmarksBar) { shown in
+            // Reentrantly read another slice AND register a new callback while refresh() is delivering.
+            _ = settings.prefs.slice(\.agentCursor)
+            _ = settings.prefs.appliedSlice(\.browserShowBookmarksBar)
+            if nestedToken == nil {
+                nestedToken = settings.prefs.onChange(\.browserShowBookmarksBar) { reentrantValues.append($0) }
+            }
+            reentrantValues.append(shown)
+        }
+        defer { t1.cancel(); nestedToken?.cancel() }
+
+        let target = !settings.prefs.slice(\.browserShowBookmarksBar)
+        try await settings.setSetting(at: BookmarksBarSetting.configPath, to: .bool(target), by: .user)
+        #expect(reentrantValues.contains(target))
+    }
 }

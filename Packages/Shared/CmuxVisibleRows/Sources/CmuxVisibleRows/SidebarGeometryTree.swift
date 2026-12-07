@@ -80,18 +80,25 @@ public struct SidebarGeometryTree<ID: Hashable & Sendable>: Equatable, Sendable 
     static var minChildren: Int { 32 }
 
     var root: Node?
+    /// Whether the first row begins at `metrics.topPadding` (`true`, standard sections) or `0` (`false`, leading `.block`).
+    public var leadingTopPadding = true
 
-    public init() { root = nil }
-    public init(_ items: [SidebarGeometryLeaf<ID>]) { root = Self.buildTree(items) }
+    public init(leadingTopPadding: Bool = true) { root = nil; self.leadingTopPadding = leadingTopPadding }
+    public init(_ items: [SidebarGeometryLeaf<ID>], leadingTopPadding: Bool = true) {
+        self.leadingTopPadding = leadingTopPadding
+        root = Self.buildTree(items)
+    }
 
     public var count: Int { root?.summary.count ?? 0 }
     public var isEmpty: Bool { count == 0 }
     public var navigableCount: Int { root?.summary.navigableCount ?? 0 }
     public var summary: Summary { root?.summary ?? .zero }
 
+    private func topOffset(with m: SidebarGeometryMetrics) -> CGFloat { leadingTopPadding ? m.topPadding : 0 }
+
     public func totalHeight(with m: SidebarGeometryMetrics) -> CGFloat {
         guard let root else { return 0 }
-        return m.topPadding + root.summary.span(with: m) + m.bottomPadding
+        return topOffset(with: m) + root.summary.span(with: m) + m.bottomPadding
     }
 
     public func leaf(at index: Int) -> SidebarGeometryLeaf<ID>? {
@@ -100,26 +107,27 @@ public struct SidebarGeometryTree<ID: Hashable & Sendable>: Equatable, Sendable 
     }
 
     public func yOffset(at index: Int, metrics m: SidebarGeometryMetrics) -> CGFloat {
-        guard index >= 0, index < count, let root else { return m.topPadding }
-        return m.topPadding + Self.prefixSpan(before: index, in: root, metrics: m)
+        let top = topOffset(with: m)
+        guard index >= 0, index < count, let root else { return top }
+        return top + Self.prefixSpan(before: index, in: root, metrics: m)
     }
 
     public func frame(at index: Int, metrics m: SidebarGeometryMetrics) -> (y: CGFloat, height: CGFloat)? {
         guard index >= 0, index < count, let root else { return nil }
         let (prefix, leaf) = Self.prefixAndLeaf(at: index, in: root, metrics: m)
-        return (m.topPadding + prefix, leaf.rowHeight(with: m))
+        return (topOffset(with: m) + prefix, leaf.rowHeight(with: m))
     }
 
     public func firstIndex(endingAfter y: CGFloat, metrics m: SidebarGeometryMetrics) -> Int {
         guard let root, count > 0 else { return 0 }
-        let rel = y - m.topPadding
+        let rel = y - topOffset(with: m)
         if rel <= 0 { return 0 }
         if rel >= root.summary.span(with: m) { return count }
         return Self.lowerBound(targetY: rel, in: root, metrics: m)
     }
 
     public func index(atY y: CGFloat, metrics m: SidebarGeometryMetrics) -> Int? {
-        guard count > 0, y >= m.topPadding else { return nil }
+        guard count > 0, y >= topOffset(with: m) else { return nil }
         let i = firstIndex(endingAfter: y, metrics: m)
         guard i < count, let (rowY, rowH) = frame(at: i, metrics: m) else { return nil }
         if y < rowY { return nil }
@@ -159,7 +167,7 @@ public struct SidebarGeometryTree<ID: Hashable & Sendable>: Equatable, Sendable 
 
     public func forEachFrame(metrics m: SidebarGeometryMetrics, _ body: (Int, CGFloat, CGFloat) -> Void) {
         guard let root else { return }
-        var idx = 0, y = m.topPadding
+        var idx = 0, y = topOffset(with: m)
         Self.visitFrames(in: root, metrics: m, index: &idx, y: &y, body)
     }
 

@@ -19,22 +19,22 @@ pub(super) fn signal_harness(record: &HostRecord, signal: i32) {
 }
 
 /// Resident memory of `root` and every descendant, in bytes.
-/// On macOS uses `proc_listchildpids` + `proc_pidinfo(PROC_PIDTASKINFO)` directly (zero `ps`
+/// On macOS uses `cpu_class::tree_pids` + `proc_pidinfo(PROC_PIDTASKINFO)` directly (zero `ps`
 /// subprocess / zero `fork()`).
 #[cfg(target_os = "macos")]
 pub fn tree_rss_bytes(root: u32) -> u64 {
-    use std::collections::{HashSet, VecDeque};
     const MAX_PROCS: usize = 1024;
-    let Ok(root_pid) = libc::c_int::try_from(root) else {
+    if root == 0 {
         return 0;
-    };
-    let mut seen = HashSet::with_capacity(16);
-    let mut queue = VecDeque::with_capacity(16);
-    seen.insert(root_pid);
-    queue.push_back(root_pid);
+    }
     let mut total: u64 = 0;
-    let mut children = vec![0 as libc::pid_t; 64];
-    while let Some(pid) = queue.pop_front() {
+    for pid in crate::cpu_class::tree_pids(root, MAX_PROCS) {
+        let Ok(pid) = libc::c_int::try_from(pid) else {
+            continue;
+        };
+        if pid <= 0 {
+            continue;
+        }
         let mut task: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
         let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
         // SAFETY: `proc_pidinfo` writes at most `size` bytes into `task`.
@@ -43,20 +43,6 @@ pub fn tree_rss_bytes(root: u32) -> u64 {
         };
         if got == size {
             total = total.saturating_add(task.pti_resident_size);
-        }
-        if seen.len() >= MAX_PROCS {
-            continue;
-        }
-        let bytes = (children.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
-        // SAFETY: `proc_listchildpids` writes at most `bytes` into `children`.
-        let n = unsafe { libc::proc_listchildpids(pid, children.as_mut_ptr().cast(), bytes) };
-        if n > 0 {
-            let count = (n as usize).min(children.len());
-            for &kid in children.iter().take(count) {
-                if kid > 0 && seen.len() < MAX_PROCS && seen.insert(kid) {
-                    queue.push_back(kid);
-                }
-            }
         }
     }
     total
@@ -127,5 +113,27 @@ pub(crate) async fn run_reaper<T>(
             on_tick();
             next_tick = Some(now + tick);
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::tree_rss_bytes;
+
+    #[test]
+    fn tree_rss_bytes_guards_zero_and_includes_child_processes() {
+        assert_eq!(tree_rss_bytes(0), 0);
+        let self_pid = std::process::id();
+        let own = tree_rss_bytes(self_pid);
+        assert!(own > 0, "current process must report nonzero RSS");
+
+        let mut child =
+            std::process::Command::new("/bin/sleep").arg("10").spawn().expect("spawn sleep child");
+        let child_rss = tree_rss_bytes(child.id());
+        let combined = tree_rss_bytes(self_pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(child_rss > 0, "spawned child must report nonzero RSS");
+        assert!(combined >= child_rss, "parent tree RSS must cover child RSS");
     }
 }

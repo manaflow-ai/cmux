@@ -215,22 +215,24 @@ pub(crate) fn spawn(command: &mut Command) -> io::Result<Child> {
             unsafe { libc::setpriority(libc::PRIO_DARWIN_PROCESS, pid as libc::id_t, 0) };
         }
         if let Some(min_nice) = command.nice_floor {
-            // SAFETY: query and floor nice on our unreaped child pid.
+            // SAFETY: clear thread-local errno before `getpriority` because -1 is also a valid
+            // nice value; only lower nice when `getpriority` succeeded.
             unsafe {
+                *libc::__error() = 0;
                 let current = libc::getpriority(libc::PRIO_PROCESS, pid as libc::id_t);
-                if current < min_nice {
+                if *libc::__error() == 0 && current < min_nice {
                     libc::setpriority(libc::PRIO_PROCESS, pid as libc::id_t, min_nice);
                 }
             }
         }
-        // SAFETY: resume the suspended child; on failure kill and reap so no stopped child leaks.
+        // SAFETY: resume the suspended child; on failure kill and reap (retrying EINTR) so no
+        // stopped child leaks.
         if unsafe { libc::kill(pid, libc::SIGCONT) } != 0 {
             let err = io::Error::last_os_error();
             unsafe {
                 libc::kill(pid, libc::SIGKILL);
-                let mut status: libc::c_int = 0;
-                let _ = libc::waitpid(pid, &mut status, 0);
             }
+            let _ = crate::child::waitpid(pid, 0);
             return Err(err);
         }
     }

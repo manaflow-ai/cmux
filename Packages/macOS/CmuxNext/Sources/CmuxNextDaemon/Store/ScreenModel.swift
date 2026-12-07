@@ -68,12 +68,15 @@ public final class ScreenModel: Identifiable {
             return paneList
         }
         set {
+            let before = paneList
             if treeBeforeHold == nil {
                 withMutation(keyPath: \.panes) { paneList = newValue }
+                adoptUnread()
+                if !before.elementsEqual(paneList, by: ===) { notifyBusPanesChanged(from: before, to: paneList) }
             } else {
                 paneList = newValue
+                adoptUnread()
             }
-            adoptUnread()
         }
     }
     @ObservationIgnored private var paneList: [PaneModel]
@@ -209,8 +212,25 @@ public final class ScreenModel: Identifiable {
         treeBeforeHold = nil
         if before.layout != layoutValue { withMutation(keyPath: \.layout) {} }
         if before.columns != columnList { withMutation(keyPath: \.columns) {} }
-        if !before.panes.elementsEqual(paneList, by: ===) { withMutation(keyPath: \.panes) {} }
+        if !before.panes.elementsEqual(paneList, by: ===) {
+            withMutation(keyPath: \.panes) {}
+            notifyBusPanesChanged(from: before.panes, to: paneList)
+        }
         if before.zoomed != zoomedValue { withMutation(keyPath: \.zoomedPane) {} }
+    }
+
+    private func notifyBusPanesChanged(from old: [PaneModel], to new: [PaneModel]) {
+        guard let ws = unreadWorkspace, let bus = ws.unreadStore?.bus else { return }
+        let oldHandles = Set(old.map(\.handle)), newHandles = Set(new.map(\.handle))
+        let changed = oldHandles.symmetricDifference(newHandles)
+        bus.record { batch in
+            batch.workspacesChanged.insert(ws.id)
+            if changed.isEmpty {
+                for pane in new { batch.panesChanged.insert(pane.handle) }
+            } else {
+                batch.panesChanged.formUnion(changed)
+            }
+        }
     }
 
 }

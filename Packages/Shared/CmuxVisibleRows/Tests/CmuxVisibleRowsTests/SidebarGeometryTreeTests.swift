@@ -150,4 +150,26 @@ import Testing
         #expect(tree.count == count)
         #expect(abs(tree.totalHeight(with: Self.spacious) - spaciousTotal) < 1e-6)
     }
+
+    @Test func leadingBlockTopPaddingAndHeavyDeleteRebalancingStayExact() {
+        var model = (0..<220).map(Self.makeLeaf)
+        var tree = SidebarGeometryTree(model, leadingTopPadding: false)
+        #expect(tree.yOffset(at: 0, metrics: Self.spacious) == 0)
+        let expected0 = Self.bruteForce(model, metrics: Self.spacious).total - Self.spacious.topPadding
+        #expect(abs(tree.totalHeight(with: Self.spacious) - expected0) < 1e-6)
+
+        // Delete 210 elements from varying positions to exercise borrow, merge, and root collapse.
+        for step in 0..<210 {
+            let idx = (step * 7) % model.count
+            model.remove(at: idx)
+            _ = tree.remove(at: idx)
+        }
+        #expect(tree.count == 10)
+        let ref = Self.bruteForce(model, metrics: Self.spacious)
+        #expect(abs(tree.totalHeight(with: Self.spacious) - (ref.total - Self.spacious.topPadding)) < 1e-6)
+        for i in model.indices {
+            let f = tree.frame(at: i, metrics: Self.spacious)
+            #expect(abs((f?.y ?? -1) - (ref.frames[i].y - Self.spacious.topPadding)) < 1e-6)
+        }
+    }
 }

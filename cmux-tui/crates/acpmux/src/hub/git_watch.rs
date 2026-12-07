@@ -69,6 +69,7 @@ struct Watched {
     watch: Option<crate::agent_host::record_watch::DirWatch>,
     dirs: HashSet<PathBuf>,
     signal: WakeTx,
+    fs_dirty: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Hub {
@@ -82,10 +83,13 @@ impl Hub {
         let (signal, mut wakes) = wake_slot();
         *self.git_watch.signal.lock().unwrap_or_else(|p| p.into_inner()) = Some(signal.clone());
         #[cfg(target_os = "macos")]
+        let fs_dirty = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(target_os = "macos")]
         let watched = Arc::new(StdMutex::new(Watched {
             watch: None,
             dirs: HashSet::new(),
             signal: signal.clone(),
+            fs_dirty: fs_dirty.clone(),
         }));
         #[cfg(not(target_os = "macos"))]
         let (watched, rx) = {
@@ -104,9 +108,13 @@ impl Hub {
         let hub = Arc::downgrade(self);
         let task = handle.spawn(async move {
             while wakes.recv().await.is_some() {
-                // On macOS coalesce bursts of kqueue directory wakes inside this task (no OS thread).
+                // On macOS coalesce bursts of kqueue directory wakes inside this task (no OS
+                // thread), while running immediate attach/detach wakes with zero artificial delay.
                 #[cfg(target_os = "macos")]
-                tokio::time::sleep(QUIET).await;
+                if fs_dirty.swap(false, Ordering::AcqRel) {
+                    tokio::time::sleep(QUIET).await;
+                    fs_dirty.store(false, Ordering::Release);
+                }
                 while wakes.try_recv().is_ok() {}
                 let Some(hub) = hub.upgrade() else { break };
                 let held = hub.held_sessions();
@@ -250,15 +258,22 @@ fn read_and_watch(watched: &StdMutex<Watched>, cwds: Vec<PathBuf>) -> Vec<Option
         let mut watched = watched.lock().unwrap_or_else(|p| p.into_inner());
         if watched.dirs != wanted {
             watched.watch = None;
-            watched.dirs = wanted;
-            if !watched.dirs.is_empty() {
-                let dirs: Vec<PathBuf> = watched.dirs.iter().cloned().collect();
+            watched.dirs.clear();
+            if !wanted.is_empty() {
+                let dirs: Vec<PathBuf> = wanted.iter().cloned().collect();
                 let signal = watched.signal.clone();
-                watched.watch =
-                    crate::agent_host::record_watch::DirWatch::start(&dirs, move || {
-                        wake(&signal);
-                        false
-                    });
+                let fs_dirty = watched.fs_dirty.clone();
+                let (watch, succeeded) =
+                    crate::agent_host::record_watch::DirWatch::start_with_watched(
+                        &dirs,
+                        move || {
+                            fs_dirty.store(true, Ordering::Release);
+                            wake(&signal);
+                            false
+                        },
+                    );
+                watched.watch = watch;
+                watched.dirs = succeeded;
             }
         }
     }

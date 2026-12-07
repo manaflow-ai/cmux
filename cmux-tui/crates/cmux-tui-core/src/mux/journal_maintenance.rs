@@ -813,14 +813,20 @@ impl Mux {
                 }
                 Err(error) => return Err(error),
             };
+            // Canonicalize + SHA-256 outside registry lock so interactive requests are never blocked.
+            let prepared = WorkspaceRegistry::prepare_journal_checkpoint_payload(
+                captured.source_sequence,
+                crate::journal_checkpoint::JOURNAL_REDUCER_VERSION,
+                &captured.state,
+                &captured.blobs,
+            )?;
             match self
                 .workspace_registry
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .create_journal_checkpoint(
-                    captured.source_sequence,
-                    crate::journal_checkpoint::JOURNAL_REDUCER_VERSION,
-                    &captured.state,
+                .commit_prepared_journal_checkpoint(
+                    prepared,
+                    captured.state,
                     &captured.blobs,
                     origin,
                     idempotency_key,

@@ -326,7 +326,7 @@ final class CEFSpareWindow {
             // run-loop callout, never inside the removal that called here.
             MainRunLoopBlock.perform { [weak taken] in
                 guard let taken, let blank = taken.placeholder, taken.tabs.count == 1 else { return }
-                taken.placeholder = nil
+                runtime.spareWindow.closePage(in: taken); taken.placeholder = nil
                 taken.removed(blank)
                 blank.close()
                 runtime.hosts[taken.key] = nil

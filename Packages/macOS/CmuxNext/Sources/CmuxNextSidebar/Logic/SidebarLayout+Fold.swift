@@ -32,6 +32,7 @@ nonisolated extension SidebarLayout {
         // Archived workspaces sinking to their group's end (`sinksArchived`, #66391) are placed by the full layout.
         guard !(o.sinksArchived && group.workspaces.contains(where: \.isArchived)),
               let headerIndex = position(of: .group(group.id)) else { return false }
+        materializeProjectedGeometry()
         var end = headerIndex + 1
         while end < rows.count, rows[end].group == group.id, !rows[end].key.isGroupHeader { end += 1 }
         let block = rows[headerIndex..<end]
@@ -71,7 +72,7 @@ nonisolated extension SidebarLayout {
             positions.formUnion(start..<end)
             if let section = position(of: .section(rows[start].section)) { positions.insert(section) }
         }
-        var layout = SidebarLayout(rows: positions.sorted().map { rows[$0] }, totalHeight: totalHeight, gapY: nil, gapHeight: 0, gapShift: 0)
+        var layout = SidebarLayout(rows: positions.sorted().map { resolvedRow(at: $0) }, totalHeight: totalHeight, gapY: nil, gapHeight: 0, gapShift: 0)
         layout.rowSpacing = rowSpacing
         return layout
     }

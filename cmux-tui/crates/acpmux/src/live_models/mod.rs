@@ -91,7 +91,7 @@ pub async fn probe(
 }
 
 /// `probe` for `asker`: a `Background` one's CLI starts at background priority
-/// (`background_cli::lower_at_exec_tokio`).
+/// (`background_cli::lower_at_exec`).
 pub async fn probe_as(
     cli: Cli,
     argv: &[String],

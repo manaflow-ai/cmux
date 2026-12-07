@@ -174,8 +174,7 @@ public final class SidebarRowFeed {
     private var staleListings: Set<WorkspaceID> = []
     private var listingCheckScheduled = false
     private let listingFlips = SidebarListingFlips()
-    var dirty: Set<WorkspaceID> = []
-    private var flushScheduled = false
+    var dirty: Set<WorkspaceID> = []; var offscreenDirty: Set<WorkspaceID> = []; var flushScheduled = false
     private var pass: UInt64 = 0; var contentVersionSeq: UInt64 = 1; var viewportIDs: Set<WorkspaceID>?; var armedIDs: Set<WorkspaceID> = []
     /// The by-value inputs of the last pass, and whether a pass since the last `fill` changed them.
     private var inputs: AnyHashable?
@@ -232,7 +231,7 @@ public final class SidebarRowFeed {
     public func reset() {
         onChange = nil
         for entry in entries.values { disarm(entry) }
-        entries.removeAll(); dirty.removeAll(); armedIDs.removeAll()
+        entries.removeAll(); dirty.removeAll(); offscreenDirty.removeAll(); armedIDs.removeAll()
         for listing in listings.values { disarm(listing) }
         listings.removeAll()
         unarmedListings.removeAll()
@@ -310,7 +309,7 @@ public final class SidebarRowFeed {
     private func fillNow(_ sections: [SidebarSection]) -> [SidebarSection] {
         var parkedNow = false
         for (id, entry) in entries where entry.pass != pass {
-            entries[id] = nil; armedIDs.remove(id)
+            entries[id] = nil; armedIDs.remove(id); offscreenDirty.remove(id)
             // A row mapped with the inputs this pass replaced is not kept: no later pass would map it again.
             guard !inputsChanged, keeps(id) else { disarm(entry); continue }
             // Its pending patch has no row to land on; it maps when a pass names it again (`armed` is false).
@@ -328,7 +327,8 @@ public final class SidebarRowFeed {
         // a sidebar reload and an anchored offset shift every 1-2 s under 50 ticking terminals).
         let vp = entries.count > Self.virtualizationThreshold ? viewportIDs : nil
         let due = named.filter { id in entries[id].map { (remap || (!$0.armed && !dirty.contains(id))) && ((vp?.contains(id) ?? true) || $0.namedRevision == .max) } ?? false }
-        for (entry, var row) in map(due) { row.contentVersion = .init(contentVersionSeq); contentVersionSeq &+= 1; entry.row = row; if let vp, !vp.contains(row.id) { disarm(entry); armedIDs.remove(row.id) } }
+        for (entry, var row) in map(due) { row.contentVersion = nextContentVersion(); entry.row = row }
+        if let vp { disarmOffscreen(due, keeping: vp) }
         for id in named { guard let entry = entries[id] else { continue }; if entry.revision != entry.namedRevision { rows.append(entry.row) }; entry.namedRevision = entry.revision }
         if remap { dirty.subtract(named) }
         return SidebarRowIndex.patching(rows, in: sections)
@@ -500,20 +500,17 @@ public final class SidebarRowFeed {
         schedule { [weak self] in self?.flush() }
     }
 
+    func scheduleFlushIfNeeded() { guard !flushScheduled else { return }; flushScheduled = true; schedule { [weak self] in self?.flush() } }
+
     private func flush() {
         flushScheduled = false
-        guard !dirty.isEmpty else { return }
-        let ids = dirty
-        dirty.removeAll(keepingCapacity: true)
+        guard !dirty.isEmpty || !offscreenDirty.isEmpty else { return }
+        let ids = dirty; dirty.removeAll(keepingCapacity: true)
+        let pushed = offscreenDirty; offscreenDirty.removeAll(keepingCapacity: true)
         var changed: [SidebarWorkspace] = []
         let runsBefore = SidebarPerfCounters.count(.rowBatchRuns)
         defer { SidebarPerfCounters.raise(.flushSyncCallsMax, to: SidebarPerfCounters.count(.rowBatchRuns) - runsBefore) }
-        SidebarPerfCounters.timed {
-            let mapped = map(ids.filter { id in entries[id].map { !$0.armed } ?? false })
-            SidebarPerfCounters.add(.rowFlushes)
-            for (entry, var row) in mapped where row != entry.row { row.contentVersion = .init(contentVersionSeq); contentVersionSeq &+= 1; entry.row = row; changed.append(row) }
-            SidebarPerfCounters.add(.rowMapsUnchanged, mapped.count - changed.count)
-        }
+        SidebarPerfCounters.timed { flushMapped(ids: ids, pushed: pushed, into: &changed) }
         if !changed.isEmpty { onChange?(changed) }
     }
 }

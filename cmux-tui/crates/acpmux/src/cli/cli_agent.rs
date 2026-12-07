@@ -590,6 +590,14 @@ fn attach_tty_cmux(
     }
     // SAFETY: both descriptors are open and nothing else owns them.
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    // Mark both ends close-on-exec immediately so concurrent spawns (especially on non-Apple Unix)
+    // cannot leak the PTY master/slave descriptors.
+    for fd in [std::os::fd::AsRawFd::as_raw_fd(&master), std::os::fd::AsRawFd::as_raw_fd(&slave)] {
+        // SAFETY: F_SETFD on freshly created descriptors owned here.
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
     // SAFETY: `openpty` NUL-terminated `name` on success.
     let slave_path = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
         unsafe { CStr::from_ptr(name.as_ptr()) }.to_bytes(),

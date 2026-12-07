@@ -7,7 +7,7 @@
 //! fresh 8-CPU Cloud machine nobody had typed into held a load of 21.5 for its first ~90 s, its
 //! `acpmux daemon` children at 325% of a core. They now share [`GATE`]: [`budget`] of them at a
 //! time, in the order they asked, each at the agent tier's nice from its exec
-//! ([`lower_at_exec_std`], [`lower_at_exec_tokio`]; the ACP probes keep `CpuClass::Background`).
+//! ([`lower_at_exec`]; the ACP probes keep `CpuClass::Background`).
 //!
 //! Work a person waits on never queues here: [`Asker::Person`] takes no slot, and a background
 //! run a person then waits on (a check or an update already holding its lock) stops queueing
@@ -146,36 +146,6 @@ pub fn lower_at_exec(cmd: &mut cmux_process::Command) {
     }
     #[cfg(not(unix))]
     let _ = cmd;
-}
-
-/// Legacy `std::process::Command` entry point retained only for existing unit tests.
-#[cfg(test)]
-pub fn lower_at_exec_std(cmd: &mut std::process::Command) {
-    #[cfg(unix)]
-    if crate::qos::enabled() {
-        // SAFETY: test-only path; single getpriority/setpriority on child itself.
-        unsafe {
-            std::os::unix::process::CommandExt::pre_exec(cmd, || {
-                lower_self();
-                Ok(())
-            });
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = cmd;
-}
-
-/// This process (the forked child, its only thread) at `qos::AGENT_NICE` when it runs above it.
-#[cfg(all(test, unix))]
-fn lower_self() {
-    // SAFETY: plain syscalls on the caller itself. `getpriority` answers -1 for an error too;
-    // then the set below is at worst a lowering, which never needs a privilege.
-    unsafe {
-        let now = libc::getpriority(libc::PRIO_PROCESS, 0);
-        if now < crate::qos::AGENT_NICE {
-            libc::setpriority(libc::PRIO_PROCESS, 0, crate::qos::AGENT_NICE);
-        }
-    }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

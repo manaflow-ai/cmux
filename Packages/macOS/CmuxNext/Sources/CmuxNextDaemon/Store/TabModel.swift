@@ -28,7 +28,7 @@ public final class TabModel: Identifiable {
     /// What a terminal title's leading glyph said (a spinner: working); nil for none.
     public internal(set) var titleActivity: TerminalTitle.Activity? { didSet { sparseIndex?.tabDidMutate(self, notifyActiveWorkContent: true) } }
     public internal(set) var size: CellSize?
-    public internal(set) var dead: Bool { didSet { sparseIndex?.tabDidMutate(self) } }
+    public internal(set) var dead: Bool { didSet { sparseIndex?.tabDidMutate(self, notifyActiveWorkContent: true) } }
     /// Whether the terminal's shell runs (R41); nil for browsers and older daemons.
     public internal(set) var terminalState: TerminalTabState?
     /// How a dead terminal ended (R41): the banner names this reason.
@@ -38,14 +38,14 @@ public final class TabModel: Identifiable {
     public internal(set) var relaunch: TabRelaunch?
     public internal(set) var notification: TabNotification? { didSet { refreshUnread() } }
     public internal(set) var url: String? { didSet { sparseIndex?.tabDidMutate(self) } }
-    public internal(set) var pinned: Bool
+    public internal(set) var pinned: Bool { didSet { sparseIndex?.notifyTabBus(self) } }
     /// The page a pinned browser tab was pinned on (Back to Pinned Page).
     public internal(set) var pinnedURL: String?
     /// The daemon's cwd, else the folder the shell last reported to this
     /// app's surface (`noteTerminalDirectory`): the pinned daemon clears its
     /// own on a `kitty-shell-cwd://` report.
     public internal(set) var cwd: String? { didSet { sparseIndex?.tabDidMutate(self) } }
-    public internal(set) var gitBranch: String?
+    public internal(set) var gitBranch: String? { didSet { sparseIndex?.notifyTabBus(self) } }
     public internal(set) var gitDetached: Bool
     public internal(set) var browserEngine: String?
     /// A frontend browser tab's browser profile (`frontend-browser-tab-profile-v1` moves it in place).

@@ -50,6 +50,7 @@ nonisolated extension SidebarLayout {
     /// them move here by the change in height. A row the reply keeps takes the content it drew; a new one `content`.
     private mutating func splice(_ request: SidebarLayoutWire.Request, in section: SectionID,
                                  content: (WorkspaceID) -> WorkspaceRowContent?) -> Bool {
+        materializeProjectedGeometry()
         let window = sectionRows(section)
         var request = request
         request.layout = .init(self, rows: rows[window])

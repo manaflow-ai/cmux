@@ -57,6 +57,15 @@ extension DaemonService {
             await closeTicket(ticket, label: label, error: nil, replying: connection)
             return .success(value)
         } catch {
+            // A creation cancelled by the person before the RPC was sent (or whose RPC failed
+            // after cancellation, excluding client deadlines where the daemon may still create it)
+            // leaves the intent log cleanly without logging a refusal rollback or error.
+            if error is PaneSplitCancelled || error is NewTerminalTabCancelled
+                || (store.creations.wasCancelled(transaction) && !Self.isClientDeadline(error)) {
+                store.discardCancelledIntent(transaction)
+                await closeTicket(ticket, label: label, error: nil, replying: connection)
+                return .failure(error)
+            }
             Self.checkStandInRollback(intent, error: error, label: label)
             store.rejectIntent(transaction, failure: error)
             await LayoutSizeWrite.finishRejected(label, error: error, ticket: ticket, connection: connection, on: self)

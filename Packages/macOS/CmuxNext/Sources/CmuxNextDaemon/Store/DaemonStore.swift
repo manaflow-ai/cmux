@@ -409,12 +409,15 @@ public final class DaemonStore: StateResourceQueries {
         stage?.commitAll()
         withOverlayLifted(snapshot: true) {
             if let diff = incrementalDiff(tree, diff: diff) {
-                applyTreeIncrementally(tree, touching: touchedWorkspaces(diff), diff: diff)
+                let touched = touchedWorkspaces(diff)
+                applyTreeIncrementally(tree, touching: touched, diff: diff)
                 advanceSnapshotMemo(tree, applying: diff)
+                if !touched.isEmpty { bus.record { $0.workspacesChanged.formUnion(touched) } }
             } else {
                 applyTree(tree)
                 rebuildIndex()
                 recordSnapshotMemo(tree)
+                bus.recordFullReset()
             }
             if isProvisional { isProvisional = false }
             if !isLoaded {
@@ -466,6 +469,7 @@ public final class DaemonStore: StateResourceQueries {
             // Launch snapshot tabs are restored tabs (pages made from them reload).
             restoredTabIDs = currentTabIDs
             rebuildIndex()
+            bus.recordFullReset()
         }
     }
 

@@ -56,13 +56,26 @@ public struct NewColumnCommand: Sendable {
         // The target at send time: a stand-in (a create pressed on a create in flight) has become the
         // daemon's pane by then (``DaemonStore/daemonHandle(showing:)``; creates of one workspace go
         // out in order, each once the store holds the one before).
-        let target: @MainActor @Sendable () async throws -> PaneID = { try await daemon.store.daemonTarget(pane) }
+        let target: @MainActor @Sendable () async throws -> PaneID = {
+            if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+            let resolved: PaneID
+            do { resolved = try await daemon.store.daemonTarget(pane) } catch {
+                if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+                throw error
+            }
+            if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+            return resolved
+        }
         let send = daemon.intendNowReporting("new-pane-right", intent, transaction: transaction) { connection in
             try await connection.newColumn(beside: try await target(), left: left, width: width, options: sent)
         }
         return {
             // A failure is the real one (``NewTerminalTabCommand``, FC-1), never a fixed text that hides it.
-            let created = try await send().get()
+            let created: SurfaceCreated
+            do { created = try await send().get() } catch {
+                if daemon.store.creations.wasCancelled(transaction) { throw PaneSplitCancelled() }
+                throw error
+            }
             daemon.store.creations.noteReply(transaction, surface: created.surface)
             guard !daemon.store.creations.wasCancelled(transaction) else { throw PaneSplitCancelled() }
             await daemon.store.applied(transaction, connection: daemon.connection)

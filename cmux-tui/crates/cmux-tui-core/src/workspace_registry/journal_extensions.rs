@@ -60,6 +60,17 @@ impl Drop for JournalDeadlineTransactionGuard<'_> {
     }
 }
 
+pub(crate) struct PreparedJournalCheckpoint {
+    pub(crate) source_sequence: u64,
+    pub(crate) reducer_version: u32,
+    pub(crate) state_json: String,
+    pub(crate) content_refs: Vec<JournalContentRef>,
+    pub(crate) content_refs_json: String,
+    pub(crate) digest: [u8; 32],
+    pub(crate) digest_hex: String,
+    pub(crate) checkpoint_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JournalEventSchema {
@@ -1188,6 +1199,52 @@ impl WorkspaceRegistry {
         Ok(Some(JournalCheckpointCommit { checkpoint, journal }))
     }
 
+    /// Pure CPU preparation for [`Self::commit_prepared_journal_checkpoint`]: canonicalizes the
+    /// checkpoint JSON once and computes its SHA-256 digest without holding the registry lock or a
+    /// SQLite write transaction.
+    pub(crate) fn prepare_journal_checkpoint_payload(
+        source_sequence: u64,
+        reducer_version: u32,
+        state: &Value,
+        blobs: &[JournalContentBlob],
+    ) -> anyhow::Result<PreparedJournalCheckpoint> {
+        anyhow::ensure!(reducer_version > 0, "checkpoint reducer_version must be positive");
+        let content_refs: Vec<JournalContentRef> =
+            blobs.iter().map(|blob| blob.reference.clone()).collect();
+        let state_json = canonical_json(state)?;
+        let content_refs_json = canonical_json(&serde_json::to_value(&content_refs)?)?;
+        // Matches `canonical_json(&json!({"source_sequence": source_sequence.to_string(),
+        // "reducer_version": reducer_version, "state": state, "content_refs": content_refs}))`
+        // byte-for-byte without cloning `state` or canonicalizing it a second time.
+        let mut hasher = Sha256::new();
+        hasher.update(b"{\"content_refs\":");
+        hasher.update(content_refs_json.as_bytes());
+        hasher.update(
+            format!(
+                ",\"reducer_version\":{reducer_version},\"source_sequence\":\"{source_sequence}\",\"state\":"
+            )
+            .as_bytes(),
+        );
+        hasher.update(state_json.as_bytes());
+        hasher.update(b"}");
+        let digest_bytes = hasher.finalize();
+        let mut digest = [0u8; 32];
+        digest.copy_from_slice(digest_bytes.as_slice());
+        let digest_hex = encode_hex(&digest);
+        let checkpoint_id = format!("checkpoint_{digest_hex}");
+        Ok(PreparedJournalCheckpoint {
+            source_sequence,
+            reducer_version,
+            state_json,
+            content_refs,
+            content_refs_json,
+            digest,
+            digest_hex,
+            checkpoint_id,
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn create_journal_checkpoint(
         &mut self,
         source_sequence: u64,
@@ -1197,6 +1254,39 @@ impl WorkspaceRegistry {
         origin: &str,
         idempotency_key: &str,
     ) -> anyhow::Result<JournalCheckpointCommit> {
+        let prepared = Self::prepare_journal_checkpoint_payload(
+            source_sequence,
+            reducer_version,
+            state,
+            blobs,
+        )?;
+        self.commit_prepared_journal_checkpoint(
+            prepared,
+            state.clone(),
+            blobs,
+            origin,
+            idempotency_key,
+        )
+    }
+
+    pub(crate) fn commit_prepared_journal_checkpoint(
+        &mut self,
+        prepared: PreparedJournalCheckpoint,
+        state: Value,
+        blobs: &[JournalContentBlob],
+        origin: &str,
+        idempotency_key: &str,
+    ) -> anyhow::Result<JournalCheckpointCommit> {
+        let PreparedJournalCheckpoint {
+            source_sequence,
+            reducer_version,
+            state_json,
+            content_refs,
+            content_refs_json,
+            digest,
+            digest_hex,
+            checkpoint_id,
+        } = prepared;
         anyhow::ensure!(reducer_version > 0, "checkpoint reducer_version must be positive");
         validate_identifier("journal checkpoint origin", origin)?;
         validate_identifier("journal checkpoint idempotency key", idempotency_key)?;
@@ -1230,16 +1320,6 @@ impl WorkspaceRegistry {
         for blob in blobs {
             insert_journal_content_blob(&tx, blob, now)?;
         }
-        let content_refs = blobs.iter().map(|blob| blob.reference.clone()).collect::<Vec<_>>();
-        let digest_input = json!({
-            "source_sequence":source_sequence.to_string(),
-            "reducer_version":reducer_version,
-            "state":state,
-            "content_refs":content_refs,
-        });
-        let digest = Sha256::digest(canonical_json(&digest_input)?.as_bytes());
-        let digest_hex = encode_hex(digest.as_slice());
-        let checkpoint_id = format!("checkpoint_{digest_hex}");
         tx.execute(
             "INSERT INTO journal_checkpoints(
                checkpoint_id, source_sequence, reducer_version, state_json,
@@ -1249,8 +1329,8 @@ impl WorkspaceRegistry {
                 checkpoint_id,
                 i64::try_from(source_sequence)?,
                 i64::from(reducer_version),
-                canonical_json(state)?,
-                canonical_json(&serde_json::to_value(&content_refs)?)?,
+                state_json,
+                content_refs_json,
                 digest.as_slice(),
                 i64::try_from(now)?,
             ],
@@ -1312,7 +1392,7 @@ impl WorkspaceRegistry {
                 checkpoint_id,
                 source_sequence,
                 reducer_version,
-                state: state.clone(),
+                state,
                 content_refs,
                 sha256: digest_hex,
                 created_at_ms: now,

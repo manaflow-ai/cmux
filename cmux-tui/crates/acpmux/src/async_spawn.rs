@@ -9,9 +9,104 @@
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::process::ExitStatus;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 use tokio::net::unix::pipe::{Receiver, Sender};
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::Notify;
+
+/// Process-wide `SIGCHLD`-driven orphan reaper for dropped unwaited [`AsyncChild`] handles.
+/// Matches `tokio::process`'s orphan queue semantics: zero zombies for both `kill_on_drop = false`
+/// (reaped without killing) and `kill_on_drop = true` (SIGKILL + async reap), with at most one
+/// shared Tokio task and zero per-drop OS threads.
+struct OrphanQueue {
+    pids: Mutex<Vec<libc::pid_t>>,
+    running: AtomicBool,
+    wake: Notify,
+}
+
+static ORPHANS: LazyLock<OrphanQueue> = LazyLock::new(|| OrphanQueue {
+    pids: Mutex::new(Vec::new()),
+    running: AtomicBool::new(false),
+    wake: Notify::new(),
+});
+
+/// Reap any already-exited PIDs in `pids` without blocking (`WNOHANG`).
+fn reap_ready(pids: &mut Vec<libc::pid_t>) {
+    pids.retain(|&pid| {
+        let mut status: libc::c_int = 0;
+        loop {
+            // SAFETY: `pid` is an unreaped child spawned by this process.
+            let rc = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+            if rc == 0 {
+                return true; // still running
+            }
+            if rc < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            // rc == pid (reaped) or ECHILD (already reaped)
+            return false;
+        }
+    });
+}
+
+impl OrphanQueue {
+    fn enqueue(&'static self, pid: libc::pid_t, runtime: Option<&tokio::runtime::Handle>) {
+        if pid <= 0 {
+            return;
+        }
+        let still_pending = {
+            let mut guard = self.pids.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.push(pid);
+            reap_ready(&mut guard);
+            !guard.is_empty()
+        };
+        if !still_pending {
+            return;
+        }
+        self.wake.notify_one();
+        let handle = runtime.cloned().or_else(|| tokio::runtime::Handle::try_current().ok());
+        if let Some(handle) = handle
+            && self
+                .running
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        {
+            handle.spawn(async move {
+                struct Reset<'a>(&'a AtomicBool);
+                impl Drop for Reset<'_> {
+                    fn drop(&mut self) {
+                        self.0.store(false, Ordering::Release);
+                    }
+                }
+                let _reset = Reset(&self.running);
+                let Ok(mut sigchld) = signal(SignalKind::child()) else {
+                    return;
+                };
+                loop {
+                    let empty = {
+                        let mut guard =
+                            self.pids.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        reap_ready(&mut guard);
+                        guard.is_empty()
+                    };
+                    if empty {
+                        return;
+                    }
+                    tokio::select! {
+                        got = sigchld.recv() => {
+                            if got.is_none() {
+                                return;
+                            }
+                        }
+                        () = self.wake.notified() => {}
+                    }
+                }
+            });
+        }
+    }
+}
 
 /// Asynchronous child handle backed by [`cmux_process::Child`].
 #[derive(Debug)]
@@ -20,14 +115,15 @@ pub(crate) struct AsyncChild {
     pub stdout: Option<Receiver>,
     pub stderr: Option<Receiver>,
     inner: cmux_process::Child,
+    runtime: Option<tokio::runtime::Handle>,
     kill_on_drop: bool,
     reaped: bool,
 }
 
 impl AsyncChild {
     /// Spawns `cmd` through `cmux_process::Command` (`posix_spawn` on macOS).
-    /// When `kill_on_drop` is false, the child is detached on drop (matching
-    /// `tokio::process::Command::kill_on_drop(false)`).
+    /// Always detaches `inner` from `cmux_process::Child`'s 500ms-thread dropper; `AsyncChild`
+    /// owns drop cleanup via [`ORPHANS`] (`SIGCHLD`-driven, zero per-drop OS threads, zero zombies).
     pub(crate) fn spawn(
         cmd: &mut cmux_process::Command,
         kill_on_drop: bool,
@@ -46,10 +142,9 @@ impl AsyncChild {
             Some(pipe) => Some(into_async_receiver(OwnedFd::from(pipe))?),
             None => None,
         };
-        if !kill_on_drop {
-            child.detach(detach_reason);
-        }
-        Ok(Self { stdin, stdout, stderr, inner: child, kill_on_drop, reaped: false })
+        child.detach(detach_reason);
+        let runtime = tokio::runtime::Handle::try_current().ok();
+        Ok(Self { stdin, stdout, stderr, inner: child, runtime, kill_on_drop, reaped: false })
     }
 
     pub(crate) fn id(&self) -> Option<u32> {
@@ -64,9 +159,13 @@ impl AsyncChild {
     }
 
     pub(crate) async fn kill(&mut self) -> io::Result<()> {
-        let _ = self.start_kill();
-        let _ = self.wait().await;
-        Ok(())
+        if let Err(err) = self.start_kill()
+            && err.raw_os_error() != Some(libc::ESRCH)
+            && err.kind() != io::ErrorKind::InvalidInput
+        {
+            return Err(err);
+        }
+        self.wait().await.map(|_| ())
     }
 
     pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
@@ -78,7 +177,7 @@ impl AsyncChild {
     }
 
     /// Closes stdin (matching `tokio::process::Child::wait`) and awaits exit via `SIGCHLD`
-    /// without dedicating a blocking thread per child.
+    /// without dedicating a blocking thread per child or blocking a Tokio worker.
     pub(crate) async fn wait(&mut self) -> io::Result<ExitStatus> {
         drop(self.stdin.take());
         if let Some(status) = self.try_wait()? {
@@ -90,9 +189,13 @@ impl AsyncChild {
                 return Ok(status);
             }
             if sigchld.recv().await.is_none() {
-                return self.inner.wait().inspect(|_| {
-                    self.reaped = true;
-                });
+                if let Some(status) = self.try_wait()? {
+                    return Ok(status);
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "SIGCHLD signal stream closed while waiting for child",
+                ));
             }
         }
     }
@@ -100,8 +203,19 @@ impl AsyncChild {
 
 impl Drop for AsyncChild {
     fn drop(&mut self) {
-        if !self.kill_on_drop && self.inner.detached().is_none() {
-            self.inner.detach("async child outlives handle");
+        drop((self.stdin.take(), self.stdout.take(), self.stderr.take()));
+        if self.reaped {
+            return;
+        }
+        if self.kill_on_drop {
+            let _ = self.inner.kill();
+        }
+        if matches!(self.inner.try_wait(), Ok(Some(_))) {
+            self.reaped = true;
+            return;
+        }
+        if let Ok(pid) = libc::pid_t::try_from(self.inner.id()) {
+            ORPHANS.enqueue(pid, self.runtime.as_ref());
         }
     }
 }
@@ -250,4 +364,110 @@ pub(crate) fn spawn_login_shell(shell: &str, script: &str) -> io::Result<AsyncCh
         .env("SHELL", shell)
         .env("ACPMUX_LOGIN_ENV", "0");
     AsyncChild::spawn(&mut cmd, true, "login env probe")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn pid_reaped(pid: libc::pid_t) -> bool {
+        // SAFETY: probe child status with `kill(pid, 0)` — once reaped, ESRCH is returned
+        // (whereas a zombie still returns 0 for `kill(pid, 0)`!).
+        unsafe {
+            libc::kill(pid, 0) != 0
+                && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        }
+    }
+
+    async fn wait_for_reap(pid: libc::pid_t) -> bool {
+        for _ in 0..100 {
+            if pid_reaped(pid) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        pid_reaped(pid)
+    }
+
+    #[tokio::test]
+    async fn async_child_pipes_and_wait() {
+        let mut cmd = cmux_process::Command::new("/bin/sh");
+        cmd.args(["-c", "read line; echo \"got:$line\""])
+            .stdin(cmux_process::Stdio::piped())
+            .stdout(cmux_process::Stdio::piped())
+            .stderr(cmux_process::Stdio::null());
+        let mut child = AsyncChild::spawn(&mut cmd, true, "test").expect("spawn");
+        assert!(child.id().is_some());
+        let mut stdin = child.stdin.take().expect("stdin");
+        stdin.write_all(b"hello\n").await.expect("write");
+        drop(stdin);
+        let mut stdout = child.stdout.take().expect("stdout");
+        let mut out = String::new();
+        stdout.read_to_string(&mut out).await.expect("read");
+        let status = child.wait().await.expect("wait");
+        assert!(status.success());
+        assert_eq!(out.trim(), "got:hello");
+        assert_eq!(child.id(), None);
+    }
+
+    #[tokio::test]
+    async fn async_child_fast_exit_before_wait() {
+        let mut cmd = cmux_process::Command::new("/bin/sh");
+        cmd.args(["-c", "exit 7"])
+            .stdin(cmux_process::Stdio::null())
+            .stdout(cmux_process::Stdio::null())
+            .stderr(cmux_process::Stdio::null());
+        let mut child = AsyncChild::spawn(&mut cmd, false, "test").expect("spawn");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let status = child.wait().await.expect("wait");
+        assert_eq!(status.code(), Some(7));
+    }
+
+    #[tokio::test]
+    async fn async_child_drop_kill_on_drop_false_reaps_without_zombie() {
+        let mut cmd = cmux_process::Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 0.05; exit 0"])
+            .stdin(cmux_process::Stdio::null())
+            .stdout(cmux_process::Stdio::null())
+            .stderr(cmux_process::Stdio::null());
+        let child = AsyncChild::spawn(&mut cmd, false, "test orphan reap").expect("spawn");
+        let pid = child.id().expect("pid") as libc::pid_t;
+        // Drop without waiting: orphan reaper must reap the child once it exits (zero zombies!).
+        drop(child);
+        assert!(
+            wait_for_reap(pid).await,
+            "dropped kill_on_drop=false child pid {pid} leaked as a zombie"
+        );
+    }
+
+    #[tokio::test]
+    async fn async_child_drop_kill_on_drop_true_kills_and_reaps_promptly() {
+        let mut cmd = cmux_process::Command::new("/bin/sleep");
+        cmd.arg("30")
+            .stdin(cmux_process::Stdio::null())
+            .stdout(cmux_process::Stdio::null())
+            .stderr(cmux_process::Stdio::null());
+        let child = AsyncChild::spawn(&mut cmd, true, "test kill on drop").expect("spawn");
+        let pid = child.id().expect("pid") as libc::pid_t;
+        drop(child);
+        assert!(
+            wait_for_reap(pid).await,
+            "dropped kill_on_drop=true child pid {pid} was not killed and reaped"
+        );
+    }
+
+    #[tokio::test]
+    async fn async_child_explicit_kill_reaps_child() {
+        let mut cmd = cmux_process::Command::new("/bin/sleep");
+        cmd.arg("30")
+            .stdin(cmux_process::Stdio::null())
+            .stdout(cmux_process::Stdio::null())
+            .stderr(cmux_process::Stdio::null());
+        let mut child = AsyncChild::spawn(&mut cmd, false, "test explicit kill").expect("spawn");
+        let pid = child.id().expect("pid") as libc::pid_t;
+        child.kill().await.expect("kill");
+        assert!(pid_reaped(pid), "explicitly killed child pid {pid} must be reaped");
+    }
 }

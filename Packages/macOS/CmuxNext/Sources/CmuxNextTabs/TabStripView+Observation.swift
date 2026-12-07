@@ -17,7 +17,7 @@ extension TabStripView {
     }
 
     public func setTokenObservationPaused(_ paused: Bool) {
-        tokenGate.setPaused(paused, onResumeChanged: { applyTokenSnapshot(Self.currentTokenSnapshot(), animated: false) }, start: { [makeTokenObservation()] })
+        tokenGate.setPaused(paused, onResumeChanged: { applyTokenSnapshot(Self.currentTokenSnapshot(), animated: false) }, start: { window != nil ? [makeTokenObservation()] : [] })
     }
 
     func startObservingTokens() { tokenGate.start { [makeTokenObservation()] } }

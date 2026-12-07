@@ -36,11 +36,11 @@ public final class AgentPaneLinkPlaces {
         return list
     }
     /// Each listed workspace's places, in list order.
-    private var slices: [[Place]] = []
+    var slices: [[Place]] = []
     /// ``places`` as joined last; nil after a change.
     private var joined: [Place]? = []
     /// The pages pushed so far, held weakly, for the pushes on a change.
-    private let views = NSHashTable<AgentPaneView>.weakObjects()
+    let views = NSHashTable<AgentPaneView>.weakObjects()
     /// What each page pushed so far is owed since its last push, by page.
     private var owed: [ObjectIdentifier: AgentPaneLinkPlacesOwed] = [:]
     /// ``places`` by id, the last of an id listed twice as the page keeps it, for the renamed places a
@@ -51,20 +51,27 @@ public final class AgentPaneLinkPlaces {
     /// the page keeps it, the last, so ``byID`` is made again.
     private var listedTwice: Set<String> = []
     /// The App's watch of the workspace list (``follow(_:titles:)``).
-    private var watch: Task<Void, Never>?
+    var watch: Task<Void, Never>?
     /// One observation per workspace, by object and machine name (two machines' workspaces may share an id).
-    private var observed: ObservedItems<WorkspaceModel, [Place]>?
+    var observed: ObservedItems<WorkspaceModel, [Place]>?
     /// Incremented on each ``follow(_:titles:)`` so a cancelled watch or item task cannot patch a newer follow.
-    private var followGeneration: UInt64 = 0
+    var followGeneration: UInt64 = 0
     /// The workspaces listed last, in order, and the machine name of each (nil for this Mac).
-    private var listed: [WorkspaceModel] = []
-    private var hosts: [ObjectIdentifier: String] = [:]
-    private var titles = Titles.records
+    var listed: [WorkspaceModel] = []
+    var hosts: [ObjectIdentifier: String] = [:]
+    var titles = Titles.records
+    struct LazyWorkspaceKey: Hashable {
+        let storeID: ObjectIdentifier
+        let workspaceID: String
+    }
+
     /// Lazy bus-driven mode (`followLazy`): zero eager per-workspace Tasks; refreshes on demand or bus delta.
-    private var lazyStores: (@MainActor () -> [(store: DaemonStore, host: String?)]?)?
-    private var busTokens: [ObjectIdentifier: DaemonBusToken] = [:]
-    private var lazyDirty = false
-    private var lazySliceIndex: [String: Int] = [:]
+    var lazyStores: (@MainActor () -> [(store: DaemonStore, host: String?)]?)?
+    var busTokens: [ObjectIdentifier: DaemonBusToken] = [:]
+    var lazyHostsByStore: [ObjectIdentifier: String] = [:]
+    var lazyDirty = false
+    var lazySliceIndex: [LazyWorkspaceKey: Int] = [:]
+    var lazyCachedPlaces: [ObjectIdentifier: (host: String?, places: [Place])] = [:]
 
     /// Most places one push carries (the page keeps as many, `MAX_PLACES`).
     public static let maximumPlaces = 4_096
@@ -125,67 +132,7 @@ public final class AgentPaneLinkPlaces {
     /// Zero-eager-Task follow driven by ``DaemonEntityBus`` deltas: does zero work while no agent page
     /// is attached, and patches only changed workspaces on bus deltas when pages are open.
     public func followLazy(stores: @escaping @MainActor () -> [(store: DaemonStore, host: String?)]?, titles: Titles) {
-        watch?.cancel(); watch = nil
-        observed?.cancelAll(); observed = nil
-        busTokens.removeAll()
-        self.titles = titles
-        self.lazyStores = stores
-        followGeneration &+= 1
-        let generation = followGeneration
-        lazyDirty = true
-        watch = Task { [weak self] in
-            for await trigger in ObservationStream({ ObservationTrigger(stores()) }) {
-                guard let self, self.followGeneration == generation, let current = trigger.value else {
-                    self?.busTokens.removeAll()
-                    return
-                }
-                self.rebindLazyBuses(current, generation: generation)
-            }
-        }
-    }
-
-    private func rebindLazyBuses(_ current: [(store: DaemonStore, host: String?)], generation: UInt64) {
-        let keep = Set(current.map { ObjectIdentifier($0.store) })
-        for key in Array(busTokens.keys) where !keep.contains(key) { busTokens[key] = nil }
-        for entry in current where busTokens[ObjectIdentifier(entry.store)] == nil {
-            busTokens[ObjectIdentifier(entry.store)] = entry.store.bus.onDeltas { [weak self] batch in
-                self?.handleLazyDelta(batch, store: entry.store, host: entry.host, generation: generation)
-            }
-        }
-        lazyDirty = true
-        if !views.allObjects.isEmpty { refreshLazy() }
-    }
-
-    private func handleLazyDelta(_ batch: DaemonDeltaBatch, store: DaemonStore, host: String?, generation: UInt64) {
-        guard generation == followGeneration else { return }
-        guard !views.allObjects.isEmpty else { lazyDirty = true; return }
-        guard !lazyDirty, !batch.touchesWorkspaceList else { lazyDirty = true; refreshLazy(); return }
-        var renamed: [Place] = [], structural = false
-        for wsID in batch.workspacesChanged {
-            guard let pos = lazySliceIndex[wsID], slices.indices.contains(pos), listed.indices.contains(pos) else { structural = true; break }
-            let next = Self.places(of: listed[pos], host: host, titles: titles), old = slices[pos]
-            guard next != old else { continue }
-            slices[pos] = next
-            if let delta = Self.renamedSlice(from: old, to: next) { renamed.append(contentsOf: delta) } else { structural = true }
-        }
-        if structural { publish(renamed: nil) } else if !renamed.isEmpty { publish(renamed: renamed) }
-    }
-
-    private func refreshLazy() {
-        lazyDirty = false
-        guard let current = lazyStores?() else { return }
-        var nextListed: [WorkspaceModel] = [], nextHosts: [ObjectIdentifier: String] = [:], nextSlices: [[Place]] = [], nextIndex: [String: Int] = [:]
-        for (store, host) in current {
-            for ws in store.workspaces {
-                nextIndex[ws.id] = nextListed.count; nextListed.append(ws)
-                if let host { nextHosts[ObjectIdentifier(ws)] = host }
-                nextSlices.append(Self.places(of: ws, host: host, titles: titles))
-            }
-        }
-        let renamed = Self.renamed(from: slices, to: nextSlices)
-        listed = nextListed; hosts = nextHosts; slices = nextSlices; lazySliceIndex = nextIndex
-        if let renamed, renamed.isEmpty { return }
-        publish(renamed: renamed)
+        startLazyFollow(stores: stores, titles: titles)
     }
 
     /// Keeps ``places`` on `workspaces` (every machine's workspaces, each with its machine's name when it
@@ -251,7 +198,7 @@ public final class AgentPaneLinkPlaces {
 
     /// Invalidates ``joined``, patches ``byID`` in place for unique renamed places, and schedules each
     /// tracked page's push.
-    private func publish(renamed: [Place]?) {
+    func publish(renamed: [Place]?) {
         joined = nil
         if let renamed, byID != nil, !renamed.contains(where: { listedTwice.contains($0.id) }) {
             for place in renamed where byID?[place.id] != nil { byID?[place.id] = place }
@@ -278,7 +225,7 @@ public final class AgentPaneLinkPlaces {
 
     /// The places of `after` whose title, host or workspace name differ from `before`'s, when both
     /// slices hold the same ids and kinds in the same order; nil when a place came, went or moved.
-    private static func renamedSlice(from before: [Place], to after: [Place]) -> [Place]? {
+    static func renamedSlice(from before: [Place], to after: [Place]) -> [Place]? {
         guard before.count == after.count else { return nil }
         var renamed: [Place] = []
         for (was, now) in zip(before, after) where was != now {

@@ -37,4 +37,34 @@ extension DaemonStore {
     public func holds(_ workspace: WorkspaceModel) -> Bool {
         index.workspacesByID[workspace.id] === workspace
     }
+
+    /// Untracked O(1) parent workspace ID lookup for bus/off-screen subscribers (avoids registering `@Observable` tracking).
+    public func workspaceID(containingTab id: String) -> String? {
+        guard let tab = index.tabsByID[id] ?? index.tabsByResource[ResourceID(rawValue: id)],
+              let pane = index.pane(holding: tab),
+              let screen = index.screen(holding: pane),
+              let ws = index.workspace(holding: screen) else { return nil }
+        return ws.id
+    }
+
+    /// Untracked O(1) parent workspace ID lookup for a pane handle.
+    public func workspaceID(containingPane handle: PaneID) -> String? {
+        guard let pane = index.panesByHandle[handle],
+              let screen = index.screen(holding: pane),
+              let ws = index.workspace(holding: screen) else { return nil }
+        return ws.id
+    }
+
+    /// Untracked O(1) workspace IDs owning any tab attached to acpmux `session`.
+    public func workspaceIDs(forAgentSession session: String) -> [String] {
+        var ids: [String] = []
+        for tab in index.tabs(agentSession: session) {
+            if let pane = index.pane(holding: tab),
+               let screen = index.screen(holding: pane),
+               let ws = index.workspace(holding: screen) {
+                ids.append(ws.id)
+            }
+        }
+        return ids
+    }
 }

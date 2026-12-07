@@ -52,9 +52,17 @@ fn kevent_change(
     udata: *mut libc::c_void,
 ) -> std::io::Result<()> {
     let change = libc::kevent { ident, filter, flags, fflags, data: 0, udata };
-    // SAFETY: one valid change, no event list, no timeout.
-    let rc = unsafe { libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
-    if rc < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+    loop {
+        // SAFETY: one valid change, no event list, no timeout.
+        let rc = unsafe { libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+        if rc >= 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::Interrupted {
+            return Err(err);
+        }
+    }
 }
 
 /// Single shared macOS kqueue + single `acpmux-kqueue-watch` thread multiplexing all `DirWatch`
@@ -113,16 +121,17 @@ impl SharedKqueueWatcher {
 
     fn register(
         &self,
-        entries: Vec<(std::fs::File, u32)>,
+        entries: Vec<(PathBuf, std::fs::File, u32)>,
         on_change: Box<dyn FnMut() -> bool + Send>,
-    ) -> Option<u64> {
+    ) -> (Option<u64>, std::collections::HashSet<PathBuf>) {
         use std::os::fd::AsRawFd;
         let watch_id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let udata = (watch_id as usize) as *mut libc::c_void;
         let kq_raw = self.kq.as_raw_fd();
         let mut guard = self.watches.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut files = Vec::with_capacity(entries.len());
-        for (file, fflags) in entries {
+        let mut watched_paths = std::collections::HashSet::with_capacity(entries.len());
+        for (path, file, fflags) in entries {
             let ident = file.as_raw_fd() as usize;
             match kevent_change(
                 kq_raw,
@@ -132,12 +141,15 @@ impl SharedKqueueWatcher {
                 fflags,
                 udata,
             ) {
-                Ok(()) => files.push(file),
+                Ok(()) => {
+                    files.push(file);
+                    watched_paths.insert(path);
+                }
                 Err(e) => tracing::warn!("shared kqueue cannot register watch fd: {e}"),
             }
         }
         if files.is_empty() {
-            return None;
+            return (None, watched_paths);
         }
         guard.insert(
             watch_id,
@@ -146,7 +158,7 @@ impl SharedKqueueWatcher {
                 callback: std::sync::Arc::new(std::sync::Mutex::new(Some(on_change))),
             },
         );
-        Some(watch_id)
+        (Some(watch_id), watched_paths)
     }
 
     fn remove(&self, watch_id: u64) {
@@ -187,7 +199,17 @@ impl DirWatch {
         dirs: &[PathBuf],
         on_change: impl FnMut() -> bool + Send + 'static,
     ) -> Option<Self> {
-        Self::start_native(dirs, false, on_change)
+        Self::start_native_with_watched(dirs, false, on_change).0
+    }
+
+    /// Like [`Self::start`], also returning the exact subset of `dirs` whose kqueue vnode watch
+    /// actually succeeded so callers can retry any failed directory later.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn start_with_watched(
+        dirs: &[PathBuf],
+        on_change: impl FnMut() -> bool + Send + 'static,
+    ) -> (Option<Self>, std::collections::HashSet<PathBuf>) {
+        Self::start_native_with_watched(dirs, false, on_change)
     }
 
     /// Watches every directory of `dirs` that can be opened (a missing one
@@ -198,8 +220,19 @@ impl DirWatch {
         identities_only: bool,
         on_change: impl FnMut() -> bool + Send + 'static,
     ) -> Option<Self> {
+        Self::start_native_with_watched(dirs, identities_only, on_change).0
+    }
+
+    #[cfg(target_os = "macos")]
+    fn start_native_with_watched(
+        dirs: &[PathBuf],
+        identities_only: bool,
+        on_change: impl FnMut() -> bool + Send + 'static,
+    ) -> (Option<Self>, std::collections::HashSet<PathBuf>) {
         use std::os::unix::fs::OpenOptionsExt;
-        let shared = SharedKqueueWatcher::global()?;
+        let Some(shared) = SharedKqueueWatcher::global() else {
+            return (None, std::collections::HashSet::new());
+        };
         // NOTE_EXTEND and NOTE_ATTRIB: a watched file (the harness profile
         // watch) that is truncated or grows without a NOTE_WRITE.
         let identity_events = libc::NOTE_DELETE | libc::NOTE_RENAME | libc::NOTE_REVOKE;
@@ -229,15 +262,15 @@ impl DirWatch {
                 .custom_flags(libc::O_EVTONLY | open_flags)
                 .open(dir)
             {
-                Ok(file) => opened_entries.push((file, fflags)),
+                Ok(file) => opened_entries.push((dir.to_path_buf(), file, fflags)),
                 Err(e) => tracing::warn!("the host cannot watch {}: {e}", dir.display()),
             }
         }
         if opened_entries.is_empty() {
-            return None;
+            return (None, std::collections::HashSet::new());
         }
-        let watch_id = shared.register(opened_entries, Box::new(on_change))?;
-        Some(Self { watch_id })
+        let (watch_id, watched) = shared.register(opened_entries, Box::new(on_change));
+        (watch_id.map(|watch_id| Self { watch_id }), watched)
     }
 
     #[cfg(target_os = "linux")]
