@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createTranslator } from "use-intl/core";
 import { locales, type Locale } from "../i18n/routing";
@@ -21,14 +22,29 @@ mock.module("next-intl", () => ({
     }),
 }));
 
+mock.module("next-intl/server", () => ({
+  getTranslations: async ({ locale, namespace }: { locale: Locale; namespace: string }) =>
+    createTranslator({ locale, messages: messagesByLocale[locale], namespace: namespace as never }),
+}));
+
 // The header is a client component with its own navigation hooks; the page
 // contract under test is the body (icon, copy, download link).
 mock.module("../app/[locale]/components/site-header", () => ({
   SiteHeader: ({ section }: { section: string }) => <header>{section}</header>,
 }));
 
+// The page links into the cmux NEXT docs; next-intl's navigation needs the
+// request context, so a plain anchor stands in.
+mock.module("../i18n/navigation", () => ({
+  Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>{children}</a>
+  ),
+}));
+
 const { default: NightlyPage } = await import("../app/[locale]/(landing)/nightly/page");
-const { default: NextNightlyPage } = await import("../app/[locale]/(landing)/next/page");
+const { default: NextNightlyPage, generateMetadata: nextMetadata } = await import(
+  "../app/[locale]/(landing)/next/page"
+);
 const { sitemapEntries } = await import("../app/sitemap");
 
 function render(page: () => React.ReactElement, locale: Locale): string {
@@ -85,7 +101,65 @@ describe("nightly download pages", () => {
     }
   });
 
-  test("/next is listed in the sitemap", () => {
-    expect(sitemapEntries().some((entry) => entry.url.endsWith("/next"))).toBe(true);
+  test("/next leads with everything in one app, then layout, rings and programmability, and ends with the FAQ", () => {
+    const html = render(NextNightlyPage, "en");
+    const landing = enMessages.next.landing;
+    const order = [
+      landing.oneApp.title,
+      landing.layout.title,
+      landing.rings.title,
+      landing.programmable.title,
+      landing.featuresTitle,
+      landing.faqTitle,
+    ].map((title) => html.indexOf(`>${title}<`));
+    expect(order.every((index) => index > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // The hero names the one-app pitch and its proof line before the first section.
+    for (const text of [landing.tagline, landing.proof]) {
+      const index = html.indexOf(text);
+      expect(index).toBeGreaterThan(-1);
+      expect(index).toBeLessThan(order[0]);
+    }
+    for (const entry of Object.values(landing.faq)) {
+      expect(html).toContain(entry.q.replace(/'/g, "&#x27;"));
+    }
+    // The FAQ and docs links stay in the cmux NEXT copy of the site.
+    expect(html).toContain('href="/next/docs"');
+    expect(html).toContain('href="/next/docs/layout"');
+    expect(html).toContain('"@type":"FAQPage"');
+  });
+
+  test("/next only shows captures that ship with the site", () => {
+    const html = render(NextNightlyPage, "en");
+    const files = [...new Set(html.match(/\/next\/[\w-]+\.webp/g) ?? [])];
+    expect(files.length).toBeGreaterThan(10);
+    // The browser capture: a real Chromium tab beside a terminal.
+    expect(files).toContain("/next/browser-dark.webp");
+    expect(files).toContain("/next/browser-light.webp");
+    for (const file of files) {
+      expect(existsSync(new URL(`../public${file}`, import.meta.url))).toBe(true);
+    }
+  });
+
+  test("/next never calls cmux lightweight", () => {
+    for (const locale of ["en"] as const) {
+      const text = JSON.stringify(messagesByLocale[locale].next).toLowerCase();
+      for (const word of ["lightweight", "minimal", "lean "]) {
+        expect(text).not.toContain(word);
+      }
+    }
+  });
+
+  test("/next titles itself with its own copy and stays out of search", async () => {
+    const meta = await nextMetadata({ params: Promise.resolve({ locale: "ja" }) });
+    expect(meta.title).toBe(messagesByLocale.ja.next.metaTitle);
+    expect(meta.description).toBe(messagesByLocale.ja.next.metaDescription);
+    expect(meta.openGraph.title).toBe(messagesByLocale.ja.next.metaTitle);
+    expect(meta.alternates.canonical).toBe("https://cmux.com/ja/next");
+    expect(meta.robots).toEqual({ index: false, follow: true });
+  });
+
+  test("/next is kept out of the sitemap until cmux NEXT ships", () => {
+    expect(sitemapEntries().some((entry) => /\/next(?:\/|$)/.test(new URL(entry.url).pathname))).toBe(false);
   });
 });
