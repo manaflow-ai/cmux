@@ -61,6 +61,8 @@ def flatten(report: dict) -> dict:
         if load and not load.get("error") and not load.get("skipped"):
             for key in ("min", "median", "max"):
                 put(f"{arm}.chat_tab_load.stalled_ms_per_tab.{key}", (load.get("stalled_ms_per_tab") or {}).get(key))
+                put(f"{arm}.chat_tab_load.excess_ms_per_tab.{key}", (load.get("excess_ms_per_tab") or {}).get(key))
+            put(f"{arm}.chat_tab_load.control_stalled_ms_per_window.median", (load.get("control_stalled_ms_per_window") or {}).get("median"))
             for key in ("longest_ms", "over_100ms", "over_250ms", "stall_ms"):
                 put(f"{arm}.chat_tab_load.{key}", load.get(key))
             for owner, value in (load.get("watched_owner_runs") or {}).items():
@@ -205,8 +207,9 @@ def page(summary: dict) -> str:
                  f"stream. On the person's session each tab stalled the main thread 715 to 1,327 ms. "
                  f"Reproduced in {repro['reproduced']} of {repro['runs']} {'base ' if two else ''}runs"
                  + (f"; not measured in {repro['not_measured']}" if repro["not_measured"] else "") + ".</p>")
-    parts.append(table(["run", "stalled ms per tab (min, median, max)", "longest stall ms", "owners", "link-place runs per tab", "reproduced", "error"],
+    parts.append(table(["run", "stalled ms per tab (min, median, max)", "beyond the same stretch with no tab", "longest stall ms", "owners", "link-place runs per tab", "reproduced", "error"],
                        [[f"{r['side']} {r['n']}", fmt(json.dumps((r.get("repro_large") or {}).get("stalled_ms_per_tab"))),
+                         fmt(json.dumps((r.get("repro_large") or {}).get("excess_ms_per_tab"))),
                          fmt((r.get("repro_large") or {}).get("longest_ms")), fmt(", ".join((r.get("repro_large") or {}).get("owners") or [])),
                          fmt(((r.get("repro_large") or {}).get("watched_owner_runs") or {}).get("AgentPaneLinkPlaces")),
                          word[r.get("reproduced")], fmt((r.get("repro_large") or {}).get("error"))] for r in runs]))

@@ -86,6 +86,7 @@ HANG_RING = 128
 # The stall of 2026-12-06 (keys-test on the 1,451-workspace session): one new agent chat tab in a workspace that is not
 # on screen stalled the main thread 715 to 1,327 ms in all, the stalls that began within 1.5 s of the call. A run whose
 # large arm stalls at least REPRO_FLOOR_MS per chat tab (the median of its steps) reproduces it; a fixed build does not.
+# stalled beyond what the same stretch of streaming stalls with no tab made (the control window)
 REPRO_REAL_MS = (715, 1327)
 REPRO_FLOOR_MS = 350
 STALL_BEFORE_NS, STALL_AFTER_NS = 50e6, 1500e6
@@ -180,8 +181,19 @@ def stall_summary(records: list, after: int, newest: int | None = None) -> dict:
     for record in stalls:
         owner = str(record.get("owner") or record.get("task_owner") or "none").split("/")[-1]
         owners[owner] = round(owners.get(owner, 0) + (number(record.get("duration_ms")) or 0), 1)
+    # The stalls no scheduled task owns, by the two innermost frames the watchdog sampled, with their CPU: close to
+    # the stall's length is work on the main thread, far under it is a wait.
+    unnamed: dict = {}
+    for record in stalls:
+        if str(record.get("owner") or record.get("task_owner") or "none").split("/")[-1] != "none":
+            continue
+        key = " < ".join(str(f)[:90] for f in (record.get("frames") or [])[:2]) or "no frames"
+        entry = unnamed.setdefault(key, {"stalls": 0, "ms": 0.0, "cpu_ms": 0.0})
+        entry["stalls"] += 1
+        entry["ms"] = round(entry["ms"] + (number(record.get("duration_ms")) or 0), 1)
+        entry["cpu_ms"] = round(entry["cpu_ms"] + (number(record.get("cpu_ms")) or 0), 1)
     newest = max([int(r["sequence"]) for r in seen] + [int(newest or 0), after])
-    return {"stalls": len(stalls), "stall_ms": round(sum(lengths), 1), "max_ms": round(max(lengths or [0]), 1),
+    return {"stalls": len(stalls), "unnamed_by_frames": dict(sorted(unnamed.items(), key=lambda item: -item[1]["ms"])[:12]), "stall_ms": round(sum(lengths), 1), "max_ms": round(max(lengths or [0]), 1),
             "over_100ms": sum(1 for v in lengths if v >= 100), "over_250ms": sum(1 for v in lengths if v >= 250),
             "owners_ms": dict(sorted(owners.items(), key=lambda item: -item[1])[:12]),
             "lost": max(0, newest - after - len(seen))}
@@ -424,6 +436,61 @@ def build_mock(out: str, given: str | None) -> tuple[str | None, dict]:
     return None, {"error": f"cargo build -p {MOCK_NAME} failed ({code}) in {seconds} s", "log_tail": tail}
 
 
+def symbolicate(report: dict, folder: str | None) -> dict:
+    """Names the frames the app could not name itself (`Image +0x1a557dc`: a bench build's binaries are stripped) with
+    the build's dSYMs in `folder` (`<Image>.framework.dSYM`, `<Image>.dSYM`, ...), in place, everywhere in the report.
+    {"frames", "named", "images"}; a report with no such folder or no atos keeps its offsets and says so."""
+    import re
+    pattern = re.compile(r"([A-Za-z0-9_.]+) \+0x([0-9a-f]+)")
+    found: dict = {}
+
+    def walk(value, visit):
+        if isinstance(value, str):
+            return visit(value)
+        if isinstance(value, list):
+            return [walk(v, visit) for v in value]
+        if isinstance(value, dict):
+            return {walk(k, visit) if isinstance(k, str) else k: walk(v, visit) for k, v in value.items()}
+        return value
+
+    def collect(text):
+        for image, offset in pattern.findall(text):
+            found.setdefault(image, set()).add(offset)
+        return text
+    walk(report, collect)
+    out = {"folder": folder, "frames": sum(len(v) for v in found.values()), "named": 0, "images": {}}
+    if not found or not folder or not os.path.isdir(folder):
+        out["note"] = "no frame to name" if not found else "no symbols folder beside this app: frames stay as image offsets"
+        return out
+    names: dict = {}
+    for image, offsets in found.items():
+        dwarf = next((p for p in __import__("glob").glob(os.path.join(folder, "*.dSYM", "Contents", "Resources", "DWARF", "*"))
+                      if os.path.basename(p) == image), None)
+        if not dwarf:
+            out["images"][image] = "no dSYM"
+            continue
+        ordered = sorted(offsets)
+        try:
+            done = subprocess.run(["/usr/bin/xcrun", "atos", "-o", dwarf, "--offset"] + ["0x" + o for o in ordered],
+                                  capture_output=True, text=True, timeout=300, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            out["images"][image] = f"atos: {error}"[:200]
+            continue
+        lines = done.stdout.splitlines()
+        named = 0
+        for offset, line in zip(ordered, lines):
+            line = line.strip()
+            if line and not line.startswith("0x"):
+                names[(image, offset)] = line[:200]
+                named += 1
+        out["images"][image] = f"{named} of {len(ordered)} named"
+        out["named"] += named
+    renamed = walk(report, lambda text: pattern.sub(lambda m: names.get((m.group(1), m.group(2)), m.group(0)), text))
+    report.clear()
+    report.update(renamed)
+    return out
+
+
 def fixture_module():
     """scripts/perf-bench/session_fixture.py (the cached saved sessions, cmux#76418) as a module, or None when this
     checkout does not have it."""
@@ -504,6 +571,7 @@ class Arm:
         self.hang_seq = 0  # the newest journal sequence this arm has seen
         self.nonce = uuid.uuid4().hex[:6]  # in every chat name: acpmux refuses a name a chat of an earlier arm or run holds
         self.chat_names: list = []
+        self.chat_serial = 0
         self.created: list = []
         self.sessions: list = []
         self.saved = self.fixture_pages = self.fixture_tool = None  # the saved-session fixture, when this arm is on one
@@ -591,7 +659,9 @@ class Arm:
         args = ["--app-socket", self.bench.socket]
         if self.mux_socket:
             args += ["--socket", self.mux_socket]
-        name = f"bench-{self.name}-{self.nonce}-{len(self.chat_names) + 1}"
+        # A counter that never goes back: a stopped chat still holds its name ("session name ... is taken").
+        self.chat_serial += 1
+        name = f"bench-{self.name}-{self.nonce}-{self.chat_serial}"
         self.chat_names.append(name)
         reply = self.cli(*args, "--json", "agents", "chat", "new", "--workspace", workspace, "--harness", "codex",
                          "--policy", "ask", "--cwd", folder, "--name", name, "--", "Say what this folder holds.",
@@ -604,6 +674,53 @@ class Arm:
         if result.get("workspace") and str(result["workspace"]) != str(workspace):
             return {"error": f"the chat tab opened in {result['workspace']}, not in {workspace}"}
         return result
+
+    def agent_census(self) -> dict:
+        """The agent processes of this app now, by program name: whether the chats share one Codex server or each has
+        its own (read only)."""
+        counts: dict = {}
+        home = (self.acpmux_home() or "\0")
+        for _pid, _rss, command in process_rows():
+            if (self.mock and command.startswith(self.mock)) or self.bench.app in command or home in command:
+                words = command.split()
+                name = os.path.basename(words[0]) + (" " + words[1] if len(words) > 1 and not words[1].startswith(("-", "/")) else "")
+                counts[name[:60]] = counts.get(name[:60], 0) + 1
+        return dict(sorted(counts.items(), key=lambda item: -item[1])[:12])
+
+    def acpmux_home(self):
+        """The folder acpmux keeps for this app (its daemon.log is there), or None."""
+        import bench_launch
+        ident = bench_launch.bundle_id(self.opts.app)
+        path = os.path.join(bench_launch.account_home(), ".acpmux", "builds", ident or "")
+        return path if ident and os.path.isdir(path) else None
+
+    def keep_acpmux_logs(self):
+        """acpmux's own logs of this arm, copied into --out before the app ends, and their warnings in the report:
+        a turn that failed says why there, not in the driver's count."""
+        home = self.acpmux_home()
+        out = self.report["agents"]["acpmux_log"] = {"home": home}
+        if not home:
+            return
+        for name in ("daemon.log", "agent-host-signals.log"):
+            try:
+                shutil.copyfile(os.path.join(home, name), os.path.join(self.out, f"acpmux-{name}"))
+            except OSError as error:
+                out.setdefault("copy_errors", []).append(f"{name}: {error}"[:200])
+        import re
+        try:
+            with open(os.path.join(self.out, "acpmux-daemon.log"), errors="replace") as handle:
+                lines = [re.sub(r"\x1b\[[0-9;]*m", "", line).strip() for line in handle]
+        except OSError:
+            return
+        bad = [line for line in lines if " WARN " in line or " ERROR " in line]
+        kinds: dict = {}
+        for line in bad:
+            text = re.sub(r"^\S+\s+(WARN|ERROR)\s+", "", line)
+            key = re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}|\d+", "N", text)[:160]
+            kinds[key] = kinds.get(key, 0) + 1
+        out.update({"lines": len(lines), "warnings": len(bad), "by_text": dict(sorted(kinds.items(), key=lambda item: -item[1])[:20]),
+                    "pooled_lines": [line[:300] for line in lines if "pool" in line.lower()][:12], "first": [line[:300] for line in bad[:12]]})
+        self.say(f"acpmux log: {len(bad)} warnings in {len(lines)} lines: {json.dumps(out['by_text'])[:700]}")
 
     def stop_chats(self):
         """Ends the chats this arm made as tabs (their tabs are closed already): outside every measured window."""
@@ -661,7 +778,11 @@ class Arm:
         started = time.monotonic()
         if self.agents:
             reply = self.cli("dev", "stress-mock", "seed", "--tag", self.bench.tag, "--count", str(self.agents),
-                             "--groups", "8", "--terminals", str(min(200, max(2, self.agents // 3))), "--mock", self.mock, "--json",
+                             "--groups", "8", "--terminals", str(min(200, max(2, self.agents // 3))), "--mock", self.mock,
+                             # The mock asks for an approval on about one turn in eight and nobody answers: with the
+                             # default 120 s such a turn held its chat for two minutes, so a phase measured approval
+                             # timeouts, and the small arm's churn finished no turn at all (all its chats were waiting).
+                             "--approval-timeout", str(self.opts.approval_timeout), "--json",
                              timeout=self.opts.seed_timeout)
             seed["mock"] = {k: reply.get(k) for k in ("ok", "chats", "terminals", "made", "failed", "firstFailure", "error")}
             seed["mock"]["seconds"] = round(time.monotonic() - started, 1)
@@ -1027,33 +1148,50 @@ class Arm:
                 reply = self.new_chat_tab(far, index, tabs)
                 steps.append({"call_ms": round((time.monotonic() - began) * 1000, 1), "u0": u0, "u1": uptime_ns(),
                               "error": refusal(reply) or None})
-                time.sleep(gap)
+                # Long enough for the tab's own window (1.5 s past its answer) and a control window of the same
+                # length after it, in which nothing is asked of the app: what the streaming chats stall by themselves.
+                time.sleep(max(gap, 2 * (time.monotonic() - began) + 3.6))
                 self.hang_drain(window)
         finally:
             hangs = self.hang_close(window)
             record = self.call("perf.record", {"action": "stop"}, timeout=120)
             turns = self.end_turns(driver, log, wait=5)
         for step in steps:
-            step.update(near_stalls(hangs["records"], step.pop("u0"), step.pop("u1")))
+            u0, u1 = step.pop("u0"), step.pop("u1")
+            step.update(near_stalls(hangs["records"], u0, u1))
+            # The control window: as long as the tab's, starting where the tab's ends.
+            start = u1 + STALL_AFTER_NS + 1e6
+            control = near_stalls(hangs["records"], start + STALL_BEFORE_NS, start + STALL_BEFORE_NS + (u1 - u0))
+            step["control_stalled_ms"], step["control_longest_ms"] = control["stalled_ms"], control["longest_ms"]
+            step["excess_ms"] = round(max(0.0, step["stalled_ms"] - control["stalled_ms"]), 1)
         tabs_made = self.count("tabs", far)
         closed = [refusal(self.close_tab(tab)) for tab in tabs]
         time.sleep(2)
         self.stop_chats()
         runs = main_task_runs(record)
         charged = sorted(s["stalled_ms"] for s in steps if not s["error"])
+        excess = sorted(s["excess_ms"] for s in steps if not s["error"])
+        background = sorted(s["control_stalled_ms"] for s in steps if not s["error"])
         out.update({"steps": steps, "turns": turns, "workspace": far, "off_screen": shown != far,
                     "selection_kept": self.focused().get("workspace") == shown,
                     "tabs": {"before": tabs_before, "made": tabs_made, "after_close": self.count("tabs", far)},
                     "stalls": hangs["stalls"], "stall_ms": hangs["stall_ms"], "max_ms": hangs["max_ms"],
                     "over_100ms": hangs["over_100ms"], "over_250ms": hangs["over_250ms"], "lost": hangs.get("lost"),
                     "stall_owners_ms": hangs.get("owners_ms"), "longest_stalls": hangs.get("longest"),
+                    "unnamed_by_frames": hangs.get("unnamed_by_frames"),
                     "stalled_ms_per_tab": {"min": charged[0] if charged else None, "median": pct(charged, .5),
                                            "max": charged[-1] if charged else None},
+                    "control_stalled_ms_per_window": {"min": background[0] if background else None, "median": pct(background, .5),
+                                                      "max": background[-1] if background else None},
+                    "excess_ms_per_tab": {"min": excess[0] if excess else None, "median": pct(excess, .5),
+                                          "max": excess[-1] if excess else None},
                     "longest_ms": max([s["longest_ms"] for s in steps] or [0]),
                     "owners": sorted({o for s in steps for o in s["owners"]}),
                     "watched_owner_runs": watched_runs(runs["owners"], max(1, len(steps))),
                     "real_session_ms": list(REPRO_REAL_MS), "floor_ms": REPRO_FLOOR_MS})
-        out["reproduces_stall"] = bool(charged) and pct(charged, .5) >= REPRO_FLOOR_MS
+        # Reproduced: a tab stalls the main thread REPRO_FLOOR_MS or more beyond what the same stretch of streaming
+        # stalls with no tab made. (Without the control, 200 streaming chats alone read as the stall on a fixed build.)
+        out["reproduces_stall"] = bool(excess) and pct(excess, .5) >= REPRO_FLOOR_MS
         failed = [s["error"] for s in steps if s["error"]]
         if failed:
             out["error"] = f"{len(failed)} of {len(steps)} chat tabs were not made: {failed[0]}"
@@ -1065,7 +1203,8 @@ class Arm:
             out["error"] = f"the window showed {shown} before and {self.focused().get('workspace')} after; the tabs went to {far}"
         elif hangs.get("journal_error"):
             out["error"] = f"the hang journal could not be read: {hangs['journal_error']}"
-        self.say(f"chat tabs under load: stalled ms per tab {out['stalled_ms_per_tab']}, longest {out['longest_ms']} ms, "
+        self.say(f"chat tabs under load: stalled ms per tab {out['stalled_ms_per_tab']}, with no tab {out['control_stalled_ms_per_window']}, "
+                 f"excess {out['excess_ms_per_tab']}, longest {out['longest_ms']} ms, "
                  f"owners {out['owners']}, link-place runs per tab {out['watched_owner_runs'].get('AgentPaneLinkPlaces')}, "
                  f"turns {turns}, reproduces the 2026-12-06 stall: {out['reproduces_stall']}"
                  + (f" ERROR {out['error']}" if out.get("error") else ""))
@@ -1105,7 +1244,20 @@ class Arm:
             out = {"exit": driver.returncode}
         # Every run of turns, by its name: what "no agent died" is read from (a turn that failed or was cut).
         run = os.path.basename(log.name)[len("stress-mock-run-"):-len(".log")]
+        # What the chats were doing when the run ended (a turn that never ends shows as running here, run after run),
+        # and the driver's last progress lines.
+        status = self.cli("dev", "stress-mock", "status", "--tag", self.bench.tag, "--json", timeout=120)
+        out["status_after"] = {k: status.get(k) for k in status if isinstance(status.get(k), (int, float, str, bool))} or str(status)[:300]
+        try:
+            with open(log.name) as handle:
+                out["last_lines"] = [l.strip()[:200] for l in handle if l.startswith("stress-mock:")][-3:]
+        except OSError:
+            pass
+        out["agent_processes"] = self.agent_census()
+        out["approval_timeout_s"] = self.opts.approval_timeout
         self.report.setdefault("turn_runs", []).append(dict(out, run=run))
+        # A turn waiting for an approval ends by itself after the timeout: the next phase starts on chats that are free.
+        time.sleep(self.opts.approval_timeout + 2)
         # `agents.died`: one entry per agent that died, which is a turn that failed or was cut (never an ended process).
         self.report["agents"].setdefault("died", []).extend(
             [f"{run}: a turn failed"] * int(out.get("failed") or 0) + [f"{run}: a turn was cut"] * int(out.get("cut") or 0))
@@ -1139,22 +1291,27 @@ class Arm:
                 out["not_created"][kind] = "no mock agent in this run: a real agent chat would need an account"
                 continue
             create = lambda _i, how=how: self.act(how["create"], **({"url": self.pages.url()} if how.get("url") else {}))  # noqa: E731
-            keep = self.tab_ids(self.bench_ws)
+            # Counted, not matched by id: the app gives a tab it made ahead of the daemon a new id afterwards, so a tab
+            # "not in the set from before" may be one that was there (closing those closed the whole workspace).
+            keep, had = self.tab_ids(self.bench_ws), bench_tabs()
             row = {"create": self.one_action(f"kind {kind} create", create, rounds, bench_tabs, +1)}
-            grew = len(self.tab_ids(self.bench_ws) - keep)
+            now = bench_tabs()
+            grew = (now - had) if None not in (now, had) else 0
             if grew == rounds and not row["create"].get("error"):
                 row["switch"] = self.one_action(f"kind {kind} switch", lambda i: self.act("nextSurface"), rounds * 2)
                 row["close"] = self.one_action(f"kind {kind} close", lambda i: self.act("closeTab"), rounds, bench_tabs, -1)
-            # Whatever the kind left in the bench workspace is closed by its id, never as "the focused tab".
-            left = sorted(self.tab_ids(self.bench_ws) - keep)
+            # What the kind left in the bench workspace: as many tabs as it has over its count from before, closed by
+            # id, and only tabs that were not there before.
+            now = bench_tabs()
+            left = max(0, (now - had) if None not in (now, had) else 0)
             if left:
                 import large_session_kinds
                 session = session or large_session_kinds.Session(self, entries)
-                for tab in left:
+                for tab in sorted(self.tab_ids(self.bench_ws) - keep)[:left]:
                     session.close_tab(tab)
                 time.sleep(1)
-            row["correct"] = not left and not row["create"].get("error") and self.tab_ids(self.bench_ws) == keep
-            if not grew:
+            row["correct"] = not left and not row["create"].get("error") and bench_tabs() == had
+            if grew <= 0:
                 out["not_created"][kind] = row["create"].get("error") or "the action ran and the bench workspace got no tab"
             else:
                 out["rows"][kind] = row
@@ -1301,11 +1458,24 @@ class Arm:
         }
         if self.report["agents"].get("chats") and far != bench:
             tabs: list = []
+            far_base = self.tab_ids(far)  # the far workspace's own tabs: settled long ago, their ids do not change
 
             def close_chat():
                 if not tabs:
                     return {"error": "no chat tab to close"}
-                return self.close_tab(tabs.pop())
+                reply = self.close_tab(tabs.pop())
+                if not refusal(reply):
+                    return reply
+                # The app re-keys a tab it made ahead of the daemon: the id the CLI answered may be gone a moment
+                # later. The tab is then the one the far workspace holds beyond its own.
+                for _ in range(10):
+                    extra = sorted(self.tab_ids(far) - far_base)
+                    if extra:
+                        again = self.close_tab(extra[0])
+                        if not refusal(again):
+                            return again
+                    time.sleep(0.3)  # the tab is between its two ids
+                return reply
             keys["chat_tab"] = [("new_chat_tab", lambda: self.new_chat_tab(far, 0, tabs)), ("close_chat_tab", close_chat)]
 
         def wheel(dy, count):
@@ -1314,7 +1484,21 @@ class Arm:
                    "jump": [("sidebar_jump", wheel(-4000, 40)), ("sidebar_jump", wheel(4000, 40))],
                    "scroll": [("sidebar_scroll", wheel(-40, 3))] * 8 + [("sidebar_scroll", wheel(40, 3))] * 8}
         import large_session_kinds
-        keys.update(large_session_kinds.combos(self))  # pin, zoom, dock, and the pages the kinds phase made
+        # Pin, zoom, dock, and the pages the kinds phase made. Each is tried once here, unmeasured: one whose steps
+        # this session refuses (a dock with no column shown) is left out of the bursts and named, not counted as a
+        # burst's refusals.
+        left_out = self.report.setdefault("bursts_not_run", {})
+        for name, combo in large_session_kinds.combos(self).items():
+            if name == "kind_dock":
+                # Refused at random in both arms of the first full runs ("the column is not docked", "That column
+                # isn't shown"): a dock needs its column on screen. It stays a kinds row, measured once and checked.
+                left_out[name] = "not in bursts: a dock needs its column shown, which a burst does not hold still"
+                continue
+            refused = [f"{step}: {refusal(reply)[:200]}" for step, reply in ((step, call() or {}) for step, call in combo) if refusal(reply)]
+            if refused:
+                left_out[name] = refused[0]
+            else:
+                keys[name] = combo
         return keys, sidebar
 
     def ensure_split(self) -> bool:
@@ -1417,6 +1601,7 @@ class Arm:
                "stalls": hangs["stalls"], "stall_ms": hangs["stall_ms"], "stall_ms_per_min": per_min(hangs["stall_ms"]),
                "max_gap_ms": hangs["max_gap_ms"], "over_100ms": hangs["over_100ms"], "over_250ms": hangs["over_250ms"],
                "stalls_lost": hangs.get("lost"), "stall_owners_ms": hangs.get("owners_ms"), "longest_stalls": hangs.get("longest"),
+               "unnamed_by_frames": hangs.get("unnamed_by_frames"),
                "counts": per_action(counters, steps), "main_task_runs": round(runs["total"] / max(1, steps), 2),
                "watched_owner_runs": watched_runs(runs["owners"], steps), "main_task_owners": dict(list(runs["owners"].items())[:12]),
                "shape_before": before, "shape_after": after, "correct": before == after,
@@ -1630,6 +1815,7 @@ class Arm:
             self.pages.close()
         try:
             if self.bench is not None and self.report["agents"].get("chats"):
+                self.keep_acpmux_logs()
                 self.stop_chats()
                 cleared = self.cli("dev", "stress-mock", "clear", "--tag", self.bench.tag, "--json", timeout=600)
                 self.report["agents"]["cleared"] = {k: cleared.get(k) for k in ("closed", "ended", "error")}
@@ -1704,6 +1890,7 @@ def main(argv=None) -> int:
     ap.add_argument("--only-lanes", default="", help="run only these lanes (comma list); empty: every lane --lanes allows")
     ap.add_argument("--lanes", default="all", help="competitor lanes to run (large_session_lane_<name>.py): all, none, or names")
     ap.add_argument("--rate", type=float, default=2.0)
+    ap.add_argument("--approval-timeout", type=int, default=5, help="seconds a mock turn waits for an approval nobody gives")
     ap.add_argument("--load-chat-tabs", type=int, default=5, help="new agent chat tabs made off screen while the mock chats "
                     "stream (the 2026-12-06 stall, as keys-test measured it); 0: none")
     ap.add_argument("--load-gap", type=float, default=4.0, help="seconds between those chat tabs")
@@ -1719,6 +1906,7 @@ def main(argv=None) -> int:
     ap.add_argument("--tick-lanes", type=int, default=20)
     ap.add_argument("--mock", help=f"a built {MOCK_NAME} (default: cargo build of the crate at this checkout)")
     ap.add_argument("--no-relaunch", action="store_true")
+    ap.add_argument("--symbols", help="a folder of this app's dSYMs: the stalls' frames are named with them (atos)")
     ap.add_argument("--gate", action="store_true", help="exit 1 on fail or crashed, 2 on blind (default: always 0)")
     opts, _ = ap.parse_known_args(argv)
     os.makedirs(opts.out, exist_ok=True)
@@ -1744,7 +1932,8 @@ def main(argv=None) -> int:
     load = (arms.get("large") or {}).get("chat_tab_load") or {}
     report["repro"] = {"what": "a new agent chat tab in an off-screen workspace, mock chats streaming (keys-test, 2026-12-06)",
                        "real_session_stalled_ms_per_tab": list(REPRO_REAL_MS), "floor_ms": REPRO_FLOOR_MS,
-                       "large": {k: load.get(k) for k in ("stalled_ms_per_tab", "longest_ms", "owners", "watched_owner_runs",
+                       "large": {k: load.get(k) for k in ("stalled_ms_per_tab", "control_stalled_ms_per_window", "excess_ms_per_tab",
+                                                          "longest_ms", "owners", "watched_owner_runs",
                                                           "reproduces_stall", "error", "skipped")} if load else None,
                        "small": {k: ((arms.get("small") or {}).get("chat_tab_load") or {}).get(k)
                                  for k in ("stalled_ms_per_tab", "longest_ms", "owners", "reproduces_stall", "error")},
@@ -1754,6 +1943,8 @@ def main(argv=None) -> int:
                            for arm, a in arms.items() for name, b in (a.get("bursts") or {}).items() if b.get("correct") is False]
     report["competitors"] = {arm: a.get("competitors") for arm, a in arms.items() if a.get("competitors")}
     report["perfect"] = perfect(report)
+    report["symbols"] = symbolicate(report, opts.symbols)
+    print(f"large-session: symbols: {json.dumps(report['symbols'])[:400]}", flush=True)
     for row in report["perfect"]:
         word = "NOT MEASURED" if row["pass"] is None else "PASS" if row["pass"] else "FAIL"
         print(f"large-session: perfect? {row['name']}: {word} ({row['detail']})", flush=True)
