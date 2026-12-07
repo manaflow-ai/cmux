@@ -378,6 +378,9 @@ fn rb_page_carries_the_pages_own_background_from_its_properties_not_its_frames()
         }
         let first = viewer.got.first().map(|m| m.body.to_string()).unwrap_or_default();
         eprintln!("page_background {id}: first rb.page {first}");
+        let colored = viewer.got.iter().find(|m| m.body["background"].is_string());
+        let colored = colored.map(|m| m.body.to_string()).unwrap_or_default();
+        eprintln!("page_background {id}: first rb.page with a color {colored}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
