@@ -142,7 +142,8 @@ impl Mux {
             .get(&terminal)
             .is_some_and(|fence| !fence.ended);
         let records = self.agent_records.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(record) = records.get(&terminal).filter(|record| record.source == AgentSource::Hook)
+        let Some(record) =
+            records.get(&terminal).filter(|record| record.source == AgentSource::Hook)
         else {
             return false;
         };
@@ -162,7 +163,7 @@ impl Mux {
         notification: &crate::terminal_metadata::TerminalNotification,
     ) -> bool {
         let runtime = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.surfaces.get(&surface).or_else(|| state.terminal_runtime_by_id(surface)).cloned()
         };
         runtime.is_none_or(|runtime| runtime.admit_program_finish(notification))

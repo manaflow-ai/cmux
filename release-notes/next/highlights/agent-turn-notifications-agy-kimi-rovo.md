@@ -1,4 +1,5 @@
 title: Antigravity, Kimi and Rovo Dev notify when a turn ends
 category: fixed
+docs: https://cmux.com/docs/next/agents
 
-With their hooks on, these agents now tell cmux when they start working, need you and finish, so their tabs show the unread dot and a notification with the agent's last message. Hooks you turned on before are repaired on their own. An agent that reports its turn through hooks now shows one notification per turn, not two.
+With their hooks on, these agents show the unread dot and a notification with their last message when a turn ends. Hooks you turned on before are repaired on their own, and each turn shows one notification, not two.

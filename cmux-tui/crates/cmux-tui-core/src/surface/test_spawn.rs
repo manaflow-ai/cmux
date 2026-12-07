@@ -452,5 +452,4 @@ impl Surface {
         let pty = self.as_pty().expect("a PTY surface");
         pty.terminal_metadata.lock().unwrap().forget_rate_limit_for_test();
     }
-
 }

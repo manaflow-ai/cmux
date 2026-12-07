@@ -35,7 +35,8 @@ pub(super) fn part_holds_legacy_helper(provider: Provider, part: &str) -> bool {
 /// command of the old bare-helper shape for `provider`.
 pub(super) fn holds_legacy_helper(provider: Provider, content: &str) -> bool {
     has_legacy_format(provider)
-        && cmux_part(provider, content).is_some_and(|part| part_holds_legacy_helper(provider, &part))
+        && cmux_part(provider, content)
+            .is_some_and(|part| part_holds_legacy_helper(provider, &part))
 }
 
 /// cmux's own part of `provider`'s config: the lines of its marked block
@@ -102,9 +103,8 @@ pub fn refresh_all_legacy_hooks() {}
 
 #[cfg(unix)]
 fn refresh_in_runtime(id: &str) -> bool {
-    super::Context::runtime().is_ok_and(|context| {
-        refresh_with_context(id, &context.with_bundled_helper_only())
-    })
+    super::Context::runtime()
+        .is_ok_and(|context| refresh_with_context(id, &context.with_bundled_helper_only()))
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
