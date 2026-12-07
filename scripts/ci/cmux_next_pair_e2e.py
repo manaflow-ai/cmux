@@ -1092,8 +1092,9 @@ def main():
         if not open_live_runs:
             return 0 if paired and read_on_phone_ok else 1
     if open_live_runs:
-        # open-live judges pairing and its own leg; the other legs are reported, not required.
-        return 0 if paired and live_ok else 1
+        # open-live judges pairing and its own leg (and read-on-phone's when it ran); the other legs are
+        # reported, not required.
+        return 0 if paired and live_ok and read_on_phone_ok else 1
     return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok and screens_ok and flaps_ok and size_yield_ok and bench_ok else 1
 
 
@@ -1869,7 +1870,9 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
 
     wait_for(lambda: chat().get("connection"), 60, every=1)
     pane("send_prompt", pane=pane_id, text="Reply with the single word ready.")
-    if not wait_for(lambda: at_rest(chat()), 120, every=1) or not link_id:
+    rest = wait_for(lambda: (lambda st: st if at_rest(st) else None)(chat()), 120, every=1)
+    session = (rest or {}).get("sessionId")
+    if not rest or not link_id:
         note(f"- read-on-phone: first reply not at rest in 120 s (link id {'yes' if link_id else 'NO'}) -> FAIL")
         return False
     # The Mac's person goes to another workspace; the next reply arrives while the Mac does not show the chat.
@@ -1885,7 +1888,9 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
     env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link_id}")
     subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
     shown = phone_log.wait_at(LATEST_OUTPUT, 60, since=since)
-    seen = phone_log.wait_at(PHONE_SEEN, 20, since=since)
+    # This chat's own seen line (the phone's restored chats may send theirs too).
+    seen = phone_log.wait_at(re.compile(rf"seen {re.escape(session)} through (\d+)") if session else PHONE_SEEN,
+                             20, since=since)
     phone = phone_shot("read-on-phone-1-phone-reads")
     note(f"- read-on-phone: phone opened the chat ({'latest line on screen' if shown else 'NO latest-line mark'}); "
          f"seen sent: {seen[1].group(0) if seen else 'none in 20 s'}; {phone}")
@@ -1894,14 +1899,24 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
     marker = len(((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or [])
     rpc("action.run", {"action": "tab.focus", "origin": "script", "focus": True, "target": f"tab:{tab.get('id')}",
                        "args": {}}, timeout=60)
-    time.sleep(3)  # the page's return: its view call, answer and line fade-in (no completion signal to wait on)
-    line = _page_eval(rpc, SINCE_STATE)
-    entries = ((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or []
-    views = [redact(str(e.get("text") or ""))[:300] for e in entries[marker:]
+    def log_after():
+        return (((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or [])[marker:]
+
+    # The page's return: its `_acpmux/view` answer comes in, then the since line is drawn or not.
+    wait_for(lambda: any("_acpmux/view" in str(e.get("method") or "") and e.get("dir") == "in" for e in log_after()),
+             20, every=0.5)
+    line = wait_for(lambda: _page_eval(rpc, SINCE_STATE), 20, every=0.5)
+    # A line that is drawn shows within its fade-in; watch for it a bounded while before calling it absent.
+    if not (isinstance(line, dict) and line.get("shown")):
+        line = wait_for(lambda: (lambda v: v if isinstance(v, dict) and v.get("shown") else None)(
+            _page_eval(rpc, SINCE_STATE)), 5, every=0.5) or line
+    entries = log_after()
+    views = [redact(str(e.get("text") or ""))[:300] for e in entries
              if "_acpmux/view" in str(e.get("method") or "") or "lastReturn" in str(e.get("text") or "")]
     mac = mac_shot("read-on-phone-2-mac-returns")
     drawn = isinstance(line, dict) and bool(line.get("shown"))
-    ok = bool(seen) and not drawn
+    # No answer from the page (None) checks nothing on the Mac: a failure, never a pass.
+    ok = bool(seen) and line is not None and not drawn
     with open(os.path.join(out, "read-on-phone.json"), "w") as f:
         json.dump({"phone_seen": seen[1].group(0) if seen else None, "since_line": line, "view_traffic": views,
                    "phone_shot": phone, "mac_shot": mac, "pass": ok}, f, indent=1)

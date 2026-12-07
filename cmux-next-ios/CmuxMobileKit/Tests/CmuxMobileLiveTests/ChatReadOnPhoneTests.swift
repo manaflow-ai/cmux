@@ -15,10 +15,17 @@ import Testing
         private let lock = NSLock()
         private var _seen: [(session: String, seq: Int)] = []
         private var _onFirstSeen: [Data] = []
+        /// The agent writes one more record during every `_acpmux/seen` (a chat that keeps streaming).
+        private var streamSeq: Int?
         /// The Mac refuses `_acpmux/seen` (it answers with an error).
         let refuses: Bool
-        init(refuses: Bool = false, newRecordDuringFirstSeen: Bool = false) {
+        /// The surfaces its `initialize` lists (nil: none listed, as an older acpmux).
+        let capabilities: [String]?
+        init(refuses: Bool = false, newRecordDuringFirstSeen: Bool = false, capabilities: [String]? = nil,
+             newRecordDuringEverySeen: Bool = false) {
             self.refuses = refuses
+            self.capabilities = capabilities
+            if newRecordDuringEverySeen { streamSeq = 4 }
             if newRecordDuringFirstSeen {
                 _onFirstSeen = [Data(#"{"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"s1","seq":5,"at":5,"dir":"in","kind":"agent_message_chunk","msg":{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"!"}}}}}}"#.utf8)]
             }
@@ -29,6 +36,10 @@ import Testing
             lock.withLock {
                 _seen.append((session, seq))
                 defer { _onFirstSeen = [] }
+                if let last = streamSeq, _seen.count < 50 {
+                    streamSeq = last + 1
+                    return [Data(#"{"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"s1","seq":\#(last + 1),"at":\#(last + 1),"dir":"in","kind":"agent_message_chunk","msg":{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"."}}}}}}"#.utf8)]
+                }
                 return _onFirstSeen
             }
         }
@@ -41,7 +52,10 @@ import Testing
             let id = object["id"].map { "\($0)" } ?? "null"
             func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
             switch method {
-            case "initialize": return [reply(#"{"protocolVersion":1}"#)]
+            case "initialize":
+                guard let caps = mac.capabilities,
+                      let list = try? JSONSerialization.data(withJSONObject: caps) else { return [reply(#"{"protocolVersion":1}"#)] }
+                return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"capabilities":\#(String(decoding: list, as: UTF8.self))}}}"#)]
             case "_acpmux/watch": return [reply(#"{"sessions":[{"sessionId":"s1","name":"Fix","harness":"fake","cwd":"/tmp/w","status":"idle"}]}"#)]
             case "_acpmux/attach":
                 return [
@@ -70,13 +84,18 @@ import Testing
     }
 
     func openChat(_ mac: Mac) async throws -> (AcpmuxHub, AgentChatStore) {
+        let (hub, _, store) = try await openChatWithLink(mac)
+        return (hub, store)
+    }
+
+    func openChatWithLink(_ mac: Mac) async throws -> (AcpmuxHub, MockMacLink, AgentChatStore) {
         let link = Self.link(mac)
         let hub = AcpmuxHub()
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
         let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: Self.summary))
         await settle { store.turns.first?.answerMarkdown == "hello there" }
         #expect(store.turns.first?.answerMarkdown == "hello there")
-        return (hub, store)
+        return (hub, link, store)
     }
 
     @Test func readingTheChatOnThePhoneTellsTheMacItWasSeen() async throws {
@@ -172,5 +191,45 @@ import Testing
         #expect(!ChatReader.reads(onScreen: true, active: true, following: false, faceHidden: false, pageAway: false))
         #expect(!ChatReader.reads(onScreen: true, active: true, following: true, faceHidden: true, pageAway: false))
         #expect(!ChatReader.reads(onScreen: true, active: true, following: true, faceHidden: false, pageAway: true))
+        #expect(!ChatReader.reads(onScreen: true, active: true, following: true, faceHidden: false, pageAway: false,
+                                  covered: true), "a sheet or a file preview covers it")
+    }
+
+    /// The person reads while the link is down: nothing goes then, and the reattach when it comes
+    /// back tells the Mac, with no new record and no other action.
+    @Test func aReadWhileTheLinkIsDownIsToldWhenItComesBack() async throws {
+        let mac = Mac()
+        let (hub, link, store) = try await openChatWithLink(mac)
+        defer { withExtendedLifetime(hub) {} }
+        await hub.bind(nil)
+        store.setReading(true, by: "view")
+        for _ in 0..<300 { await Task.yield() }
+        #expect(mac.seen.isEmpty, "nothing goes while the link is down")
+        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+        await settle { !mac.seen.isEmpty }
+        #expect(mac.seen.map(\.seq) == [4])
+    }
+
+    /// A Mac whose acpmux lists its surfaces without `read-through-v1` has no `_acpmux/seen`.
+    @Test func aMacWithoutReadThroughIsNotAsked() async throws {
+        let mac = Mac(capabilities: ["acpmux-v1"])
+        let (hub, store) = try await openChat(mac)
+        defer { withExtendedLifetime(hub) {} }
+        store.setReading(true, by: "view")
+        for _ in 0..<300 { await Task.yield() }
+        #expect(mac.seen.isEmpty)
+    }
+
+    /// A Mac that refuses `_acpmux/seen` three times in a row is not asked again for this chat,
+    /// however many records arrive.
+    @Test func threeRefusalsStopTheAsking() async throws {
+        let mac = Mac(refuses: true, capabilities: ["acpmux-v1", "read-through-v1"], newRecordDuringEverySeen: true)
+        let (hub, store) = try await openChat(mac)
+        defer { withExtendedLifetime(hub) {} }
+        store.setReading(true, by: "view")
+        await settle { mac.seen.count >= 3 }
+        for _ in 0..<1000 { await Task.yield() }
+        // The chat kept streaming (a record during each refused call), and the phone still read it.
+        #expect(mac.seen.map(\.seq) == [4, 5, 6], "asked \(mac.seen.count) times")
     }
 }

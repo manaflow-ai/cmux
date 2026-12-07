@@ -638,7 +638,13 @@ public struct AgentChatTranscript: View {
     private func updateReading(onScreen: Bool) {
         reader.show(store, reading: ChatReader.reads(onScreen: onScreen, active: scenePhase == .active,
                                                      following: surface.following, faceHidden: faceHidden,
-                                                     pageAway: pageAway))
+                                                     pageAway: pageAway, covered: covered))
+    }
+
+    /// A sheet or a full-screen preview this transcript presents covers it.
+    private var covered: Bool {
+        filePreview != nil || surface.showArtifacts || surface.showStatus || surface.showCopyChoices
+            || surface.showDisplaySettings || surface.editingEarlier != nil
     }
 
     public var body: some View {
@@ -739,6 +745,7 @@ public struct AgentChatTranscript: View {
         .onChange(of: surface.following) { updateReading(onScreen: onScreen) }
         .onChange(of: faceHidden) { updateReading(onScreen: onScreen) }
         .onChange(of: pageAway) { updateReading(onScreen: onScreen) }
+        .onChange(of: covered) { updateReading(onScreen: onScreen) }
         // A chat that started here is rebuilt on its session's own store (StartOnSendAgentSource),
         // and a terminal's chat face can move to another session: the old store stops reading.
         .onChange(of: ObjectIdentifier(store)) { updateReading(onScreen: onScreen) }

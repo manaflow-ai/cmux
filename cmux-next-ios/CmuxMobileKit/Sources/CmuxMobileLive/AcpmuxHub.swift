@@ -1661,17 +1661,23 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Moves when this source forgets what it applied (``dropKept(because:)``): an answer for the
     /// log before is not counted against the new one.
     private var seenEpoch = 0
-    /// The Mac's acpmux has no `_acpmux/seen` (an older Mac): the phone stops asking.
+    /// The Mac's acpmux has no `_acpmux/seen` (an older Mac), or refused it again and again: the
+    /// phone stops asking for this chat.
     private var seenUnsupported = false
+    /// The Mac's refusals of `_acpmux/seen` in a row (it answered, but not with a cursor).
+    private var seenRefusals = 0
 
     /// The person reads the chat on this phone (``AgentChatStore/reading``: on screen, the app
     /// active, at its newest row): tells the Mac's acpmux they saw it through the newest record
     /// applied (`_acpmux/seen {sessionId, seq}`, acpmux `server/view.rs` `seen`), as the Mac's page
     /// does (direct.ts `markSeenThrough`). The Mac then draws no "new since" line for what was read
     /// here. One request at a time, each seq once; a read while one is on its way goes after it.
-    /// The Mac's refusal is final for that seq; a dropped link waits for the next read.
+    /// The Mac's refusal is final for that seq (three in a row stop it for the chat); a dropped
+    /// link waits for the next read, which the reattach's events bring while the person reads.
     public func markSeen() {
         guard !seenUnsupported, lastSeq > seenSent else { return }
+        // A Mac that lists its surfaces and not this one has no `_acpmux/seen` (capabilities.rs).
+        if let hub, !hub.capabilities.isEmpty, !hub.capabilities.contains("read-through-v1") { return }
         guard !seenInFlight else {
             seenWaiting = max(seenWaiting, lastSeq)
             return
@@ -1690,9 +1696,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 _ = try await hub.request("_acpmux/seen", .object([
                     "sessionId": .string(sessionID), "seq": .number(Double(seq)),
                 ]))
+                self?.seenRefusals = 0
             } catch let error as AcpmuxConnection.RPCError {
                 // The Mac answered: no `_acpmux/seen` there, or it refused this seq. Not asked again.
-                if error.code == -32601 { self?.seenUnsupported = true }
+                if let self {
+                    self.seenRefusals += 1
+                    if error.code == -32601 || self.seenRefusals >= 3 { self.seenUnsupported = true }
+                }
             } catch {
                 told = false // the link dropped: the next read sends it again
             }

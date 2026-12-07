@@ -2514,10 +2514,11 @@ final class ChatReader {
     private weak var store: AgentChatStore?
 
     /// A person reads the chat: its view is on screen and is the page they look at (not a
-    /// neighbour page, the tab grid or a terminal's hidden chat face), the app is active and the
-    /// view is at its newest row.
-    nonisolated static func reads(onScreen: Bool, active: Bool, following: Bool, faceHidden: Bool, pageAway: Bool) -> Bool {
-        onScreen && active && following && !faceHidden && !pageAway
+    /// neighbour page, the tab grid or a terminal's hidden chat face), nothing it presents covers
+    /// it (a sheet, a file preview), the app is active and the view is at its newest row.
+    nonisolated static func reads(onScreen: Bool, active: Bool, following: Bool, faceHidden: Bool, pageAway: Bool,
+                                  covered: Bool = false) -> Bool {
+        onScreen && active && following && !faceHidden && !pageAway && !covered
     }
 
     func show(_ store: AgentChatStore, reading: Bool) {
