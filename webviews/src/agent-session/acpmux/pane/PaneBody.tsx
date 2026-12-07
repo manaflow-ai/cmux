@@ -973,7 +973,6 @@ export function drawPaneBody({
                       readChatCommands={readSessionCommands}
                       key={newTabGeneration}
                       environments
-                      {...(newTab.isSplit === true ? { isSplit: true } : {})}
                       onLeaveDraft={leaveNewTabDraft}
                       takeDraft={takeNewTabDraft}
                       initialNewProject={initialNewProject}
