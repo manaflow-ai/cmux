@@ -238,6 +238,25 @@ impl KernelState {
                     tab_id: closed.tab.id.clone(),
                 }])
             }
+            KernelCommand::MoveTab {
+                tab_id,
+                target_pane_id,
+            } => {
+                let tab = self
+                    .tabs
+                    .get(&tab_id)
+                    .ok_or_else(|| KernelError::NotFound(format!("tab {tab_id}")))?;
+                let dst = self
+                    .panes
+                    .get(&target_pane_id)
+                    .ok_or_else(|| KernelError::NotFound(format!("pane {target_pane_id}")))?;
+                Ok(vec![KernelEvent::TabMoved {
+                    tab_id,
+                    from_pane_id: tab.pane_id.clone(),
+                    to_workspace_id: dst.workspace_id.clone(),
+                    to_pane_id: target_pane_id,
+                }])
+            }
             KernelCommand::BindTerminal {
                 terminal_id,
                 tab_id,

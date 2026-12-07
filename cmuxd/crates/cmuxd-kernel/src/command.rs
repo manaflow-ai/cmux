@@ -65,6 +65,10 @@ pub enum KernelCommand {
     UndoCloseTab {
         pane_id: Option<PaneId>,
     },
+    MoveTab {
+        tab_id: TabId,
+        target_pane_id: PaneId,
+    },
     BindTerminal {
         terminal_id: Option<TerminalId>,
         tab_id: Option<TabId>,

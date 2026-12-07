@@ -88,6 +88,12 @@ pub enum KernelEvent {
         pane_id: PaneId,
         tab_id: TabId,
     },
+    TabMoved {
+        tab_id: TabId,
+        from_pane_id: PaneId,
+        to_workspace_id: WorkspaceId,
+        to_pane_id: PaneId,
+    },
     TerminalBound {
         terminal_id: TerminalId,
         tab_id: Option<TabId>,
@@ -258,6 +264,18 @@ impl Serialize for KernelEvent {
                 map.serialize_entry("workspace_id", workspace_id)?;
                 map.serialize_entry("pane_id", pane_id)?;
                 map.serialize_entry("tab_id", tab_id)?;
+            }
+            Self::TabMoved {
+                tab_id,
+                from_pane_id,
+                to_workspace_id,
+                to_pane_id,
+            } => {
+                map.serialize_entry("type", "tab_moved")?;
+                map.serialize_entry("tab_id", tab_id)?;
+                map.serialize_entry("from_pane_id", from_pane_id)?;
+                map.serialize_entry("to_workspace_id", to_workspace_id)?;
+                map.serialize_entry("to_pane_id", to_pane_id)?;
             }
             Self::TerminalBound {
                 terminal_id,
@@ -448,6 +466,12 @@ impl<'de> Deserialize<'de> for KernelEvent {
                 screen_id: ScreenId::new(s(&mut o, "screen_id")?),
                 split_id: de(&mut o, "split_id")?,
                 ratio_bps: u16_f(&mut o, "ratio_bps")?,
+            }),
+            "tab_moved" => Ok(Self::TabMoved {
+                tab_id: TabId::new(s(&mut o, "tab_id")?),
+                from_pane_id: PaneId::new(s(&mut o, "from_pane_id")?),
+                to_workspace_id: WorkspaceId::new(s(&mut o, "to_workspace_id")?),
+                to_pane_id: PaneId::new(s(&mut o, "to_pane_id")?),
             }),
             other => Err(D::Error::custom(format!("unknown KernelEvent `{other}`"))),
         }

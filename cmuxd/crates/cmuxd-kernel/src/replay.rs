@@ -233,6 +233,29 @@ impl KernelState {
                     }
                 }
             }
+            KernelEvent::TabMoved {
+                tab_id,
+                from_pane_id,
+                to_workspace_id,
+                to_pane_id,
+            } => {
+                if let Some(src) = self.panes.get_mut(from_pane_id) {
+                    src.tab_order.retain(|id| id != tab_id);
+                    if src.active_tab.as_ref() == Some(tab_id) {
+                        src.active_tab = src.tab_order.last().cloned();
+                    }
+                }
+                if let Some(tab) = self.tabs.get_mut(tab_id) {
+                    tab.workspace_id = to_workspace_id.clone();
+                    tab.pane_id = to_pane_id.clone();
+                }
+                if let Some(dst) = self.panes.get_mut(to_pane_id) {
+                    if !dst.tab_order.contains(tab_id) {
+                        dst.tab_order.push(tab_id.clone());
+                    }
+                    dst.active_tab = Some(tab_id.clone());
+                }
+            }
             KernelEvent::TerminalBound {
                 terminal_id,
                 tab_id,

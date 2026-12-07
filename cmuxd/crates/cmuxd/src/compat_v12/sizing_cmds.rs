@@ -19,23 +19,30 @@ fn resize_reply(o: SizingMutationOutcome) -> V12CommandOutcome {
     }))
 }
 
+fn tid_or_err(
+    rt: &DaemonRuntime,
+    conn: &V12ConnState,
+    msg: &Value,
+) -> Result<cmuxd_proto::TerminalId, V12CommandOutcome> {
+    resolve_tid(rt, conn, msg)
+        .ok_or_else(|| V12CommandOutcome::err("not_found", "surface not found"))
+}
+
 pub(crate) fn handle_detach_attached_view(
     rt: &Arc<DaemonRuntime>,
     conn: &mut V12ConnState,
     msg: &Value,
 ) -> V12CommandOutcome {
     let lease_arg = msg.get("lease").and_then(Value::as_str);
-    let view_arg = msg.get("view").and_then(Value::as_str);
-    if lease_arg.is_none() && view_arg.is_none() {
+    if lease_arg.is_none() && msg.get("view").and_then(Value::as_str).is_none() {
         return V12CommandOutcome::err(
             "invalid_params",
             "detach-attached-view needs lease or view",
         );
     }
-    let tid = resolve_tid(rt, conn, msg);
     let mut outcome = "superseded";
-    if let (Some(tid), Some(lease)) = (tid.as_ref(), lease_arg)
-        && let Ok(res) = rt.terminals.detach_view(tid, lease)
+    if let (Some(tid), Some(lease)) = (resolve_tid(rt, conn, msg), lease_arg)
+        && let Ok(res) = rt.terminals.detach_view(&tid, lease)
     {
         outcome = res.outcome;
     }
@@ -53,8 +60,9 @@ pub(crate) fn handle_resize_attached_view(
     msg: &Value,
 ) -> V12CommandOutcome {
     let (cols, rows) = parse_grid(msg);
-    let Some(tid) = resolve_tid(rt, conn, msg) else {
-        return V12CommandOutcome::err("not_found", "surface not found");
+    let tid = match tid_or_err(rt, conn, msg) {
+        Ok(t) => t,
+        Err(e) => return e,
     };
     let lease = msg
         .get("lease")
@@ -76,8 +84,9 @@ pub(crate) fn handle_resize_surface(
     msg: &Value,
 ) -> V12CommandOutcome {
     let (cols, rows) = parse_grid(msg);
-    let Some(tid) = resolve_tid(rt, conn, msg) else {
-        return V12CommandOutcome::err("not_found", "surface not found");
+    let tid = match tid_or_err(rt, conn, msg) {
+        Ok(t) => t,
+        Err(e) => return e,
     };
     rt.terminals
         .resize_surface_for_client(&tid, conn.client_id, cols, rows)
@@ -90,8 +99,9 @@ pub(crate) fn handle_release_attached_view_size(
     conn: &V12ConnState,
     msg: &Value,
 ) -> V12CommandOutcome {
-    let Some(tid) = resolve_tid(rt, conn, msg) else {
-        return V12CommandOutcome::err("not_found", "surface not found");
+    let tid = match tid_or_err(rt, conn, msg) {
+        Ok(t) => t,
+        Err(e) => return e,
     };
     let lease = msg
         .get("lease")
@@ -110,8 +120,9 @@ pub(crate) fn handle_release_surface_size(
     conn: &V12ConnState,
     msg: &Value,
 ) -> V12CommandOutcome {
-    let Some(tid) = resolve_tid(rt, conn, msg) else {
-        return V12CommandOutcome::err("not_found", "surface not found");
+    let tid = match tid_or_err(rt, conn, msg) {
+        Ok(t) => t,
+        Err(e) => return e,
     };
     rt.terminals
         .release_surface_size(&tid, conn.client_id)
@@ -124,8 +135,9 @@ pub(crate) fn handle_set_client_sizing(
     conn: &V12ConnState,
     msg: &Value,
 ) -> V12CommandOutcome {
-    let Some(tid) = resolve_tid(rt, conn, msg) else {
-        return V12CommandOutcome::err("not_found", "surface not found");
+    let tid = match tid_or_err(rt, conn, msg) {
+        Ok(t) => t,
+        Err(e) => return e,
     };
     let client_id = msg
         .get("client")
@@ -147,8 +159,9 @@ pub(crate) fn handle_set_size_counts(
     conn: &V12ConnState,
     msg: &Value,
 ) -> V12CommandOutcome {
-    let Some(tid) = resolve_tid(rt, conn, msg) else {
-        return V12CommandOutcome::err("not_found", "surface not found");
+    let tid = match tid_or_err(rt, conn, msg) {
+        Ok(t) => t,
+        Err(e) => return e,
     };
     let lease = msg.get("lease").and_then(Value::as_str);
     let participant = msg.get("participant").and_then(Value::as_str);
@@ -164,10 +177,9 @@ pub(crate) fn handle_set_size_counts(
         Ok(o) if o.outcome == "superseded" => {
             V12CommandOutcome::ok(json!({ "outcome": "superseded" }))
         }
-        Ok(o) => V12CommandOutcome::ok(json!({
-            "outcome": "applied", "changed": o.state_changed,
-            "participant": o.participant.unwrap_or_default(),
-        })),
+        Ok(o) => V12CommandOutcome::ok(
+            json!({ "outcome": "applied", "changed": o.state_changed, "participant": o.participant.unwrap_or_default() }),
+        ),
         Err(e) => V12CommandOutcome::err("not_found", e.to_string()),
     }
 }
@@ -210,17 +222,12 @@ pub(crate) fn handle_get_size_state(
     conn: &V12ConnState,
     msg: &Value,
 ) -> V12CommandOutcome {
-    let Some(tid) = resolve_tid(rt, conn, msg) else {
-        return V12CommandOutcome::err("not_found", "surface not found");
+    let tid = match tid_or_err(rt, conn, msg) {
+        Ok(t) => t,
+        Err(e) => return e,
     };
-    rt.terminals
-        .get_size_state(&tid, conn.client_id)
-        .map(|(st, self_p)| {
-            V12CommandOutcome::ok(json!({
-                "state": size_state_json(&st, conn.open_device_kinds),
-                "self_participant": self_p,
-            }))
-        })
+    rt.terminals.get_size_state(&tid, conn.client_id)
+        .map(|(st, self_p)| V12CommandOutcome::ok(json!({ "state": size_state_json(&st, conn.open_device_kinds), "self_participant": self_p })))
         .unwrap_or_else(|e| V12CommandOutcome::err("not_found", e.to_string()))
 }
 
@@ -229,16 +236,17 @@ pub(crate) fn handle_note_size_activity(
     conn: &V12ConnState,
     msg: &Value,
 ) -> V12CommandOutcome {
-    let Some(tid) = resolve_tid(rt, conn, msg) else {
-        return V12CommandOutcome::err("not_found", "surface not found");
+    let tid = match tid_or_err(rt, conn, msg) {
+        Ok(t) => t,
+        Err(e) => return e,
     };
     match rt.terminals.note_size_activity(&tid, conn.client_id) {
-        Ok(Some(o)) => V12CommandOutcome::ok(json!({
-            "participant": o.participant.unwrap_or_default(), "changed": o.state_changed,
-        })),
-        Ok(None) => V12CommandOutcome::ok(json!({
-            "participant": format!("c{}", conn.client_id), "changed": false,
-        })),
+        Ok(Some(o)) => V12CommandOutcome::ok(
+            json!({ "participant": o.participant.unwrap_or_default(), "changed": o.state_changed }),
+        ),
+        Ok(None) => V12CommandOutcome::ok(
+            json!({ "participant": format!("c{}", conn.client_id), "changed": false }),
+        ),
         Err(e) => V12CommandOutcome::err("not_found", e.to_string()),
     }
 }
@@ -248,16 +256,17 @@ pub(crate) fn handle_reattach_view(
     conn: &V12ConnState,
     msg: &Value,
 ) -> V12CommandOutcome {
-    let Some(tid) = resolve_tid(rt, conn, msg) else {
-        return V12CommandOutcome::err("not_found", "surface not found");
+    let tid = match tid_or_err(rt, conn, msg) {
+        Ok(t) => t,
+        Err(e) => return e,
     };
     let counts = msg.get("counts").and_then(Value::as_bool);
     rt.terminals
         .reattach_view(&tid, &conn.sizing_identity(), counts)
         .map(|(p, st)| {
-            V12CommandOutcome::ok(json!({
-                "participant": p, "state": size_state_json(&st, conn.open_device_kinds),
-            }))
+            V12CommandOutcome::ok(
+                json!({ "participant": p, "state": size_state_json(&st, conn.open_device_kinds) }),
+            )
         })
         .unwrap_or_else(|e| V12CommandOutcome::err("not_found", e.to_string()))
 }

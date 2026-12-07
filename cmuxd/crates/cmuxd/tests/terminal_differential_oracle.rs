@@ -856,6 +856,40 @@ mod gate1 {
         assert_eq!(ios_att["data"]["size_state"]["rows"], 18);
         let _ = ios.take_buffered();
 
+        // Passive non-owner resize-attached-view under `latest` MUST NOT steal the grid!
+        let pol_latest = ctrl
+            .rpc(
+                json!({"cmd": "set-size-policy", "surface": surface, "policy": {"mode": "latest"}}),
+            )
+            .await;
+        assert_eq!(pol_latest["ok"], true);
+        let claim_mac = mac
+            .rpc(json!({"cmd": "set-client-sizing", "surface": surface, "enabled": true, "exclusive": true}))
+            .await;
+        assert_eq!(claim_mac["ok"], true);
+        let passive_ios = ios
+            .rpc(json!({
+                "cmd": "resize-attached-view",
+                "surface": surface,
+                "lease": ios_lease,
+                "cols": 48,
+                "rows": 16,
+            }))
+            .await;
+        assert_eq!(passive_ios["ok"], true);
+        let st_latest = ctrl
+            .rpc(json!({"cmd": "get-size-state", "surface": surface}))
+            .await;
+        assert_eq!(
+            st_latest["data"]["state"]["cols"], 110,
+            "passive non-owner resize-attached-view must not steal latest grid: {st_latest}"
+        );
+        assert_eq!(st_latest["data"]["state"]["rows"], 32);
+        let pol_back = ctrl
+            .rpc(json!({"cmd": "set-size-policy", "surface": surface, "policy": {"mode": "smallest"}}))
+            .await;
+        assert_eq!(pol_back["ok"], true);
+
         // Hide iOS viewer (`set-size-counts: false` + `set-attach-visibility: false`):
         // Grid MUST return to Mac (110x32) and iOS output must be held until visible: true!
         let sc = ios
@@ -1060,6 +1094,25 @@ mod gate1 {
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+
+        // 9. move-tab-to-workspace (new workspace) + close-tabs rejects unknown/already-closed surface!
+        let mv = ctrl
+            .rpc(json!({"cmd": "move-tab-to-workspace", "surface": surface}))
+            .await;
+        assert_eq!(mv["ok"], true, "move-tab-to-workspace failed: {mv}");
+        assert_eq!(mv["data"]["moved"], true);
+        let moved_ws = mv["data"]["workspace"].as_u64().expect("moved workspace");
+        let cl_ws = ctrl
+            .rpc(json!({"cmd": "close-workspace", "workspace": moved_ws, "end_terminals": true}))
+            .await;
+        assert_eq!(cl_ws["ok"], true);
+        let cl_again = ctrl
+            .rpc(json!({"cmd": "close-tabs", "surfaces": [surface]}))
+            .await;
+        assert_eq!(
+            cl_again["ok"], false,
+            "close-tabs on already-closed surface must return error: {cl_again}"
+        );
 
         cmuxd.shutdown().await;
     }

@@ -412,6 +412,12 @@ pub(crate) fn handle_close_tabs(
             }
         }
     }
+    if handles.is_empty() {
+        return V12CommandOutcome::err("invalid_params", "missing surface");
+    }
+    if handles.iter().any(|&h| find_tab_by_handle(rt, h).is_none()) {
+        return V12CommandOutcome::err("not_found", "unknown surface");
+    }
     let mut closed = Vec::new();
     let mut ended_terms = Vec::new();
     for h in handles {

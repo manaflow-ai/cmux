@@ -24,7 +24,8 @@ use crate::compat_v12::surface_cmds::{
 use crate::compat_v12::tree::{V12Meta, build_daemon_tree, build_v12_identify, numeric_handle};
 use crate::compat_v12::workspace_cmds::{
     handle_close_pane, handle_close_workspace, handle_focus_pane, handle_focus_workspace,
-    handle_move_workspace, handle_rename_workspace, workspace_mutation_json,
+    handle_move_tab_to_workspace, handle_move_workspace, handle_rename_workspace,
+    workspace_mutation_json,
 };
 use crate::runtime::DaemonRuntime;
 use cmuxd_kernel::KernelCommand;
@@ -92,6 +93,7 @@ pub fn dispatch_v12_command(
         "vt-state" => handle_vt_state_cmd(rt, conn, msg),
         "resize-split" | "set-split-ratio" | "set-ratio" => handle_resize_split(rt, msg),
         "move-workspace" => handle_move_workspace(rt, meta, msg),
+        "move-tab-to-workspace" => handle_move_tab_to_workspace(rt, meta, msg),
         "create-workspace" | "new-workspace" => handle_create_workspace(rt, meta, msg),
         "rename-workspace" => handle_rename_workspace(rt, meta, msg),
         "focus-workspace" | "select-workspace" => handle_focus_workspace(rt, meta, msg),

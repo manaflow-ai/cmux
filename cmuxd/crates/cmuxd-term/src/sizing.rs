@@ -184,10 +184,7 @@ impl TerminalSizingSession {
         };
         let gs = TerminalGridSize::new(cols, rows).clamped();
         self.reported_viewport.insert(pid.clone(), gs);
-        let mut changed = self.engine.report(&pid, gs);
-        if self.engine.note_activity(&pid) {
-            changed = true;
-        }
+        let changed = self.engine.report(&pid, gs);
         let next_grid = self.current_grid();
         let is_owner = self.engine.state().owners.iter().any(|o| o == &pid);
         let new_grid = (next_grid != prev_grid).then_some(next_grid);
