@@ -219,6 +219,25 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         set { plusGlass.isHidden = newValue }
     }
 
+    /// `scrollView`'s bottom scroll edge container on iOS 26, behind the plus and field glass over the
+    /// same rect (`addBottomEdge(for:host:)`); nil on iOS 27.
+    private(set) var edgeShelf: UIView?
+
+    /// Makes the composer `scrollView`'s bottom scroll edge element, so its soft edge follows the
+    /// composer like a system toolbar's. iOS 26: through a shelf behind the glass (`BottomEdgeShelf`),
+    /// never the composer or a view holding it: glass in a scroll edge container takes the edge's own
+    /// glass style, which on iOS 26 drew a draft taller than about 70 pt lighter with a bright rim.
+    /// iOS 27: `host`, the view holding the composer, is the container (`BottomEdgeShelf.isNeeded`).
+    @available(iOS 26.0, *)
+    func addBottomEdge(for scrollView: UIScrollView, host: UIView) {
+        edgeShelf?.removeFromSuperview()
+        edgeShelf = nil
+        guard let shelf = BottomEdgeShelf.bottomEdge(following: host, of: scrollView) else { return }
+        insertSubview(shelf, at: 0)
+        edgeShelf = shelf
+        setNeedsLayout()
+    }
+
     var hasContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
@@ -478,6 +497,12 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             fieldGlass.layer.cornerRadius = min(fieldHeight / 2, ConversationTheme.composerFieldCornerRadius)
         }
         layoutAudioStage(resting: row, sideInset: sideInset)
+        // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
+        // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
+        // undefined).
+        let plus = CGRect(x: plusGlass.center.x - plusGlass.bounds.width / 2, y: plusGlass.center.y - plusGlass.bounds.height / 2,
+                          width: plusGlass.bounds.width, height: plusGlass.bounds.height)
+        edgeShelf?.frame = plus.union(fieldGlass.frame)
         return row.field.width
     }
 

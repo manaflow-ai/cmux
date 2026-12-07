@@ -170,8 +170,13 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
 
             let edges = reports.flatMap { EdgeProfile.servedEdges(report: $0) }
             let to = edges.first { $0.edge == "top" && $0.container.hasSuffix("ComposeRecipientField") }
-            // The sheet's bar: the Chief root's own, under the sheet, is walked first.
-            let bar = edges.last { $0.edge == "bottom" && $0.container.hasSuffix("ComposerHostView") }
+            // The message bar's edge container: the bar on iOS 27; on iOS 26 a shelf behind its glass,
+            // never the bar, since glass in a container takes the edge's glass style there
+            // (BottomEdgeShelf.isNeeded, ComposerGlassScrollEdgeTests). The sheet's bar: the Chief
+            // root's own, under the sheet, is walked first.
+            var barContainer = "BottomEdgeShelf"
+            if #available(iOS 27.0, *) { barContainer = "ComposerHostView" }
+            let bar = edges.last { $0.edge == "bottom" && $0.container.hasSuffix(barContainer) }
             guard let to, let bar else {
                 XCTFail("\(look): no edge container on To: (\(to == nil ? "missing" : "found")) or on the message bar (\(bar == nil ? "missing" : "found")):\n\(reports.first ?? "")")
                 app.terminate()
