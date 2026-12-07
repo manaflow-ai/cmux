@@ -21,8 +21,9 @@ extension MotionGate {
     @discardableResult
     public func rollTitle(_ text: ChromeTextLayer, from old: String, flipped: Bool, in view: NSView?) -> Bool {
         // A hidden title (a pinned or narrow tab's) stays hidden: its old words never flash.
+        let window = view?.window ?? Motion.window(showing: text)
         guard let host = text.superlayer, !text.isHidden, text.opacity > 0, !old.isEmpty, !text.string.isEmpty, old != text.string,
-              animatesMovement(in: view?.window ?? Motion.window(showing: text)), canAnimate(in: view),
+              animatesMovement(in: window), canAnimate(in: view ?? window?.contentView),
               duration(.fadeIn) > 0 else { return false }
         host.sublayers?.filter { $0.name == Self.rollOutName }.forEach { $0.removeFromSuperlayer() }
         let out = ChromeTextLayer()
@@ -44,7 +45,9 @@ extension MotionGate {
         out.filters = Self.blur()
         text.filters = Self.blur()
         host.insertSublayer(out, below: text)
-        TitleRollEnd(out: out, text: text, host: host).onCommitEnd()
+        let end = TitleRollEnd(out: out, text: text, host: host)
+        end.onCommitEnd()
+        end.expire(after: duration(.fadeIn))
         set(out, "opacity", to: Float(0), fade: .fadeIn, from: Float(1))
         set(out, "transform.translation.y", to: rise, fade: .fadeIn, from: CGFloat(0))
         // The blur's radius is no model key (KVC would throw), so it only animates.
@@ -56,6 +59,19 @@ extension MotionGate {
         text.add(scheduledFade(.fadeIn, Self.blurPath, from: CGFloat(2), to: CGFloat(0), after: 0, on: text), forKey: Self.blurPath)
         CATransaction.commit()
         return true
+    }
+
+    /// Keeps one label: removes the outgoing copy of `text`'s title unless it still lies exactly where the
+    /// title lies and the title shows. The copy is a snapshot of the title's frame at the rename; a layout
+    /// that then moves the title (the agent's icon or marks arriving late shift it right) or hides it would
+    /// leave the copy drawn at the old place beside the new words (Leo, 2026-12-06: "it didnt load fast
+    /// enough and the duplicated thing was shown"). The owner calls it after every layout of the title.
+    public func settleTitleRoll(_ text: ChromeTextLayer) {
+        guard let host = text.superlayer else { return }
+        let shows = !text.isHidden && text.opacity > 0
+        for out in host.sublayers?.filter({ $0.name == Self.rollOutName }) ?? [] where !shows || out.frame != text.frame {
+            out.removeFromSuperlayer()
+        }
     }
 
     /// Ends `text`'s roll at once: its outgoing words go and the title stands at rest. A recycled
@@ -91,6 +107,21 @@ extension MotionGate {
 /// roll's transaction ends.
 struct TitleRollEnd {
     let out: CALayer, text: CALayer, host: CALayer
+
+    /// The copy leaves by the clock too, not only by the transaction's completion: a completion that
+    /// never comes (a tree no window draws yet, a stalled main thread) must not leave two titles.
+    /// The new words are on the model values already, so only the copy needs removing.
+    func expire(after seconds: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.25) { [out, text, host] in
+            MainActor.assumeIsolated { // main-proof: the main queue
+                out.removeFromSuperlayer()
+                guard host.sublayers?.contains(where: { $0.name == MotionGate.rollOutName }) != true,
+                      text.superlayer === host else { return }
+                text.removeAnimation(forKey: MotionGate.blurPath)
+                text.filters = nil
+            }
+        }
+    }
 
     /// Call inside the roll's open transaction.
     func onCommitEnd() {
