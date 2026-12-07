@@ -298,7 +298,20 @@ struct PageFactory {
             return services.linkOpener.openFile(URL(fileURLWithPath: override.file), from: services.windows.active?.focusedPane,
                                                 asText: true, at: FilePosition(line: override.line))
         }
-        provider.openThemeFile = SettingsThemeFileOpener(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settingsFile: { settings.file.url }, root: { settings.snapshot.root })
+        provider.openThemeFile = SettingsThemeFileOpener(
+            cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settingsFile: { settings.file.url }, root: { settings.snapshot.root },
+            beside: { [weak services] in
+                // The Settings tab's pane: the focused one at the click. A window showing a top page has no visible pane
+                // to open beside (a tab under it would not show), so the system opens the file there.
+                guard let services, let window = services.windows.active, window.shownTopPage == nil,
+                      let pane = window.focusedPane else { return { _ in false } }
+                // `besideChat`: always on the right (a split, or a tab in the pane there), whatever `layout.linkPlacement`
+                // says; the link rule would put it in the Settings pane itself when a pane is on its left.
+                return { [weak services, weak pane] url in
+                    guard let services, let pane else { return false }
+                    return services.linkOpener.openFile(url, from: pane, asText: true, besideChat: true)
+                }
+            })
         provider.themeFiles = SettingsThemeFiles(
             folders: {
                 .init(resources: GhosttyRuntime.resourcesDirectory(), home: FileManager.default.homeDirectoryForCurrentUser,
