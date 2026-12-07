@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 import unittest
 
+from fake_socket_env import cli_environment
 from test_cli_vm_open_device_target import DeviceOpenSocket
 
 SSH = "ssh:9f2c41d07ab35e68"
@@ -90,19 +92,20 @@ class VMOpenSSHTargetTests(unittest.TestCase):
             raise RuntimeError("Set CMUX_CLI_BIN to the built CLI")
 
     def run_cli(self, path: str, args: list[str]) -> subprocess.CompletedProcess[str]:
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("CMUX")}
-        environment.update({
-            "CMUX_SOCKET_PATH": path,
-            "CMUX_CLI_SENTRY_DISABLED": "1",
-            "AppleLanguages": "(en)",
-            "LANG": "en_US.UTF-8",
-            "LC_ALL": "en_US.UTF-8",
-        })
-        return subprocess.run(
-            [self.cli, "--socket", path, *args],
-            env=environment, stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, timeout=30, check=False,
-        )
+        # The bare-machine path reads device and helper state under the home
+        # directory before it talks to the socket, so the CLI gets an empty one.
+        with tempfile.TemporaryDirectory(prefix="vm-open-ssh-home-") as home:
+            environment = {
+                key: value
+                for key, value in cli_environment(path, home=home).items()
+                if key in ("CMUX_SOCKET_PATH", "CMUX_SOCKET", "CMUX_CLI_SENTRY_DISABLED") or not key.startswith("CMUX")
+            }
+            environment.update({"AppleLanguages": "(en)", "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"})
+            return subprocess.run(
+                [self.cli, "--socket", path, *args],
+                env=environment, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=30, check=False,
+            )
 
     def assert_projected(self, server: SSHOpenSocket, completed: subprocess.CompletedProcess[str]) -> dict:
         self.assertEqual(
@@ -165,6 +168,26 @@ class VMOpenSSHTargetTests(unittest.TestCase):
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn("Usage: cmux vm open", completed.stderr)
             self.assertEqual(server.params("surface.catalog") + server.params("surface.project"), [])
+
+    def test_cloud_machine_named_ssh_keeps_its_selectors(self) -> None:
+        # `ssh:` starts an ssh id only when a digest follows. A cloud machine
+        # that is itself called `ssh` still takes `:desktop` and `:port/<n>`.
+        with SSHOpenSocket() as server:
+            self.run_cli(server.path, ["vm", "open", "ssh:desktop"])
+            desktops = [params.get("id") for params in server.params("vm.desktop_open")]
+        self.assertEqual(desktops, ["ssh"])
+        with SSHOpenSocket() as server:
+            self.run_cli(server.path, ["vm", "open", "ssh:port/3000", "--print"])
+            ports = server.params("vm.open_port")
+        self.assertEqual([(params.get("id"), params.get("port")) for params in ports], [("ssh", 3000)])
+
+    def test_ssh_prefix_without_an_id_is_a_usage_error(self) -> None:
+        for target in ("ssh:", "ssh:/main"):
+            with self.subTest(target=target), SSHOpenSocket() as server:
+                completed = self.run_cli(server.path, ["vm", "open", target])
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertIn("Usage: cmux vm open", completed.stderr)
+                self.assertEqual(server.requests, [])
 
     def test_unknown_terminal_on_the_ssh_machine_is_reported_not_a_usage_error(self) -> None:
         target = f"{SSH}/{REMOTE_WORKSPACE}/term_deadbeef"
