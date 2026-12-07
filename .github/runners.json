@@ -111,9 +111,7 @@
       "ephemeral_only": true,
       "members": [
         "blacksmith-4vcpu-ubuntu-2404",
-        "cmux-linux-4vcpu",
-        "blacksmith-16vcpu-ubuntu-2404",
-        "cmux-linux-16vcpu"
+        "blacksmith-16vcpu-ubuntu-2404"
       ]
     },
     "linux_8": {
@@ -172,9 +170,7 @@
       "ephemeral_only": true,
       "members": [
         "blacksmith-2vcpu-ubuntu-2404",
-        "cmux-linux-2vcpu",
-        "blacksmith-4vcpu-ubuntu-2404",
-        "cmux-linux-4vcpu"
+        "blacksmith-4vcpu-ubuntu-2404"
       ]
     },
     "windows": {
