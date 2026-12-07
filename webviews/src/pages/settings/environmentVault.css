@@ -90,9 +90,18 @@
 
 .vault-import-entry {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--ds-space-2);
+}
+
+.vault-import-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--ds-space-2);
+  row-gap: var(--ds-space-1);
+  min-width: 0;
 }
 
 .vault-import-entry:not([data-included]) .vault-import-name code {
@@ -104,6 +113,10 @@
   align-items: center;
   gap: var(--ds-space-2);
   min-width: 0;
+}
+
+.vault-import-name code {
+  white-space: nowrap;
 }
 
 .vault-import-error {

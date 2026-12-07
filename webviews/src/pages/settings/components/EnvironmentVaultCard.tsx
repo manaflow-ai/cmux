@@ -800,23 +800,23 @@ export function DotenvImport({
                   data-vault-import-entry={row.name}
                   data-included={row.include || undefined}
                 >
-                  <label className="vault-import-name">
-                    <input
-                      type="checkbox"
-                      aria-label={row.name}
-                      checked={row.include}
-                      disabled={!row.valid || busy}
-                      onChange={(event) => edit(row.name, { include: event.currentTarget.checked })}
-                    />
-                    <code>{row.name}</code>
-                  </label>
-                  <span className="row-help">
-                    {!row.valid
-                      ? t("settingsPage.vault.invalidName")
-                      : saved.has(row.name)
-                        ? t("settingsPage.vault.replaces")
-                        : ""}
-                  </span>
+                  <div className="vault-import-main">
+                    <label className="vault-import-name">
+                      <input
+                        type="checkbox"
+                        aria-label={row.name}
+                        checked={row.include}
+                        disabled={!row.valid || busy}
+                        onChange={(event) => edit(row.name, { include: event.currentTarget.checked })}
+                      />
+                      <code>{row.name}</code>
+                    </label>
+                    {(!row.valid || saved.has(row.name)) && (
+                      <span className="row-help">
+                        {!row.valid ? t("settingsPage.vault.invalidName") : t("settingsPage.vault.replaces")}
+                      </span>
+                    )}
+                  </div>
                   <Select
                     label={t("settingsPage.vault.kind")}
                     value={row.delivery}
