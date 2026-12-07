@@ -76,9 +76,29 @@ html[data-cmux-page="files"] body {
   font-size: 13px;
   font-weight: 500;
   color: var(--page-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.fv-tb-crumb-dir {
+  color: var(--page-text-3);
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fv-tb-crumb-sep {
+  color: var(--page-text-3);
+  opacity: 0.65;
+  flex: none;
+}
+.fv-tb-crumb-file {
+  color: var(--page-text);
+  font-weight: 500;
+  flex: none;
 }
 
 .fv-save-state {
@@ -583,6 +603,26 @@ html[data-cmux-page="files"] body {
   flex: 1;
   min-height: 0;
   position: relative;
+}
+/* Keep Monaco sticky scroll opaque against the solid page surface so scrolled code never bleeds through */
+.fv-monaco .monaco-editor .sticky-widget {
+  background: var(--cmux-surface-solid, var(--cmux-app-content, Canvas)) !important;
+  border-bottom: 1px solid var(--page-separator);
+  box-shadow: 0 2px 8px color-mix(in srgb, black 26%, transparent);
+}
+.fv-monaco .monaco-editor .sticky-widget-lines,
+.fv-monaco .monaco-editor .sticky-widget-line-numbers,
+.fv-monaco .monaco-editor .sticky-line-content,
+.fv-monaco .monaco-editor .sticky-line-number {
+  background: var(--cmux-surface-solid, var(--cmux-app-content, Canvas)) !important;
+}
+.fv-monaco .monaco-editor .sticky-widget-lines .sticky-line-content:hover,
+.fv-monaco .monaco-editor .sticky-widget-line-numbers .sticky-line-number:hover {
+  background: color-mix(
+    in srgb,
+    var(--page-text) 6%,
+    var(--cmux-surface-solid, var(--cmux-app-content, Canvas))
+  ) !important;
 }
 
 /* Markdown host + Linear Flush-Left + H1 Outline Rail (md-outline-rail-lab Variant 1) */
