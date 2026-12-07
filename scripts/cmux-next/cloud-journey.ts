@@ -864,6 +864,13 @@ export function installChallengeParams(user: string, install: string, team?: str
   return { user, install, ...(team ? { team } : {}) };
 }
 
+/** The scoped mint, when its team is the team the journey's machines are made in (API_TEAM, the --team the main Api
+ *  sends); else none. Without --team the machine is made in the account's default team, and a shared-team token reads
+ *  it as cloud.machine.not_found (journey-production after cmux#73656, runs 47719151382 and 47720091478). */
+export function scopedInstallForMachines<S extends { team: string }>(scoped: S | undefined, apiTeam: string | undefined): S | undefined {
+  return scoped && apiTeam && scoped.team === apiTeam ? scoped : undefined;
+}
+
 /** Keep the shared-team install token and its expiry when the scoped mint succeeds. */
 export function activeInstallToken<T extends { token: string; expiresAt: number; team?: string }>(install: T, scoped?: { token: string; expiresAt: number; team: string }): T {
   return scoped ? { ...install, ...scoped } : install;
@@ -5160,6 +5167,41 @@ export function stubSettingsKeepDetail(stdout: string, port: string): { ok: bool
 }
 
 /**
+ * The image's managed Claude route (web/scripts/cmux-vm-image/bake.ts agentModelRouteFiles): wherever the machine's
+ * coderouter edge alias resolves, the one-shot cmux-agent-model-route unit copies it to
+ * /etc/claude-code/managed-settings.json when the clone binds, and Claude applies it over settings.json, so a stub
+ * chat went to CodeRouter. Prod journey run 46594030523 (2026-12-01 07:44Z, a cold-created machine): "the reply does
+ * not carry the stub's read ...: I'm on Earth.; the stub logged 0 turn requests; ... managed settings base URL host:
+ * coderouter.cmux.internal". With the stub on the machine, the stub is the model route: the unit's pass is run first
+ * (a no-op once it ran; it cannot copy the route back later), then the managed base URL is pointed at the stub as root
+ * (sudo -n). The placeholder apiKeyHelper stays: the stub takes any key. `managed` is the path (tests).
+ */
+export function stubManagedRouteProgram(port: string, managed = "/etc/claude-code/managed-settings.json", root = "sudo -n "): string {
+  const want = `http://127.0.0.1:${port}`;
+  const read = `python3 -I -c 'import json,sys; print((json.load(open(sys.argv[1])).get("env") or {}).get("ANTHROPIC_BASE_URL") or "")' ${shq(managed)} 2>/dev/null`;
+  return (
+    `${root}systemctl start ${shq("cmux-agent-model-route.service")} >/dev/null 2>&1; ` +
+    `[ -e ${shq(managed)} ] || { echo "@@managed-none"; exit 0; }; ` +
+    `b=$(${read}); ` +
+    `if [ -z "$b" ]; then echo "@@managed-none"; elif [ "$b" = ${shq(want)} ]; then echo "@@managed-stub"; else ` +
+    `h=$(printf '%s' "$b" | sed -E 's#^[a-z]+://##; s#/.*##'); ` +
+    `${root}python3 -I -c 'import json,os,sys; p,u=sys.argv[1],sys.argv[2]; s=json.load(open(p)); s.setdefault("env",{})["ANTHROPIC_BASE_URL"]=u; t=p+".journey"; open(t,"w").write(json.dumps(s,indent=2)+"\\n"); os.chmod(t,0o644); os.replace(t,p)' ${shq(managed)} ${shq(want)} 2>/dev/null; ` +
+    `if [ "$(${read})" = ${shq(want)} ]; then echo "@@managed-pointed $h"; else echo "@@managed-stuck $h"; fi; fi`
+  );
+}
+
+/** stubManagedRouteProgram's output as a step detail; null when the machine has no managed base URL (nothing to say). */
+export function stubManagedRouteDetail(stdout: string, port: string): { ok: boolean; detail: string | null } {
+  if (stdout.includes("@@managed-none")) return { ok: true, detail: null };
+  if (stdout.includes("@@managed-stub")) return { ok: true, detail: `managed settings already name the stub at 127.0.0.1:${port}` };
+  const pointed = /@@managed-pointed (\S*)/.exec(stdout);
+  if (pointed) return { ok: true, detail: `managed settings routed Claude to ${pointed[1]} (the image's edge route, above settings.json); pointed them at the stub at 127.0.0.1:${port}` };
+  const stuck = /@@managed-stuck (\S*)/.exec(stdout);
+  if (stuck) return { ok: false, detail: `managed settings route Claude to ${stuck[1]}, above settings.json's stub, and pointing them at the stub failed (sudo -n refused, or the file did not take the write)` };
+  return { ok: false, detail: `the managed settings check did not run: ${stdout.trim().slice(-200)}` };
+}
+
+/**
  * --model stub, Codex: the Python program (argv: the stub's port, then config.toml, by default the work user's) that
  * points Codex at the stub. A model provider on the stub's /v1 that uses the ChatGPT sign-in, and:
  * - model "stub-model": a catalog model (the default) gets Code Mode, one JavaScript exec tool sent as an
@@ -7648,7 +7690,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       scopedInstall = { token: tok.body.access_token as string, expiresAt: expiresAtMs(Number(tok.body.expires_at)), team: scopedTeam };
       return { value: null, detail: `team ${scopedTeam} via ${via}, minted in ${ms} ms` };
     }).catch(() => undefined);
-    const activeInstall = activeInstallToken(install, scopedInstall);
+    const activeInstall = activeInstallToken(install, scopedInstallForMachines(scopedInstall, api.team));
     const installApi = new Api(backend.api, activeInstall.team ?? team);
     installApi.bearer = activeInstall.token;
     installApi.expiresAt = expiresAtMs(activeInstall.expiresAt);
@@ -8990,7 +9032,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const r = await execNonEmpty(exec, stubSettingsKeepProgram(port, !login));
         const kept = stubSettingsKeepDetail(r.stdout, port);
         if (!kept.ok) throw new Error(`${kept.detail}${r.stdout.trim() ? "" : `; ${execAnswerDetail(r)}`}`);
-        return { value: null, detail: kept.detail };
+        const managed = stubManagedRouteDetail((await execNonEmpty(exec, stubManagedRouteProgram(port))).stdout, port);
+        if (!managed.ok) throw new Error(`${kept.detail}; ${managed.detail}`);
+        return { value: null, detail: managed.detail ? `${kept.detail}; ${managed.detail}` : kept.detail };
       });
     }
     let session = `journey-${tag}`;
