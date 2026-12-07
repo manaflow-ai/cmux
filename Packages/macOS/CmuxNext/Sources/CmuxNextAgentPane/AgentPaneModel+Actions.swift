@@ -76,6 +76,18 @@ extension AgentPaneModel {
         "connections": "#/settings/integrations",
         "machineSize": "#/settings/machines?focus=cloud.defaultMachineSize",
     ]
+    /// The Settings pages that open on one Cloud environment the page names (`environment`, the page's own focus,
+    /// `?focus=<id>`): Projects & Setup, from the composer's Cloud options > Environment variables. Only an id that
+    /// is a plain token goes into the route; anything else opens the page on its Default.
+    static let settingsEnvironmentSections: Set<String> = ["projects"]
+
+    /// `route` with `environment` as its focus, for a section that opens on one environment and an id that is
+    /// a plain token; else `route` as it is.
+    static func settingsRoute(_ route: String, section: String, environment: String?) -> String {
+        guard settingsEnvironmentSections.contains(section), let environment, (1...128).contains(environment.count),
+              environment.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else { return route }
+        return "\(route)?focus=\(environment)"
+    }
 
     /// `action.run` from the page. Any agent tab may open the New Tab
     /// page (a blank chat's New), the command palette's chats page ("Show all", decision K1), and the
@@ -112,7 +124,9 @@ extension AgentPaneModel {
             if !granted { return Self.transportFailure(.gestureRequired) }
         }
         var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? Self.settingsArguments[id] ?? [:]
-        if Self.settingsActions.contains(id), let section, let route = Self.settingsSections[section] { arguments["route"] = route }
+        if Self.settingsActions.contains(id), let section, let route = Self.settingsSections[section] {
+            arguments["route"] = Self.settingsRoute(route, section: section, environment: environment)
+        }
         if screenShare || Self.placeActions.contains(id), let session { arguments["session"] = session }
         if let mode { arguments["mode"] = mode }
         if let priority { arguments["priority"] = priority }
