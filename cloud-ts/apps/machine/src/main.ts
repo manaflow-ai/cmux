@@ -380,9 +380,14 @@ function bind(next: Identity) {
   dbg("boot file");
   const key = stable(next);
   if (key === boundRaw) {
-    // The host rewrites the file after a resume too short for the clock check to see.
+    // The same identity written again is the control plane asking for this machine and not reaching it: a wake, a
+    // nudge, a new address. Whatever socket this process holds is not one it hears, so it dials now, linked or not.
+    // A provider pause with no pausing mark (the platform's own idle pause) left the socket from before it open
+    // here, and the resume too smooth for the clock check: the socket said nothing, the control plane sends no
+    // pings to show it dead, and every wake's file was passed over as "linked". The chat's machine read Awake and
+    // answered no prompt for a quarter of an hour (cmux#76271).
     if (parked) modelProxy?.woke();
-    if (parked || (!ws && !connecting)) dial();
+    dial();
     return;
   }
   // Dial at once; whether the file is this host's is checked while the socket connects (a
