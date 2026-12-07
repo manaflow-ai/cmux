@@ -1196,6 +1196,8 @@ function ComposerFrame({
     dropZone: () => composerBox.current?.closest(".acpmux-main") ?? null,
     // Parked under New Tab (App.tsx `parked`) the card is unseen: New Tab's box takes the drag.
     dropTarget: () => composerBox.current,
+    // A drop the box takes puts the keyboard in the message box (composer/dropFocus.ts).
+    dropField: () => field.current,
     // During a Cloud start the host carries text, not chips: files are refused with this note rather than lost with the tab.
     refusal: () => attachRefusal ?? (cloudStarting ? t("composer.cloudStartingAttach") : undefined),
     // A file pasted in shell mode is kept for the next prompt, uploads nothing; mode stays.
