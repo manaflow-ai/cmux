@@ -100,7 +100,6 @@ public final class SidebarModel {
     @ObservationIgnored private var groupPaths: [GroupID: (section: Int, node: Int)] = [:]
     /// Told each group `setGroupCollapsed` folded or opened (the list splices that group's rows).
     @ObservationIgnored public var onGroupFolded: ((GroupID) -> Void)?
-
     /// Folds (`collapsed`) or opens group `id` at once, as view state (state-ownership-DESIGN.md): the one group in
     /// place, no structural set, then `onGroupFolded`, so it costs the group's rows. False when no listed group has `id`.
     @discardableResult
@@ -114,7 +113,6 @@ public final class SidebarModel {
         onGroupFolded?(id)
         return true
     }
-
     /// The section that lists group `id`, using the lookup prepared with the sections.
     func groupSection(_ id: GroupID) -> SidebarSection? {
         groupPaths[id].map { storedSections[$0.section] }
@@ -217,9 +215,11 @@ public final class SidebarModel {
     public var profiles: [SidebarProfile] = []
     /// The profile this window shows.
     public var activeProfileID: ProfileKey?
-    /// The section layout to draw (plans/cmux-next/sidebar-sections.md):
-    /// the App fills it with the store's document plus pending intents.
-    public var layout: SidebarLayoutDocument = .defaults
+    /// The section layout to draw (plans/cmux-next/sidebar-sections.md): the App fills it with the store's document
+    /// plus pending intents. A whole read wakes on every document batch (its revision moves): read ``layoutRefs``.
+    public var layout: SidebarLayoutDocument = .defaults { didSet { layoutRefs.note(layout) } }
+    /// Whether `layout` holds an item of a ref, one observed cell per ref read (Chief, Home): a batch that places no such item wakes no reader.
+    @ObservationIgnored public let layoutRefs = SidebarLayoutRefs()
     /// References hidden from list rows after the document arranges machine and group items.
     @ObservationIgnored public var hiddenItemRefs: Set<LayoutItemRef> = []
     /// How layout items draw, by item id. Built-ins without an entry draw

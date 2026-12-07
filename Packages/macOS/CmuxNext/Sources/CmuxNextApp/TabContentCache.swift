@@ -131,6 +131,7 @@ final class TabContentCache {
             localhost?.isSignInApprovalTab($0) == true
         })
         browserTabs.onIncognitoStartURLStored = { [weak self] tabID in self?.pageInstalls.bump([tabID], installed: false) }
+        browserTabs.isShown = { [weak self] key in self?.shownPages.contains(key) ?? false }
         wireNotices()
     }
 
@@ -168,7 +169,7 @@ final class TabContentCache {
         io.carry(heldInput)
         let session = makeSession(io: io, tab: tab, daemon: daemon, initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(identity, carrying: carried)
-        let entry = TerminalEntry(validity: validity, session: session, io: io, themeKey: TerminalThemeKey(machine: daemon.machineID, tab: tab),
+        let entry = TerminalEntry(validity: validity, session: session, io: io,
                                   store: daemon.store, surface: tab.surface, gate: gate)
         terminals[tab.id] = entry
         // The delegate builds a machine-aware link filter. Install it only

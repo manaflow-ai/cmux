@@ -69,9 +69,6 @@
   "classic-api-guard.yml": {
    "classic-api": "reads pull request metadata or the base (github.event.pull_request.base.ref, github.event.pull_request.base.sha, github.event.pull_request.body), not only the tree; checks out ${{ github.event.pull_request.base.sha }}, not the run's commit"
   },
-  "classic-frozen-guard.yml": {
-   "classic-frozen": "pull_request_target only: runs the base's workflow with write access, not the tree under test; reads pull request metadata or the base (github.event.pull_request.base.ref, github.event.pull_request.base.sha, github.event.pull_request.head.sha), not only the tree; checks out ${{ github.event.pull_request.base.sha }}, not the run's commit"
-  },
   "cloud-journey-pr.yml": {
    "journey": "reads secrets; publish, release, deploy, live or cloud work (by its name)"
   },
@@ -349,10 +346,6 @@
   "merge-freeze.yml": {
    "check": "pull_request_target only: runs the base's workflow with write access, not the tree under test; reads pull request metadata or the base (github.event.action, github.event.label, github.event.pull_request.base.ref), not only the tree; checks out main, not the run's commit",
    "expire": "pull_request_target only: runs the base's workflow with write access, not the tree under test; writes to GitHub (a write permission): a side effect, not a verdict on the tree"
-  },
-  "merge-group-policy-checks.yml": {
-   "cla-assistant": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for",
-   "cla-policy-guard": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for"
   },
   "nightly-next-canary.yml": {
    "pick": "its outputs feed later jobs; a skipped run leaves them empty; needed by canary, verdict: a skip would skip them or read as no verdict",

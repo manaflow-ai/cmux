@@ -942,7 +942,8 @@ jobs:
       # The scheme has no test targets until the rewritten app's UI tests
       # land (the legacy cmuxUITests and package test plans went with the
       # legacy app), so this job proves the app builds for the simulator.
-      - name: Build iOS app for the simulator
+      # The name carries the receipt CI timing reads (warm, seeded or cold).
+      - name: Build iOS app for the simulator (${{ steps.owned-state.outputs.warm == 'true' && 'warm' || 'cold' }} DerivedData)
         id: compile-product
         run: |
           set -euo pipefail
