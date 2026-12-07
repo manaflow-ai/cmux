@@ -14,6 +14,7 @@
 //   - First-commit target projection + `data-pending-scroll` prevent top->bottom flashes and avoid
 //     mounting stale top rows on open or chat switch
 
+import { ANCHORED_COLLAPSE_EVENT } from "../conversation/foldAnchor";
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type VirtualItem } from "@tanstack/react-virtual";
 import { experimentArm } from "../../../experiments/experiment";
@@ -1565,6 +1566,25 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     writeProgrammaticScrollTop,
     noteProgrammaticWrite,
   ]);
+
+  // A disclosure opened while the view follows the live edge (a received message's card, a tool's
+  // output) grows in place above the bottom the view stays on: this list answers the collapsible's
+  // hold (conversation/useAnchoredCollapse.ts), so the hook's own fallback, which scrolls the view back
+  // by however far the header moved on every frame, never fights the follow pin. Unanswered, the view
+  // drew one frame at the new bottom, jumped back by the card's height, and stopped following while
+  // the reply streamed on under the composer (Leo, 2026-10-21: "when we're at the bottom and the new
+  // stuff sends in, it still jitters"). A view the reader scrolled up keeps the fallback, which holds
+  // the header where it was clicked.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const holdAsked = (event: Event) => {
+      if (!followingRef.current || turnAnchorRef.current !== null || pendingScrollRef.current) return;
+      event.preventDefault();
+    };
+    el.addEventListener(ANCHORED_COLLAPSE_EVENT, holdAsked);
+    return () => el.removeEventListener(ANCHORED_COLLAPSE_EVENT, holdAsked);
+  }, []);
 
   // Synchronously keep pinned to latest when the viewport resizes, unblock initial positioning
   // when a hidden/zero-height pane becomes visible/sized (preventing stuck `data-pending-scroll`),
