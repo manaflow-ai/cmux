@@ -44,6 +44,15 @@ class WorkspaceOpenNightlyTests(unittest.TestCase):
         self.assertEqual({row["metric"] for row in peer}, {"paint_timeouts", "history_rpc_ms"})
         self.assertEqual(self.metric("paint_timeouts", "loopback_ws_warm")["value"], 1)
 
+    def test_cold_setup_and_connect_to_paint_are_separate_from_selection(self):
+        report = json.loads(FIXTURE.read_text())
+        report["remote_route"] = "loopback_ws_cold"
+        report["samples"][1].update(report.pop("peer_setup"), workspace_create_ms=15, connect_to_paint_ms=355)
+        self.ingest_changed(report)
+        self.assertEqual(self.metric("connect_to_paint_ms", "loopback_ws_cold")["p95"], 355)
+        self.assertEqual(self.metric("selection_ms", "loopback_ws_cold")["p95"], 220.2)
+        self.assertEqual(self.metric("workspace_create_ms", "loopback_ws_cold")["p95"], 15)
+
     def test_wrong_build_and_missing_pair_leave_no_rows(self):
         report = json.loads(FIXTURE.read_text())
         report["commit"] = "b" * 40
