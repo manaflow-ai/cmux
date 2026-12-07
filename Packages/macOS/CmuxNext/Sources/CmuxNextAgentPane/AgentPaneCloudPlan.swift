@@ -124,13 +124,14 @@ extension AgentPaneCloudMachines {
     public init() {}
 
     /// The plan of `account` (its user and team), from `get` (`cloud.plan.get`); an `active` answer is reused for
-    /// `age` (an open picker reads the list every few seconds). A failed read is `unknown`.
+    /// `age` (an open picker reads the list every few seconds). A failed read is the account's kept `active` plan past
+    /// its age, else `unknown`: a re-read that failed once dropped the size menu's locks (cmux issue 76080).
     public func read(account: [String?]?, age: Duration = .seconds(60), now: ContinuousClock.Instant = .now,
                      _ get: () async throws -> JSONValue) async -> AgentPaneCloudMachines.Plan {
         guard let account else { return .unknown }
         if let kept, kept.account == account, now - kept.at < age { return kept.plan }
         let began = forgets
-        guard let reply = try? await get() else { return .unknown }
+        guard let reply = try? await get() else { return kept(account: account) ?? .unknown }
         let plan = AgentPaneCloudMachines.Plan(planGet: reply)
         guard began == forgets else { return plan } // asked before a forget: answered, never kept
         if plan.state == .active { kept = (account, plan, now) } else { kept = nil }
