@@ -360,9 +360,11 @@ class Evidence(unittest.TestCase):
     def test_it_reads_the_variable_the_switch_writes(self) -> None:
         import cloud_overflow_switch as switch
         self.assertEqual(runner_pools.HEALTH_VARIABLE, switch.HEALTH_VARIABLE)
-        # The switch probes every member of the linux pool, so each one has health of its own.
+        # The switch probes every Blacksmith member of the linux pool, so each one has health of its own; its
+        # Namespace members are health-only (HEALTH_LABELS) and never decide Blacksmith overflow.
         self.assertEqual(set(switch.PROBE_LABELS),
-                         {m for m in runner_pools.load_pools()["linux"]["members"] if not runner_pools.owned_lead(m)})
+                         {m for m in runner_pools.load_pools()["linux"]["members"]
+                          if not runner_pools.owned_lead(m) and not runner_pools.namespace(m)})
 
     def test_every_x64_linux_label_a_pool_can_name_is_probed(self) -> None:
         # 2026-11-18: linux_16 and linux_32 sat on blacksmith-32vcpu-ubuntu-2404 while it started nothing

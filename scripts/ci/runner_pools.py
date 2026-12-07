@@ -209,7 +209,20 @@ HEALTH_MAX_AGE = dt.timedelta(minutes=25)
 # pool picker reads it at (pr_runner_pool.MAX_SNAPSHOT_MINUTES).
 SNAPSHOT_MAX_AGE = dt.timedelta(minutes=pr_runner_pool.MAX_SNAPSHOT_MINUTES)
 UTC = dt.timezone.utc
-EPHEMERAL = re.compile(r"^blacksmith-\d+vcpu-[a-z0-9.-]+$")
+# Namespace's x64 Ubuntu labels (nscloud-ubuntu-24.04-amd64-<vCPU>x<GB>): a fresh VM per job, so ephemeral like
+# Blacksmith, probed like Blacksmith (cloud_overflow_switch.HEALTH_LABELS) and stalled-out like Blacksmith
+# (label_evidence()). A pool lists them after its Blacksmith members, so a pool whose Blacksmith sizes start nothing
+# moves to the other sponsor. Leo, 2026-12-06: "we should use more of these linux things we're sponsored now AND by
+# blacksmith so we need to use more of them if possible"; "linux is better used on those sponsors i think".
+NAMESPACE_LINUX = re.compile(r"^nscloud-ubuntu-\d+\.\d+-amd64-(\d+)x(\d+)$")
+EPHEMERAL = re.compile(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+
+
+def namespace(label: object) -> bool:
+    """A Namespace x64 Ubuntu label (NAMESPACE_LINUX)."""
+    return isinstance(label, str) and bool(NAMESPACE_LINUX.match(label))
+
+
 HOSTED = re.compile(r"^(?:ubuntu|macos|windows)(?:-[\w.-]+)?$")
 # The owned Mac fleet's Linux VM labels a pool may lead with (pr_runner_pool.OWNED_EPHEMERAL_LINUX): each runner
 # there is a just-in-time runner on a fresh VM clone that takes one job and is discarded, so the ephemeral property
@@ -291,7 +304,7 @@ KEY = re.compile(r"^[a-z][a-z0-9_]*$")
 # it is set, so a stale one is red within the quarter hour. Outage capacity is an owned rung (GCP lane runners,
 # Freestyle, the Mac Linux VMs) declared as a pool member, never GitHub.
 HOSTED_OVERRIDE = "CI_LINUX_HOSTED_RUNNER"
-X64_UBUNTU = re.compile(r"^blacksmith-\d+vcpu-ubuntu-\d+$")
+X64_UBUNTU = re.compile(r"^(?:blacksmith-\d+vcpu-ubuntu-\d+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
 
 
 def iso(moment: dt.datetime) -> str:
@@ -321,6 +334,12 @@ def members(spec: Mapping[str, Any]) -> list[str]:
 
 
 X64_SIZE = re.compile(r"^blacksmith-(\d+)vcpu-(ubuntu-\d+)$")
+
+
+def x64_vcpu(label: str) -> int:
+    """An x64 sponsor label's vCPU (Blacksmith or Namespace), else 0."""
+    match = X64_SIZE.match(label) or NAMESPACE_LINUX.match(label)
+    return int(match.group(1)) if match else 0
 
 
 # A pool whose first member is this large runs memory-bound work (fat-LTO release compiles, large suites) and
@@ -389,6 +408,10 @@ def spec_problems(pools: Mapping[str, Mapping[str, Any]]) -> list[str]:
                 if spec.get("ephemeral_only"):
                     found.append(f"{where}: {member} is the Freestyle Linux label, whose VMs keep their disk between "
                                  "jobs; an ephemeral_only pool's jobs need a fresh machine (OWNED_FREESTYLE_LINUX)")
+            elif namespace(member):
+                if not any(X64_SIZE.match(other) for other in listed[:listed.index(member)]):
+                    found.append(f"{where}: {member} is a Namespace label; it follows the pool's Blacksmith members, "
+                                 "the overflow to the second sponsor (NAMESPACE_LINUX)")
             elif not EPHEMERAL.match(member):
                 found.append(f"{where}: {member} is not an ephemeral Blacksmith label; owned Macs come only "
                              "through a picker, never a pool")
@@ -400,14 +423,14 @@ def spec_problems(pools: Mapping[str, Mapping[str, Any]]) -> list[str]:
             found.append(f"{where}: a pool led by {first.group(1)} vCPU declares min_vcpu, the smallest size its jobs fit "
                          "in, so nothing sends them below it (memory_floor())")
         for member in listed:
-            size = X64_SIZE.match(member)
-            if least and size and int(size.group(1)) < least:
+            size = x64_vcpu(member)
+            if least and size and size < least:
                 found.append(f"{where}: {member} is below its min_vcpu ({least}); the pool's jobs do not fit there")
         if "ephemeral_only" in spec and not isinstance(spec["ephemeral_only"], bool):
             found.append(f"{where}: ephemeral_only is true or false")
         if spec.get("hosted") and not str(spec.get("hosted_why", "")).strip():
             found.append(f"{where}: a hosted pool names why it cannot run on the set (hosted_why)")
-        grows = grows_before_shrinking([member for member in listed if not owned_lead(member)])
+        grows = grows_before_shrinking([member for member in listed if not owned_lead(member) and not namespace(member)])
         if grows:
             found.append(f"{where}: lists {grows} after a larger failover or out of size order; Blacksmith caps the org on vCPUs at "
                          "once, so a stalled size moves down first (list smaller sizes, largest first, before larger)")
