@@ -151,6 +151,13 @@ fn until(link: &mut Link, what: impl Fn(&Value) -> bool) -> (Value, Vec<Value>) 
     }
 }
 
+/// A test's folder, under `/tmp`: a Unix socket's path has room for about 100 bytes, and the
+/// pool keeps its sockets under the home only while they fit (`socket_for`). A macOS temporary
+/// folder (`/var/folders/...`) is too long, and the pool then shares one folder in `/tmp`.
+fn scratch() -> tempfile::TempDir {
+    tempfile::Builder::new().prefix("cpl").tempdir_in("/tmp").unwrap()
+}
+
 fn pool_socket_dir(home: &Path) -> PathBuf {
     home.join("run").join("codex-pool")
 }
@@ -174,7 +181,7 @@ fn runs(pid: i64) -> bool {
 
 #[test]
 fn chats_share_one_server_unsubscribe_on_idle_and_resume_warm() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -261,7 +268,7 @@ fn chats_share_one_server_unsubscribe_on_idle_and_resume_warm() {
 #[test]
 fn chats_of_different_hosts_and_workspaces_share_a_server_that_carries_neither() {
     use std::os::unix::process::ExitStatusExt as _;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -358,7 +365,7 @@ fn chats_of_different_hosts_and_workspaces_share_a_server_that_carries_neither()
 
 #[test]
 fn another_login_gets_another_server() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -375,7 +382,7 @@ fn another_login_gets_another_server() {
 
 #[test]
 fn a_codex_that_cannot_listen_runs_the_chats_own() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -405,7 +412,7 @@ fn a_codex_that_cannot_listen_runs_the_chats_own() {
 
 #[test]
 fn a_server_killed_mid_turn_restarts_and_its_chats_rejoin() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -538,7 +545,7 @@ fn only_own(seen: &[Value], own: &str, who: &str) {
 /// another chat's thread.
 #[test]
 fn a_full_server_killed_mid_turn_is_rejoined_by_all_32_chats() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -640,7 +647,7 @@ fn a_full_server_killed_mid_turn_is_rejoined_by_all_32_chats() {
 /// thread.
 #[test]
 fn no_chat_gets_another_chats_events() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -694,7 +701,7 @@ fn no_chat_gets_another_chats_events() {
 
 #[test]
 fn past_32_chats_a_launch_gets_another_server() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -735,7 +742,7 @@ fn past_32_chats_a_launch_gets_another_server() {
 
 #[test]
 fn a_codex_before_0_154_keeps_an_app_server_per_chat() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
