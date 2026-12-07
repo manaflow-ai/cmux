@@ -52,6 +52,9 @@ scripts/ios-live/ios-live pair release         # free it; it goes back to the ti
   `axe_set`; plain AXe reads only the default set and found no slot's or pair's phone). The host builds it at the first
   use, or at `pair setup` and every `pair up`, under `~/ios-live/tools/axe-devset-VERSION-KEY/`. Taps are HID events
   to the simulator: no Simulator window, no focus taken on the host.
+- `pair setup` and every `pair up` set `"pressure_sim_runtimes": false` in the host's `~/.config/glaeda/disk-policy.json`
+  (host.sh `keep_pair_runtimes`). glaeda-disk's pressure pass deletes the runtimes no booted simulator uses on a host
+  no CI simulator job reaches, and it reads only the default device set, so it deleted the runtime under running pairs.
 - Setting up a pair is one command from a Mac with `gh`: `ios-live pair setup HOST/N`. It signs the host in (below)
   if it isn't yet, builds both apps at the tip and starts the agent. The first Mac build is cold, about 20 to 40 min
   on a fleet M4 Pro.

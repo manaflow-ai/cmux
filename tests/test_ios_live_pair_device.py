@@ -14,7 +14,10 @@ type) against a fake `xcrun` that keeps a device set in a JSON file, with listin
     or runtime again as the iPhone 17 Pro on the newest runtime; a phone that already is one is kept;
   - plain ensure_device (shot, tap, tree, the hold) keeps the phone as it is and deletes nothing;
   - tap X Y, tap --label TEXT, tree and type run the device-set AXe with AXE_DEVICE_SET = the slot's or pair's set
-    and devset.dylib inserted, on that set's phone.
+    and devset.dylib inserted, on that set's phone;
+  - keep_pair_runtimes (pair-up, pair-start) sets glaeda-disk's pressure_sim_runtimes false in the host's disk policy,
+    keeping its other keys: glaeda-disk's pressure pass deleted the runtime under running pairs (cmux29 2026-12-06, iOS
+    27.2 at 22:16Z and 27.0 at 00:41Z) because it reads only the default device set, where no pair phone is booted.
 """
 from __future__ import annotations
 
@@ -305,6 +308,62 @@ class AxeDeviceSet(Fixture):
         client = (ROOT / "scripts" / "ios-live" / "ios-live").read_text()
         self.assertIn('    tap) pair_need; [[ $# -gt 0 ]] || die "ios-live pair tap X Y | --label TEXT | --id ID"; '
                       'host_sh tap "$owner" "$@" ;;', client)
+
+
+class KeepPairRuntimes(unittest.TestCase):
+    """host.sh keep_pair_runtimes against a scratch HOME."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.policy = self.home / ".config" / "glaeda" / "disk-policy.json"
+
+    def run_fn(self):
+        source = fn(HOST_SH.read_text(), "keep_pair_runtimes")
+        return subprocess.run(["bash", "-c", source + "keep_pair_runtimes"], env=dict(os.environ, HOME=str(self.home)),
+                              capture_output=True, text=True, timeout=30)
+
+    def test_the_rule_goes_off_and_the_hosts_other_keys_stay(self):
+        self.policy.parent.mkdir(parents=True)
+        self.policy.write_text('{"low": "25%:50-200", "media_tour_warm_slots": 2}\n')
+        r = self.run_fn()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(self.policy.read_text()),
+                         {"low": "25%:50-200", "media_tour_warm_slots": 2, "pressure_sim_runtimes": False})
+        self.assertIn("pressure_sim_runtimes false", r.stderr)
+
+    def test_a_policy_that_has_it_off_is_not_rewritten(self):
+        self.policy.parent.mkdir(parents=True)
+        self.policy.write_text('{"pressure_sim_runtimes":false}')
+        r = self.run_fn()
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(self.policy.read_text(), '{"pressure_sim_runtimes":false}')
+
+    def test_a_host_with_glaeda_disk_and_no_policy_gets_one(self):
+        tool = self.home / ".local" / "bin" / "glaeda-disk"
+        tool.parent.mkdir(parents=True)
+        tool.write_text("#!/bin/sh\n")
+        tool.chmod(0o755)
+        self.assertEqual(self.run_fn().returncode, 0)
+        self.assertEqual(json.loads(self.policy.read_text()), {"pressure_sim_runtimes": False})
+
+    def test_a_host_without_glaeda_gets_nothing(self):
+        self.assertEqual(self.run_fn().returncode, 0)
+        self.assertFalse(self.policy.parent.exists())
+
+    def test_a_policy_that_is_not_json_is_left_as_it_is_and_said(self):
+        self.policy.parent.mkdir(parents=True)
+        self.policy.write_text("{not json")
+        r = self.run_fn()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("is not JSON", r.stderr)
+        self.assertEqual(self.policy.read_text(), "{not json")
+
+    def test_pair_up_and_pair_start_run_it(self):
+        text = HOST_SH.read_text()
+        self.assertIn("pick_xcode; ensure_xcodegen; keep_pair_runtimes || true\n    build_ffi; gen_project; build_app; "
+                      "ensure_device --model", text)
+        self.assertIn('[[ "$cmd" == pair-start ]] && { ensure_axe_set; keep_pair_runtimes || true; }', text)
 
 
 if __name__ == "__main__":

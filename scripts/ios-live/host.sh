@@ -594,6 +594,38 @@ ensure_axe_set() {
   fi
   [[ -x "$axe_set_dir/axe" ]] || die "no device-set AXe at $axe_set_dir"
 }
+# keep_pair_runtimes: glaeda-disk's pressure pass, on a mini no CI simulator job reaches (every pair host), deletes each
+# simulator runtime no booted simulator uses (its pressure_sim_runtimes rule), and it reads only the default device set:
+# a pair's phone, booted in the pair's own set, does not count. It deleted the runtime under running pairs, an hour
+# after each phone booted (cmux29 2026-12-06: iOS 27.2 at 22:16Z, 27.0 at 00:41Z; cmux27 three times on 12-06; cmux25
+# four runtimes on 12-04). This turns the rule off in the host's disk policy; its other rules still run.
+keep_pair_runtimes() {
+  local policy="$HOME/.config/glaeda/disk-policy.json"
+  [[ -f "$policy" || -x "$HOME/.local/bin/glaeda-disk" ]] || return 0
+  python3 -I - "$policy" <<'PY'
+import json, os, sys
+p = sys.argv[1]
+try:
+    with open(p) as f:
+        doc = json.load(f)
+except FileNotFoundError:
+    doc = {}
+except ValueError:
+    sys.exit("ios-live: %s is not JSON; pressure_sim_runtimes left as is" % p)
+if not isinstance(doc, dict):
+    sys.exit("ios-live: %s is not a JSON object; pressure_sim_runtimes left as is" % p)
+if doc.get("pressure_sim_runtimes") is False:
+    sys.exit(0)
+doc["pressure_sim_runtimes"] = False
+os.makedirs(os.path.dirname(p), exist_ok=True)
+with open(p + ".ios-live.tmp", "w") as f:
+    json.dump(doc, f, indent=2)
+    f.write("\n")
+os.replace(p + ".ios-live.tmp", p)
+print("ios-live: %s: pressure_sim_runtimes false (glaeda-disk keeps a pair phone's runtime under pressure)" % p,
+      file=sys.stderr)
+PY
+}
 # axe_set AXE_ARGS...: AXe against this slot's or pair's phone (its own set), as `axe` takes them (tap, type, describe-ui).
 axe_set() {
   ensure_axe_set
@@ -2549,7 +2581,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     [[ -z "$holder" || "$holder" == "$owner" ]] || die "pair $pair is held by $holder"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$drive_lock" ]]; then with_lock wait "$drive_lock" bash "$self" pair-up "$@"; fi
     t0=$(now_ms); tag="$(pair_tag "$pair")"
-    base="$(checkout "$ref" "$patch")"; pick_xcode; ensure_xcodegen
+    base="$(checkout "$ref" "$patch")"; pick_xcode; ensure_xcodegen; keep_pair_runtimes || true
     build_ffi; gen_project; build_app; ensure_device --model; t1=$(now_ms)
     (ensure_axe_set) || echo "ios-live: the device-set AXe is missing; pair tap/tree/type build it at first use" >&2
     state_set base="$base" patch="${patch:+$(shasum -a 256 "$patch" | cut -c1-12)}" owner="$owner" udid="$udid" \
@@ -2705,7 +2737,7 @@ sys.exit(3)' "$root/reserved.json" "$owner" "$base_root/leases.jsonl" "pair/$pai
     # start it at the tip whatever it runs now (`ios-live pair setup`). Both detached (pair-up ios-live-pair-keeper): a
     # cold pair-up (both apps, the cmux-tui client) runs past reach's 1800 s command bound (2026-12-01, three hosts).
     [[ -n "$pair" ]] || die "$cmd needs IOS_LIVE_PAIR"
-    [[ "$cmd" == pair-start ]] && ensure_axe_set  # setup leaves the host with every tool a pair's commands use
+    [[ "$cmd" == pair-start ]] && { ensure_axe_set; keep_pair_runtimes || true; }  # setup leaves the host with every tool a pair's commands use
     [[ "$cmd" == pair-reset ]] && [[ "$(state_get patch)" == "" || "$(state_get patch)" == none ]] && [[ "$(state_get base)" == "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]] \
       && { echo "pair $pair: already at the tip"; exit 0; }
     mkdir -p "$root/logs"

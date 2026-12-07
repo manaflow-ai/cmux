@@ -259,7 +259,7 @@ class Axe(unittest.TestCase):
     def test_axe_is_ensured_by_setup_and_every_command_that_uses_it(self):
         text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
         self.assertRegex(text, r"axe_sha256=[0-9a-f]{64}")
-        self.assertIn('[[ "$cmd" == pair-start ]] && ensure_axe_set', text)
+        self.assertIn('[[ "$cmd" == pair-start ]] && { ensure_axe_set; keep_pair_runtimes || true; }', text)
         self.assertIn("ensure_device --model; t1=$(now_ms)\n    (ensure_axe_set) ||", text)
         for cmd in ('    ensure_device; axe_set tap --udid "$udid" "$@" ;;', "  type) ensure_device; axe_set type",
                     "    ensure_device; axe_set describe-ui"):
