@@ -545,8 +545,9 @@ try:
         dump("1-login")
         # The region picker ("bitwarden.com"), then Self-hosted, then the server URL.
         tap("Accessing", "bitwarden.com", "region")
-        seen["region_menu"] = bool(wait(lambda: ax("has", "Self-hosted"), 10))
-        tap("Accessing", "Self-hosted", "self_hosted")
+        # The menu item reads "self-hosted" (lower case in Bitwarden 2026.11), the dialog after it "Self-hosted".
+        seen["region_menu"] = bool(wait(lambda: ax("has", "elf-hosted"), 10))
+        tap("", "elf-hosted", "self_hosted")
         wait(lambda: ax("has", "Server URL"), 10)
         dump("2-server")
         enter("", "Server URL", opts.bitwarden_server, "server_url")
