@@ -494,13 +494,15 @@ body {
   position: relative;
 }
 
+/* The shared task checkbox (markdown-task-checkbox.css) in the bullet's place, centered on the
+   item's first line at any text size; the check takes the on-accent ink, as in agent replies. */
 .md-prose li[data-item-type="task"] .cmux-markdown-checkbox {
   position: absolute;
   left: -1.4em;
-  top: 0.3em;
+  top: var(--cmux-markdown-checkbox-top);
   --cmux-markdown-checkbox-secondary: var(--cmux-md-muted-color);
   --cmux-markdown-checkbox-accent: var(--cmux-md-task-checked-color);
-  --cmux-markdown-checkbox-ink: var(--cmux-surface-solid, Canvas);
+  --cmux-markdown-checkbox-ink: var(--cmux-on-accent, var(--cmux-surface-solid, Canvas));
 }
 
 .md-prose hr {
