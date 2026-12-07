@@ -178,6 +178,9 @@ key = "cmux.acpmux.addedGitHubRepos.v1"
 key = "cmux.acpmux.anchoredList"
 
 [[storage_key]]
+key = "cmux.acpmux.tanstackVirtual"
+
+[[storage_key]]
 key = "cmux.acpmux.backgroundFocus"
 
 [[storage_key]]
@@ -188,6 +191,9 @@ key = "cmux.acpmux.cloud.signedIn"
 
 [[storage_key]]
 key = "cmux.acpmux.cloudLastPick"
+
+[[storage_key]]
+key = "cmux.acpmux.cloudIncluded.last"
 
 [[storage_key]]
 key = "cmux.acpmux.composer-draft."
@@ -266,6 +272,9 @@ key = "cmux.acpmux.resolvedAliases"
 
 [[storage_key]]
 key = "cmux.acpmux.resolvedDefaults"
+
+[[storage_key]]
+key = "cmux.acpmux.responseAnnotationDrafts.v1"
 
 [[storage_key]]
 key = "cmux.acpmux.startModes.v1"
@@ -377,7 +386,13 @@ key = "cmux.cloudEnvironment.recent"
 retired = "the Cloud Environment chip and its per-folder recent list were removed (behind the off-by-default CLOUD_ENVIRONMENTS_ENABLED flag); a Cloud chat runs on Auto, and the account still lists every environment"
 
 [[storage_key]]
+key = "cmux.cloudIncluded.zdrHint.closed"
+
+[[storage_key]]
 key = "cmux.cloudStart.keys"
+
+[[storage_key]]
+key = "cmux.cloudV2.lastModel"
 
 [[storage_key]]
 key = "cmux.composer.copy.v1"

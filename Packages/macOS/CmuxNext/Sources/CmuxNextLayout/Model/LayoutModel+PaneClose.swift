@@ -26,26 +26,20 @@ extension LayoutModel {
     /// - Returns: The pending close, for ``settlePaneClose(_:)`` or ``cancelPaneClose(_:)``; nil when
     ///   the pane is not shown, is zoomed, or nothing stays to take its space.
     public func showPaneClose(_ pane: PaneID) -> PendingPaneClose? {
-        if let existing = paneCloses[pane], existing.handedOff {
-            let close = PendingPaneClose(pane: pane, successor: nil, transaction: .make())
-            paneCloses[pane]?.transaction = close.transaction
-            paneCloses[pane]?.settled = false
-            paneCloses[pane]?.handedOff = false
-            closeFocus.rekeyClosed(from: existing.transaction, to: close)
-            return close
-        }
+        if let existing = paneCloses[pane], existing.handedOff { return LayoutSizingBatch.handOffClose(pane, existing: existing, in: self) }
         struct Request: Encodable { var pane: PaneID, layout: ScreenLayout, sizing: PaneCloseReply.Sizing }
         guard let screen = closableScreen(pane),
               let shown = PaneCloseReply.call("pane_close_show", Request(pane: pane, layout: screen.layout, sizing: closeSizing))?.shown
         else { return nil }
         let close = PendingPaneClose(pane: pane, successor: shown.successor, transaction: .make())
         paneCloseSequence += 1
-        paneCloses[pane] = PaneCloseHold(transaction: close.transaction, sequence: paneCloseSequence)
+        let affectedSplits = Set(shown.splits), affectedColumns = Set(shown.columns)
+        paneCloses[pane] = PaneCloseHold(transaction: close.transaction, sequence: paneCloseSequence, splits: affectedSplits, columns: affectedColumns)
         // The sizes this close leaves supersede sent sizes the daemon has not acknowledged yet for the
         // same splits and columns (an earlier close's flush): those apply after the closes in `overlaid`
         // and would hold the chain at the older sizes until their reply. Rust names them under the sizing.
-        supersedeSentRatios(Set(shown.splits))
-        supersedeSentWidths(Set(shown.columns))
+        supersedeSentRatios(affectedSplits.union(LayoutSizingBatch.pendingSplitSizingSplits(containing: pane, in: self)))
+        supersedeSentWidths(affectedColumns)
         showOverlaid()
         if focusedPane == pane, let successor = close.successor { focus(successor, notify: false) }
         return close
@@ -159,13 +153,12 @@ extension LayoutModel {
     /// Sends landed close sizes of screens with no close pending, once; drops matching or gone splits/columns.
     func flushLandedCloseSizes() {
         struct Request: Encodable { var screens: [ScreenLayout], closing: [PaneID], landed: LandedCloseSizes }
-        guard !landedCloseSizes.isEmpty else { return }
+        guard !atomicCloseSizing, !landedCloseSizes.isEmpty else { return }
         let request = Request(screens: daemonScreens.map(\.layout), closing: Array(paneCloses.keys), landed: landedCloseSizes)
         guard let flush = PaneCloseReply.call("pane_close_flush", request) else { return }
         landedCloseSizes = flush.landed ?? LandedCloseSizes()
         closeSizingDepth += 1; defer { closeSizingDepth -= 1 }
-        for change in flush.ratios ?? [] { setSplitRatio(change.split, ratio: change.ratio, transaction: .make(), phase: .ended) }
-        for resize in flush.widths ?? [] { setColumnWidth(resize.column, width: resize.width, transaction: .make(), phase: .ended) }
+        LayoutSizingBatch.send(ratios: flush.ratios ?? [], widths: flush.widths ?? [], transaction: nil, in: self)
     }
 
     /// Sends even/fit-screen close sizing intents for un-shown pure closes (no panes added on that screen).
@@ -180,8 +173,7 @@ extension LayoutModel {
         let request = Request(old: old.map(PaneCloseReply.Screen.init), new: new.map(PaneCloseReply.Screen.init), landed: Array(landed), sizing: sizing)
         guard let sizes = PaneCloseReply.call("pane_close_sizing", request) else { return }
         closeSizingDepth += 1; defer { closeSizingDepth -= 1 }
-        applySplitSizing(sizes.ratios ?? [])
-        for resize in sizes.widths ?? [] { setColumnWidth(resize.column, width: resize.width, transaction: .make(), phase: .ended) }
+        LayoutSizingBatch.send(ratios: sizes.ratios ?? [], widths: sizes.widths ?? [], transaction: nil, in: self)
     }
 
     /// `layout` without `pane`, or nil when `pane` is the screen's last pane.
@@ -200,4 +192,7 @@ struct PaneCloseHold {
     var settled = false
     /// Handed off by `TabCloseGuard` to the proceeding `showPaneClose(_:)` call without restoring the pane.
     var handedOff = false
+    /// Splits and columns affected by this close, preserved across handoff so superseded overrides still drop.
+    var splits: Set<SplitID> = []
+    var columns: Set<ColumnID> = []
 }

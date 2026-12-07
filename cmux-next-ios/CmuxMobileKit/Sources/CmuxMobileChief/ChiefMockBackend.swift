@@ -38,6 +38,16 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
     }
 
     let sleep: Sleep
+
+    /// The engine the mock Chief reports (``ChiefSession/aiProviders``): the harness a launch names
+    /// (`-cmuxMobile.chief.mockHarness codex`), else Claude Code, Chief's default; `none`: no report,
+    /// as before the phone read a Mac's engine. ChiefAIConsentProviderUITests films the question per engine.
+    static var engineReport: ChiefEngineReport? {
+        let harness = UserDefaults.standard.string(forKey: "cmuxMobile.chief.mockHarness") ?? "claude"
+        guard harness != "none" else { return nil }
+        return ChiefEngineReport(engine: .init(harness: harness))
+    }
+
     /// The seeded transcript's last message asks to allow a command.
     public let questionFeed = ChiefQuestionFeed()
 

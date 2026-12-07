@@ -3708,7 +3708,6 @@ inputs = [
   "cmux-tui/crates/acpmux/src/placement/*",
   "cmux-tui/crates/acpmux/src/pricing/*",
   "cmux-tui/crates/acpmux/src/protocol/*",
-  "cmux-tui/crates/acpmux/src/review_brief_fixtures/*",
   "cmux-tui/crates/acpmux/src/rows/*",
   "cmux-tui/crates/acpmux/src/server/*",
   "cmux-tui/crates/acpmux/src/server/pull_request_actions/*",
@@ -3755,7 +3754,6 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/durable_watch_lifecycle/*",
   "cmux-tui/crates/acpmux/tests/fixtures/*",
   "cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/prompt_coach/*",
   "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-long/*",
   "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-long/events/*",
   "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-short/*",
@@ -3897,6 +3895,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/shell_integration/prompt_redraw_tests/*",
   "cmux-tui/crates/cmux-tui-core/src/shell_runs/*",
   "cmux-tui/crates/cmux-tui-core/src/state/*",
+  "cmux-tui/crates/cmux-tui-core/src/state/closed_pane_chain/*",
   "cmux-tui/crates/cmux-tui-core/src/state/project_sources/*",
   "cmux-tui/crates/cmux-tui-core/src/state/router/*",
   "cmux-tui/crates/cmux-tui-core/src/state/values/*",
@@ -3981,6 +3980,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/build_adopt/*",
   "cmux-tui/crates/cmux-tui/src/carrier/*",
   "cmux-tui/crates/cmux-tui/src/cli/*",
+  "cmux-tui/crates/cmux-tui/src/cli/stress_mock/*",
   "cmux-tui/crates/cmux-tui/src/cli/agent_config/*",
   "cmux-tui/crates/cmux-tui/src/cli/agent_names/*",
   "cmux-tui/crates/cmux-tui/src/cli/agent_start/*",
@@ -4094,6 +4094,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/setup/repo/*",
   "cmux-tui/crates/cmux-tui/src/cli/start_stages/*",
   "cmux-tui/crates/cmux-tui/src/cli/status/*",
+  "cmux-tui/crates/cmux-tui/src/cli/stress_mock/*",
   "cmux-tui/crates/cmux-tui/src/cli/terminal_talk/*",
   "cmux-tui/crates/cmux-tui/src/cli/tests/*",
   "cmux-tui/crates/cmux-tui/src/cli/theme_file/*",
@@ -4935,7 +4936,9 @@ inputs = [
   "Packages/Shared/CmuxGhosttyKit/**",
   "Packages/Shared/CmuxHomeCore/**",
   "Packages/Shared/CmuxScreenKit/**",
+  "Packages/Shared/CmuxSentryTelemetry/**",
   "Packages/Shared/CmuxSpinner/**",
+  "Packages/Shared/CmuxTelemetryUplink/**",
   "Packages/Shared/CmuxTheme/**",
   "Packages/Shared/CmuxVNC/**",
   "Packages/Shared/CmuxVNCWebRTC/**",
@@ -4964,12 +4967,17 @@ inputs = [
   # `scripts/ci/ios_app_package_paths.py --rust` prints them, --check holds them exact): a shared cmux-tui crate
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
+  "cmux-tui/crates/cmux-action-catalog/**",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
   "cmux-tui/crates/cmux-braid-class/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
   "cmux-tui/crates/cmux-egress/**",
   "cmux-tui/crates/cmux-felt/**",
+  "cmux-tui/crates/cmux-focus-core/**",
+  "cmux-tui/crates/cmux-layout-reducer/**",
+  "cmux-tui/crates/cmux-mobile-workspaces-list/**",
+  "cmux-tui/crates/cmux-motion/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-ffi/**",
   "cmux-tui/crates/cmux-rd-proto/**",
@@ -5067,7 +5075,9 @@ inputs = [
   "Packages/Shared/CmuxGhosttyKit/**",
   "Packages/Shared/CmuxHomeCore/**",
   "Packages/Shared/CmuxScreenKit/**",
+  "Packages/Shared/CmuxSentryTelemetry/**",
   "Packages/Shared/CmuxSpinner/**",
+  "Packages/Shared/CmuxTelemetryUplink/**",
   "Packages/Shared/CmuxTheme/**",
   "Packages/Shared/CmuxVNC/**",
   "Packages/Shared/CmuxVNCWebRTC/**",
@@ -5086,6 +5096,8 @@ inputs = [
   "scripts/ci/fleet_ios_build.py",
   "scripts/ci/ios_macos_leg.py",
   "scripts/ci/ios_sim_udid.py",
+  # The measured tests' run of their own after the rest (T43).
+  "scripts/ci/ios_kit_measured_alone.py",
   "scripts/ci/ios-sim-pool.sh",
   # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
   "scripts/ci/ios_sim_public.py",
@@ -5100,12 +5112,17 @@ inputs = [
   # `scripts/ci/ios_app_package_paths.py --rust` prints them, --check holds them exact): a shared cmux-tui crate
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
+  "cmux-tui/crates/cmux-action-catalog/**",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
   "cmux-tui/crates/cmux-braid-class/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
   "cmux-tui/crates/cmux-egress/**",
   "cmux-tui/crates/cmux-felt/**",
+  "cmux-tui/crates/cmux-focus-core/**",
+  "cmux-tui/crates/cmux-layout-reducer/**",
+  "cmux-tui/crates/cmux-mobile-workspaces-list/**",
+  "cmux-tui/crates/cmux-motion/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-ffi/**",
   "cmux-tui/crates/cmux-rd-proto/**",
@@ -5213,6 +5230,16 @@ for root in json.load(sys.stdin).get("testNodes", []):
     walk(root, [root.get("name", "")])
 print("iOS simulator test cases:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 ' || echo "::warning::could not read the result bundle"
+# The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone: beside the other
+# @MainActor suites their frames measured those suites' work too (T43). Same products, no build.
+measured=0
+(cd cmux-next-ios/CmuxMobileKit && python3 -I ../../scripts/ci/ios_kit_measured_alone.py run \
+  --result "${RUNNER_TEMP:-$CI_TOOLS}/ios-sim-measured.xcresult" --timeout 600 --summary "${GITHUB_STEP_SUMMARY:-/dev/null}" \
+  -skip-testing:CmuxMobileInstantPerfTests -- \
+  xcodebuild test-without-building -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+  -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
+  CODE_SIGNING_ALLOWED=NO -quiet) || measured=$?
+(( sim )) || sim=$measured
 if [[ "$mode" == shadow && -f "$pool_dir/submitted" ]]; then
   # Advisory: the pool started before the swift tests, so a short wait is enough; its verdict never fails the step.
   pool="$(CMUX_IOS_SIM_POOL_DIR="$pool_dir" CMUX_IOS_SIM_POOL_WAIT=300 bash scripts/ci/ios-sim-pool.sh collect 2>/dev/null)"

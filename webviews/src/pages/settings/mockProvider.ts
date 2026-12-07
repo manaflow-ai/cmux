@@ -1484,7 +1484,7 @@ export class MockSettingsProvider {
   /** Settings > Accounts > Billing as `cmux billing usage --json` answers it (mockBilling.ts); null is a
    * host without the part (the switch off, signed out, or a failed read). */
   billing: BillingSummary | null = structuredClone(mockBilling.midUsage);
-  /** Settings > Cloud > Included models; null: this host has no such part (the section is hidden). */
+  /** Settings > Models > Included models; null: this host has no such part (the section is hidden). */
   inference: InferenceTiers | null = null;
   inferenceRefuses = false;
 
