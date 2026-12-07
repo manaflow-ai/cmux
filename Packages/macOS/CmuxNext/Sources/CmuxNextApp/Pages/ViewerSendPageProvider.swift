@@ -3,16 +3,18 @@ import CmuxNextAgentPane
 import CmuxNextPages
 import CmuxNextSettings
 
-/// The markdown viewer's send dock (Lucas, 2026-12-06: "that floating menu thingy so that we can use it
-/// to send to our chats/panes"): `cmux.markdown.sendTargets` answers the panes a Send can go to
-/// (`{targets: [{id, kind, name}], default}`, ``PaneSendTargets``), and `cmux.markdown.sendAll
-/// {target?, annotations}` sends the file's annotations there as one message. No gesture check: the
-/// comment editor's own send (`cmux.markdown.annotate` `send`) has none, and the page runs no document script.
+/// A viewer's send dock (the markdown and diff pages; Lucas, 2026-12-06: "that floating menu thingy so that
+/// we can use it to send to our chats/panes"): `<namespace>.sendTargets` answers the panes a Send can go to
+/// (`{targets: [{id, kind, name}], default}`, ``PaneSendTargets``), and `<namespace>.sendAll {target?,
+/// annotations}` sends the page's annotations there as one message. The page keeps its annotations until
+/// then: they never sit in a chat's draft. No gesture check: the page runs no document script.
 @MainActor
-final class MarkdownSendPageProvider: PageProvider {
+final class ViewerSendPageProvider: PageProvider {
     private weak var services: AppServices?
     private weak var relay: ViewerAnnotationRelay?
     private let key: String
+    /// The page's op namespace: `cmux.markdown`, `cmux.diff`.
+    private let namespace: String
     private let scope: @MainActor () -> ViewerAnnotationScope?
     private let owner: @MainActor () -> ViewerAnnotationOwner?
     /// The page's window, set once the page exists.
@@ -20,22 +22,23 @@ final class MarkdownSendPageProvider: PageProvider {
     /// The last list the page was given, by id: a send names one of them.
     private var offered: (byID: [String: PaneSendTarget], fallback: String) = ([:], PaneSendTargets.chief)
 
-    init(services: AppServices, relay: ViewerAnnotationRelay, key: String,
+    init(services: AppServices, relay: ViewerAnnotationRelay, namespace: String, key: String,
          scope: @escaping @MainActor () -> ViewerAnnotationScope?, owner: @escaping @MainActor () -> ViewerAnnotationOwner?) {
         self.services = services
         self.relay = relay
         self.key = key
+        self.namespace = namespace
         self.scope = scope
         self.owner = owner
     }
 
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         switch op {
-        case "cmux.markdown.sendTargets":
+        case namespace + ".sendTargets":
             let (targets, fallback) = offer()
             return ["targets": .array(targets.map { ["id": .string($0.id), "kind": .string($0.kind.rawValue), "name": .string($0.name)] }),
                     "default": .string(fallback)]
-        case "cmux.markdown.sendAll":
+        case namespace + ".sendAll":
             guard let shown = scope(), let services, let relay else { throw PageError(code: "notAllowed", message: "The page shows nothing to send") }
             guard let annotations = params["annotations"]?.arrayValue, !annotations.isEmpty,
                   annotations.count <= ViewerAnnotationRelay.maximumReported,
@@ -44,11 +47,11 @@ final class MarkdownSendPageProvider: PageProvider {
             }
             _ = offer()
             let id = params["target"]?.stringValue ?? offered.fallback
-            guard let target = offered.byID[id] else { throw PageError(code: "cmux.markdown.no_target", message: "That pane is gone") }
+            guard let target = offered.byID[id] else { throw PageError(code: namespace + ".no_target", message: "That pane is gone") }
             let ok: Bool
             switch target.kind {
             case .chat:
-                guard let view = target.view else { throw PageError(code: "cmux.markdown.no_target", message: "That chat is gone") }
+                guard let view = target.view else { throw PageError(code: namespace + ".no_target", message: "That chat is gone") }
                 ok = relay.send(annotations, scope: shown, to: view, session: target.session)
             case .terminal, .chief:
                 let ids = annotations.compactMap { ViewerAnnotationRelay.checkedId(of: ["op": "put", "annotation": $0], scope: shown) }
@@ -56,7 +59,7 @@ final class MarkdownSendPageProvider: PageProvider {
                 ok = await PaneSendTargets(services: services).deliverText(Self.plainText(annotations), to: target)
                 if ok { relay.drop(ids, scope: shown) }
             }
-            guard ok else { throw PageError(code: "cmux.markdown.send_failed", message: "The pane did not take it") }
+            guard ok else { throw PageError(code: namespace + ".send_failed", message: "The pane did not take it") }
             return .object([:])
         default:
             throw PageError.unknownOp(op)
@@ -80,7 +83,7 @@ final class MarkdownSendPageProvider: PageProvider {
     }
 
     /// The annotations as text for a terminal or Chief: per annotation its number, comment, quote and
-    /// lines. Control characters are dropped, so file text cannot end a terminal's paste.
+    /// lines (a file's, or a diff file's on its side). Control characters are dropped, so file text cannot end a terminal's paste.
     static func plainText(_ annotations: [JSONValue]) -> String {
         let path = annotations.first?["where"]?["path"]?.stringValue ?? "this file"
         var lines = ["Annotations on " + path + ":"]

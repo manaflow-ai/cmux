@@ -137,8 +137,10 @@
 .cv-send-dock__menu {
   min-width: calc(220 * var(--ui-px, 1px));
 }
+/* The hover fill itself (ui.css .ui-menu-item[data-highlighted]), so the row looks the same when
+   the pointer leaves the menu (Lucas, 2026-12-06: "lets keep it consistent here"). */
 .cv-send-dock__menu:not(:has([data-highlighted])) .cv-send-dock__current {
-  background: var(--ui-selected);
+  background: var(--ui-row);
 }
 .cv-send-dock__menu .ui-menu-icon {
   color: var(--ui-fg-2);
