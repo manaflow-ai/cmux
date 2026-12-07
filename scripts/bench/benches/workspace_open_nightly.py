@@ -28,7 +28,8 @@ class WorkspaceOpenNightly(Bench):
             raise BenchError("workspace-open-nightly needs --build nightly or a numeric --arg build_version=VERSION")
         args = [f"build={build}"]
         args.extend(f"{key}={ctx.args[key]}" for key in ("pairs", "rows", "timeout") if key in ctx.args)
-        result = ctx.fleet_step(self.harness, args, ARTIFACT, display=True, timeout=3600)
+        result = ctx.fleet_step(self.harness, args, ARTIFACT, step_class="isolated", display=True,
+                                measurement=False, timeout=3600)
         if result.exit_code or result.artifact_path is None:
             raise BenchError(f"workspace-open-nightly: fleet job {result.job_id} left no report: {result.log_path}")
         self.ingest(ctx, result.artifact_path)
