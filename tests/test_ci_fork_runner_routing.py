@@ -193,7 +193,7 @@ PR_CONTROL_JIT_LINE = re.compile(
 # literal (OWNED_EPHEMERAL_LABELS, checked where it is used), and no variable.
 LITERAL_EPHEMERAL_LINE = re.compile(
     r"^\s*runs-on:\s*" + re.escape("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ")
-    + r"'(blacksmith-\d+vcpu-ubuntu-2404|cmux-linux-\d+vcpu|cmux-gcp-[a-z-]+-jit-x64)' \}\}\s*(?:#.*)?$")
+    + r"'(blacksmith-\d+vcpu-ubuntu-2404|cmux-gcp-[a-z-]+-jit-x64)' \}\}\s*(?:#.*)?$")
 # Merge-gating checks: a ruleset requires them, so they must not depend on one runner provider.
 TRUSTED_RUNNER_JOBS = (
     ("backend-migrations.yml", "plan"),
@@ -290,8 +290,6 @@ OWNED_EPHEMERAL_LABELS = frozenset({
     # The required merge gates' label (GATE_JIT_LABEL): the same one-job JIT VMs, which backend-migrations' trusted
     # jobs now name as a literal.
     "cmux-gcp-gate-jit-x64",
-    # The size-tier labels (RFD 0106): one owned one-job runner per job, 4 GiB per vCPU.
-    "cmux-linux-2vcpu", "cmux-linux-4vcpu", "cmux-linux-8vcpu", "cmux-linux-16vcpu", "cmux-linux-32vcpu",
 })
 # Values the selector test tries for LINUX_RUNNER: owned and hosted labels, case and list forms.
 ADVERSARIAL_VARIABLE_VALUES = (
@@ -422,7 +420,7 @@ def runner_label_errors(runs_on: str) -> list[str]:
         return []
     expression = re.fullmatch(r"\$\{\{(.*)\}\}", runs_on.strip(), re.DOTALL)
     if expression is None:
-        if (re.fullmatch(r"blacksmith-[a-z0-9-]+|cmux-linux-(?:2|4|8|16|32)vcpu", runs_on) or HOSTED_LITERAL_LABEL.fullmatch(runs_on)
+        if (re.fullmatch(r"blacksmith-[a-z0-9-]+", runs_on) or HOSTED_LITERAL_LABEL.fullmatch(runs_on)
                 or runs_on in OWNED_EPHEMERAL_LABELS):
             return []  # One fixed ephemeral label: a Blacksmith VM, a GitHub-hosted one or a one-job JIT VM of ours.
         return [f"{runs_on!r} is not an ephemeral label"]
@@ -430,8 +428,7 @@ def runner_label_errors(runs_on: str) -> list[str]:
         chain = _alternatives(parse_expression(expression.group(1)))
     except ExpressionSyntaxError as error:
         return [f"cannot parse {runs_on!r}: {error}"]
-    # The size-tier labels (RFD 0106) are one-job runners too.
-    blacksmith = re.compile(r"blacksmith-[a-z0-9-]+|cmux-linux-(?:2|4|8|16|32)vcpu", re.IGNORECASE)
+    blacksmith = re.compile(r"blacksmith-[a-z0-9-]+", re.IGNORECASE)
     errors: list[str] = []
     for index, operand in enumerate(chain):
         conditions, result = (operand[1][:-1], operand[1][-1]) if operand[0] == "and" else ([], operand)
@@ -1771,8 +1768,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             if (workflow, job) in APP_KEY_RUNNER_EXCEPTIONS:
                 continue
             bounded += BOUNDED_LINUX_SELECTOR in runs_on or ("vars." not in runs_on
-                                                             and runs_on.endswith((BOUNDED_LINUX_FROZEN,
-                                                                                   "'cmux-linux-4vcpu' }}")))
+                                                             and runs_on.endswith(BOUNDED_LINUX_FROZEN))
             with self.subTest(workflow=workflow, job=job):
                 self.assertEqual(runner_label_errors(runs_on), [], f"{workflow}:{job} holds an App key")
         self.assertGreater(bounded, 0)
@@ -1856,7 +1852,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 if "vars." not in runs_on[key]:
                     # The queue workflows' frozen form is their reserved label (CI_QUEUE_RESERVED was on); a
                     # secret-bearing job's is the secret one-job JIT label (tests/test_ci_secret_jobs_secret_jit.py).
-                    self.assertTrue(runs_on[key].endswith((BOUNDED_LINUX_FROZEN, "'cmux-linux-4vcpu' }}", "'cmux-gcp-queue-jit-x64' }}",
+                    self.assertTrue(runs_on[key].endswith((BOUNDED_LINUX_FROZEN, "'cmux-gcp-queue-jit-x64' }}",
                                                            "'cmux-gcp-secret-jit-x64' }}")),
                                     runs_on[key])
                     continue
