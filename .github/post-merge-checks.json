@@ -431,6 +431,26 @@
     "cmux-patch-bundle.yml": {
       "kind": "publish",
       "why": "signs and publishes the patch bundles hosts apply (RFD 0224 phase 5)"
+    },
+    "cloud-move-matrix.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only signed-in Cloud move matrix (#74997), so a dispatch of it does not answer 404; its job skips a push"
+    },
+    "cmux-next-objc-probe-heal.yml": {
+      "kind": "publish",
+      "why": "a bot: on a base push whose objc selector check says probe needed, a fleet Mac probes and the cmux bot opens the table pull request (#73797); the check itself runs on pull requests"
+    },
+    "kache-store.yml": {
+      "kind": "publish",
+      "why": "provisions the kache compile cache R2 bucket and its tokens (#75430); a push only reads the bucket's state"
+    },
+    "nightly-golden-compile.yml": {
+      "kind": "check",
+      "why": "the Release compile on the nightly's own Xcode of each base push, which records nightly-golden/compile and moves refs/golden/compile so the promote takes only a commit that compiles (#74202); a pull request's compile runs in its own pipeline"
+    },
+    "publish-extension-examples.yml": {
+      "kind": "publish",
+      "why": "publishes the built example extensions to the extension-examples branch so their folder links install"
     }
   }
 }

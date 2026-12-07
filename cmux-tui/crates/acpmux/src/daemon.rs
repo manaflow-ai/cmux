@@ -1666,6 +1666,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         unix_accept.abort();
         hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
         crate::vault::egress::stop_accepting();
+        crate::mcp_gateway::stop_accepting();
         tracing::info!("listeners handed over: stopped accepting; the next daemon serves them");
     } else if hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst)
         && !listener_keeper::hold_for_next(&home()).is_empty()
@@ -1900,8 +1901,11 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             handoff::signalled();
         }
     }
-    // The carrier's registration last, as when the start held it to the end.
-    crate::server::machine_enroll::stop_carrier(&hub);
+    // The carrier's registration last, as when the start held it to the end. A hand-over's
+    // serves on past the lock's release, until the next daemon's replaces it (below).
+    if !crate::server::machine_enroll::carrier_handing_over(&hub) {
+        crate::server::machine_enroll::stop_carrier(&hub);
+    }
     // Usage counts are written some time after they are made, so an idle
     // daemon never wakes for them; the last ones are written here.
     let _ = tokio::time::timeout(
@@ -1934,6 +1938,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     } else {
         tracing::info!("{phases}");
     }
+    // The lock is free: the next daemon starts, and its carrier's registration replaces this one's.
+    crate::server::machine_enroll::end_carrier_handover(&hub).await;
     tracing::info!("stopped");
     Ok(())
 }
@@ -2079,21 +2085,9 @@ mod home_is_accounts_tests {
     }
 }
 
-/// v2's handle for `config`: none while `acpmux.v2` is empty. It holds a chat registry only when
-/// the daemon writes books: `books` in the set and a store on disk (a store in memory makes no
-/// registry and no books).
-pub(crate) fn v2_handle(config: &Config) -> Option<std::sync::Arc<acpmux_core::life::V2>> {
-    if config.acpmux_v2.is_empty() {
-        return None;
-    }
-    let (hub, writer) = acpmux_core::hub::Hub::new(acpmux_book::index::SummaryIndex::new());
-    let surfaces: std::collections::HashSet<String> =
-        config.acpmux_v2.enabled().into_iter().map(str::to_owned).collect();
-    let books = surfaces.contains("books") && config.store.mode != crate::config::StoreMode::Memory;
-    let v2 = acpmux_core::life::V2::with_surfaces(hub, writer, surfaces);
-    let v2 = if books { v2.with_registry(acpmux_core::registry::Registry::new()) } else { v2 };
-    Some(std::sync::Arc::new(v2))
-}
+#[path = "daemon/v2_handle.rs"]
+mod v2_handle;
+pub(crate) use v2_handle::v2_handle;
 
 #[cfg(test)]
 mod keeps_chats_tests;
