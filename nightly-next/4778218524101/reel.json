@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "build": "4778218524101",
+  "notes": "notes/4778218524101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76176,
+      "title": "Agent chat: a remote chat's view answer reaches the page (readThrough, lastReturn)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76390,
+      "title": "fix(next): Cloud plan gate and cloud-limit Settings links open in a Chromium chat",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76390/hv-0456e7dca144-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76220,
+      "title": "Cloud options: Environment variables opens Settings > Projects & Setup through the app",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76392,
+      "title": "fix(acpmux): auto mode keeps bash calls as asked, soft errors end as the reply",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    }
+  ]
+}
