@@ -33,27 +33,16 @@ import Observation
         if model.profileAvatar != first.avatar { model.profileAvatar = first.avatar }
         // task-owner: ends with the model (the window's sidebar); event-driven (Observation)
         Task { [weak model] in
-            // The tracked read only reads; the picture's fetch starts in the body, outside it.
             for await shown in ObservationStream({ [weak model] in control.shown(workspace: model?.activeWorkspaceID?.rawValue) }) {
                 guard let model else { return }
-                AccountAvatarImages.shared.load(shown.picture)
+                AccountAvatarImages.shared.load(shown.picture) // the fetch starts here, outside the tracked read
                 if model.profileAvatar != shown.avatar { model.profileAvatar = shown.avatar }
             }
         }
     }
 
-    /// What the control shows and the account picture it needs, read without side effects: the observation above
-    /// reads it per change. The workspace's browser profile is read from that workspace's cells (the stores' indexes,
-    /// its personal choices), so a workspace made, closed, reordered or pinned elsewhere wakes no window's control.
-    struct Shown: Sendable, Equatable {
-        var avatar: SidebarAvatar
-        var picture: String?
-    }
-
-    func shown(workspace: String?) -> Shown {
-        let auth = services.cloud.auth
-        return Shown(avatar: Self.avatar(profile: avatar(workspace: workspace), account: SidebarAccount(auth)),
-                     picture: auth.user?.profileImageURL)
+    func shown(workspace: String?) -> (avatar: SidebarAvatar, picture: String?) {
+        (Self.avatar(profile: avatar(workspace: workspace), account: SidebarAccount(services.cloud.auth)), services.cloud.auth.user?.profileImageURL)
     }
 
     func avatar(workspace: String?) -> SidebarAvatar {
@@ -68,16 +57,10 @@ import Observation
         account?.avatar ?? profile
     }
 
-    /// The signed-in user, starting their picture's fetch.
-    private var account: SidebarAccount? {
-        AccountAvatarImages.shared.load(services.cloud.auth.user?.profileImageURL)
-        return SidebarAccount(services.cloud.auth)
-    }
-
     func menu(workspace: String?) -> NSMenu {
         let avatar = avatar(workspace: workspace)
         let menu = ProfileMenuBuilder(registry: services.registry).make(profile: ProfileMenuProfile(name: avatar.name), avatar: avatar.image(diameter: Double(Metrics.smallIconSize)))
-        SidebarAccount.addRows(to: menu, account: account, registry: services.registry, backend: services.cloud.configuration.backendLabel, accountFirst: services.settings?.snapshot.sidebarSections.profileMenuStyle == .account)
+        SidebarAccount.addRows(to: menu, account: SidebarAccount(services.cloud.auth), registry: services.registry, backend: services.cloud.configuration.backendLabel, accountFirst: services.settings?.snapshot.sidebarSections.profileMenuStyle == .account)
         return menu
     }
 }

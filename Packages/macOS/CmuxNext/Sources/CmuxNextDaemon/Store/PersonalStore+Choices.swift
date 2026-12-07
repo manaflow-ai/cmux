@@ -36,7 +36,7 @@ public struct PersonalWorkspaceChoices: Sendable, Hashable {
 extension PersonalStore {
     /// Workspace `key` of `session`'s choices; observes that workspace's cell only.
     public func choices(session: String, key: String) -> PersonalWorkspaceChoices? {
-        choiceCells[PersonalWorkspaceAddress(session: session, key: key)]
+        choiceCells.value(of: PersonalWorkspaceAddress(session: session, key: key))
     }
 
     /// The list was set: each workspace's cell takes its row's choices (the first row of a key wins, as

@@ -161,15 +161,9 @@ final class MachineRegistry {
         return firstRemote { $0.store.workspace(id: id) != nil }.flatMap { daemon in daemon.store.workspace(id: id).map { ($0, daemon) } }
     }
 
-    /// ``workspace(id:)`` for an observer of ONE workspace (a tab item, a window's profile control): a listed workspace
-    /// answers from the stores' indexes and reads no store's `workspaces`, so a workspace made or closed elsewhere wakes
-    /// no such observer. Only while no store lists `id` does it read the lists, so a tracked caller hears it come.
+    /// ``workspace(id:)`` for an observer of one workspace: a listed one comes from the indexes (no store's list is read).
     func workspace(observingID id: String) -> (WorkspaceModel, DaemonService)? {
-        if let workspace = local.store.workspace(indexedID: id) { return (workspace, local) }
-        if let daemon = firstRemote(where: { $0.store.workspace(indexedID: id) != nil }), let workspace = daemon.store.workspace(indexedID: id) {
-            return (workspace, daemon)
-        }
-        return workspace(id: id)
+        (local.store.workspace(indexedID: id) != nil ? local : firstRemote { $0.store.workspace(indexedID: id) != nil }).flatMap { d in d.store.workspace(indexedID: id).map { ($0, d) } } ?? workspace(id: id)
     }
 
     /// The daemon holding pane `pane` (by identity): this Mac's by one index lookup, else a remote's (``firstRemote(where:)``).

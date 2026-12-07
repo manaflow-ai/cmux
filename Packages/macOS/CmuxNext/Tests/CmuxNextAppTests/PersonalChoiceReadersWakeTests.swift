@@ -92,8 +92,8 @@ struct PersonalChoiceReadersWakeTests {
         let coordinator = services.themes
         let shown = Array(store.workspaces.prefix(tabItems))
         var now: [(String, @MainActor () -> Void)] = [("theme", {
-            _ = ThemeCoordinator.themeInputs(store, terminalThemes: coordinator.terminalThemes, workspaceBackgrounds: coordinator.workspaceBackgrounds,
-                                             workspaceOpacities: coordinator.workspaceOpacities, appearanceScopes: coordinator.appearanceScopes)
+            _ = ThemeCoordinator.themeInputs(store, coordinator.terminalThemes, coordinator.workspaceBackgrounds,
+                                             coordinator.workspaceOpacities, coordinator.appearanceScopes)
         })]
         var old: [(String, @MainActor () -> Void)] = [("theme", { _ = store.personal.workspaces.map(\.theme) })]
         for workspace in shown {
@@ -196,14 +196,14 @@ struct PersonalChoiceReadersWakeTests {
         let themes = services.themes
         let id = store.workspaces[2].id
         themes.pending[.workspace(id)] = .some("Nord")
-        #expect(themes.workspaceTheme(id) == "Nord")
+        #expect(themes.theme(.workspace(id)) == "Nord")
         store.applyPersonal(Self.personal(revision: 2, rows: Self.rows(20) { if $0.workspaceKey.rawValue == id { $0.theme = "Nord" } }))
-        #expect(themes.workspaceTheme(id) == "Nord")
+        #expect(themes.theme(.workspace(id)) == "Nord")
         #expect(themes.pending[.workspace(id)] != nil, "a read dropped the pending theme")
         themes.settlePending()
         #expect(themes.pending[.workspace(id)] == nil, "the reported theme stayed pending")
         // Another client changes it later: the saved one shows.
         store.applyPersonal(Self.personal(revision: 3, rows: Self.rows(20) { if $0.workspaceKey.rawValue == id { $0.theme = "Dracula" } }))
-        #expect(themes.workspaceTheme(id) == "Dracula")
+        #expect(themes.theme(.workspace(id)) == "Dracula")
     }
 }

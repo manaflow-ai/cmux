@@ -191,8 +191,7 @@ final class ThemeCoordinator {
             }
         }
         observation = Task { [weak self] in
-            for await _ in ObservationStream({ Self.themeInputs(store, terminalThemes: terminalThemes, workspaceBackgrounds: workspaceBackgrounds,
-                                                                workspaceOpacities: workspaceOpacities, appearanceScopes: appearanceScopes) }) {
+            for await _ in ObservationStream({ Self.themeInputs(store, terminalThemes, workspaceBackgrounds, workspaceOpacities, appearanceScopes) }) {
                 self?.settlePending()
                 self?.migrateTerminalThemes()
                 self?.apply()
@@ -200,11 +199,20 @@ final class ThemeCoordinator {
         }.owned()
     }
 
+    /// The theme fields the one observation reads: workspace themes by their revision (PersonalStore+Choices.swift).
+    static func themeInputs(_ store: DaemonStore, _ terminal: TerminalThemeStore, _ backgrounds: WorkspaceBackgroundStore,
+                            _ opacities: WorkspaceBackgroundStore, _ scopes: WorkspaceBackgroundStore) -> [String?] {
+        store.profiles.map(\.theme) + [String(store.personal.workspaceThemesRevision), String(describing: store.personal.terminalThemes),
+                                       String(describing: terminal.themes), String(describing: backgrounds.backgrounds),
+                                       String(describing: opacities.backgrounds), String(describing: scopes.backgrounds),
+                                       String(store.identity?.supports(DaemonCapability.personalTerminals.rawValue) ?? false)]
+    }
+
     // MARK: Mounts
 
     /// A window opened or switched room: its room and its shown workspace take their themes.
     func windowDidChange(_ controller: WindowController) {
-        setTheme(of: controller.themeScope, to: roomTheme(controller.state.profileID))
+        setTheme(of: controller.themeScope, to: theme(.room(controller.state.profileID)))
         applyWindowBackground(controller)
         if let content = controller.content { contentDidShow(content) }
     }
@@ -212,7 +220,7 @@ final class ThemeCoordinator {
     /// A workspace content was created or shown in `controller`'s window: it and the terminals in
     /// its panes take the applies they missed while parked.
     func contentDidShow(_ content: WorkspaceContentController) {
-        setTheme(of: content.themeScope, to: workspaceTheme(content.workspace.id))
+        setTheme(of: content.themeScope, to: theme(.workspace(content.workspace.id)))
         applyWorkspaceBackground(content)
         for pane in content.panes.values { applyPaneBackground(pane) }
         for id in content.panes.values.flatMap(\.orderedIDs) { services.cache.existingTerminal(id.rawValue).map { catchUp($0, fresh: false) } }
@@ -225,31 +233,35 @@ final class ThemeCoordinator {
     func catchUp(_ entry: TerminalEntry, fresh: Bool) {
         guard applies.take(entry, fresh: fresh) else { return }
         entry.themeBinding.coordinator = self
-        setTheme(of: entry.themeScope, to: terminalTheme(entry.themeKey))
+        setTheme(of: entry.themeScope, to: theme(.terminal(entry.themeKey)))
         if fresh { entry.themeBinding.syncSurface(force: false) }
     }
 
     // MARK: Sources
 
-    func roomTheme(_ room: ProfileID) -> String? {
-        if let preview, preview.target == .room(room) { return preview.spec }
-        return settled(.room(room), saved: services.machines.local.store.profile(room)?.theme)
+    /// The preview, else the pending value, else the saved one. Never writes: tracked reads (strip items) call it.
+    func theme(_ target: ThemePreview.Target) -> String? {
+        if let preview, preview.target == target { return preview.spec }
+        return pending[target] ?? savedTheme(of: target)
     }
 
-    func workspaceTheme(_ workspaceID: String) -> String? {
-        if let preview, preview.target == .workspace(workspaceID) { return preview.spec }
-        return settled(.workspace(workspaceID), saved: savedWorkspaceTheme(workspaceID))
+    /// Drops each pending theme the daemon now reports (on a set and on each theme change).
+    func settlePending() {
+        for (target, value) in pending where value == savedTheme(of: target) { pending[target] = nil }
     }
 
-    func terminalTheme(_ key: TerminalThemeKey) -> String? {
-        if let preview, preview.target == .terminal(key) { return preview.spec }
-        return settled(.terminal(key), saved: savedTerminalTheme(key))
+    func savedTheme(of target: ThemePreview.Target) -> String? {
+        switch target {
+        case .room(let room): return services.machines.local.store.profile(room)?.theme
+        case .workspace(let id): return WindowProfiles.qualified(id, machines: services.machines).flatMap { services.machines.local.store.personal.choices(session: $0.session, key: $0.key)?.theme }
+        case .terminal(let key): return savedTerminalTheme(key)
+        }
     }
 
     /// The tab indicator of a terminal with its own theme (not one it
     /// inherits from its workspace or room). Observation-tracked.
     func badge(forTerminal key: TerminalThemeKey) -> TabThemeBadge? {
-        guard let text = terminalTheme(key), let resolved = resolver.resolve(ThemeSpec(text)) else { return nil }
+        guard let text = theme(.terminal(key)), let resolved = resolver.resolve(ThemeSpec(text)) else { return nil }
         return TabThemeBadge(name: resolved.spec.raw, background: resolved.input.background, foreground: resolved.input.foreground)
     }
 
@@ -316,12 +328,7 @@ final class ThemeCoordinator {
             return action == "pane.setBackground" ? ownValue(.background, of: .pane(pane)) ?? "inherit" : ownValue(.tint, of: .pane(pane)) ?? "none"
         }
         guard let resolved = previewTarget?(action, target, nil) else { return nil }
-        let current: String? = switch resolved {
-        case .room(let room): roomTheme(room)
-        case .workspace(let id): workspaceTheme(id)
-        case .terminal(let key): terminalTheme(key)
-        }
-        return current ?? ActionArgument.themeConfigValue
+        return theme(resolved) ?? ActionArgument.themeConfigValue
     }
 
     /// Shows `spec` (nil: the Ghostty config) on `target` without saving it.

@@ -13,8 +13,6 @@ extension BrowserProfileService {
         var fileKey: String { session + "|" + key }
     }
 
-    /// Read per visible browser tab item and by the sidebar's profile control: the stores' indexes, so a workspace made
-    /// or closed elsewhere wakes neither (``MachineRegistry/workspace(observingID:)``).
     func qualified(_ workspaceID: String) -> QualifiedWorkspace? {
         guard let (workspace, daemon) = services.machines.workspace(observingID: workspaceID) else { return nil }
         return QualifiedWorkspace(session: daemon.store.registryID ?? daemon.machineID, key: workspace.key?.rawValue ?? workspace.id)
@@ -26,8 +24,7 @@ extension BrowserProfileService {
         return home.supportsProfiles && home.personal.isLoaded
     }
 
-    /// The workspace's own browser profile, nil when it has none. Observes that workspace's personal choices only
-    /// (`PersonalStore.choices`): a reorder, a pin or another workspace's change wakes no tab item.
+    /// The workspace's own browser profile, nil when it has none.
     func workspaceDefault(_ workspaceID: String?) -> String? {
         guard let workspaceID, let qualified = qualified(workspaceID) else { return nil }
         if usesPersonalState,
