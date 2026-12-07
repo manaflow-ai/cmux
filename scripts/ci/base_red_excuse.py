@@ -2135,42 +2135,43 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
     if not log.strip():
         return FailedView(job, base, [], [])
     leg_logs = job.get("leg_logs")
-    if isinstance(job.get("legs"), list) and isinstance(leg_logs, list) and log == "\n".join(leg_logs):
-        # A split base check's legs joined (joined_legs): each leg's log maps onto its own steps, never the join of
-        # them (step numbers and times repeat across legs), so each leg is placed alone and their sections joined.
-        views = [failed_view(leg, text, step_names=step_names, base=base) for leg, text in zip(job["legs"], leg_logs)]
-        if any(view is UNPLACED for view in views):
-            return UNPLACED
-        joined_steps: list[dict] = []
-        joined_sections: list[tuple[int, str, list[str]]] = []
-        for view in views:
-            joined_sections += [(k + len(joined_steps), status, lines) for k, status, lines in view.sections]
-            joined_steps += view.steps
-        return FailedView(job, base, joined_steps, joined_sections)
-    owned = step_owners(job, log, step_names=step_names)
-    if any(status == AMBIGUOUS for _, _, status in owned):
-        return UNPLACED
-    steps = [step for step in job.get("steps") or [] if step.get("conclusion") != "skipped"]
-    if all(isinstance(step.get("number"), int) for step in steps):
-        steps.sort(key=lambda step: step["number"])
-    # A head keeps every ERRORED section unless its job's own failed rollup proves which checks were red (rollup_named):
-    # then an ERRORED section it does not name (nor a failed gated step: gate_vouched) is a step whose outcome passed
-    # and that merely printed a live `##[error]`, which is no more the head's red than the base's evidence. 2026-11-17:
-    # cmux#45463 and #45212's checks job was red for 'Main-thread concurrency' alone, as feat-cmux-next run 44103410573
-    # was, and was refused with "errors not on feat-cmux-next" for lines its passing "Script tests" step printed: its
-    # tests' fixture output ("could not post ... NO_VERDICT", "not a commit: 'nope'", a missing rustfmt's warning).
-    named = None if base else rollup_named(steps, owned, whole=True)
-    keep = (FAILED,) if base or named is not None else (FAILED, ERRORED)
-    vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, step_names) \
-        if keep == (FAILED,) else frozenset()
-    sections: list[tuple[int, str, list[str]]] = []
-    for line, k, status in owned:
-        if status not in keep and not (status == ERRORED and k in vouched):
+    # A split base check's legs joined (joined_legs): each leg's log maps onto its own steps, never the join of them
+    # (step numbers and times repeat across legs), so each leg is placed alone and their sections joined, in leg order.
+    parts = (list(zip(job["legs"], leg_logs))
+             if isinstance(job.get("legs"), list) and isinstance(leg_logs, list) and log == "\n".join(leg_logs)
+             else [(job, log)])
+    joined_steps: list[dict] = []
+    joined_sections: list[tuple[int, str, list[str]]] = []
+    for part, part_log in parts:
+        if not part_log.strip():
             continue
-        if not sections or sections[-1][0] != k:
-            sections.append((k, status, []))
-        sections[-1][2].append(line)
-    return FailedView(job, base, steps, sections)
+        owned = step_owners(part, part_log, step_names=step_names)
+        if any(status == AMBIGUOUS for _, _, status in owned):
+            return UNPLACED
+        steps = [step for step in part.get("steps") or [] if step.get("conclusion") != "skipped"]
+        if all(isinstance(step.get("number"), int) for step in steps):
+            steps.sort(key=lambda step: step["number"])
+        # A head keeps every ERRORED section unless its job's own failed rollup proves which checks were red
+        # (rollup_named): then an ERRORED section it does not name (nor a failed gated step: gate_vouched) is a step
+        # whose outcome passed and that merely printed a live `##[error]`, which is no more the head's red than the
+        # base's evidence. 2026-11-17: cmux#45463 and #45212's checks job was red for 'Main-thread concurrency' alone,
+        # as feat-cmux-next run 44103410573 was, and was refused with "errors not on feat-cmux-next" for lines its
+        # passing "Script tests" step printed: its tests' fixture output ("could not post ... NO_VERDICT", "not a
+        # commit: 'nope'", a missing rustfmt's warning).
+        named = None if base else rollup_named(steps, owned, whole=True)
+        keep = (FAILED,) if base or named is not None else (FAILED, ERRORED)
+        vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, step_names) \
+            if keep == (FAILED,) else frozenset()
+        sections: list[tuple[int, str, list[str]]] = []
+        for line, k, status in owned:
+            if status not in keep and not (status == ERRORED and k in vouched):
+                continue
+            if not sections or sections[-1][0] != k:
+                sections.append((k, status, []))
+            sections[-1][2].append(line)
+        joined_sections += [(k + len(joined_steps), status, lines) for k, status, lines in sections]
+        joined_steps += steps
+    return FailedView(job, base, joined_steps, joined_sections)
 
 
 def gate_vouched(steps: list[dict], owned: list[tuple[str, int | None, str]], step_names) -> frozenset[int]:
