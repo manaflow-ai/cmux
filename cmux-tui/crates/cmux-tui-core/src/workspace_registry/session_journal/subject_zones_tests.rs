@@ -469,3 +469,48 @@ fn a_large_index_of_an_older_build_is_backfilled_in_short_steps_and_dropped_at_t
     drop(registry);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Writes a registry whose subject rows went through the whole move (an
+/// older build's index, the backfill, the index dropped, records after) into
+/// `CMUX_TEST_DOWNGRADE_FIXTURE`, with the sequences each of four subjects
+/// is named by, for `downgrade_read_tests.rs` to read with another build.
+#[test]
+#[ignore = "writes a registry for another build to read; run it by name"]
+fn write_a_moved_registry_for_another_build_to_read() {
+    let root = PathBuf::from(
+        std::env::var("CMUX_TEST_DOWNGRADE_FIXTURE").expect("CMUX_TEST_DOWNGRADE_FIXTURE"),
+    );
+    let _ = fs::remove_dir_all(&root);
+    let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
+    append(&registry, 0, 3_000);
+    as_an_older_build_left_it(&registry);
+    drop(registry);
+    let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
+    assert!(has_legacy_index(&registry));
+    assert!(run_backfill(&registry) >= 2);
+    assert!(!has_legacy_index(&registry) && registry.subject_zones_complete_for_test());
+    append(&registry, 3_000, 300);
+    let subjects = [tab(3), tab(105), tab(1_017), tab(1_000_000)]
+        .into_iter()
+        .map(|subject| {
+            let sequences: Vec<i64> = registry
+                .connection
+                .get()
+                .prepare(
+                    "SELECT sequence FROM journal_subject_index
+                     WHERE kind = ?1 AND id = ?2 ORDER BY sequence",
+                )
+                .unwrap()
+                .query_map([&subject.kind, &subject.id], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(!sequences.is_empty());
+            serde_json::json!({ "kind": subject.kind, "id": subject.id, "sequences": sequences })
+        })
+        .collect::<Vec<_>>();
+    assert_reads_match_the_rows(&registry, "the registry as written");
+    drop(registry);
+    let expected = serde_json::json!({ "session": "zones", "subjects": subjects, "rounds": 0 });
+    fs::write(root.join("expected.json"), serde_json::to_vec_pretty(&expected).unwrap()).unwrap();
+}
