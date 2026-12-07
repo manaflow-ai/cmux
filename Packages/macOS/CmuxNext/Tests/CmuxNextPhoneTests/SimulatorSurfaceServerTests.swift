@@ -59,6 +59,22 @@ import Testing
         #expect(SimulatorSurfaceServer.Session.keyUsage("Enter") == 0x28)
     }
 
+    /// A phone's viewer sends any key with its modifiers (hostd `input.full`, T45): letters, digits and
+    /// punctuation map by DOM code, and the modifier mask becomes held HID modifiers, so Shift-A types "A".
+    @Test func aPhoneKeyKeepsItsCodeAndModifiers() {
+        #expect(SimulatorSurfaceServer.Session.keyUsage("KeyA") == 0x04)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("KeyZ") == 0x1D)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("Digit1") == 0x1E)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("Digit0") == 0x27)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("Slash") == 0x38)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("Keya") == nil)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("KeyAA") == nil)
+        #expect(SimulatorSurfaceServer.Session.modifierUsages(0) == [])
+        #expect(SimulatorSurfaceServer.Session.modifierUsages(1) == [0xE1])
+        #expect(SimulatorSurfaceServer.Session.modifierUsages(1 | 8) == [0xE1, 0xE3])
+        #expect(SimulatorSurfaceServer.Session.modifierUsages(-1) == [0xE1, 0xE0, 0xE2, 0xE3])
+    }
+
     @Test func aRetinaScreenIsScaledToFitAndKeptEven() {
         let portrait = SurfaceFrameEncoder.encodedSize(width: 1206, height: 2622)
         #expect(portrait.width == 882 && portrait.height == 1920)

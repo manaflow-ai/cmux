@@ -102,9 +102,10 @@ extension WorkspaceTabsSource {
     }
 
     /// The Mac's New Tab rows on a tab: New Tab to the Right and of the Same Kind (its tab
-    /// menu), at Start and at End (its palette). A phone tab is the Mac's to open.
+    /// menu), at Start and at End (its palette). On a phone tab, a new phone tab on the Mac's
+    /// booted simulator.
     func newTabItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
-        guard canEditTabs, tab.kind != .simulator else { return [] }
+        guard canEditTabs else { return [] }
         let symbols: [NewTabPosition: String] = [.afterCurrent: "plus.square", .sameKind: "square.on.square.dashed",
                                                  .start: "backward.end", .end: "forward.end"]
         return [NewTabPosition.afterCurrent, .sameKind, .start, .end].map { position in

@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextCompat
 import CoreGraphics
 import Foundation
@@ -122,5 +123,47 @@ final class FakeSimulatorHID: SimulatorHIDSending {
         #expect(PhoneKeyboard().usage(forMacKeyCode: 123) == 0x50) // Left arrow
         #expect(PhoneKeyboard().usage(forMacKeyCode: 0) == 0x04) // a
         #expect(PhoneKeyboard().usage(forMacKeyCode: 9999) == nil)
+        #expect(PhoneKeyboard().usage(forMacKeyCode: 56) == 0xE1) // left Shift
+        #expect(PhoneKeyboard().usage(forMacKeyCode: 61) == 0xE6) // right Option
+        #expect(PhoneKeyboard().usage(forMacKeyCode: 55) == nil) // Command stays with cmux
+    }
+
+    /// Shift used to never reach the simulator (the screen had no `flagsChanged`), so a capital typed
+    /// in the Mac's phone tab arrived lowercase. Each Shift key goes down and up on the phone, and
+    /// releasing one while the other still holds the flag still sends its release.
+    @MainActor @Test func shiftKeysReachThePhoneAndAreReleased() throws {
+        let view = PhoneScreenView(frame: NSRect(x: 0, y: 0, width: 300, height: 600))
+        var keys: [String] = []
+        view.onKey = { code, down in
+            keys.append("\(code)\(down ? "v" : "^")")
+            return true
+        }
+        func flags(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                                          windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                          isARepeat: false, keyCode: code))
+        }
+        view.flagsChanged(with: try flags(56, .shift)) // left Shift down
+        view.flagsChanged(with: try flags(60, .shift)) // right Shift down
+        view.flagsChanged(with: try flags(60, .shift)) // right Shift up; the left one keeps the flag
+        view.flagsChanged(with: try flags(56, [])) // left Shift up
+        view.flagsChanged(with: try flags(55, .command)) // Command: not the phone's
+        #expect(keys == ["56v", "60v", "60^", "56^"])
+    }
+
+    /// A modifier still held when the screen loses focus is released on the phone, never left stuck.
+    @MainActor @Test func aHeldShiftIsReleasedWhenTheScreenLosesFocus() throws {
+        let view = PhoneScreenView(frame: NSRect(x: 0, y: 0, width: 300, height: 600))
+        var keys: [String] = []
+        view.onKey = { code, down in
+            keys.append("\(code)\(down ? "v" : "^")")
+            return true
+        }
+        let down = try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .shift, timestamp: 0,
+                                                 windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                                 isARepeat: false, keyCode: 56))
+        view.flagsChanged(with: down)
+        _ = view.resignFirstResponder()
+        #expect(keys == ["56v", "56^"])
     }
 }
