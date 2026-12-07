@@ -642,20 +642,36 @@ pub fn credential_get(
     workflows: bool,
     ask: &mut dyn FnMut(&TokenAsk) -> Result<Minted, Refused>,
 ) -> (String, Option<String>) {
+    let (out, note, _) = credential_get_with_refusal(input, op, workflows, ask);
+    (out, note)
+}
+
+/// [`credential_get`], also returning the final [`Refused`] when no token was minted.
+pub(crate) fn credential_get_with_refusal(
+    input: &str,
+    op: GitOp,
+    workflows: bool,
+    ask: &mut dyn FnMut(&TokenAsk) -> Result<Minted, Refused>,
+) -> (String, Option<String>, Option<Refused>) {
     let desc = parse_credential_input(input);
     let field = |k: &str| desc.get(k).and_then(Value::as_str).unwrap_or("");
     if field("protocol") != "https" || !github_host(field("host")) {
-        return (String::new(), None);
+        return (String::new(), None, None);
     }
     let path = field("path");
     if path.is_empty() {
         return (
             String::new(),
             Some(format!("git sent no repo path; run `cmux github setup` (it sets {PATH_KEY})")),
+            None,
         );
     }
     let Some(repo) = repo_from(path) else {
-        return (String::new(), Some("git's path is not an owner/name GitHub repo".to_owned()));
+        return (
+            String::new(),
+            Some("git's path is not an owner/name GitHub repo".to_owned()),
+            None,
+        );
     };
     let mut last = None;
     let mut no_workflows: Option<Refused> = None;
@@ -674,7 +690,7 @@ pub fn credential_get(
                              it if it changes .github/workflows.{fix}"
                         )
                     });
-                return (out, note);
+                return (out, note, None);
             }
             Err(e) if e.code == "policy.denied" => {
                 if each.permissions.contains_key("workflows") {
@@ -682,10 +698,14 @@ pub fn credential_get(
                 }
                 last = Some(e);
             }
-            Err(e) => return (String::new(), Some(refusal_note(&e, &repo))),
+            Err(e) => {
+                let note = refusal_note(&e, &repo);
+                return (String::new(), Some(note), Some(e));
+            }
         }
     }
-    (String::new(), last.map(|e| refusal_note(&e, &repo)))
+    let note = last.as_ref().map(|e| refusal_note(e, &repo));
+    (String::new(), note, last)
 }
 
 /// A refusal as `credential get` writes it to stderr: [`Refused::explained`], then the code in
@@ -1267,70 +1287,38 @@ fn gh_auto(args: &[String]) -> u8 {
         }
         GhRoute::Token { repo, args, asks } => {
             command.args(&args);
-            // The person's own GitHub login, carried from their Mac: first when it can push to the
-            // repo; a read-only one only when the cmux GitHub App has no token (a gh write with it
-            // would be refused where the App's token could have done it).
-            let own = own_login_token().map(|token| {
-                let reach = crate::github_own_login::probe(
-                    &crate::github_own_login::probe_gh(),
-                    &token,
-                    &repo,
-                );
-                (token, reach)
-            });
-            let use_own = |command: &mut std::process::Command, token: &str| -> u8 {
-                command
-                    .env("GH_TOKEN", token)
-                    .env("GH_HOST", "github.com")
-                    .env_remove("GITHUB_TOKEN")
-                    .env_remove("GH_ENTERPRISE_TOKEN")
-                    .env_remove("GITHUB_ENTERPRISE_TOKEN");
-                let err = command.exec();
-                eprintln!("cmux github gh: gh: {err}");
-                1
-            };
-            if let Some((token, crate::github_own_login::Reach::Write)) = &own {
-                return use_own(&mut command, token.as_str());
-            }
-            if let Some((
-                _,
-                reach @ (crate::github_own_login::Reach::Rejected
-                | crate::github_own_login::Reach::Sso),
-            )) = &own
-            {
-                eprintln!(
-                    "cmux github gh: {} gh uses the cmux GitHub App instead.",
-                    crate::github_own_login::cannot(*reach, &repo)
-                );
-            }
-            match first_token(&asks, &mut |ask| ask_retrying(Path::new(AGENT_SOCKET), ask)) {
-                Ok((minted, wider)) => {
-                    if let Some(wider) = wider {
-                        eprintln!("cmux github gh: {}", read_only_note(&repo, &wider));
+            // The cmux GitHub App is always tried first; the carried personal
+            // login is only used as a fallback when the App does not cover the
+            // repository (never when team policy explicitly denies it).
+            let reads_only = gh_reads_only(&args);
+            let own = own_login_token();
+            let gh_bin = crate::github_own_login::probe_gh();
+            let own_token: &str = own.as_ref().map_or("", |t| t.as_str());
+            let mut probe = |r: &str| crate::github_own_login::probe(&gh_bin, own_token, r);
+            let own_arg =
+                own.is_some().then_some((own_token, &mut probe as &mut dyn FnMut(&str) -> _));
+            match crate::github_own_login::resolve_gh_auto_token(
+                &repo,
+                reads_only,
+                &asks,
+                own_arg,
+                &mut |ask| ask_retrying(Path::new(AGENT_SOCKET), ask),
+            ) {
+                crate::github_own_login::GhAutoToken::App { token, note }
+                | crate::github_own_login::GhAutoToken::Own { token, note } => {
+                    if let Some(note) = note {
+                        eprintln!("cmux github gh: {note}");
                     }
                     command
-                        .env("GH_TOKEN", &minted.token)
+                        .env("GH_TOKEN", &token)
                         .env("GH_HOST", "github.com")
                         .env_remove("GITHUB_TOKEN")
                         .env_remove("GH_ENTERPRISE_TOKEN")
                         .env_remove("GITHUB_ENTERPRISE_TOKEN");
                 }
-                Err(_) if matches!(&own, Some((_, crate::github_own_login::Reach::Read))) => {
-                    eprintln!(
-                        "cmux github gh: the cmux GitHub App has no token for {repo}; gh runs with your GitHub login, which can read it but not push to it."
-                    );
-                    if let Some((token, _)) = &own {
-                        return use_own(&mut command, token.as_str());
-                    }
+                crate::github_own_login::GhAutoToken::Untokened { note } => {
+                    eprintln!("cmux github gh: {note}");
                 }
-                Err(e) => match e.explain(&repo) {
-                    (what, Some(fix)) => {
-                        eprintln!("cmux github gh: {what} gh runs without one. {fix} {}", e.tag());
-                    }
-                    (what, None) => {
-                        eprintln!("cmux github gh: {what} gh runs without one. {}", e.tag());
-                    }
-                },
             }
         }
     }
