@@ -4,6 +4,22 @@
 use super::*;
 use crate::hub::page_replies;
 
+pub(super) async fn dispatch(
+    hub: &Arc<Hub>,
+    method: &str,
+    params: &Value,
+    caller: Option<&str>,
+) -> Result<Value, RpcError> {
+    // Wait without occupying a blocking thread. Queued reads of the same page can use
+    // the cached reply while the log stays unchanged.
+    let _read = if method == method::MUX_EVENTS {
+        hub.page_replies.read_slot(&page_replies::key(params)).await
+    } else {
+        None
+    };
+    crate::qos::off_worker(|| handle(hub, method, params, caller))
+}
+
 pub(super) fn handle(
     hub: &Arc<Hub>,
     m: &str,
