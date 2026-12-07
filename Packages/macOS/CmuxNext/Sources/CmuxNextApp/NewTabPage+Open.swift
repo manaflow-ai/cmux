@@ -96,18 +96,18 @@ extension NewTabPage {
         //
         // `showNow` already syncs the strip as part of presenting the adopted spare. Repeating
         // that full reconciliation on the same main-actor turn adds directly to the Cmd-T p95
-        // budget (cx-98s). A cold page still gets the strip sync now: its view is made by the
-        // scheduler at the next frame (`PaneController.apply`, the frame rule, decision 2026-11-16).
+        // budget (cx-98s). A cold page still gets the strip sync now, and the New Tab picture over the tab before
+        // (`AgentPaneNewTabFrame.cover`): the cell and the picture show in one frame; the scheduler makes its view at the next frame (`PaneController.apply`, the frame rule, decision 2026-11-16).
         // Skip a second `showNow` when `openAgentTab`'s `apply` already presented this tab.
         let selectedKey = pane.stripModel.selectedID?.rawValue
         let alreadyShown = selectedKey != nil && selectedKey != beforeKey && pane.currentTabKey == selectedKey && pane.view.hostsContent
-        let showedSpare = alreadyShown || (pane.selectedContentIsAlive && services.presentation.showNow(pane))
+        let alive = alreadyShown || pane.selectedContentIsAlive, showedSpare = alive && (alreadyShown || services.presentation.showNow(pane))
         if showedSpare {
             services.keyRouter.newTabInputCoordinator.tookPage(in: pane) // the view that had the keyboard at the key can be the new tab's now: the hold then drops no key
             services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
         } else {
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            BenchSpans.measure("newTab.strip") { pane.view.stripView.sync(fromModel: true) }
+            BenchSpans.measure("newTab.strip") { pane.view.stripView.sync(fromModel: true) }; if !alive, seed == nil { let view = pane.view; AgentPaneNewTabFrame.shared.cover(view.contentHost, area: AgentPaneNewTabFrame.pageArea(of: view.contentHost, in: view, strip: view.stripHeight, stripOnTop: view.barPosition == .top), appearance: view.launchImageAppearance, ending: view.paintHold, clearing: [view.hostsContent ? view.content : nil, view.launchImageView]) } // at the page's place; the tab before draws nothing under its clear areas
             CATransaction.commit()
         }
         services.newTabSpares.record(.init(spare: spare != nil, idle: spare == nil && showedSpare, crossWindow: spare?.crossWindow == true, // idle: the tab took an idle page at its show (`AgentTabStore.idlePage`), no page of the pool

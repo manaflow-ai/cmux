@@ -489,7 +489,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if let key, content != nil, !ownsView { BenchSpans.measure("switch.present") { services.cache.present(key, by: self, presence: presence) } }
         DebugTabSwitch.mark(self, "reveal")
         var presented = content
-        CATransaction.begin(); CATransaction.setDisableActions(true) // strip pill + omnibar + content mount atomically in one transaction
+        CATransaction.begin(); CATransaction.setDisableActions(true); if content != nil || view.launchImageView != nil || key.map({ !services.agentTabs.isNewTabPage($0, machine: daemon.machineID) }) ?? true { AgentPaneNewTabFrame.uncover(view.contentHost) } // strip pill + omnibar + content mount atomically in one transaction; a cold New Tab key's picture (`NewTabPage.open`) goes in it too, with what shows next (its own commit before the page was made showed the tab before for a frame), but not while its New Tab page has no view and no picture of its own yet: the pane keeps the picture, never an empty body; the show that brings the page, another tab or none takes it
         if case .browser(let entry) = content {
             let live = key.flatMap { services.cache.browsers[$0] } ?? entry // re-read if `present` restored a hibernated WebKit tab synchronously
             presented = .browser(live)

@@ -93,7 +93,8 @@ public final class PaneContentAreaView: NSView {
     /// pane has its terminal's ground from the key's frame, never the window's color.
     public var waitingGround: CGColor? { didSet { paintGround() } }
 
-    /// Scratch stub for a red proof: a test reads it; nothing sets it.
+    /// The picture that a cold New Tab key lays over this area until its page shows (`AgentPaneNewTabFrame.cover`): the
+    /// one view that takes it away removes, and the one that a capture's mask counts as a chat.
     public weak var keyCover: NSView?
 
     /// The ground the area paints where no view above paints its pane's ground (``PaneGroundOwning``).
