@@ -242,6 +242,36 @@ async fn a_withdrawal_after_the_recovery_snapshot_is_not_lost() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A withdrawal logged after recovery's fold, whose handler ran before recovery took the
+/// permissions lock (it found nothing active to cancel), is not lost: recovery folds the log
+/// outside that lock and reads the withdrawals logged since under it. Folded under the lock,
+/// a long open turn blocked every delivery's summary on it (`pending_permissions`) for 17-31 s
+/// per daemon start.
+#[tokio::test]
+async fn a_withdrawal_logged_while_recovery_folded_is_not_lost() {
+    let mut log = Log { records: Vec::new(), host_seq: 0 };
+    log.push("mux", "host_started", json!({"incarnation": "inc"}), false);
+    log.ask(7, false);
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    hub.catch_up(&session);
+    let settled = hub.settled_seq(&session);
+    // Logged after the fold's `settled`, its handler run before the lock: nothing was active.
+    hub.append(
+        &session,
+        "mux",
+        "permission_withdrawn",
+        json!({"agentRequestId": 7, "incarnation": "inc"}),
+    );
+    hub.withdraw_permission(&session, Some("inc"), &json!(7));
+    let withdrawn = hub.withdrawn_after(&session, "inc", settled);
+    assert!(withdrawn.contains(&json!(7).to_string()), "{withdrawn:?}");
+    assert!(hub.withdrawn_after(&session, "other", settled).is_empty());
+    assert!(hub.withdrawn_after(&session, "inc", hub.settled_seq(&session)).is_empty());
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn adoption_recovers_a_main_compaction_in_progress() {
     let mut log = hosted_log();
