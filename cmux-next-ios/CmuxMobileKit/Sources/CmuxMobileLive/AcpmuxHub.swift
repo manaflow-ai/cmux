@@ -648,6 +648,12 @@ public final class AcpmuxHub {
             let seq = Int(params["seq"]?.numberValue ?? 0)
             // A title generated after the chat opened names it in the open chat too.
             if changed, let name = session.chatName { emitLocal(.update(.sessionInfo(title: name)), sessionID: session.id) }
+            // The mode the chat runs in, as its row says (what the Mac's composer shows): a pick from
+            // this phone, the Mac or a policy writes a `mode` record, which the chat's own stream never
+            // carries (acpmux leaves it out of `transcript`); its row comes here.
+            if let mode = Self.rowModeID(value) {
+                for entry in sources[session.id] ?? [] { entry.source?.follow(modeID: mode) }
+            }
             onWatchEvent?(.sessionChanged(session, recordKind: kind, seq: seq))
             if params["kind"]?.stringValue == "permission_resolved" { onWatchEvent?(.permissionResolved(sessionID: session.id)) }
             if params["kind"]?.stringValue == "purged" {
@@ -680,6 +686,13 @@ public final class AcpmuxHub {
         default:
             break
         }
+    }
+
+    /// A chat row's mode: its `currentModeId`, else its `modes`' (the Mac's composer reads the
+    /// row the same way, direct.ts `liveModes`). Nil when the row names none.
+    nonisolated static func rowModeID(_ row: JSONValue) -> String? {
+        let mode = row["currentModeId"]?.stringValue ?? row["modes"]?["currentModeId"]?.stringValue
+        return mode?.isEmpty == false ? mode : nil
     }
 }
 
@@ -2799,6 +2812,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     fileprivate func receiveLocal(_ event: AgentSessionEvent) { emit(event) }
 
+    /// The mode the chat shows: the attach's state, or the last row that moved it.
+    private var shownModeID: String?
+
+    /// The mode the chat's row says it runs in (``AcpmuxHub/rowModeID(_:)``): the chat moves to it
+    /// when it shows another, so a pick the Mac applied, from here or from the Mac, shows as it is.
+    fileprivate func follow(modeID: String) {
+        guard modeID != shownModeID else { return }
+        emit(.update(.currentMode(modeID)))
+    }
+
     /// The record's prompt draws as something other than the person's message.
     nonisolated static func recastsPrompt(_ event: AgentSessionEvent) -> Bool {
         switch event {
@@ -2819,6 +2842,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     }
 
     private func emit(_ event: AgentSessionEvent) {
+        switch event {
+        case .modesAvailable(_, let current): shownModeID = current
+        case .update(.currentMode(let mode)): shownModeID = mode
+        default: break
+        }
         switch event {
         case .clientError, .promptNotSent, .historyLoading:
             // Not history: a later reader learns the load state from `events()` itself.
