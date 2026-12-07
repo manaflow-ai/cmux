@@ -1701,12 +1701,44 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertIn(f"--ref {self.MERGE_73303} --app --package CmuxNext", fleet)
             self.assertIn(f"--ref {self.MERGE_73303} --app --release --recipe-version 2", fleet)
 
-    def test_a_fleet_with_no_verdict_warns_and_merges(self):
+    def test_a_fleet_with_no_verdict_after_the_retries_does_not_merge(self):
+        # cmux#76452, #76597, #76603 (2026-12-07): the gate gave no verdict (exit 75), the lander warned and merged,
+        # and each agent added an override. The gate retries itself now; no verdict after that is no merge.
         with tempfile.TemporaryDirectory() as directory:
-            result, marker, _ = self.run_with_fleet(directory, "echo 'controller unreachable'; exit 2\n")
+            saved = os.environ.get("MERGED_COMPILE_NO_VERDICT_BACKOFF_S")
+            os.environ["MERGED_COMPILE_NO_VERDICT_BACKOFF_S"] = "0"
+            try:
+                result, marker, fleet = self.run_with_fleet(directory, "echo 'controller unreachable'; exit 2\n")
+            finally:
+                if saved is None:
+                    os.environ.pop("MERGED_COMPILE_NO_VERDICT_BACKOFF_S", None)
+                else:
+                    os.environ["MERGED_COMPILE_NO_VERDICT_BACKOFF_S"] = saved
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("merge commit of", result.stderr)
+            self.assertIn("was not compiled", result.stderr)
+            # both legs ran once, then only the legs with no verdict ran again: 3 tries of 2 jobs
+            self.assertEqual(len(fleet.strip().splitlines()), 6, fleet)
+
+    def test_a_fleet_that_answers_on_a_retry_merges(self):
+        with tempfile.TemporaryDirectory() as directory:
+            saved = os.environ.get("MERGED_COMPILE_NO_VERDICT_BACKOFF_S")
+            os.environ["MERGED_COMPILE_NO_VERDICT_BACKOFF_S"] = "0"
+            try:
+                result, marker, fleet = self.run_with_fleet(
+                    directory,
+                    'n=$(wc -l < "$FLEET_LOG")\n'
+                    "if [ \"$n\" -le 2 ]; then echo 'git push failed: invalid credentials'; exit 75; fi\n"
+                    "printf 'compile check app: passed (80 s)\\n'\n")
+            finally:
+                if saved is None:
+                    os.environ.pop("MERGED_COMPILE_NO_VERDICT_BACKOFF_S", None)
+                else:
+                    os.environ["MERGED_COMPILE_NO_VERDICT_BACKOFF_S"] = saved
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists())
-            self.assertIn("merge commit was not compiled", result.stderr)
+            self.assertEqual(len(fleet.strip().splitlines()), 4, fleet)
 
     def test_a_test_only_swift_change_uses_a_scoped_file(self):
         with tempfile.TemporaryDirectory() as directory:
