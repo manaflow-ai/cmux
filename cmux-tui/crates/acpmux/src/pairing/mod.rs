@@ -16,8 +16,10 @@
 //!   (cmux-mobile-host) splices to this daemon. Never from a ticket: only
 //!   the person issues one (`_acpmux/pair_issue`), and the app holds it in
 //!   memory for that phone's link. Its connections are served as
-//!   `Origin::Web`, with every rule the shared dashboard token has, but they
-//!   name the phone, so its own Full-access setting (below) can cover them.
+//!   `Origin::Web` and name the phone. With its Full-access setting on (the
+//!   default) it is held to what the Mac app is held to
+//!   (`Hub::owner_phone_as_app`, T45); turned off, to every rule the shared
+//!   dashboard token has.
 //!
 //! A ticket is a bearer secret: single use, short-lived (15 minutes by
 //! default), revocable, and stored here only as its SHA-256. A device
@@ -34,7 +36,8 @@
 //! which is an attack vector you opt in to"); phones moved to on by default
 //! (Aziz, 2026-11-13: "Make it so that the default for all iphones is full
 //! access"), since only the person issues a phone's credential and a phone
-//! the person paired is the person's own. A chat a remote connection
+//! the person paired is the person's own. A chat a remote connection (but
+//! that phone with the setting on, which starts chats as the Mac app does)
 //! starts has the policy `ask` (`server/remote_guard.rs`), which holds it in
 //! a mode that asks (`hub/policy_mode.rs`). The person may let one `client`
 //! machine or `phone` move such a chat out of it (not one held by deny-all, and not a
@@ -233,8 +236,10 @@ pub fn random_secret() -> Result<String, RpcError> {
 /// it a file), its open device connections, and a revocation signal.
 pub struct Pairing {
     inner: StdMutex<Inner>,
-    /// Revoked device ids, read by the `revoked` futures of open connections.
+    /// Revoked device ids, read by the `ended` futures of open connections.
     revoked_ids: Arc<StdMutex<HashSet<String>>>,
+    /// Bumped on each revocation and each Full-access change, which the `ended` futures of open
+    /// connections wait on.
     revoked: tokio::sync::watch::Sender<u64>,
     /// The phones the owner's peer daemons vouch for ([`vouched_phone_id`] to their Full-access
     /// setting there), in memory only. Each forwarded request carrying the vouching daemon's
@@ -521,6 +526,15 @@ impl Pairing {
         if id.starts_with(VOUCHED_PHONE_PREFIX) {
             return self.vouched().contains_key(id);
         }
+        self.paired_phone(id)
+    }
+
+    /// Whether device `id` is a live `phone` record of this machine's own store: the phone the
+    /// person paired here, on its own credential. Neither the Cloud mobile owner
+    /// ([`CLOUD_MOBILE_OWNER`]) nor a phone another daemon vouches for
+    /// ([`VOUCHED_PHONE_PREFIX`]) is one. Read from the store on every call, as
+    /// [`Pairing::own_phone`] is.
+    pub fn paired_phone(&self, id: &str) -> bool {
         self.lock()
             .store
             .devices
@@ -528,9 +542,13 @@ impl Pairing {
             .any(|d| d.id == id && d.role == Role::Phone && d.revoked_ms.is_none())
     }
 
-    /// Turn the Full-access setting of a live device (by id or name) on or off.
+    /// Turn the Full-access setting of a live device (by id or name) on or off. A phone's open
+    /// connection, served by the setting it had (`server/pairing.rs` `origin_of`), ends
+    /// ([`Pairing::ended`]).
     pub fn set_full_access(&self, key: &str, on: bool) -> Result<Device, RpcError> {
-        self.change(|s| s.set_full_access(key, on))
+        let device = self.change(|s| s.set_full_access(key, on))?;
+        self.revoked.send_modify(|n| *n += 1);
+        Ok(device)
     }
 
     /// Revoke a ticket or a device by id (or a device by name). Returns the
@@ -575,15 +593,23 @@ impl Pairing {
         OpenGuard { pairing: self.clone(), id: id.to_owned() }
     }
 
-    /// Resolves once device `id` is revoked (at once when it already is).
-    /// Subscribed before it reads the set, so no revocation falls between.
-    pub fn revoked(&self, id: &str) -> impl std::future::Future<Output = ()> + Send + 'static {
+    /// Resolves once the connection of device `id`, served as the app's pane when `as_app`
+    /// (`server/pairing.rs` `origin_of`), ends: the device is revoked, or it is a phone whose
+    /// Full-access setting no longer says how it is served (at once when either holds already).
+    /// Subscribed before it reads the store, so no change falls between.
+    pub fn ended(
+        self: &Arc<Self>,
+        id: &str,
+        as_app: bool,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
         let mut rx = self.revoked.subscribe();
-        let ids = self.revoked_ids.clone();
+        let pairing = self.clone();
         let id = id.to_owned();
         async move {
             loop {
-                if ids.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
+                let revoked =
+                    pairing.revoked_ids.lock().unwrap_or_else(|e| e.into_inner()).contains(&id);
+                if revoked || (pairing.paired_phone(&id) && pairing.full_access(&id) != as_app) {
                     return;
                 }
                 if rx.changed().await.is_err() {

@@ -113,8 +113,8 @@ import SwiftUI
         let id = await source.requestTab(source.newTabOptions.first { $0.id == "terminal" }!)
         #expect(id == nil)
         #expect(source.tabs.count == 3)
-        #expect(source.toastText?.hasPrefix("Couldn't open a terminal on") == true)
-        #expect(source.toastText?.contains("no pane") == false)
+        // No toast (Aziz, I37: no card, alert or toast for a refused new tab); the reason is logged.
+        #expect(source.toastText == nil)
     }
 
     /// User report (build 38484): + then New Claude Chat made the grid reflow around a
@@ -134,13 +134,32 @@ import SwiftUI
         #expect(returned == nil)
         #expect(source.pendingTabTitle == option.title)
         #expect(source.tabs.map { [$0.id, $0.title, $0.subtitle ?? ""] } == before)
-        // A second + while one is pending does nothing.
+        // A second + while one is pending opens nothing and says so (full verify D8).
         #expect(await source.createTab(option) == nil)
+        #expect(source.toastText == "Still opening New Agent Chat. Try again once it's open.")
         for _ in 0..<200 where source.pendingTabTitle != nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(source.pendingTabTitle == nil)
         #expect(source.openedTab == nil)
         #expect(source.tabs.map { [$0.id, $0.title, $0.subtitle ?? ""] } == before)
-        #expect(source.toastText?.hasSuffix("doesn't allow agent chats in this folder from your iPhone.") == true)
+        // No toast (Aziz, I37: no raw "cwd is refused…" line, no card, alert or toast), and the "Still
+        // opening" one is gone with the request it was about: the tab will not open.
+        #expect(source.toastText == nil)
+    }
+
+    /// The "Still opening" toast lasts as long as what it says: once the pending tab opens, it is gone
+    /// with the request, not left over the new tab for the rest of its lifetime.
+    @Test func aPendingTabThatOpensTakesItsStillOpeningToastWithIt() async {
+        let (_, source) = make(backend: MockWorkspaceCreationBackend(latency: .milliseconds(50)))
+        // The waiting path (Horizontal Tabs or `tabs.newTabNow` off), as above.
+        source.newTabNowOn = { false }
+        let option = source.newTabOptions.first { $0.id == "terminal" }!
+        #expect(await source.createTab(option) == nil)
+        #expect(await source.createTab(option) == nil)
+        #expect(source.toastText == "Still opening New Terminal. Try again once it's open.")
+        for _ in 0..<200 where source.pendingTabTitle != nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(source.pendingTabTitle == nil)
+        #expect(source.openedTab != nil)
+        #expect(source.toastText == nil)
     }
 
     /// User report 2026-10-14: GUI sessions must open model-agnostic, as the Mac's New Agent
@@ -166,7 +185,10 @@ import SwiftUI
         #expect(source.tabs.count == count)
         let catalog = try? await source.agentCatalog()
         #expect(catalog?.defaultChoice?.id == "claude")
-        #expect(catalog?.harness("codex")?.unavailableReason == AgentCatalog.refusedReason)
+        // T45: Codex starts from the phone too, with every mode it reports.
+        #expect(catalog?.harness("codex")?.canStart == true)
+        #expect(catalog?.harness("codex")?.modes.map(\.id).contains("agent-full-access") == true)
+        #expect(catalog?.harness("claude")?.modes.map(\.id).contains("bypassPermissions") == true)
         // Start Chat with another model: one chat, its harness and model in the request.
         let start = AgentChatStart(harness: "claude", model: "sonnet")
         #expect(WorkspaceTabsSource.kind(of: WorkspaceTabsSource.option(.agent(start))) == .agent(start))
@@ -500,7 +522,7 @@ import SwiftUI
         #expect(source.toastText?.hasPrefix("Couldn't unpin") == true)
     }
 
-    /// Restart Shell Here (the Mac's dead-tab overlay and tab menu row): only on a terminal
+    /// Restart Shell Here (by the composer's "Process exited" line and in the tab menu): only on a terminal
     /// whose shell ended; it asks the Mac to start the tab's shell again.
     @Test func restartShellOnlyOnAnEndedShell() async throws {
         let backend = MockWorkspaceCreationBackend(latency: .zero)
@@ -639,9 +661,10 @@ import SwiftUI
         #expect(source.route == nil && source.toastText == "Moved Jobs to a new workspace.")
     }
 
-    /// Screens: the page menu has Screens (N) when the Mac lists more than one, each tab's card
-    /// names its screen, and the Screens page's actions reach the Mac.
-    @Test func screensFromThePageMenu() async throws {
+    /// Screens: each tab's card names its screen when the Mac lists more than one, and the
+    /// Screens page's actions reach the Mac. The page menu has no Screens row for now (hidden
+    /// until the page is redesigned, Aziz 2026-12-06); the page stays for that redesign.
+    @Test func screensPageActionsReachTheMac() async throws {
         let backend = MockWorkspaceCreationBackend(latency: .zero)
         let (store, source) = make(backend: backend)
         let ids = try #require(store.workspace(id: "ws-cmux")?.tabs.map(\.id))
@@ -651,10 +674,8 @@ import SwiftUI
         let workspace = try #require(source.workspace)
         #expect(workspace.screenLabel(ofTab: ids[0]) == "Screen 1" && workspace.screenLabel(ofTab: ids.last!) == "logs")
         let kit = try #require(source.tabs.first)
-        let item = try #require(source.pageMenu(for: kit).flatMap { $0 }.first { $0.id == "screens" })
-        #expect(item.title == "Screens (2)")
-        item.action()
-        #expect(source.route == .screens)
+        #expect(!source.pageMenu(for: kit).flatMap { $0 }.contains { $0.id == "screens" })
+        source.route = .screens
         #expect(source.tabs(on: second).map(\.id) == [ids.last!])
         await source.selectScreen(second)
         await source.selectScreen(first)  // already current: nothing sent
@@ -840,7 +861,9 @@ import SwiftUI
         #expect(tabs["t-zsh"]?.kind == .terminal)
         #expect(tabs["t-zsh"]?.statusBarStyle == .lightContent)
         #expect(tabs["t-docs"]?.kind == .web)
-        #expect(tabs["t-docs"]?.features == .web)
+        // A web page's controls, and its ‹ › in the horizontal tabs' bottom row (`BrowserBottomRow`) instead of
+        // the Thumb Dock (#73937).
+        #expect(tabs["t-docs"]?.features == [.web, .accessoryHistory])
         if case .url(let display, _, _)? = tabs["t-docs"]?.address {
             #expect(display == "developer.apple.com")
         } else {
@@ -882,7 +905,7 @@ import SwiftUI
         let groups = source.pageMenu(for: kit)
         #expect(groups.first?.map(\.title) == ["Files and Links", "Paste"])
         // Design/terminal P1: Back leaves the workspace, so no "All Workspaces". Command Palette…
-        // (#32570) leads the layout group, which has no Panes, Screens or Send Message here, and
+        // (#32570) leads the layout group, which has no Mention in Chief… here (no Chief), and
         // ends with the Copy rows (the mock tab has the Mac's ids; copying needs no edit rights);
         // Reveal in Workspaces List (the Mac's Reveal Workspace in Sidebar) has its own group.
         #expect(groups.map { $0.map(\.title) } == [["Files and Links", "Paste"], ["Copy Directory"],

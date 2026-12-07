@@ -1724,17 +1724,21 @@ class RatchetTests(Repo):
             code = ratchet.update(self.repo, upstream_ref="upstream", **kwargs)
         return code, out.getvalue()
 
-    def test_update_names_the_anchor_for_a_measured_sha_a_squash_orphaned(self):
+    def test_update_takes_the_first_anchor_for_a_measured_sha_a_squash_orphaned(self):
+        orphan, recording, landed = self.orphaned_record()
+        code, out = self.update_at()
+        self.assertEqual(code, 0, out)
+        self.assertIn("no --anchor given: taking", out)
+        self.assertEqual(self.recorded()["reanchor"]["measured_sha"], orphan)
+
+    def test_update_refuses_an_anchor_that_does_not_record_the_orphan(self):
         orphan, recording, landed = self.orphaned_record()
         recorded = self.recorded()
-        code, out = self.update_at()
+        code, out = self.update_at(anchor=self.base)
         self.assertEqual(code, 1, out)
         self.assertIn(f"measured_sha {orphan} is not a commit of upstream", out)
         self.assertIn(f"--anchor {recording}", out)
         self.assertEqual(self.recorded(), recorded, "a refused update writes nothing")
-        # An anchor that does not record the orphan (nor is its merge base) is refused too.
-        code, out = self.update_at(anchor=self.base)
-        self.assertEqual(code, 1, out)
         self.assertIn(f"--anchor {self.base} is not a commit of upstream", out)
 
     def test_update_refuses_an_anchor_for_a_record_on_upstream(self):

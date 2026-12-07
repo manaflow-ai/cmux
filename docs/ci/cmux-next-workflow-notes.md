@@ -24,7 +24,7 @@ fleet's app compile (app-compile-placement, app-compile-fleet). Leo, 2026-11-08,
 3 to 8 Linux runner-minutes before the newer push cancels its run (41% of runs).
 Since 2026-11-21 the wait is macos-placement's first step, not a job of its own (cmuxterm-hq#16094: the job was
 1.64% of pull request runner-minutes over 11-13..19 and never red; Leo, 2026-11-21: "id rather we simply cut
-shit now and revisit later"). Only a run that places Mac jobs sleeps, on macos-placement's Linux pool runner, and
+stuff now and revisit later"). Only a run that places Mac jobs sleeps, on macos-placement's Linux pool runner, and
 the routing before it counts toward the window; a fork pull request, or a run with vars.CI_PR_POOL_OWNED unset,
 has no macos-placement and so no wait. The job it replaced slept on the linux_2 pool. Neither is
 on hosted Ubuntu: the org runs at most 20 hosted jobs at once, and on 2026-11-07 its
@@ -4405,7 +4405,7 @@ Above `checks: Connection notices` in `.github/workflows/cmux-next.yml` (its lin
 
 A connection state the person can do nothing about (reconnecting, retrying, restoring, handshaking, "Getting
 access", offline, disconnected) shows nothing until it has lasted the shared bound, unless it carries one action
-(Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load faster/percievably load
+(Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load faster/percievably load
 faster / whatever it takes / desktop gui, ios, remote, cloud, etc"). check-connection-notices.py finds the units of
 the web pages, the Mac app and the iOS apps that draw one with no time gate and no action; the bound is
 schemas/notice-timing/notice-timing.json (10 s), copied as CONNECTION_QUIET_MS / useConnectionQuiet,
@@ -5142,10 +5142,10 @@ Above `push-head-preflight` in `.github/workflows/cmux-next.yml` (moved here to 
 
 Its Linux control jobs (this one, the placements, release-compile-fast-admission, dev-landing-place) take
 cmux-linux, the persistent runner pool, on a push's or same-repo PR's attempt 1 (cmuxterm-hq decisions/junctions.md:
-one label for every own-branch Linux job). They took cmux-gcp-pr-control-jit-x64, one-job JIT VMs, until that label
+one label for every own-branch Linux job). They took cmux-need-gate-control, one-job JIT VMs, until that label
 queued 1,860 jobs (oldest about 2 h, 2026-11-21) while the pool had about 300 runners idle. compile-status and its
 handoff stay on that label: each holds a statuses write App token (# ephemeral-required on its runs-on).
-Not cmux-gcp-nightly-jit-x64: on 2026-11-20 these jobs filled it (333 queued) and the nightly's own
+Not cmux-need-secret-nightly: on 2026-11-20 these jobs filled it (333 queued) and the nightly's own
 pick-nightly-app-runner waited behind them; that label serves nightly runs only. A re-run falls through to the pools.
 
 ## note-affected-set-replay
@@ -5262,7 +5262,7 @@ Above the `cmux-scheme-compile-fleet` job, the `CMUX_SCHEME_FLEET_JOB` env, and 
 built" and "Compare the fleet app with this compile" steps of `cmux-scheme-compile` in `.github/workflows/cmux-next.yml`.
 
 Leo, 2026-11-25: "can't we nearly 100x reduce the amount we need to wait on mac fleet?" and "i need us to be defo
-making sure it runs on our scheduler ... having our mac fleet be able to like... exist as fallbacks if we fucked up
+making sure it runs on our scheduler ... having our mac fleet be able to like... exist as fallbacks if we messed up
 logic ... is still fine. but if like... it works ... and is at least as fast if not faster, then we ought to just go
 ahead."
 
@@ -5419,7 +5419,7 @@ rebuilt, never trusted. Bun, the web bundles and both regenerators run in the ro
 which `git rev-parse --show-toplevel` and the base's scripts read). They build plain (`CMUX_NEXT_JOB_BUILT:
 plain`), the shared roots' build, only when a root was taken; off an owned mini nothing changes. Only this
 repository's pull requests reach an owned mini (a fork's take Blacksmith), the same writers note-410 trusts.
-Leo: "id rather we simply cut shit now and revisit later."
+Leo: "id rather we simply cut stuff now and revisit later."
 
 ## note-same-tree-refill
 
