@@ -3,7 +3,7 @@ name: iPhone source scanners on Linux
 # The iPhone app's pure source scanners, on every pull request push that touches cmux-next-ios/: the kit's test files
 # that read the app's Swift sources as text and import only Foundation and Testing (NoRawTimeoutCopyTests: no "didn't
 # answer" or "timed out" copy; RemovedChiefStatesTests: no removed Chief card, banner or sheet). They need no simulator
-# and no other target, so the real test files compile here alone, in the swift.org container, in about a minute.
+# and no other target, so the real test files compile here alone with the Swift.org Linux toolchain.
 #
 # Why: #72470 took CmuxMobileKit's tests off pull requests (queue time), so they run only after the merge. #74050
 # (merged 2026-12-04, a64cb14d) added a gallery fixture saying "Studio Mac didn't answer, so your message wasn't
@@ -46,14 +46,12 @@ env:
 jobs:
   scanners:
     name: Swift source scanners (advisory)
-    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }} # owned-only: needs cmux-has-netem, an owned-only label
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     # Advisory: a red here shows on its own check but fails no run. Without this a red job failed pr-router.yml's whole
     # run, and land-judge refuses a red run its rollup does not list (rules/ci_required.py), so the scanners blocked a
     # land; the failed run also broke head_tier's every-run-green carry rules. Drop it with "(advisory)" to gate.
     continue-on-error: true
-    container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
       run:
         shell: bash
@@ -69,6 +67,36 @@ jobs:
             cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests
             cmux-next-ios/App
             scripts/ci/api_call_log
+
+      - name: Set up Swift 6.2.4
+        env:
+          SWIFT_RELEASE: swift-6.2.4-RELEASE
+        run: |
+          set -euo pipefail
+          if swift --version 2>/dev/null | grep -Fq "($SWIFT_RELEASE)"; then
+            swift --version
+            exit 0
+          fi
+          # The Swift.org Ubuntu 24.04 archives used by the Swift 6.2.4 image.
+          case "$(uname -m)" in
+            x86_64)
+              suffix=""
+              sha256=15608c4fa0364ef906014343d81639cf58169e8a40de2b2d3503c3f35a8bb66d
+              ;;
+            aarch64)
+              suffix="-aarch64"
+              sha256=420bcde2ee4b2a36e49524b15373d0cb24eb4b679103f8cc8349af8a768832b7
+              ;;
+            *) echo "::error title=Swift setup::unsupported Linux architecture $(uname -m)"; exit 1 ;;
+          esac
+          swift_dir=$(mktemp -d "$RUNNER_TEMP/ios-scanner-swift.XXXXXX")
+          archive="$swift_dir/swift.tar.gz"
+          curl -fsSL --retry 2 -o "$archive" \
+            "https://download.swift.org/swift-6.2.4-release/ubuntu2404$suffix/$SWIFT_RELEASE/$SWIFT_RELEASE-ubuntu24.04$suffix.tar.gz"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --quiet
+          tar -xzf "$archive" --strip-components=1 -C "$swift_dir"
+          "$swift_dir/usr/bin/swift" --version
+          echo "$swift_dir/usr/bin" >> "$GITHUB_PATH"
 
       - name: Run the scanners
         env:
