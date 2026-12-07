@@ -1,4 +1,4 @@
-import CoreGraphics
+public import CoreGraphics
 import Foundation
 
 /// Density scalar weights used to evaluate a parametric ``SidebarGeometryTree`` in O(1).

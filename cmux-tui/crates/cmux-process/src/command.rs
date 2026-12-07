@@ -27,16 +27,27 @@ pub struct Command {
     /// `None`: removed.
     pub(crate) env: BTreeMap<OsString, Option<OsString>>,
     pub(crate) cwd: Option<PathBuf>,
+    #[cfg(unix)]
+    pub(crate) cwd_fd: Option<OwnedFd>,
     pub(crate) stdin: Option<Stdio>,
     /// [`Command::open_stdin_path`]: a path the child opens read-write as
     /// descriptor 0.
     pub(crate) stdin_path: Option<PathBuf>,
     pub(crate) stdout: Option<Stdio>,
+    /// [`Command::open_stdout_path`]: a path the child opens read-write as
+    /// descriptor 1 (used for PTY stdout without `pre_exec`).
+    pub(crate) stdout_path: Option<PathBuf>,
     pub(crate) stderr: Option<Stdio>,
     pub(crate) process_group: Option<i32>,
     pub(crate) new_session: bool,
     /// macOS: the child is its own responsible process ([`Command::disclaim_responsibility`]).
     pub(crate) disclaim_responsibility: bool,
+    #[cfg(unix)]
+    pub(crate) nice_floor: Option<i32>,
+    #[cfg(unix)]
+    pub(crate) clear_darwin_bg: bool,
+    #[cfg(unix)]
+    pub(crate) reset_signals: bool,
     /// (descriptor, the number the child gets it at).
     #[cfg(unix)]
     pub(crate) inherit: Vec<(OwnedFd, RawFd)>,
@@ -60,13 +71,22 @@ impl Command {
             env_clear: false,
             env: BTreeMap::new(),
             cwd: None,
+            #[cfg(unix)]
+            cwd_fd: None,
             stdin: None,
             stdin_path: None,
             stdout: None,
+            stdout_path: None,
             stderr: None,
             process_group: None,
             new_session: false,
             disclaim_responsibility: false,
+            #[cfg(unix)]
+            nice_floor: None,
+            #[cfg(unix)]
+            clear_darwin_bg: false,
+            #[cfg(unix)]
+            reset_signals: false,
             #[cfg(unix)]
             inherit: Vec::new(),
             #[cfg(windows)]
@@ -133,7 +153,20 @@ impl Command {
     /// The child's working directory.
     pub fn current_dir(&mut self, dir: impl AsRef<Path>) -> &mut Self {
         self.cwd = Some(dir.as_ref().to_owned());
+        #[cfg(unix)]
+        {
+            self.cwd_fd = None;
+        }
         self
+    }
+
+    /// The child's working directory by open directory descriptor (zero-TOCTOU
+    /// `posix_spawn_file_actions_addfchdir_np` on macOS, `fchdir` elsewhere).
+    #[cfg(unix)]
+    pub fn current_dir_fd(&mut self, fd: BorrowedFd<'_>) -> io::Result<&mut Self> {
+        self.cwd_fd = Some(fd.try_clone_to_owned()?);
+        self.cwd = None;
+        Ok(self)
     }
 
     /// The child's stdin (default: inherit; `output` defaults to null).
@@ -160,8 +193,19 @@ impl Command {
     }
 
     /// The child's stdout (default: inherit; `output` defaults to piped).
+    /// Replaces an earlier [`Command::open_stdout_path`].
     pub fn stdout(&mut self, stdio: impl Into<Stdio>) -> &mut Self {
         self.stdout = Some(stdio.into());
+        self.stdout_path = None;
+        self
+    }
+
+    /// Have the child open `path` read-write as its descriptor 1. With
+    /// [`Command::new_session`] and a PTY slave path, that terminal becomes the
+    /// child's controlling terminal without `fork` or `TIOCSCTTY`.
+    pub fn open_stdout_path(&mut self, path: impl AsRef<Path>) -> &mut Self {
+        self.stdout_path = Some(path.as_ref().to_owned());
+        self.stdout = None;
         self
     }
 
@@ -193,6 +237,31 @@ impl Command {
     /// process's grants. Elsewhere it changes nothing.
     pub fn disclaim_responsibility(&mut self) -> &mut Self {
         self.disclaim_responsibility = true;
+        self
+    }
+
+    /// Ensure the child starts at nice `>= min_nice` (never raising one already lower).
+    /// On macOS uses `POSIX_SPAWN_START_SUSPENDED` + `setpriority` + `SIGCONT` (zero `fork`).
+    #[cfg(unix)]
+    pub fn nice_floor(&mut self, min_nice: i32) -> &mut Self {
+        self.nice_floor = Some(min_nice);
+        self
+    }
+
+    /// Clear Darwin `PRIO_DARWIN_BG` before the child executes its first instruction
+    /// (`POSIX_SPAWN_START_SUSPENDED` + `setpriority(PRIO_DARWIN_PROCESS, pid, 0)` + `SIGCONT`).
+    /// No-op off macOS.
+    #[cfg(unix)]
+    pub fn clear_darwin_bg(&mut self) -> &mut Self {
+        self.clear_darwin_bg = true;
+        self
+    }
+
+    /// Reset SIGPIPE and SIGHUP to default and clear the signal mask before exec
+    /// (already always done by macOS `posix_spawn` via `POSIX_SPAWN_SETSIGDEF`/`SETSIGMASK`).
+    #[cfg(unix)]
+    pub fn reset_signals(&mut self) -> &mut Self {
+        self.reset_signals = true;
         self
     }
 
@@ -424,11 +493,21 @@ impl Command {
             if let Some(pgid) = self.process_group {
                 command.process_group(pgid);
             }
-            if self.new_session || !self.inherit.is_empty() || self.stdin_path.is_some() {
+            if self.new_session
+                || !self.inherit.is_empty()
+                || self.stdin_path.is_some()
+                || self.stdout_path.is_some()
+                || self.cwd_fd.is_some()
+                || self.nice_floor.is_some()
+                || self.reset_signals
+            {
                 // The std path has no posix_spawn file actions: setsid and
                 // each inherited descriptor go in a pre_exec hook (only
                 // async-signal-safe calls; the copies are this builder's).
                 let new_session = self.new_session;
+                let reset_signals = self.reset_signals;
+                let cwd_fd = self.cwd_fd.as_ref().map(std::os::fd::AsRawFd::as_raw_fd);
+                let nice_floor = self.nice_floor;
                 // (path, also onto 1, also onto 2): stdout and stderr not set
                 // become copies of the opened descriptor.
                 let stdin_path = match &self.stdin_path {
@@ -439,9 +518,20 @@ impl Command {
                         .map_err(|_| {
                             io::Error::new(io::ErrorKind::InvalidInput, "a NUL byte in a path")
                         })?,
-                        self.stdout.is_none(),
+                        self.stdout.is_none() && self.stdout_path.is_none(),
                         self.stderr.is_none(),
                     )),
+                    None => None,
+                };
+                let stdout_path = match &self.stdout_path {
+                    Some(path) => Some(
+                        std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(
+                            path.as_os_str(),
+                        ))
+                        .map_err(|_| {
+                            io::Error::new(io::ErrorKind::InvalidInput, "a NUL byte in a path")
+                        })?,
+                    ),
                     None => None,
                 };
                 let inherit: Vec<(RawFd, RawFd)> = self
@@ -449,12 +539,23 @@ impl Command {
                     .iter()
                     .map(|(fd, at)| (std::os::fd::AsRawFd::as_raw_fd(fd), *at))
                     .collect();
-                // SAFETY: setsid, dup2 and fcntl are async-signal-safe and
-                // touch only the child's own table.
+                // SAFETY: setsid, open, dup2, fcntl, fchdir, getpriority, setpriority are
+                // async-signal-safe and touch only the child's own state.
                 unsafe {
                     command.pre_exec(move || {
+                        if let Some(fd) = cwd_fd
+                            && libc::fchdir(fd) < 0
+                        {
+                            return Err(io::Error::last_os_error());
+                        }
                         if new_session && libc::setsid() < 0 {
                             return Err(io::Error::last_os_error());
+                        }
+                        if reset_signals {
+                            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+                            libc::signal(libc::SIGHUP, libc::SIG_DFL);
+                            let empty: libc::sigset_t = std::mem::zeroed();
+                            libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut());
                         }
                         // After setsid: a terminal opened here becomes the
                         // controlling terminal of the new session.
@@ -472,6 +573,18 @@ impl Command {
                                 libc::close(fd);
                             }
                         }
+                        if let Some(path) = &stdout_path {
+                            let fd = libc::open(path.as_ptr(), libc::O_RDWR);
+                            if fd < 0 {
+                                return Err(io::Error::last_os_error());
+                            }
+                            if fd != 1 && libc::dup2(fd, 1) < 0 {
+                                return Err(io::Error::last_os_error());
+                            }
+                            if fd != 1 {
+                                libc::close(fd);
+                            }
+                        }
                         for &(fd, at) in &inherit {
                             let result = if fd == at {
                                 libc::fcntl(fd, libc::F_SETFD, 0)
@@ -482,6 +595,12 @@ impl Command {
                                 return Err(io::Error::last_os_error());
                             }
                         }
+                        if let Some(min_nice) = nice_floor {
+                            let now = libc::getpriority(libc::PRIO_PROCESS, 0);
+                            if now < min_nice {
+                                libc::setpriority(libc::PRIO_PROCESS, 0, min_nice);
+                            }
+                        }
                         Ok(())
                     });
                 }
@@ -490,7 +609,11 @@ impl Command {
         #[cfg(unix)]
         let child = command.spawn()?;
         #[cfg(unix)]
-        self.inherit.clear();
+        {
+            self.inherit.clear();
+            self.cwd_fd = None;
+            self.stdout_path = None;
+        }
         #[cfg(unix)]
         return Ok(Child::from_std(child));
         #[cfg(windows)]

@@ -1,4 +1,4 @@
-import CoreGraphics
+public import CoreGraphics
 import Foundation
 
 /// Order-64 parametric prefix-sum B-tree over sidebar rows (Chrome/Zed sum-tree pattern).
@@ -25,7 +25,7 @@ public struct SidebarGeometryTree<ID: Hashable & Sendable>: Equatable, Sendable 
         public var sectionGaps = 0
         public var fixedHeight: CGFloat = 0
 
-        public static let zero = Summary()
+        public static var zero: Summary { Summary() }
         public init() {}
 
         init(leaf: SidebarGeometryLeaf<ID>) {

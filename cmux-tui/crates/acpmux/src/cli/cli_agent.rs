@@ -384,26 +384,53 @@ async fn run_prompt(
     {
         prompt = format!("{text}\n\n{prompt}");
     }
-    let mut cmd = tokio::process::Command::new(&options.command[0]);
-    cmd.args(&options.command[1..])
-        .current_dir(cwd)
-        .env("NO_COLOR", "1")
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    if options.prompt_arg {
-        cmd.arg(&prompt).stdin(Stdio::null());
-    } else {
-        cmd.stdin(Stdio::piped());
-    }
-    let master = if options.tty {
-        Some(attach_tty(&mut cmd).map_err(|e| format!("opening a terminal: {e}"))?)
-    } else {
-        cmd.stdout(Stdio::piped());
-        None
+    #[cfg(unix)]
+    let (mut child, master) = {
+        let mut cmd = cmux_process::Command::new(&options.command[0]);
+        cmd.args(&options.command[1..])
+            .current_dir(cwd)
+            .env("NO_COLOR", "1")
+            .stderr(cmux_process::Stdio::piped());
+        if options.prompt_arg {
+            cmd.arg(&prompt).stdin(cmux_process::Stdio::null());
+        } else {
+            cmd.stdin(cmux_process::Stdio::piped());
+        }
+        let tty = if options.tty {
+            Some(attach_tty_cmux(&mut cmd).map_err(|e| format!("opening a terminal: {e}"))?)
+        } else {
+            cmd.stdout(cmux_process::Stdio::piped());
+            None
+        };
+        let child = crate::async_spawn::AsyncChild::spawn(&mut cmd, true, "cli-agent")
+            .map_err(|e| format!("starting {}: {e}", options.command[0]))?;
+        // Drop the parent's copy of the slave fd now that the child has opened it.
+        let master = tty.map(|(master, _slave)| master);
+        (child, master)
     };
-    let mut child = cmd.spawn().map_err(|e| format!("starting {}: {e}", options.command[0]))?;
-    // The terminal's other end now lives only in the child: its exit ends the reads.
-    drop(cmd);
+    #[cfg(not(unix))]
+    let (mut child, master) = {
+        let mut cmd = tokio::process::Command::new(&options.command[0]);
+        cmd.args(&options.command[1..])
+            .current_dir(cwd)
+            .env("NO_COLOR", "1")
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        if options.prompt_arg {
+            cmd.arg(&prompt).stdin(Stdio::null());
+        } else {
+            cmd.stdin(Stdio::piped());
+        }
+        let master = if options.tty {
+            Some(attach_tty(&mut cmd).map_err(|e| format!("opening a terminal: {e}"))?)
+        } else {
+            cmd.stdout(Stdio::piped());
+            None
+        };
+        let child = cmd.spawn().map_err(|e| format!("starting {}: {e}", options.command[0]))?;
+        drop(cmd);
+        (child, master)
+    };
     if let Some(mut stdin) = child.stdin.take() {
         // A line-reading program (unii) ignores input without a final newline.
         let mut text = prompt.clone();
@@ -537,16 +564,21 @@ const TTY_DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
 /// `cmux_pty::TERMINAL_IDENTITY`: changing what the program sees would
 /// change the text this parses.
 #[cfg(unix)]
-fn attach_tty(cmd: &mut tokio::process::Command) -> std::io::Result<std::fs::File> {
+fn attach_tty_cmux(
+    cmd: &mut cmux_process::Command,
+) -> std::io::Result<(std::fs::File, std::os::fd::OwnedFd)> {
+    use std::ffi::CStr;
     use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
     let (mut master, mut slave) = (-1, -1);
+    let mut name = [0 as libc::c_char; 256];
     let mut size = libc::winsize { ws_row: 50, ws_col: 160, ws_xpixel: 0, ws_ypixel: 0 };
-    // SAFETY: openpty writes two descriptors it opened; they are owned below.
+    // SAFETY: openpty writes two descriptors and NUL-terminates the slave path in `name`.
     let rc = unsafe {
         libc::openpty(
             &mut master,
             &mut slave,
-            std::ptr::null_mut(),
+            name.as_mut_ptr(),
             std::ptr::null_mut(),
             // A raw pointer: macOS takes `*mut winsize`, Linux `*const`.
             std::ptr::addr_of_mut!(size),
@@ -557,19 +589,12 @@ fn attach_tty(cmd: &mut tokio::process::Command) -> std::io::Result<std::fs::Fil
     }
     // SAFETY: both descriptors are open and nothing else owns them.
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    cmd.stdout(Stdio::from(slave));
-    // SAFETY: setsid and ioctl are async-signal-safe. The child makes its
-    // stdout (the terminal) its controlling terminal, so a program that
-    // opens /dev/tty writes to it.
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() < 0 || libc::ioctl(1, libc::TIOCSCTTY as _, 0) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    Ok(std::fs::File::from(master))
+    // SAFETY: `openpty` NUL-terminated `name` on success.
+    let slave_path = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
+        unsafe { CStr::from_ptr(name.as_ptr()) }.to_bytes(),
+    ));
+    cmd.new_session().open_stdout_path(&slave_path);
+    Ok((std::fs::File::from(master), slave))
 }
 
 #[cfg(not(unix))]

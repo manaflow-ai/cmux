@@ -137,14 +137,23 @@ pub fn on_background_thread() -> bool {
 }
 
 /// The child of `cmd` starts at the agent tier's nice (`qos::AGENT_NICE`, never raising one
-/// already lower), unless `ACPMUX_QOS=off`. Set before its exec, so every thread and process
-/// it starts inherits it.
+/// already lower), unless `ACPMUX_QOS=off`. Uses `cmux_process::Command::nice_floor` (zero
+/// `fork()` on macOS via `POSIX_SPAWN_START_SUSPENDED` + `setpriority` + `SIGCONT`).
+pub fn lower_at_exec(cmd: &mut cmux_process::Command) {
+    #[cfg(unix)]
+    if crate::qos::enabled() {
+        cmd.nice_floor(crate::qos::AGENT_NICE);
+    }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
+/// Legacy `std::process::Command` entry point retained only for existing unit tests.
+#[cfg(test)]
 pub fn lower_at_exec_std(cmd: &mut std::process::Command) {
     #[cfg(unix)]
     if crate::qos::enabled() {
-        // SAFETY: the hook runs in the child between fork and exec and makes one getpriority(2)
-        // and at most one setpriority(2) call on itself: no allocation, no lock,
-        // async-signal-safe. It never fails the spawn.
+        // SAFETY: test-only path; single getpriority/setpriority on child itself.
         unsafe {
             std::os::unix::process::CommandExt::pre_exec(cmd, || {
                 lower_self();
@@ -156,24 +165,8 @@ pub fn lower_at_exec_std(cmd: &mut std::process::Command) {
     let _ = cmd;
 }
 
-/// [`lower_at_exec_std`] for a tokio command.
-pub fn lower_at_exec_tokio(cmd: &mut tokio::process::Command) {
-    #[cfg(unix)]
-    if crate::qos::enabled() {
-        // SAFETY: as in `lower_at_exec_std`.
-        unsafe {
-            cmd.pre_exec(|| {
-                lower_self();
-                Ok(())
-            });
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = cmd;
-}
-
 /// This process (the forked child, its only thread) at `qos::AGENT_NICE` when it runs above it.
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn lower_self() {
     // SAFETY: plain syscalls on the caller itself. `getpriority` answers -1 for an error too;
     // then the set below is at worst a lowering, which never needs a privilege.

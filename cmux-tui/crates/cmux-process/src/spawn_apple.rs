@@ -16,11 +16,16 @@ use crate::command::Command;
 use crate::stdio::{Kind, Stdio};
 
 // From <spawn.h>; not bound by the pinned libc.
+const POSIX_SPAWN_START_SUSPENDED: libc::c_short = 0x0080;
 const POSIX_SPAWN_SETSID: libc::c_short = 0x0400;
 unsafe extern "C" {
     fn posix_spawn_file_actions_addchdir_np(
         actions: *mut libc::posix_spawn_file_actions_t,
         path: *const libc::c_char,
+    ) -> libc::c_int;
+    fn posix_spawn_file_actions_addfchdir_np(
+        actions: *mut libc::posix_spawn_file_actions_t,
+        fd: libc::c_int,
     ) -> libc::c_int;
     fn posix_spawn_file_actions_addinherit_np(
         actions: *mut libc::posix_spawn_file_actions_t,
@@ -48,6 +53,7 @@ pub(crate) fn spawn(command: &mut Command) -> io::Result<Child> {
         .collect::<io::Result<_>>()?;
     let path = c_string(path.as_os_str())?;
     let cwd = command.cwd.as_ref().map(|dir| c_string(dir.as_os_str())).transpose()?;
+    let cwd_fd = command.cwd_fd.take();
 
     // The child's descriptor plan: (source, target). Parent ends of pipes
     // go to the Child; the child ends and every source close after the spawn.
@@ -55,9 +61,18 @@ pub(crate) fn spawn(command: &mut Command) -> io::Result<Child> {
     let mut parents: [Option<OwnedFd>; 3] = [None, None, None];
     let stdin_path =
         command.stdin_path.take().map(|path| c_string(path.as_os_str())).transpose()?;
+    let stdout_path =
+        command.stdout_path.take().map(|path| c_string(path.as_os_str())).transpose()?;
     let streams = [command.stdin.take(), command.stdout.take(), command.stderr.take()];
     for (target, stream) in streams.into_iter().enumerate() {
         let target = target as RawFd;
+        if target == 1
+            && let Some(path) = &stdout_path
+            && stream.is_none()
+        {
+            plan.push((Source::Open(path.clone()), 1));
+            continue;
+        }
         // `open_stdin_path`: opened read-write on 0 first, and 1 and 2 not
         // set are copies of it (the actions run in this order).
         if let Some(path) = &stdin_path
@@ -102,11 +117,15 @@ pub(crate) fn spawn(command: &mut Command) -> io::Result<Child> {
     }
 
     let mut setup = Setup::new()?;
+    let start_suspended = command.nice_floor.is_some() || command.clear_darwin_bg;
     let mut flags = libc::POSIX_SPAWN_SETSIGDEF as libc::c_short
         | libc::POSIX_SPAWN_SETSIGMASK as libc::c_short
         | libc::POSIX_SPAWN_CLOEXEC_DEFAULT as libc::c_short;
     if command.new_session {
         flags |= POSIX_SPAWN_SETSID;
+    }
+    if start_suspended {
+        flags |= POSIX_SPAWN_START_SUSPENDED;
     }
     let dev_null = c"/dev/null";
     // SAFETY: every call gets the initialized attr/actions and live strings.
@@ -130,6 +149,11 @@ pub(crate) fn spawn(command: &mut Command) -> io::Result<Child> {
                 )
             })?;
             check(disclaim(&mut setup.attr, 1))?;
+        }
+        // Emit `addfchdir_np` BEFORE target `adddup2` actions so no target fd can
+        // overwrite `dir_fd` first; `POSIX_SPAWN_CLOEXEC_DEFAULT` closes `dir_fd` at exec.
+        if let Some(dir_fd) = &cwd_fd {
+            check(posix_spawn_file_actions_addfchdir_np(&mut setup.actions, dir_fd.as_raw_fd()))?;
         }
         for (source, target) in &plan {
             check(match source {
@@ -181,7 +205,35 @@ pub(crate) fn spawn(command: &mut Command) -> io::Result<Child> {
             envp_ptrs.as_ptr(),
         )
     })?;
+    drop(cwd_fd);
     drop(plan);
+    if start_suspended {
+        // The child is suspended before its first user instruction; adjust its
+        // priority/background class and immediately resume it.
+        if command.clear_darwin_bg {
+            // SAFETY: best-effort priority clear on our unreaped child pid.
+            unsafe { libc::setpriority(libc::PRIO_DARWIN_PROCESS, pid as libc::id_t, 0) };
+        }
+        if let Some(min_nice) = command.nice_floor {
+            // SAFETY: query and floor nice on our unreaped child pid.
+            unsafe {
+                let current = libc::getpriority(libc::PRIO_PROCESS, pid as libc::id_t);
+                if current < min_nice {
+                    libc::setpriority(libc::PRIO_PROCESS, pid as libc::id_t, min_nice);
+                }
+            }
+        }
+        // SAFETY: resume the suspended child; on failure kill and reap so no stopped child leaks.
+        if unsafe { libc::kill(pid, libc::SIGCONT) } != 0 {
+            let err = io::Error::last_os_error();
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                let mut status: libc::c_int = 0;
+                let _ = libc::waitpid(pid, &mut status, 0);
+            }
+            return Err(err);
+        }
+    }
     let [stdin, stdout, stderr] = parents;
     Ok(Child::from_pid(
         pid,

@@ -316,6 +316,17 @@ mod imp {
     }
 }
 
+/// Bound daemon Tokio workers and blocking pool so 1,000+ idle sessions never spawn
+/// 16+ OS worker threads or retain hundreds of idle blocking threads.
+pub(crate) fn bound_daemon_runtime(builder: &mut tokio::runtime::Builder) {
+    let daemon_workers =
+        std::thread::available_parallelism().map(usize::from).unwrap_or(4).clamp(2, 4);
+    builder
+        .worker_threads(daemon_workers)
+        .max_blocking_threads(64)
+        .thread_keep_alive(std::time::Duration::from_secs(5));
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "daemon_priority_tests.rs"]
 mod tests;
