@@ -75,7 +75,10 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
         setAccessibilityRole(.button)
         setAccessibilityIdentifier("cmux.browser.cloudEgress")
         hover = PointerHover(self) { [weak self] _ in self?.paintFill(animated: true) }
-        density.update { [weak self] in self?.applyImage() }
+        density.update { [weak self] in
+            self?.applyImage()
+            self?.applySpacing()
+        }
         density.start()
     }
 
@@ -100,6 +103,11 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
     private func applyImage() {
         guard let icon = shownIcon else { return }
         image.glyph = NSImage.icon(icon, size: AnnotatePageButton.side(star: OmnibarStyle.starIconSize))
+    }
+
+    private func applySpacing() {
+        guard let stack = superview as? NSStackView, stack.arrangedSubviews.contains(self) else { return }
+        stack.setCustomSpacing(AnnotatePageButton.starSpacing, after: self)
     }
 
     override func layout() {
@@ -177,6 +185,7 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        applySpacing()
         hover?.refresh()
         if window != nil { needsDisplay = true }
     }

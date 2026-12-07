@@ -91,11 +91,27 @@ nonisolated struct CloudBrowserEgressTests {
         #expect(harness.opener.hosts == ["localhost"])
     }
 
+    @Test(.timeLimit(.minutes(1))) func cloudLoadsPublicSiteFromTheMachine() async throws {
+        let harness = try await Harness()
+        defer { harness.stop() }
+        let reply = try await harness.get("http://example.com:80/", egress: .cloud)
+        #expect(reply.hasSuffix("cloud"))
+        #expect(harness.opener.hosts == ["example.com"])
+    }
+
     @Test(.timeLimit(.minutes(1))) func localLoadsLocalhostFromThisMac() async throws {
         let harness = try await Harness()
         defer { harness.stop() }
         let reply = try await harness.get("http://localhost:\(harness.localPort)/", egress: .local)
         #expect(reply.hasSuffix("local"))
+        #expect(harness.opener.hosts.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func automaticRefusesAPublicNameThatResolvesToThisMac() async throws {
+        let harness = try await Harness()
+        defer { harness.stop() }
+        let reply = try await harness.get("http://rebind.example:\(harness.localPort)/", egress: .automatic)
+        #expect(reply.hasPrefix("HTTP/1.1 403"))
         #expect(harness.opener.hosts.isEmpty)
     }
 

@@ -33,6 +33,7 @@ import Testing
         let egress = try #require(order.firstIndex { $0 === bar.egressButton })
         let annotate = try #require(order.firstIndex { $0 === bar.annotateButton })
         #expect(egress + 1 == annotate)
+        #expect(AnnotatePageButton.spacing(after: bar.egressButton, in: bar.badges) == AnnotatePageButton.starSpacing)
         #expect(bar.egressButton.shownIcon == .cloud)
         #expect(bar.egressButton.accessibilityLabel() == "Loads from Cloud")
 

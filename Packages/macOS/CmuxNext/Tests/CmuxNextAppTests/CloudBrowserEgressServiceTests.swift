@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextBrowser
+import CmuxNextBrowserCore
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemoteLocalhost
@@ -86,5 +87,40 @@ struct CloudBrowserEgressServiceTests {
         #expect(service.cloudStoreKey(machine: machine, egress: .local) != cloudKey)
         // Between automatic and every site from the machine, localhost stays the machine's: same store, a reload.
         #expect(await service.setCloudBrowserEgress(.cloud, machine: machine) == .reload)
+    }
+
+    @Test func switchingEgressRecreatesBlankAndLoadedTabsWhenLocalhostChangesSides() async {
+        _ = NSApplication.shared
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_5"
+        service.setProxyMachine(machine, name: "Cloud", port: 41_004, username: "v2-ij", password: Self.secret, everyHost: true)
+        Self.bind(service, tab: "tab-blank", machine: machine)
+        Self.bind(service, tab: "tab-loaded", machine: machine)
+
+        let engine = MockBrowserEngine(kind: .cef)
+        let loadedURL = URL(string: "http://localhost:3000/")!
+        let blankTab = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        let loadedTab = engine.makeMockTab(BrowserTabConfiguration(initialURL: loadedURL))
+        let entries = ["tab-blank": BrowserEntry(tab: blankTab), "tab-loaded": BrowserEntry(tab: loadedTab)]
+        var recreated: [(String, URL?)] = []
+
+        // Automatic -> local: localhost changes sides, so both loaded and blank tabs recreate in the other store.
+        await service.chooseEgress(.local, fromTab: "tab-loaded", browser: { entries[$0] }, recreate: { recreated.append(($0, $1)) })?.value
+        #expect(recreated.map(\.0) == ["tab-blank", "tab-loaded"])
+        #expect(recreated.map(\.1) == [nil, loadedURL])
+        #expect(blankTab.commands.isEmpty)
+        #expect(loadedTab.commands.isEmpty)
+
+        // Local -> cloud: localhost changes back to the Cloud machine, recreating both tabs again.
+        recreated.removeAll()
+        await service.chooseEgress(.cloud, fromTab: "tab-blank", browser: { entries[$0] }, recreate: { recreated.append(($0, $1)) })?.value
+        #expect(recreated.map(\.0) == ["tab-blank", "tab-loaded"])
+
+        // Cloud -> automatic: same store, so only the loaded tab reloads and nothing recreates.
+        recreated.removeAll()
+        await service.chooseEgress(.automatic, fromTab: "tab-loaded", browser: { entries[$0] }, recreate: { recreated.append(($0, $1)) })?.value
+        #expect(recreated.isEmpty)
+        #expect(blankTab.commands.isEmpty)
+        #expect(loadedTab.commands == [.reload])
     }
 }
