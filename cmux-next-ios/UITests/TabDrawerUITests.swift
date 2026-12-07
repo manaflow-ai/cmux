@@ -11,9 +11,9 @@ import XCTest
 ///   every row the drawer cut is still in the Command Palette, and each row is tapped and shows its
 ///   result.
 /// - `testMergedRows…`: the choosers and the question the merged rows open.
-/// - `testCapture…`: each kind's drawer from top to end, a screenshot per screenful. It reads only
-///   the drawer's own identifiers, so the same test runs on the commit before the cleanup for the
-///   before pictures.
+/// - `testCapture…`: each kind's drawer from top to end, a screenshot per screenful, in light and
+///   dark and at three other text sizes. It reads only the drawer's own identifiers, so the same
+///   test runs on the commit before the cleanup for the before pictures.
 ///
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
 ///       --arg test --arg ui=TabDrawerUITests --arg video --artifact artifacts/ios-sim/evidence.zip
@@ -44,9 +44,16 @@ final class TabDrawerUITests: XCTestCase {
     private var pasteBaseline = 0
     /// Launch arguments every launch of this test adds.
     private var launchExtras: [String] = []
+    /// The content size category this test launches the app at (else `CMUX_DRAWER_TEXT_SIZE`'s).
+    private var textSize: String? = TabDrawerUITests.textSize
 
     @MainActor func testCaptureLight() { capture("light") }
     @MainActor func testCaptureDark() { capture("dark") }
+    /// The drawer at other text sizes: the smallest, the largest of the standard ones, and an
+    /// accessibility size past the one the drawer follows (`TabDrawer.largestType`).
+    @MainActor func testCaptureTextExtraSmall() { capture("light", textSize: "UICTContentSizeCategoryXS", prefix: "xs-") }
+    @MainActor func testCaptureTextExtraExtraExtraLarge() { capture("light", textSize: "UICTContentSizeCategoryXXXL", prefix: "xxxl-") }
+    @MainActor func testCaptureTextAccessibility3() { capture("light", textSize: "UICTContentSizeCategoryAccessibilityXL", prefix: "ax3-") }
     @MainActor func testAgentRowsLight() { rows("light", "agent") }
     @MainActor func testAgentRowsDark() { rows("dark", "agent") }
     @MainActor func testTerminalRowsLight() { rows("light", "terminal") }
@@ -123,19 +130,20 @@ final class TabDrawerUITests: XCTestCase {
     // MARK: Capture (before and after)
 
     @MainActor
-    private func capture(_ appearance: String) {
+    private func capture(_ appearance: String, textSize: String? = nil, prefix: String = "") {
+        if let textSize { self.textSize = textSize }
         let app = launch(appearance)
         defer { app.terminate() }
         for (id, kind) in Self.kinds {
             guard select(app, id) else { XCTFail("\(appearance) \(kind): could not make \(id) the active tab\n\(app.debugDescription)"); continue }
             pause(kind == "browser" ? 3 : 1.2)
-            shot(app, "\(appearance)-\(kind)-0-page")
+            shot(app, "\(prefix)\(appearance)-\(kind)-0-page")
             guard openDrawer(app) else { XCTFail("\(appearance) \(kind): the drawer did not open\n\(app.debugDescription)"); continue }
             let ids = rowIDs(app)
             print("CMUX_TAB_DRAWER \(appearance) \(kind) rows=\(ids.count): \(ids.joined(separator: " | "))")
             print("CMUX_TAB_DRAWER \(appearance) \(kind) titles: \(rowElements(app).map(\.label).joined(separator: " | "))")
             pause(0.5)
-            shot(app, "\(appearance)-\(kind)-1-drawer")
+            shot(app, "\(prefix)\(appearance)-\(kind)-1-drawer")
             // To the end, a screenful at a time: a long menu scrolls inside the card.
             let drawer = app.descendants(matching: .any)["tabs.tabDrawer"].firstMatch
             var page = 2
@@ -145,7 +153,7 @@ final class TabDrawerUITests: XCTestCase {
                 let to = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: drawer.frame.midX, dy: drawer.frame.minY + 130))
                 from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
                 pause(0.6)
-                shot(app, "\(appearance)-\(kind)-\(page)-drawer")
+                shot(app, "\(prefix)\(appearance)-\(kind)-\(page)-drawer")
                 page += 1
                 if abs((rowElements(app).last?.frame.maxY ?? before) - before) < 2 { break }
             }
@@ -472,7 +480,7 @@ final class TabDrawerUITests: XCTestCase {
                                 "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.shell.toolbarPlacement", "top"]
-        if let size = Self.textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
+        if let size = textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launchArguments += launchExtras
         app.launch()
         app.passFirstRunSetup()
