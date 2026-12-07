@@ -17,7 +17,7 @@ mod path;
 pub mod records;
 pub(crate) mod time;
 
-use crate::ops::Cost::{Constant, Derived};
+use crate::ops::Cost::{Blocking, Constant, Derived};
 use crate::ops::{Op, op};
 use crate::ops::{OpError, parse, reply};
 use serde::Deserialize;
@@ -56,6 +56,8 @@ pub const OPS: &[Op] = &[
     op("acpmux_on_app", Constant),
     op("acpmux_idle", Constant),
     op("app_links", Constant),
+    // Stats both links and connects to the control socket.
+    op("app_links_unclaimed", Blocking),
     op("app_temporary_link", Constant),
     // ChiefHomeDirectory.swift
     op("directory_home_parents", Constant),
