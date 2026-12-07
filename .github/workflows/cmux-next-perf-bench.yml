@@ -97,7 +97,6 @@ jobs:
           if [[ "$("$client" run --help 2>/dev/null || true)" == *--detach* ]]; then
             detach=(--repo "$GITHUB_REPOSITORY" --report-check "$report_check" --detach)
           fi
-          status=0
           "$client" run --class exclusive --measurement --label bench \
             --script scripts/measure/perf-bench.sh --ref "$sha" --timeout 23400 \
             --artifact artifacts/perf-bench/results.json ${target[@]+"${target[@]}"} \
