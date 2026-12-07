@@ -1,0 +1,203 @@
+{
+  "version": 1,
+  "build": "4777024012601",
+  "notes": "notes/4777024012601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76123,
+      "title": "acpmux parity nightly: a step cancelled with no measurement is not an overhead fail",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76266,
+      "title": "Move to Cloud starts acpmux on the source Mac when it is down",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76369,
+      "title": "feat(files,markdown): polish Files page UX, folder drag-drop, Finder picker, and Markdown gutter spacing",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76088,
+      "title": "fix(next): Cloud options: default size tagged inline, plan locks every time, button always shown, per-project options",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76228,
+      "title": "Measure Nightly workspace open through first transcript paint",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76204,
+      "title": "ci: 169 more queued cmux-linux jobs read the overflow switch",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75953,
+      "title": "CI: Linux jobs ask for cmux-linux-{2,4,8,16,32}vcpu size tiers (replaces #75816)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76197,
+      "title": "fleet compile-check, iOS sim Linux build: budgets fit the fleet as measured (no-verdict base reds)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76323,
+      "title": "iOS perf dashboard: a collector at a tailnet address receives the phone's samples",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76290,
+      "title": "acpmux session move: make the folder on the target before the freeze",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76344,
+      "title": "acpmux: a starved daemon is not a hung one: hung-holder stall bounds stretch with host load",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76107,
+      "title": "fix: TabLookupGuard: tab-open lookups use the unique-match locateTab, not the any-machine one",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76205,
+      "title": "ci: split base linux into 4 shard legs; base_red_excuse joins them",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76273,
+      "title": "Fix the two cloud-vm base reds on feat-cmux-next",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76359,
+      "title": "nightly: verify the cmux-tui attestation without the drained API quota",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76012,
+      "title": "nightly: shadow-compare the fresh Release build with the golden compile of the same commit",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76295,
+      "title": "ci: declare the fallback of CI_OVERFLOW_LINUX_L and _XL",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76120,
+      "title": "ci: keep acpmux parity refs queued",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 48627,
+      "title": "fix(cmux-tui): bound orphan host lifetime after owner death",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/48627/hv-f4439f164df1-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76352,
+      "title": "cmux next: Mode chip and menu follow the picked model's harness",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76352/hv-03a7688153ee-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 71748,
+      "title": "cloud journey: point the image's managed Claude route at the stub before a stub start",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74309,
+      "title": "ci(nightly): retry stapler staple, bounded, when Apple's ticket is not readable yet (nightly-lanes red)",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73669,
+      "title": "acpmux Auto: a chat whose folder could not come back is not moved to the Cloud (it sat \"coming back\" for good)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73669/hv-f61e7f9ee9c8-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 49155,
+      "title": "acpmux admission: an idle session whose lane failed holds no lane",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/49155/hv-c21456a2107d-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76337,
+      "title": "cmux next: terminals start again after a logout or WindowServer restart",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76340,
+      "title": "fix(settings): draw solid while the transparency row is hidden",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75586,
+      "title": "acpmux: scratch-HOME daemons stop once unused and run no machine disk care",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75586/hv-00a6a6d9f52c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76137,
+      "title": "ci(router): the CEF shim compile runs on a landing head on the affected tier",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73933,
+      "title": "link project: git state reads never lazy-fetch, stop after 20 s, 4 repos at a time",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76294,
+      "title": "iOS signers start after the archive job, not with the run",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75946,
+      "title": "ci: fold ios-fast-verdict-seed.yml into ios-link-ffi-cache-seed.yml",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
