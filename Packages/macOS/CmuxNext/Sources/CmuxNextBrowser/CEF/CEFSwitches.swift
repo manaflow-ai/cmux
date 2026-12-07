@@ -393,9 +393,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     }
 
     static func extraSwitches(_ value: String?) -> [String] {
-        (value ?? "")
-            .split(separator: ":")
-            .map { String($0.drop { $0 == "-" }) }
-            .filter { !$0.isEmpty }
+        (value ?? "").split(separator: ":").map { String($0.drop { $0 == "-" }) }.filter { !$0.isEmpty }
     }
 }
