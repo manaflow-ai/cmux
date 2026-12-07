@@ -7,8 +7,8 @@ import Testing
 
 /// A browser tab's row without Back, Forward and Reload (``BrowserChromeView``'s `navigation: false`), and the move
 /// between a row with them and one without (``BrowserChromeView/setShowsNavigation(_:animated:)``). Both rows rest at
-/// the same place to the pixel as a row made that way, and a slide ends there. The app makes a browser tab's row with
-/// navigation and a New Tab page's without (`BrowserTabRowFieldTests`): a pane that goes between the two slides.
+/// the same place to the pixel as a row made that way, and a slide ends there. A New Tab page's row has navigation too
+/// (`NewTabRowGeometryTests`); only a pane's own field is made without it.
 @MainActor @Suite(.serialized, .closesItsWindows) struct BrowserNavigationRowTests {
     struct Rest: Equatable {
         var field: NSRect
@@ -74,27 +74,5 @@ import Testing
         #expect(keys.contains { $0.hasPrefix("navigation.slide.") }, "the field's background slides: \(keys)")
         let added = chrome.addressBar.pill.layer?.animation(forKey: keys.first { $0.hasPrefix("navigation.slide.") } ?? "")
         #expect((added as? CAPropertyAnimation)?.isAdditive == true, "additive: the slide ends at the layout's frame")
-    }
-
-    /// A pane that goes between the two kinds of row morphs: the next row starts as the row that showed, then moves to
-    /// its own layout, in both address bar layouts. Between two rows of one kind (two browser tabs) nothing moves.
-    @Test(arguments: [OmnibarPlacement.separate, .compact])
-    func aMorphStartsTheNextRowAsTheRowThatShowed(layout: OmnibarPlacement) {
-        DesignSettings.shared.browserAddressBarLayout = layout
-        defer { DesignSettings.shared.browserAddressBarLayout = .separate }
-        let (newTab, newTabWindow) = Self.chrome(navigation: false)
-        defer { newTabWindow.close() }
-        let (browser, browserWindow) = Self.chrome(navigation: true)
-        defer { browserWindow.close() }
-        let (other, otherWindow) = Self.chrome(navigation: true)
-        defer { otherWindow.close() }
-        #expect(OmnibarRowMorph(from: browser, to: other) == nil, "two browser tabs: one kind of row")
-        #expect(OmnibarRowMorph(from: browser, to: browser) == nil)
-        #expect(OmnibarRowMorph(from: nil, to: browser) == nil, "no row before: nothing to start from")
-        let morph = OmnibarRowMorph(from: newTab, to: browser)
-        #expect(morph != nil)
-        #expect(!browser.showsNavigation, "the browser's row starts as the New Tab page's: no navigation")
-        morph?.run(in: browser)
-        #expect(browser.showsNavigation, "then it moves to its own layout")
     }
 }

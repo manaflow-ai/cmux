@@ -228,10 +228,21 @@ extension PaneTabRowSharing where Self: AgentPaneView {
     /// laid over the strip put it on the tabs. A new or reloaded page starts with the kept width (``sharedWidth(zoom:)``)
     /// until it reports, so a New Tab page that loaded, or one shown in a fast run of switches, did that (Lucas
     /// 2026-12-02: "the omnibar will go ontop of the tabs when navigating very fast or slow/loading").
-    public var tabRowToolsWidth: CGFloat? { topBar.shows ? nil : model.tabRow.sharedWidth(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
-    public var tabRowToolsNeed: CGFloat? { model.tabRow.sharedNeed(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
+    public var tabRowToolsWidth: CGFloat? { topBar.coversTop ? nil : model.tabRow.sharedWidth(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
+    /// None while the New Tab page's omnibar row shows, as ``tabRowToolsWidth``: the page has no tools in the row, so its
+    /// tab needs no room there. Before, it reported the chats' kept tools width (``AgentPaneTabRow/launchNeed(defaults:)``),
+    /// its pane kept that room for it (``PaneTrailingSlots``) while any other tab showed, and the strip ended at another
+    /// place on the New Tab page than on every other tab (Lawrence 2026-12-07: the tabs and the + moved 3 pt on a switch).
+    public var tabRowToolsNeed: CGFloat? { topBar.coversTop ? nil : model.tabRow.sharedNeed(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
     public var onTabRowToolsChange: (() -> Void)? { get { model.tabRow.onChange } set { model.tabRow.onChange = newValue } }
-    public func setTabRow(height: CGFloat, trailingInset: CGFloat) { AgentPaneTabRow.offer(points: height, trailingInset: trailingInset, to: self) }
+    /// A New Tab page with its omnibar row takes no row: it lies under its bar, not under the strip. Offered one, the page
+    /// marked its document as in the tab row (header/tabRow.ts), cleared its root's background and painted its color only
+    /// below the row's height, so a band the row's height under the bar showed what lay behind the page (Lawrence
+    /// 2026-12-07: "weird stuff at top of new tab page"). The pane lays out again when the bar comes or goes
+    /// (``AgentPaneTopBar/update()``), so a page whose bar left (a prompt sent) takes the row then.
+    public func setTabRow(height: CGFloat, trailingInset: CGFloat) {
+        AgentPaneTabRow.offer(points: topBar.coversTop ? 0 : height, trailingInset: trailingInset, to: self)
+    }
     public func setTabRowTabs(shown: Bool) { model.tabRow.tabsShown = shown }
     public func setTabRowAccessoryRoom(_ points: CGFloat) { model.tabRow.accessoryRoom = points }
     public var tabRowTakesLoneTab: Bool { true }
