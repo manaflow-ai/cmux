@@ -16,6 +16,7 @@ import { TryOnSlot } from "./TryOnBar";
 import { doctorTreatment } from "../customizeDoctor";
 import { buildSidebarSearch, SidebarSearchResults, type SidebarSearchItem } from "./SidebarSearchResults";
 import { SectionList } from "./SectionList";
+import { SectionMenu } from "./SectionMenu";
 import { SearchRehearsal } from "./SearchRehearsal";
 import { ScrollArea } from "../../../ui/ScrollArea";
 import { whenPageShown } from "../../shared/paintGate";
@@ -209,6 +210,10 @@ export function SettingsApp() {
     clearField();
   };
   const selectSection = useStableCallback(select);
+  const pickSection = useStableCallback((category: string) => {
+    if (category === section) select(category);
+    else go(category);
+  });
 
   const activateSearchItem = useCallback(
     (item: SidebarSearchItem, index: number, keepQuery: boolean) => {
@@ -265,6 +270,8 @@ export function SettingsApp() {
           whole page on the key that starts a search and on the one that ends it (searchContained.test). */}
       <aside className="sidebar" data-searching={query !== "" || shownQuery !== "" ? "" : undefined}>
         <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
+        {/* A narrow pane names the shown category in one pop-up button in place of the sidebar list (layout.css). */}
+        {!searching && <SectionMenu current={section} onPick={pickSection} />}
         <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
           {searching && (
             <SidebarSearchResults

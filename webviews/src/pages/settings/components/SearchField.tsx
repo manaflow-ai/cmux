@@ -6,6 +6,7 @@ import { Icon } from "../icons";
 import { t } from "../strings";
 import { focusFirstRow } from "../keyboard";
 import { useListKeys } from "../../../ui/useListKeys";
+import { NARROW_SETTINGS } from "./SectionMenu";
 
 /**
  * The search field (P5), focused when the page opens, the sidebar's full width. Esc clears the
@@ -78,8 +79,12 @@ export function SearchField({
               event.preventDefault();
               if (query) onQuery("");
               else {
-                const current = event.currentTarget.ownerDocument.querySelector<HTMLElement>(
-                  ".section-list .section-link[aria-current]",
+                // The shown category's sidebar link, or in a narrow pane (layout.css) the categories'
+                // pop-up button, which stands for the hidden list.
+                const doc = event.currentTarget.ownerDocument;
+                const narrow = doc.defaultView?.matchMedia?.(NARROW_SETTINGS).matches === true;
+                const current = doc.querySelector<HTMLElement>(
+                  narrow ? ".section-menu-button" : ".section-list .section-link[aria-current]",
                 );
                 focusRoute(current, "person", "Escape from Settings search to the current sidebar link");
               }

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useId, useState, type ComponentProps, type ReactNode } from "react";
 import { type AnyRouter, createLink } from "@tanstack/react-router";
 import { useSettingsState } from "../context";
 import { categoryRows, shownSidebarSections, type Category, type SidebarSection } from "../categories";
@@ -9,8 +9,6 @@ import { managedOf } from "../store";
 import { t, text } from "../strings";
 import { isExperimentalCategory, useBetaChips } from "../betaChips";
 import { BetaChip } from "./BetaChip";
-import { followScrollEdges } from "../../../ui/scrollEdges";
-import { followStripWheel, revealInStrip } from "./sectionStrip";
 
 function badge(state: SettingsState, category: string): "warning" | "lock" | null {
   const keys = categoryRows(category).map((row) => row.key);
@@ -74,33 +72,6 @@ export const SectionList = memo(function SectionList({
 }) {
   const state = useSettingsState();
   const betaChips = useBetaChips();
-  // A narrow pane's strip (sectionStrip.ts): its edges fade where categories are past them, a wheel
-  // scrolls it sideways, and the shown category scrolls into view.
-  const strip = useRef<HTMLElement | null>(null);
-  const stopStrip = useRef<(() => void) | undefined>(undefined);
-  const stripRef = useCallback((node: HTMLElement | null) => {
-    stopStrip.current?.();
-    stopStrip.current = undefined;
-    strip.current = node;
-    if (!node) return;
-    const stopWheel = followStripWheel(node);
-    const stopEdges =
-      typeof ResizeObserver === "function" && typeof MutationObserver === "function"
-        ? followScrollEdges(node, "x")
-        : undefined;
-    stopStrip.current = () => {
-      stopWheel();
-      stopEdges?.();
-    };
-  }, []);
-  // Also as the list shows again after a search: a result may have opened another category while
-  // the list was hidden, where the strip has no size to scroll in.
-  useEffect(() => {
-    if (hidden) return;
-    const node = strip.current;
-    const link = node?.querySelector<HTMLElement>(".section-link[aria-current]");
-    if (node && link) revealInStrip(node, link);
-  }, [current, hidden]);
   const link = (category: Category) => {
     const mark = badge(state, category.id);
     return (
@@ -124,7 +95,7 @@ export const SectionList = memo(function SectionList({
   // Each run of categories sits under its small header (Look and Feel, AI, ...), the layout the
   // Swift `SettingsPageLayout.sidebarSections` exports; the lead run (General, Updates) has none.
   return (
-    <nav ref={stripRef} className="section-list" aria-label={t("settingsPage.sections")} hidden={hidden}>
+    <nav className="section-list" aria-label={t("settingsPage.sections")} hidden={hidden}>
       {shownSidebarSections(state.host?.dev_build === true).map(({ section, categories }) =>
         section.collapsed ? (
           <CollapsedSection

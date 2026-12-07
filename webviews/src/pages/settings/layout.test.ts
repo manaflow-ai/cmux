@@ -72,9 +72,25 @@ function computed(selector: string, property: string, width: number): string | u
 
 test("a narrow pane stacks the categories over one column; nothing is cut off", () => {
   expect(computed(".settings", "grid-template-columns", 480)).toBe("minmax(0, 1fr)");
-  // The stacked categories are one horizontal strip, never a height-capped list.
-  expect(computed(".section-list", "flex-direction", 480)).toBe("row");
   expect(computed(".sidebar", "max-height", 480) ?? "none").toBe("none");
+});
+
+// https://github.com/manaflow-ai/cmux/issues/74453: the stacked categories were one horizontal strip
+// that scrolled sideways and cut categories off at both edges ("ditor", "Computer U"). A narrow pane
+// now names the shown category in one pop-up button (SectionMenu) in place of the list.
+test("a narrow pane draws the categories as one pop-up button, never a sideways strip", () => {
+  for (const width of [320, 480, 600]) {
+    expect(computed(".section-menu", "display", width)).toBe("flex");
+    expect(computed(".sidebar-scroll:has(.section-list:not([hidden]))", "display", width)).toBe("none");
+    expect(computed(".sidebar-scroll:has(.section-list)", "display", width)).toBeUndefined();
+  }
+  for (const width of [360, 480, 600, 1000]) {
+    expect(computed(".section-list", "flex-direction", width)).not.toBe("row");
+    expect(computed(".section-list", "overflow-x", width)).toBeUndefined();
+  }
+  // A wide pane keeps the sidebar list and hides the button.
+  expect(computed(".section-menu", "display", 1000)).toBe("none");
+  expect(computed(".sidebar-scroll:has(.section-list:not([hidden]))", "display", 1000)).toBeUndefined();
 });
 
 test("a wide pane keeps the sidebar column, which scrolls in a short pane", () => {
@@ -100,7 +116,7 @@ function refined(selector: string, property: string, width: number): string | un
   return value;
 }
 
-test("the refined look stacks a narrow pane too: no side border, strip-sized tabs", () => {
+test("the refined look stacks a narrow pane too: no side border", () => {
   // macOS 15 tester (2026-10-19): the categories over a narrow Settings pane drew as a column
   // card: the sidebar kept its right border and 18 px padding, the tabs their 30 px rows, and the
   // content its left-cut corners and gap, all from the refined rules that outrank the narrow block.
@@ -108,7 +124,6 @@ test("the refined look stacks a narrow pane too: no side border, strip-sized tab
   expect(refined(".settings > .sidebar", "border-bottom", 480)).toBe(
     "1px solid var(--polish-divider, var(--polish-edge))",
   );
-  expect(refined(".settings .section-link", "min-height", 480)).toBe("0");
   // The content pane paints no fill of its own (user, 2026-10-30: one background), so it needs no
   // inset gap at any width; a wide pane has no divider beside the sidebar either.
   expect(refined(".settings > .content", "margin", 480)).toBe("0");

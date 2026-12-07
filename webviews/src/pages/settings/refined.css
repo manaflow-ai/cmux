@@ -323,8 +323,8 @@
 :root[data-settings-look="refined"] .settings .theme-preview { border-radius: var(--ds-radius-lg); }
 
 /* A narrow pane stacks the categories over the content (layout.css): these refined rules outrank
-   that block, so the stacked shape is restated here (macOS 15 tester, 2026-10-19: the category strip
-   kept the column's side border, padding and 30 px rows, the content its left-cut card). */
+   that block, so the stacked shape is restated here (macOS 15 tester, 2026-10-19: the stacked
+   categories kept the column's side border and padding, the content its left-cut card). */
 @media (max-width: 600px) {
   :root[data-settings-look="refined"] .settings > .sidebar {
     padding: var(--ds-space-3) var(--ds-space-3) var(--ds-space-2);
@@ -333,13 +333,10 @@
     border-bottom: 1px solid var(--polish-divider, var(--polish-edge));
   }
 
-  /* The strip scrolls sideways itself (layout.css .section-list); the scroll area only holds it. */
+  /* The categories are one pop-up button (layout.css .section-menu); the scroll area holds only
+     search results here, at their own height. */
   :root[data-settings-look="refined"] .settings .sidebar-scroll { flex: none; margin-right: 0; }
   :root[data-settings-look="refined"] .settings .sidebar-scroll-viewport { padding: 0; }
-
-  :root[data-settings-look="refined"] .settings .section-link {
-    min-height: 0;
-  }
 
   :root[data-settings-look="refined"] .settings > .content {
     margin: 0;

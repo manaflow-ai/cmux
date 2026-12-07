@@ -1104,9 +1104,16 @@
   }
 }
 
-/* A narrow pane: the search and the categories stack over one column, the categories as one
-   horizontal strip that scrolls, so no category is cut off and nothing overlaps (layout.test.ts).
-   This block must stay after the two-column grid above. */
+/* The categories' pop-up button (SectionMenu), drawn only in a narrow pane (below). */
+.section-menu {
+  display: none;
+}
+
+/* A narrow pane: the search and the categories stack over one column. The categories are one
+   pop-up button that names the shown category and lists them all, never a sideways strip, which cut
+   categories off at both edges ("ditor", "Computer U": https://github.com/manaflow-ai/cmux/issues/74453).
+   Search results still list in the stacked sidebar. This block must stay after the two-column grid
+   above (layout.test.ts). */
 @media (max-width: 600px) {
   .settings {
     grid-template-columns: minmax(0, 1fr);
@@ -1122,70 +1129,22 @@
     border-bottom: 1px solid var(--border);
   }
 
-  .section-list {
-    --section-strip-fade-left: 0px;
-    --section-strip-fade-right: 0px;
-    flex-direction: row;
-    gap: var(--ds-space-1);
-    overflow-x: auto;
+  .section-menu {
+    display: flex;
   }
 
-  /* The side with categories past it fades them out (data-fade-left / data-fade-right,
-     scrollEdges.ts; sectionStrip.ts): with macOS's hidden scrollbars it is the strip's only sign
-     that it scrolls (first-run audit row 13). An alpha mask on the strip, so the pane shows through. */
-  .section-list[data-fade-left] {
-    --section-strip-fade-left: var(--ds-space-6);
+  .section-menu-button {
+    flex: 1;
+    min-width: 0;
+    min-height: var(--look-nav-height, var(--ds-control-primary));
+    padding-inline: var(--ds-space-2);
+    border-radius: var(--ds-radius-lg);
   }
 
-  .section-list[data-fade-right] {
-    --section-strip-fade-right: var(--ds-space-6);
-  }
-
-  .section-list:is([data-fade-left], [data-fade-right]) {
-    -webkit-mask-image: linear-gradient(
-      to right,
-      transparent,
-      #000 var(--section-strip-fade-left),
-      #000 calc(100% - var(--section-strip-fade-right)),
-      transparent
-    );
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      #000 var(--section-strip-fade-left),
-      #000 calc(100% - var(--section-strip-fade-right)),
-      transparent
-    );
-  }
-
-  /* One scrolling row of categories: the sections' runs join it and their headers step aside. More
-     stays a chip in the row; open, its categories follow it there. */
-  .sidebar-section,
-  .sidebar-more-links[data-open],
-  .sidebar-more-rows {
-    display: contents;
-  }
-
-  .sidebar-section-title,
-  .sidebar-more-links:not([data-open]) {
+  /* The list's place: the pop-up button stands for it; search results keep it (the list stays
+     mounted, hidden, while searching). */
+  .sidebar-scroll:has(.section-list:not([hidden])) {
     display: none;
-  }
-
-  .sidebar-more {
-    flex: none;
-    width: auto;
-    min-height: var(--look-nav-height, auto);
-    white-space: nowrap;
-  }
-
-  .sidebar-more-rows > :first-child {
-    margin-block-start: 0;
-  }
-
-  .section-link {
-    flex: none;
-    width: auto;
-    white-space: nowrap;
   }
 
   .content {
@@ -1193,6 +1152,28 @@
     padding: var(--ds-space-4) var(--page-edge) var(--content-pad-end);
     --content-fade-top: var(--ds-space-3);
   }
+}
+
+/* A category in the pop-up button and its menu: the sidebar's icon before its name. */
+.section-menu-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+/* The whole list fits when the pane has the room: a select's usual 420 px cap cut it after a few
+   sections, though the pane below was empty. */
+.ui-menu.ui-select-popup.section-menu-popup {
+  max-height: var(--available-height, 70vh);
+}
+
+.section-menu-button .section-icon {
+  color: var(--accent-text);
+}
+
+.section-menu-button .section-name {
+  font-weight: var(--look-weight-medium);
 }
 
 /* Chief Pet (ChiefPetCard): the pet's own page, after ChatGPT's Mini & Pets. */

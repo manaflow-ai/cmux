@@ -543,7 +543,6 @@ src/pages/settings/modelsSignIn.test.tsx
 src/pages/settings/recentBackgrounds.test.tsx
 src/pages/settings/rowLayout.test.tsx
 src/pages/settings/search.test.tsx
-src/pages/settings/sectionStrip.test.ts
 src/pages/settings/settingsHistory.test.tsx
 src/pages/settings/spendingCard.test.tsx
 src/pages/settings/textSizeCard.test.tsx

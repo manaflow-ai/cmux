@@ -530,8 +530,8 @@
   }
 }
 
-/* A narrow pane stacks the categories over the content (refined.css): the strip keeps only its
-   bottom line. */
+/* A narrow pane stacks the categories' pop-up button over the content (refined.css): the stacked
+   sidebar keeps only its bottom line. */
 @media (max-width: 600px) {
   :root[data-settings-look="refined"] .settings > .sidebar {
     border-right: 0;
