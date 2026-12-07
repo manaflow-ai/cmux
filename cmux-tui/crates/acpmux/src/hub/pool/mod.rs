@@ -1355,9 +1355,7 @@ impl Hub {
         self.wake_idle_reaper();
         self.spawn_inbound_loop(session).await;
         let init = &p.init;
-        let steering =
-            init.pointer("/_meta/steering/supported").and_then(Value::as_bool).unwrap_or(false);
-        session.steering.store(steering, Ordering::SeqCst);
+        let steering = super::steer_end::handover::note_init(session, init);
         {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             m.agent_info = init.get("agentInfo").cloned();

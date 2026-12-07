@@ -2507,8 +2507,8 @@ impl Hub {
         let hibernated_at = if meta.hibernated_ms != 0 { self.clock_now().max(1) } else { 0 };
         // Its gaps between turns, kept across the restart (`residency.rs` `Rhythm`).
         let idle_rhythm = self.restored_rhythm(&meta);
-        // A Claude chat saved without `steering` (an older build) still steers once adopted.
-        meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
+        // A chat saved without `steering` (an older build, an agent acpmux knows steers since).
+        meta.steering |= steer_end::handover::adopted(&meta.id, meta.agent_info.as_ref());
         // A chat saved before synthetic full access existed (e.g. an older or hibernated
         // Antigravity session) still gets its synthetic Full access row on restore.
         let family = crate::web_modes::family_of(&meta);
