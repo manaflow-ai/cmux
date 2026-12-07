@@ -1,4 +1,5 @@
 @testable import CmuxNextAgentPane
+import CmuxNextWakeupsTestSupport
 import Foundation
 import Testing
 
@@ -29,6 +30,47 @@ struct AgentPaneSpareWarmTests {
         let warm = AgentPaneSpareWarm()
         let during = warm.reading { warm.isReading }
         #expect(during && !warm.isReading, "isReading was \(during) during the read and \(warm.isReading) after it")
+    }
+
+    /// Continuous typing/scrolling cannot defer warming an empty pool past `maxDeferral`.
+    @Test func continuousInputDeferralIsBoundedByMaxDeferral() async throws {
+        let clock = ManualClock()
+        let warm = AgentPaneSpareWarm(clock: clock, now: { clock.now.offset })
+        let runs = Runs()
+
+        warm.arm(after: .milliseconds(750), maxDeferral: .milliseconds(1500)) { runs.names.append("warm") }
+        try await clock.waitForSleeper()
+
+        // Simulate continuous input every 400 ms for 1.6 s: each reset pushes the 750 ms idle wait,
+        // but must not push past the 1500 ms hard cap from the initial arm.
+        for step in 1...3 {
+            clock.advance(by: .milliseconds(400))
+            await Task.yield()
+            #expect(runs.names.isEmpty, "warm fired early at \(step * 400) ms")
+            warm.arm(after: .milliseconds(750), maxDeferral: .milliseconds(1500), fromInput: true) { runs.names.append("warm") }
+            try await clock.waitForSleeper()
+        }
+        // At t = 1200 ms, the timer is capped to fire at t = 1500 ms (300 ms remaining).
+        clock.advance(by: .milliseconds(299))
+        await Task.yield()
+        #expect(runs.names.isEmpty, "warm fired before the 1500 ms cap")
+        clock.advance(by: .milliseconds(1))
+        await Self.until { runs.names == ["warm"] }
+        #expect(runs.names == ["warm"], "continuous input starved the warm past maxDeferral: \(runs.names)")
+    }
+
+    /// When a test sets `delay > maxDeferral` (e.g. `idleInput = .seconds(3600)`), the cap respects `delay`.
+    @Test func maxDeferralNeverShortensExplicitDelay() async throws {
+        let clock = ManualClock()
+        let warm = AgentPaneSpareWarm(clock: clock, now: { clock.now.offset })
+        let runs = Runs()
+
+        warm.arm(after: .seconds(3600), maxDeferral: .milliseconds(1500)) { runs.names.append("warm") }
+        try await clock.waitForSleeper()
+        clock.advance(by: .seconds(10))
+        await Task.yield()
+        #expect(runs.names.isEmpty, "maxDeferral fired earlier than the explicit delay")
+        warm.cancel()
     }
 
     /// Blocks the main thread until the warm's deadline fired and was claimed, so its warm waits for the main actor.

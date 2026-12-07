@@ -183,9 +183,9 @@ struct NewTabRapidPairTests {
         }
     }
 
-    /// A launch loads one page, and the pool keeps one (Home idle memory, Leo 2026-11-14): the first open adopts it and
-    /// its replacement is the only page at idle.
-    @Test func aLaunchMakesOneSpareAndThePoolKeepsOne() async throws {
+    /// A launch loads one page before any open; once the session opens a New Tab, the pool warms to its post-launch
+    /// default capacity (2 spares: one dedicated to Cmd-T, one secondary for rapid pairs, split prefetch, and chat opens).
+    @Test func aLaunchMakesOneSpareAndThePoolKeepsDefaultCapacityAfterUse() async throws {
         try await PasswordManagerRouteTests.withApp { services, _ in
             services.agentTabs.localHost = AgentSessionRef.host(installID: "cn-rapid-pair-launch")
             try #require(services.agentTabs.canHostChat, "this build has no New Tab page")
@@ -196,7 +196,7 @@ struct NewTabRapidPairTests {
             let html = folder.appending(path: "index.html")
             try Data("<html><body>New Tab spare fixture</body></html>".utf8).write(to: html)
             let pool = services.newTabSpares
-            #expect(pool.capacity == 1, "the pool keeps \(pool.capacity) spares at idle")
+            #expect(pool.capacity == AgentPaneSpareSlot<AgentPaneView>.defaultCapacity, "the pool default capacity is \(pool.capacity)")
             pool.dropAll()
             pool.makeSpare = { page in
                 let model = AgentPaneModel(host: services.agentTabs.host, newTab: page)
@@ -215,7 +215,7 @@ struct NewTabRapidPairTests {
             other.isReleasedWhenClosed = false
             defer { other.close() }
             pool.retarget(other)
-            // Past the quiet-input warm (750 ms) with no input: still one page.
+            // Past the quiet-input warm (750 ms) with no input: still one page before any open.
             try await Task.sleep(for: .seconds(2))
             #expect(rig.made.count == 1, "the launch made \(rig.made.count) spares before any open; \(Self.poolState(services, rig))")
             pool.retarget(window)
@@ -225,11 +225,11 @@ struct NewTabRapidPairTests {
             NewTabPage.open(in: pane, seed: nil)
             #expect(pool.openings.dropFirst(openings).first?.spare == true, "the first Cmd-T loaded cold: \(pool.openings.dropFirst(openings).map(\.spare))")
             #expect(pool.spare?.view !== launch, "the first Cmd-T did not adopt the launch's spare")
-            try await PasswordManagerRouteTests.until({ rig.made.count == 2 && pool.spare != nil }, within: .seconds(5),
-                                                      report: { "no spare after the first open; \(Self.poolState(services, rig))" })
-            // Past the quiet-input warm again: still one page at idle.
+            try await PasswordManagerRouteTests.until({ rig.made.count == 3 && pool.spares.count == 2 }, within: .seconds(5),
+                                                      report: { "pool did not warm to default capacity 2 after the first open; \(Self.poolState(services, rig))" })
+            // Past the quiet-input warm again: holds at default capacity (2 spares).
             try await Task.sleep(for: .seconds(2))
-            #expect(rig.made.count == 2 && pool.spares.count == 1, "the pool holds \(pool.spares.count) spares at idle (\(rig.made.count) made)")
+            #expect(rig.made.count == 3 && pool.spares.count == 2, "the pool holds \(pool.spares.count) spares at idle (\(rig.made.count) made)")
         }
     }
 }

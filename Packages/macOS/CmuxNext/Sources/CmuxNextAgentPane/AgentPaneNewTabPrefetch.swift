@@ -22,18 +22,18 @@ public final class AgentPaneNewTabPrefetch {
 
     private var token: UUID?
     private let deadline = DemandTimer(owner: "NewTabSparePool.prefetch")
-    private var restoreParking: (@MainActor () -> Void)?
+    private var restoreParking: (@MainActor (AgentPaneView?) -> Void)?
 
     public init() {}
 
     public var active: Bool { token != nil }
 
-    public func cancel() {
+    public func cancel(excluding handedOut: AgentPaneView? = nil) {
         token = nil
         deadline.cancel()
         let restore = restoreParking
         restoreParking = nil
-        restore?()
+        restore?(handedOut)
     }
 
     public func start(
@@ -52,7 +52,21 @@ public final class AgentPaneNewTabPrefetch {
         guard token == nil, !plan.isEmpty else { return }
         let current = UUID()
         token = current
-        restoreParking = { [weak parking] in parking?.fit(to: full) }
+        // When other spares (such as the primary Cmd-T spare) share `parking`, resize ONLY `view`
+        // so `parking` and sibling spares keep `full` size and never incur a refit on Cmd-T.
+        let resizeViewOnly = parking.subviews.contains { $0 !== view }
+        restoreParking = { [weak parking, weak view] handedOut in
+            if resizeViewOnly {
+                guard let view else { return }
+                view.autoresizingMask = [.width, .height]
+                if view !== handedOut, view.superview === parking, let parking {
+                    view.frame = NSRect(origin: .zero, size: parking.bounds.size)
+                    view.layoutSubtreeIfNeeded()
+                }
+            } else if view !== handedOut {
+                parking?.fit(to: full)
+            }
+        }
         deadline.schedule(after: .seconds(3)) { @MainActor [weak self] in
             guard let self, self.token == current else { return }
             self.cancel()
@@ -78,7 +92,13 @@ public final class AgentPaneNewTabPrefetch {
                 guard let self, let view, self.token == current, view.superview === parking else { return }
                 view.redraw.rememberFrame(of: view, appearance: appearance) { render(index + 1) }
             }
-            parking.fit(to: size)
+            if resizeViewOnly {
+                view.autoresizingMask = []
+                view.frame = NSRect(origin: .zero, size: size)
+                view.layoutSubtreeIfNeeded()
+            } else {
+                parking.fit(to: size)
+            }
         }
         render(0)
     }
@@ -96,9 +116,9 @@ public final class AgentPaneSplitPrefetch {
 
     public var active: Bool { renderer.active }
 
-    public func cancel() {
+    public func cancel(excluding handedOut: AgentPaneView? = nil) {
         lastAttempt = nil
-        renderer.cancel()
+        renderer.cancel(excluding: handedOut)
     }
 
     public func start(
@@ -133,7 +153,7 @@ public final class AgentPaneNewTabSpareFrames {
 
     public var active: Bool { splitPrefetch.active }
 
-    public func cancel() { splitPrefetch.cancel() }
+    public func cancel(excluding handedOut: AgentPaneView? = nil) { splitPrefetch.cancel(excluding: handedOut) }
 
     public func fit(
         parking: PageOffscreenParking,

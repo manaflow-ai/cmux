@@ -74,6 +74,7 @@ struct ChatSpareRefillTests {
             try Data("<html><body>New Tab spare fixture</body></html>".utf8).write(to: html)
             let pool = services.newTabSpares
             pool.dropAll()
+            pool.capacity = 1
             pool.makeSpare = { page in
                 let model = AgentPaneModel(host: services.agentTabs.host, newTab: page)
                 guard let view = AgentPaneView(model: model, source: .bundled(html)) else { return nil }
@@ -161,6 +162,52 @@ struct ChatSpareRefillTests {
                 "no page followed the second chat's paint; \(pool.refills.counts); \(NewTabRapidPairTests.poolState(services, rig))"
             })
             #expect(pool.spare?.view === rig.made.last)
+        }
+    }
+
+    /// At default capacity (2), existing-chat opens keep 1 primary spare reserved for `Cmd-T` so sidebar clicks
+    /// never starve New Tab; once 2 spares are parked, a chat open adopts the secondary spare and leaves `slot.peek` untouched.
+    @Test func defaultCapacityChatOpenPreservesPrimarySpareForNewTab() async throws {
+        try await PasswordManagerRouteTests.withApp { services, _ in
+            services.agentTabs.localHost = AgentSessionRef.host(installID: "cn-chat-spare-reserve")
+            try #require(services.agentTabs.canHostChat, "this build has no New Tab page")
+            let (window, _) = try await NewTabOpenFramesTests.focusedPane(services)
+            let folder = try NewTabRapidPairTests.folder()
+            let rig = NewTabRapidPairTests.Rig(), events = Events()
+            defer { NewTabRapidPairTests.cleanUp(services, rig, folder) }
+            let html = folder.appending(path: "index.html")
+            try Data("<html><body>New Tab spare fixture</body></html>".utf8).write(to: html)
+            let pool = services.newTabSpares
+            pool.dropAll()
+            pool.idleInput = .milliseconds(100)
+            pool.makeSpare = { page in
+                let model = AgentPaneModel(host: services.agentTabs.host, newTab: page)
+                guard let view = AgentPaneView(model: model, source: .bundled(html)) else { return nil }
+                model.hasHandshake = true
+                model.markPainted()
+                model.clientReady = true
+                rig.made.append(view)
+                events.note()
+                return view
+            }
+            pool.retarget(window)
+            pool.prewarm()
+            pool.start()
+            try await events.wait(until: { rig.made.count == 1 && pool.spare != nil },
+                                  report: { "no launch spare; \(NewTabRapidPairTests.poolState(services, rig))" })
+            let primary = try #require(pool.spare?.view)
+            // Only 1 spare is parked at launch: sidebar chat must not steal the reserved Cmd-T spare,
+            // and asking for one marks the session used and warms the secondary spare.
+            #expect(services.agentTabs.takeConnectedSpare?() == nil, "existing chat stole the sole Cmd-T spare at capacity 2")
+            #expect(pool.spare?.view === primary, "primary spare did not stay parked for Cmd-T")
+
+            try await events.wait(until: { pool.spares.count == 2 },
+                                  report: { "secondary spare never warmed; \(NewTabRapidPairTests.poolState(services, rig))" })
+            let secondary = try #require(pool.slot.secondary)
+            #expect(secondary !== primary)
+            let taken = try #require(services.agentTabs.takeConnectedSpare?(), "chat open did not adopt secondary spare")
+            #expect(taken === secondary, "chat open should adopt secondary spare, leaving primary untouched")
+            #expect(pool.spare?.view === primary, "primary Cmd-T spare was disturbed by chat open")
         }
     }
 }

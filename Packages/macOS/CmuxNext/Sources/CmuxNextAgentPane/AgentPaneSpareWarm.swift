@@ -17,12 +17,29 @@ import CmuxNextWakeups
 /// ```
 @MainActor
 public final class AgentPaneSpareWarm {
-    private let timer = DemandTimer(owner: "NewTabSparePool.warm")
+    /// Maximum time continuous input events can defer warming an empty spare pool before the warm runs anyway.
+    public static let defaultMaxDeferral: Duration = .milliseconds(1500)
+
+    private let timer: DemandTimer
+    private let now: @MainActor () -> Duration
     private var monitor: Any?
     /// The latest arm: a fire of an earlier one does nothing.
     private var generation = 0
+    /// Hard deadline cap for the current bounded deferral stretch (nil when unbounded or idle).
+    private var hardDeadline: Duration?
+    /// Target deadline currently scheduled on `timer` (avoids redundant timer churn once capped).
+    private var scheduledDeadline: Duration?
 
-    public init() {}
+    public init(clock: any Clock<Duration> = ContinuousClock(),
+                now: (@MainActor () -> Duration)? = nil) {
+        self.timer = DemandTimer(owner: "NewTabSparePool.warm", clock: clock)
+        if let now {
+            self.now = now
+        } else {
+            let origin = ContinuousClock.now
+            self.now = { origin.duration(to: ContinuousClock.now) }
+        }
+    }
 
     /// Whether the warm reads the memory pressure level now (``reading(_:)``): a normal it reads arms no warm more, since
     /// that warm goes on to make the spare itself. Since #72994 a reading hands normal to every subscriber, the pool's
@@ -40,11 +57,34 @@ public final class AgentPaneSpareWarm {
     var deadlinePending: Bool { timer.isScheduled }
 
     /// Runs `warm` once after `delay`, in place of any earlier arm, including one whose fire waits for the main actor.
-    public func arm(after delay: Duration, _ warm: @escaping @MainActor @Sendable () -> Void) {
+    /// When `maxDeferral` is set, continuous input deferral (`fromInput: true`) cannot push the warm past
+    /// `firstArmed + max(delay, maxDeferral)` so an active user never leaves an empty pool un-refilled indefinitely.
+    public func arm(after delay: Duration, maxDeferral: Duration? = nil, fromInput: Bool = false,
+                    _ warm: @escaping @MainActor @Sendable () -> Void) {
+        let current = now()
+        let effectiveDelay: Duration
+        let target: Duration
+        if let maxDeferral {
+            let cap = hardDeadline ?? (current + max(delay, maxDeferral))
+            let desired = min(current + delay, cap)
+            if fromInput, let scheduledDeadline, desired <= scheduledDeadline {
+                return
+            }
+            hardDeadline = cap
+            target = desired
+            effectiveDelay = desired > current ? (desired - current) : .zero
+        } else {
+            hardDeadline = nil
+            target = current + delay
+            effectiveDelay = delay
+        }
+        scheduledDeadline = target
         generation &+= 1
         let armed = generation
-        timer.schedule(after: delay) { @MainActor [weak self] in
+        timer.schedule(after: effectiveDelay) { @MainActor [weak self] in
             guard let self, generation == armed else { return }
+            self.hardDeadline = nil
+            self.scheduledDeadline = nil
             warm()
         }
     }
@@ -68,6 +108,8 @@ public final class AgentPaneSpareWarm {
     /// Cancels any pending warm deadline and stops watching input (memory pressure, window close).
     public func cancel() {
         generation &+= 1
+        hardDeadline = nil
+        scheduledDeadline = nil
         timer.cancel()
         stopWatchingInput()
     }

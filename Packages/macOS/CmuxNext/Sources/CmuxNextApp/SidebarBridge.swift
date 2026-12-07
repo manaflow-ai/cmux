@@ -90,7 +90,7 @@ final class SidebarBridge {
         container.sidebarView.onHoverTab = { [weak self] tab in // the row likely opened next: the agent chat on screen or the New Tab spare reads its chat ahead (HQ#5914), this Mac's chats only
             guard let self, let window = self.state.flatMap({ self.services.windows.controller(for: $0.id) }) else { return }; window.prewarm.noteSidebarTab(tab?.rawValue) // a terminal's attach ahead
             guard let shown = window.focusedPane?.stripModel.selectedID else { return }; let tabs = self.services.agentTabs
-            AgentPaneView.hoverReader(shown: tabs.existingView(shown.rawValue), spare: self.services.newTabSpares.spares.first)?.forwardHover(tab.flatMap { tabs.existingView($0.rawValue) == nil && tabs.daemonForTab($0.rawValue)?.isLocal == true ? tabs.session(of: $0.rawValue) : nil })
+            AgentPaneView.hoverReader(shown: tabs.existingView(shown.rawValue), spare: self.services.newTabSpares.slot.hoverSpare)?.forwardHover(tab.flatMap { tabs.existingView($0.rawValue) == nil && tabs.daemonForTab($0.rawValue)?.isLocal == true ? tabs.session(of: $0.rawValue) : nil })
         }
         // The pages a row's click would show wake once the pointer rests on it (plans/cmux-next/hover-preload-DESIGN.md).
         container.sidebarView.onHoverWorkspace = { [weak self] id in

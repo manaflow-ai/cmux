@@ -98,7 +98,7 @@ struct NewTabOpenFramesTests {
             try await Task.sleep(for: .milliseconds(60))
             #expect(made.count == before, "the next spare was made in the open's frames (\(made.count - before) made within 60 ms)")
             // It still comes soon after, with no input, so the next Cmd-T finds a page loaded or loading.
-            try await PasswordManagerRouteTests.until({ made.count == before + 1 }, within: .seconds(3),
+            try await PasswordManagerRouteTests.until({ made.count >= before + 1 }, within: .seconds(3),
                                                       report: { "no next spare after the open settled" })
         }
     }

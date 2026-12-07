@@ -60,4 +60,57 @@ struct AgentPaneSpareAdoptionTests {
         let parsed = try #require(JSONValue(foundation: try JSONSerialization.jsonObject(with: Data(bare.utf8))))
         #expect(parsed == .object(["sessionId": .string("s-1")]))
     }
+
+    /// Post-launch default capacity is 2 (launch keeps 1 until used), and existing-chat adoption keeps 1 primary
+    /// spare reserved for `Cmd-T` whenever `capacity >= 2` while taking secondary spares first.
+    @Test func slotPolicyReservesPrimarySpareForNewTabAtDefaultCapacity() {
+        var slot = AgentPaneSpareSlot<String>(capacity: AgentPaneSpareSlot<String>.defaultCapacity)
+        #expect(slot.capacity == 2)
+        #expect(slot.targetCount(used: false) == 1)
+        #expect(slot.targetCount(used: true) == 2)
+        #expect(slot.wantsWarm(used: false))
+        #expect(slot.reservedForNewTab == 1)
+
+        slot.parked("primary")
+        #expect(!slot.wantsWarm(used: false))
+        #expect(slot.wantsWarm(used: true))
+        #expect(!slot.needsBoundedWarm(used: false))
+        #expect(slot.needsBoundedWarm(used: true))
+        #expect(slot.secondary == nil)
+        #expect(slot.hoverSpare == "primary")
+        #expect(slot.existingChatCandidates.isEmpty)
+        #expect(slot.takeForExistingChat(where: { _ in true }) == nil)
+        #expect(slot.peek == "primary")
+
+        slot.parked("secondary")
+        #expect(!slot.wantsWarm(used: true))
+        #expect(!slot.needsBoundedWarm(used: true))
+        #expect(slot.secondary == "secondary")
+        #expect(slot.hoverSpare == "secondary")
+        #expect(Array(slot.existingChatCandidates) == ["secondary"])
+        #expect(slot.takeForExistingChat(where: { $0 == "primary" }) == nil)
+        #expect(slot.takeForExistingChat(where: { $0 == "secondary" }) == "secondary")
+        #expect(slot.all == ["primary"])
+
+        // Explicit capacity 1 reserves 0 spares, preserving single-spare chat adoption.
+        var single = AgentPaneSpareSlot<String>(capacity: 1)
+        single.parked("only")
+        #expect(single.reservedForNewTab == 0)
+        #expect(single.secondary == nil)
+        #expect(single.takeForExistingChat(where: { _ in true }) == "only")
+        #expect(single.all.isEmpty)
+    }
+
+    /// `take(scoring:)` prefers higher-scoring spares and breaks ties FIFO (oldest first).
+    @Test func slotTakeScoringPrefersHighestScoreThenFIFO() {
+        var slot = AgentPaneSpareSlot<String>(capacity: 3)
+        slot.parked("cold-wrong-size")
+        slot.parked("hot-exact-1")
+        slot.parked("hot-exact-2")
+        let scores = ["cold-wrong-size": 0, "hot-exact-1": 7, "hot-exact-2": 7]
+        #expect(slot.take(scoring: { scores[$0, default: 0] }) == "hot-exact-1")
+        #expect(slot.take(scoring: { scores[$0, default: 0] }) == "hot-exact-2")
+        #expect(slot.take(scoring: { scores[$0, default: 0] }) == "cold-wrong-size")
+        #expect(slot.take(scoring: { scores[$0, default: 0] }) == nil)
+    }
 }

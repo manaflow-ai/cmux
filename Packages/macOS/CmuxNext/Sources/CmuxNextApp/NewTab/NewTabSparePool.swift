@@ -28,7 +28,7 @@ final class NewTabSparePool {
     static let maximumOpenings = 64
 
     unowned let services: AppServices
-    var slot = AgentPaneSpareSlot<AgentPaneView>(capacity: 1)
+    var slot = AgentPaneSpareSlot<AgentPaneView>(capacity: AgentPaneSpareSlot<AgentPaneView>.defaultCapacity)
     private(set) lazy var refills = AgentPaneSpareRefiller(on: services.mainWork, inInput: { [weak self] in self?.services.inputDispatch.inputUnderWay == true }, loading: { [weak self] in self.map { $0.shownChats.loadingNow($0.services.agentTabs.views.values) } ?? [] }) { [weak self] in
         self?.prepareParked()
         self?.warmNow()
@@ -42,9 +42,9 @@ final class NewTabSparePool {
     /// The app's level (``MemoryPressureEvents``, no copy here) is not normal: no spare until a normal reading (`debug.new_tab memory_pressure`).
     var pressured: Bool { memoryPressure.isPressured }
 
-    /// Keeps `count` prewarmed New Tab pages parked during onboarding; `nil` restores capacity 1.
+    /// Keeps `count` prewarmed New Tab pages parked during onboarding; `nil` restores the default capacity.
     func setOnboardingPrewarm(count: Int?, in window: NSWindow?) {
-        guard let count, count > 1 else { slot.capacity = 1; return }
+        guard let count, count > 1 else { slot.capacity = AgentPaneSpareSlot<AgentPaneView>.defaultCapacity; return }
         usedThisSession = true; slot.capacity = count; if let window { retarget(window) }; warmNative(); scheduleWarm()
     }
     /// The chat renderer recycle holds the pool empty while the old renderer exits (``holdEmpty()``).
@@ -84,7 +84,7 @@ final class NewTabSparePool {
     /// The parked native spare for the new tab `key`, out of the parking view, or nil (the page is made
     /// cold). The pane's view for `key` claims it (``claimNative(_:)``); the next spare follows when input is quiet.
     func takeNative(for key: String) -> NativeNewTabHostingView? {
-        guard let host = nativeSpare else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
+        guard let host = nativeSpare else { scheduleWarm(); if !held, !pressured { refills.afterOpen(shown: nil, still: nil) }; return nil }
         defer { refills.afterOpen(shown: nil, still: nil) }
         nativeSpare = nil; host.removeFromSuperview(); nativeAdoptions[key] = host
         return host
@@ -125,21 +125,18 @@ final class NewTabSparePool {
             if refill != .idle { self.record(.init(spare: spare != nil, crossWindow: spare?.crossWindow == true, milliseconds: Self.milliseconds(since: start))) } // idle work opens nothing
             return spare?.view
         }
-        // A tab opening an existing chat of this Mac adopts it only once its client is connected
-        // (AgentPaneSpareAdoption): it switches to the chat in place. One still connecting stays here,
-        // and the tab opens cold as before: adopted, it would hold the open behind its chat list.
+        // A tab opening an existing chat of this Mac adopts a connected spare in place while keeping one
+        // primary spare reserved for Cmd-T whenever `slot.capacity >= 2` (AgentPaneSpareSlot).
         services.agentTabs.takeConnectedSpare = { [weak self] in
             guard let self else { return nil }
-            guard let spare = slot.peek,
-                  let window = self.services.keyWindowSource().flatMap(self.mainWindow) ?? self.target else {
-                AgentPaneSpareOutcome.empty.trace(into: services.agentTabs.retirer.sources)
+            guard let window = self.services.keyWindowSource().flatMap(self.mainWindow) ?? self.target else {
+                AgentPaneSpareOutcome.empty.trace(into: services.agentTabs.retirer.sources); return nil
+            }
+            guard let view = slot.takeConnectedForExistingChat(into: services.agentTabs.retirer.sources) else {
+                if slot.count <= slot.reservedForNewTab, !pressured { usedThisSession = true; scheduleWarm() }
                 return nil
             }
-            guard spare.model.servesExistingChat else {
-                AgentPaneSpareOutcome.unready.trace(into: services.agentTabs.retirer.sources)
-                return nil
-            }
-            return take(for: window, size: services.agentTabs.pendingSpareTargetSize, refill: .afterPaint)?.view
+            return handOut(view, for: window, size: services.agentTabs.pendingSpareTargetSize, refill: .afterPaint, still: nil).view
         }
         observeWindows()
         if let window = services.keyWindowSource().flatMap(mainWindow) ?? services.windows.controllers.compactMap(\.window).first(where: \.isVisible) {
@@ -210,7 +207,7 @@ final class NewTabSparePool {
     private let prepareTimer = DemandTimer(owner: "NewTabSparePool.prepare")
     func choicesDidChange() { schedulePrepare() }
     /// After the settle, never in an input's turn (a key window change, Cmd-T's refill).
-    func schedulePrepare() { prepareTimer.schedule(after: Self.fitSettle) { @MainActor [weak self] in self?.prepareParked() } }
+    func schedulePrepare() { prepareTimer.schedule(after: AgentPaneSpareSlot<AgentPaneView>.prepareSettle) { @MainActor [weak self] in self?.prepareParked() } }
     /// Prepares put off before handshake/first paint (tests wait on it); tracks parked & reserved waits.
     private(set) var deferredPrepares = 0; private var preparer = AgentPaneNewTabPreparer()
     /// Prepares parked spares and the reserved Cmd-N workspace once handshaked and painted; never while an open settles.
@@ -237,26 +234,20 @@ final class NewTabSparePool {
         if refill != .idle { usedThisSession = true } // idle work (Cmd-N's reservation) served no open: a launch keeps one page
         observeWindows()
         if target == nil, let window { retarget(window) }
-        guard let view = size.flatMap({ target in
-            slot.take(preferring: { abs($0.frame.width - target.width) <= 1 && abs($0.frame.height - target.height) <= 1 })
-        }) ?? slot.take() else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
-        spareFrames.cancel()
-        // Hand the parked page out now; its replacement comes once this open settled (`still`), the quiet-input warm
-        // as the backstop. The next spare already has its own cover: the key's turn captures nothing.
+        guard let view = slot.takeBest(for: size) else { scheduleWarm(); if !held, !pressured, refill != .idle { refills.afterOpen(shown: nil, still: still) }; return nil }
+        return handOut(view, for: window, size: size, refill: refill, still: still)
+    }
+
+    private func handOut(_ view: AgentPaneView, for window: NSWindow?, size: NSSize?, refill: AgentPaneSpareRefill, still: AgentPaneSpareRefiller.Still?) -> (view: AgentPaneView, crossWindow: Bool, refit: Bool) {
+        if refill != .idle { usedThisSession = true }
+        spareFrames.cancel(excluding: view)
         defer {
             scheduleWarm()
-            if refill == .afterPaint { refills.afterPaint(of: view) } else { refills.afterOpen(shown: refill == .now ? view : nil, still: still) } // .idle: its page draws no frame yet
+            if refill == .afterPaint { refills.afterPaint(of: view) } else { refills.afterOpen(shown: refill == .now ? view : nil, still: still) }
         }
-        covers.forget(view)
-        view.autoresizingMask = [.width, .height]
-        view.isHidden = false
-        if refill != .idle { view.handOutOpenTiming() } // the tab's open starts here, not at the spare's load; a reservation opens nothing
-        // The launch's page took the prewarmed spare: the next one starts once that page painted,
-        // not after quiet input, so a Cmd-N right after launch finds a page loading (cx-ec99).
-        if !warmedOnce {
-            warmedOnce = true
-            view.model.whenPainted { Task { @MainActor [weak self] in self?.warmNow() } }
-        }
+        covers.forget(view); view.autoresizingMask = [.width, .height]; view.isHidden = false
+        if refill != .idle { view.handOutOpenTiming() }
+        if !warmedOnce { warmedOnce = true; view.model.whenPainted { Task { @MainActor [weak self] in self?.warmNow() } } }
         if let size { opening[ObjectIdentifier(view)] = size } else { opening.removeValue(forKey: ObjectIdentifier(view)) }
         return (view, window !== target, size.map { abs(view.frame.width - $0.width) > 1 || abs(view.frame.height - $0.height) > 1 } ?? false)
     }
@@ -305,7 +296,7 @@ final class NewTabSparePool {
 
     /// Drops the spare (memory pressure, the last window closing).
     func dropAll() {
-        warm.cancel(); preparer.reset(); opening.removeAll()
+        _ = refills.settled(); prepareTimer.cancel(); warm.cancel(); preparer.reset(); opening.removeAll()
         nativeSpare?.removeFromSuperview(); nativeSpare = nil
         for host in nativeAdoptions.values { host.removeFromSuperview() }; nativeAdoptions.removeAll()
         returns.dropAll(in: parking)
@@ -323,7 +314,7 @@ final class NewTabSparePool {
         let web = services.agentTabs.canHostChat && wantsPage
         guard target != nil, web || (wantsNative && nativeSpare == nil) else { return }
         watchMemoryPressure()
-        warm.watchInput { [weak self] in self?.armWarmTimer() }
+        warm.watchInput { [weak self] in self?.armWarmTimer(fromInput: true) }
         armWarmTimer()
     }
 
@@ -335,20 +326,19 @@ final class NewTabSparePool {
     private var warmedOnce = false
     let shownChats = AgentPaneShownChatsWait()
 
-    private func armWarmTimer() {
-        // Only the launch warm comes early, after the first frame: a `take()` that found nothing
-        // (it set `usedThisSession`) must not make a web view in the person's keystroke.
+    private func armWarmTimer(fromInput: Bool = false) {
         let launch = !warmedOnce && !usedThisSession
-        if launch, shownChats.holds({ AgentPaneShownChatsWait.loading(services.agentTabs.views.values) + shownChats.home(shown: services.windows.shownWorkspaceIDs.allSatisfy { services.workspace(id: $0).map { $0.kind == "home" } ?? true }) }, then: { [weak self] in self?.armWarmTimer() }) { return } // Home's page too (none shown yet: it may come)
+        if launch, shownChats.holds({ AgentPaneShownChatsWait.loading(services.agentTabs.views.values) + shownChats.home(shown: services.windows.shownWorkspaceIDs.allSatisfy { services.workspace(id: $0).map { $0.kind == "home" } ?? true }) }, then: { [weak self] in self?.armWarmTimer() }) { return }
         warmedOnce = warmedOnce || launch
-        warm.arm(after: launch ? Self.openSettle : idleInput) { [weak self] in self?.warmNow() }
+        warm.arm(after: launch ? Self.openSettle : idleInput, maxDeferral: !launch && slot.needsBoundedWarm(used: usedThisSession) ? AgentPaneSpareWarm.defaultMaxDeferral : nil, fromInput: fromInput) { [weak self] in self?.warmNow() }
     }
 
-    private var wantsPage: Bool { slot.count < (usedThisSession ? slot.capacity : 1) } // a launch loads one page
+    private var wantsPage: Bool { slot.wantsWarm(used: usedThisSession) }
 
     private func warmNow() {
         if refills.settled() { schedulePrepare() } // the backstop ends an open whose page never reported its frame
-        warm.stopWatchingInput()
+        warm.cancel()
+        guard !held else { return }
         let allowed = warm.reading { memoryPressure.allowsWarming() } // under pressure a read (the kernel's normal event can miss the app); normal ends every hold at once
         warmNative()
         guard services.agentTabs.canHostChat else { return }

@@ -134,8 +134,8 @@ struct NewTabSparePressureTests {
                 """)
             #expect(record.levels.last == .normal, "the other subscribers never got the normal level: \(record.levels)")
             let adopted = cmdT()
-            #expect(adopted != nil && record.made.count > made && adopted === record.made.last,
-                    "the Cmd-T after the pressure ended did not adopt the new spare (\(record.made.count - made) made)")
+            #expect(adopted != nil && record.made.dropFirst(made).contains { $0 === adopted },
+                    "the Cmd-T after the pressure ended did not adopt a new spare (\(record.made.count - made) made)")
         }
     }
 
@@ -173,7 +173,9 @@ struct NewTabSparePressureTests {
             source.send(.normal)
             await Self.until { pool.spare != nil }
             #expect(pool.spare != nil && !pool.pressured, "no spare after the kernel's normal event")
-            #expect(cmdT() === record.made.last, "the Cmd-T after the normal event did not adopt the new spare")
+            let adoptedAfterNormal = cmdT()
+            #expect(adoptedAfterNormal != nil && record.made.dropFirst(made).contains { $0 === adoptedAfterNormal },
+                    "the Cmd-T after the normal event did not adopt a new spare")
         }
     }
 

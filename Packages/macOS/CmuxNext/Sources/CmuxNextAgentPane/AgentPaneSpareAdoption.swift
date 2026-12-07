@@ -1,5 +1,6 @@
 import CmuxNextDesignTokens
 import CmuxNextWakeups
+public import CoreGraphics
 public import Foundation
 
 /// Which tab opening an existing chat adopts the prewarmed New Tab page (CmuxNextApp's
@@ -122,9 +123,19 @@ public enum AgentPaneSpareOutcome: Sendable {
 }
 
 /// The spare pool's pages (CmuxNextApp's `NewTabSparePool`), as a pure queue of at most ``capacity``: the oldest is
-/// handed out first (``peek``, ``take()``); only a queue with room asks for a new one. Two, so a second Cmd-T right
-/// after the first also adopts a page that is loaded, as Chrome keeps a spare renderer ready for the next navigation.
+/// handed out first (``peek``, ``take()``); only a queue with room asks for a new one. Two after the first open, so
+/// one spare stays dedicated to `Cmd-T` while the secondary spare serves rapid `Cmd-T` pairs, split-size prefetch,
+/// and existing-chat adoption without starving or resizing the primary New Tab spare.
 public nonisolated struct AgentPaneSpareSlot<Spare> {
+    /// Post-launch default capacity under normal memory pressure: 1 primary spare dedicated to Cmd-T plus 1 secondary
+    /// spare for rapid pairs, split prefetch, and sidebar existing-chat adoption. Launch still warms 1 (`targetCount(used: false)`).
+    public static var defaultCapacity: Int { 2 }
+
+    /// Settle delay before preparing a parked spare with the target pane's New Tab context.
+    /// Short enough that a parked spare draws the focused pane's context quickly after focus/tab changes,
+    /// while still coalescing rapid tab-switch bursts off the input turn.
+    public static var prepareSettle: Duration { .milliseconds(40) }
+
     private var spares: [Spare] = []
     /// At least 1. Lowering it keeps the spares already parked until they are handed out.
     public var capacity: Int { didSet { capacity = max(1, capacity) } }
@@ -135,6 +146,40 @@ public nonisolated struct AgentPaneSpareSlot<Spare> {
 
     public var shouldWarm: Bool { spares.count < capacity }
     public var count: Int { spares.count }
+
+    /// Target parked spare count: 1 at launch before any open (`used == false`), then ``capacity`` once used.
+    public func targetCount(used: Bool) -> Int {
+        used ? capacity : 1
+    }
+
+    /// Whether the pool wants another spare parked for the current session state.
+    public func wantsWarm(used: Bool) -> Bool {
+        spares.count < targetCount(used: used)
+    }
+
+    /// Number of spares reserved for `Cmd-T` New Tab opens: 1 when `capacity >= 2`, 0 when `capacity == 1`.
+    public var reservedForNewTab: Int {
+        capacity >= 2 ? 1 : 0
+    }
+
+    /// Parked spares eligible for an existing-chat open (`takeConnectedSpare`). When `capacity >= 2`,
+    /// `spares[0]` stays reserved for `Cmd-T` so sidebar chat opens never starve or disturb it.
+    public var existingChatCandidates: ArraySlice<Spare> {
+        guard spares.count > reservedForNewTab else { return [] }
+        return spares.dropFirst(reservedForNewTab)
+    }
+
+    /// Spare that sidebar hover prefetch should warm: prefers the existing-chat candidate that a click will
+    /// actually adopt, falling back to `peek` when only one spare is parked.
+    public var hoverSpare: Spare? {
+        existingChatCandidates.first ?? peek
+    }
+
+    /// Whether continuous input deferral should be capped (`AgentPaneSpareWarm.defaultMaxDeferral`):
+    /// true whenever the pool is empty, or has no existing-chat candidate yet while still below target capacity.
+    public func needsBoundedWarm(used: Bool) -> Bool {
+        spares.isEmpty || (existingChatCandidates.isEmpty && wantsWarm(used: used))
+    }
 
     /// Callers park only when ``shouldWarm``; a spare past ``capacity`` is refused.
     public mutating func parked(_ value: Spare) {
@@ -155,6 +200,30 @@ public nonisolated struct AgentPaneSpareSlot<Spare> {
         return take()
     }
 
+    /// Takes the highest-scoring spare, breaking ties by oldest first (FIFO).
+    public mutating func take(scoring score: (Spare) -> Int) -> Spare? {
+        guard !spares.isEmpty else { return nil }
+        var bestIndex = 0
+        var bestScore = score(spares[0])
+        for index in 1..<spares.count {
+            let candidate = score(spares[index])
+            if candidate > bestScore {
+                bestScore = candidate
+                bestIndex = index
+            }
+        }
+        return spares.remove(at: bestIndex)
+    }
+
+    /// Takes the first spare matching `predicate` from ``existingChatCandidates``, leaving the primary
+    /// `Cmd-T` spare (`spares.first`) intact when `capacity >= 2`.
+    public mutating func takeForExistingChat(where predicate: (Spare) -> Bool) -> Spare? {
+        let start = reservedForNewTab
+        guard spares.count > start else { return nil }
+        guard let index = spares[start...].firstIndex(where: predicate) else { return nil }
+        return spares.remove(at: index)
+    }
+
     /// Every spare, out of the queue (memory pressure, the last window closing).
     public mutating func dropAll() -> [Spare] {
         defer { spares.removeAll() }
@@ -163,8 +232,48 @@ public nonisolated struct AgentPaneSpareSlot<Spare> {
 
     /// The next spare to hand out, left in the queue.
     public var peek: Spare? { spares.first }
+    /// Secondary spare for background split-size prefetch without resizing the primary `Cmd-T` spare (`peek`).
+    public var secondary: Spare? { spares.count >= 2 ? spares[1] : nil }
     /// Every spare, the next to hand out first.
     public var all: [Spare] { spares }
+}
+
+extension AgentPaneView {
+    /// Priority score when selecting a parked spare for a New Tab open at `targetSize`.
+    /// Prefers exact size match (avoids Chromium resize/refit), then handshaked + painted, then prepared context.
+    public func newTabSpareScore(for targetSize: CGSize?) -> Int {
+        var score = 0
+        if let targetSize,
+           abs(frame.width - targetSize.width) <= 1,
+           abs(frame.height - targetSize.height) <= 1 {
+            score += 4
+        }
+        if model.hasHandshake && model.hasPainted { score += 2 }
+        if model.newTabPrepared { score += 1 }
+        return score
+    }
+}
+
+@MainActor
+public extension AgentPaneSpareSlot where Spare == AgentPaneView {
+    /// Selects the best parked spare for a New Tab open at `targetSize` (exact size > ready > prepared > FIFO).
+    mutating func takeBest(for targetSize: CGSize?) -> AgentPaneView? {
+        take(scoring: { $0.newTabSpareScore(for: targetSize) })
+    }
+
+    /// Takes a connected spare for an existing-chat open while keeping the primary spare reserved for `Cmd-T`
+    /// whenever `capacity >= 2`. Traces `.empty` or `.unready` into `sources` when returning `nil`.
+    mutating func takeConnectedForExistingChat(into sources: AgentPageSources) -> AgentPaneView? {
+        guard !existingChatCandidates.isEmpty else {
+            AgentPaneSpareOutcome.empty.trace(into: sources)
+            return nil
+        }
+        guard let view = takeForExistingChat(where: { $0.model.servesExistingChat }) else {
+            AgentPaneSpareOutcome.unready.trace(into: sources)
+            return nil
+        }
+        return view
+    }
 }
 
 /// When the spare pool makes the next spare after it handed one out.
