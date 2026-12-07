@@ -106,6 +106,11 @@ extension WorkspaceTabsSource {
     /// booted simulator.
     func newTabItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
         guard canEditTabs else { return [] }
+        // A phone tab's new tab is another phone tab: only on a Mac that streams simulators.
+        if tab.kind == .simulator {
+            guard let workspace, let creator,
+                  creator.backend.tabKinds(on: workspace.macID).contains(where: { $0.family == NewTabKind.simulator.family }) else { return [] }
+        }
         let symbols: [NewTabPosition: String] = [.afterCurrent: "plus.square", .sameKind: "square.on.square.dashed",
                                                  .start: "backward.end", .end: "forward.end"]
         return [NewTabPosition.afterCurrent, .sameKind, .start, .end].map { position in

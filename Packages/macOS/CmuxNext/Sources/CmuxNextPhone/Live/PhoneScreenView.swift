@@ -27,8 +27,11 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
     var onSwipe: (@MainActor (CGPoint, CGPoint) -> Void)?
     /// Command-V or Edit > Paste while the screen has focus: the Mac's clipboard text.
     var onPaste: (@MainActor (String) -> Void)?
-    /// Where a trackpad scroll's touch is now (0...1), while one is down.
+    /// Whether the phone shown now takes a paste (ready, and its backend has a clipboard).
+    var canPaste: @MainActor () -> Bool = { false }
+    /// Where a trackpad scroll's touch is now (0...1), while one is down, and where it began.
     private var scrollTouch: CGPoint?
+    private var scrollStart: CGPoint?
     /// The modifier keys held down on the phone (Mac key codes), released when focus leaves.
     private var heldModifiers: Set<UInt16> = []
 
@@ -126,6 +129,8 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
     override public func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override public func mouseDown(with event: NSEvent) {
+        // A click during a two-finger scroll: the scroll's finger lifts first, so the click is its own touch.
+        endScroll()
         window?.makeFirstResponder(self)
         touch(.began, event)
     }
@@ -164,16 +169,38 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
 
     override public func resignFirstResponder() -> Bool {
         // A modifier still down when focus leaves would stay stuck on the phone.
-        for code in heldModifiers { _ = onKey?(code, false) }
-        heldModifiers = []
+        releaseModifiers()
         return super.resignFirstResponder()
+    }
+
+    /// Lifts whatever the phone still holds from this screen: a scroll's finger and held modifier
+    /// keys. The tab calls it before it stops streaming, changes phone or closes, so nothing stays
+    /// down on the phone. A modifier let go in another app (Command-Tab away) is released by the
+    /// `flagsChanged` AppKit sends when this window is key again.
+    func endInput() {
+        endScroll()
+        releaseModifiers()
+    }
+
+    private func endScroll() {
+        guard let at = scrollTouch else { return }
+        scrollTouch = nil
+        scrollStart = nil
+        onTouch?(.ended, at)
+    }
+
+    private func releaseModifiers() {
+        let held = heldModifiers
+        heldModifiers = []
+        for code in held { _ = onKey?(code, false) }
     }
 
     /// Command-V pastes the Mac's clipboard on the phone (Edit > Paste sends ``paste(_:)`` too).
     override public func performKeyEquivalent(with event: NSEvent) -> Bool {
         let bare = event.charactersIgnoringModifiers?.lowercased() ?? ""
         let commandOnly = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
-        guard commandOnly, bare == "v", onPaste != nil, window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
+        guard commandOnly, bare == "v", window?.firstResponder === self, canPaste(),
+              NSPasteboard.general.string(forType: .string)?.isEmpty == false else { return super.performKeyEquivalent(with: event) }
         paste(nil)
         return true
     }
@@ -200,20 +227,26 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
         }
         guard event.momentumPhase.isEmpty else { return }
         if event.phase.contains(.began) {
-            if let open = scrollTouch { onTouch?(.ended, open) }
+            endScroll()
             guard let start = mapping.normalized(viewPoint: convert(event.locationInWindow, from: nil)) else { return }
             scrollTouch = start
+            scrollStart = start
             onTouch?(.began, start)
         }
         if event.phase.contains(.changed), let at = scrollTouch {
-            let next = Self.clamped(CGPoint(x: at.x + delta.x, y: at.y + delta.y))
+            let wanted = CGPoint(x: at.x + delta.x, y: at.y + delta.y)
+            let next = Self.clamped(wanted)
             scrollTouch = next
             onTouch?(.moved, next)
+            // At the screen's edge the finger lifts and comes down again where the scroll began, so a
+            // long scroll keeps moving the page instead of pinning at the edge.
+            if next != wanted, let start = scrollStart {
+                onTouch?(.ended, next)
+                scrollTouch = start
+                onTouch?(.began, start)
+            }
         }
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled), let at = scrollTouch {
-            scrollTouch = nil
-            onTouch?(.ended, at)
-        }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) { endScroll() }
     }
 
     private static func clamped(_ point: CGPoint) -> CGPoint {
@@ -261,8 +294,7 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
 
     /// Stops watching the window; the tab calls this when it closes.
     func close() {
-        if let open = scrollTouch { onTouch?(.ended, open) }
-        scrollTouch = nil
+        endInput()
         occlusion?.cancel()
         occlusion = nil
     }
@@ -272,6 +304,6 @@ extension PhoneScreenView {
     /// Paste is on while the phone takes it and the clipboard has text.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard item.action == #selector(paste(_:)) else { return true }
-        return onPaste != nil && NSPasteboard.general.string(forType: .string) != nil
+        return canPaste() && NSPasteboard.general.string(forType: .string) != nil
     }
 }

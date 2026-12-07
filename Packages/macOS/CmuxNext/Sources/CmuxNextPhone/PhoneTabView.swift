@@ -59,8 +59,9 @@ public final class PhoneTabView: NSView {
     public func close() {
         observation?.cancel()
         frameLoad?.cancel()
-        stopLive()
+        // The screen lifts a held finger or key first, while input still reaches the phone it showed.
         screen.close()
+        stopLive()
     }
 
     /// The phone this tab shows, as the tab's restore route (`sim:<udid>`).
@@ -164,6 +165,10 @@ extension PhoneTabView {
         }
         screen.onSwipe = { [weak self] from, to in self?.wheelSwipe(from: from, to: to) }
         screen.onPaste = { [weak self] text in self?.paste(text) }
+        screen.canPaste = { [weak self] in
+            guard let self, let device = self.selected else { return false }
+            return device.state.isReady && self.service.capabilities(device).contains(.pasteboard)
+        }
         screen.onKey = { [weak self] code, down in
             guard let self, let udid = self.liveUDID, let live = self.service.live,
                   let usage = PhoneKeyboard().usage(forMacKeyCode: code) else { return false }
@@ -251,6 +256,8 @@ extension PhoneTabView {
     }
 
     func stopLive() {
+        // Anything held on the phone is let go while it still goes to that phone.
+        screen.endInput()
         if let android = androidStream {
             android.stream.stop()
             androidStream = nil
