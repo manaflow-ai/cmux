@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::super::resource_content::{self, ResourceProjection, WorkspaceRows};
+use super::super::resource_content::{self, ResourceEffectProjection, WorkspaceRows};
 use super::super::{Mux, State};
 use crate::resource::WorkspacePublicId;
 use crate::workspace_registry::WorkspaceRegistry;
@@ -21,7 +21,7 @@ impl Mux {
         after: &mut State,
         affected: &[WorkspacePublicId],
         workspace_closed: bool,
-    ) -> anyhow::Result<ResourceProjection> {
+    ) -> anyhow::Result<ResourceEffectProjection> {
         if !workspace_closed
             && !affected.is_empty()
             && affected.len() <= resource_content::CHANGED_WORKSPACES_MAX

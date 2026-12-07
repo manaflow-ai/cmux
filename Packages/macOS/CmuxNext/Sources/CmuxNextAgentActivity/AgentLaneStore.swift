@@ -199,9 +199,9 @@ public final class AgentLaneStore {
     /// Cancellation token for `onSessionChanged`. Cancels automatically on deinit without hopping actors.
     public final class SessionListenerToken: Sendable {
         private let active: OSAllocatedUnfairLock<Bool>
-        init(active: OSAllocatedUnfairLock<Bool>) { self.active = active }
-        public func cancel() { active.withLock { $0 = false } }
-        deinit { cancel() }
+        nonisolated init(active: OSAllocatedUnfairLock<Bool>) { self.active = active }
+        public nonisolated func cancel() { active.withLock { $0 = false } }
+        deinit { active.withLock { $0 = false } }
     }
 
     /// Registers a push-up callback invoked with changed session IDs on every lane mutation (reentrancy-safe).

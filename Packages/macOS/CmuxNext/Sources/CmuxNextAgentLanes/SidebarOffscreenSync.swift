@@ -1,4 +1,4 @@
-public import CmuxNextAgentActivity
+import CmuxNextAgentActivity
 import CmuxNextCompat
 public import CmuxNextDaemon
 import CmuxNextDesign

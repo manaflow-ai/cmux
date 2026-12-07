@@ -61,7 +61,14 @@ extension AgentPaneLinkPlaces {
             if !views.allObjects.isEmpty { refreshLazy(forceRemap: false) }
             return
         }
-        for wsID in batch.workspacesChanged.union(batch.workspacesAdded) {
+        var changedWS = batch.workspacesChanged
+        for paneID in batch.panesChanged {
+            if let wsID = store.workspaceID(containingPane: paneID) { changedWS.insert(wsID) }
+        }
+        for tabID in batch.tabsChanged {
+            if let wsID = store.workspaceID(containingTab: tabID) { changedWS.insert(wsID) }
+        }
+        for wsID in changedWS.union(batch.workspacesAdded) {
             if let ws = store.workspace(indexedID: wsID) { lazyCachedPlaces[ObjectIdentifier(ws)] = nil }
         }
         guard !views.allObjects.isEmpty else { lazyDirty = true; return }
@@ -72,7 +79,7 @@ extension AgentPaneLinkPlaces {
         }
         let host = lazyHostsByStore[storeKey]
         var renamed: [Place] = [], structural = false
-        for wsID in batch.workspacesChanged {
+        for wsID in changedWS {
             let key = LazyWorkspaceKey(storeID: storeKey, workspaceID: wsID)
             guard let pos = lazySliceIndex[key], slices.indices.contains(pos), listed.indices.contains(pos) else { structural = true; break }
             let ws = listed[pos]

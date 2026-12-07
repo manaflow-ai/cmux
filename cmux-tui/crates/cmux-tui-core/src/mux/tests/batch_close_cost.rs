@@ -113,19 +113,21 @@ fn add_tabs_and_split(mux: &Arc<Mux>, ws_index: usize) -> (SurfaceId, SurfaceId,
         screen.root.pane_ids_vec()[0]
     });
     let extra_tab_for_close_tabs = without_crosscheck(|| {
-        mux.new_tab_in_pane_with_options(first_pane, None, Some((80, 24)), None, None).unwrap().id
+        mux.new_tab_with_options(Some(first_pane), TerminalSpawnOptions::default(), Some((80, 24)))
+            .unwrap()
+            .id
     });
     let extra_tab_for_close_surface = without_crosscheck(|| {
-        mux.new_tab_in_pane_with_options(first_pane, None, Some((80, 24)), None, None).unwrap().id
+        mux.new_tab_with_options(Some(first_pane), TerminalSpawnOptions::default(), Some((80, 24)))
+            .unwrap()
+            .id
     });
     let split_surface = without_crosscheck(|| {
-        mux.split_pane_with_options(
+        mux.split_with_options(
             first_pane,
-            crate::SplitDirection::Right,
-            None,
+            SplitDir::Right,
+            TerminalSpawnOptions::default(),
             Some((80, 24)),
-            None,
-            None,
         )
         .unwrap()
         .id
