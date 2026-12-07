@@ -119,7 +119,8 @@ fn the_plan_may_come_wrapped() {
 #[test]
 fn render_names_each_meter_and_what_is_missing() {
     let text = render(&summarize(&plan_answer(), None, Some(&awake())));
-    assert!(text.starts_with("Plan: Pro\n"));
+    // The plan names Austin's cmux NEXT plans use (#72049).
+    assert!(text.starts_with("Plan: cmux NEXT Pro\n"), "{text}");
     assert!(text.contains("Machines running  3 of 5 (2 left)"));
     assert!(text.contains("Memory in use     48 GiB (no limit)"));
     assert!(text.contains("(usage: not read, so its meters are left out)"));
