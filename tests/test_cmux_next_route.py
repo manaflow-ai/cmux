@@ -693,8 +693,6 @@ class PullRequestTiers(unittest.TestCase):
             # Push tier only (#54763): no pull request starts them.
             "fast-tier": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
             "fast-tier-fleet": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
-            # The Mac fallback of the push-only fleet fast tier: it runs only after that job reports unavailable.
-            "fast-tier-fleet-mac": "needs.fast-tier-fleet.outputs.verdict == 'unavailable'",
             "swift-canary": "github.event_name != 'pull_request'",
             "swift-canary-fleet": "github.event_name != 'pull_request'",
             "daemon-test": "needs.path_route.outputs.tree_state == 'ready'",
@@ -707,7 +705,6 @@ class PullRequestTiers(unittest.TestCase):
             "cmux-scheme-compile": "contains(needs.path_route.outputs.labels, ',dev-build,')",
             # Push only.
             "release-compile-fast": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
-            "fast-tier-rerun-placement": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
         }
         consumers = sorted(name for name, job in jobs.items() if "macos-placement" in job.get("needs", []))
         self.assertEqual(consumers, sorted(gate), "a new macos-placement consumer: name its route in the clause")

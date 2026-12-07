@@ -7054,6 +7054,17 @@ a.cv-sha:focus-visible {
 .cv-github-connect .cv-turn-error__icon {
   color: var(--agent-text);
 }
+.cv-github-connect__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  min-width: 0;
+}
+.cv-github-connect__hint {
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+}
 .cv-turn-error--card .cv-turn-error__icon {
   width: var(--grid-icon-box);
   height: var(--grid-icon-box);

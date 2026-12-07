@@ -60,7 +60,10 @@ public final class ControlWorkspaceInfoCache {
     public var onStale: @MainActor () -> Void = {}
     /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish
     /// through the same coalesced hop (``scheduleStaleHop()``).
-    public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.scheduleStaleHop() }
+    public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.titlesWentStale() }
+    /// Runs inside the mutation that made a workspace's chat titles stale (any thread), before the hop is queued: the
+    /// publisher marks its snapshot stale there, so a read before the hop builds the new title, not the old answer.
+    private nonisolated let titlesStaleMark = Mutex<(@Sendable () -> Void)?>(nil)
     /// A stale hop is queued and has not run yet: every entry, memo and chat title that goes stale
     /// before it runs rides on it. One hop per stale mark queued K hops for one batch touching K
     /// workspaces, and with a CLI read waiting each ran a whole publish (field hang d29608eff0: 2.1 to
@@ -118,6 +121,14 @@ public final class ControlWorkspaceInfoCache {
     private nonisolated func fired(_ generation: UInt64) {
         stale.withLock { _ = $0.insert(generation) }
         // Runs synchronously inside the mutation; publish after it lands.
+        scheduleStaleHop()
+    }
+
+    /// Sets what runs inside the mutation that made a workspace's chat titles stale (see `titlesStaleMark`).
+    public func onTitlesStale(_ mark: @escaping @Sendable () -> Void) { titlesStaleMark.store(mark) }
+
+    private nonisolated func titlesWentStale() {
+        titlesStaleMark.load()?()
         scheduleStaleHop()
     }
 
