@@ -175,8 +175,7 @@ class Lane:
         self.chrome = targets.Chrome(self.out)
         if self.chrome.start():
             self.result["versions"]["chrome"] = self.chrome.version
-            if not self.chrome.helper_session():  # while the extension's worker is still awake
-                self.not_measured["chrome_discard"] = getattr(self.chrome, "helper_error", "no extension page")
+            self.result["chrome_tabs_through"] = "extension" if self.chrome.helper_session() else "DevTools targets and chrome://discards"
             # The cmux window above Chrome's again, without activating either app.
             self.arm.call("debug.page_reveal", {"action": "front"}, timeout=20)
             self.arm.call("debug.page_reveal", {"action": "samples"}, timeout=20)
@@ -259,8 +258,8 @@ class Lane:
                 self.close(tab)
             self.close(front)
             for token in (chrome_token, chrome_front):
-                if token and self.chrome_targets.get(token):
-                    self.chrome.tabs("benchClose", token) if self.chrome.helper else self.chrome.close_tab(self.chrome_targets[token])
+                if token:
+                    self.chrome.close_token(token)
 
     def browser_discarded(self, kind, held, front, chrome_token, chrome_front):
         """The same tabs, discarded while in the background, then shown: the reload's marks since the switch."""
@@ -279,15 +278,15 @@ class Lane:
                 entry[engine] = marks
                 self.arm.act("tab.focus", target=front) if front else None
                 time.sleep(0.5)
-            if chrome_token and self.chrome.helper:
-                state = self.chrome.tabs("benchDiscard", chrome_token)
+            if chrome_token:
+                state = self.chrome.discard(chrome_token)
                 time.sleep(1.5)
                 began = time.time()
-                self.chrome.tabs("benchActivate", chrome_token)
+                self.chrome.activate(chrome_token)
                 marks = self.page_marks(chrome_token, began, timeout=WAIT_S)
                 marks["reloaded"], marks["discard"] = "request" in marks, state
                 entry["chrome"] = marks
-                self.chrome.tabs("benchActivate", chrome_front)
+                self.chrome.activate(chrome_front)
                 time.sleep(0.5)
             self.pair(row, entry)
 
@@ -611,11 +610,11 @@ class Lane:
             if chrome.start(restore=True):
                 entry["chrome"] = self.page_marks(chrome_token, chrome.spawned_at, timeout=60)
                 background = getattr(self, "chrome_restore_background", None)
-                if background and chrome.helper_session():
+                if background:
                     time.sleep(1.0)
                     loaded_before = "request" in self.marks.since(background, chrome.spawned_at)
                     began = time.time()
-                    chrome.tabs("benchActivate", background)
+                    switched["chrome_activate"] = chrome.activate(background)
                     marks = self.page_marks(background, began, mark="shown" if loaded_before else CONTENT_MARK, timeout=30)
                     marks.update({"loaded_before_shown": loaded_before, "reloaded": "request" in marks})
                     switched["chrome"] = marks

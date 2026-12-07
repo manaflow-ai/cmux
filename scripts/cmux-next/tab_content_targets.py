@@ -191,7 +191,9 @@ class Chrome:
         """A session on the extension's own page (it holds the `tabs` permission): made once, in a background tab."""
         if self.helper:
             return self.helper
-        deadline = time.monotonic() + 15
+        if getattr(self, "helper_error", None):
+            return None
+        deadline = time.monotonic() + 8
         ext = None
         while time.monotonic() < deadline and not ext:
             for target in (self.call("Target.getTargets") or {}).get("targetInfos") or []:
@@ -218,14 +220,57 @@ class Chrome:
                                                "returnByValue": True}, session=session)
         return str(((reply or {}).get("result") or {}).get("value") or reply)
 
+    def target_of(self, token: str) -> str | None:
+        """The page target whose address carries `token` (a discarded tab comes back under a new target id)."""
+        for target in (self.call("Target.getTargets") or {}).get("targetInfos") or []:
+            if target.get("type") == "page" and f"n={token}" in str(target.get("url", "")):
+                return target.get("targetId")
+        return None
+
     def activate(self, token: str, target: str | None = None) -> str:
-        """Shows the tab of `token`: through the extension (it also finds a discarded tab), else by its target id."""
+        """Shows the tab of `token`: through the extension when it loaded, else by its target."""
         if self.helper_session():
             return self.tabs("benchActivate", token)
+        target = self.target_of(token) or target
         if target:
             self.call("Target.activateTarget", {"targetId": target})
             return "ok (by target)"
-        return "no way to activate"
+        return "no tab"
+
+    def close_token(self, token: str):
+        if self.helper_session():
+            self.tabs("benchClose", token)
+        else:
+            target = self.target_of(token)
+            if target:
+                self.close_tab(target)
+
+    DISCARD_JS = """(async (token) => {
+      const m = await import('chrome://discards/discards.mojom-webui.js');
+      const provider = m.DetailsProvider.getRemote();
+      const reply = await provider.getTabDiscardsInfo();
+      const info = (reply.infos || []).find((i) => String((i.tabUrl && i.tabUrl.url) || i.tabUrl || '').includes('n=' + token));
+      if (!info) return 'no tab';
+      await provider.discardById(info.id, 0);
+      const after = ((await provider.getTabDiscardsInfo()).infos || []).find((i) => String((i.tabUrl && i.tabUrl.url) || i.tabUrl || '').includes('n=' + token));
+      return after && (after.state === 2 || after.discardCount > info.discardCount) ? 'discarded' : 'asked';
+    })(%s)"""
+
+    def discard(self, token: str) -> str:
+        """Discards the background tab of `token`: `chrome.tabs.discard` through the extension when this Chrome loaded
+        it, else the same request Chrome's own chrome://discards page makes (its `discardById`, reason external)."""
+        if self.helper_session():
+            return self.tabs("benchDiscard", token)
+        if not getattr(self, "discards", None):
+            made = self.call("Target.createTarget", {"url": "chrome://discards", "background": True})
+            self.discards = (self.call("Target.attachToTarget", {"targetId": made.get("targetId"), "flatten": True}) or {}).get("sessionId")
+            time.sleep(1.0)
+        if not self.discards:
+            return "no chrome://discards page"
+        reply = self.call("Runtime.evaluate", {"expression": self.DISCARD_JS % json.dumps(token), "awaitPromise": True,
+                                               "returnByValue": True}, session=self.discards)
+        result = (reply or {}).get("result") or {}
+        return str(result.get("value") or (reply or {}).get("exceptionDetails", {}).get("text") or reply)[:200]
 
     def new_tab(self, url: str, background: bool = False) -> dict:
         return self.call("Target.createTarget", {"url": url, "background": background})
@@ -241,7 +286,7 @@ class Chrome:
             except OSError:
                 pass
             self.ws.close()
-        self.ws = self.helper = None
+        self.ws = self.helper = self.discards = None
         if self.process:
             try:
                 self.process.wait(wait)
