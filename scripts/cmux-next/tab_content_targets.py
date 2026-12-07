@@ -21,9 +21,18 @@ from __future__ import annotations
 
 import base64, json, os, plistlib, shutil, socket, struct, subprocess, time, urllib.request
 
-CHROME = "/Applications/Google Chrome.app"
 TERMINAL = "/System/Applications/Utilities/Terminal.app"
-GHOSTTY = "/Applications/Ghostty.app"
+
+
+def find_app(name: str, variable: str) -> str:
+    """Where app `name` is: the path in environment `variable` (a copy kept outside /Applications, as on a Mac whose
+    account may not install there), else /Applications, else ~/Applications; /Applications' path when nowhere."""
+    places = [os.environ.get(variable) or "", f"/Applications/{name}", os.path.expanduser(f"~/Applications/{name}")]
+    return next((place for place in places if place and os.path.isdir(place)), f"/Applications/{name}")
+
+
+CHROME = find_app("Google Chrome.app", "TAB_CONTENT_CHROME_APP")
+GHOSTTY = find_app("Ghostty.app", "TAB_CONTENT_GHOSTTY_APP")
 
 
 # ---------------------------------------------------------------- a WebSocket client (CDP), standard library only
