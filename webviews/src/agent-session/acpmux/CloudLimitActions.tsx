@@ -15,6 +15,7 @@
 // button. No other way on is offered here: the data-tier switch, the person's own account and This Mac are in the
 // model picker and Settings.
 import { useEffect, useRef, useState } from "react";
+import { Button } from "../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../ui/Dialog";
 import { callNative } from "./callNative";
 import { useCloudPlan } from "./cloudMachines";
@@ -182,20 +183,20 @@ export function CloudLimitActions({
       </strong>
       <span className="acpmux-cloud-ask__actions" data-cloud-limit-line={limit.kind}>
         {actions.length > 0 && (
-          <button
-            type="button"
+          <Button
+            bare
             className="acpmux-cloud-ask__button"
             data-action="options"
             data-role="default"
             onClick={() => (appAsks ? askApp() : setOpen(true))}
           >
             {t("cloudLimit.options")}
-          </button>
+          </Button>
         )}
         {onDismiss && (
-          <button type="button" className="acpmux-cloud-ask__button" data-action="dismiss" onClick={() => onDismiss()}>
+          <Button bare className="acpmux-cloud-ask__button" data-action="dismiss" onClick={() => onDismiss()}>
             {t("message.dismiss")}
-          </button>
+          </Button>
         )}
       </span>
       {!open && status}
@@ -207,8 +208,8 @@ export function CloudLimitActions({
         }}
         className="ui-glass ui-glass-floats acpmux-inference-consent acpmux-cloud-limit-sheet"
       >
-        <button
-          type="button"
+        <Button
+          bare
           className="acpmux-cloud-limit-sheet__close"
           data-action="close"
           aria-label={t("cloudLimit.later")}
@@ -218,7 +219,7 @@ export function CloudLimitActions({
           <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
             <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           </svg>
-        </button>
+        </Button>
         <DialogTitle>{words.headline}</DialogTitle>
         {words.hint && (
           <DialogDescription>
@@ -242,16 +243,14 @@ export function CloudLimitActions({
           {/* The filled button is the trailing one, as on the shared-data ask. */}
           {[...actions].reverse().map((action: CloudLimitAction) => {
             const look = {
-              className: "ui-button ui-btn",
-              "data-variant": action === lead ? "solid" : "subtle",
-              "data-size": "md",
+              variant: (action === lead ? "solid" : "subtle") as "solid" | "subtle",
+              size: "md" as const,
               ...(action === lead ? { "data-role": "default" } : {}),
             };
             if (action === "upgrade")
               return (
-                <button
+                <Button
                   key={action}
-                  type="button"
                   {...look}
                   data-action="upgrade"
                   data-plan={limit.upgradeTo}
@@ -260,13 +259,12 @@ export function CloudLimitActions({
                   onClick={upgrade}
                 >
                   {upgradeLabel}
-                </button>
+                </Button>
               );
             const own = action as OwnAction;
             return (
-              <button
+              <Button
                 key={action}
-                type="button"
                 {...look}
                 data-action={action}
                 disabled={busy !== undefined}
@@ -274,7 +272,7 @@ export function CloudLimitActions({
                 onClick={() => run(own)}
               >
                 {action === "team-plan" && limit.teamPlan === "seat" ? t("cloudLimit.addSeat") : t(LABEL[own])}
-              </button>
+              </Button>
             );
           })}
         </div>
