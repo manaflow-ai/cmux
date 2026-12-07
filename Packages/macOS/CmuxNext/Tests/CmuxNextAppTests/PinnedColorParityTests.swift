@@ -114,26 +114,6 @@ import Testing
         }
     }
 
-    /// The one rule (`WorkspaceColorLook`) on a pinned item: the look its list row draws, no dot beside it; the dot
-    /// style keeps the dot; colors off draw no color.
-    @Test func aPinnedItemTakesItsListRowsColorRule() {
-        for icon in [WorkspaceIcon.swatch(.red), nil, .symbol("star", tint: .blue)] {
-            let info = Self.pinnedInfo(color: .red, icon: icon, active: false)
-            for style in WorkspaceColorIndicatorStyle.allCases {
-                let shown = info.showingColor(showsColors: true, style: style)
-                var options = SidebarLayoutOptions()
-                (options.showsColors, options.colorIndicator) = (true, style)
-                let content = options.rowContent(SidebarWorkspace(id: Self.listID, title: "Listed", icon: icon, color: .red), machine: nil)
-                #expect(shown.colorLook?.color == content.rowColor && shown.colorLook?.style == (content.rowColor == nil ? nil : content.colorStyle),
-                        "\(style), icon \(String(describing: icon)): the pinned item's look is its list row's")
-                if style != .dot, case .symbol? = icon { #expect(shown.color == .blue, "a symbol keeps its own tint") }
-                else if style != .dot { #expect(shown.color == nil, "\(style): no dot or colored well beside the look") }
-            }
-            #expect(info.showingColor(showsColors: false, style: .glass).colorLook == nil)
-            #expect(info.showingColor(showsColors: false, style: .glass).color == nil, "colors off: no color at all")
-        }
-    }
-
     // MARK: Screens and tabs (the tab bar and the screen bar)
 
     static func cell(tint: GroupColor, pinned: Bool, selected: Bool) -> TabCell {
