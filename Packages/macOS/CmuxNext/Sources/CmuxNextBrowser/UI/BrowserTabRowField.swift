@@ -15,7 +15,7 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
     /// The chrome is a New Tab page's row (``NewTabOmnibarRow``): it keeps room for the pinned extensions it cannot run.
     var isNewTabRow = false
     /// The row is a pane's own field for tabs with none (a terminal, a chat): it shows no toolbar buttons.
-    private var fieldOnly = false
+    private(set) var fieldOnly = false
     /// The pane's offer; nil: the pane has no row for the field.
     private var offer: PaneTabRowFieldOffer?
     /// The pane whose offer the field holds.
