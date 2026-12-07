@@ -31,6 +31,12 @@
 //! processes of the shells it would park (cmux-next never scans every
 //! process, plans/cmux-next/pty-holder.md).
 //!
+//! The first pass that finds fewer than [`PTY_RESERVE`] free warns once (an internal
+//! diagnostic and the daemon log, [`pty_warning`]), before any launch is refused. A shell the
+//! daemon adopted from the holder after an update or restart keeps its prompt (the holder's
+//! prologue carries it, `ShellActivitySnapshot::osc`), so it parks like any other: before that,
+//! no adopted shell had a prompt and none could park (2026-12-06, 434 shells held the 511).
+//!
 //! The pass runs on the terminal reaper thread, which wakes on terminal
 //! lifecycle events (a launch, a failed launch, an exit), at most once per
 //! [`RECLAIM_CHECK_EVERY`] unless the last launch failed for lack of PTYs.
@@ -276,6 +282,26 @@ pub(crate) fn is_pty_exhaustion(error: &anyhow::Error) -> bool {
 #[derive(Debug, Default)]
 pub(crate) struct ReclaimClock {
     last_check: Option<Instant>,
+    /// The early warning was given for this time PTYs ran low ([`pty_warning`]).
+    warned: bool,
+}
+
+/// The early warning, once each time free PTYs fall under [`PTY_RESERVE`] (before any is
+/// refused); `warned` re-arms once [`PTY_REFILL`] are free again. Costs nothing past the
+/// headroom the pass already reads.
+pub(crate) fn pty_warning(warned: &mut bool, used: usize, max: usize) -> Option<String> {
+    let free = max.saturating_sub(used);
+    if free >= PTY_REFILL.min(max) {
+        *warned = false;
+    }
+    if free >= PTY_RESERVE || std::mem::replace(warned, true) {
+        return None;
+    }
+    Some(format!(
+        "PTYs running low: {used} of {max} in use on this machine ({free} free; \
+         kern.tty.ptmx_max). Ending closed tabs' terminals and parking idle shells. \
+         {LIVE_SHELLS_NOTE}"
+    ))
 }
 
 impl ReclaimClock {
@@ -317,6 +343,10 @@ impl Mux {
             return Vec::new();
         }
         let Some((used, max)) = current_pty_usage() else { return Vec::new() };
+        if let Some(warning) = pty_warning(&mut clock.warned, used, max) {
+            eprintln!("cmux-tui: {warning}");
+            self.report_internal_diagnostic(warning);
+        }
         let want = reclaim_need(used, max);
         if want == 0 {
             return Vec::new();

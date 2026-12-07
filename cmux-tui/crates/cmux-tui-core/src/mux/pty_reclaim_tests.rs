@@ -211,3 +211,16 @@ fn the_no_park_diagnostic_counts_each_reason_and_says_the_shells_are_live() {
     assert!(LIVE_SHELLS_NOTE.contains("not a leak"));
     assert!(LIVE_SHELLS_NOTE.contains("ending cmux-holder or its shells ends them"));
 }
+
+#[test]
+fn the_early_warning_comes_once_per_low_spell_before_any_pty_is_refused() {
+    let mut warned = false;
+    assert_eq!(pty_warning(&mut warned, 400, 511), None, "111 free: plenty");
+    let warning = pty_warning(&mut warned, 448, 511).expect("63 free: under the reserve");
+    assert!(warning.contains("448 of 511 in use"), "{warning}");
+    assert!(warning.contains("not a leak"), "{warning}");
+    assert_eq!(pty_warning(&mut warned, 500, 511), None, "once per low spell");
+    assert_eq!(pty_warning(&mut warned, 420, 511), None, "91 free: not refilled yet");
+    assert_eq!(pty_warning(&mut warned, 383, 511), None, "128 free: re-armed");
+    assert!(pty_warning(&mut warned, 460, 511).is_some(), "the next low spell warns again");
+}
