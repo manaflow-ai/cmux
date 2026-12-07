@@ -71,7 +71,7 @@ jobs:
     name: seed the clippy target
     needs: due
     if: ${{ needs.due.outputs.due == 'true' }}
-    runs-on: cmux-linux
+    runs-on: cmux-linux # owned-only: needs a secret that must not reach a vendor runner
     # 55: whole-workspace clippy (26 min) plus the selections (12 min) filled the old 40, and the cut fell on the
     # workspace delta save every run (06:20Z run 46360943894), so the next seed restored a stale delta and was slow again.
     timeout-minutes: 55
