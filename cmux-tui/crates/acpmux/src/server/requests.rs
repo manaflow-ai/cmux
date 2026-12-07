@@ -932,36 +932,7 @@ async fn new_on_peer(
     {
         return Err(RpcError::no_peer(peer_name));
     }
-    // A new chat started while the peer's link is coming back (a network that just returned)
-    // waits for it, as a prompt does (`wait_for_prompt_link`), instead of being refused in a few
-    // ms as not sent: its ask makes the next attempt come within a second (`peer_wanted.rs`).
-    // Before the feature checks below: a link that is down lists no features. A peer down past
-    // its outage window, or whose login was refused, is refused at once by the request, as before.
-    if !peer.ready() && peer.reconnects_soon() {
-        tokio::select! {
-            _ = super::peer_forward::await_link(&peer, super::peer_forward::PROMPT_LINK_WAIT) => {}
-            () = conn.closed() => {
-                return Err(RpcError::internal("the client closed the connection"));
-            }
-        }
-    }
-    let trust_link = if super::trust_gate::gated(conn.origin, params) {
-        let link = peer.link_epoch();
-        if !peer.ready() {
-            return Err(peer.unreachable_error());
-        }
-        let supports_trust = peer.supports_trust_gate();
-        // Capability belongs to a completed handshake on this same link.
-        if !peer.ready() || peer.link_epoch() != link {
-            return Err(peer.unreachable_error());
-        }
-        if !supports_trust {
-            return Err(super::trust_gate::peer_unsupported(&peer.name));
-        }
-        Some(link)
-    } else {
-        None
-    };
+    let trust_link = session_new::prepare_peer_link(&peer, conn, params).await?;
     // A provisioned VM holds one parent session (`hub/agent_vm.rs`): a second
     // parent-less start there is refused. A sub-session start names its parent,
     // or omits it and an agent caller's own session is its parent (`lineage.rs`).
