@@ -106,12 +106,14 @@ pub struct Stats {
     /// Upstream packs written into the mirror as they streamed to a clone (`Mirrors::keep`).
     pub kept_packs: AtomicU64,
     pub kept_bytes: AtomicU64,
+    /// `blob:none` fetches in flight per repo, capped and bounded (`crate::lazy`).
+    pub lazy: crate::lazy::LazyFetches,
 }
 
 impl Stats {
     pub fn json(&self) -> serde_json::Value {
         let n = |c: &AtomicU64| c.load(Ordering::Relaxed);
-        serde_json::json!({
+        let mut out = serde_json::json!({
             "upstreamRequests": n(&self.upstream_requests),
             "upstreamBytes": n(&self.upstream_bytes),
             "localServes": n(&self.local_serves),
@@ -126,7 +128,12 @@ impl Stats {
             "misses": n(&self.misses),
             "keptPacks": n(&self.kept_packs),
             "keptBytes": n(&self.kept_bytes),
-        })
+        });
+        if let (Some(out), serde_json::Value::Object(lazy)) = (out.as_object_mut(), self.lazy.json())
+        {
+            out.extend(lazy);
+        }
+        out
     }
 }
 
@@ -607,6 +614,31 @@ async fn upload_pack(
     headers: &HeaderMap,
     body: Body,
 ) -> Response {
+    let mut lazy = None;
+    let resp = upload_pack_inner(state, route, headers, body, &mut lazy).await;
+    match lazy {
+        Some(guard) => hold_until_sent(resp, guard),
+        None => resp,
+    }
+}
+
+/// `resp` with `guard` held until its body is sent (or the client goes away).
+fn hold_until_sent(resp: Response, guard: crate::lazy::Guard) -> Response {
+    let (parts, body) = resp.into_parts();
+    let stream = body.into_data_stream().map(move |chunk| {
+        let _held = &guard;
+        chunk
+    });
+    Response::from_parts(parts, Body::from_stream(stream))
+}
+
+async fn upload_pack_inner(
+    state: &Arc<State>,
+    route: &Route,
+    headers: &HeaderMap,
+    body: Body,
+    lazy: &mut Option<crate::lazy::Guard>,
+) -> Response {
     let raw = match axum::body::to_bytes(body, state.cfg.max_body).await {
         Ok(raw) => raw,
         Err(_) => {
@@ -642,6 +674,11 @@ async fn upload_pack(
         return upstream(raw).await;
     };
     let key = route.key();
+    if pkt::filtered(&decoded) {
+        // A client fetching history its blobless clone lacks: a few per repo at a time, the
+        // rest queued, so worktree checkouts from one clone cannot pile up and fill swap.
+        *lazy = Some(state.stats.lazy.enter(&key).await);
+    }
     let started = std::time::Instant::now();
     // Tenant safety: nothing from the cache before upstream said yes to this caller.
     let confirmed = confirm(state, route, headers, &caller).await;

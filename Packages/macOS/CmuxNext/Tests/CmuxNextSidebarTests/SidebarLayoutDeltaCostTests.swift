@@ -309,6 +309,61 @@ struct SidebarLayoutDeltaCostTests {
         #expect(layout == Self.made(nodes, folding))
     }
 
+    /// Under the session tree (lineage nesting, on by default) a root no session started and that started none is
+    /// spliced in and out; a sub-session, or the tree's keycaps, lay the list out in full. The sub-sessions here are
+    /// the last nodes and draw under their parents, so rows above a splice are later nodes' and are renumbered too.
+    @Test func aLoneRootIsSplicedUnderTheSessionTree() throws {
+        let metrics = Self.metrics
+        for count in [200, 15_000] {
+            var o = SidebarLayoutOptions()
+            var nodes = (0..<count).map { SidebarNode.workspace(Self.workspace("\($0)")) }
+            var parents: [WorkspaceID: WorkspaceID] = [:]
+            for parent in stride(from: 3, to: count, by: 10) {
+                let child = Self.workspace("\(parent)-s")
+                parents[child.id] = WorkspaceID("ld-\(parent)")
+                nodes.append(.workspace(child))
+            }
+            o.sessionTree = SidebarSessionTreeState(parents: parents)
+            var layout = Self.made(nodes, o)
+
+            nodes.insert(.workspace(Self.workspace("root")), at: count / 2)
+            var result = Self.spliced { layout.insertLoose(Self.insertion(nodes, count / 2), metrics: metrics, options: o) }
+            #expect(result.applied && result.crossing.seeds == 1, "rows \(count): \(result.crossing)")
+            #expect(Self.ints(result.crossing.applies, result.crossing.rowsSent, result.crossing.rowsRead) == [1, 3, 1], "rows \(count): \(result.crossing)")
+            #expect(layout == Self.made(nodes, o), "rows \(count): the spliced root is not where a full layout puts it")
+
+            let closed = try #require(Self.removal(&nodes, 0))
+            result = Self.spliced { layout.removeLoose(closed, metrics: metrics, options: o) }
+            #expect(result.applied && result.crossing.seeds == 0, "rows \(count): \(result.crossing)")
+            #expect(layout == Self.made(nodes, o), "rows \(count): a root's close is not what a full layout draws")
+
+            // A sub-session's close changes its parent's row: refused, and nothing changed.
+            var without = nodes
+            let sub = try #require(Self.removal(&without, without.count - 1))
+            let before = layout
+            result = Self.spliced { layout.removeLoose(sub, metrics: metrics, options: o) }
+            #expect(!result.applied && layout == before, "rows \(count): a sub-session's close was spliced")
+
+            // The tree's keycaps number the rows: a new row renumbers them, so the list lays out.
+            var keyed = o
+            keyed.keycaps = [WorkspaceID("ld-0"): 1]
+            var numbered = Self.made(nodes, keyed)
+            var more = nodes
+            more.insert(.workspace(Self.workspace("keyed")), at: 4)
+            result = Self.spliced { numbered.insertLoose(Self.insertion(more, 4), metrics: metrics, options: keyed) }
+            #expect(!result.applied, "rows \(count): a row was spliced under keycaps")
+
+            // A row whose chevron changes in place is no longer where the handle's rows say: the next splice seeds.
+            let key = SidebarRowKey.workspace(WorkspaceID("ld-1"))
+            var content = try #require(layout.row(for: key)?.content)
+            content.treeFold = .collapsed
+            layout.setContent(content, for: key)
+            let gone = try #require(Self.removal(&nodes, 5))
+            result = Self.spliced { layout.removeLoose(gone, metrics: metrics, options: o) }
+            #expect(result.crossing.seeds == 1, "rows \(count): a changed chevron did not seed: \(result.crossing)")
+        }
+    }
+
     /// A batch (`SidebarListView.spliceEdits`): three rows added next to each other, spliced first node first. Each
     /// sends the nodes up to the first one the batch does not add, never the section.
     @Test func aBatchSendsOnlyTheNodesBesideItsRows() {
