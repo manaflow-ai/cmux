@@ -1,0 +1,1181 @@
+/* The live cmux NEXT demo on /next, scoped under .cmux-demo. Generated from
+   the pixel-matched mock (measured against the real NIGHTLY captures in
+   /public/next on Mac WebKit, Chromium, Firefox and WebKit on Linux); every
+   selector and keyframe is scoped so nothing leaks into the site. */
+
+/* JetBrains Mono (SIL OFL 1.1, /next/live/OFL-JetBrainsMono.txt) with the
+   terminal cell baked into its hhea and OS/2 metrics (ascent 975, descent
+   300): the line box is exactly Ghostty's 17 px cell in every engine, Safari
+   included (it ignores ascent-override). */
+@font-face {
+  font-family: "Term Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("/next/live/term-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Term Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("/next/live/term-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Inter (SIL OFL 1.1, /next/live/OFL-Inter.txt) stands in for SF Pro off
+   Apple platforms; Macs never fetch it (the system font comes first). */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("/next/live/inter-latin.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* The demo was measured on browser defaults; undo the site's preflight inside
+   it (SVG keeps its presentation attributes, which `all` would override). */
+.cmux-demo :where(*:not(svg, svg *)) {
+  all: revert;
+  box-sizing: border-box;
+}
+.cmux-demo svg {
+  display: inline;
+  vertical-align: baseline;
+  box-sizing: border-box;
+}
+
+/* The page shell: a 1100x720 stage scaled to the column's width. */
+.cmux-demo {
+  position: relative;
+  aspect-ratio: 1100 / 720;
+  font-family: var(--ui);
+  font-size: 16px;
+  line-height: normal;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cmux-demo:not([data-ready]) .stage {
+  visibility: hidden;
+}
+
+
+/* Measured from the cmux NEXT NIGHTLY captures in web/public/next (1100x720,
+   Ghostty "GitHub Dark" theme, JetBrains Mono 13.3px on a 17px grid). */
+.cmux-demo {
+  --bg: #0d1116;
+  --fg: #e7ebf0;
+  --muted: #8b949e;
+  --hair: #1c2025;
+  --pill: #161a20;
+  --sel: #1d2328;
+  --mono: "Term Mono", "JetBrains Mono Variable", ui-monospace, monospace;
+  /* The captures draw SF Pro: Macs (most visitors) get it from the system.
+     Elsewhere the bundled Inter stands in, with the tracking that brings its
+     widths to SF's (the :root[data-ui="inter"] rules below). */
+  --ui:
+    -apple-system, BlinkMacSystemFont, "System Font", ".SF NS", "Inter Variable", system-ui,
+    sans-serif;
+  --out: cubic-bezier(0.32, 0.72, 0, 1);
+  --move: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+
+
+
+
+.cmux-demo .stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1100px;
+  height: 720px;
+  transform-origin: 0 0;
+}
+
+
+/* ---------- window ---------- */
+.cmux-demo .window {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg);
+  box-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.14) inset,
+    0 30px 80px rgba(0, 0, 0, 0.55),
+    0 0 0 0.5px rgba(0, 0, 0, 0.9);
+  animation: cmd-window-in 700ms var(--out) both;
+  color: var(--fg);
+  isolation: isolate;
+}
+.cmux-demo .window.leaving {
+  animation: cmd-window-out 600ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+@keyframes cmd-window-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.965);
+  }
+}
+@keyframes cmd-window-out {
+  to {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+}
+.cmux-demo .wallpaper {
+  position: absolute;
+  inset: 0;
+  transition: opacity 650ms ease;
+  z-index: 0;
+}
+/* With a wallpaper the theme turns translucent, like Ghostty's background-opacity. */
+.cmux-demo .tint {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: rgba(13, 17, 22, 0);
+  transition: background 650ms ease;
+}
+.cmux-demo .window.glass .tint {
+  background: rgba(13, 17, 22, 0.62);
+}
+/* The tab bar keeps 0.1 of the wallpaper: a second, grayer layer over the tint (fitted). */
+.cmux-demo .window.glass .pane.newtab-pane .tabbar {
+  background: rgba(60, 60, 62, 0.3);
+}
+.cmux-demo .window.glass .term,
+.cmux-demo .window.glass .tabbar,
+.cmux-demo .window.glass .sidebar {
+  background: transparent;
+}
+
+/* ---------- sidebar ---------- */
+.cmux-demo .sidebar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 227px;
+  background: var(--bg);
+  z-index: 1;
+  transition: background 650ms ease;
+}
+.cmux-demo .sb-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--hair);
+  z-index: 1;
+}
+.cmux-demo .titlebar {
+  position: relative;
+  height: 40px;
+}
+.cmux-demo .lights {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  display: flex;
+  gap: 9px;
+}
+.cmux-demo .lights span {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: linear-gradient(#42464b, #2b2e34);
+  transition: background 200ms ease;
+}
+.cmux-demo .lights.on span:nth-child(1) {
+  background: #ff5f57;
+}
+.cmux-demo .lights.on span:nth-child(2) {
+  background: #febc2e;
+}
+.cmux-demo .lights.on span:nth-child(3) {
+  background: #28c840;
+}
+.cmux-demo .tb-icon {
+  position: absolute;
+  top: 12px;
+  color: #a3a7ad;
+}
+.cmux-demo .tb-icon.dim {
+  color: #5b5f64;
+}
+.cmux-demo .rows {
+  padding: 0 7px 0 2px;
+}
+.cmux-demo .row {
+  position: relative;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  letter-spacing: -0.1px;
+}
+.cmux-demo .row-in {
+  animation: cmd-row-in 420ms var(--out) both;
+}
+@keyframes cmd-row-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+}
+.cmux-demo .chief {
+  height: 35px;
+  padding-left: 12px;
+}
+.cmux-demo .chief-icon {
+  position: relative;
+  top: 2px;
+  color: #a3a7ad;
+}
+.cmux-demo .chief-label {
+  color: #d4d9df;
+  position: relative;
+  top: 1px;
+  margin-left: 11px;
+}
+.cmux-demo .group-pill {
+  height: 30px;
+  margin: 1px 0 1px 1px;
+  border-radius: 8px;
+  padding: 0 3px 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.22) inset,
+    0 -1px 0 rgba(255, 255, 255, 0.05) inset;
+}
+.cmux-demo .group-chev {
+  color: rgba(255, 233, 214, 0.72);
+}
+.cmux-demo .group-bar {
+  position: absolute;
+  left: 2.4px;
+  top: 0;
+  bottom: 0;
+  width: 1.6px;
+}
+.cmux-demo .sel {
+  position: absolute;
+  left: 1px;
+  right: 0;
+  top: 1px;
+  bottom: 1px;
+  border-radius: 6px;
+  background: var(--sel);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.cmux-demo .sel.on {
+  opacity: 1;
+}
+.cmux-demo .ws-label {
+  font-weight: 500;
+  position: relative;
+  top: -1px;
+  margin-left: 12px;
+  color: #cbd0d5;
+}
+.cmux-demo .ring-dot {
+  position: absolute;
+  right: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3b82f6;
+  box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.6);
+  animation:
+    cmd-dot-in 260ms var(--out) both,
+    cmd-pulse 1.4s ease-out 260ms infinite;
+}
+@keyframes cmd-dot-in {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+@keyframes cmd-pulse {
+  to {
+    box-shadow: 0 0 0 7px rgba(59, 130, 246, 0);
+  }
+}
+.cmux-demo .sb-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 42px;
+}
+.cmux-demo .avatar {
+  position: absolute;
+  left: 14px;
+  top: 13px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #c7cdd2;
+  color: #111;
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+.cmux-demo .sb-search {
+  position: absolute;
+  top: 16px;
+  color: #a3a7ad;
+}
+
+/* ---------- content ---------- */
+.cmux-demo .content {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  overflow: hidden;
+  z-index: 1;
+}
+.cmux-demo .ws-view {
+  position: absolute;
+  inset: 0;
+  animation: cmd-ws-in 260ms var(--out) both;
+}
+@keyframes cmd-ws-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+.cmux-demo .strip {
+  display: flex;
+  height: 100%;
+  transition: transform 520ms var(--move);
+}
+.cmux-demo .col {
+  display: flex;
+  height: 100%;
+  animation: cmd-col-in 520ms var(--out) both;
+}
+@keyframes cmd-col-in {
+  from {
+    opacity: 0;
+  }
+}
+.cmux-demo .col-divider {
+  width: 2px;
+  background: #1b1f24;
+  flex: none;
+}
+.cmux-demo .pane {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-width: 0;
+}
+.cmux-demo .tabbar {
+  position: relative;
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  background: var(--bg);
+  transition: background 650ms ease;
+}
+.cmux-demo .tab {
+  height: 30px;
+  width: 198px;
+  margin-top: 2px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  gap: 10px;
+  font-size: 14px;
+  color: #9da3a8;
+  min-width: 0;
+  transition:
+    background 150ms ease,
+    color 150ms ease;
+}
+/* The active tab of a pane that does not hold focus keeps the pill but grays its title. */
+.cmux-demo .pane:not(.current) .tab.on {
+  color: #8f949a;
+}
+.cmux-demo .tab.on {
+  background: var(--pill);
+  box-shadow: 0 0 0 1px #181b21 inset;
+  color: #f0f3f6;
+}
+.cmux-demo .window.glass .tab.on {
+  background: rgba(255, 255, 255, 0.07);
+}
+.cmux-demo .tab-in {
+  animation: cmd-tab-in 240ms var(--out) both;
+}
+@keyframes cmd-tab-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+.cmux-demo .tab-ic {
+  flex: none;
+  color: #c9cdd2;
+}
+.cmux-demo .tab-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmux-demo .tab-fav {
+  width: 16px;
+  height: 16px;
+  margin: 0 -2px;
+  border-radius: 4px;
+  flex: none;
+}
+.cmux-demo .tab-fav.app {
+  background: linear-gradient(135deg, #7c5cff, #2ec5ff);
+}
+.cmux-demo .tab-plus {
+  width: 32px;
+  height: 28px;
+  margin: 2px 0 0 1px;
+  display: grid;
+  place-items: center;
+  color: #9a9da3;
+  border-radius: 7px;
+  flex: none;
+}
+.cmux-demo .tab-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+  padding-right: 4px;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+.cmux-demo .pane.focused .tab-actions {
+  opacity: 1;
+}
+.cmux-demo .tab-act {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  color: #9da3a8;
+  border-radius: 6px;
+}
+.cmux-demo .surface {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  animation: cmd-surface-in 220ms ease-out both;
+}
+@keyframes cmd-surface-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------- terminal ---------- */
+/* On a Mac, a hairline stroke moves WebKit onto CoreText's stroked-glyph path,
+   which matches how Ghostty rasterizes (Mac WebKit: terminal 90.8 -> 94.7 exact).
+   Linux engines would draw it heavier, so it stays Mac-only. */
+.cmux-demo[data-ui="system"] .term {
+  -webkit-text-stroke: 0.001px currentColor;
+}
+.cmux-demo .term {
+  letter-spacing: 0;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: 5px 3px 8px;
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: 13.33px;
+  line-height: 17px;
+  color: var(--fg);
+  /* Ghostty draws JetBrains Mono with its ligatures (calt) on. */
+  transition: background 650ms ease;
+}
+.cmux-demo .tl {
+  white-space: pre;
+  height: 17px;
+}
+/* Reverse-video cells fill the 17px cell, not the font's taller content box. */
+.cmux-demo .tl .rv {
+  display: inline-block;
+  height: 17px;
+  vertical-align: top;
+}
+.cmux-demo .tcursor {
+  display: inline-block;
+  width: 8px;
+  height: 17px;
+  vertical-align: top;
+  box-shadow: 0 0 0 1px #5e7dac inset;
+}
+.cmux-demo .tcursor.on {
+  background: #5a8dee;
+  box-shadow: none;
+}
+
+/* ---------- browser ---------- */
+.cmux-demo .browser {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0f0f11;
+}
+.cmux-demo .b-toolbar {
+  position: relative;
+  height: 32px;
+  flex: none;
+  background: var(--bg);
+}
+.cmux-demo .window.glass .b-toolbar {
+  background: rgba(13, 17, 22, 0.7);
+}
+.cmux-demo .b-ic {
+  position: absolute;
+  top: 8px;
+  color: #f1f5fa;
+}
+.cmux-demo .b-ic.dim {
+  color: #5b5f64;
+}
+.cmux-demo .b-url {
+  position: absolute;
+  left: 105px;
+  right: 110px;
+  top: 1px;
+  height: 30px;
+  border-radius: 10px;
+  background: #181b21;
+  display: flex;
+  align-items: center;
+  padding: 0 7px 0 10px;
+  gap: 8px;
+  font-size: 14px;
+  color: #f5f8fe;
+  transition: box-shadow 150ms ease;
+}
+.cmux-demo .b-url.focus {
+  box-shadow: 0 0 0 2px #7aa7ff inset;
+  background: #0f1216;
+}
+.cmux-demo .b-url-ic {
+  color: #f0f4f9;
+  flex: none;
+}
+.cmux-demo .b-url-text {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cmux-demo .b-url-text.ph {
+  color: #8b949e;
+}
+.cmux-demo .b-url-star,
+.cmux-demo .b-url-spark {
+  color: #f1f5fa;
+  flex: none;
+}
+.cmux-demo .b-url-spark {
+  margin-right: 0;
+}
+.cmux-demo .caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 16px;
+  margin-left: 1px;
+  vertical-align: -3px;
+  background: #e6ecf1;
+  animation: cmd-blink 1s steps(1) infinite;
+}
+@keyframes cmd-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.cmux-demo .b-avatar {
+  position: absolute;
+  /* Anchored right like Chrome's toolbar, so a wider pane keeps it clear of the star. */
+  right: 48px;
+  top: 6.5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #1c1f25;
+  color: #d5d9df;
+  font-size: 10px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+}
+.cmux-demo .b-page {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+}
+.cmux-demo .b-progress {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 2px;
+  width: 100%;
+  background: #7aa7ff;
+  transform-origin: 0 0;
+  animation: cmd-progress 520ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+@keyframes cmd-progress {
+  from {
+    transform: scaleX(0.05);
+  }
+  to {
+    transform: scaleX(0.9);
+  }
+}
+/* The demo page the dev server serves. */
+.cmux-demo .page-app {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(80% 50% at 50% 0%, rgba(124, 92, 255, 0.25), transparent 70%), #0b0b10;
+  color: #f2f2f5;
+  font-family: var(--ui);
+  padding: 0 24px;
+}
+.cmux-demo .up {
+  animation: cmd-up 480ms var(--out) both;
+}
+@keyframes cmd-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.cmux-demo .pa-nav {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.cmux-demo .pa-logo {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: linear-gradient(135deg, #7c5cff, #2ec5ff);
+}
+.cmux-demo .pa-links {
+  display: flex;
+  gap: 16px;
+  margin-left: 18px;
+  color: #9a9aa8;
+  font-size: 13px;
+}
+.cmux-demo .pa-cta {
+  margin-left: auto;
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.cmux-demo .pa-hero {
+  padding-top: 44px;
+  text-align: center;
+}
+.cmux-demo .pa-badge {
+  display: inline-block;
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: #c9bfff;
+  background: rgba(124, 92, 255, 0.14);
+  box-shadow: 0 0 0 0.5px rgba(124, 92, 255, 0.5) inset;
+}
+.cmux-demo .pa-hero h1 {
+  margin: 16px 0 10px;
+  font-size: 34px;
+  line-height: 1.08;
+  letter-spacing: -0.8px;
+  font-weight: 650;
+}
+.cmux-demo .pa-hero p {
+  margin: 0 auto;
+  max-width: 380px;
+  color: #9a9aa8;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.cmux-demo .pa-buttons {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 22px;
+  font-size: 13px;
+}
+.cmux-demo .pa-primary {
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #f2f2f5;
+  color: #0b0b10;
+  font-weight: 600;
+}
+.cmux-demo .pa-secondary {
+  padding: 8px 14px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14) inset;
+}
+.cmux-demo .pa-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-top: 44px;
+}
+.cmux-demo .pa-card {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08) inset;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.cmux-demo .pa-card-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(124, 92, 255, 0.3);
+}
+.cmux-demo .pa-line {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.cmux-demo .pa-line.short {
+  width: 60%;
+}
+
+/* ---------- menu ---------- */
+.cmux-demo .menu {
+  position: absolute;
+  left: 10px;
+  bottom: 40px;
+  width: 248px;
+  padding: 5px;
+  border-radius: 10px;
+  background: rgba(36, 39, 45, 0.92);
+  backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.16) inset,
+    0 12px 40px rgba(0, 0, 0, 0.5);
+  font-size: 13px;
+  z-index: 5;
+  transform-origin: 12px 100%;
+  opacity: 0;
+  transform: scale(0.96) translateY(4px);
+  pointer-events: none;
+  transition:
+    opacity 160ms ease-out,
+    transform 200ms var(--out);
+}
+.cmux-demo .menu.open {
+  opacity: 1;
+  transform: none;
+}
+.cmux-demo .menu-item {
+  height: 24px;
+  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  border-radius: 5px;
+}
+.cmux-demo .menu-sep {
+  height: 1px;
+  margin: 5px 9px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.cmux-demo .menu-label {
+  padding: 2px 9px 6px;
+  color: #8b949e;
+  font-size: 11.5px;
+}
+.cmux-demo .swatches {
+  display: flex;
+  gap: 8px;
+  padding: 0 9px 6px;
+}
+.cmux-demo .swatch-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.cmux-demo .swatch {
+  width: 46px;
+  height: 32px;
+  border-radius: 7px;
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.25) inset;
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+.cmux-demo .swatch-name {
+  font-size: 11px;
+  color: #b4b9bf;
+}
+
+/* ---------- cursor ---------- */
+.cmux-demo .cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 10;
+  pointer-events: none;
+  opacity: 0;
+  transition-property: transform, opacity;
+  transition-timing-function: var(--move);
+  will-change: transform;
+}
+.cmux-demo .cursor.shown {
+  opacity: 1;
+}
+.cmux-demo .cursor .arrow {
+  display: block;
+  margin: -2px 0 0 -2px;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+  transition: transform 110ms ease-out;
+  transform-origin: 2px 2px;
+}
+.cmux-demo .cursor.down .arrow {
+  transform: scale(0.88);
+}
+.cmux-demo .click-ring {
+  position: absolute;
+  left: -14px;
+  top: -14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  opacity: 0;
+  transform: scale(0.4);
+}
+.cmux-demo .cursor.down .click-ring {
+  animation: cmd-ring 420ms ease-out;
+}
+@keyframes cmd-ring {
+  from {
+    opacity: 0.9;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmux-demo *,
+.cmux-demo *::before,
+.cmux-demo *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Inter stand-in (not a Mac): tracking measured against the SF Pro captures. */
+.cmux-demo[data-ui="inter"] .ws-label {
+  letter-spacing: -0.02em;
+}
+
+/* ---------- list sidebar (New Tab capture) ---------- */
+/* The New Tab capture's flat list: 21.86 px rows at 0.75 (measured on a real Mac), starting 12 px higher. */
+.cmux-demo .sidebar.list .titlebar {
+  height: 32px;
+}
+.cmux-demo .sidebar.list .chief {
+  height: 29.1px;
+}
+.cmux-demo .list-row {
+  height: 29.15px;
+  padding-left: 8.33px;
+  color: #fff;
+}
+.cmux-demo .sidebar.list .rows {
+  transform: translateY(1.6px);
+}
+.cmux-demo .sidebar.list .chief-label,
+.cmux-demo .sidebar.list .chief-icon {
+  color: #fff;
+}
+.cmux-demo .list-label {
+  position: relative;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: calc(100% - 14px);
+}
+.cmux-demo .pin-ic {
+  position: relative;
+  margin-right: 10px;
+  color: #d8d8dc;
+  transform: rotate(45deg);
+  flex: none;
+}
+.cmux-demo .row-busy {
+  position: absolute;
+  right: 12px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.6px solid #c9c9cf;
+  border-right-color: transparent;
+  animation: cmd-spin 900ms linear infinite;
+}
+@keyframes cmd-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.cmux-demo .row-alert {
+  position: absolute;
+  right: 11px;
+  color: #ef5350;
+}
+.cmux-demo .row-dot {
+  position: absolute;
+  right: 14px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3b82f6;
+}
+.cmux-demo .window.glass .sel.on {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* ---------- New Tab ---------- */
+.cmux-demo .addr-pill {
+  height: 28px;
+  width: 383px;
+  margin-top: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.07);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px;
+  font-size: 14px;
+  color: #ececf0;
+  flex: none;
+}
+.cmux-demo .nt-tb-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding-right: 14px;
+  font-size: 13px;
+}
+.cmux-demo .nt-tb-ext {
+  color: #f0f0f0;
+}
+.cmux-demo .nt-tb-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5px;
+}
+.cmux-demo .nt-tb-menu i {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: #f0f0f0;
+}
+.cmux-demo .newtab {
+  position: absolute;
+  inset: 0;
+}
+/* Placed from the New Tab capture (k = 0.75): pickers centered 17 px above the
+   box, the box 73 px tall with its two rows at 23 and 55 px. */
+.cmux-demo .nt-group {
+  position: absolute;
+  left: 50%;
+  /* 339 of 886 px in the capture; narrow columns keep a 20 px margin. */
+  top: 38.26%;
+  width: min(696px, calc(100% - 40px));
+  transform: translateX(-50%);
+}
+.cmux-demo .nt-pickers {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin-bottom: 5px;
+  gap: 8px;
+  padding: 0 16px;
+  font-size: 12.6px;
+  font-weight: 600;
+  color: #ececf0;
+}
+.cmux-demo .nt-pick {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.cmux-demo .nt-proj-ic {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  background: #3a7bd5;
+  display: grid;
+  place-items: center;
+}
+.cmux-demo .nt-chev {
+  color: #a0a0a8;
+}
+.cmux-demo .ntc-box {
+  position: relative;
+  height: 80px;
+  border-radius: 14px;
+  background: rgba(47, 46, 49, 0.96);
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08) inset;
+}
+.cmux-demo .ntc-input {
+  position: absolute;
+  left: 13px;
+  top: 11px;
+  font-size: 13.7px;
+  line-height: 24px;
+  color: #f0f0f2;
+}
+.cmux-demo .ntc-input.ph {
+  color: #c4c4c7;
+}
+.cmux-demo .ntc-bar {
+  position: absolute;
+  left: 11px;
+  right: 17px;
+  top: 43px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: #d6d6da;
+  font-size: 12.7px;
+}
+.cmux-demo .nt-perm,
+.cmux-demo .nt-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cmux-demo .nt-model {
+  margin-left: auto;
+  gap: 7px;
+}
+.cmux-demo .nt-model b {
+  font-weight: 600;
+  color: #e6e6ea;
+}
+.cmux-demo .nt-model span {
+  color: #9a9aa0;
+}
+
+.cmux-demo .pane.newtab-pane .tab-actions {
+  display: none;
+}
+
+/* The New Tab capture's tab bar: 34.7 px, with narrower pills (k = 0.75). */
+.cmux-demo .pane.newtab-pane .tabbar {
+  height: 34.7px;
+}
+.cmux-demo .pane.newtab-pane .tab {
+  height: 28px;
+  width: 173px;
+  margin-top: 0;
+}
+.cmux-demo .pane.newtab-pane .addr-pill,
+.cmux-demo .pane.newtab-pane .tab.on {
+  color: #f2f2f5;
+  font-weight: 500;
+}
+.cmux-demo .pane.newtab-pane .tab-plus {
+  margin-left: -4px;
+}
+/* The New Tab capture's build: smaller lights further left, closer toolbar
+   buttons, Chief row tighter (measured, k = 0.75; sweeps on tinybox). */
+.cmux-demo .sidebar.list .lights {
+  left: 10.5px;
+  top: 11px;
+  gap: 9.7px;
+}
+.cmux-demo .sidebar.list .lights span {
+  width: 12.5px;
+  height: 12.5px;
+}
+.cmux-demo .sidebar.list .tb-icon:nth-of-type(1) {
+  left: 85.5px !important;
+}
+.cmux-demo .sidebar.list .tb-icon:nth-of-type(2) {
+  left: 114px !important;
+}
+.cmux-demo .sidebar.list .tb-icon:nth-of-type(3) {
+  left: 140px !important;
+}
+.cmux-demo .sidebar.list .chief {
+  padding-left: 10px;
+}
+.cmux-demo .sidebar.list .chief-label {
+  margin-left: 6px;
+}
+.cmux-demo .sidebar.list .row-busy {
+  right: 5px;
+}
+/* A narrow column shrinks the address pill first; the tab keeps its width. */
+.cmux-demo .pane.newtab-pane .addr-pill {
+  flex: 0 1 383px;
+  min-width: 150px;
+  margin-left: -4px;
+}
+.cmux-demo .pane.newtab-pane .tab {
+  flex: none;
+}
+/* Measured on a real Mac (WKWebView on cmux-lawrence-2): the tab bar items sit
+   2 px left and 0.75 px higher, the composer's bottom bar 1 x 1.25 px up-left (stage px). */
+.cmux-demo .pane.newtab-pane .tabbar > * {
+  transform: translate(-2.67px, -1px);
+}
+.cmux-demo .ntc-bar {
+  transform: translate(-1.33px, -1.67px);
+}
+/* Measured on a real Mac (WKWebView): Chrome's toolbar glyphs 0.75 x 0.5 px
+   right-down, the address pill 0.75 px higher. */
+.cmux-demo .b-toolbar > .b-ic {
+  transform: translate(0.75px, 0.5px);
+}
+.cmux-demo .b-url {
+  top: 0.25px;
+}
