@@ -40,7 +40,7 @@ import Testing
     @Test func candidatesAndOverlayLine() {
         let lan = MacLinkReport.demo(.directLAN)
         #expect(lan.candidates == "host → host")
-        #expect(lan.transportTitle == "WireGuard")
+        #expect(lan.transportTitle == "Built-in")
         #expect(lan.overlayLine.contains("RTT") && lan.overlayLine.contains("Echo"))
         // Nothing measured yet: dashes, never a zero.
         let fresh = MacLinkReport(transport: "webrtc", path: .directLAN)

@@ -21,7 +21,7 @@ struct PanesScreen: View {
         content
             .navigationTitle("Panes")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
+            .navigationBarOwned(.visible)
             .toolbar { toolbar }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .overlay(alignment: .bottom) { toast }

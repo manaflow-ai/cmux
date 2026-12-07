@@ -627,6 +627,146 @@
       }
     },
     {
+      "id": "particle",
+      "name": "Particle",
+      "owner": "Particle AI",
+      "kind": "mark",
+      "color": {
+        "tone": [
+          "#FFFFFF",
+          "#000000"
+        ]
+      },
+      "source": {
+        "url": "https://particle.ai/",
+        "file": "particle.ai home page, the inline wordmark SVG in the header (view box 0 0 174 35): the hatched disc left of the word, its 43 paths only (the eight letter paths are dropped); view box cropped to the disc",
+        "license": "Particle AI site artwork; trademark of Particle AI. The site publishes the disc in one ink, so it is drawn black or white."
+      },
+      "import": {
+        "fetch": {
+          "url": "https://particle.ai/"
+        },
+        "paths": [
+          {
+            "from": [
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              28,
+              29,
+              30,
+              31,
+              32,
+              33,
+              34,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40,
+              41,
+              42,
+              43,
+              44,
+              45,
+              46,
+              47,
+              48,
+              49,
+              50
+            ]
+          }
+        ],
+        "viewBox": "0 0 34.75 34.75",
+        "precision": 2
+      }
+    },
+    {
+      "id": "cmux",
+      "name": "cmux",
+      "owner": "Manaflow",
+      "kind": "mark",
+      "color": {
+        "tone": "#2D8CFF",
+        "overlays": [
+          {
+            "x1": 19,
+            "y1": 63,
+            "x2": 107,
+            "y2": 63,
+            "stops": [
+              [
+                0,
+                "#12C7F5",
+                1
+              ],
+              [
+                0.52,
+                "#12C7F5",
+                0
+              ]
+            ]
+          },
+          {
+            "x1": 19,
+            "y1": 63,
+            "x2": 107,
+            "y2": 63,
+            "stops": [
+              [
+                0.52,
+                "#6C5CFF",
+                0
+              ],
+              [
+                1,
+                "#6C5CFF",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "source": {
+        "url": "https://github.com/manaflow-ai/cmux/blob/main/web/public/cmux-icon.svg",
+        "file": "cmux web/public/cmux-icon.svg: the chevron path only (the white tile and its shadow are dropped); view box cropped to a square around the chevron. Its blue-to-violet gradient is the icon's own.",
+        "license": "cmux's own artwork (this repository); trademark of Manaflow."
+      },
+      "import": {
+        "fetch": {
+          "url": "https://raw.githubusercontent.com/manaflow-ai/cmux/main/web/public/cmux-icon.svg"
+        },
+        "paths": [
+          {
+            "from": [
+              0
+            ]
+          }
+        ],
+        "viewBox": "0 0 126 126",
+        "transform": "translate(-72 -65)",
+        "precision": 2
+      }
+    },
+    {
       "id": "meta",
       "name": "Meta",
       "owner": "Meta Platforms",

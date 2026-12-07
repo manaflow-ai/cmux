@@ -82,6 +82,7 @@ impl HostShared {
     }
 
     pub(crate) fn request_termination(self: &Arc<Self>) {
+        self.smart.successor_hold.release();
         let already_started = {
             // Serialize the ownership transition with WNOWAIT's final
             // reap decision so an explicit Terminate cannot lose the
