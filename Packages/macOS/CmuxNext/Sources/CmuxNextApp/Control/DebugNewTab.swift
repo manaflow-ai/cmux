@@ -4,12 +4,16 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowser
+import CmuxNextControl
+import CmuxNextDaemon
+import CmuxNextFocus
 import CmuxNextPages
 import CmuxNextResources
 import CmuxNextSettings
 import CmuxNextWakeups
 import Darwin
 import WebKit
+import os
 
 /// `debug.new_tab` (DEBUG builds): the instant new tab measurements (plans/cmux-next/new-tab.md section 2.3). Never changes app focus.
 ///
@@ -155,6 +159,122 @@ enum DebugNewTab {
             return .object(["error": .string("the page returned no JSON")])
         }
         return value
+    }
+}
+
+/// `debug.action_stages {run | key, modifiers, expect, args?, target?, content?, sent_at?, timeout_ms?, window?}` (bench builds):
+/// one action as a person's (`key`: through `debug.key`'s dispatch; `run`: an action id), timed stage by stage
+/// (``ActionStageRun``: dispatched, handler, local, commit, chrome, work_done, ack, content, focus, and `input_wait_ms`).
+/// `expect` names what the window shows once the action applied: `workspace` (another workspace), `tab` (the focused
+/// pane shows another tab), `tab_removed` (the tab it showed is gone), `pane_added`, `pane_removed`, `resized` (the
+/// focused pane's frame), `zoom`, `name` (the workspace's). `content`: `prompt` (a new terminal's first prompt drawn),
+/// `none`, else the content's own readiness. The reply adds `content_kind`, the dispatch's answer (`dispatch`), the
+/// action budget's sample (`action_commit_ms`), the terminal's marks (`terminal_ms`) and the handler's `spans`.
+extension DebugNewTab {
+    static func stagesMethod(_ services: AppServices) -> ControlMethod {
+        ControlMethod.async("debug.action_stages") { [weak services] call in await DebugNewTab.stages(call.params, services) }.withDeadline(.fixed(.seconds(45)))
+    }
+
+    /// What `expect` compares, read from the window in one turn.
+    private struct StageShot {
+        var workspace: String?, name: String?, pane: ObjectIdentifier?, panes = 0, tab: String?, tabs: [String] = [], zoomed = false, frame = CGRect.zero
+        init(_ controller: WindowController) {
+            let content = controller.content, focused = content?.focusedPane
+            (workspace, name, panes) = (content?.workspace.id, content?.workspace.displayName, content?.panes.count ?? 0)
+            (pane, tab, tabs) = (focused.map(ObjectIdentifier.init), focused?.currentTabKey, focused?.stripModel.tabs.map(\.id.rawValue) ?? [])
+            (zoomed, frame) = (content?.layoutModel.screens.contains { $0.zoomed } ?? false, focused?.view.frame ?? .zero)
+        }
+    }
+
+    private static func stageChanged(_ expect: String, _ before: StageShot, _ now: StageShot) -> Bool {
+        switch expect {
+        case "workspace": now.workspace != nil && now.workspace != before.workspace
+        case "tab": now.workspace == before.workspace && now.tab != nil && now.tab != before.tab
+        case "tab_removed": before.tab.map { !now.tabs.contains($0) } ?? false
+        case "pane_added": now.workspace == before.workspace && now.panes > before.panes
+        case "pane_removed": now.workspace == before.workspace && now.panes < before.panes
+        case "resized": now.pane == before.pane && now.frame != before.frame
+        case "zoom": now.zoomed != before.zoomed
+        case "name": now.workspace == before.workspace && now.name != before.name
+        default: false
+        }
+    }
+
+    /// The focused pane shows its selected tab's content, ready: a terminal drew (a new one: its first prompt, `prompted`),
+    /// a browser's page painted or loaded, a chat's page painted and shook hands; any other content is in the pane.
+    private static func stageContentReady(_ controller: WindowController, _ services: AppServices, prompted: Bool?) -> Bool {
+        guard let pane = controller.content?.focusedPane, pane.view.hostsContent, let content = pane.currentContent else { return false }
+        switch content {
+        case .terminal(let entry): return prompted ?? (entry.gate == nil && entry.session.surfaceView.hasDrawnFrame)
+        case .browser(let entry):
+            if case .finished = entry.tab.state.phase { return true }
+            return services.cache.cef.benchMarks.firstPaints[entry.tab.id.rawValue] != nil
+        case .agent(let view): return view.isShownReady
+        default: return true
+        }
+    }
+
+    /// The focus model names the focused pane, and AppKit's first responder (or a Chromium page's own window) is in it.
+    private static func stageFocused(_ controller: WindowController) -> Bool {
+        guard let pane = controller.content?.focusedPane, controller.focus.state.resolved.pane == pane.paneKey else { return false }
+        switch FocusResponderClassifier.classify(controller.window?.firstResponder, in: controller) {
+        case .content(let key), .addressBar(let key): return key == pane.paneKey
+        default: return controller.focusApplier.focusedChildWindowPageID != nil
+        }
+    }
+
+    static func stages(_ params: [String: JSONValue], _ services: AppServices?) async -> JSONValue {
+        guard let services, let controller = controller(params, services) else { return .object(["error": .string("no such window")]) }
+        guard let expect = params["expect"]?.stringValue, params["run"]?.stringValue != nil || params["key"]?.stringValue != nil else {
+            return .object(["error": .string("expect and one of run, key are required")])
+        }
+        let before = StageShot(controller), runs = services.actionBudget.runCount, mode = params["content"]?.stringValue
+        let traced = mode == "prompt" && NewTerminalTrace.shared.begin(), prompted = OSAllocatedUnfairLock(initialState: false)
+        if traced { NewTerminalTrace.shared.markAction() }
+        // task-owner: waits for the traced terminal's first prompt (or the trace's end below), then sets the flag the content probe reads.
+        let prompt = traced ? Task { if await NewTerminalTrace.shared.waitForPrompt(timeout: .seconds(30)) { prompted.withLock { $0 = true } } } : nil
+        services.cache.cef.benchMarks.arm { _, _ in }
+        BenchSpans.begin()
+        var dispatch = JSONValue.null
+        let probes = ActionStageRun.Probes(
+            changed: { stageChanged(expect, before, StageShot(controller)) },
+            acked: { controller.content?.focusedPane.map { !ProvisionalPane.isStandIn($0.pane.handle) && !($0.currentTabKey.map { ProvisionalTab.isProvisional($0) } ?? false) } ?? true },
+            content: mode == "none" ? nil : { stageContentReady(controller, services, prompted: traced ? prompted.withLock { $0 } : nil) },
+            focused: params["focus"]?.boolValue == false ? nil : { stageFocused(controller) },
+            dispatchedAt: { services.actionBudget.recent(16).last { $0.sequence >= runs }?.startUptimeNanos })
+        let reply = await ActionStageRun().run(id: params["id"]?.stringValue ?? params["run"]?.stringValue ?? "key", sentAt: params["sent_at"]?.doubleValue,
+                                       timeoutMilliseconds: params["timeout_ms"]?.doubleValue ?? 10_000, probes: probes) {
+            var ran = true
+            let work = services.registry.capturingRun {
+                if let key = params["key"] {
+                    var press: [String: JSONValue] = ["key": key, "modifiers": params["modifiers"] ?? .array([]), "window": .string(controller.state.id)]
+                    press["timestamp"] = params["sent_at"]
+                    dispatch = DebugKey.send(press, services: services)
+                    ran = dispatch[key: "error"] == nil && dispatch[key: "refused_action"] == nil
+                } else if let run = params["run"]?.stringValue {
+                    let arguments = (params["args"]?.objectValue ?? [:]).compactMapValues { value -> ActionValue? in
+                        value.stringValue.map(ActionValue.string) ?? value.boolValue.map(ActionValue.bool) ?? value.intValue.map(ActionValue.int)
+                    }
+                    let target = params["target"]?.stringValue.flatMap { ActionTargetRef(parsing: $0) }
+                    ran = services.registry.perform(ActionID(rawValue: run), invocation: ActionInvocation(target: target, arguments: arguments, origin: .user))
+                }
+            }.work
+            return ran ? work : nil
+        }
+        let spans = BenchSpans.end(), sample = services.actionBudget.recent(16).last { $0.sequence >= runs }
+        services.cache.cef.benchMarks.arm(nil)
+        prompt?.cancel()
+        let terminal = traced ? NewTerminalTrace.shared.finish(timedOut: !prompted.withLock { $0 }) : nil
+        guard case .object(var result) = reply else { return reply }
+        result["expect"] = .string(expect)
+        result["dispatch"] = dispatch
+        result["content_kind"] = controller.content?.focusedPane?.currentContent.map { .string($0.kind.rawValue) } ?? .null
+        result["action"] = sample.map { .string($0.id.rawValue) } ?? .null
+        result["action_commit_ms"] = sample.map { .number($0.milliseconds) } ?? .null
+        result["action_committed"] = sample.map { .bool($0.outcome == .committed) } ?? .null
+        result["terminal_ms"] = terminal.map { record in .object(Dictionary(uniqueKeysWithValues: NewTerminalTrace.Mark.allCases.map { ($0.name, record.milliseconds($0).map(JSONValue.number) ?? .null) })) } ?? .null
+        result["spans"] = .array(spans.prefix(96).map { .object(["name": .string($0.name), "at": .number($0.start), "ms": .number($0.milliseconds)]) })
+        return .object(result)
     }
 }
 #endif

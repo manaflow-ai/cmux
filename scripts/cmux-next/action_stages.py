@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Action stages: each shortcut and layout action timed stage by stage, from the key to the pixels of its result.
+
+Aziz, 2026-12-06: every shortcut and every workspace, pane and tab layout action is "blazing fast at all times, even
+when the app is under stress". The large-session check counts each action's work and its call time; this module times
+the stages inside one action with the app's own `debug.action_stages` (bench builds, `ActionStageRun`):
+
+  input_wait  the request's wait for the main thread (what a key pressed during a stall waits in the event queue)
+  dispatched  the registry started the action
+  handler     the synchronous dispatch returned
+  local       the app's own state held the result (`local_in_turn`: when the handler returned, so nothing was awaited)
+  commit      the end of the first main run loop pass after which the state held it (the action's own turn)
+  chrome      the first display frame at which the state held it: the frame that shows the new pane, tab or workspace
+  work_done   the tasks the handlers reported ended (the daemon answered)
+  ack         the daemon's objects replaced the stand-ins
+  content     the content was ready: a terminal's prompt drawn, a browser's page painted, a chat's page ready
+  focus       the keyboard was where the action leaves it
+
+`measure(arm, phase)` runs every row of ROWS in the bench workspace of a large-session arm and returns
+{row: summary}; `summary` holds each stage's p50, p95 and max over the rounds, the stage the time went to, and the
+target's check. The target (stated, never a gate): the chrome of every layout action shows in the next frame, with at
+most TARGET_MAIN_MS of main-thread time for the action's own turn, whatever the session's size and whether agents
+stream. Content-ready times are reported apart, with the terminal's own marks (`terminal_ms`) where it is a terminal.
+
+Used by large-session-bench.py (its `stages` phase, quiet and while the mock chats stream). It drives only the app the
+bench launched, through its control socket.
+"""
+
+from __future__ import annotations
+
+import time
+
+# The action's own turn (key to the end of the run loop pass that committed its result) may take this long.
+TARGET_MAIN_MS = 20.0
+# The chrome shows in the next frame: at most this many display frames after the key (the frame in progress and the next).
+TARGET_FRAMES = 2
+STAGES = ("dispatched", "handler", "local", "commit", "chrome", "work_done", "ack", "content", "focus")
+# A row stops early after this many rounds that missed a stage: each such round waited its whole timeout.
+MAX_MISSES = 2
+TIMEOUT_MS = 8000
+
+
+def number(value):
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def pct(values, q):
+    values = sorted(v for v in values if number(v) is not None)
+    return round(values[min(len(values) - 1, int(round(q * (len(values) - 1))))], 2) if values else None
+
+
+def spread(values) -> dict | None:
+    """{p50, p95, max, n} of the numbers in `values`, None when there is none (pure)."""
+    values = [v for v in values if number(v) is not None]
+    return {"p50": pct(values, .5), "p95": pct(values, .95), "max": pct(values, 1), "n": len(values)} if values else None
+
+
+def dominant(stages: dict, input_wait) -> dict | None:
+    """The step the time went to: over the stages in the order they were reached (their p50), with the wait for the
+    main thread first, the largest step from one to the next. {"stage", "ms", "after"} (pure)."""
+    reached = sorted(((name, row["p50"]) for name, row in stages.items() if row and number(row.get("p50")) is not None),
+                     key=lambda item: (item[1], STAGES.index(item[0])))
+    best, last, at = None, "key", 0.0
+    wait = number((input_wait or {}).get("p50"))
+    if wait is not None and wait > 0:
+        best = {"stage": "input_wait", "ms": round(wait, 2), "after": "sent"}
+    for name, ms in reached:
+        step = ms - at
+        if best is None or step > best["ms"]:
+            best = {"stage": name, "ms": round(step, 2), "after": last}
+        last, at = name, ms
+    return best
+
+
+def summary(replies: list) -> dict:
+    """One row's summary from its rounds' `debug.action_stages` replies (pure)."""
+    ran = [r for r in replies if isinstance(r, dict) and isinstance(r.get("stages_ms"), dict)]
+    out: dict = {"rounds": len(replies), "ran": len(ran)}
+    failed = [r for r in replies if not (isinstance(r, dict) and isinstance(r.get("stages_ms"), dict))]
+    if failed:
+        out["refused"] = len(failed)
+        out["first_failure"] = str(failed[0])[:240]
+    if not ran:
+        out["error"] = out.get("first_failure") or "no round ran"
+        return out
+    stages = {name: spread([r["stages_ms"].get(name) for r in ran]) for name in STAGES}
+    out["stages_ms"] = stages
+    out["input_wait_ms"] = spread([r.get("input_wait_ms") for r in ran])
+    out["action_commit_ms"] = spread([r.get("action_commit_ms") for r in ran])
+    out["frames_to_chrome"] = spread([r.get("frames_to_chrome") for r in ran])
+    out["local_in_turn"] = sum(1 for r in ran if r.get("local_in_turn") is True)
+    out["missed"] = sorted({name for r in ran for name in r.get("missing") or []})
+    out["timed_out"] = sum(1 for r in ran if r.get("timed_out"))
+    kinds = sorted({str(r.get("content_kind")) for r in ran if r.get("content_kind")})
+    if kinds:
+        out["content_kinds"] = kinds
+    failures = sorted({str(r.get("work_failure"))[:160] for r in ran if r.get("work_failure")})
+    if failures:
+        out["work_failures"] = failures[:3]
+    terminal = [r["terminal_ms"] for r in ran if isinstance(r.get("terminal_ms"), dict)]
+    if terminal:
+        out["terminal_ms"] = {name: (spread([t.get(name) for t in terminal]) or {}).get("p50") for name in terminal[0]}
+    spans: dict = {}
+    for r in ran:
+        for span in r.get("spans") or []:
+            if isinstance(span, dict) and number(span.get("ms")):
+                spans.setdefault(str(span.get("name")), []).append(span["ms"])
+    out["spans_ms"] = dict(sorted(((name, round(sum(v) / len(ran), 2)) for name, v in spans.items()), key=lambda i: -i[1])[:12])
+    out["dominant"] = dominant(stages, out["input_wait_ms"])
+    out["target"] = target(out)
+    return out
+
+
+def target(row: dict) -> dict:
+    """The stated target of one row: applied locally in the handler's turn every round, the turn within
+    TARGET_MAIN_MS (p95), the chrome within TARGET_FRAMES display frames (p95). {"ok", "why": [...]} (pure)."""
+    why = []
+    ran = row.get("ran") or 0
+    if ran and row.get("local_in_turn", 0) < ran:
+        why.append(f"applied after the handler returned in {ran - row.get('local_in_turn', 0)} of {ran} rounds (it waited for something)")
+    commit = ((row.get("stages_ms") or {}).get("commit") or {}).get("p95")
+    if commit is None:
+        why.append("the result never held (no commit)")
+    elif commit > TARGET_MAIN_MS:
+        why.append(f"the action's own turn took {commit:g} ms at p95 (target {TARGET_MAIN_MS:g})")
+    frames = (row.get("frames_to_chrome") or {}).get("p95")
+    if frames is not None and frames > TARGET_FRAMES:
+        why.append(f"the chrome showed {frames:g} display frames after the key at p95 (target {TARGET_FRAMES})")
+    return {"ok": not why, "why": why}
+
+
+def compare(small: dict, large: dict) -> list:
+    """One line per row both arms ran: each arm's turn and chrome p50 and whether the large arm meets the target (pure)."""
+    rows = []
+    for name in small:
+        a, b = small.get(name) or {}, large.get(name) or {}
+        if not a.get("stages_ms") or not b.get("stages_ms"):
+            continue
+        get = lambda row, stage: ((row["stages_ms"].get(stage) or {}).get("p50"))  # noqa: E731
+        rows.append({"row": name, "small_commit_ms": get(a, "commit"), "large_commit_ms": get(b, "commit"),
+                     "small_chrome_ms": get(a, "chrome"), "large_chrome_ms": get(b, "chrome"),
+                     "small_content_ms": get(a, "content"), "large_content_ms": get(b, "content"),
+                     "small_input_wait_ms": (a.get("input_wait_ms") or {}).get("p50"),
+                     "large_input_wait_ms": (b.get("input_wait_ms") or {}).get("p50"),
+                     "large_dominant": (b.get("dominant") or {}).get("stage"), "large_target_ok": (b.get("target") or {}).get("ok")})
+    return rows
+
+
+# ---------------------------------------------------------------- the rows (they drive the app)
+
+def uptime() -> float:
+    """Seconds since boot on the clock of key events (`CLOCK_UPTIME_RAW`): the request's `sent_at`."""
+    return time.clock_gettime(time.CLOCK_UPTIME_RAW)
+
+
+class Driver:
+    """The rows on one arm of the large-session check (`arm.call`, `arm.act`, the bench and far workspaces)."""
+
+    def __init__(self, arm, rounds: int):
+        self.arm, self.rounds = arm, max(1, rounds)
+        self.rows: dict = {}
+
+    def stage(self, row: str, expect: str, run: str | None = None, key=None, content: str | None = None, **args) -> dict:
+        params = {"id": row, "expect": expect, "timeout_ms": TIMEOUT_MS, "sent_at": uptime()}
+        if key:
+            params["key"], params["modifiers"] = key[0], list(key[1:])
+        else:
+            params["run"] = run
+        if args:
+            params["args"] = args
+        if content:
+            params["content"] = content
+        return self.arm.call("debug.action_stages", params, timeout=60)
+
+    def row(self, name: str, body, rounds: int | None = None, before=None, after=None):
+        """`body()` (one staged run) `rounds` times, each between `before()` and `after()` (plain actions)."""
+        replies, misses = [], 0
+        for _ in range(rounds or self.rounds):
+            if before:
+                before()
+                time.sleep(0.4)
+            reply = body()
+            replies.append(reply)
+            time.sleep(0.4)  # the action's follow-up work lands before the next one starts
+            if after:
+                after()
+                time.sleep(0.3)
+            if not isinstance(reply, dict) or reply.get("missing") or reply.get("refused") or reply.get("error"):
+                misses += 1
+                if misses >= MAX_MISSES:
+                    break
+        self.rows[name] = summary(replies)
+        row = self.rows[name]
+        get = lambda stage: ((row.get("stages_ms") or {}).get(stage) or {}).get("p50")  # noqa: E731
+        self.arm.say(f"stages {name}: wait {(row.get('input_wait_ms') or {}).get('p50')} ms, turn {get('commit')} ms, chrome {get('chrome')} ms, "
+                     f"ack {get('ack')} ms, content {get('content')} ms, focus {get('focus')} ms, dominant {(row.get('dominant') or {}).get('stage')}"
+                     + (f", missed {row['missed']}" if row.get("missed") else "") + (f" ERROR {row['error']}" if row.get("error") else ""))
+
+    def run(self) -> dict:
+        arm, act, stage, row = self.arm, self.arm.act, self.stage, self.row
+        go = lambda ref: act("goToWorkspace", workspace=ref)  # noqa: E731
+        bench, far = arm.bench_ws, arm.far_ws
+        go(bench)
+        time.sleep(1)
+        # Tabs of the bench workspace's focused pane.
+        row("new_tab", lambda: stage("new_tab", "tab", key=("t", "command")))
+        row("close_tab", lambda: stage("close_tab", "tab_removed", key=("w", "command")))
+        row("new_terminal_tab", lambda: stage("new_terminal_tab", "tab", run="newSurface", content="prompt"))
+        row("switch_tab", lambda: stage("switch_tab", "tab", run="nextSurface"), rounds=self.rounds * 2)
+        for _ in range(self.rounds):
+            act("closeTab")
+        time.sleep(0.5)
+        row("new_browser_tab", lambda: stage("new_browser_tab", "tab", run="openBrowser", url=arm.pages.url()), after=lambda: act("closeTab"))
+        if arm.report["agents"].get("chats"):
+            row("new_chat_tab", lambda: stage("new_chat_tab", "tab", run="new.agentChat.tab"), after=lambda: act("closeTab"))
+        # Panes.
+        row("split_right", lambda: stage("split_right", "pane_added", key=("d", "command")), after=lambda: act("closePane"))
+        row("split_down", lambda: stage("split_down", "pane_added", key=("d", "command", "shift")), after=lambda: act("closePane"))
+        row("split_terminal_right", lambda: stage("split_terminal_right", "pane_added", run="new.terminal.right", content="prompt"),
+            after=lambda: act("closePane"))
+        row("close_pane", lambda: stage("close_pane", "pane_removed", run="closePane"), before=lambda: act("splitRight"))
+        act("splitRight")
+        time.sleep(1)
+        flip = iter(["resizePaneRight", "resizePaneLeft"] * self.rounds)
+        row("resize_divider", lambda: stage("resize_divider", "resized", run=next(flip), content="none"))
+        row("zoom_pane", lambda: stage("zoom_pane", "zoom", run="toggleSplitZoom", content="none"), rounds=self.rounds + self.rounds % 2)
+        row("move_tab", lambda: stage("move_tab", "pane_added", run="tab.moveToNewSplit"), before=lambda: act("newSurface"),
+            after=lambda: act("closePane"))
+        act("closePane")
+        time.sleep(0.5)
+        names = iter(f"stages {index}" for index in range(10_000))
+        row("rename", lambda: stage("rename", "name", run="renameWorkspace", content="none", name=next(names)))
+        # Workspaces: a new one and its close, then switches to one never shown (cold), back to one parked a moment
+        # ago (warm), and back after more workspaces were shown than the app keeps parked (evicted).
+        row("new_workspace", lambda: stage("new_workspace", "workspace", key=("n", "command")),
+            after=lambda: self.close_workspace())
+        go(bench)
+        time.sleep(1)
+        others = [ref for ref in getattr(arm, "created", []) if ref not in (bench, far)]
+        cold = iter(others[: self.rounds])
+        if others:
+            for _ in range(min(self.rounds, len(others))):
+                self.row_once("switch_workspace_cold", lambda: stage("switch_workspace_cold", "workspace", run="goToWorkspace", workspace=next(cold)))
+                self.row_once("switch_workspace_warm", lambda: stage("switch_workspace_warm", "workspace", run="goToWorkspace", workspace=bench))
+            crowd = others[self.rounds: self.rounds + 12]
+            if len(crowd) >= 10:
+                for _ in range(2):
+                    for ref in crowd:
+                        go(ref)
+                    time.sleep(0.5)
+                    self.row_once("switch_workspace_evicted", lambda: stage("switch_workspace_evicted", "workspace", run="goToWorkspace", workspace=bench))
+            self.close_rows()
+        go(bench)
+        return self.rows
+
+    # A row whose rounds are interleaved with another row's keeps its replies until `close_rows`.
+
+    def row_once(self, name: str, body):
+        self.rows.setdefault("_open", {}).setdefault(name, []).append(body())
+        time.sleep(0.4)
+
+    def close_rows(self):
+        for name, replies in (self.rows.pop("_open", None) or {}).items():
+            self.rows[name] = summary(replies)
+            row = self.rows[name]
+            get = lambda stage, row=row: ((row.get("stages_ms") or {}).get(stage) or {}).get("p50")  # noqa: E731
+            self.arm.say(f"stages {name}: turn {get('commit')} ms, chrome {get('chrome')} ms, content {get('content')} ms, "
+                         f"focus {get('focus')} ms, dominant {(row.get('dominant') or {}).get('stage')}"
+                         + (f", missed {row['missed']}" if row.get("missed") else ""))
+
+    def close_workspace(self):
+        """The staged close of the workspace Cmd-N just made (the one the window shows), kept as its own row."""
+        self.rows.setdefault("_open", {}).setdefault("close_workspace", []).append(
+            self.stage("close_workspace", "workspace", run="closeWorkspace", confirm=True))
+
+
+def measure(arm, rounds: int) -> dict:
+    """Every row on `arm` (a large-session Arm after its actions phase): {row: summary}, or {"error"}."""
+    if not getattr(arm, "bench_ws", None):
+        return {"error": "no bench workspace"}
+    probe = arm.call("debug.action_stages", {"expect": "tab"}, timeout=30)
+    if "expect and one of run, key" not in str(probe.get("error") or ""):
+        return {"error": f"this build has no debug.action_stages: {str(probe)[:200]}"}
+    driver = Driver(arm, rounds)
+    try:
+        rows = driver.run()
+    except Exception as error:  # noqa: BLE001  the rows so far are still the report
+        driver.close_rows()
+        rows = dict(driver.rows, error=f"{type(error).__name__}: {error}")
+    driver.close_rows()
+    return rows

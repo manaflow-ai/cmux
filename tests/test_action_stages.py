@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""scripts/cmux-next/action_stages.py: the pure reductions of a staged action's rounds (no app, no fleet).
+
+A row's summary must name the stage the time went to, say when an action waited for something before it applied
+locally, and never read a round that did not run as a fast one.
+"""
+
+from __future__ import annotations
+
+import os, sys, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "cmux-next"))
+import action_stages as stages  # noqa: E402
+
+
+def reply(local_in_turn=True, wait=1.0, frames=1, missing=(), **ms):
+    base = {"dispatched": 0.2, "handler": 2.0, "local": 2.0, "commit": 6.0, "chrome": 14.0, "work_done": 40.0, "ack": 45.0,
+            "content": 180.0, "focus": 15.0}
+    base.update(ms)
+    return {"id": "row", "ok": not missing, "timed_out": bool(missing), "input_wait_ms": wait, "local_in_turn": local_in_turn,
+            "stages_ms": base, "frames_to_chrome": frames, "missing": list(missing), "content_kind": "terminal",
+            "terminal_ms": {"reply": 30.0, "prompt_contents": 170.0}, "spans": [{"name": "split.layout", "at": 1, "ms": 1.5}]}
+
+
+class Summary(unittest.TestCase):
+    def test_a_fast_row_meets_the_target_and_names_content_as_the_longest_step(self):
+        row = stages.summary([reply(), reply(), reply()])
+        self.assertEqual(row["ran"], 3)
+        self.assertTrue(row["target"]["ok"], row["target"])
+        self.assertEqual(row["dominant"]["stage"], "content")
+        self.assertEqual(row["dominant"]["after"], "ack")
+        self.assertEqual(row["terminal_ms"]["prompt_contents"], 170.0)
+        self.assertEqual(row["spans_ms"], {"split.layout": 1.5})
+
+    def test_an_action_that_applied_after_its_handler_returned_misses_the_target(self):
+        row = stages.summary([reply(local_in_turn=False, local=220.0, commit=220.0, chrome=230.0), reply()])
+        self.assertFalse(row["target"]["ok"])
+        self.assertIn("waited for something", row["target"]["why"][0])
+
+    def test_a_long_turn_and_a_late_chrome_miss_the_target(self):
+        row = stages.summary([reply(commit=64.0, chrome=80.0, frames=5)] * 3)
+        why = " ".join(row["target"]["why"])
+        self.assertIn("own turn took 64 ms", why)
+        self.assertIn("5 display frames", why)
+
+    def test_the_wait_for_the_main_thread_can_be_the_longest_step(self):
+        row = stages.summary([reply(wait=900.0)] * 3)
+        self.assertEqual(row["dominant"], {"stage": "input_wait", "ms": 900.0, "after": "sent"})
+
+    def test_a_round_that_did_not_run_is_counted_apart_and_never_as_a_time(self):
+        row = stages.summary([{"id": "row", "ok": False, "refused": True}, reply()])
+        self.assertEqual((row["rounds"], row["ran"], row["refused"]), (2, 1, 1))
+        self.assertEqual(row["stages_ms"]["commit"]["n"], 1)
+        none = stages.summary([{"error": "no such window"}])
+        self.assertIn("no such window", none["error"])
+        self.assertNotIn("target", none)
+
+    def test_a_stage_never_reached_is_missing_not_zero(self):
+        row = stages.summary([reply(missing=("content",), content=None)] * 2)
+        self.assertEqual(row["missed"], ["content"])
+        self.assertIsNone(row["stages_ms"]["content"])
+        self.assertEqual(row["timed_out"], 2)
+
+    def test_compare_pairs_the_rows_both_arms_ran(self):
+        small = {"split_right": stages.summary([reply()]), "rename": stages.summary([{"error": "x"}])}
+        large = {"split_right": stages.summary([reply(commit=90.0, chrome=100.0, frames=6)]), "rename": stages.summary([reply()])}
+        rows = stages.compare(small, large)
+        self.assertEqual([r["row"] for r in rows], ["split_right"])
+        self.assertEqual((rows[0]["small_commit_ms"], rows[0]["large_commit_ms"], rows[0]["large_target_ok"]), (6.0, 90.0, False))
+
+
+if __name__ == "__main__":
+    unittest.main()
