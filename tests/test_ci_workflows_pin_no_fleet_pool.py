@@ -69,6 +69,19 @@ class WorkflowsPinNoFleetPool(unittest.TestCase):
         findings = [f for p in paths for f in pinned_pools(p, p.read_text(encoding="utf-8"))]
         self.assertEqual(findings, [], "\n".join(findings))
 
+    def test_acpmux_parity_keeps_its_exact_ref_queued(self) -> None:
+        """A quiet-Mac queue can outlive the branch tip that dispatched this exact ref.
+
+        The controller otherwise sweeps a queued step when a newer branch head arrives, which
+        leaves the nightly reporting an overhead failure without running a harness measurement.
+        """
+        path = WORKFLOWS / "acpmux-harness-parity-nightly.yml"
+        commands = [command for _, command in logical_lines(path.read_text(encoding="utf-8"))
+                    if FLEET_CALL.search(command) and "--script scripts/measure/acpmux-overhead.sh" in command]
+        self.assertEqual(len(commands), 1)
+        self.assertIn('--ref "$REF_SHA"', commands[0])
+        self.assertIn("--no-supersede", commands[0])
+
     def test_detects_a_continued_client_call_with_a_pool(self) -> None:
         text = ('          "$client" run --class exclusive --measurement --pool perf-lead --label bench \\\n'
                 '            --script scripts/measure/perf-bench.sh --ref "$sha"\n')
