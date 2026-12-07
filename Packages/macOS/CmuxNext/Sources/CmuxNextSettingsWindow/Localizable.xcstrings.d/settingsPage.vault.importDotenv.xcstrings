@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsPage.vault.grantUntil" : {
+    "settingsPage.vault.importDotenv" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "حتى %@"
+            "value" : "استيراد ‎.env"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Do %@"
+            "value" : "Uvezi .env"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Indtil %@"
+            "value" : "Importér .env"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bis %@"
+            "value" : ".env importieren"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Until %@"
+            "value" : "Import .env"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hasta %@"
+            "value" : "Importar .env"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Jusqu'au %@"
+            "value" : "Importer un .env"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fino al %@"
+            "value" : "Importa .env"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ まで"
+            "value" : ".env を読み込む"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "រហូតដល់ %@"
+            "value" : "នាំចូល .env"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@까지"
+            "value" : ".env 가져오기"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Til %@"
+            "value" : "Importer .env"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Do %@"
+            "value" : "Importuj .env"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Até %@"
+            "value" : "Importar .env"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "До %@"
+            "value" : "Импорт .env"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ถึง %@"
+            "value" : "นำเข้า .env"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ tarihine kadar"
+            "value" : ".env içe aktar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "До %@"
+            "value" : "Імпорт .env"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đến %@"
+            "value" : "Nhập .env"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "截至 %@"
+            "value" : "导入 .env"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "截至 %@"
+            "value" : "匯入 .env"
           }
         }
       }

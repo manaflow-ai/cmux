@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsPage.vault.noGrants" : {
+    "settingsPage.vault.newValue" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لا يوجد جهاز لديه وصول."
+            "value" : "قيمة جديدة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nijedna mašina nema pristup."
+            "value" : "Nova vrijednost"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ingen maskine har adgang."
+            "value" : "Ny værdi"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kein Rechner hat Zugriff."
+            "value" : "Neuer Wert"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No machine has access."
+            "value" : "New value"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ninguna máquina tiene acceso."
+            "value" : "Valor nuevo"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucune machine n'a accès."
+            "value" : "Nouvelle valeur"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nessuna macchina ha accesso."
+            "value" : "Nuovo valore"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アクセスできるマシンはありません。"
+            "value" : "新しい値"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "គ្មានម៉ាស៊ីនណាមានសិទ្ធិចូលទេ។"
+            "value" : "តម្លៃថ្មី"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "액세스 권한이 있는 머신이 없습니다."
+            "value" : "새 값"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ingen maskin har tilgang."
+            "value" : "Ny verdi"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Żadna maszyna nie ma dostępu."
+            "value" : "Nowa wartość"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nenhuma máquina tem acesso."
+            "value" : "Novo valor"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ни у одной машины нет доступа."
+            "value" : "Новое значение"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ไม่มีเครื่องที่มีสิทธิ์เข้าถึง"
+            "value" : "ค่าใหม่"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hiçbir makinenin erişimi yok."
+            "value" : "Yeni değer"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Жодна машина не має доступу."
+            "value" : "Нове значення"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không có máy nào có quyền truy cập."
+            "value" : "Giá trị mới"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "没有机器有访问权限。"
+            "value" : "新值"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "沒有機器有存取權限。"
+            "value" : "新值"
           }
         }
       }

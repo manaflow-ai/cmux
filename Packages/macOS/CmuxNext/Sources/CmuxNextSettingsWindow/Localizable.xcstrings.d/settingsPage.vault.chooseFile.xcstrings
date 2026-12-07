@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsPage.vault.grantJoined" : {
+    "settingsPage.vault.chooseFile" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac منضم"
+            "value" : "اختيار ملف…"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pridruženi Mac"
+            "value" : "Odaberi datoteku…"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tilknyttet Mac"
+            "value" : "Vælg fil…"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verbundener Mac"
+            "value" : "Datei auswählen …"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Joined Mac"
+            "value" : "Choose File…"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac unido"
+            "value" : "Elegir archivo…"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac associé"
+            "value" : "Choisir un fichier…"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac collegato"
+            "value" : "Scegli file…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "参加している Mac"
+            "value" : "ファイルを選択…"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac ដែលបានចូលរួម"
+            "value" : "ជ្រើសរើសឯកសារ…"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "참여한 Mac"
+            "value" : "파일 선택…"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tilknyttet Mac"
+            "value" : "Velg fil …"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dołączony Mac"
+            "value" : "Wybierz plik…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac conectado"
+            "value" : "Escolher Arquivo…"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Подключённый Mac"
+            "value" : "Выбрать файл…"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac ที่เข้าร่วม"
+            "value" : "เลือกไฟล์…"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Katılan Mac"
+            "value" : "Dosya Seç…"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Під'єднаний Mac"
+            "value" : "Вибрати файл…"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac đã tham gia"
+            "value" : "Chọn tệp…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已加入的 Mac"
+            "value" : "选择文件…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已加入的 Mac"
+            "value" : "選擇檔案⋯"
           }
         }
       }

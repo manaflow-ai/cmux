@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsPage.vault.addVariable" : {
+    "settingsPage.vault.showValue" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إضافة متغير"
+            "value" : "إظهار القيمة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dodaj varijablu"
+            "value" : "Prikaži vrijednost"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tilføj variabel"
+            "value" : "Vis værdi"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Variable hinzufügen"
+            "value" : "Wert einblenden"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add Variable"
+            "value" : "Show value"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Añadir variable"
+            "value" : "Mostrar valor"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ajouter une variable"
+            "value" : "Afficher la valeur"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aggiungi variabile"
+            "value" : "Mostra valore"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "変数を追加"
+            "value" : "値を表示"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "បន្ថែមអថេរ"
+            "value" : "បង្ហាញតម្លៃ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "변수 추가"
+            "value" : "값 보기"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Legg til variabel"
+            "value" : "Vis verdi"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dodaj zmienną"
+            "value" : "Pokaż wartość"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adicionar variável"
+            "value" : "Mostrar valor"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Добавить переменную"
+            "value" : "Показать значение"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เพิ่มตัวแปร"
+            "value" : "แสดงค่า"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Değişken ekle"
+            "value" : "Değeri göster"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Додати змінну"
+            "value" : "Показати значення"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Thêm biến"
+            "value" : "Hiện giá trị"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "添加变量"
+            "value" : "显示值"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新增變數"
+            "value" : "顯示值"
           }
         }
       }
