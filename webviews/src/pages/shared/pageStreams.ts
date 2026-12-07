@@ -85,6 +85,85 @@ export async function subscribePageStreams(client: PageClient, handlers: PageStr
   return () => stops.forEach((stop) => stop());
 }
 
+/** A page's owner change subscription, renewed when the owner link returns. */
+export class PageChangeStream {
+  private unsubscribe?: () => void;
+  private subscribing = false;
+  private refollowQueued = false;
+  private linkEpoch = 0;
+  private unsupported = false;
+
+  constructor(private readonly client: PageClient | null, private readonly stream: string) {}
+
+  get subscribed(): boolean {
+    return this.unsubscribe !== undefined;
+  }
+
+  get following(): boolean {
+    return this.subscribed || this.unsupported || this.subscribing;
+  }
+
+  reconnect(): void {
+    // The old stream ended with the link. The new owner may support it even when the old one did not.
+    this.linkEpoch++;
+    this.unsupported = false;
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+  }
+
+  stop(): void {
+    this.subscribing = false;
+    this.refollowQueued = false;
+    this.reconnect();
+  }
+
+  /** True when the stream is subscribed or the owner can only answer reads. */
+  async follow(
+    alive: () => boolean,
+    onChange: () => void,
+    onError: (error: unknown) => void,
+    refollow: () => void,
+  ): Promise<boolean> {
+    if (!this.client) return false;
+    if (this.subscribed || this.unsupported) return true;
+    if (this.subscribing) {
+      this.refollowQueued = true;
+      return false;
+    }
+
+    this.subscribing = true;
+    const epoch = this.linkEpoch;
+    try {
+      const stop = await this.client.subscribe(this.stream, () => {
+        if (alive()) onChange();
+      });
+      if (!alive() || epoch !== this.linkEpoch) {
+        stop();
+        return false;
+      }
+      this.unsubscribe = stop;
+      return true;
+    } catch (error) {
+      if (!alive() || epoch !== this.linkEpoch) return false;
+      if (isPageError(error) && error.code === "cmux.protocol.unknown_op") {
+        this.unsupported = true;
+        return true;
+      }
+      onError(error);
+      return false;
+    } finally {
+      if (alive()) {
+        this.subscribing = false;
+        // A reconnect that arrived while subscribing still needs a stream.
+        if (this.refollowQueued) {
+          this.refollowQueued = false;
+          queueMicrotask(refollow);
+        }
+      }
+    }
+  }
+}
+
 /** The page streams for in-memory mock providers (dev loop and tests). */
 export class MockPageStreams {
   private connected = true;
