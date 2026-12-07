@@ -166,15 +166,17 @@ nonisolated enum CEFKeyTagMigration {
     }
 
     private static func rekey(_ db: OpaquePointer, table: String, column: String, from: Data, to: Data) -> Int? {
-        // Names come from ``columns`` only, never from the database.
-        let select = "SELECT rowid, \"\(column)\" FROM \"\(table)\" WHERE substr(\"\(column)\", 1, 3) = CAST('v11' AS BLOB)"
+        // Names come from ``columns`` only, never from the database. A cookie row's host key checks its plaintext.
+        let host = table == "cookies" ? "host_key" : "NULL"
+        let select = "SELECT rowid, \"\(column)\", \(host) FROM \"\(table)\" WHERE substr(\"\(column)\", 1, 3) = CAST('v11' AS BLOB)"
         var query: OpaquePointer?
         guard sqlite3_prepare_v2(db, select, -1, &query, nil) == SQLITE_OK else { sqlite3_finalize(query); return nil }
-        var rows: [(Int64, Data)] = []
+        var rows: [(Int64, Data, String?)] = []
         while sqlite3_step(query) == SQLITE_ROW {
             let length = Int(sqlite3_column_bytes(query, 1))
             guard length > 0, let bytes = sqlite3_column_blob(query, 1) else { continue }
-            rows.append((sqlite3_column_int64(query, 0), Data(bytes: bytes, count: length)))
+            let hostKey = sqlite3_column_text(query, 2).map { String(cString: $0) }
+            rows.append((sqlite3_column_int64(query, 0), Data(bytes: bytes, count: length), hostKey))
         }
         sqlite3_finalize(query)
         var update: OpaquePointer?
@@ -184,8 +186,8 @@ nonisolated enum CEFKeyTagMigration {
         }
         defer { sqlite3_finalize(update) }
         var moved = 0
-        for (rowid, value) in rows {
-            guard let rekeyed = rekeyValue(value, from: from, to: to) else { continue }
+        for (rowid, value, hostKey) in rows {
+            guard let rekeyed = rekeyValue(value, from: from, to: to, hostKey: hostKey) else { continue }
             sqlite3_reset(update)
             _ = rekeyed.withUnsafeBytes { sqlite3_bind_blob(update, 1, $0.baseAddress, Int32($0.count), sqliteTransient) }
             sqlite3_bind_int64(update, 2, rowid)
@@ -196,10 +198,15 @@ nonisolated enum CEFKeyTagMigration {
     }
 
     /// One "v11" value as the same plaintext under the "v10" key, or nil when it does not decrypt with `from`.
-    static func rekeyValue(_ value: Data, from: Data, to: Data) -> Data? {
+    ///
+    /// CommonCrypto checks only the last padding byte, so a value another key wrote often "decrypts" to noise.
+    /// A cookie (`hostKey` set) must start with SHA-256 of its host key, as Chromium checks on load (cookie DB
+    /// version 24 and up, which every build that wrote "v11" uses), so noise is never written back as a cookie.
+    static func rekeyValue(_ value: Data, from: Data, to: Data, hostKey: String? = nil) -> Data? {
         guard value.starts(with: CEFSafeStorageKeyTag.userDataDir),
               var plain = crypt(CCOperation(kCCDecrypt), key: from, data: value.dropFirst(3)) else { return nil }
         defer { plain.resetBytes(in: 0 ..< plain.count) }
+        if let hostKey, plain.count < 32 || plain.prefix(32) != sha256(Data(hostKey.utf8)) { return nil }
         guard let sealed = crypt(CCOperation(kCCEncrypt), key: to, data: plain) else { return nil }
         return CEFSafeStorageKeyTag.current + sealed
     }
@@ -235,6 +242,12 @@ nonisolated enum CEFKeyTagMigration {
             }
         }
         return status == kCCSuccess ? output.prefix(written) : nil
+    }
+
+    private static func sha256(_ data: Data) -> Data {
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        data.withUnsafeBytes { _ = CC_SHA256($0.baseAddress, CC_LONG(data.count), &digest) }
+        return Data(digest)
     }
 
     private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
