@@ -195,6 +195,43 @@ def ratios(small: dict, large: dict) -> dict:
     return out
 
 
+def perfect(report: dict) -> list:
+    """The lines that say whether the run was perfect: [{"name", "pass": True | False | None, "detail"}]; None is "not
+    measured", never a pass (pure). Lanes (`large_session_lane_*.py`) supply the two rows only they can measure: a lane
+    result may carry `chrome_next_frame` (bool) and `content_ready` ([{"kind", "cmux_ms", "competitor_ms"}])."""
+    arms = report.get("arms") or {}
+    lines = []
+
+    def line(name, ok, detail):
+        lines.append({"name": name, "pass": ok, "detail": detail})
+
+    rows = list(report.get("count_rows") or []) + list(report.get("count_rows_huge") or [])
+    sizes = [str((arms.get(a) or {}).get("workspaces_wanted")) for a in ("small", "large", "huge") if arms.get(a)]
+    over = [r for r in rows if not r.get("ok")]
+    line("counted work flat across sizes", None if not rows else not over,
+         f"sizes {', '.join(sizes) or 'none'}: {len(over)} of {len(rows)} counts over the bound"
+         + ("" if "huge" in arms else "; the huge arm did not run"))
+    lanes = [lane for arm in arms.values() for lane in (arm.get("competitors") or {}).values() if isinstance(lane, dict)]
+    chrome = [lane["chrome_next_frame"] for lane in lanes if isinstance(lane.get("chrome_next_frame"), bool)]
+    line("action chrome in the next frame", all(chrome) if chrome else None,
+         f"{sum(chrome)} of {len(chrome)} lane results" if chrome else "no lane measured it")
+    bursts = [(arm, name, b) for arm, a in arms.items() for name, b in (a.get("bursts") or {}).items()]
+    stalls = sum(int(b.get("over_100ms") or 0) for _, _, b in bursts)
+    line("zero stalls over 100 ms during bursts", None if not bursts else stalls == 0,
+         f"{stalls} stalls over 100 ms in {len(bursts)} bursts" if bursts else "no burst ran")
+    ready = [row for lane in lanes for row in lane.get("content_ready") or []
+             if number(row.get("cmux_ms")) is not None and number(row.get("competitor_ms")) is not None]
+    slow = [row for row in ready if row["cmux_ms"] > row["competitor_ms"] * 1.1]
+    line("content ready within 10% of the competitor under the same pressure", None if not ready else not slow,
+         f"{len(slow)} of {len(ready)} kinds slower than 1.1x" if ready else "no lane measured it")
+    wanted = sum(int((a.get("agents") or {}).get("wanted") or 0) for a in arms.values())
+    dead = sum(len((a.get("agents") or {}).get("died") or []) for a in arms.values())
+    line("no agent died", None if not wanted else dead == 0, f"{dead} mock agent processes died" if wanted else "no mock agent ran")
+    wrong = [f"{arm}/{name}" for arm, name, b in bursts if b.get("correct") is False]
+    line("state correct after bursts", None if not bursts else not wrong, ", ".join(wrong) or f"{len(bursts)} bursts checked")
+    return lines
+
+
 def pct(values, q):
     values = sorted(v for v in values if number(v) is not None)
     return round(values[min(len(values) - 1, int(round(q * (len(values) - 1))))], 2) if values else None
@@ -692,6 +729,34 @@ class Arm:
             out["not_created"][name] = why
         self.note_agents("kinds")
 
+    def lanes(self):
+        """Competitor lanes: every `large_session_lane_<name>.py` beside this file runs here, while this arm's session
+        and its mock agents are up, and its result is `competitors.<name>` of the arm. A lane is `run(arm) -> dict`; it
+        may use `arm.bench` (the BenchApp: `.app`, `.socket`, `.cli`, `.process`), `arm.call`, `arm.act`, `arm.cli`,
+        `arm.one_action`, `arm.start_turns` / `arm.end_turns` (the mock chats' turns), `arm.pages.url()` (a local page),
+        `arm.out`, `arm.opts`, `arm.say`, `arm.bench_ws` and `arm.far_ws`. It starts and ends its own processes by
+        their PIDs, takes no system-wide input, and returns numbers only. `chrome_next_frame` (bool) and
+        `content_ready` ([{"kind", "cmux_ms", "competitor_ms"}]) feed the report's `perfect` lines."""
+        import glob
+        out = self.report["competitors"] = {}
+        for path in sorted(glob.glob(os.path.join(HERE, "large_session_lane_*.py"))):
+            name = os.path.basename(path)[len("large_session_lane_"):-3]
+            if self.opts.lanes not in ("all", "") and name not in self.opts.lanes.split(","):
+                continue
+            began = time.monotonic()
+            try:
+                spec = importlib.util.spec_from_file_location(f"large_session_lane_{name}", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                result = module.run(self)
+                out[name] = result if isinstance(result, dict) else {"error": f"the lane returned {type(result).__name__}, not a dict"}
+            except Exception as error:  # noqa: BLE001  a lane's failure must not lose the arm
+                out[name] = {"error": f"{type(error).__name__}: {error}"}
+            out[name]["seconds"] = round(time.monotonic() - began, 1)
+            self.say(f"lane {name}: {json.dumps(out[name])[:300]}")
+        if out:
+            self.note_agents("lanes")
+
     # ----- bursts: a power user's actions back to back, no waits
 
     def shape(self):
@@ -938,6 +1003,8 @@ class Arm:
             if getattr(self, "bench_ws", None):
                 self.kinds()
             self.bursts()
+            if self.opts.lanes != "none":
+                self.lanes()
             self.churn()
             if not self.opts.no_relaunch:
                 self.relaunch()
@@ -1011,6 +1078,7 @@ def main(argv=None) -> int:
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--burst-seconds", type=float, default=60, help="seconds per burst pattern (keys, resize, sidebar, mixed); 0: none")
     ap.add_argument("--seed", type=int, default=1, help="the mixed burst's fixed seed")
+    ap.add_argument("--lanes", default="all", help="competitor lanes to run (large_session_lane_<name>.py): all, none, or names")
     ap.add_argument("--rate", type=float, default=2.0)
     ap.add_argument("--tick-lanes", type=int, default=20)
     ap.add_argument("--mock", help=f"a built {MOCK_NAME} (default: cargo build of the crate at this checkout)")
@@ -1037,6 +1105,11 @@ def main(argv=None) -> int:
                           for arm, a in arms.items() if (a.get("agents") or {}).get("died")]
     report["warnings"] += [f"{arm}: the session was not as before after the {name} burst: {b.get('shape_before')} -> {b.get('shape_after')}"
                            for arm, a in arms.items() for name, b in (a.get("bursts") or {}).items() if b.get("correct") is False]
+    report["competitors"] = {arm: a.get("competitors") for arm, a in arms.items() if a.get("competitors")}
+    report["perfect"] = perfect(report)
+    for row in report["perfect"]:
+        word = "NOT MEASURED" if row["pass"] is None else "PASS" if row["pass"] else "FAIL"
+        print(f"large-session: perfect? {row['name']}: {word} ({row['detail']})", flush=True)
     if name == "skipped":
         report["warning"] = f"large-session measured nothing (fail open): {reasons[0]}"
     with open(opts.json, "w") as handle:
