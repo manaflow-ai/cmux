@@ -70,6 +70,9 @@ export type HydrateOptions = {
   ops: () => number;
   env?: Record<string, string | undefined>;
   log?: (line: string) => void;
+  /** True while the machine is parked ahead of a provider pause: stop all outbound fetches until unparked. */
+  parked?: () => boolean;
+  waitUnpark?: () => Promise<void>;
   /** For tests. */
   disk?: () => { free: number; total: number };
   sleep?: (ms: number) => Promise<void>;
@@ -162,6 +165,11 @@ export function startHydration(tree: HydratedTree, o: HydrateOptions): Hydration
   const gate = async (): Promise<boolean> => {
     for (;;) {
       if (stopped) return false;
+      if (o.parked?.()) {
+        stats.state = "paused";
+        await (o.waitUnpark ? Promise.race([o.waitUnpark(), new Promise<void>((r) => wake.push(r))]) : sleep(pollMs));
+        continue;
+      }
       if (tree.isAway()) {
         stats.state = "away";
         await sleep(awayRetryMs);
@@ -220,6 +228,7 @@ export function startHydration(tree: HydratedTree, o: HydrateOptions): Hydration
         await pace(got, t0);
         return null;
       }
+      if (o.parked?.()) continue;
       // No answer: the computer is away (the next gate waits for it), or only this question was lost.
       await tree.askNow().catch(() => {});
       if (tree.isAway()) continue;
@@ -298,6 +307,10 @@ export function startHydration(tree: HydratedTree, o: HydrateOptions): Hydration
         try {
           kids = await tree.children(at.dir);
         } catch {
+          if (o.parked?.()) {
+            stack.push(at);
+            continue;
+          }
           // The computer did not answer: asked again once it is back. A directory that cannot be read there is left.
           await tree.askNow().catch(() => {});
           if (tree.isAway()) stack.push(at);

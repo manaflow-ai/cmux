@@ -307,3 +307,43 @@ test("turned off, it asks nothing", async () => {
   h.stop();
   await h.done;
 });
+
+test("parking stops outbound fetches immediately and unparking resumes to done", async () => {
+  const { src } = checkout("park");
+  let parked = false;
+  let resume: (() => void) | null = null;
+  let waitP = Promise.resolve();
+  const park = () => {
+    parked = true;
+    waitP = new Promise<void>((r) => (resume = r));
+  };
+  const unpark = () => {
+    parked = false;
+    resume?.();
+    resume = null;
+  };
+  const asked: ProjectionFetch[] = [];
+  const fetcher: Fetcher = async (ask) => {
+    asked.push(ask);
+    await sleep(20);
+    if (parked) throw new Error("machine parked");
+    const a = await src.answer(ask);
+    return "json" in a ? Response.json(a.json) : new Response(a.bytes as unknown as BodyInit);
+  };
+  const cacheDir = join(dir, "cache", "park");
+  const tree = new ProjectedTree(src.projection(), fetcher, cacheDir);
+  const h = startHydration(tree, quick(cacheDir, { parked: () => parked, waitUnpark: () => waitP }));
+  expect(await until(() => asked.length >= 1)).toBe(true);
+  park();
+  await sleep(60);
+  const atPark = asked.length;
+  await sleep(120);
+  // Zero requests while parked (so no reply can arrive at a paused VM and wake it).
+  expect(asked.length).toBe(atPark);
+  expect(h.stats().state).toBe("paused");
+  unpark();
+  expect(await until(() => h.stats().state === "done")).toBe(true);
+  expect(h.stats().skipped).toBe(0);
+  h.stop();
+  await h.done;
+});
