@@ -132,7 +132,7 @@ FLEET = "cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}"
 def r2_restores():
     """(workflow, job, key template, namespace, public URL) for every R2 restore of the xcframework."""
     for wf in sorted(WORKFLOWS.glob("*.yml")):
-        if wf == SEED or XCF not in wf.read_text():
+        if XCF not in wf.read_text():
             continue
         jobs = load(wf).get("jobs") or {}
         for job, body in jobs.items():
