@@ -93,7 +93,7 @@ CLA_ACTION_RUNNER_SUCCESSOR_PINS = [
     6ef80bb2ccae3cc83aef8dc345ae7a5774ea2b81e4c941397ceaba244508e391
   ].freeze,
   # The owned one-job successor of the variable-free gate cla.yml
-  # (2026-12-04: GCP CI is at zero, so cmux-need-gate has no one-job VM
+  # (2026-12-04: GCP CI is at zero, so cmux-gcp-gate-jit-x64 has no one-job VM
   # left; owned elastic one-job runners (<box>-el-<n>) took the label and the
   # gate guard, which knew only the gate VMs' names, refused them on every
   # main pull request, jobs 144925458618 and 144976463146): the same action,
@@ -183,7 +183,7 @@ CLA_TRUSTED_RUNNER_EXPRESSION = "${{ github.repository_owner != 'manaflow-ai' &&
 # queued with no runner from 08:41Z on GitHub-hosted ubuntu-24.04. The
 # selector is CLA_TRUSTED_RUNNER_EXPRESSION with one literal operand after the
 # fork branch; CI_GATE_SKIP_FLEET=1 skips it and leaves the trusted selector.
-CLA_GATE_LABEL = "cmux-need-gate".freeze
+CLA_GATE_LABEL = "cmux-gcp-gate-jit-x64".freeze
 CLA_GATE_RUNNER_EXPRESSION = CLA_TRUSTED_RUNNER_EXPRESSION.sub(
   "'ubuntu-24.04' || ", "'ubuntu-24.04' || vars.CI_GATE_SKIP_FLEET != '1' && '#{CLA_GATE_LABEL}' || "
 ).freeze
@@ -341,11 +341,11 @@ CLA_SIGNATURES_PATH_PATTERN = %r{\Asignatures/version[0-9]+(?:\.[0-9]+)?/cla\.js
 # (the #13871 guard); any other bytes, earlier ones included, need a trusted
 # review. tests/test_cla_guard_metadata_routing.py keeps this equal to the
 # workflow's digest.
-EXPECTED_GUARD_WORKFLOW_DIGEST = "635854dd2b0e9e80812b3afbbc36f3b3c33445ccac3fd51bd37964b9c771b37f"
+EXPECTED_GUARD_WORKFLOW_DIGEST = "cf76988e8189c87443815d582bc00dea25f469e3b43864a825d38840ae80b261"
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "392ad568343cd63bcddc5e5ec4b47e5c14f3eed21735adf6ffbfe69cedbc1515"
+EXPECTED_GUARD_SCRIPT_DIGEST = "0a4cb519a405d8de0bcf46e911f0a4a584232215ece69ce8f4e8c5adc4c6be78"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.
@@ -2747,8 +2747,8 @@ def run_runner_regression_matrix!
     "blacksmith-2vcpu-ubuntu-2404",
     "blacksmith-4vcpu-ubuntu-2404",
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}",
-    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_SKIP_FLEET != '1' && 'cmux-need-gate' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}",
-    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate' }}",
+    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_SKIP_FLEET != '1' && 'cmux-gcp-gate-jit-x64' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}",
+    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}",
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }}"
   ]
   fail!("CLA runner allowlist regression failed") unless accepted_runners == CLA_RUNNERS
@@ -2785,15 +2785,15 @@ def run_runner_regression_matrix!
     "label list" => ["self-hosted", "blacksmith-4vcpu-ubuntu-2404"],
     "runner group" => { "group" => "Blacksmith scale sets - blacksmith-4vcpu-ubuntu-2404" },
     "missing runner" => nil,
-    "gate selector on the shared fleet label" => CLA_GATE_RUNNER_EXPRESSION.sub("'cmux-need-gate'", "'cmux-fleet-linux-x64'"),
-    "gate selector on the repair label" => CLA_GATE_RUNNER_EXPRESSION.sub("'cmux-need-gate'", "'cmux-need-secret-repair'"),
-    "gate selector on a variable" => CLA_GATE_RUNNER_EXPRESSION.sub("'cmux-need-gate'", "vars.CI_GATE_RUNNER"),
+    "gate selector on the shared fleet label" => CLA_GATE_RUNNER_EXPRESSION.sub("'cmux-gcp-gate-jit-x64'", "'cmux-fleet-linux-x64'"),
+    "gate selector on the repair label" => CLA_GATE_RUNNER_EXPRESSION.sub("'cmux-gcp-gate-jit-x64'", "'cmux-gcp-repair-jit-x64'"),
+    "gate selector on a variable" => CLA_GATE_RUNNER_EXPRESSION.sub("'cmux-gcp-gate-jit-x64'", "vars.CI_GATE_RUNNER"),
     "gate label without its switch" => CLA_GATE_RUNNER_EXPRESSION.sub("vars.CI_GATE_SKIP_FLEET != '1' && ", ""),
-    "gate operand after the selector" => CLA_TRUSTED_RUNNER_EXPRESSION.sub(" }}", " || 'cmux-need-gate' }}"),
-    "bare gate label" => "cmux-need-gate",
-    "gate-only selector on the shared fleet label" => CLA_GATE_ONLY_RUNNER_EXPRESSION.sub("'cmux-need-gate'", "'cmux-fleet-linux-x64'"),
-    "gate-only selector on the shared pool" => CLA_GATE_ONLY_RUNNER_EXPRESSION.sub("'cmux-need-gate'", "'cmux-linux'"),
-    "gate-only selector on a variable" => CLA_GATE_ONLY_RUNNER_EXPRESSION.sub("'cmux-need-gate'", "vars.CI_OVERFLOW_LINUX"),
+    "gate operand after the selector" => CLA_TRUSTED_RUNNER_EXPRESSION.sub(" }}", " || 'cmux-gcp-gate-jit-x64' }}"),
+    "bare gate label" => "cmux-gcp-gate-jit-x64",
+    "gate-only selector on the shared fleet label" => CLA_GATE_ONLY_RUNNER_EXPRESSION.sub("'cmux-gcp-gate-jit-x64'", "'cmux-fleet-linux-x64'"),
+    "gate-only selector on the shared pool" => CLA_GATE_ONLY_RUNNER_EXPRESSION.sub("'cmux-gcp-gate-jit-x64'", "'cmux-linux'"),
+    "gate-only selector on a variable" => CLA_GATE_ONLY_RUNNER_EXPRESSION.sub("'cmux-gcp-gate-jit-x64'", "vars.CI_OVERFLOW_LINUX"),
     "gate-only selector falling back to a variable" => CLA_GATE_ONLY_RUNNER_EXPRESSION.sub(" }}", " || vars.LINUX_RUNNER }}"),
     "gate-only selector without fork branch" => CLA_GATE_ONLY_RUNNER_EXPRESSION.sub("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ", ""),
     "gate-only selector with a self-hosted fork branch" => CLA_GATE_ONLY_RUNNER_EXPRESSION.sub("&& 'ubuntu-24.04'", "&& 'self-hosted'"),

@@ -21,6 +21,14 @@ PROVIDER_NAMED = re.compile(
 LABEL_KEY = re.compile(r"^\s*-?\s*(?:runs-on|runner|runs_on|pool|labels|[A-Za-z_]*RUNNER[A-Za-z_]*|[A-Z_]*_POOL|"
                        r"runner_label|label)\s*:", re.I)
 LIST_ITEM = re.compile(r"^\s*-\s+")
+# Files kept on a provider-named label, each with the reason. The CLA workflow and its guard are pinned byte for byte
+# by scripts/ci/validate-cla-policy.rb (base-controlled: a runs-on change needs a reviewed successor pin on main first
+# and a trusted exact-head review), so their label moves in that reviewed policy PR. The owned pool serves
+# cmux-gcp-gate-jit-x64 meanwhile (owned_elastic_runners served_labels()).
+KEPT = {
+    ".github/workflows/cla.yml": "CLA policy pin: moves in a reviewed CLA policy PR",
+    ".github/workflows/cla-policy-guard.yml": "CLA policy pin: moves in a reviewed CLA policy PR",
+}
 
 
 def workflow_files(root: Path = ROOT) -> list[Path]:
@@ -67,9 +75,15 @@ def provider_named(text: str) -> list[tuple[int, str]]:
 class NoProviderNamedRunsOn(unittest.TestCase):
     def test_no_workflow_runs_on_names_a_provider(self):
         found = [f"{path.relative_to(ROOT)}:{n}: {label}" for path in workflow_files()
+                 if str(path.relative_to(ROOT)) not in KEPT
                  for n, label in provider_named(path.read_text(encoding="utf-8"))]
         self.assertEqual(found, [], "ask for the provider-agnostic label (cmux-need-*, cmux-linux or a RUNNER_POOLS "
                                     "class) and add any missing one to the pool mapping, not the workflow")
+
+    def test_every_kept_file_still_needs_its_exception(self):
+        # A kept file that no longer names a provider drops out of KEPT, so the list only shrinks.
+        stale = [name for name in KEPT if not provider_named((ROOT / name).read_text(encoding="utf-8"))]
+        self.assertEqual(stale, [], "remove these from KEPT: they ask for an agnostic label now")
 
     def test_a_provider_named_label_is_refused_in_every_form(self):
         for text in (
