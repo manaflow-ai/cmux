@@ -1,7 +1,7 @@
 use cmuxd::acp_server::{AcpServerConfig, run_acp_daemon};
 use cmuxd::cli_ensure::{
-    ServerAction, ServerCliCommand, print_help, print_version, resolve_state_dir, run_server_cli,
-    session_socket_path,
+    ServerAction, ServerCliCommand, print_help, print_version, read_install_key_from_stdin,
+    resolve_state_dir, run_server_cli, session_socket_path,
 };
 use cmuxd::noise_server::NoiseServerConfig;
 use cmuxd::{DaemonConfig, DaemonServer, default_socket_path};
@@ -250,6 +250,11 @@ fn parse_args() -> Result<CliMode, String> {
         None
     };
 
+    let install_key = if install_key_stdin {
+        read_install_key_from_stdin()
+    } else {
+        None
+    };
     let socket_path = socket_opt.unwrap_or_else(default_socket_path);
     Ok(CliMode::RunDaemon(DaemonConfig {
         socket_path,
@@ -257,6 +262,7 @@ fn parse_args() -> Result<CliMode, String> {
         session_name: session,
         exit_with_pid,
         noise,
+        install_key,
     }))
 }
 

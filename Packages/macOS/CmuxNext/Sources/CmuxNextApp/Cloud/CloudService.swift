@@ -229,7 +229,7 @@ final class CloudService {
         credentialProvider = CloudCredentialProvider(relay: relay)
         // The app server link: this Mac's `cmux link`.
         link = CloudLinkLifecycle(launcher: CloudLinkLauncher.forApp(build: build), installID: { [identity] in await identity.installID() },
-                                  connection: { [machines] in machines.local.connection })
+                                  connection: { [machines] in machines.local.supports("apps-v1") ? machines.local.connection : nil })
         (binary, tuiState) = (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment), DaemonLauncher.appNames(build: build).stateDirectory)
         move.cli = binary
         move.ledger = .standard
@@ -288,7 +288,7 @@ final class CloudService {
     func start() {
         guard !configuration.apiBaseURL.isFileURL else { return } // A failed bootstrap leaves the app local.
         installIDs.preload(localStore: machines.local.store)
-        auth.start(); changes.start(); changes.startPush(machineAPI.stateWatch(baseURL: configuration.relayAPIBaseURL(), connection: { [machines] in machines.local.connection })) { [weak self] record in if let self, let session = machines.session(record.id) { apply(record, to: session, read: beginRecordRead(machineID: record.id)) } }
+        auth.start(); changes.start(); changes.startPush(machineAPI.stateWatch(baseURL: configuration.relayAPIBaseURL(), connection: { [machines] in machines.local.supports("apps-v1") ? machines.local.connection : nil })) { [weak self] record in if let self, let session = machines.session(record.id) { apply(record, to: session, read: beginRecordRead(machineID: record.id)) } }
         startCredentialProvider()
         agentCredentials.withdrawGuestBindings = { [weak self] bindings in
             guard let self, !policyDisabled, let owner = auth.platformUserID else { return true }
@@ -454,7 +454,7 @@ final class CloudService {
             provider.handle(event) { result in _ = try await connection.request(result) }
         }
         // task-owner: observers; cancelled in stop(), which also cancels the registration it started
-        observers.append(Task { await CloudCredentialRegistration.follow(local.store, connection: { [weak local] in local?.connection }, provider: provider) })
+        observers.append(Task { await CloudCredentialRegistration.follow(local.store, connection: { [weak local] in local?.supports("apps-v1") == true ? local?.connection : nil }, provider: provider) })
     }
 
     // MARK: Machine list

@@ -3,6 +3,7 @@
 
 pub mod attach_stream;
 pub mod commands;
+pub mod dock_cmds;
 pub mod helpers;
 pub mod projections;
 pub mod sizing_cmds;
@@ -19,6 +20,7 @@ use crate::compat_v12::commands::{dispatch_protocol_v2_op, dispatch_v12_command}
 use crate::compat_v12::helpers::{V12ConnState, find_surface_for_terminal};
 use crate::compat_v12::tree::{V12Meta, build_daemon_tree, build_tab_changed_event};
 use crate::runtime::DaemonRuntime;
+use cmuxd_conversations::{ConversationManager, ConversationWireEvent};
 use cmuxd_proto::{MAX_FRAME_BYTES, Request, Response, StreamFrame, decode_json_line};
 use cmuxd_rpc::{RpcContext, RpcRouter, write_json_line};
 use cmuxd_term::{TerminalMetaEvent, TerminalSizingState, size_state_json};
@@ -42,9 +44,15 @@ where
 {
     let (read_half, mut write_half) = tokio::io::split(stream);
     let mut reader = BufReader::new(read_half);
-    let mut conn = V12ConnState::default();
+    let registered_id = rt.clients.register_unix();
+    let mut conn = V12ConnState {
+        registered_client_id: registered_id,
+        ..Default::default()
+    };
     let mut meta_rx = rt.terminals.subscribe_meta();
     let mut size_rx = rt.terminals.subscribe_size_state();
+    let mut conv_rx = rt.conversations.subscribe();
+    let mut detached_rx = rt.clients.subscribe_detached();
     let mut tree_rx = meta
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -62,12 +70,16 @@ where
         &mut conn,
         &mut meta_rx,
         &mut size_rx,
+        &mut conv_rx,
+        &mut detached_rx,
         &mut tree_rx,
         &mut raw,
         &shutdown_tx,
     )
     .await;
 
+    rt.conversations.disconnect_client(conn.client_id);
+    rt.clients.unregister(registered_id);
     // Release any active shared-sizing lease on socket disconnect so dead viewers never pin grids.
     if let Some(attach) = conn.active_attach.take() {
         let _ = rt
@@ -88,6 +100,8 @@ async fn run_connection_loop<R, W>(
     conn: &mut V12ConnState,
     meta_rx: &mut tokio::sync::broadcast::Receiver<TerminalMetaEvent>,
     size_rx: &mut tokio::sync::broadcast::Receiver<cmuxd_term::TerminalSizeStateEvent>,
+    conv_rx: &mut tokio::sync::broadcast::Receiver<ConversationWireEvent>,
+    detached_rx: &mut tokio::sync::broadcast::Receiver<u64>,
     tree_rx: &mut tokio::sync::broadcast::Receiver<()>,
     raw: &mut Vec<u8>,
     shutdown_tx: &watch::Sender<bool>,
@@ -171,6 +185,36 @@ where
                     write_meta_event(rt, meta, &ev, write_half).await?;
                 }
             }
+            conv_res = conv_rx.recv() => {
+                if let Ok(ev) = conv_res {
+                    if let ConversationWireEvent::UnbindParticipant { ref participant } = ev
+                        && conn.principal == *participant
+                    {
+                        break;
+                    }
+                    if conn.subscribed
+                        && let Some(frame) = ConversationManager::format_event_for_subscriber(
+                            &ev,
+                            &conn.principal,
+                            conn.conversation_draft_events,
+                        )
+                    {
+                        write_json_line(write_half, &frame).await?;
+                    }
+                }
+            }
+            det_res = detached_rx.recv(), if conn.subscribed => {
+                if let Ok(detached_id) = det_res
+                    && detached_id != conn.registered_client_id
+                {
+                    let line = json!({
+                        "event": "client-detached",
+                        "client": detached_id,
+                        "client_id": detached_id,
+                    });
+                    write_json_line(write_half, &line).await?;
+                }
+            }
             kev_res = tree_rx.recv(), if conn.subscribed => {
                 if kev_res.is_ok() {
                     let tree = build_daemon_tree(rt, meta);
@@ -225,7 +269,7 @@ async fn handle_incoming_line<W: AsyncWrite + Unpin>(
     };
 
     if val.get("protocol").and_then(Value::as_str) == Some("cmux.protocol/2") {
-        let resp = dispatch_protocol_v2_op(rt, meta, &val);
+        let resp = dispatch_protocol_v2_op(rt, meta, conn, &val);
         write_json_line(write_half, &resp).await?;
         return Ok(false);
     }

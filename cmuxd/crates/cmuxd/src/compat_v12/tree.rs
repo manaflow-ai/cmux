@@ -2,8 +2,11 @@
 
 use crate::compat_v12::projections::{ProjectionKey, StoredProjection, load_projections};
 use crate::runtime::DaemonRuntime;
-use cmuxd_kernel::{KernelState, SplitNode, Tab};
-use cmuxd_proto::{SplitDirection, TabKind, TerminalId};
+use cmuxd_kernel::{
+    KernelState, PersistedColumnDock, Tab, build_screen_columns_json, serialize_layout,
+};
+pub use cmuxd_kernel::{V12_CAPABILITIES, numeric_handle};
+use cmuxd_proto::{TabKind, TerminalId};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -25,6 +28,12 @@ pub struct V12Meta {
     pub projections: HashMap<ProjectionKey, StoredProjection>,
     /// Most recently observed valid terminal working directory (remembered across relaunches).
     pub last_working_dir: Option<String>,
+    /// Store's home workspace ID (`workspace-kind-v1`, created by `workspace.ensure_home`).
+    pub home_workspace_id: Option<String>,
+    /// Per-screen viewport dock column definitions (`dock-columns-v1`, `pinned-dock-v1`).
+    pub screen_docks: HashMap<String, Vec<PersistedColumnDock>>,
+    /// Idempotency ledger `(origin|mutation_id) -> surface handle` for `new-conversation-tab`.
+    pub conversation_tab_keys: HashMap<String, u64>,
     /// Optional state directory for persisting projections across restarts.
     pub state_dir: Option<PathBuf>,
     /// Broadcast signal emitted AFTER both kernel state AND `V12Meta` are updated.
@@ -56,6 +65,10 @@ impl V12Meta {
             .last_working_dir
             .as_deref()
             .and_then(cmuxd_term::sanitize_cwd_candidate);
+        let screen_docks: HashMap<String, Vec<PersistedColumnDock>> =
+            persisted.screen_docks.into_iter().collect();
+        let conversation_tab_keys: HashMap<String, u64> =
+            persisted.conversation_tab_keys.into_iter().collect();
         let (tree_notify, _) = broadcast::channel(256);
         Self {
             conversation_refs,
@@ -64,6 +77,9 @@ impl V12Meta {
             workspace_keys,
             projections,
             last_working_dir,
+            home_workspace_id: persisted.home_workspace_id,
+            screen_docks,
+            conversation_tab_keys,
             state_dir,
             tree_notify,
         }
@@ -96,6 +112,17 @@ impl V12Meta {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
             last_working_dir: self.last_working_dir.clone(),
+            home_workspace_id: self.home_workspace_id.clone(),
+            screen_docks: self
+                .screen_docks
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            conversation_tab_keys: self
+                .conversation_tab_keys
+                .iter()
+                .map(|(k, &v)| (k.clone(), v))
+                .collect(),
         };
         cmuxd_kernel::save_v12_meta(self.state_dir.as_deref(), &snap);
     }
@@ -143,72 +170,16 @@ impl V12Meta {
     }
 }
 
-/// Static capabilities genuinely implemented and verified by `cmuxd v2`.
-/// Snapshot capabilities (`terminal-snapshot-v1`, `terminal-snapshot-history-v1`,
-/// `terminal-snapshot-local-history-v1`) are appended dynamically in `build_v12_capabilities`
-/// only when `cmuxd_term::host_snapshot_version() > 0` (`--features ghostty`).
-pub const V12_CAPABILITIES: &[&str] = &[
-    // 7 required by `cmux-tui/spec/gui-capabilities.json`
-    "workspace-registry-v1",
-    "viewport-splits-v1",
-    "viewport-column-resize-v1",
-    "layout-undo-v1",
-    "view-attachment-lease-v1",
-    "view-attachment-detach-v1",
-    "attach-initial-size",
-    // Production optional capabilities genuinely implemented by cmuxd v2
-    "attach-frames-v1",
-    "attach-identity-v1",
-    "create-terminal-workspace-v1",
-    "daemon-build-v1",
-    "shared-sizing-v1",
-    "open-device-kinds-v1",
-    "attach-visibility-v1",
-    "subscribe-scroll-on-attach-v1",
-    "terminal-pending-sequence-v1",
-    "terminal-color-overrides-v1",
-    "send-key-v1",
-    "send-typed-submit-v1",
-    "conversation-tabs-v1",
-    "agent-session-tabs-v1",
-    "conversation-tab-split-v1",
-    "page-tabs-v1",
-    "terminal-env-v1",
-    "terminal-placement-env-v1",
-    "terminal-shell-args-v1",
-    "terminal-frontend-shell-integration-v1",
-    "batch-close-v1",
-    "notification-source-v1",
-    "terminal-last-command-v1",
-    "session-identity-v1",
-    "launch-snapshot-v1",
-    "launch-snapshot-flush-v1",
-];
-
-/// Full capability list advertised in `identify`, including snapshot capabilities when built with Ghostty.
+/// Full capability list advertised in `identify`, including conversations and Ghostty snapshots.
 pub fn build_v12_capabilities() -> Vec<&'static str> {
     let mut caps = V12_CAPABILITIES.to_vec();
+    caps.extend_from_slice(cmuxd_conversations::CONVERSATION_CAPABILITIES);
     if cmuxd_term::host_snapshot_version() > 0 {
         caps.push("terminal-snapshot-v1");
         caps.push("terminal-snapshot-history-v1");
         caps.push("terminal-snapshot-local-history-v1");
     }
     caps
-}
-
-/// Extract stable non-zero numeric handle from a `cmuxd-proto` ID (`ws-1` -> `1`, etc.).
-pub fn numeric_handle(id: &str) -> u64 {
-    if let Some(n) = id.rsplit('-').next().and_then(|s| s.parse::<u64>().ok())
-        && n > 0
-    {
-        return n;
-    }
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in id.bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h.max(1)
 }
 
 /// Deterministic canonical lowercase UUID for a workspace handle.
@@ -229,8 +200,12 @@ pub fn terminal_wire_id(tid: &TerminalId, meta: &V12Meta) -> String {
     format!("{h:032x}")
 }
 
+/// Git short SHA build commit stamped at compile time (`DaemonBuildCommit`-compatible).
+pub const CMUXD_BUILD_COMMIT: &str = env!("CMUXD_BUILD_COMMIT");
+/// Build string formatted `<short-sha> <YYYY-MM-DD>` for `--version` and `_acpmux/status`.
+pub const CMUXD_ACPMUX_BUILD: &str = env!("CMUXD_ACPMUX_BUILD");
 /// Stable build identity shared between `--version --json` and `identify`.
-pub const CMUXD_BUILD_ID: &str = concat!("cmuxd-v2-", env!("CARGO_PKG_VERSION"));
+pub const CMUXD_BUILD_ID: &str = CMUXD_BUILD_COMMIT;
 
 /// Build the `identify` response payload compatible with `cmux-daemon-conn-core::HandshakeVerdict`.
 pub fn build_v12_identify(rt: &DaemonRuntime) -> Value {
@@ -319,6 +294,22 @@ pub fn build_daemon_tree(rt: &DaemonRuntime, meta_lock: &Mutex<V12Meta>) -> Valu
                 }));
             }
 
+            let leaf_panes: Vec<(String, u64)> = scr
+                .layout
+                .leaves()
+                .into_iter()
+                .map(|pid| {
+                    let h = numeric_handle(pid.as_str());
+                    (pid.as_str().to_string(), h)
+                })
+                .collect();
+            let docks = meta
+                .screen_docks
+                .get(scr.id.as_str())
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let columns = build_screen_columns_json(&leaf_panes, docks);
+
             screens.push(json!({
                 "id": scr_h,
                 "resource_id": format!("screen_{scr_h}"),
@@ -329,7 +320,7 @@ pub fn build_daemon_tree(rt: &DaemonRuntime, meta_lock: &Mutex<V12Meta>) -> Valu
                 "layout": serialize_layout(&scr.layout, 1),
                 "layout_revision": rev,
                 "viewport_splits": [],
-                "columns": [],
+                "columns": columns,
                 "panes": panes,
                 "pinned": false,
                 "hidden_dividers": [],
@@ -337,6 +328,11 @@ pub fn build_daemon_tree(rt: &DaemonRuntime, meta_lock: &Mutex<V12Meta>) -> Valu
             }));
         }
 
+        let ws_kind = if meta.home_workspace_id.as_deref() == Some(ws.id.as_str()) {
+            "home"
+        } else {
+            "normal"
+        };
         workspaces.push(json!({
             "id": ws_h,
             "key": workspace_uuid(ws.id.as_str(), &meta),
@@ -350,7 +346,7 @@ pub fn build_daemon_tree(rt: &DaemonRuntime, meta_lock: &Mutex<V12Meta>) -> Valu
             "marked_unread": false,
             "unread_count": 0,
             "keep_awake": false,
-            "kind": "normal",
+            "kind": ws_kind,
             "screen_groups": [],
         }));
     }
@@ -365,36 +361,6 @@ pub fn build_daemon_tree(rt: &DaemonRuntime, meta_lock: &Mutex<V12Meta>) -> Valu
         "groups": [],
         "saved_tab_groups": [],
     })
-}
-
-fn serialize_layout(node: &SplitNode, next_split_id: u64) -> Value {
-    match node {
-        SplitNode::Leaf(pane_id) => json!({
-            "type": "leaf",
-            "pane": numeric_handle(pane_id.as_str()),
-        }),
-        SplitNode::Split {
-            direction,
-            ratio_bps,
-            first,
-            second,
-        } => {
-            let dir = match direction {
-                SplitDirection::Vertical => "right",
-                SplitDirection::Horizontal => "down",
-            };
-            let ratio = (f64::from(*ratio_bps) / 10_000.0).clamp(0.1, 0.9);
-            json!({
-                "type": "split",
-                "split": next_split_id,
-                "split_id": format!("split_{next_split_id}"),
-                "dir": dir,
-                "ratio": ratio,
-                "a": serialize_layout(first, next_split_id * 2),
-                "b": serialize_layout(second, next_split_id * 2 + 1),
-            })
-        }
-    }
 }
 
 fn serialize_tab(tab: &Tab, state: &KernelState, rt: &DaemonRuntime, meta: &V12Meta) -> Value {

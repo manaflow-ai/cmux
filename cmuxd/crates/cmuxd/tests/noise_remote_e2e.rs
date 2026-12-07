@@ -62,6 +62,7 @@ async fn noise_xx_remote_terminal_acp_chat_untrusted_reject_and_resume_e2e() {
         state_dir: Some(dir.join("state")),
         session_name: "noise-remote-test".into(),
         exit_with_pid: None,
+        install_key: None,
         noise: Some(NoiseServerConfig {
             listen_addr: "127.0.0.1:0".into(),
             keypair: server_key.clone(),

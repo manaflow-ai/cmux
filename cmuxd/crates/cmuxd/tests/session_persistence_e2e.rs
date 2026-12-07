@@ -190,6 +190,7 @@ async fn full_session_survives_graceful_relaunch_with_vt_scrollback_cwd_title_v1
             "id": 5,
             "cmd": "split",
             "dir": "right",
+            "argv": ["/bin/sh"],
             "terminal_id": custom_term_wire,
             "cols": 105,
             "rows": 34
@@ -210,7 +211,7 @@ async fn full_session_survives_graceful_relaunch_with_vt_scrollback_cwd_title_v1
 
     // Run real shell commands: cd into target_cwd, set OSC 0 title, emit 80 scrollback lines + marker.
     let script = format!(
-        "cd '{}' && printf '\\033]0;PERSIST_TITLE_42\\007' && for i in $(seq -w 1 80); do echo PERSIST_LINE_$i; done && echo PERSIST_DONE_MARKER\n",
+        "cd '{}' && printf '\\033]0;PERSIST_TITLE_42\\007' && for i in $(seq -w 1 80); do echo PERSIST_LINE_$i; done && printf '%s%s\\n' PERSIST_DONE _MARKER\n",
         canonical_cwd
     );
     let send_ok = send_v12(
@@ -412,7 +413,7 @@ async fn full_session_survives_graceful_relaunch_with_vt_scrollback_cwd_title_v1
     let send_pwd = send_v12(
         &mut w2,
         &mut br2,
-        json!({"id": 13, "cmd": "send", "surface": term_surf, "text": "echo PWD_NOW=$(pwd)\n"}),
+        json!({"id": 13, "cmd": "send", "surface": term_surf, "text": "printf '%s=%s\\n' PWD_NOW \"$(pwd)\"\n"}),
     )
     .await;
     assert_eq!(send_pwd["ok"], true);
@@ -520,11 +521,19 @@ async fn periodic_checkpoint_recovers_terminal_output_and_cwd_without_graceful_s
     )
     .await;
     assert_eq!(ws["ok"], true);
-    let tab = send_v12(&mut w1, &mut br1, json!({"id": 2, "cmd": "new-tab"})).await;
+    let tab = send_v12(
+        &mut w1,
+        &mut br1,
+        json!({"id": 2, "cmd": "new-tab", "argv": ["/bin/sh"]}),
+    )
+    .await;
     assert_eq!(tab["ok"], true);
     let surf = tab["data"]["surface"].as_u64().unwrap();
 
-    let cmd = format!("cd '{}' && echo CRASH_SURVIVAL_TOKEN_777\n", canonical_sub);
+    let cmd = format!(
+        "cd '{}' && printf '%s%s\\n' CRASH_SURVIVAL _TOKEN_777\n",
+        canonical_sub
+    );
     let _ = send_v12(
         &mut w1,
         &mut br1,

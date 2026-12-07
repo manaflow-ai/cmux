@@ -22,6 +22,7 @@ ghostty = ["cmuxd-term/ghostty"]
 [dependencies]
 base64.workspace = true
 cmuxd-agent.workspace = true
+cmuxd-conversations.workspace = true
 cmuxd-kernel.workspace = true
 cmuxd-net.workspace = true
 cmuxd-proto.workspace = true

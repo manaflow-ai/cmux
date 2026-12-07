@@ -16,3 +16,6 @@ serde_json.workspace = true
 sha2.workspace = true
 snow.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

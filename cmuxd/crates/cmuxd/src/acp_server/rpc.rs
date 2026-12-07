@@ -176,12 +176,7 @@ pub(crate) fn dispatch_acp_rpc(
                 .iter()
                 .filter(|s| s.active_turn_id.is_some())
                 .count();
-            let build_str = format!(
-                "{}; protocol v2/v12; {}/{}",
-                crate::compat_v12::tree::CMUXD_BUILD_ID,
-                std::env::consts::OS,
-                std::env::consts::ARCH
-            );
+            let build_str = crate::compat_v12::tree::CMUXD_ACPMUX_BUILD;
             AcpDispatchOutcome::ok(
                 id,
                 json!({

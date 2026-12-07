@@ -71,6 +71,49 @@ impl ProjectionKey {
     }
 }
 
+/// Persisted viewport column dock metadata for `dock-columns-v1` / `pinned-dock-v1`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersistedColumnDock {
+    pub column_id: u64,
+    pub pane_id: String,
+    pub width: f64,
+    pub edge: String,
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub permanent: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub allow_tabs: bool,
+}
+
+impl PersistedColumnDock {
+    /// Serialize the `dock` sub-object matching `cmux-tui-core`'s `ColumnDock` schema.
+    pub fn dock_json(&self) -> Value {
+        let mut obj = json!({
+            "edge": self.edge,
+            "mode": self.mode,
+        });
+        if let Some(map) = obj.as_object_mut() {
+            if let Some(ref role) = self.role {
+                map.insert("role".into(), json!(role));
+            }
+            if self.permanent {
+                map.insert("permanent".into(), json!(true));
+            }
+            if self.pinned {
+                map.insert("pinned".into(), json!(true));
+            }
+            if self.allow_tabs {
+                map.insert("allow_tabs".into(), json!(true));
+            }
+        }
+        obj
+    }
+}
+
 /// Serializable v12 metadata persisted beside `kernel.snapshot.json` in `v12_meta.json`.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct V12PersistedMeta {
@@ -82,6 +125,12 @@ pub struct V12PersistedMeta {
     pub workspace_keys: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_working_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_workspace_id: Option<String>,
+    #[serde(default)]
+    pub screen_docks: BTreeMap<String, Vec<PersistedColumnDock>>,
+    #[serde(default)]
+    pub conversation_tab_keys: BTreeMap<String, u64>,
 }
 
 /// Load persisted v12 metadata (`v12_meta.json`) from `state_dir` if present.

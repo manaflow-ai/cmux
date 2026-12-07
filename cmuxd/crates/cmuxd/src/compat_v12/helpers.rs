@@ -5,6 +5,7 @@ use crate::compat_v12::tree::{V12Meta, numeric_handle, terminal_wire_id, workspa
 use crate::runtime::DaemonRuntime;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
+use cmuxd_conversations::{ClientHelloState, LOCAL_USER};
 use cmuxd_kernel::KernelCommand;
 use cmuxd_proto::{KernelEvent, PaneId, TabId, TabKind, TerminalId, WorkspaceId};
 use cmuxd_term::{
@@ -33,6 +34,10 @@ pub struct V12ConnState {
     pub display_name: Option<String>,
     pub active_attach: Option<ActiveAttach>,
     pub visible: bool,
+    pub principal: String,
+    pub conversation_draft_events: bool,
+    pub hello: ClientHelloState,
+    pub registered_client_id: u64,
 }
 
 impl Default for V12ConnState {
@@ -52,6 +57,10 @@ impl Default for V12ConnState {
             display_name: None,
             active_attach: None,
             visible: true,
+            principal: LOCAL_USER.to_string(),
+            conversation_draft_events: false,
+            hello: ClientHelloState::default(),
+            registered_client_id: 0,
         }
     }
 }
@@ -104,6 +113,16 @@ impl V12CommandOutcome {
             before_reply_events: Vec::new(),
             initial_events: Vec::new(),
             tree_changed: true,
+            shutdown_requested: false,
+        }
+    }
+
+    pub fn raw(reply: Value) -> Self {
+        Self {
+            reply: Some(reply),
+            before_reply_events: Vec::new(),
+            initial_events: Vec::new(),
+            tree_changed: false,
             shutdown_requested: false,
         }
     }

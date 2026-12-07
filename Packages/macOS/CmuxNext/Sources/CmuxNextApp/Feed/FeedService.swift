@@ -34,7 +34,7 @@ final class FeedService {
     init(auth: CloudAuth, local: DaemonService?, approvalHolds: CloudApprovalHolds? = nil, appActive: @escaping @MainActor () -> Bool) {
         (self.auth, self.approvalHolds, self.appActive) = (auth, approvalHolds, appActive)
         apiBaseURL = Self.apiBaseURL(auth: auth)
-        daemon = FeedDaemonClient(connection: { [weak local] in local?.connection })
+        daemon = FeedDaemonClient(connection: { [weak local] in local?.supports(FeedDaemonClient.capability) == true ? local?.connection : nil })
         guard let local else { return }
         follow(local)
         observePresence()

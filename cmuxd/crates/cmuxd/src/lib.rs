@@ -7,7 +7,7 @@ pub mod compat_v12;
 pub(crate) mod detach_unix;
 #[cfg(windows)]
 pub(crate) mod detach_windows;
-pub mod dev_reaper;
+pub use cmuxd_net::dev_reaper;
 pub mod handlers;
 pub mod noise_server;
 pub mod runtime;

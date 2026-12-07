@@ -389,10 +389,15 @@ async fn daemon_restart_preserves_layout_chats_transcripts_and_search() {
 async fn v12_compat_control_and_binary_attach_frames_e2e() {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
+    let key_bytes = [0x5au8; 32];
+    let key_hex = cmuxd_conversations::frontend_auth::hex_encode(&key_bytes);
+    let install_key =
+        cmuxd_conversations::FrontendKey::parse(&format!("cmuxik1 inst-test {key_hex}\n"));
     let sock = temp_socket("v12");
     let server = DaemonServer::bind(DaemonConfig {
         socket_path: sock.clone(),
         session_name: "cmux-app-v12test".to_string(),
+        install_key,
         ..DaemonConfig::default()
     })
     .expect("bind v12 cmuxd");
@@ -475,10 +480,21 @@ async fn v12_compat_control_and_binary_attach_frames_e2e() {
     assert!(hello["data"]["connection_id"].is_string());
     assert!(hello["data"]["nonce"].is_string());
 
+    let nonce_hex = hello["data"]["nonce"].as_str().unwrap();
+    let mut nonce = [0u8; 32];
+    for (i, slot) in nonce.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&nonce_hex[i * 2..i * 2 + 2], 16).unwrap();
+    }
+    let mut msg = b"cmux-frontend-hello-v1\0inst-test\0".to_vec();
+    msg.extend_from_slice(&nonce);
+    let proof = cmuxd_conversations::frontend_auth::hex_encode(&cmuxd_conversations::hmac_sha256(
+        &key_bytes, &msg,
+    ));
+
     let hello_proof = send_cmd(
         &mut ctrl_w,
         &mut ctrl_br,
-        json!({"id": 20, "cmd": "client-hello", "install_id": "inst-test", "proof": "deadbeef"}),
+        json!({"id": 20, "cmd": "client-hello", "install_id": "inst-test", "proof": proof}),
     )
     .await;
     assert_eq!(hello_proof["ok"], true);

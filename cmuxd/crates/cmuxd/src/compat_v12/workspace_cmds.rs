@@ -1,5 +1,6 @@
 //! Workspace and pane command handlers extracted from `commands.rs` to stay under LOC budgets.
 
+use crate::compat_v12::dock_cmds::is_pinned_dock_first_tab;
 use crate::compat_v12::helpers::{
     V12CommandOutcome, default_user_cwd, find_pane_by_handle, find_tab_by_handle,
     find_terminal_for_surface, find_workspace_by_param,
@@ -93,6 +94,15 @@ pub(crate) fn handle_close_workspace(
     let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
         return V12CommandOutcome::err("not_found", "workspace not found");
     };
+    if meta
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .home_workspace_id
+        .as_deref()
+        == Some(ws_id.as_str())
+    {
+        return V12CommandOutcome::err("home_not_closable", "home workspace cannot be closed");
+    }
     let (end_terms, end_tabs): (Vec<TerminalId>, Vec<u64>) = {
         let store = rt.lock_kernel();
         let terms = store
@@ -232,6 +242,15 @@ pub(crate) fn handle_close_tabs(
     }
     if handles.iter().any(|&h| find_tab_by_handle(rt, h).is_none()) {
         return V12CommandOutcome::err("not_found", "unknown surface");
+    }
+    if handles
+        .iter()
+        .any(|&h| is_pinned_dock_first_tab(rt, meta, h))
+    {
+        return V12CommandOutcome::err(
+            "dock-column-pinned",
+            "pinned dock column tab cannot be closed",
+        );
     }
     let mut closed = Vec::new();
     let mut ended_terms = Vec::new();

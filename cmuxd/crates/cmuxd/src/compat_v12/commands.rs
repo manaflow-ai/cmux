@@ -1,5 +1,9 @@
 //! Command dispatcher and workspace/pane/conversation handlers for v12 & `cmux.protocol/2`.
 
+use crate::compat_v12::dock_cmds::{
+    handle_column_update, handle_ensure_home, handle_move_tab, handle_move_tab_to_column,
+    handle_screen_get, handle_set_column_dock,
+};
 use crate::compat_v12::helpers::{
     V12CommandOutcome, V12ConnState, default_user_cwd, extract_input_bytes, pane_ancestors,
     resolve_new_terminal_cwd, resolve_or_create_target_pane, spawn_terminal_tab_in_pane,
@@ -28,14 +32,13 @@ use crate::compat_v12::workspace_cmds::{
     handle_rename_workspace, handle_reopen_tab, workspace_mutation_json,
 };
 use crate::runtime::DaemonRuntime;
-use cmuxd_kernel::KernelCommand;
+use cmuxd_conversations::{ConversationCommandContext, ConversationManager};
+use cmuxd_kernel::{KernelCommand, resolve_project_actions};
 use cmuxd_proto::{KernelEvent, SplitDirection, TabKind};
 use cmuxd_term::{SpawnCwdKind, TerminalDeviceKind};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
-
-static HELLO_CONN_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Dispatch one v12 command object (`{"id": ..., "cmd": "...", ...}`).
 pub fn dispatch_v12_command(
@@ -48,8 +51,10 @@ pub fn dispatch_v12_command(
     match cmd {
         "identify" => V12CommandOutcome::ok(build_v12_identify(rt)),
         "ping" => V12CommandOutcome::ok(json!({ "pong": true })),
-        "client-hello" => handle_client_hello(msg),
-        "set-client-info" => handle_set_client_info(conn, msg),
+        "client-hello" => {
+            V12CommandOutcome::ok(rt.frontend_auth.handle_hello(&mut conn.hello, msg))
+        }
+        "set-client-info" => handle_set_client_info(rt, conn, msg),
         "subscribe" => {
             conn.subscribed = true;
             V12CommandOutcome::ok(json!({
@@ -69,7 +74,9 @@ pub fn dispatch_v12_command(
         "list-profiles" => V12CommandOutcome::ok(json!({ "profiles": [] })),
         "list-bookmarks" => V12CommandOutcome::ok(json!({ "bookmarks": [] })),
         "list-agents" => V12CommandOutcome::ok(json!({ "agents": [] })),
-        "list-clients" => V12CommandOutcome::ok(json!({ "clients": [] })),
+        "list-clients" => V12CommandOutcome::ok(json!({
+            "clients": rt.clients.list_json(conn.registered_client_id),
+        })),
         "relaunch-kept-tabs" => V12CommandOutcome::ok(json!({ "relaunched": 0 })),
         "list-notifications" => handle_list_notifications(rt),
         "get-frontend-projection" => handle_get_frontend_projection(meta, msg),
@@ -94,6 +101,9 @@ pub fn dispatch_v12_command(
         "vt-state" => handle_vt_state_cmd(rt, conn, msg),
         "resize-split" | "set-split-ratio" | "set-ratio" => handle_resize_split(rt, msg),
         "move-workspace" => handle_move_workspace(rt, meta, msg),
+        "move-tab" => handle_move_tab(rt, meta, msg),
+        "move-tab-to-column" => handle_move_tab_to_column(rt, meta, msg),
+        "set-column-dock" => handle_set_column_dock(rt, meta, msg),
         "move-tab-to-workspace" => handle_move_tab_to_workspace(rt, meta, msg),
         "create-workspace" | "new-workspace" => handle_create_workspace(rt, meta, msg),
         "rename-workspace" => handle_rename_workspace(rt, meta, msg),
@@ -127,6 +137,18 @@ pub fn dispatch_v12_command(
             out.shutdown_requested = true;
             out
         }
+        other if ConversationManager::handles_v12_cmd(other) => {
+            let ctx = ConversationCommandContext {
+                client_id: conn.client_id,
+                principal: &conn.principal,
+                is_unix: true,
+            };
+            let res = rt.conversations.dispatch_v12(&ctx, other, msg);
+            if let Some(bound) = res.bound_principal {
+                conn.principal = bound;
+            }
+            V12CommandOutcome::raw(res.reply)
+        }
         other => V12CommandOutcome::err(
             "method_not_found",
             format!("unsupported cmuxd v2 command `{other}`"),
@@ -138,13 +160,54 @@ pub fn dispatch_v12_command(
 pub fn dispatch_protocol_v2_op(
     rt: &Arc<DaemonRuntime>,
     meta: &Arc<Mutex<V12Meta>>,
+    conn: &V12ConnState,
     msg: &Value,
 ) -> Value {
     let id = msg.get("id").cloned().unwrap_or_else(|| json!(""));
-    let op = msg.get("operation").and_then(Value::as_str).unwrap_or("");
+    let op = msg
+        .get("operation")
+        .or_else(|| msg.get("op"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
 
+    if ConversationManager::handles_v2_op(op) {
+        let ctx = ConversationCommandContext {
+            client_id: conn.client_id,
+            principal: &conn.principal,
+            is_unix: true,
+        };
+        return rt.conversations.dispatch_v2(&ctx, id, op, &params);
+    }
+
     match op {
+        "client.list" => json!({
+            "id": id,
+            "ok": true,
+            "result": rt.clients.list_json(conn.registered_client_id),
+        }),
+        "client.metadata.update" => json!({
+            "id": id,
+            "ok": true,
+            "result": rt.clients.metadata_update(conn.registered_client_id, &params),
+        }),
+        "workspace.ensure_home" => handle_ensure_home(rt, meta, id),
+        "screen.get" => handle_screen_get(rt, meta, id, &params),
+        "column.update" => handle_column_update(rt, meta, id, &params),
+        "project.actions.list" => {
+            let folder = params
+                .get("path")
+                .or_else(|| params.get("folder"))
+                .or_else(|| params.get("cwd"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let result = if folder.is_empty() {
+                json!({ "project_root": Value::Null, "actions": [], "problems": [] })
+            } else {
+                resolve_project_actions(Path::new(folder))
+            };
+            json!({ "id": id, "ok": true, "result": result })
+        }
         "terminal.input.write" => {
             let raw_tid = params
                 .get("terminal_id")
@@ -214,7 +277,11 @@ pub fn dispatch_protocol_v2_op(
     }
 }
 
-fn handle_set_client_info(conn: &mut V12ConnState, msg: &Value) -> V12CommandOutcome {
+fn handle_set_client_info(
+    rt: &Arc<DaemonRuntime>,
+    conn: &mut V12ConnState,
+    msg: &Value,
+) -> V12CommandOutcome {
     if let Some(caps) = msg.get("capabilities").and_then(Value::as_array) {
         let has = |name: &str| caps.iter().any(|v| v.as_str() == Some(name));
         conn.attach_frames_v1 = has("attach-frames-v1");
@@ -222,7 +289,14 @@ fn handle_set_client_info(conn: &mut V12ConnState, msg: &Value) -> V12CommandOut
         conn.open_device_kinds = has("open-device-kinds-v1");
         conn.color_overrides = has("terminal-color-overrides-v1");
         conn.pending_sequence = has("terminal-pending-sequence-v1");
+        conn.conversation_draft_events = has("conversation-draft-events-v1");
     }
+    let name = msg
+        .get("name")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    let kind = msg.get("kind").map(|v| v.as_str().map(ToString::to_string));
+    rt.clients.set_info(conn.registered_client_id, name, kind);
     if let Some(kind) = msg.get("device_kind").and_then(Value::as_str) {
         conn.device_kind = TerminalDeviceKind::parse(kind);
     }
@@ -243,30 +317,6 @@ fn handle_set_client_info(conn: &mut V12ConnState, msg: &Value) -> V12CommandOut
         conn.display_name = Some(pn.to_string());
     }
     V12CommandOutcome::ok(json!({}))
-}
-
-fn handle_client_hello(msg: &Value) -> V12CommandOutcome {
-    if msg.get("proof").and_then(Value::as_str).is_some() {
-        V12CommandOutcome::ok(json!({
-            "verified": true,
-            "user_origin_allowed": true,
-        }))
-    } else {
-        let conn_n = HELLO_CONN_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let has_install_id = msg.get("install_id").and_then(Value::as_str).is_some();
-        if has_install_id {
-            V12CommandOutcome::ok(json!({
-                "connection_id": format!("conn-{conn_n}"),
-                "nonce": "0123456789abcdef0123456789abcdef",
-                "user_origin_allowed": true,
-            }))
-        } else {
-            V12CommandOutcome::ok(json!({
-                "connection_id": format!("conn-{conn_n}"),
-                "user_origin_allowed": true,
-            }))
-        }
-    }
 }
 
 fn handle_create_workspace(
@@ -407,6 +457,30 @@ fn handle_new_conversation_tab(
     meta: &Arc<Mutex<V12Meta>>,
     msg: &Value,
 ) -> V12CommandOutcome {
+    let mut_key = match (
+        msg.get("origin").and_then(Value::as_str),
+        msg.get("mutation_id").and_then(Value::as_str),
+    ) {
+        (Some(o), Some(m)) if !o.is_empty() && !m.is_empty() => Some(format!("{o}\0{m}")),
+        _ => None,
+    };
+    if let Some(ref key) = mut_key {
+        let existing = meta
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .conversation_tab_keys
+            .get(key)
+            .copied();
+        if let Some(surf_h) = existing
+            && crate::compat_v12::helpers::find_tab_by_handle(rt, surf_h).is_some()
+        {
+            return V12CommandOutcome::ok(json!({
+                "surface": surf_h,
+                "tab_resource_id": format!("tab_{surf_h}"),
+                "replayed": true,
+            }));
+        }
+    }
     let mut pane_id = match resolve_or_create_target_pane(rt, meta, msg) {
         Ok(p) => p,
         Err(e) => return V12CommandOutcome::err("not_found", e),
@@ -461,9 +535,14 @@ fn handle_new_conversation_tab(
             conv_ref.insert(field.into(), v.clone());
         }
     }
-    if !conv_ref.is_empty() {
+    if !conv_ref.is_empty() || mut_key.is_some() {
         let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        m.conversation_refs.insert(surf_h, Value::Object(conv_ref));
+        if !conv_ref.is_empty() {
+            m.conversation_refs.insert(surf_h, Value::Object(conv_ref));
+        }
+        if let Some(key) = mut_key {
+            m.conversation_tab_keys.insert(key, surf_h);
+        }
         m.persist_meta();
     }
     V12CommandOutcome::ok_mutating(json!({

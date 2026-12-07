@@ -1,4 +1,5 @@
 use cmuxd_agent::AgentEngine;
+use cmuxd_conversations::{ClientHelloAuth, ClientRegistry, ConversationManager};
 use cmuxd_kernel::{
     DurableKernelStore, EventLog, KernelCommand, KernelError, KernelState, ReplaySlice, SeqIdGen,
     SystemClock,
@@ -22,6 +23,9 @@ pub struct DaemonRuntime {
     pub kernel: Mutex<KernelStore>,
     pub terminals: TerminalManager,
     pub agents: AgentEngine,
+    pub conversations: ConversationManager,
+    pub frontend_auth: ClientHelloAuth,
+    pub clients: ClientRegistry,
     pub event_tx: broadcast::Sender<EventRecord>,
     pub socket_path: PathBuf,
     pub state_dir: Option<PathBuf>,
@@ -56,6 +60,9 @@ impl DaemonRuntime {
         let terminals = TerminalManager::default();
         terminals.seed_counter(ids.terminal.saturating_add(1));
         let agents = AgentEngine::open(state_dir)?;
+        let conversations = ConversationManager::open(state_dir);
+        let frontend_auth = ClientHelloAuth::default();
+        let clients = ClientRegistry::default();
         let (event_tx, _) = broadcast::channel(1024);
         let generation = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -72,6 +79,9 @@ impl DaemonRuntime {
             }),
             terminals,
             agents,
+            conversations,
+            frontend_auth,
+            clients,
             event_tx,
             socket_path,
             state_dir: state_dir.map(Path::to_path_buf),
@@ -150,6 +160,7 @@ impl DaemonRuntime {
             }
         }
         let _ = self.agents.compact_store();
+        self.conversations.flush();
     }
 
     pub fn uptime_ms(&self) -> u64 {

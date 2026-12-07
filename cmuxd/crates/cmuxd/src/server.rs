@@ -4,6 +4,7 @@ use crate::compat_v12::tree::V12Meta;
 use crate::handlers::build_router;
 use crate::noise_server::{BoundNoiseListener, NoiseServerConfig};
 use crate::runtime::DaemonRuntime;
+use cmuxd_conversations::FrontendKey;
 use cmuxd_net::{LocalServer, NetError, default_local_endpoint};
 use cmuxd_proto::ClientId;
 use cmuxd_rpc::{RpcContext, RpcRouter};
@@ -20,6 +21,7 @@ pub struct DaemonConfig {
     pub session_name: String,
     pub exit_with_pid: Option<u32>,
     pub noise: Option<NoiseServerConfig>,
+    pub install_key: Option<FrontendKey>,
 }
 
 impl Default for DaemonConfig {
@@ -30,6 +32,7 @@ impl Default for DaemonConfig {
             session_name: "cmux-app".to_string(),
             exit_with_pid: None,
             noise: None,
+            install_key: None,
         }
     }
 }
@@ -56,6 +59,9 @@ impl DaemonServer {
             config.state_dir.as_deref(),
             config.session_name,
         )?);
+        if let Some(key) = config.install_key {
+            runtime.frontend_auth.set_install_key(key);
+        }
         let router = build_router(Arc::clone(&runtime));
         let v12_meta = Arc::new(Mutex::new(V12Meta::new(config.state_dir)));
         let _ = flush_launch_snapshot_now(&runtime, &v12_meta);

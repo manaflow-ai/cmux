@@ -6,6 +6,7 @@ members = [
     "crates/cmuxd-kernel",
     "crates/cmuxd-term",
     "crates/cmuxd-agent",
+    "crates/cmuxd-conversations",
     "crates/cmuxd-net",
     "crates/cmuxd",
     "crates/cmuxd-cli",
@@ -35,6 +36,7 @@ cmuxd-rpc = { path = "crates/cmuxd-rpc" }
 cmuxd-kernel = { path = "crates/cmuxd-kernel" }
 cmuxd-term = { path = "crates/cmuxd-term" }
 cmuxd-agent = { path = "crates/cmuxd-agent" }
+cmuxd-conversations = { path = "crates/cmuxd-conversations" }
 cmuxd-net = { path = "crates/cmuxd-net" }
 
 [profile.ci-dev]
