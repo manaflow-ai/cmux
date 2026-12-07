@@ -139,7 +139,13 @@ def check_workflow(failures: list[str]) -> None:
     # git refuses the runner-owned workspace unless it is marked safe first, and the client then fetched from
     # GitHub per suite and sent nothing when GitHub refused (base run 47558305845).
     import yaml
-    steps = yaml.safe_load(wf)["jobs"]["swift-linux-packages"]["steps"]
+    jobs = yaml.safe_load(wf)["jobs"]
+    docker_fallback = "|| fromJSON('[\"cmux-linux\",\"cmux-has-docker\"]') }}"
+    for job_id in ("swift-linux-packages", "linux-targets"):
+        job = jobs[job_id]
+        if job.get("container") and not job["runs-on"].endswith(docker_fallback):
+            failures.append(f"{WORKFLOW.name}: {job_id} must require Docker on its owned runner fallback")
+    steps = jobs["swift-linux-packages"]["steps"]
     fleet = next((st.get("run", "") for st in steps if st.get("id") == "fleet-suites"), "")
     safe, client = fleet.find('safe.directory "$GITHUB_WORKSPACE"'), fleet.find("ci-client.py\" run")
     if safe < 0 or client < 0 or safe > client:
