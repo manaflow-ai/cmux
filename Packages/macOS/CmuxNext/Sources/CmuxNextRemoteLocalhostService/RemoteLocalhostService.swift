@@ -363,12 +363,12 @@ public final class RemoteLocalhostService {
         }
     }
 
-    /// The tab with durable id `id` on any machine.
+    /// The tab with durable id `id` on any machine: one index lookup per machine (`DaemonStore.tab(id:)`). Every
+    /// browser chrome asks this for its omnibar chip on each render; a walk of every workspace's tab lists made each
+    /// chrome track every tab array and visit the session on each page-state tick.
     public func tab(id: String) -> TabModel? {
         for daemon in machines.daemons {
-            if let tab = daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).first(where: { $0.id == id }) {
-                return tab
-            }
+            if let tab = daemon.store.tab(id: id) { return tab }
         }
         return nil
     }

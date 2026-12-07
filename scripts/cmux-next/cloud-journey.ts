@@ -7138,6 +7138,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const signIn = argValue("--sign-in", argv) ?? "password";
   if (signIn !== "password" && signIn !== "oidc") throw new Error(`--sign-in ${signIn}: password or oidc`);
   const freshAccount = argv.includes("--fresh-account");
+  /** --team-idle-policy on: with --idle-pause, a team whose cloud.idlePause is off gets it on (the run's own test team). */
+  const teamIdlePolicyOn = argValue("--team-idle-policy", argv) === "on";
   // --first-run: the first-run receipts leg after the first exec (cloud-journey-first-run.ts).
   const firstRun = argv.includes("--first-run");
   if (freshAccount && signIn !== "password") throw new Error("--fresh-account signs up and in with a password: drop --sign-in oidc");
@@ -9909,7 +9911,20 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         // A fresh team starts with it on (cmux#51850, Leo 2026-11-23: "well, if this is the whole point of the product,
         // then obviously, yes."): the journey never turns it on for a new team, so an off here is kink K8 back.
         if (freshAccount) throw new Error("a brand-new team's cloud.idlePause is off: new teams should start with it on (K8, cmux#51850)");
-        throw new Error("team policy cloud.idlePause is off for this team (a team made before new teams started with it on): turn it on for this team or run --fresh-account");
+        // --team-idle-policy on: the run's own test team, made before new teams started with it on, is set as a new
+        // person's team is (cmux#51850). Prod idle_pause dispatch 47774458060 (2026-12-07) went red here on the agent's
+        // team, so no pause or resume row was timed. Without the flag any other team's policy is left alone.
+        if (teamIdlePolicyOn && typeof got?.policy?.version === "number") {
+          await api.op("team.policy.update", {
+            changes: [{ key: "cloud.idlePause", value: { value: true, mode: "default" } }],
+            expected_version: got.policy.version,
+            reason: "cloud journey --team-idle-policy on: the test team set as a new team starts",
+          }, `${tag}-idle-policy`);
+          const after = await api.read("team.policy.get", {});
+          if (after?.policy?.values?.["cloud.idlePause"]?.value !== true) throw new Error("team.policy.update answered, but cloud.idlePause still reads off");
+          return { value: true, detail: `cloud.idlePause was off; turned on for this test team (--team-idle-policy on, version ${got.policy.version} -> ${after.policy.version})` };
+        }
+        throw new Error("team policy cloud.idlePause is off for this team (a team made before new teams started with it on): turn it on for this team, pass --team-idle-policy on, or run --fresh-account");
       }).catch(() => false);
       // The port of the model stub this walk stopped for the wait (modelStubStop), started again with the next message.
       let stubPort = 0;
