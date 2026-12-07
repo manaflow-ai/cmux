@@ -636,9 +636,7 @@ def hangs_read(run):
                      "frames": [str(f) for f in (r.get("frames") or [])[:HANG_FRAMES]]} for r in top]}
 
 
-# Prefixes: "detach" and "attach" keep the counts and the main-thread ms of those calls (detach_ms, attach_ms,
-# manaflow-ai/cmux#68314), which split a browser drag's first frame into detach, attach and fence join (instant-splits).
-CEF_FIELDS = ("fence", "commit", "detach", "attach", "geometry_posts", "hosted_pages")
+CEF_FIELDS = ("fence", "commit", "detaches", "attaches", "geometry_posts", "hosted_pages")
 
 
 def cef_tracker(run):
