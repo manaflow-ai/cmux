@@ -40,7 +40,7 @@ fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
         ("tab", 15),
         ("pane", 7),
         ("cloudMachine", 11),
-        ("agentChat", 4),
+        ("agentChat", 3),
         // sidebarSection: six everyday rows plus Customize Sidebar…, the one row its layout
         // tweaks became (Wave 0, Cut 4).
         ("sidebarSection", 7),
@@ -193,11 +193,13 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
         "agentPaneZoomIn",
         "agentChat.copyIdentifier",
         "agentPane.toggleInspector",
+        // The agent pane's native menu has its own Point at Element row; the catalog's made two.
+        "agentPane.togglePointerInspector",
     ] {
         assert!(!chat.contains(&gone), "agentChat still shows {gone}");
         assert!(find(gone).is_some(), "{gone} deleted from catalog");
     }
-    for kept in ["palette.forkAgentConversation", "find", "agentPane.togglePointerInspector"] {
+    for kept in ["palette.forkAgentConversation", "find"] {
         assert!(chat.contains(&kept), "agentChat missing {kept}");
     }
 
