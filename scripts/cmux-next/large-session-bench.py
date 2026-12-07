@@ -149,8 +149,11 @@ def verdict(report: dict) -> tuple[str, int, list[str]]:
         agents = arm.get("agents") or {}
         if (agents.get("wanted") or 0) > 0 and (agents.get("chats") or 0) < agents["wanted"] / 2:
             blind.append(f"{name}: only {agents.get('chats') or 0} of {agents['wanted']} mock Codex chats were made")
-        if agents.get("wanted") and agents.get("seen_max", 0) and len(agents.get("died") or []) > agents["seen_max"] / 2:
-            blind.append(f"{name}: {len(agents['died'])} of {agents['seen_max']} mock agent processes died mid-run")
+        # A mock chat's process that ended is reported (`agents.died`, a warning): acpmux also stops an idle chat's
+        # process, so the load is judged by the turns that ran while it was measured, not by the processes left.
+        turns = (arm.get("churn") or {}).get("turns") or {}
+        if (agents.get("chats") or 0) > 0 and "turns" in turns and not (turns.get("turns") or 0):
+            blind.append(f"{name}: no mock chat finished a turn during the churn ({turns})")
     if blind:
         return "blind", 2, blind
     rows = count_rows(small.get("actions") or {}, large.get("actions") or {})

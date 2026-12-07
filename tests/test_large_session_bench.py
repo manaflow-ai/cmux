@@ -41,11 +41,14 @@ class Verdict(unittest.TestCase):
         rows = bench.count_rows({"new_tab": {"counts": {"rows_made": 10}}}, {"new_tab": {"counts": {"rows_made": 37}}})
         self.assertFalse(rows[0]["ok"])
 
-    def test_dead_agents_are_blind_never_a_pass(self):
+    def test_no_finished_turn_is_blind_never_a_pass(self):
         large = arm(workspaces=1500, wanted=1500, died=range(60), seen_max=100)
+        large["churn"] = {"turns": {"turns": 0, "failed": 12}}
         name, code, reasons = bench.verdict({"arms": {"small": arm(), "large": large}})
         self.assertEqual((name, code), ("blind", 2))
-        self.assertIn("60 of 100 mock agent processes died", reasons[0])
+        self.assertIn("no mock chat finished a turn", reasons[0])
+        large["churn"] = {"turns": {"turns": 40, "failed": 0}}
+        self.assertNotEqual(bench.verdict({"arms": {"small": arm(), "large": large}})[0], "blind")
 
     def test_no_mock_chats_is_blind(self):
         name, _, reasons = bench.verdict({"arms": {"small": arm(), "large": arm(chats=0)}})
