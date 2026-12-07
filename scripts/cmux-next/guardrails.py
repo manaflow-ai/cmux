@@ -2082,8 +2082,10 @@ def unguarded_plist_read(version: Version, index: int) -> tuple[bool, list[int]]
 
 
 # default-closure-await: `name: Type = { ... await ... }` in a parameter list (a `let` or `var` with a closure value is a
-# statement, not a default argument). One line: a default closure that awaits on a later line is not seen.
-DEFAULT_CLOSURE_AWAIT = r"^(?!\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:\w+\s+)*?(?:let|var)\b).*?\w\s*:\s*[^=]*=\s*\{[^{}]*\bawait\b"
+# statement, not a default argument, also one inside a closure argument of the same line). One line: a default closure
+# that awaits on a later line, or after a nested brace, is not seen.
+DEFAULT_CLOSURE_AWAIT = (r"^(?!\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:\w+\s+)*?(?:let|var)\b).*?(?<!let\s)(?<!var\s)\b\w+\s*:\s*"
+                         r"(?:(?!\b(?:let|var)\b)[^=;{])*=\s*\{[^{}]*\bawait\b")
 
 
 RULES = (
