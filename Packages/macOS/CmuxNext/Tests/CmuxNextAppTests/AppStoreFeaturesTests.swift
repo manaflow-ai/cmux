@@ -267,9 +267,10 @@ import Testing
     }
 
     /// Leo (2026-10-21): view toggles such as Expanded need no palette. Each density is a card
-    /// whose Get picks it and whose Remove goes back to Compact, and the sidebar's own menu
-    /// keeps every density visible (the row's ⋮ menu is trimmed, Leo 2026-10-23).
-    @Test func theSidebarDensityCardsPickADensityAndTheSidebarMenuOffersThem() async throws {
+    /// whose Get picks it and whose Remove goes back to Compact. The cards are the one way: the
+    /// sidebar's background menu dropped its settings toggles with #50116 (Leo 2026-11-22: pick one
+    /// option).
+    @Test func theSidebarDensityCardsPickADensityAndAreItsOneWay() async throws {
         let (settings, home) = try await Self.make()
         defer { try? FileManager.default.removeItem(at: home) }
         let bridge = SettingsAppFeatures(settings: { settings })
@@ -287,8 +288,8 @@ import Testing
 
         let catalog = ContextMenuCatalog.shared
         let ids = Set(catalog.referencedIDs(catalog.entries(for: .sidebarBackground)).map(\.rawValue))
-        #expect(ids.isSuperset(of: ["sidebar.density.compact", "sidebar.density.comfortable", "sidebar.density.expanded"]),
-                "the sidebar's menu offers the sidebar densities")
+        #expect(ids.isDisjoint(with: ["sidebar.density.compact", "sidebar.density.comfortable", "sidebar.density.expanded"]),
+                "the sidebar's background menu leaves the densities to their cards (#50116)")
     }
 
     /// Every sidebar item the tab lists is one the sidebar's side offers (the list comes from the

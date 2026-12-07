@@ -8,10 +8,16 @@
 //! second instead of after the copy (Leo, 2026-12-03: "it is taking 40+ seconds with nothing
 //! happening").
 //!
-//! Output: one JSON line, `{"ok":true,"takes":true,"env_lacking"?:[...],"total_ms"}`,
-//! `{"ok":true,"unasked":true,"total_ms"}` (a daemon older than the question: the move goes on
-//! and its own receive answers), or `{"ok":false,"error","error_code","side","total_ms"}`
+//! Output: one JSON line, `{"ok":true,"takes":true,"env_lacking"?:[...],"agent"?,"total_ms"}`,
+//! `{"ok":true,"unasked":true,"agent"?,"total_ms"}` (a daemon older than the question: the move
+//! goes on and its own receive answers), or `{"ok":false,"error","error_code","side","total_ms"}`
 //! (exit 1). Usage exits 64.
+//!
+//! `agent`: the agent the chat runs, as this Mac's acpmux reports it (its `_acpmux/info` family,
+//! else its harness). The app picks the login the move carries by it: a chat started from the CLI
+//! records no harness on its tab, and the app read that as Claude, so a Codex chat carried a
+//! Claude login the machine refused ("this credential does not serve this chat's agent",
+//! 2026-12-05).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -81,8 +87,23 @@ fn predates(error: &CallError) -> bool {
     matches!(error, CallError::Refused { code, .. } if code == "agent_transfer.bad_request")
 }
 
-/// Asks: the machine's capabilities, the chat's info from the source, then the machine.
-pub(super) fn ask(args: &Args) -> Result<Said, Refused> {
+/// Asks: the chat's info from the source, then the machine's capabilities and the machine. Also
+/// answers the chat's agent whenever the source told it, whatever the machine said.
+pub(super) fn ask(args: &Args) -> (Result<Said, Refused>, Option<String>) {
+    let info = source_info(&args.from, args.surface);
+    let agent = info.as_ref().ok().and_then(|info| agent(&info["info"]));
+    (verdict(args, info), agent)
+}
+
+/// The agent the chat's `_acpmux/info` names: its family, else its harness.
+pub(super) fn agent(info: &Value) -> Option<String> {
+    ["family", "harness"]
+        .iter()
+        .find_map(|key| info.get(*key).and_then(Value::as_str).filter(|value| !value.is_empty()))
+        .map(str::to_owned)
+}
+
+fn verdict(args: &Args, info: Result<Value, CallError>) -> Result<Said, Refused> {
     let mut target = Daemon::connect(&args.to).map_err(|e| refused("target", e))?;
     let identity =
         target.call("identify", json!({}), ASK_TIMEOUT).map_err(|e| refused("target", e))?;
@@ -91,7 +112,7 @@ pub(super) fn ask(args: &Args) -> Result<Said, Refused> {
     if !serves {
         return Ok(Said::Unasked);
     }
-    let info = match source_info(&args.from, args.surface) {
+    let info = match info {
         Ok(info) => info,
         Err(error) if predates(&error) => return Ok(Said::Unasked),
         Err(error) => return Err(refused("source", error)),
@@ -132,15 +153,19 @@ pub(super) fn run(args: &[String]) -> i32 {
         return 64;
     };
     let start = Instant::now();
-    let said = ask(&args);
+    let (said, agent) = ask(&args);
     let total_ms = start.elapsed().as_millis();
-    let (line, status) = line(said, total_ms);
+    let (line, status) = line(said, agent.as_deref(), total_ms);
     println!("{line}");
     status
 }
 
-pub(super) fn line(said: Result<Said, Refused>, total_ms: u128) -> (Value, i32) {
-    match said {
+pub(super) fn line(
+    said: Result<Said, Refused>,
+    agent: Option<&str>,
+    total_ms: u128,
+) -> (Value, i32) {
+    let (mut line, status) = match said {
         Ok(Said::Takes { lacking }) => {
             let mut line = json!({"ok": true, "takes": true, "total_ms": total_ms});
             if !lacking.is_empty() {
@@ -154,7 +179,11 @@ pub(super) fn line(said: Result<Said, Refused>, total_ms: u128) -> (Value, i32) 
                    "total_ms": total_ms}),
             1,
         ),
+    };
+    if let Some(agent) = agent.filter(|_| status == 0) {
+        line.set("agent", json!(agent));
     }
+    (line, status)
 }
 
 #[cfg(test)]

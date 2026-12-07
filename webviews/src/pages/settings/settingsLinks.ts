@@ -58,8 +58,9 @@ function connectionNamed(name: string): SettingsConnection | null {
 }
 
 /** Cards whose focus is their own id (not a row, card or connection): Settings > Menus picks its menu
- * by it (`?focus=tab`). */
-const BARE_FOCUS_CARDS: readonly string[] = ["contextMenus"];
+ * by it (`?focus=tab`), Projects & Setup its Cloud environment (`projects/<environment id>`, the composer's
+ * Cloud options > Environment variables > Open Projects & Setup). */
+const BARE_FOCUS_CARDS: readonly string[] = ["contextMenus", "cloudEnvironments"];
 
 function ownsBareFocus(category: string): boolean {
   if (!isCategory(category)) return false;

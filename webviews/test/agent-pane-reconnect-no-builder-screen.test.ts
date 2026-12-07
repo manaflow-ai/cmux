@@ -1,7 +1,7 @@
 // cmux-web-test-timeout: 300
 // l10n-allow-file: assertions on the English catalog's words.
 // A disconnect and reconnect never swaps a chat's screen for the builder new-chat screen ("What should
-// we build?", its project picker and the lists under it). Leo, 2026-11-22 14:14Z: "why teh fuck would a
+// we build?", its project picker and the lists under it). Leo, 2026-11-22 14:14Z: "why would a
 // disconnection make it show up... and we wanted the plain one didnt we? without the chatter intro".
 // The stand-in daemon holds its answers to the reconnect's watch and attach (support/papercutChat.ts
 // `stall`) past the pane's reconnecting chip, then answers. Every painted frame from before the drop to

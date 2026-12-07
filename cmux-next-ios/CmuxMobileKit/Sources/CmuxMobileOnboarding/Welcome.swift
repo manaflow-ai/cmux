@@ -34,7 +34,10 @@ public struct LaunchMarkView: View {
 public struct WelcomeView: View {
     let auth: CmuxMobileAuthModel
     let initialEmail: String?
-    @State private var showsEmail = false
+    /// The email sheet is up. The root presents it (`emailSignInSheet(isPresented:auth:initialEmail:)`),
+    /// not Welcome: a code that signs in removes Welcome, and a sheet whose presenter goes is torn
+    /// down in one frame, a cut from the code step to setup (T48).
+    @Binding private var showsEmail: Bool
     /// The intro has started (the scene is active).
     @State private var started: Bool
     /// The timeline runs while the intro plays. Only `runClock` writes it: a
@@ -50,8 +53,9 @@ public struct WelcomeView: View {
     /// `playsLaunchIntro`: the welcome replaces the launch screen (cold launch);
     /// false after sign-out, where the root crossfades it in, settled.
     /// `initialEmail` (DEBUG verification) opens the email sheet on the code step.
-    public init(auth: CmuxMobileAuthModel, playsLaunchIntro: Bool = true, initialEmail: String? = nil) {
+    public init(auth: CmuxMobileAuthModel, showsEmail: Binding<Bool>, playsLaunchIntro: Bool = true, initialEmail: String? = nil) {
         self.auth = auth
+        _showsEmail = showsEmail
         self.initialEmail = initialEmail
         // The intro's clock is per process: a Welcome rebuilt mid-intro picks
         // it up where it is instead of replaying or skipping to the end.
@@ -65,9 +69,6 @@ public struct WelcomeView: View {
     public var body: some View {
         TimelineView(.animation(paused: !animating)) { context in
             content(t: WelcomeIntroClock.shared.time(at: context.date))
-        }
-        .sheet(isPresented: $showsEmail) {
-            EmailSignInSheet(auth: auth, initialEmail: initialEmail)
         }
         .task(id: started) { await runClock() }
         // Leaving Welcome (signed in) ends the intro; a later sign-out shows it settled.
@@ -275,6 +276,19 @@ public struct WelcomeView: View {
     }()
 }
 
+extension View {
+    /// The email sign-in sheet, presented by the app's root so it outlives Welcome. When its code
+    /// signs in, the root swaps Welcome for setup (or Home) under it and turns `isPresented` false:
+    /// the sheet slides down over the next screen, one motion. Presented by Welcome, the sheet went
+    /// with it in one frame, a cut from the code step to setup (T48). `onDismiss`: its dismissal ended.
+    public func emailSignInSheet(isPresented: Binding<Bool>, auth: CmuxMobileAuthModel, initialEmail: String?,
+                                 onDismiss: @escaping () -> Void = {}) -> some View {
+        sheet(isPresented: isPresented, onDismiss: onDismiss) {
+            EmailSignInSheet(auth: auth, initialEmail: initialEmail)
+        }
+    }
+}
+
 /// When this process's welcome intro started (it plays once per cold launch).
 /// It advances with rendered frames, each step capped at 1/30 s, so a stalled
 /// main thread (first launch, font loading) pauses the intro instead of
@@ -388,7 +402,7 @@ private struct ProviderButton<Icon: View>: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 ZStack {
                     icon().opacity(isBusy ? 0 : 1)
-                    if isBusy { CmuxSpinner(tint: isPrimary ? theme.colors.neutralOnAccent.color : theme.colors.label.color) }
+                    if isBusy { CmuxSpinner(tint: isPrimary ? theme.colors.neutralOnAccent.color : theme.colors.label.color, role: .button) }
                 }
                 .frame(width: min(iconSlot, 30), height: min(iconSlot, 30))
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + lift }

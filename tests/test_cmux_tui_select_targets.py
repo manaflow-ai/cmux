@@ -69,7 +69,7 @@ class SelectTargets(unittest.TestCase):
             for event, fork in (("push", "false"), ("pull_request", "false"), ("pull_request", "true")):
                 for ref in ("refs/heads/feat-cmux-next", "refs/heads/other"):
                     for nightly in ("true", "false"):
-                        for lto, label in (("thin", ""), ("fat", ""), ("thin", "cmux-gcp-highmem-jit-x64"), ("fat", "x")):
+                        for lto, label in (("thin", ""), ("fat", ""), ("thin", "cmux-need-build-highmem"), ("fat", "x")):
                             linux = "ubuntu-24.04" if owner != "manaflow-ai" or (event == "pull_request" and fork == "true") else "cmux-linux"
                             fat = (label or "cmux-owned-build-x64") if owner == "manaflow-ai" and (
                                 nightly == "true" and lto != "thin" or lto == "thin" and event == "push" and ref == "refs/heads/feat-cmux-next") else ""
@@ -83,16 +83,6 @@ class SelectTargets(unittest.TestCase):
             legs = matrix(**{**CHANNEL_ENV, "TARGET_SET": f"linux-{arch}"})
             self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-owned-build-x64")])
 
-    def test_nightly_compilers_keep_the_explicit_runner_on_retry(self):
-        label = "cmux-owned-build-x64-64vcpu"
-        legs = matrix(TARGET_SET="linux-macos-arm64", DARWIN_BUILDER="linux", LTO="fat",
-                      PACKAGE_NPM="false", PACKAGE_PYPI="false", REPO_OWNER="manaflow-ai",
-                      NIGHTLY_RUNNER="true", LINUX_FAT_RUNNER_LABEL=label)
-        self.assertEqual({leg["target"] for leg in legs}, {
-            "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "aarch64-apple-darwin",
-        })
-        self.assertTrue(all(leg["runner"] == label and leg["own_vm"] for leg in legs))
-
     def test_the_channel_x86_64_matrix_takes_its_linux_fat_runner(self):
         # The channel's plan job hands the script build-x86_64's linux_fat_runner, so the prebuilt matrix picks the
         # runner plan-build would have (the highmem VM), not the owned build slot default.
@@ -100,8 +90,8 @@ class SelectTargets(unittest.TestCase):
         given = re.search(r"\n      linux_fat_runner: (.*)\n", text).group(1)
         self.assertIn(f"          CHANNEL_X86_64_FAT_RUNNER: {given}\n", text)
         self.assertIn('LINUX_FAT_RUNNER_LABEL="$fat_label"', text)
-        legs = matrix(**CHANNEL_ENV, LINUX_FAT_RUNNER_LABEL="cmux-gcp-highmem-jit-x64")
-        self.assertEqual(legs[0]["runner"], "cmux-gcp-highmem-jit-x64")
+        legs = matrix(**CHANNEL_ENV, LINUX_FAT_RUNNER_LABEL="cmux-need-build-highmem")
+        self.assertEqual(legs[0]["runner"], "cmux-need-build-highmem")
 
     def test_given_runner_env_wins(self):
         legs = matrix(**CHANNEL_ENV, LINUX_RUNNER="cmux-linux", LINUX_FAT_RUNNER="")

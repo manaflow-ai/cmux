@@ -30,6 +30,10 @@ path = "tests/test_advisory_job_names.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_agent_bridge_contract_ops.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_agent_scan_guard.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Guards that agent hooks refuse find/rg/du walks of ~, / and the worktree farm (cmux#74402). Run it yourself: python3 tests/test_agent_scan_guard.py"
@@ -66,6 +70,10 @@ lane = "linux-guard"
 path = "tests/test_asc_subscription_records.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_asc_subscription_records.py"
+
+[[test]]
+path = "tests/test_ask_golden_tree.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_attachment_caps_guard.py"
@@ -213,6 +221,10 @@ lane = "manual"
 reason = "Shell-script unit test (no app, no network): run it with python3 -I before a change to merge-cef-universal.sh, build-cef-shim.sh or embed-cef.sh; no CI job runs it (kept manual under the 2026-10-23 no-new-CI rule, since lifted)."
 
 [[test]]
+path = "tests/test_cef_sandbox_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_checks_pr_gate.py"
 lane = "linux-guard"
 
@@ -236,10 +248,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_classic_frozen_guard.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cleanup_stale_runs.py"
 lane = "linux-guard"
 
 [[test]]
@@ -371,6 +379,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_fast_gates_sparse_covers_check_inputs.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_fast_tier_cargo_replay.py"
+lane = "manual"
+reason = "No workflow step runs this focused receipt regression test. Run python3 tests/test_fast_tier_cargo_replay.py after changing the cargo replay helper or its reuse steps."
 
 [[test]]
 path = "tests/test_feat_ci_guard_group.py"
@@ -585,6 +598,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_job_reuse.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_kit_sessions_patient_liveness.py"
 lane = "linux-guard"
 
 [[test]]
@@ -843,6 +860,14 @@ path = "tests/test_next_line.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_no_new_fixed_tmp_cmux_paths.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_no_phone_only_refusals.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_no_playwright_on_macs.py"
 lane = "manual"
 reason = "Kept manual under Lawrence's 2026-10-23 no-new-CI rule, since lifted: the author runs it, python3 -m unittest tests/test_no_playwright_on_macs.py; it needs only bash and a fake uname."
@@ -854,6 +879,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_normalize_pbxproj.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_notary_log_retry.py"
+lane = "manual"
+reason = "Drives notary_log_retry in scripts/ci/lib/notary-wait-recover.sh with a fake xcrun; run python3 tests/test_notary_log_retry.py yourself after changing it (under 1 s, no Mac)."
 
 [[test]]
 path = "tests/test_notary_submit_retry.py"
@@ -1034,6 +1064,10 @@ path = "tests/test_python_http_server_no_lookup.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_python_reads_base_narrowing.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_python_tests_reading_changes.py"
 lane = "linux-guard"
 
@@ -1210,6 +1244,10 @@ lane = "linux-guard"
 path = "tests/test_script_module_loads.py"
 lane = "manual"
 reason = "Kept manual under the 2026-10-23 no-new-CI rule, since lifted: run python3 tests/test_script_module_loads.py after a test loads a scripts/ module by path or imports a new one by name (static scan plus two subprocess import orders; needs pytest for the route pair)."
+
+[[test]]
+path = "tests/test_scripts_ci_moved_to_cmux_infra.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_scroll_measurement_metrics.py"
@@ -1435,8 +1473,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_testflight_build_checkers.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_testflight_build_checkers.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_tour_requirements.py"
