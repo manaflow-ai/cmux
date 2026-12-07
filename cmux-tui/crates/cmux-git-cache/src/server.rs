@@ -188,7 +188,14 @@ impl State {
         {
             cmux_egress::allow_named(host);
         }
+        // One connection per upstream request, as git itself makes, not every caller multiplexed on one HTTP/2
+        // connection: cosmic-gray 2026-12-07, 15 git callers shared one TCP connection to github.com, fetches through
+        // the cache stalled 60 s with no byte (3 of 6 died at about 90 s) while the same fetch straight to github.com
+        // took 10-19 s (3 of 3), and the log held 871 "upstream: error sending request" (a reset connection ends
+        // every stream on it). An upload-pack holds its stream for minutes while GitHub builds the pack, so one
+        // slow or reset stream stalled the rest.
         let http = cmux_egress::client_builder("cmux_git_cache::server")
+            .http1_only()
             .connect_timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::limited(5))
             .user_agent("git/cmux-git-cache")
