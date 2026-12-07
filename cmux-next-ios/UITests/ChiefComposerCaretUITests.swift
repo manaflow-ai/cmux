@@ -206,8 +206,24 @@ final class ChiefComposerCaretUITests: XCTestCase {
             run.tapLineStart(1, "the caret back at the start")
         }
 
-        // His second jump came after a word selected by a double tap, a tap after the first word,
-        // the space bar as a trackpad back to the start and 2.4 s still.
+        // His first jump came 2.6 s after a Return typed at the start (8.6 s), two letters typed
+        // and deleted, then a backspace that took the Return back (12.0 s): the field went from
+        // three lines to two with the caret at the start.
+        run.type("\n", "before his first jump: a Return at the start")
+        run.type("ff", "before his first jump: two letters on the new line")
+        run.delete(2, "before his first jump: the letters deleted")
+        run.delete(1, "before his first jump: the Return taken back (three lines to two)")
+        run.watch(2.6, "before his first jump: still")
+        run.tapLineStart(1, "his first jump: a tap on the caret")
+        run.watch(3, "after his first jump's tap")
+        run.holdOnCaret(0.8, "his first jump: a hold on the caret")
+        run.watch(3, "after his first jump's hold")
+
+        // His second jump came after the keyboard went down (the draft wrapped at the narrower
+        // field), a tap back in after the first word, a word selected by a double tap, the space
+        // bar as a trackpad back to the start and 2.4 s still.
+        run.dismissKeyboard("before his second jump: keyboard down")
+        run.tapAfterFirstWord("before his second jump: a tap after the first word brings the keyboard back")
         run.doubleTapLastWord("before his second jump: a double tap on the line's last word")
         run.tapAfterFirstWord("before his second jump: a tap after the first word")
         run.spaceBarTrackpad(by: -120, "before his second jump: the space bar back to the start")
