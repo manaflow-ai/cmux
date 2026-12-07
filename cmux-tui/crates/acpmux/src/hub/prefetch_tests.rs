@@ -119,8 +119,8 @@ fn skips_inline_executable_commands_and_keeps_file_references() {
         format!("{run}. Inspect `./src/tool`"),
         format!("{run} and @./src/tool"),
         format!("{run}. Read {run}"),
-        format!("`./src/input.txt src/input.txt` and ./src/tool"),
-        format!("``./src/tool src/input.txt``"),
+        "`./src/input.txt src/input.txt` and ./src/tool".to_string(),
+        "``./src/tool src/input.txt``".to_string(),
     ] {
         let p = planned(&prompt);
         assert_eq!(p.files.len(), 2, "{prompt}");
