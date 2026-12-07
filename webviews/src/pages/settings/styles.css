@@ -1262,6 +1262,40 @@ mark {
   width: var(--accounts-mark-width);
 }
 
+.accounts-service-icon-cmux,
+.accounts-avatar {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-space-8);
+  height: var(--ds-space-8);
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.accounts-avatar-photo {
+  background: transparent;
+}
+
+.accounts-avatar-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+.accounts-avatar-initials {
+  background: var(--accent);
+  color: var(--ds-color-on-accent);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
 .accounts-status {
   display: inline-flex;
   align-items: center;
