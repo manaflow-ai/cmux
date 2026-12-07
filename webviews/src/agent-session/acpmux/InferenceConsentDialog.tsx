@@ -15,6 +15,7 @@ export function InferenceConsentDialog({
   onClose,
   onAgreed,
   warn = false,
+  failed: failedBefore = false,
 }: {
   view: Extract<ConsentView, { show: true }>;
   port: ConsentPort;
@@ -25,11 +26,13 @@ export function InferenceConsentDialog({
   /** Settings' "Zero data retention" switch turned off: the same sheet as a warning, its buttons named for what
    *  each does ("Keep zero data retention", "Turn off and share data"), with the two modes' usage side by side. */
   warn?: boolean;
+  /** The agreement made in the app's dialog could not be recorded: the sheet opens saying so. */
+  failed?: boolean;
 }) {
   const t = useT();
   const notNow = useRef<HTMLButtonElement | null>(null);
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState(failedBefore);
   const agree = () => {
     if (pending) return;
     // The press's tickets are taken inside this handler, before any await (agreeToSharedData).
