@@ -303,6 +303,9 @@ public final class AcpmuxChatWindows {
         guard specs[id] != nil else { return }
         awaitingFull.remove(id)
         failed.insert(id)
+        // Its readers end now with no rows: when the retry's rows come they are told to ask again
+        // (``followAvailability(_:_:)``), as after `ready: false`, so No Results does not stay on screen.
+        notReady.insert(id)
         models[id]?.refused()
     }
 
