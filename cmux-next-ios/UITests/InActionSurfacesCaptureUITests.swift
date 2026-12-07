@@ -336,7 +336,19 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
             Scene(id: "ss-session-reconnecting-chip", args: ss, faults: found + "screenSharing.request=approved,screenSharing.stream=reconnecting",
                   reach: mbp, expectID: "screen.reconnecting", timeout: 30, hold: 1),
             Scene(id: "ss-session-failed", args: ss, faults: found + "screenSharing.request=approved,screenSharing.stream=failed",
-                  reach: mbp, expect: "Could not connect", timeout: 20),
+                  reach: { app in
+                      // The trackpad sheet would cover the failure card: Show Trackpad off first (this page's own setting).
+                      C.steps([
+                          {
+                              let toggle = app.switches["Show Trackpad"].firstMatch
+                              guard toggle.waitForExistence(timeout: 20) else { return "no Show Trackpad" }
+                              if (toggle.value as? String) == "1" { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+                              C.pause(0.5)
+                              return nil
+                          },
+                          { mbp(app) },
+                      ])
+                  }, expect: "Could not connect", timeout: 20),
             Scene(id: "ss-session-ended", args: ss, faults: found + "screenSharing.request=approved,screenSharing.stream=ended",
                   reach: mbp, expect: "Session ended", timeout: 20),
         ])
@@ -458,7 +470,7 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
             Scene(id: "banner-connecting", args: Self.list, faults: "live=on,link=hang", expect: "Connecting", timeout: 25),
             Scene(id: "banner-reconnecting", args: Self.list, faults: "live=on,link=drop", expect: "Reconnecting", timeout: 40),
             Scene(id: "banner-offline", args: Self.list, faults: "live=on,net=offline", expect: "Offline", timeout: 25),
-            Scene(id: "banner-connection-failed", args: Self.list, faults: "live=on,link=fail", expect: "Offline", timeout: 30),
+            Scene(id: "banner-connection-failed", args: Self.list, faults: "live=on,link=fail", expect: "Offline", timeout: 30, hold: 0),
             Scene(id: "banner-mac-offline", args: Self.list, faults: "live=on,link=fail,macs=offline", expect: "Offline", timeout: 30),
             // The Connected pill lives about 1.5 s: keep the last screenshots around the moment Reconnecting goes.
             Scene(id: "banner-connected", args: Self.list, faults: "live=on,link=flap", reach: { [unowned self] app in
