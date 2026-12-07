@@ -575,7 +575,7 @@ public final class AgentPaneView: NSView {
     public let renderRate: AgentPaneRenderRate
     /// The display's refresh rate when the pane has no window screen to ask
     /// (tests set it).
-    var displayFramesPerSecond: () -> Int = { NSScreen.main?.maximumFramesPerSecond ?? 60 }
+    var displayFramesPerSecond: () -> Int = { WindowlessScreen { $0.maximumFramesPerSecond }.value ?? 60 }
 
     /// The re-apply of the last rate change, while it runs.
     var rateReapply: Task<Void, Never>?
@@ -729,9 +729,9 @@ public final class AgentPaneView: NSView {
         themeFollower.rebind(); if superview != nil { applyTheme() }; redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
-        // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket
-        // hears whether anyone sees it (``AgentPaneFramePacer/parkedAway(_:)``).
-        transportPacer?.visibilityChanged()
+        // Parked or back in a pane, in the same window (no window move tells the probe or the page): the socket hears whether anyone sees it
+        // (``AgentPaneFramePacer/parkedAway(_:)``), Chromium whether it shows (a drawn-away chat must not stay hidden).
+        transportPacer?.visibilityChanged(); if let page { PageWebView.syncChromiumVisibility(in: page) }
         onNativeToolOwnerChange?()
     }
 
