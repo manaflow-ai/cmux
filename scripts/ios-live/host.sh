@@ -1287,6 +1287,26 @@ try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except OSError: sys.exit(0)
 sys.exit(1)' "$1"; }
 
+# hold_heal: the hold of a pair whose apps are gone builds the pair again at the tip, detached (pair-start), when nobody
+# holds it and no pair-up runs, once per tip: never at the base whose Mac build failed twice (failed_base, pair-up),
+# nor again at a tip this heal already tried (heal_base; a pair-up that ends well clears it). Before, only a failed_base
+# started a build, so a Mac app that vanished with none waited forever: a pair-up's retry clears mac-dd
+# (clear-stale-scheme-build-state.sh) under the running hold, and a pair-up cut short then, or one that fails before
+# its Mac build (its FFI build), sets no failed_base (cmux12s-mac-mini pair 1, 2026-12-06: "not built; waiting" from
+# 14:20Z for 10 h, with no holder).
+hold_heal() {
+  local failed tried holder tip
+  failed="$(state_get failed_base)"; tried="$(state_get heal_base)"
+  holder="$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)" || true
+  [[ -z "$holder" ]] && ! lock_busy "$drive_lock" || return 0
+  git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
+  tip="$(git -C "$src" rev-parse -q --verify "origin/$branch^{commit}" 2>/dev/null)" || true
+  [[ -n "$tip" && "$tip" != "$failed" && "$tip" != "$tried" ]] || return 0
+  echo "$(date -u +%FT%TZ) pair $pair: not built${failed:+ (failed at ${failed:0:12})}; building at the tip ${tip:0:12}"
+  state_set heal_base="$tip" >/dev/null
+  bash "$self" pair-start
+}
+
 # --- live patches that survive a relaunch ---------------------------------------------------------
 # A relaunched app runs the code as built: its engine ignores the dylibs already in its live folder.
 # Every `swift` patch is the whole change against the base, so the newest one is all there is to
@@ -2444,7 +2464,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
         die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
-    state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= \
+    state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= heal_base= \
       mac_build_ms=$(( $(now_ms) - t1 )) total_ms=$(( $(now_ms) - t0 )) >/dev/null
     bash "$self" pair-install
     cat "$root/state.json" ;;
@@ -2511,18 +2531,9 @@ PLIST
   _pair-hold)  # launchd's: one hold of the pair (cmux_next_pair_e2e.py --hold); it returns when the Mac app exits
     [[ -n "$pair" ]] || die "_pair-hold needs IOS_LIVE_PAIR"
     mac_app="$(state_get mac_app)"; bundle_id="$(state_get bundle_id)"; app="$(state_get app)"
-    if [[ ! -d "$mac_app" || ! -d "$app" ]]; then
-      # Heal: a pair whose last build failed is built again at the tip once the tip moves past the base that failed,
-      # with no holder and no build running, so a broken tip does not leave it down until someone runs `pair setup`.
-      failed="$(state_get failed_base)"; holder="$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)"
-      if [[ -n "$failed" && -z "$holder" ]] && ! lock_busy "$drive_lock"; then
-        git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
-        tip="$(git -C "$src" rev-parse -q --verify "origin/$branch^{commit}" 2>/dev/null)"
-        if [[ -n "$tip" && "$tip" != "$failed" ]]; then
-          echo "$(date -u +%FT%TZ) pair $pair: not built (failed at ${failed:0:12}); building at the tip ${tip:0:12}"
-          bash "$self" pair-start
-        fi
-      fi
+    # Built means the bundle's Info.plist, not only its folder: a rebuild that stops mid-copy leaves the folder.
+    if [[ ! -f "$mac_app/Contents/Info.plist" || ! -d "$app" ]]; then
+      hold_heal  # with no holder and no build running, a pair-start at the tip (once per tip)
       echo "$(date -u +%FT%TZ) pair $pair: not built; waiting"; sleep 300; exit 1
     fi
     ensure_device
