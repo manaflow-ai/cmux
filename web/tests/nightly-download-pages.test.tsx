@@ -133,6 +133,9 @@ describe("nightly download pages", () => {
     const html = render(NextNightlyPage, "en");
     const files = [...new Set(html.match(/\/next\/[\w-]+\.webp/g) ?? [])];
     expect(files.length).toBeGreaterThan(10);
+    // The browser capture: a real Chromium tab beside a terminal.
+    expect(files).toContain("/next/browser-dark.webp");
+    expect(files).toContain("/next/browser-light.webp");
     for (const file of files) {
       expect(existsSync(new URL(`../public${file}`, import.meta.url))).toBe(true);
     }

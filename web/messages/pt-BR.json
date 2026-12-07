@@ -3646,8 +3646,8 @@
           "alt": "Colunas de terminal do Ghostty em uma faixa com rolagem lateral, com grupos de workspaces coloridos na barra lateral"
         },
         "browser": {
-          "caption": "Uma aba Chromium com suas extensões, ao lado do terminal.",
-          "alt": "Uma aba de navegador Chromium com o menu de extensões aberto ao lado de um terminal"
+          "caption": "Uma aba Chromium ao lado de um terminal, com o botão de extensões na barra de ferramentas.",
+          "alt": "Uma coluna com um terminal Ghostty ao lado de uma coluna com um navegador Chromium mostrando a documentação do Ghostty, com o botão de extensões e o selo de perfil na barra de ferramentas do navegador"
         },
         "screens": {
           "caption": "Várias telas em um espaço de trabalho, na barra de telas.",

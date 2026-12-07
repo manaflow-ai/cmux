@@ -5383,8 +5383,8 @@
           "alt": "Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar"
         },
         "browser": {
-          "caption": "A Chromium tab with its extensions, beside the terminal.",
-          "alt": "A Chromium browser tab with the extensions menu open next to a terminal"
+          "caption": "A Chromium tab beside a terminal, with the extensions button in its toolbar.",
+          "alt": "A Ghostty terminal column beside a Chromium browser column showing the Ghostty docs, with the extensions button and profile badge in the browser toolbar"
         },
         "screens": {
           "caption": "Several screens in one workspace, in the screen bar.",

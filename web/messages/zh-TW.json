@@ -3645,8 +3645,8 @@
           "alt": "可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組"
         },
         "browser": {
-          "caption": "帶有擴充功能的 Chromium 分頁，就在終端機旁邊。",
-          "alt": "終端機旁邊開啟擴充功能選單的 Chromium 瀏覽器分頁"
+          "caption": "Chromium 分頁與終端機並排，工具列上有擴充功能按鈕。",
+          "alt": "Ghostty 終端機欄與 Chromium 瀏覽器欄並排，瀏覽器欄顯示 Ghostty 文件，瀏覽器工具列上有擴充功能按鈕和設定檔徽章"
         },
         "screens": {
           "caption": "一個工作區中的多個畫面，顯示在畫面列。",

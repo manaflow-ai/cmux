@@ -3644,8 +3644,8 @@
           "alt": "Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları"
         },
         "browser": {
-          "caption": "Terminalin yanında, uzantılarıyla bir Chromium sekmesi.",
-          "alt": "Bir terminalin yanında uzantılar menüsü açık bir Chromium tarayıcı sekmesi"
+          "caption": "Bir terminalin yanında bir Chromium sekmesi; araç çubuğunda uzantılar düğmesi var.",
+          "alt": "Ghostty belgelerini gösteren bir Chromium tarayıcı sütununun yanında bir Ghostty terminal sütunu; tarayıcı araç çubuğunda uzantılar düğmesi ve profil rozeti var"
         },
         "screens": {
           "caption": "Tek çalışma alanında birden çok ekran, ekran çubuğunda.",

@@ -3646,8 +3646,8 @@
           "alt": "Kolumny terminala Ghostty w pasku przewijanym w bok oraz kolorowe grupy obszarów roboczych na pasku bocznym"
         },
         "browser": {
-          "caption": "Karta Chromium z rozszerzeniami, obok terminala.",
-          "alt": "Karta przeglądarki Chromium z otwartym menu rozszerzeń obok terminala"
+          "caption": "Karta Chromium obok terminala, z przyciskiem rozszerzeń na pasku narzędzi.",
+          "alt": "Kolumna z terminalem Ghostty obok kolumny z przeglądarką Chromium, w której otwarta jest dokumentacja Ghostty, z przyciskiem rozszerzeń i plakietką profilu na pasku narzędzi przeglądarki"
         },
         "screens": {
           "caption": "Kilka ekranów w jednej przestrzeni roboczej, na pasku ekranów.",

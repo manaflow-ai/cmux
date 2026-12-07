@@ -3648,8 +3648,8 @@
           "alt": "Colonnes de terminal Ghostty dans une bande qui défile horizontalement, avec des groupes d’espaces de travail colorés dans la barre latérale"
         },
         "browser": {
-          "caption": "Un onglet Chromium avec ses extensions, à côté du terminal.",
-          "alt": "Un onglet de navigateur Chromium avec le menu des extensions ouvert à côté d'un terminal"
+          "caption": "Un onglet Chromium à côté d'un terminal, avec le bouton des extensions dans sa barre d'outils.",
+          "alt": "Une colonne de terminal Ghostty à côté d'une colonne de navigateur Chromium affichant la documentation de Ghostty, avec le bouton des extensions et le badge de profil dans la barre d'outils du navigateur"
         },
         "screens": {
           "caption": "Plusieurs écrans dans un espace de travail, dans la barre d'écrans.",

@@ -3646,8 +3646,8 @@
           "alt": "Ghostty-Terminalspalten in einem seitlich scrollenden Streifen, mit farbigen Workspace-Gruppen in der Seitenleiste"
         },
         "browser": {
-          "caption": "Ein Chromium-Tab mit seinen Erweiterungen, neben dem Terminal.",
-          "alt": "Ein Chromium-Browser-Tab mit geöffnetem Erweiterungsmenü neben einem Terminal"
+          "caption": "Ein Chromium-Tab neben einem Terminal, mit der Erweiterungen-Schaltfläche in der Symbolleiste.",
+          "alt": "Eine Spalte mit einem Ghostty-Terminal neben einer Spalte mit einem Chromium-Browser, der die Ghostty-Dokumentation zeigt, mit der Erweiterungen-Schaltfläche und dem Profil-Badge in der Symbolleiste des Browsers"
         },
         "screens": {
           "caption": "Mehrere Screens in einem Workspace, in der Screen-Leiste.",

@@ -3646,8 +3646,8 @@
           "alt": "Ghostty kolone terminala u traci koja se pomiče bočno, s obojenim grupama radnih prostora u bočnoj traci"
         },
         "browser": {
-          "caption": "Chromium kartica s ekstenzijama, pored terminala.",
-          "alt": "Chromium kartica preglednika s otvorenim menijem ekstenzija pored terminala"
+          "caption": "Chromium kartica pored terminala, s dugmetom za ekstenzije u alatnoj traci.",
+          "alt": "Kolona s Ghostty terminalom pored kolone s Chromium preglednikom koji prikazuje Ghostty dokumentaciju, s dugmetom za ekstenzije i značkom profila u alatnoj traci preglednika"
         },
         "screens": {
           "caption": "Više ekrana u jednom radnom prostoru, u traci ekrana.",
