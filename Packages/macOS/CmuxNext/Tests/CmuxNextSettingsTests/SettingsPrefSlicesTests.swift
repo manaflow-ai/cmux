@@ -95,7 +95,7 @@ import Testing
         var nestedToken: SettingsPrefToken?
         let t1 = settings.prefs.onChange(\.browserShowBookmarksBar) { shown in
             // Reentrantly read another slice AND register a new callback while refresh() is delivering.
-            _ = settings.prefs.slice(\.agentCursor)
+            _ = settings.prefs.slice(\.browserShowAgentCursor)
             _ = settings.prefs.appliedSlice(\.browserShowBookmarksBar)
             if nestedToken == nil {
                 nestedToken = settings.prefs.onChange(\.browserShowBookmarksBar) { reentrantValues.append($0) }
