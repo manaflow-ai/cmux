@@ -239,11 +239,52 @@ const SEGMENT_KEY_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/
 const OWNER_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const ASCII_RE = /^[\x20-\x7e]+$/
-const REDOS_NESTED_QUANTIFIER_RE = /(\+|\*|\{\d+,?\d*\})[^)]*\)\s*(\+|\*|\?|\{\d+)/
 const REDOS_BACKREF_RE = /\\[1-9]/
 
+/** Rejects backreferences and any repeated group containing a quantifier or alternation (ReDoS guard). */
+const hasUnsafeRegex = (pattern: string): boolean => {
+  if (REDOS_BACKREF_RE.test(pattern)) return true
+  const stack: Array<{ hasRepeatableOrAlt: boolean }> = []
+  let inClass = false
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!
+    if (ch === "\\") {
+      i++
+      continue
+    }
+    if (ch === "[" && !inClass) {
+      inClass = true
+      continue
+    }
+    if (ch === "]" && inClass) {
+      inClass = false
+      continue
+    }
+    if (inClass) continue
+    if (ch === "(") {
+      stack.push({ hasRepeatableOrAlt: false })
+      continue
+    }
+    if (ch === ")") {
+      const group = stack.pop()
+      if (!group) continue
+      const next = pattern[i + 1]
+      const repeated = next === "+" || next === "*" || next === "{"
+      if (repeated && group.hasRepeatableOrAlt) return true
+      if (stack.length > 0 && (group.hasRepeatableOrAlt || repeated)) {
+        stack[stack.length - 1]!.hasRepeatableOrAlt = true
+      }
+      continue
+    }
+    if ((ch === "+" || ch === "*" || ch === "?" || ch === "{" || ch === "|") && stack.length > 0) {
+      stack[stack.length - 1]!.hasRepeatableOrAlt = true
+    }
+  }
+  return false
+}
+
 export const isAsciiString = (v: unknown, max: number): v is string =>
-  typeof v === "string" && v.length > 0 && v.length <= max && ASCII_RE.test(v)
+  typeof v === "string" && v.trim().length > 0 && v.length <= max && ASCII_RE.test(v)
 
 export const isValidFlagKey = (key: unknown): key is string =>
   typeof key === "string" && key.length <= 128 && FLAG_KEY_RE.test(key) && !NEGATION_RE.test(key)
@@ -298,7 +339,7 @@ export const validatePredicate = (p: unknown): string | null => {
   if (typeof rec.attr !== "string" || rec.attr.length === 0 || rec.attr.length > 128) return "predicate.attr must be a non-empty string"
   if (rec.op === "regex") {
     if (typeof rec.value !== "string" || rec.value.length === 0 || rec.value.length > 128) return "regex value must be a non-empty string <= 128 chars"
-    if (REDOS_NESTED_QUANTIFIER_RE.test(rec.value) || REDOS_BACKREF_RE.test(rec.value)) return "regex pattern rejected (nested quantifiers or backreferences are not allowed)"
+    if (hasUnsafeRegex(rec.value)) return "regex pattern rejected (nested quantifiers, repeated alternations, or backreferences are not allowed)"
     try {
       new RegExp(rec.value)
     } catch {

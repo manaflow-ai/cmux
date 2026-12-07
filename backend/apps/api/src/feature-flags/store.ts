@@ -675,18 +675,36 @@ export class MemoryFeatureFlagsStore implements FeatureFlagsStore {
 
 const snapshotCache = new Map<FlagEnv, { at: number; snapshot: CompiledSnapshot }>()
 const pendingSnapshots = new Map<FlagEnv, Promise<CompiledSnapshot | null>>()
+const cacheGen = new Map<FlagEnv, number>()
 let testStoreOverride: FeatureFlagsStore | null = null
+
+const bumpGen = (flagEnv?: FlagEnv) => {
+  if (flagEnv) {
+    cacheGen.set(flagEnv, (cacheGen.get(flagEnv) ?? 0) + 1)
+  } else {
+    for (const env of ["development", "staging", "production"] as const) {
+      cacheGen.set(env, (cacheGen.get(env) ?? 0) + 1)
+    }
+  }
+}
 
 /** Test hook: inject a MemoryFeatureFlagsStore and clear isolate cache. */
 export const setFeatureFlagsStoreForTest = (store: FeatureFlagsStore | null) => {
   testStoreOverride = store
   snapshotCache.clear()
   pendingSnapshots.clear()
+  bumpGen()
 }
 
 export const invalidateFlagSnapshotCache = (flagEnv?: FlagEnv) => {
-  if (flagEnv) snapshotCache.delete(flagEnv)
-  else snapshotCache.clear()
+  bumpGen(flagEnv)
+  if (flagEnv) {
+    snapshotCache.delete(flagEnv)
+    pendingSnapshots.delete(flagEnv)
+  } else {
+    snapshotCache.clear()
+    pendingSnapshots.clear()
+  }
 }
 
 export const storeFromEnv = (env: Env): FeatureFlagsStore | null => {
@@ -708,17 +726,23 @@ export const readCompiledSnapshot = async (
   }
   const store = storeFromEnv(env)
   if (!store) return null
-  const work = (async () => {
+  const startGen = cacheGen.get(flagEnv) ?? 0
+  let work!: Promise<CompiledSnapshot | null>
+  work = (async () => {
     try {
       const snapshot = await store.compileSnapshot(flagEnv)
-      if (!fresh) snapshotCache.set(flagEnv, { at: Date.now(), snapshot })
+      if (!fresh && (cacheGen.get(flagEnv) ?? 0) === startGen) {
+        snapshotCache.set(flagEnv, { at: Date.now(), snapshot })
+      }
       return snapshot
     } catch (err) {
       // Serve stale cached snapshot on transient DB outage when non-fresh.
       if (!fresh && existing) return existing.snapshot
       throw err
     } finally {
-      pendingSnapshots.delete(flagEnv)
+      if (!fresh && pendingSnapshots.get(flagEnv) === work) {
+        pendingSnapshots.delete(flagEnv)
+      }
     }
   })()
   if (!fresh) pendingSnapshots.set(flagEnv, work)

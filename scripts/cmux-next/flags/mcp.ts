@@ -282,7 +282,9 @@ export const callMcpTool = async (
       const key = reqStr(args, "key")
       const fromEnv = normalizeEnv(reqStr(args, "fromEnv"))
       const toEnv = normalizeEnv(reqStr(args, "toEnv"))
+      if (fromEnv === toEnv) throw new Error(`fromEnv and toEnv must be different environments (both resolved to '${fromEnv}')`)
       const reason = reqStr(args, "reason")
+      const clampReason = (suffix: string) => `${reason.slice(0, Math.max(1, 512 - suffix.length))}${suffix}`
       assertWritable(toEnv)
       const srcClient = new FlagsClient({ env: fromEnv, origin: deps.origin, token: deps.token, actorKind: "mcp", fetcher: deps.fetcher })
       const dstClient = new FlagsClient({ env: toEnv, origin: deps.origin, token: deps.token, actorKind: "mcp", fetcher: deps.fetcher })
@@ -298,7 +300,7 @@ export const callMcpTool = async (
           reviewBy: detail.flag.reviewBy,
           tags: detail.flag.tags,
           defaultValue: detail.flag.defaultValue,
-          reason: `${reason} (ensure flag exists for promote from ${fromEnv})`
+          reason: clampReason(` (ensure flag exists for promote from ${fromEnv})`)
         })
       } catch (e) {
         if (!String(e).includes("409")) throw e
@@ -312,7 +314,7 @@ export const callMcpTool = async (
         fallthrough: srcCfg.fallthrough,
         prerequisites: srcCfg.prerequisites,
         schedule: srcCfg.schedule,
-        reason: `${reason} (promoted from ${fromEnv} rev ${srcCfg.revision})`
+        reason: clampReason(` (promoted from ${fromEnv} rev ${srcCfg.revision})`)
       })
     }
     case "flags_segment_list":
@@ -376,16 +378,24 @@ if (import.meta.main) {
   rl.on("line", async (line) => {
     const trimmed = line.trim()
     if (!trimmed) return
+    let parsed: unknown
     try {
-      const parsed = JSON.parse(trimmed) as unknown
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } })}\n`)
-        return
-      }
-      const reply = await handleJsonRpc(parsed as Record<string, unknown>)
-      if (reply) process.stdout.write(`${JSON.stringify(reply)}\n`)
+      parsed = JSON.parse(trimmed) as unknown
     } catch {
       process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } })}\n`)
+      return
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } })}\n`)
+      return
+    }
+    const msg = parsed as Record<string, unknown>
+    try {
+      const reply = await handleJsonRpc(msg)
+      if (reply) process.stdout.write(`${JSON.stringify(reply)}\n`)
+    } catch (err) {
+      const id = Object.hasOwn(msg, "id") && msg.id !== undefined ? msg.id : null
+      process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: err instanceof Error ? err.message : "internal error" } })}\n`)
     }
   })
 }

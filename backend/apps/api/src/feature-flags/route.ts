@@ -74,9 +74,11 @@ const buildContextFromRequest = async (
   const verifiedEmail = principal?.email_verified === true && typeof principal.email === "string" && principal.email.trim().length > 0
     ? principal.email.trim()
     : undefined
-  const verifiedDomain = principal?.email_verified === true
-    ? (principal.email_domain ?? (verifiedEmail?.includes("@") ? verifiedEmail.split("@")[1]?.toLowerCase() : undefined))
-    : undefined
+  const verifiedDomain = principal?.kind === "install"
+    ? principal.email_domain
+    : principal?.email_verified === true
+      ? (principal.email_domain ?? (verifiedEmail?.includes("@") ? verifiedEmail.split("@")[1]?.toLowerCase() : undefined))
+      : undefined
   const cfCountry = optString((request as Request & { cf?: { country?: string } }).cf?.country, 8)?.toUpperCase()
   const installId = optString(raw.installId, 128)
   const rawDistinct = optString(raw.distinctId, 200)

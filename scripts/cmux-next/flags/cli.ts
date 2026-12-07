@@ -283,7 +283,9 @@ export const runCli = async (
     if (!key) throw new Error("usage: cmux-flags promote <key> --from <env> --to <env> --reason ...")
     const fromEnv = normalizeEnv(req(p, "from"))
     const toEnv = normalizeEnv(req(p, "to"))
+    if (fromEnv === toEnv) throw new Error(`--from and --to must be different environments (both resolved to '${fromEnv}')`)
     const reason = req(p, "reason")
+    const clampReason = (suffix: string) => `${reason.slice(0, Math.max(1, 512 - suffix.length))}${suffix}`
     // Each environment maps to its own PlanetScale branch (development / staging / main), so read
     // the authoritative config from `fromEnv`'s Worker and write it to `toEnv`'s Worker.
     const srcClient = new FlagsClient({ env: fromEnv, origin: opt(p, "from-origin"), token: opt(p, "token"), actor: opt(p, "actor"), actorKind: "cli", fetcher: deps.fetcher })
@@ -300,7 +302,7 @@ export const runCli = async (
         reviewBy: detail.flag.reviewBy,
         tags: detail.flag.tags,
         defaultValue: detail.flag.defaultValue,
-        reason: `${reason} (ensure flag exists for promote from ${fromEnv})`
+        reason: clampReason(` (ensure flag exists for promote from ${fromEnv})`)
       })
     } catch (e) {
       if (!String(e).includes("409")) throw e
@@ -314,7 +316,7 @@ export const runCli = async (
       fallthrough: srcCfg.fallthrough,
       prerequisites: srcCfg.prerequisites,
       schedule: srcCfg.schedule,
-      reason: `${reason} (promoted from ${fromEnv} rev ${srcCfg.revision})`
+      reason: clampReason(` (promoted from ${fromEnv} rev ${srcCfg.revision})`)
     })
     out(JSON.stringify(res, null, 2))
     return 0
