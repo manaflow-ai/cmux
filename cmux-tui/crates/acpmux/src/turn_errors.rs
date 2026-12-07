@@ -246,10 +246,20 @@ pub fn is_disk_full(error: &str) -> bool {
         || lower.contains("enospc")
 }
 
+/// Whether `error` says only that the agent's process went away mid-request: ACP's "agent
+/// process closed", or the Codex bridge's words for its app-server's exit
+/// (`codex_app_server::says_server_exited`). On 2026-12-06 a stray SIGTERM ended the app-server
+/// of about 200 working Codex chats on one Mac; each turn failed "codex app-server stopped: it
+/// exited", which was read as no cause at all, so none was continued and each chat sat
+/// disconnected until someone sent it a prompt, where any other harness's turn goes on.
+pub(crate) fn says_process_closed(error: &str) -> bool {
+    error.starts_with("agent process closed") || crate::codex_app_server::says_server_exited(error)
+}
+
 /// A process exit needs its stderr-enriched explanation; transport errors keep their raw cause.
 pub(crate) fn continuation_error<'a>(raw: Option<&'a str>, shown: &'a str) -> &'a str {
     match raw {
-        Some(raw) if !raw.starts_with("agent process closed") => raw,
+        Some(raw) if !says_process_closed(raw) => raw,
         _ => shown,
     }
 }
@@ -302,7 +312,7 @@ pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
     if is_usage_limit_error(raw) || is_usage_limit_error(shown) {
         return Some("rate_limit");
     }
-    if raw.starts_with("agent process closed") {
+    if says_process_closed(raw) {
         return transient_cause(shown).or(Some("agent_exited"));
     }
     transient_cause(raw).or_else(|| transient_cause(shown))
@@ -385,7 +395,7 @@ pub fn failure_cause(error: &str) -> &'static str {
     if is_refused_request(error) {
         return "refused_request";
     }
-    if error.starts_with("agent process closed") {
+    if says_process_closed(error) {
         return "agent_exited";
     }
     if says_connection_dropped(error) || is_transient_not_found(error) {
