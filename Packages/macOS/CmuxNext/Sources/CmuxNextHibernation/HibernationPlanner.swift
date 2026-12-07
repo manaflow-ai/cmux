@@ -5,12 +5,13 @@ import Foundation
 
 /// Which hidden pages hibernate now, and when to look again
 /// (plans/cmux-next/tab-lifecycle.md). Pure: the App feeds it facts and a
-/// clock reading; `BrowserHibernation` performs the result. The rules are Rust's, the one copy
+/// clock reading; `BrowserHibernation` performs the result. Nonisolated: the encode and FFI call
+/// never need the main actor. The rules are Rust's, the one copy
 /// (`cmux-tab-discard`, ops `tab_discard_*` over the app FFI): this side adds only the agent-opened split.
-package struct HibernationPlanner {
+nonisolated package struct HibernationPlanner {
     package init() {}
     /// One hidden page that could hibernate.
-    package struct Candidate: Hashable, Encodable {
+    nonisolated package struct Candidate: Hashable, Encodable {
         package var key: String
         /// Seconds since the page was last visible.
         package var hiddenFor: Double
@@ -64,7 +65,7 @@ package struct HibernationPlanner {
 
     /// How many pages one pass hibernates and how soon the next pass runs while more are due,
     /// so pages never all close at once (a page that wakes meanwhile drops out of the queue).
-    package struct Pace: Equatable {
+    nonisolated package struct Pace: Equatable {
         package var perPass: Int
         package var interval: Double
         /// Pages hidden less than this never go (the person just left them). Without pressure
@@ -85,7 +86,7 @@ package struct HibernationPlanner {
     }
 
     /// Why a page does not hibernate (reported by `debug.surfaces`).
-    package enum Exemption: String, Hashable {
+    nonisolated package enum Exemption: String, Hashable {
         case disabled, excluded, pinned, devTools = "devtools", capturing, unsupported
         /// Found by the probe right before hibernating.
         case audio, formInput = "form_input"
@@ -128,7 +129,7 @@ package struct HibernationPlanner {
         case keepsState = "keeps_state"
     }
 
-    package struct Plan: Equatable {
+    nonisolated package struct Plan: Equatable {
         /// Keys to hibernate now (after the probe).
         package var due: [String] = []
         /// Seconds until the next page reaches its deadline; nil when none will.
@@ -191,7 +192,7 @@ package struct HibernationPlanner {
     }
 
     /// A `tab_discard_*` request: the setting in Rust's snake_case shape, and what the op reads of the rest.
-    private struct Request: Encodable {
+    nonisolated private struct Request: Encodable {
         var setting: BrowserHibernationSetting
         var pressure: MemoryPressureLevel = .normal
         var candidates: [Candidate]?
@@ -224,13 +225,18 @@ package struct HibernationPlanner {
             try wire.encode(setting.includesPinnedTabs, forKey: .includesPinnedTabs)
             try wire.encode(setting.freezeSeconds, forKey: .freezeSeconds)  // null: never freeze
             try wire.encode(setting.discardsAutomatically, forKey: .discardsAutomatically)
-            try root.encode(pressure, forKey: .pressure)
+            let level = switch pressure {
+            case .normal: "normal"
+            case .warning: "warning"
+            case .critical: "critical"
+            }
+            try root.encode(level, forKey: .pressure)
             try root.encodeIfPresent(candidates, forKey: .candidates)
             try root.encodeIfPresent(candidate, forKey: .candidate)
         }
     }
 
-    private struct Reply: Decodable {
+    nonisolated private struct Reply: Decodable {
         var due: [String]
         var nextCheck: Double?
         var exemptions: [String: String]
@@ -238,8 +244,8 @@ package struct HibernationPlanner {
         var plan: Plan { Plan(due: due, nextCheck: nextCheck, exemptions: exemptions.compactMapValues(Exemption.init(rawValue:))) }
     }
 
-    private struct Seconds: Decodable { var seconds: Double? }
-    private struct Kept: Decodable { var exemption: String? }
+    nonisolated private struct Seconds: Decodable { var seconds: Double? }
+    nonisolated private struct Kept: Decodable { var exemption: String? }
 
     /// One `cmux_layout_reducer_json` call; nil when it fails (nothing hibernates, nothing freezes).
     private static func rust<T: Decodable>(_ operation: String, _ request: Request, as type: T.Type) -> T? {
