@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ProjectedEntry } from "@cloud-ts/protocol/ext/folder";
-import { ProjectionError, ProjectionSource } from "../packages/client/src/projection.ts";
+import { machineGitConfig, ProjectionError, ProjectionSource } from "../packages/client/src/projection.ts";
 import { git, tmp } from "./repo-fixture.ts";
 import { removeDir } from "./tmp.ts";
 
@@ -129,6 +129,8 @@ test("a folder of worktrees (where agents start, each making its own): every wor
     git(outside, "commit", "-qm", "first");
     git(outside, "remote", "add", "origin", remote);
     git(outside, "push", "-q", "origin", "main");
+    // A remote helper only this computer has (a git gate): the machine has no `git-remote-<vcs>`, and pushes without it.
+    git(outside, "config", "remote.origin.vcs", "nowhere-gate-76180");
     // The folder: a clone of its own, a worktree of that clone, and a worktree of the repository outside.
     const hq = join(dir, "hq");
     mkdirSync(hq);
@@ -154,6 +156,11 @@ test("a folder of worktrees (where agents start, each making its own): every wor
     }
     expect(new TextDecoder().decode(src.read("wt-outer/.git/HEAD", 0, 100))).toBe("ref: refs/heads/feature\n");
 
+    // The repository's config as the machine sees it: no helper of this computer's, the rest as it is.
+    const shownConfig = readFileSync(join(machine, "wt-outer", ".git", "config"), "utf8");
+    expect(shownConfig).not.toContain("nowhere-gate-76180");
+    expect(shownConfig).toContain(`url = ${remote}`);
+    expect(readFileSync(join(outside, ".git", "config"), "utf8")).toContain("vcs = nowhere-gate-76180");
     // On the machine: each worktree is on its branch, and an agent branches, commits and pushes from it.
     expect(git(join(machine, "wt-inner"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("inner");
     const work = join(machine, "wt-outer");
@@ -227,4 +234,10 @@ test("a directory named like a credential is served when git tracks files in it,
   } finally {
     removeDir(dir);
   }
+});
+
+test("a repository's config reaches the machine without a remote helper of this computer's", () => {
+  const text = '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/o/r.git\n\tvcs = ghgate\n[branch "vcs"]\n\tvcs = kept\n';
+  expect(machineGitConfig(text)).toBe('[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/o/r.git\n[branch "vcs"]\n\tvcs = kept\n');
+  expect(machineGitConfig('[remote "origin"]\n\turl = x\n')).toBeNull();
 });
