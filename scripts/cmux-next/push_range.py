@@ -790,7 +790,7 @@ def main() -> int:
     if errors:
         for error in errors:
             print(f"could not scope Swift typecheck: {error}", file=sys.stderr)
-        return 1
+        return 2  # this clone cannot bound the push; the hook defers to CI
     paths = set()
     for own in ranges:
         paths.update(swift_paths(repo, own))
