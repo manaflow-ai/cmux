@@ -236,16 +236,25 @@ def _golden_at_or_past(repo: str, sha: str) -> bool:
         return False
 
 
+# Seconds between the ref writes: five writes over 130 s.
+MOVE_WAITS = (10, 20, 40, 60)
+
+
 def move_golden(repo: str, sha: str) -> bool:
     """refs/golden/compile only ever moves forward: a late compile of an older commit leaves it alone.
 
     True when the ref is at sha (or already past it) once this returns; False when it is not, with an ::error
     annotation, so the caller fails the step and the recovery path runs. A write's HTTP error (a 504 on 12-06 left
     the ref behind for hours while the step stayed green) is never dropped: the ref is re-read after the write,
-    and a single further write is tried only when the re-read shows it did not move.
+    and a further write is tried only when the re-read shows it did not move. GitHub's 5xx comes in bursts
+    (12-07 05:10Z: a 502, then a 504 13 s later, and 517fad3d's green compile never moved the ref, so the tick
+    saw no golden commit above nightly-next and promoted nothing), so the writes are spread over about two
+    minutes (MOVE_WAITS) before the step fails.
     """
     ref = GOLDEN_REF.removeprefix("refs/")
-    for attempt in (1, 2):
+    for attempt in range(1, len(MOVE_WAITS) + 2):
+        if attempt > 1:
+            time.sleep(MOVE_WAITS[attempt - 2])
         state, current = read_golden(repo)
         if state == "error":
             wrote = False
@@ -268,8 +277,9 @@ def move_golden(repo: str, sha: str) -> bool:
             return True
         print(f"nightly_golden: attempt {attempt}: {GOLDEN_REF} did not move to {sha[:12]} (write ok: {wrote})",
               file=sys.stderr)
-    print(f"::error title=nightly golden ref not moved::{GOLDEN_REF} did not move to {sha} after the write and one "
-          "re-attempt; the promote still sees the older golden commit. Re-run this step.")
+    print(f"::error title=nightly golden ref not moved::{GOLDEN_REF} did not move to {sha} after "
+          f"{len(MOVE_WAITS) + 1} writes over {sum(MOVE_WAITS)} s; the promote still sees the older golden commit. "
+          "Re-run this step.")
     return False
 
 

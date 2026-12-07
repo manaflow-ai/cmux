@@ -37,7 +37,7 @@ pub const PROVIDER_SOCKET_FILE: &str = "browser-host-provider.sock";
 pub fn for_daemon(daemon_socket: &Path) -> PathBuf {
     use sha2::{Digest, Sha256};
     let digest = format!("{:x}", Sha256::digest(daemon_socket.as_os_str().as_encoded_bytes()));
-    let leaf = format!("bh-{}", &digest[..12]);
+    let leaf = format!("bh-{}", digest.get(..12).unwrap_or(&digest));
     let beside = daemon_socket.parent().unwrap_or_else(|| Path::new("/tmp")).join(&leaf);
     #[cfg(unix)]
     if !cmux_unix_socket::fits(&beside.join(PROVIDER_SOCKET_FILE)) {

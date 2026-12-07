@@ -7,13 +7,14 @@ import { cloudCatalogHost } from "../cloudV2Catalog";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
-import { settingsLink } from "../links";
+import { openAppLink, settingsLink } from "../links";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
 import { cloudOptionsFace, cloudSizeCompact, type CloudSnapshotRow } from "./cloudOptionsModel";
 import { useDefaultCloudSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
+import { EnvQuickSection } from "./EnvQuickSection";
 import { McpSection } from "./McpSection";
 import { setMcpSettingsOpener } from "./mcpSettingsOpener";
 import { SnapshotSection } from "./SnapshotSection";
@@ -22,6 +23,8 @@ import type { CloudOptionsPick, CloudOptionsState } from "./types";
 import "./cloudOptionsLock.css";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+/// Temporarily hidden until Settings exposes adding/managing MCP servers; keep McpSection and plumbing intact.
+const SHOW_MCP_SERVERS_SUBMENU: boolean = false;
 /// The Settings pages the app opens for the page by name (AgentPaneModel `settingsSections`), each with the
 /// `<scheme>://settings/<path>` the menu falls back to with no app.
 const SETTINGS_PATHS = {
@@ -85,13 +88,12 @@ export function CloudOptionsMenu({
   // The app's own Open Settings on the named page (`action.run` openSettings, on the person's click in the pane: a
   // pick in the popup panel counts too, AgentPaneView+Popup). A script-made `<scheme>://settings/…` link is only the
   // fallback for a page with no app (the gallery, the mock).
-  const openSettings = (section: SettingsSection) => {
+  // `environment`: Projects & Setup opens on that Cloud environment (the page's `?focus=<id>`).
+  const openSettings = (section: SettingsSection, environment?: string) => {
     setOpen(false);
-    call("action.run", { id: "openSettings", section }).catch(() => {
-      const link = document.createElement("a");
-      link.href = settingsLink(SETTINGS_PATHS[section]);
-      link.click();
-    });
+    call("action.run", { id: "openSettings", section, ...(environment ? { environment } : {}) }).catch(() =>
+      openAppLink(settingsLink(environment ? `${SETTINGS_PATHS[section]}/${environment}` : SETTINGS_PATHS[section])),
+    );
   };
   const openSettingsRef = useRef(openSettings);
   useEffect(() => {
@@ -100,6 +102,7 @@ export function CloudOptionsMenu({
 
   // The MCP section's "Manage" row: Settings > Integrations > Connections.
   useEffect(() => {
+    if (!SHOW_MCP_SERVERS_SUBMENU) return;
     setMcpSettingsOpener(() => openSettingsRef.current("connections"));
     return () => setMcpSettingsOpener(undefined);
   }, []);
@@ -206,21 +209,26 @@ export function CloudOptionsMenu({
               onOpenSettings={() => openSettings("cloud")}
             />
           </Submenu>
-          <MenuItem
-            className="acpmux-cloud-options-sub"
-            data-value="cloudOptions.env"
-            disabled={section.disabled}
-            onSelect={() => openSettings("projects")}
-          >
-            <SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />
-          </MenuItem>
           <Submenu
             className="acpmux-cloud-options-sub"
             popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
-            label={<SubmenuRowLabel icon="extension" label={t("cloudOptions.mcp.title")} />}
+            label={<SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />}
           >
-            <McpSection {...section} bare />
+            <EnvQuickSection
+              {...section}
+              call={call}
+              onOpenSetup={(environment) => openSettings("projects", environment)}
+            />
           </Submenu>
+          {SHOW_MCP_SERVERS_SUBMENU && (
+            <Submenu
+              className="acpmux-cloud-options-sub"
+              popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
+              label={<SubmenuRowLabel icon="extension" label={t("cloudOptions.mcp.title")} />}
+            >
+              <McpSection {...section} bare />
+            </Submenu>
+          )}
         </MenuPopup>
       </Menu>
     </span>

@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "f4ead2f49c7ebb45ab79cd1e419530a132a1764213440dce7e975dcb530f2097",
-      "size": 89494
+      "sha256": "0d023ddf4caf4a39fbaad30016bcc58381caf49f48a98b5814e6cd4186b58bf2",
+      "size": 89583
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -2392,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "d03638e8db0c907d7641e8d21ebc31c7af9e7af0e985b61e3e4d858f641ff41b",
+      "sha256": "e5d0f1e1f767d2b199aeb417775afdc79df3dc609596585ad373d11bcc435911",
       "size": 8753
     },
     {
@@ -3207,8 +3207,8 @@
     },
     {
       "path": "ShutdownDaemonRequest.java",
-      "sha256": "a52698d0550159d4fd71b76f2a30afc3e5f8d54ba8a52b1953d02eaaf27872f5",
-      "size": 5953
+      "sha256": "af9bc90f41aa17ae6cf95f2faf22672e8196b7ce8a6815dbe412def372189180",
+      "size": 6752
     },
     {
       "path": "ShutdownDaemonResult.java",
@@ -4002,7 +4002,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "c5f279ee3bf1e432c74e58694943730ecc2b9f608fcf8175500a1b22b1835129",
+  "ir_sha256": "7f6d9b6c0fae8f9423af1937831da6cf74843f587194c4165f9645e980746e77",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2
