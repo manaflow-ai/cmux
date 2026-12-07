@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -172,16 +174,18 @@ class MoveGoldenTest(unittest.TestCase):
                 mock.patch.object(golden.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
-        fetch, push = [c.args[0] for c in run.call_args_list]
-        # the shallow checkout learns the ref's commit first, so the push sends the difference, not the tree
-        self.assertEqual(fetch, ["git", "fetch", "--no-tags", "--depth=1", "https://github.com/o/r.git", self.A])
-        cmd, kw = push, run.call_args.kwargs
+        # one git call, the push: no fetch first (run 47938801110: a fetch killed at 90 s left .git/shallow.lock and
+        # every later fetch died on it), and push.negotiate keeps the depth-1 checkout from sending sha's whole tree
+        self.assertEqual(run.call_count, 1)
+        cmd, kw = run.call_args.args[0], run.call_args.kwargs
         self.assertEqual(cmd[:2], ["git", "push"])
         self.assertIn(f"--force-with-lease=refs/golden/compile:{self.A}", cmd)
         self.assertEqual(cmd[-2:], ["https://github.com/o/r.git", f"{self.B}:refs/golden/compile"])
         self.assertFalse(any("tok-secret" in part or part.startswith("+") for part in cmd))
-        self.assertEqual(kw["env"]["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader")
-        self.assertTrue(kw["env"]["GIT_CONFIG_VALUE_0"].startswith("AUTHORIZATION: basic "))
+        env = kw["env"]
+        config = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+        self.assertEqual(config.get("push.negotiate"), "true")
+        self.assertTrue(config["http.https://github.com/.extraheader"].startswith("AUTHORIZATION: basic "))
 
     def test_push_ref_fails_soft(self):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
@@ -195,11 +199,6 @@ class MoveGoldenTest(unittest.TestCase):
                 mock.patch.object(golden.subprocess, "run") as run:
             self.assertFalse(golden.push_ref("o/r", self.B, self.A))
             run.assert_not_called()
-        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
-                mock.patch.object(golden.subprocess, "run",
-                                  return_value=subprocess.CompletedProcess([], 128, "", "fatal: 503")) as run:
-            self.assertFalse(golden.push_ref("o/r", self.B, self.A))
-            self.assertEqual(run.call_count, 1)  # a failed fetch never pushes the whole tree
         with mock.patch.object(golden.subprocess, "run") as run:
             self.assertFalse(golden.push_ref("o/r", self.B, ""))
             run.assert_not_called()
@@ -209,6 +208,74 @@ class MoveGoldenTest(unittest.TestCase):
                 mock.patch.object(golden, "move_golden", return_value=False), \
                 mock.patch.object(golden, "alert", return_value=0):
             self.assertEqual(golden.record("o/r", self.B, "success", "", "https://run"), 1)
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class PushRefRealGitTest(unittest.TestCase):
+    """push_ref against a real bare repo, from a depth-1 checkout like the golden job's (run 47938801110)."""
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="golden-push-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        src = self.tmp / "src"
+        self.git("init", "-q", "-b", "main", str(src))
+        for k, v in (("user.email", "t@t"), ("user.name", "t")):
+            self.git("config", k, v, cwd=src)
+        (src / "d").mkdir()
+        for i in range(60):
+            (src / "d" / f"f{i}").write_text(f"{i}\n" * 200)
+        self.git("add", "-A", cwd=src)
+        self.git("commit", "-qm", "base", cwd=src)
+        self.old = self.git("rev-parse", "HEAD", cwd=src)
+        (src / "d" / "f1").write_text("changed\n")
+        self.git("commit", "-qam", "new", cwd=src)
+        self.new = self.git("rev-parse", "HEAD", cwd=src)
+        (src / "d" / "f2").write_text("tip\n")
+        self.git("commit", "-qam", "tip", cwd=src)  # the branch has moved past the compiled commit
+        self.server = self.tmp / "server.git"
+        self.git("clone", "-q", "--bare", str(src), str(self.server))
+        self.git("update-ref", "refs/golden/compile", self.old, cwd=self.server)
+        self.git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=self.server)
+        self.checkout = self.tmp / "co"
+        self.git("init", "-q", str(self.checkout))
+        self.git("fetch", "-q", "--no-tags", "--depth=1", f"file://{self.server}", self.new, cwd=self.checkout)
+        self.git("checkout", "-q", "--detach", self.new, cwd=self.checkout)
+        self.real_run = subprocess.run
+
+    def push_ref(self, expect):
+        url = f"file://{self.server}"
+
+        def run(cmd, **kw):  # the job's checkout and GitHub, made local: same argv after the insteadOf
+            assert cmd[0] == "git", cmd
+            kw["cwd"] = str(self.checkout)
+            return self.real_run(["git", "-c", f"url.{url}.insteadOf=https://github.com/o/r.git", *cmd[1:]], **kw)
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(golden.subprocess, "run", side_effect=run):
+            return golden.push_ref("o/r", self.new, expect)
+
+    def server_objects(self):
+        out = self.git("count-objects", "-v", cwd=self.server)
+        return {k: int(v) for k, v in (line.split(": ") for line in out.splitlines()) if k in ("count", "in-pack")}
+
+    def test_a_leftover_shallow_lock_never_blocks_the_move(self):
+        (self.checkout / ".git" / "shallow.lock").write_text("")  # what the killed fetch of run 47938801110 left
+        self.assertTrue(self.push_ref(self.old))
+        self.assertEqual(self.git("rev-parse", "refs/golden/compile", cwd=self.server), self.new)
+
+    def test_the_push_sends_no_objects_the_server_has(self):
+        before = self.server_objects()
+        self.assertTrue(self.push_ref(self.old))
+        self.assertEqual(self.git("rev-parse", "refs/golden/compile", cwd=self.server), self.new)
+        self.assertEqual(self.server_objects(), before)  # an empty pack, not the 60-file tree
+
+    def test_the_lease_refuses_a_ref_another_writer_moved(self):
+        tip = self.git("rev-parse", "main", cwd=self.server)
+        self.git("update-ref", "refs/golden/compile", tip, cwd=self.server)
+        self.assertFalse(self.push_ref(self.old))
+        self.assertEqual(self.git("rev-parse", "refs/golden/compile", cwd=self.server), tip)
 
 
 class GhCallTest(unittest.TestCase):

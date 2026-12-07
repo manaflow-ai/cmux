@@ -288,9 +288,15 @@ def push_ref(repo: str, sha: str, expect: str) -> bool:
     The REST ref write 504s for hours at a time on this repo: 12-07 20:13Z-20:23Z every forced PATCH of run
     47902137273 (8ff3f1efb69b, compiled green) came back HTTP 504 or 502, twenty calls over five writes, and the ref
     stayed at 9f54cd1c. A push goes through git's receive-pack, not the REST API, and the lease means a writer that
-    raced us is never overwritten. The job's checkout is shallow, so EXPECT is fetched first at depth 1 (the server
-    sends only what differs from the checkout): the push then sends the commits between them, never the whole tree.
-    The token rides in an http.extraheader from the environment, never on the command line or in the log.
+    raced us is never overwritten. The token rides in an http.extraheader from the environment, never on the command
+    line or in the log.
+
+    Nothing is fetched first. The job's checkout is depth 1 and knows none of the commits the server advertises, so
+    a bare push would send sha's whole tree; push.negotiate=true makes git ask the server which of our commits it
+    already has before it packs. sha is a feat-cmux-next commit the server holds, so the pack is empty. The fetch
+    this replaced (12-07 22:41Z, run 47938801110) timed out at 90 s on its first try, and its kill left
+    .git/shallow.lock behind: every later fetch died at once on "Unable to create .git/shallow.lock: File exists",
+    and the ref stayed at 9f54cd1c. A push takes no lock in the checkout, so a killed one cannot poison the next.
     """
     if not expect:
         return False
@@ -299,15 +305,11 @@ def push_ref(repo: str, sha: str, expect: str) -> bool:
         print("nightly_golden: git push skipped: no GH_TOKEN", file=sys.stderr)
         return False
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "2",
            "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-           "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"}
+           "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
+           "GIT_CONFIG_KEY_1": "push.negotiate", "GIT_CONFIG_VALUE_1": "true"}
     url = f"https://github.com/{repo}.git"
-    got = _git(["fetch", "--no-tags", "--depth=1", url, expect], env)
-    if got is None or got.returncode != 0:
-        if got is not None:
-            print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)
-        return False
     out = _git(["push", "--no-verify", f"--force-with-lease={GOLDEN_REF}:{expect}", url, f"{sha}:{GOLDEN_REF}"], env)
     if out is None:
         return False
