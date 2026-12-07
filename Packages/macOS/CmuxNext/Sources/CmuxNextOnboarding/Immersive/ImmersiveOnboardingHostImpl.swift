@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 import CmuxNextSettings
 import Foundation
 
@@ -60,8 +61,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     }
 
     public func splashSidebarMetrics() -> SplashSidebarMetrics? {
-        guard let data = adapter.splashSidebarMetricsData() else { return nil }
-        return try? JSONDecoder().decode(SplashSidebarMetrics.self, from: data)
+        adapter.splashSidebarMetrics()
     }
 
     func ensureSidebarVisible() {

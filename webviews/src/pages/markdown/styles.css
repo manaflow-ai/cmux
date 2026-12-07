@@ -2410,7 +2410,7 @@ body {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition:
+  transition: /* motion-allow: the reference (Linear) waits 40ms before the spring opens the contents; --md-outline-open-delay is half a quick beat */
     transform var(--md-outline-spring-duration) var(--md-outline-spring) var(--md-outline-open-delay),
     opacity var(--cmux-motion-quick) linear var(--md-outline-open-delay),
     visibility 0s linear var(--md-outline-open-delay);

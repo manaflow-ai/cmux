@@ -168,6 +168,28 @@ class BridgeOnMainTests(unittest.TestCase):
         self.assertNotIn("Hosts.swift", found)
         self.assertIn(check.ROW_RULE, found["Session.swift"])  # a qualified call still reaches Cloud's
 
+    def test_an_enum_case_pattern_is_not_a_call(self):
+        """HomeRecipientSuggestionsView's row reads `case .contact(let contact):`, an enum case pattern; Swift calls
+        nothing there, and HomeGroupActionsRules' `contact(_:contacts:participants:me:)` (a Rust call) is not it.
+        Read as a call, it made the recipient row a bridge caller (cmux#75986's base red, 2026-12-06)."""
+        rules = """enum GroupRules {
+    static func contact(_ text: String) -> Int? { welcomeRule("inbox.group_actions_contact", text, fallback: nil) }
+}
+"""
+        rows = """final class Suggestions {
+    func cellFor(_ item: Recipient) -> String {
+        switch item {
+        case .contact(let contact): return contact.name
+        case .address(var address), .other(let address): return address
+        }
+    }
+    func cellLabel(_ text: String) -> Int? { GroupRules.contact(text) }
+}
+"""
+        found = run({"WelcomeRule.swift": RULE, "Rules.swift": rules, "Rows.swift": rows})
+        # Only the real call (line 8) is a hit; the patterns on lines 4 and 5 are not.
+        self.assertEqual([line for line, _ in found["Rows.swift"][check.ROW_RULE]], [8])
+
     def test_subscripted_file_root_is_not_the_whole_file(self):
         services = SERVICES.replace("settings?.fileRoot)", 'settings?.fileRoot["home"])')
         found = run({"WelcomeRule.swift": RULE, "ChiefMascotPicks.swift": PICKS_BEFORE, "AppServices.swift": services})

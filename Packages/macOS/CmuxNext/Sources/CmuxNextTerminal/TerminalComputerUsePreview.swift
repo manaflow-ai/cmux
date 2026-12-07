@@ -2,6 +2,7 @@ public import AppKit
 import CmuxAgentCursorKit
 import CmuxNextDesign
 import CmuxNextIcons
+import CmuxNextWakeups
 import ImageIO
 import QuartzCore
 
@@ -143,8 +144,9 @@ public final class TerminalComputerUsePreview: NSView {
     /// The done session whose linger ran out: hidden until it runs again.
     private var settled: String?
     private var fadeGeneration = 0
-    /// The pending linger of a done card, with its session.
-    private var linger: (session: String, task: Task<Void, Never>)?
+    /// The pending linger of a done card (its session and generation) and its deadline.
+    private var linger: (session: String, generation: Int)?, lingerGeneration = 0
+    private let lingerTimer = DemandTimer(owner: "TerminalComputerUsePreview.linger")
     /// How long a done card stays here (tests shorten it).
     var lingerDuration: Duration = TerminalComputerUsePreview.doneLinger
     /// Dragging, manual resizing and the expand button (on by default). Off, the card is the top
@@ -328,18 +330,16 @@ public final class TerminalComputerUsePreview: NSView {
         guard linger?.session != card.session, settled != card.session else { return }
         endLinger()
         let session = card.session
-        let duration = lingerDuration
-        // task-owner: one done card's linger; a running card, another session or a hide ends it (`linger`).
-        let task = Task { [weak self] in
-            try? await Task.sleep(for: duration)
-            guard !Task.isCancelled else { return }
-            self?.lingerEnded(session)
+        lingerGeneration += 1; let generation = lingerGeneration
+        linger = (session, generation)
+        lingerTimer.schedule(after: lingerDuration, reason: "a done Computer Use card's linger") { @MainActor [weak self] in
+            guard let self, self.linger?.generation == generation else { return }
+            self.lingerEnded(session)
         }
-        linger = (session, task)
     }
 
     private func endLinger() {
-        linger?.task.cancel()
+        lingerTimer.cancel()
         linger = nil
     }
 

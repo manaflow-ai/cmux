@@ -50,9 +50,9 @@ extension BrowserTab {
     /// Gives each pick's marker the agent chat's number for it (`selector: number`), so the page's
     /// markers and the chat's annotations chip count alike.
     public func setDesignModePinNumbers(_ numbers: [String: Int]) async {
-        // main-actor-ok: one number per pick on one page, bounded by the runtime (500).
-        let data = (try? JSONSerialization.data(withJSONObject: numbers, options: [.sortedKeys])) ?? Data("{}".utf8)
-        _ = try? await evaluate("globalThis.__cmuxDesignMode?.setPinNumbers(\(String(decoding: data, as: UTF8.self))); true",
+        // A JavaScript object literal: each selector quoted as `jsString` quotes it; the page reads no key order.
+        let object = "{" + numbers.map { "\(jsString($0.key)):\($0.value)" }.joined(separator: ",") + "}"
+        _ = try? await evaluate("globalThis.__cmuxDesignMode?.setPinNumbers(\(object)); true",
                                 world: .isolated, gesture: .cmux)
     }
 

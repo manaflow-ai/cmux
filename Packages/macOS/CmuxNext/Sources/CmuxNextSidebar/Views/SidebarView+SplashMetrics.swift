@@ -1,58 +1,17 @@
 public import AppKit
-import CmuxNextDesign
+public import CmuxNextDesign
 import CmuxNextIcons
 public import Foundation
 
-/// Live `1.00x` AppKit-measured geometry of the real sidebar + titlebar toolbar band in
-/// window-local CSS coordinates (top-left origin, points) so Splash onboarding crossfades onto
-/// the real sidebar with 0.0 px drift across every density, text size, custom font, and width.
-private nonisolated struct SidebarSplashPayload: Encodable, Sendable {
-    var dividerX: Double
-    var sidebarWidth: Double
-    var toggleCenterX: Double
-    var toggleCenterY: Double
-    var toggleSvgSize: Double
-    var backCenterX: Double
-    var backCenterY: Double
-    var forwardCenterX: Double
-    var forwardCenterY: Double
-    var arrowSvgSize: Double
-    var plusCenterX: Double
-    var plusCenterY: Double
-    var plusSvgSize: Double
-    var searchCenterX: Double
-    var searchCenterBottomY: Double
-    var searchSvgSize: Double
-    var avatarCenterX: Double
-    var avatarCenterBottomY: Double
-    var avatarDiameter: Double
-    var avatarInitial: String
-    var chiefRowTopY: Double
-    var chiefRowHeight: Double
-    var homeIconCenterX: Double
-    var homeIconCenterY: Double
-    var homeIconSvgSize: Double
-    var chiefTextX: Double
-    var webappRowTopY: Double
-    var rowHeight: Double
-    var rowGap: Double
-    var rowFillLeftX: Double
-    var rowFillWidth: Double
-    var rowCornerRadius: Double
-    var workspaceTextX: Double
-    var titleFontSize: Double
-    var titleFontFamily: String?
-}
-
 extension SidebarView {
     /// Captures exact laid-out frames of the sidebar's titlebar controls, Chief/Home row, first
-    /// workspace row, footer avatar, and footer search button as JSON for `SplashSidebarMetrics`.
-    public func splashGeometryJSON(
+    /// workspace row, footer avatar, and footer search button as a `SplashSidebarMetrics`.
+    public func splashGeometry(
         dividerX contentMinX: CGFloat,
         toggleFrame: CGRect?,
         backFrame: CGRect?,
         forwardFrame: CGRect?
-    ) -> Data? {
+    ) -> SplashSidebarMetrics? {
         guard let window, bounds.width > 40 else { return nil }
         layoutSubtreeIfNeeded()
         let winH = window.frame.height
@@ -160,7 +119,7 @@ extension SidebarView {
         let font = SidebarStyle.titleFont
         let familyName = font.familyName.flatMap { $0.hasPrefix(".") ? nil : $0 }
 
-        let payload = SidebarSplashPayload(
+        return SplashSidebarMetrics(
             dividerX: Double(dividerX),
             sidebarWidth: Double(width),
             toggleCenterX: Double(toggleFrame?.midX ?? 100),
@@ -197,6 +156,5 @@ extension SidebarView {
             titleFontSize: Double(font.pointSize),
             titleFontFamily: familyName
         )
-        return try? JSONEncoder().encode(payload)
     }
 }

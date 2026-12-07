@@ -311,12 +311,17 @@ def _innermost(decls: list[Decl], offset: int) -> Decl | None:
 # A call (`name(`, `name {` a trailing closure) or a subscripted read (`name[`, a computed dictionary such as
 # `chiefFaces[chief]`). A bare member read (`.isChief`) is not followed: most are stored properties.
 TOKEN = re.compile(r"(?<![\w])\.?(?P<c>[A-Za-z_]\w*)(?=\(|\[|\s+\{)")
+# An enum case pattern that binds (`case .contact(let contact):`) calls nothing: HomeRecipientSuggestionsView's row
+# once read as a call to HomeGroupActionsRules' `contact` (a Rust call).
+CASE_PATTERN = re.compile(r"\(\s*(let|var)\b")
 
 
 def tokens(s: Source) -> tuple[list[int], list[str]]:
     """Offsets and names of every call (`name(`, `name[`, `name {`) and member read (`.name`) in S, in order."""
     offsets, names = [], []
     for m in TOKEN.finditer(s.masked):
+        if s.masked[m.start()] == "." and CASE_PATTERN.match(s.masked, m.end()):
+            continue
         offsets.append(m.start())
         names.append(m.group("c"))
     return offsets, names
