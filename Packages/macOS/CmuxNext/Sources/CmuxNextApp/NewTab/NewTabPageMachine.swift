@@ -44,8 +44,8 @@ struct NewTabPageMachine {
     }
 }
 
-/// The New Tab page's omnibar row (``NewTabOmnibarRow``, a browser tab's own chrome) over the page, and the morph when a
-/// pane goes between a New Tab page's row and a browser tab's (``OmnibarRowMorph``).
+/// The New Tab page's omnibar row (``NewTabOmnibarRow``, a browser tab's own chrome, in a browser tab's layout) over the
+/// page.
 extension AgentPaneView {
     /// The omnibar row `view`, a pane's content, shows at its top: a New Tab page's, or a browser tab's chrome.
     static func omnibarRow(of view: NSView?) -> BrowserChromeView? {
@@ -53,14 +53,10 @@ extension AgentPaneView {
         return (view as? BrowserChromeView).flatMap { $0.showsToolbarRowAtTop ? $0 : nil }
     }
 
-    /// A pane shows `content` as tab `key`: a New Tab page gets its row; the morph from `rowBefore`, run once the
-    /// content is in the pane (skipped when animations are off so no redundant constraint flip or layout runs).
-    static func showOmnibarRow(_ content: TabContent?, key: String?, after rowBefore: BrowserChromeView?, machine: String?,
-                               services: AppServices) -> OmnibarRowMorph? {
+    /// A pane shows `content` as tab `key`: a New Tab page gets its row. The row is a browser tab's to the pixel, so
+    /// nothing moves between the two.
+    static func showOmnibarRow(_ content: TabContent?, key: String?, machine: String?, services: AppServices) {
         if case .agent(let page) = content, let key, page.model.newTab != nil { page.attachOmnibarRow(key: key, machine: machine, services: services) }
-        guard let from = rowBefore, let to = omnibarRow(of: content?.view),
-              MotionMove.spring(.move, in: Motion.overlays, window: from.window ?? to.window) != nil else { return nil }
-        return OmnibarRowMorph(from: from, to: to)
     }
 
     /// Made once per page view (pre-attached on parked spares so first-show adoption neither builds

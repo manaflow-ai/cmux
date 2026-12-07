@@ -3,10 +3,9 @@ import CmuxNextCompat
 import CmuxNextDesign
 import QuartzCore
 
-/// Back, Forward and Reload in or out of the row. A browser tab's row shows them. A row with no page behind it is made
-/// without them (`navigation: false`: a New Tab page's, a pane's own field for a terminal; Lucas 2026-12-05: "add the
-/// arrows and reload back on real pages, just not on the new tab page"). ``OmnibarRowMorph`` moves a pane's row
-/// between a New Tab page's and a browser tab's. A switch to or from a terminal's field shows the next row at once.
+/// Back, Forward and Reload in or out of the row. Every page's row shows them, a New Tab page's too (disabled there: no
+/// history), so a switch between pages moves no field and no button (Lawrence 2026-12-07, `NewTabRowGeometryTests`).
+/// Only a pane's own field for a tab with no address (a terminal's, a chat's) is made without them (`navigation: false`).
 extension BrowserChromeView {
     /// The view the suggestion card is clipped to, when this chrome is only a toolbar row over another view (the New Tab
     /// page's bar, `AgentPaneTopBar`); nil: the chrome itself.
@@ -69,37 +68,6 @@ struct HostedRow {
         for button in buttons { navigation.addArrangedSubview(button) }
         navigation.translatesAutoresizingMaskIntoConstraints = false
         return navigation
-    }
-}
-
-/// A pane goes from a New Tab page to a browser tab, or back (a pick that navigates the page, a tab switch): the
-/// omnibar row that shows next starts in the layout of the row that showed, then moves to its own. The New Tab page's
-/// row has no Back, Forward and Reload, a browser tab's has them: they fade in or out while the field slides, so the
-/// two rows, two instances of ``BrowserChromeView``, read as one bar (Lucas 2026-12-02).
-@MainActor
-public struct OmnibarRowMorph {
-    private let to: BrowserChromeView
-    private let shows: Bool
-
-    /// Nil unless the pane goes from one kind of row to the other (with navigation, without it). Then the next row
-    /// takes the layout of the row that showed, at once. In the tab row too (``OmnibarPlacement``): the field keeps
-    /// its trailing edge there, so no tab moves.
-    public init?(from: BrowserChromeView?, to: BrowserChromeView?) {
-        guard let from, let to, from !== to, from.showsNavigation != to.showsNavigation else { return nil }
-        self.to = to
-        shows = to.showsNavigation
-        to.setShowsNavigation(!shows, animated: false)
-    }
-
-    /// After the next row is in `pane`: lay out the toolbar row (or `pane` when the chrome has not been sized yet)
-    /// so the slide starts at the previous row's layout, then move the row to its own layout.
-    public func run(in pane: NSView) {
-        if to.bounds.width > 0 {
-            to.toolbar.layoutSubtreeIfNeeded()
-        } else {
-            pane.layoutSubtreeIfNeeded()
-        }
-        to.setShowsNavigation(shows, animated: true)
     }
 }
 

@@ -456,7 +456,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         guard !isSuspended else { return } // `resume`'s apply shows the selection then
         // A stale strip takes its record first, as `select` does: its selection can name a tab the record dropped (a new chat's provisional tab, just replaced), and showing that hid the chat until the strip's apply a turn later (SPLIT OPEN CHAT).
         if stripIsStale, workspace?.isApplying != true { syncStripFromStore(); services.presentation.cancel(self); if stripIsStale { return } } // this call shows it: a show that apply queued would stay in a draining scheduler; still stale: the layout removed this pane
-        let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey, rowBefore = AgentPaneView.omnibarRow(of: view.content) // the omnibar row that shows now, for the morph to the next one
+        let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey
         // Before withdrawing this pane or rebinding Chromium's window: the source may still need
         // the moving view while its cold replacement waits for the shared presentation budget.
         if let key, key != takesHere, !(isGuestView && pane.tabs.first(where: { $0.id == key })?.kind == .pty),
@@ -496,7 +496,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
             (live.tab as? CEFTab)?.willShow(inPane: BrowserPaneID(rawValue: "pane-\(state.map { String(describing: $0.id) } ?? "-")-\(paneKey)"))
             _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(live.tab, state: live.state) }
         }
-        let morph = AgentPaneView.showOmnibarRow(presented, key: key, after: rowBefore, machine: daemon.machineID, services: services)
+        AgentPaneView.showOmnibarRow(presented, key: key, machine: daemon.machineID, services: services)
         DebugTabSwitch.mark(self, "content"); if let presented { DebugTabSwitch.kind(self, presented.kind.rawValue) }
         if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } }
         DebugTabSwitch.mark(self, "stripSync")
@@ -505,7 +505,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
             chrome.awaitNewTab(); if view.content !== chrome { _ = view.show(chrome) }
         } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } }
         CATransaction.commit()
-        morph?.run(in: view); showTerminalHistoryLink(in: presented) // the morph once the next row is in the pane
+        showTerminalHistoryLink(in: presented)
         dropGuestTerminal(keeping: key) // after its view left the pane
         syncGuestTerminal()
         if shownBefore != key { stoppedDrawing(shownBefore) }

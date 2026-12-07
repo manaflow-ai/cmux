@@ -4,9 +4,11 @@ import Observation
 
 /// The New Tab page's omnibar row: a browser tab's own chrome (``BrowserChromeView``, one implementation with every
 /// browser tab: layout, density, glass, buttons, field, suggestions and keys), so the bar on a New Tab page is a browser
-/// tab's bar to the pixel. It shows only the toolbar row, without Back, Forward and Reload (the page has no history;
-/// Lucas 2026-12-05: "just not on the new tab page"), bound to a ``NewTabPageTab`` that stands for the
-/// page: an empty address, no history, and a commit becomes the page's browser pick. The App puts it over the page and gives it what it needs of the app (``Actions``).
+/// tab's bar to the pixel. It shows only the toolbar row, with Back, Forward and Reload where a browser tab's row has them
+/// (Back and Forward disabled: the page has no history), so a switch between a New Tab page and any other page moves
+/// nothing (Lawrence 2026-12-07: "you see the layout shift as i switch between new tab page and other page? we need to
+/// fix"; `NewTabRowGeometryTests`). It is bound to a ``NewTabPageTab`` that stands for the page: an empty address, no
+/// history, and a commit becomes the page's browser pick. The App puts it over the page and gives it what it needs of the app (``Actions``).
 @MainActor
 public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
     /// What the row asks of the app.
@@ -38,16 +40,24 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
     ///   - key: the New Tab page's tab (``key``).
     ///   - cardClip: the view the suggestion card opens over (the page, as under a browser tab's bar).
     ///   - suggestions: the suggestion engine of the page's profile; `history`: its history.
-    public init(key: String, cardClip: NSView, suggestions: (any BrowserTab) -> OmniboxSuggestionEngine,
-                history: (any BrowserHistoryStore)?, actions: Actions) {
+    public convenience init(key: String, cardClip: NSView, suggestions: (any BrowserTab) -> OmniboxSuggestionEngine,
+                            history: (any BrowserHistoryStore)?, actions: Actions) {
+        self.init(key: key, cardClip: cardClip, suggestions: suggestions, history: history, actions: actions, navigation: true)
+    }
+
+    /// `navigation`: false only for a pane's own field (``paneField(key:cardClip:suggestions:history:open:focusPage:)``),
+    /// which never shows as a page's row.
+    private init(key: String, cardClip: NSView, suggestions: (any BrowserTab) -> OmniboxSuggestionEngine,
+                 history: (any BrowserHistoryStore)?, actions: Actions, navigation: Bool) {
         self.actions = actions
         page = NewTabPageTab(id: BrowserTabID(rawValue: key), extensions: actions.extensions())
         let engine = suggestions(page)
         entry = BrowserEntry(tab: page, suggestionEngine: engine, history: history)
-        chrome = BrowserChromeView(tab: page, suggestionEngine: engine, navigation: false)
+        chrome = BrowserChromeView(tab: page, suggestionEngine: engine, navigation: navigation)
         super.init(frame: .zero)
         chrome.handlesDefaultShortcuts = false // shortcuts route through the action registry, as in a browser pane
         chrome.hosted.rowField.isNewTabRow = true
+        chrome.reloadButton.isEnabled = false // nothing to load again: the page is native, as Back and Forward with no history
         chrome.cardClip = cardClip
         chrome.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chrome)
@@ -135,7 +145,7 @@ extension NewTabOmnibarRow: PaneTabRowFieldHosting {
             made?.chrome.addressBar.showPageURL()
             open(url)
         }, focusPage: focusPage, press: { _, _ in }, extensions: { nil })
-        let row = NewTabOmnibarRow(key: key, cardClip: cardClip, suggestions: suggestions, history: history, actions: actions)
+        let row = NewTabOmnibarRow(key: key, cardClip: cardClip, suggestions: suggestions, history: history, actions: actions, navigation: false)
         made = row
         row.chrome.hosted.rowField.showFieldOnly()
         return row

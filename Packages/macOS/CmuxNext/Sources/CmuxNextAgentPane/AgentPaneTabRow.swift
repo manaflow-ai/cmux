@@ -229,7 +229,11 @@ extension PaneTabRowSharing where Self: AgentPaneView {
     /// until it reports, so a New Tab page that loaded, or one shown in a fast run of switches, did that (Lucas
     /// 2026-12-02: "the omnibar will go ontop of the tabs when navigating very fast or slow/loading").
     public var tabRowToolsWidth: CGFloat? { topBar.shows ? nil : model.tabRow.sharedWidth(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
-    public var tabRowToolsNeed: CGFloat? { model.tabRow.sharedNeed(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
+    /// None while the New Tab page's omnibar row shows, as ``tabRowToolsWidth``: the page has no tools in the row, so its
+    /// tab needs no room there. Before, it reported the chats' kept tools width (``AgentPaneTabRow/launchNeed(defaults:)``),
+    /// its pane kept that room for it (``PaneTrailingSlots``) while any other tab showed, and the strip ended at another
+    /// place on the New Tab page than on every other tab (Lawrence 2026-12-07: the tabs and the + moved 3 pt on a switch).
+    public var tabRowToolsNeed: CGFloat? { topBar.shows ? nil : model.tabRow.sharedNeed(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
     public var onTabRowToolsChange: (() -> Void)? { get { model.tabRow.onChange } set { model.tabRow.onChange = newValue } }
     public func setTabRow(height: CGFloat, trailingInset: CGFloat) { AgentPaneTabRow.offer(points: height, trailingInset: trailingInset, to: self) }
     public func setTabRowTabs(shown: Bool) { model.tabRow.tabsShown = shown }
