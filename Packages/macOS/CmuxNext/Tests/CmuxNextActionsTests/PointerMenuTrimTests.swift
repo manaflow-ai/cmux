@@ -51,9 +51,9 @@ struct PointerMenuTrimTests {
     @Test func thePaneMenuKeepsCommonAndConditionalActionsAndExemptsTheLongTail() throws {
         let catalog = ContextMenuCatalog.shared
         let shown = Set(catalog.referencedIDs(catalog.entries(for: .pane)))
-        // Menu Redesign: 6 everyday pane rows (no 40-row New ▸ matrix, no Split ▸, no More ▸ dumpster).
+        // Menu Redesign: 7 everyday pane rows (no 40-row New ▸ matrix, no Split ▸, no More ▸ dumpster).
         let retained: Set<ActionID> = [
-            "splitRight", "splitDown", "toggleSplitZoom", "equalizeSplits", "renamePane", "closePane",
+            "splitRight", "splitDown", "toggleSplitZoom", "equalizeSplits", "renamePane", "palette.copyPaneLink", "closePane",
         ]
         #expect(shown == retained)
         for id in Self.paneTrimmed {

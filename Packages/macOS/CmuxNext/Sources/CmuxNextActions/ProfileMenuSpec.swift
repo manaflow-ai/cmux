@@ -31,6 +31,8 @@ public nonisolated struct ProfileMenuSpec: Sendable {
     /// Usage, alongside Settings… and Check for Updates… (and under Settings in `sidebar.profileMenu.style: "account"`):
     /// the usage page. Left out where the build has no usage to show.
     public var usage: Row
+    /// Cloud, alongside Settings and Usage in the account menu.
+    public var cloud: Row
     /// Check for Updates…, under Settings (Austin 2026-10-20): the app menu has it, and the
     /// profile menu is the sidebar's app menu.
     public var updates: Row
@@ -49,6 +51,7 @@ public nonisolated struct ProfileMenuSpec: Sendable {
         ]
         settings = Row(action: "openSettings", title: nil, symbol: "gear")
         usage = Row(action: "chief.openUsage", title: Self.text("menu.profile.usage", "Usage"), symbol: "chart.bar")
+        cloud = Row(action: "palette.openCloudPane", title: Self.text("menu.profile.cloud", "Cloud"), symbol: "cloud")
         updates = Row(action: "palette.checkForUpdates", title: nil, symbol: "arrow.down.circle")
         accounts = Row(action: "accounts.show", title: nil, symbol: "person.crop.circle")
         teamManagement = [

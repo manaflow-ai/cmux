@@ -100,13 +100,14 @@ struct ContextMenuShapeTests {
         }
     }
 
-    /// The pane menu keeps only 6 everyday actions: Split Right, Split Down; Zoom, Equalize, Rename; Close Pane
-    /// (no 40-row New ▸ matrix, no Split ▸, and no More ▸ dumpster).
+    /// The pane menu keeps only 7 everyday actions: Split Right, Split Down; Zoom, Equalize, Rename;
+    /// Copy Pane Link; Close Pane (no 40-row New ▸ matrix, no Split ▸, and no More ▸ dumpster).
     @Test func thePaneMenuShowsOnlyEverydayRows() {
         let pane = rows(.pane)
         #expect(pane.map { $0.isSeparator ? nil : $0.id } == [
             "splitRight", "splitDown", nil,
             "toggleSplitZoom", "equalizeSplits", "renamePane", nil,
+            "palette.copyPaneLink", nil,
             "closePane",
         ])
         #expect(submenu("Split", in: pane) == nil)

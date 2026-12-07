@@ -323,7 +323,6 @@ pub static ACTIONS: &[Action] = &[
         symbol: "scope",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[
-            Placement::at("agentChat", "inspect", 1).label(Text::raw("Point at Element…")),
             // Native UI too (ask-5077a4ec48): the picker starts on the right-clicked tab, pane or sidebar row and
             // costs nothing until then (UIInspectorController: no monitor, observer or hit-test outside a pick).
             Placement::at("tab", "inspect", 510).label(Text::raw("Point at Element…")),

@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextCloud
 @testable import CmuxNextApp
 import Testing
 
@@ -76,5 +77,15 @@ struct SidebarAccountMenuTests {
         let emailOnly = try #require(SidebarAccount(name: nil, email: "leo@cmux.com"))
         #expect(emailOnly.avatar.toolTip == "leo@cmux.com")
         #expect(emailOnly.avatar.initial == "L")
+    }
+
+    @Test func productionSignInOmitsTheBackendSubtitle() throws {
+        let registry = ActionRegistry.standard()
+        registry.bind("palette.auth.signIn") {}
+        let menu = NSMenu()
+        SidebarAccount.addRows(to: menu, account: nil, registry: registry,
+                               backend: CloudConfiguration.BackendLabel(kind: "production", title: "cmux.com", detail: nil))
+        let signIn = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.palette.auth.signIn" })
+        if #available(macOS 14.4, *) { #expect(signIn.subtitle == nil) }
     }
 }

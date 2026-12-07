@@ -33,7 +33,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         menu.addItem(profileRow(profile, avatar: avatar, accounts: spec.accounts))
         let sections: [[NSMenuItem]] = [
             spec.creation.compactMap(row),
-            [spec.settings, spec.usage, spec.updates].compactMap(availableRow),
+            [spec.cloud, spec.settings, spec.usage, spec.updates].compactMap(availableRow),
             helpRow(spec.help).map { [$0] } ?? [],
         ]
         for section in sections where !section.isEmpty {
@@ -90,9 +90,8 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     /// t3code, claude code app (everything)"): the person first, as the Claude Code and Codex apps' account menus.
     /// Signed in (`who` is the name, then the email), the first row is who it is: their picture, the name with the
     /// email under it, opening Accounts… (every signed-in account, add one, switch). Under it, every team the
-    /// account may work in, the active one checked, a click switching to it (`teamRows`). Then Settings… and Usage,
-    /// then Help ›, then Sign Out. Signed out, the first row is Accounts… and the menu ends with Sign In. The app
-    /// rows (New Workspace, Extensions, History, Cloud, Check for Updates) stay in the app menu, the default.
+    /// account may work in, the active one checked, a click switching to it (`teamRows`). Then Settings…, Usage, Cloud
+    /// and Check for Updates…, then Help ›, then Sign Out. Signed out, the first row is Accounts… and the menu ends with Sign In.
     public func makeAccount(who: [String]?, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec(),
                             signInBackend: String? = nil) -> NSMenu {
         let menu = NSMenu()
@@ -108,7 +107,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         let sections: [[NSMenuItem]] = [
             person.map { [$0] } ?? [],
             who == nil ? [] : teamRows(),
-            [spec.settings, spec.usage].compactMap(availableRow),
+            [spec.settings, spec.usage, spec.cloud, spec.updates].compactMap(availableRow),
             helpRow(spec.help).map { [$0] } ?? [],
             auth.map { [$0] } ?? [],
         ]

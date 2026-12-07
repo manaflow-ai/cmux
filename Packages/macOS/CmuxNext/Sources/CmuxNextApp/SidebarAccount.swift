@@ -37,10 +37,16 @@ struct SidebarAccount: Hashable {
     /// The menu bar menu's account rows: the name, then the email, then the team with its icon (`TeamRowText.symbol`).
     func menuBarAccount(teamSymbol: String) -> MenuBarMenuState.Account { MenuBarMenuState.Account(lines: [name, email].compactMap(\.self), team: team, teamSymbol: teamSymbol) }
 
-    /// Adds the account rows to the profile menu (`ProfileMenuBuilder.addAccountRows`); `accountFirst`: the account menu.
+    /// Adds the account rows to the profile menu; accountFirst selects the account menu.
     @MainActor static func addRows(to menu: NSMenu, account: SidebarAccount?, registry: ActionRegistry, backend: CloudConfiguration.BackendLabel? = nil, accountFirst: Bool = false) {
+        let signInBackend = backend.flatMap { label in
+            // Production is the product's default and needs no explanatory subtitle. Dev and local
+            // builds keep their backend marker so a tester knows where Sign In will land.
+            guard label.kind != "production" else { return nil }
+            return SignInButton.backendLine(kind: label.kind, title: label.title, detail: label.detail)
+        }
         ProfileMenuBuilder(registry: registry)
             .addAccountRows(to: menu, who: account.map { [$0.name, $0.email].compactMap(\.self) },
-                            avatar: account?.avatar.image(diameter: Double(Metrics.smallIconSize)), signInBackend: backend.map { SignInButton.backendLine(kind: $0.kind, title: $0.title, detail: $0.detail) }, accountFirst: accountFirst)
+                            avatar: account?.avatar.image(diameter: Double(Metrics.smallIconSize)), signInBackend: signInBackend, accountFirst: accountFirst)
     }
 }
