@@ -545,6 +545,7 @@ mod agent_hook_at_rest_receipt;
 mod agent_presence_replay;
 mod agent_reply_append;
 mod app_terminal_attach;
+mod attach_closed_surface;
 mod classic_import_transport;
 mod detach_and_browser;
 mod detector_journal_filter_at_rest;
