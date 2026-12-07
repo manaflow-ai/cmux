@@ -1,6 +1,7 @@
+import CmuxNextCompat
+import CmuxNextControl
 @testable import CmuxNextDaemon
 @testable import CmuxNextDaemonService
-import CmuxNextWakeups
 import Foundation
 import Testing
 
@@ -15,6 +16,11 @@ struct CancelledSplitChainTests {
         static let command = "test-splits"
     }
 
+    private struct WaitForSplit: DaemonRequest {
+        typealias Response = JSONValue
+        static let command = "test-wait-for-split"
+    }
+
     private struct ReleaseHeld: DaemonRequest {
         typealias Response = JSONValue
         static let command = "test-release"
@@ -24,7 +30,7 @@ struct CancelledSplitChainTests {
     import json, sys
     mode = sys.argv[1]
     print('{"ok":true}', file=sys.stderr, flush=True)
-    splits, held = [], []
+    splits, held, waiters = [], [], []
     caps = ['terminal-placement-env-v1', 'terminal-env-v1', 'split-client-keys-v1', 'split-before-v1', 'batch-close-v1', 'close-reason-v1']
     def reply(frame, data):
         print(json.dumps({'id': frame.get('id'), 'ok': True, 'data': data}), flush=True)
@@ -35,20 +41,23 @@ struct CancelledSplitChainTests {
         cmd = frame.get('cmd')
         if cmd == 'identify':
             reply(frame, {'app': 'cmux-tui', 'protocol': 12, 'generation': 'cancel-split-chain', 'capabilities': caps})
-        elif cmd == 'snapshot':
+        elif cmd == 'list-workspaces':
             reply(frame, {
                 'workspace_revision': 1,
                 'workspaces': [{
                     'id': 1, 'key': '00000000-0000-4000-8000-000000000001', 'name': 'W1',
                     'screens': [{
-                        'id': 2, 'active': True, 'active_pane': 3,
-                        'layout': {'leaf': 3},
-                        'panes': [{'id': 3, 'tabs': [{'surface': 4, 'kind': 'pty', 'title': 'zsh'}]}]
+                        'id': 2, 'name': 'Main', 'active': True, 'active_pane': 3,
+                        'layout': {'type': 'leaf', 'pane': 3},
+                        'panes': [{'id': 3, 'active_tab': 4, 'tabs': [{'surface': 4, 'kind': 'pty', 'title': 'zsh'}]}]
                     }]
                 }]
             })
         elif cmd == 'split':
             splits.append(frame)
+            for waiter in waiters:
+                reply(waiter, {'count': len(splits)})
+            waiters.clear()
             if mode == 'hold_first' and len(splits) == 1:
                 held.append(frame)
                 continue
@@ -56,6 +65,11 @@ struct CancelledSplitChainTests {
                 fail(frame, 'simulated split failure')
                 continue
             reply(frame, {'surface': 10 + len(splits), 'pane_id': frame.get('pane_id'), 'terminal_id': frame.get('terminal_id')})
+        elif cmd == 'test-wait-for-split':
+            if splits:
+                reply(frame, {'count': len(splits)})
+            else:
+                waiters.append(frame)
         elif cmd == 'test-release':
             for earlier in held:
                 reply(earlier, {'surface': 10, 'pane_id': earlier.get('pane_id'), 'terminal_id': earlier.get('terminal_id')})
@@ -68,19 +82,25 @@ struct CancelledSplitChainTests {
     """#
 
     private func makeService(mode: String) async throws -> DaemonService {
-        let bridge = DaemonBridge(executable: "/usr/bin/python3", arguments: ["-u", "-c", Self.script, mode])
-        let sock = "/tmp/cmux-cancel-split-\(UUID().uuidString).sock"
-        let service = DaemonService(mainWork: MainWorkScheduler())
-        service.start(remote: { sock }, bridge: bridge, requiredCapabilities: [])
-        let connection = await service.connectionOnceStarted()
-        try #require(connection != nil, "fake daemon failed to connect")
-        try await service.store.refresh()
+        let bridge = DaemonBridge.fakePython(["-c", Self.script, mode])
+        let connection = DaemonConnection(
+            endpoint: .init(socketPath: "/tmp/cmux-cancel-split-\(UUID().uuidString).sock", bridge: bridge),
+            configuration: .init(requiredCapabilities: [], terminalEnvironment: nil))
+        let identity = try await connection.start()
+        let service = DaemonService()
+        service.start(first: { .success((connection, identity)) }, makeConnection: { connection })
+        try await ControlDeadline.shared.run(method: "cancel split initial snapshot", deadline: .now + .seconds(10)) { @MainActor in
+            for await ready in ObservationStream({
+                service.connection != nil && service.store.isLoaded && service.store.pane(PaneID(rawValue: 3)) != nil
+            }) where ready { return }
+            throw CancellationError()
+        }
         return service
     }
 
     @Test func rapidSplitChainCancelledBeforeReplyProducesNoFalseFailureAndNoDoomedSplits() async throws {
         let daemon = try await makeService(mode: "hold_first")
-        defer { Task { await daemon.shutdownConnectionAndWait() } }
+        defer { daemon.shutdownConnection() }
 
         let rootPane = PaneID(rawValue: 3)
         let p1 = ProvisionalPane()
@@ -99,7 +119,9 @@ struct CancelledSplitChainTests {
         let t2 = Task { @MainActor in try await send2() }
         let t3 = Task { @MainActor in try await send3() }
 
-        for _ in 0..<6 { await Task.yield() }
+        // Wait deterministically on the wire until P1's split RPC has reached the fake daemon and is held.
+        let arrived = try await daemon.connection?.request(WaitForSplit())
+        #expect(arrived?["count"]?.doubleValue == 1, "first split RPC did not reach fake daemon before cancel")
 
         // User immediately presses Cmd+W×3 to cancel P3, P2, P1 before P1's daemon reply returns.
         #expect(daemon.cancelCreation(pane: p3.handle))
@@ -127,7 +149,7 @@ struct CancelledSplitChainTests {
 
     @Test func uncancelledChildStillSurfacesPendingPaneNotCreatedWhenParentFails() async throws {
         let daemon = try await makeService(mode: "fail_first")
-        defer { Task { await daemon.shutdownConnectionAndWait() } }
+        defer { daemon.shutdownConnection() }
 
         let rootPane = PaneID(rawValue: 3)
         let p1 = ProvisionalPane()

@@ -56,6 +56,18 @@ public struct NewBrowserTabCommand: Sendable {
                 store.discardCancelledIntent(transaction)
                 throw NewBrowserTabCancelled()
             }
+            do { _ = try await store.daemonTarget(pane) } catch {
+                if store.creations.wasCancelled(transaction) {
+                    store.discardCancelledIntent(transaction)
+                    throw NewBrowserTabCancelled()
+                }
+                store.rejectIntent(transaction)
+                throw error
+            }
+            if store.creations.wasCancelled(transaction) {
+                store.discardCancelledIntent(transaction)
+                throw NewBrowserTabCancelled()
+            }
             let surface: SurfaceID
             do { surface = try await create() } catch {
                 if store.creations.wasCancelled(transaction) {

@@ -36,7 +36,7 @@ public final class TabModel: Identifiable {
     /// A kept tab's keep-layout record (`end-terminals-keep-layout-v1`): its terminal ended at
     /// Quit's End Sessions, Keep Layout and this launch restarts it.
     public internal(set) var relaunch: TabRelaunch?
-    public internal(set) var notification: TabNotification? { didSet { refreshUnread() } }
+    public internal(set) var notification: TabNotification? { didSet { refreshUnread(); sparseIndex?.notifyTabBus(self) } }
     public internal(set) var url: String? { didSet { sparseIndex?.tabDidMutate(self) } }
     public internal(set) var pinned: Bool { didSet { sparseIndex?.notifyTabBus(self) } }
     /// The page a pinned browser tab was pinned on (Back to Pinned Page).
@@ -72,7 +72,7 @@ public final class TabModel: Identifiable {
     /// in the daemon, apart from ``notification``. Every client shows it; a client clears it
     /// when the person views the tab. This client's own write shows at once
     /// (``expectMarkedUnread(_:)``) and the record's echo confirms it.
-    public private(set) var markedUnread = false
+    public private(set) var markedUnread = false { didSet { sparseIndex?.notifyTabBus(self) } }
     /// The mark as the daemon's tab record says it.
     @ObservationIgnored private var recordMarkedUnread = false
     /// A mark or clear this client sent that the record has not echoed yet.
@@ -150,7 +150,7 @@ public final class TabModel: Identifiable {
     public internal(set) var forwardURLs: [String] = []
     /// The terminal's OSC 9;4 progress as the daemon parses it, mounted or
     /// not (`TerminalSnapshot.extra.progress`).
-    public internal(set) var progress: TerminalProgressReport?
+    public internal(set) var progress: TerminalProgressReport? { didSet { sparseIndex?.notifyTabBus(self) } }
     /// The terminal's OSC 7501 program status records (`extra.program_status`).
     public internal(set) var programStatus: [ProgramStatusRecord] = [] { didSet { sparseIndex?.tabDidMutate(self, notifyActiveWorkContent: true) } }
     /// When the terminal's running shell command started (`extra.busy.since_ms`: the daemon's
@@ -159,7 +159,7 @@ public final class TabModel: Identifiable {
     /// This clock's time when `commandSinceMs` arrived: another machine's daemon may run ahead.
     @ObservationIgnored public private(set) var commandSeenAt: Date?
     /// Bumped when `recheckCommand(after:)` fires: whoever read the command's age reads it again.
-    public private(set) var commandRecheck = 0
+    public private(set) var commandRecheck = 0 { didSet { sparseIndex?.notifyTabBus(self) } }
     @ObservationIgnored private var commandTimer: DemandTimer?
     /// Since when the shell sits at its prompt (`extra.prompt.since_ms`: OSC 133 A until C), nil while
     /// a command runs and for a shell without integration.
@@ -199,7 +199,7 @@ public final class TabModel: Identifiable {
 
     /// The notification this client acknowledged that the tree still shows
     /// unread (the ack's round trip). A newer notification is not covered.
-    public private(set) var readingNotification: NotificationID? { didSet { refreshUnread() } }
+    public private(set) var readingNotification: NotificationID? { didSet { refreshUnread(); sparseIndex?.notifyTabBus(self) } }
 
     /// Shows the tab's unread notification read now, before the daemon's
     /// `ack-tab-notifications` answers. The tree's echo settles it.

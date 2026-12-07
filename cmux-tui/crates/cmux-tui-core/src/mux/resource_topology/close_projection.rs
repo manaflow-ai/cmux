@@ -2,7 +2,9 @@ use serde_json::json;
 
 use super::super::resource_content::{self, ResourceEffectProjection, WorkspaceRows};
 use super::super::{Mux, State};
-use crate::resource::WorkspacePublicId;
+use super::EffectSlots;
+use crate::WorkspaceId;
+use crate::resource::{ResourceOperation, WorkspacePublicId};
 use crate::workspace_registry::WorkspaceRegistry;
 
 impl Mux {
@@ -78,4 +80,27 @@ pub(super) fn removed_workspace_scope(
         return None;
     }
     Some((scope, first_removed?))
+}
+
+/// The workspace the target of a tab, pane or screen close lives in, from
+/// the live tree; `None` for another close or a target that is gone.
+pub(super) fn live_close_workspace(
+    state: &State,
+    operation: ResourceOperation,
+    slots: &EffectSlots,
+) -> Option<WorkspaceId> {
+    let (workspace_index, _) = match operation {
+        ResourceOperation::TabClose => state.screen_of(state.pane_of(slots.tab?)?)?,
+        ResourceOperation::PaneClose => state.screen_of(slots.pane?)?,
+        ResourceOperation::ScreenClose => {
+            let screen = slots.screen?;
+            let index = state
+                .workspaces
+                .iter()
+                .position(|workspace| workspace.screens.iter().any(|item| item.id == screen))?;
+            (index, 0)
+        }
+        _ => return None,
+    };
+    state.workspaces.get(workspace_index).map(|workspace| workspace.id)
 }

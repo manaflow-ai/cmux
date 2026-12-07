@@ -9,26 +9,31 @@
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::process::ExitStatus;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use tokio::net::unix::pipe::{Receiver, Sender};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
 
+#[derive(Default)]
+struct OrphanState {
+    pids: Vec<libc::pid_t>,
+    /// Generation of the active reaper task (`0` when no task is running).
+    running_gen: u64,
+    next_gen: u64,
+}
+
 /// Process-wide `SIGCHLD`-driven orphan reaper for dropped unwaited [`AsyncChild`] handles.
 /// Matches `tokio::process`'s orphan queue semantics: zero zombies for both `kill_on_drop = false`
 /// (reaped without killing) and `kill_on_drop = true` (SIGKILL + async reap), with at most one
 /// shared Tokio task and zero per-drop OS threads.
 struct OrphanQueue {
-    pids: Mutex<Vec<libc::pid_t>>,
-    running: AtomicBool,
+    state: Mutex<OrphanState>,
     wake: Notify,
 }
 
 static ORPHANS: LazyLock<OrphanQueue> = LazyLock::new(|| OrphanQueue {
-    pids: Mutex::new(Vec::new()),
-    running: AtomicBool::new(false),
+    state: Mutex::new(OrphanState::default()),
     wake: Notify::new(),
 });
 
@@ -56,40 +61,58 @@ impl OrphanQueue {
         if pid <= 0 {
             return;
         }
-        let still_pending = {
-            let mut guard = self.pids.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.push(pid);
-            reap_ready(&mut guard);
-            !guard.is_empty()
+        let handle = runtime.cloned().or_else(|| tokio::runtime::Handle::try_current().ok());
+        let (still_pending, spawn_gen) = {
+            let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.pids.push(pid);
+            reap_ready(&mut guard.pids);
+            if guard.pids.is_empty() {
+                (false, None)
+            } else if guard.running_gen == 0 && handle.is_some() {
+                guard.next_gen = guard.next_gen.wrapping_add(1).max(1);
+                let my_gen = guard.next_gen;
+                guard.running_gen = my_gen;
+                (true, Some(my_gen))
+            } else {
+                (true, None)
+            }
         };
         if !still_pending {
             return;
         }
         self.wake.notify_one();
-        let handle = runtime.cloned().or_else(|| tokio::runtime::Handle::try_current().ok());
-        if let Some(handle) = handle
-            && self
-                .running
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-        {
-            handle.spawn(async move {
-                struct Reset<'a>(&'a AtomicBool);
-                impl Drop for Reset<'_> {
-                    fn drop(&mut self) {
-                        self.0.store(false, Ordering::Release);
+        if let (Some(my_gen), Some(handle)) = (spawn_gen, handle) {
+            struct Reset<'a>(&'a Mutex<OrphanState>, u64);
+            impl Drop for Reset<'_> {
+                fn drop(&mut self) {
+                    let mut guard =
+                        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if guard.running_gen == self.1 {
+                        guard.running_gen = 0;
                     }
                 }
-                let _reset = Reset(&self.running);
+            }
+            // Construct before `spawn` so even if the runtime is shutting down and drops
+            // the future without ever polling it, `running_gen` is still cleared.
+            let reset = Reset(&self.state, my_gen);
+            handle.spawn(async move {
+                let _reset = reset;
                 let Ok(mut sigchld) = signal(SignalKind::child()) else {
                     return;
                 };
                 loop {
                     let empty = {
                         let mut guard =
-                            self.pids.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                        reap_ready(&mut guard);
-                        guard.is_empty()
+                            self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        reap_ready(&mut guard.pids);
+                        if guard.pids.is_empty() {
+                            if guard.running_gen == my_gen {
+                                guard.running_gen = 0;
+                            }
+                            true
+                        } else {
+                            false
+                        }
                     };
                     if empty {
                         return;

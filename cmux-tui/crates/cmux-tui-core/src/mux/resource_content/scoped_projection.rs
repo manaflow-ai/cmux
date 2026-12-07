@@ -491,14 +491,21 @@ impl Mux {
     }
 
     /// Publish the content of scoped stored tabs that the scoped walk did
-    /// not reach: a terminal that is still live elsewhere (placed outside
-    /// the scope, or kept unplaced in the catalog) is restated as the full
-    /// projection restates it, so it is not tombstoned or deleted.
+    /// not emit:
+    /// - a terminal that is still live elsewhere (placed outside the scope, or
+    ///   kept unplaced in the catalog) so it is not tombstoned or deleted;
+    /// - a multi-view terminal whose deleted stored tab left a surviving view
+    ///   in scope unchanged (which skipped emitting `UpsertTerminal`), so its
+    ///   public `tab_ids` snapshot drops the closed tab.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn publish_out_of_scope_content(
         &self,
         input: &LiveTreeInput<'_>,
         state: &State,
+        live_tabs: &HashSet<TabPublicId>,
         live_terminals: &mut HashSet<TerminalPublicId>,
+        emitted_terminals: &mut HashSet<TerminalPublicId>,
+        unchanged_keys: &mut HashSet<(String, String)>,
         live_browsers: &HashSet<BrowserPublicId>,
         changes: &mut Vec<ResourceChange>,
         public: &mut Vec<(&'static str, String, Value)>,
@@ -515,10 +522,18 @@ impl Mux {
                 ContentPublicId::Terminal(id) => id,
             };
             let catalog = state.terminal_catalog.get(id);
-            if live_terminals.contains(id) || (placements.is_empty() && catalog.is_none()) {
+            if placements.is_empty() && catalog.is_none() {
+                continue;
+            }
+            let tab_deleted = !live_tabs.contains(&tab.public_id);
+            let needs_emit =
+                !live_terminals.contains(id) || (tab_deleted && !emitted_terminals.contains(id));
+            if !needs_emit {
                 continue;
             }
             live_terminals.insert(id.clone());
+            emitted_terminals.insert(id.clone());
+            unchanged_keys.remove(&("terminal".into(), id.to_string()));
             let runtime: Option<&Arc<crate::Surface>> =
                 catalog.or_else(|| placements.first().and_then(|slot| state.surfaces.get(slot)));
             // An unplaced app terminal is published by its first view.

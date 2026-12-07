@@ -128,7 +128,9 @@ pub(super) fn register_terminal_runtime_checked(
 /// exit and explicit close share this path so multiview teardown cannot leave
 /// a reverse catalog entry or a secondary placement behind. The runtime is
 /// optional because restored topology exists before host adoption.
-pub(super) fn remove_terminal_content_from_state(
+/// Remove a terminal and every view projecting it without running a full O(W) split-screen
+/// index rebuild. Callers that already track affected screens run `reindex_workspaces_after_close`.
+pub(super) fn remove_terminal_content_without_reindex(
     mux: &Mux,
     state: &mut State,
     terminal_id: &TerminalPublicId,
@@ -153,6 +155,18 @@ pub(super) fn remove_terminal_content_from_state(
             removed.push(candidate);
         }
     }
+    (runtime, removed, split_index_dirty)
+}
+
+/// Remove a terminal and every view projecting it, running a full split-screen index rebuild if
+/// any pane collapsed.
+pub(super) fn remove_terminal_content_from_state(
+    mux: &Mux,
+    state: &mut State,
+    terminal_id: &TerminalPublicId,
+) -> (Option<Arc<Surface>>, Vec<Arc<Surface>>, bool) {
+    let (runtime, removed, split_index_dirty) =
+        remove_terminal_content_without_reindex(mux, state, terminal_id);
     if split_index_dirty {
         Mux::rebuild_split_screen_index(state);
     }

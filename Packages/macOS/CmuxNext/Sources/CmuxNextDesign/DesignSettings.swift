@@ -420,6 +420,7 @@ public final class DesignSettings {
     public var experiments: [String: Bool] = [:] {
         didSet {
             guard experiments != oldValue else { return }
+            chromeTokenEpoch &+= 1
             // cmux Remote's prompts read the theme the app leaves for them only while Themed Floating Prompts is on.
             if experiments["themedPrompts"] != oldValue["themedPrompts"] {
                 PromptThemeFile.publish(ThemeScope.app.store.tokens, enabled: themedPrompts)

@@ -128,7 +128,9 @@ final class WorkspaceHoverCardController: HoverCardSource {
     /// there at once, as anywhere else off the row and the card (Leo 2026-10-20).
     func hoverCardBridges(at screenPoint: CGPoint) -> Bool {
         guard let list, let window = list.window, !list.isHiddenOrHasHiddenAncestor,
-              let first = list.displayed.rows.first, let last = list.displayed.rows.last else { return false }
+              !list.displayed.rows.isEmpty else { return false }
+        let first = list.displayed.resolvedRow(at: 0)
+        let last = list.displayed.resolvedRow(at: list.displayed.rows.count - 1)
         let windowPoint = window.convertPoint(fromScreen: screenPoint)
         // Under the Updated card's open preview a shown row card bridges nothing: it goes (review F1 of #38117).
         if list.hoverOccluded?(windowPoint) == true { return false }

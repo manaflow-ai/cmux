@@ -47,7 +47,7 @@ public final class WorkspaceModel: Identifiable {
     public internal(set) var agentFolder: String? { didSet { notifyBus() } }
     /// The person's notes for the workspace (Edit Workspace Description…,
     /// `workspace-description-v1`); from the daemon's state resources.
-    public internal(set) var workspaceDescription: String?
+    public internal(set) var workspaceDescription: String? { didSet { notifyBus() } }
     /// The task lane the person pinned (Mark as Done, Set Workspace Status,
     /// `workspace-status-v1`); nil is automatic. From the daemon's state resources.
     public internal(set) var taskStatus: WorkspaceTaskStatus? { didSet { notifyBus() } }
@@ -59,7 +59,7 @@ public final class WorkspaceModel: Identifiable {
     public internal(set) var status: WorkspaceStatus? { didSet { notifyBus() } }
     /// The checklist, in list order (`workspace_checklist.*`, `workspace-checklist-v1`); from the
     /// daemon's state resources. Empty without items or on a daemon that keeps none.
-    public internal(set) var checklist: [WorkspaceChecklistItem] = []
+    public internal(set) var checklist: [WorkspaceChecklistItem] = [] { didSet { notifyBus() } }
     /// Screen groups come from the daemon's state resources.
     @ObservationIgnored var screenGroupsFromState = false
     /// Cmd-N's stand-in pane this workspace took over, and the daemon's surface of its first tab (the New Tab page),
@@ -83,7 +83,7 @@ public final class WorkspaceModel: Identifiable {
     /// The daemon's recovery workspace (`workspace-recovered-v1`); nil on older daemons.
     public internal(set) var recovered: Bool?
     /// Daemon rollup (`notification-ack-v1`); nil on older daemons.
-    public internal(set) var daemonUnreadCount: Int? { didSet { noteUnreadChange() } }
+    public internal(set) var daemonUnreadCount: Int? { didSet { noteUnreadChange(); notifyBus() } }
 
     /// A stand-in Cmd-N shows before the daemon has the workspace (``ProvisionalWorkspace``):
     /// its handle names no daemon workspace, so no command may target it yet.

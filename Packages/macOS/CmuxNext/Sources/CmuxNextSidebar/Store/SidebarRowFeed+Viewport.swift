@@ -32,12 +32,15 @@ extension SidebarRowFeed {
             if let entry = entries[id], entry.armed || entry.lingering { disarm(entry) }
             dirty.remove(id)
         }
-        // Also drop entries that fired `markDirty` right before scrolling off screen (already out of `armedIDs`).
+        // Also preserve entries that fired `markDirty` right before scrolling off screen (already out of `armedIDs`)
+        // by routing them through the unarmed off-screen queue instead of dropping their last transition.
         let staleDirty = dirty.filter { !activeIDs.contains($0) }
         for id in staleDirty {
             dirty.remove(id)
             if let entry = entries[id], entry.armed || entry.lingering { disarm(entry) }
+            offscreenDirty.insert(id)
         }
+        if !staleDirty.isEmpty { scheduleFlushIfNeeded() }
         // 2. Map & arm any newly visible entry that was previously deferred off screen.
         let toWake = activeIDs.filter { id in entries[id].map { !$0.armed } ?? false }
         guard !toWake.isEmpty else { return }
@@ -85,20 +88,21 @@ extension SidebarRowFeed {
     func flushMapped(ids: Set<WorkspaceID>, pushed: Set<WorkspaceID>, into changed: inout [SidebarWorkspace]) {
         let vp = entries.count > Self.virtualizationThreshold ? viewportIDs : nil
         var toArm: [WorkspaceID] = []
+        var offscreenIDs = pushed.filter { id in
+            guard let entry = entries[id], !entry.armed else { return false }
+            return !(vp?.contains(id) ?? false)
+        }
         for id in ids {
             guard let entry = entries[id], !entry.armed else { continue }
             if let vp, !vp.contains(id) {
                 if entry.lingering { disarm(entry) }
                 armedIDs.remove(id)
+                offscreenIDs.insert(id)
                 continue
             }
             toArm.append(id)
         }
         let mapped = map(toArm)
-        let offscreenIDs = pushed.filter { id in
-            guard let entry = entries[id], !entry.armed else { return false }
-            return !(vp?.contains(id) ?? false)
-        }
         let mappedOffscreen = mapUnarmed(Array(offscreenIDs))
         SidebarPerfCounters.add(.rowFlushes)
         for (entry, var row) in mapped where row != entry.row { row.contentVersion = nextContentVersion(); entry.row = row; changed.append(row) }

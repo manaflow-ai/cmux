@@ -114,8 +114,8 @@ public final class NewTabPlacesKept {
                 for store in list {
                     let key = ObjectIdentifier(store)
                     guard self.busTokens[key] == nil else { continue }
-                    self.busTokens[key] = store.bus.onDeltas { [weak self] batch in
-                        guard let self else { return }
+                    self.busTokens[key] = store.bus.onDeltas { [weak self, weak store] batch in
+                        guard let self, let store else { return }
                         if batch.fullReset {
                             if let current = stores() { rebuildAll(current, true) }
                             return

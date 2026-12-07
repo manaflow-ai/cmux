@@ -15,7 +15,8 @@ import Foundation
 /// Rule for writers: every change of a record's ids or children (an
 /// `update` from a snapshot, an insert, a removal, a move) is followed by
 /// `insert` of the changed record (or `remove`), in the same turn.
-@MainActor struct StoreIndex {
+@MainActor final class StoreIndex {
+    nonisolated deinit {}
     private(set) var tabsBySurface: [SurfaceID: TabModel] = [:]; weak var sparse: StoreSparseIndex?
     private(set) var tabsByID: [String: TabModel] = [:]
     private(set) var tabsByTerminal: [TerminalID: TabModel] = [:]
@@ -138,17 +139,19 @@ import Foundation
     // MARK: Writes
 
     /// Indexes `workspaces` only (snapshot apply; the one O(tree) write).
-    mutating func rebuild(_ workspaces: [WorkspaceModel]) {
-        let counted = indexedRecords
+    func rebuild(_ workspaces: [WorkspaceModel]) {
+        let bus = sparse?.store?.bus
+        bus?.beginHold()
+        defer { bus?.endHoldAndFlush() }
         let waits = workspaceResourceWaits
         let keyedBefore: [ResourceID: WorkspaceModel] = workspacesByResource
         let keyWaits = workspaceKeyWaits
         let keysBefore: [WorkspaceKey: WorkspaceModel] = workspacesByKey
-        let takenPanes = takenPaneMembership; let sparseRef = sparse
-        self = StoreIndex() // its own new cells, which no wait reads: the inserts below touch none of `waits`
-        sparse = sparseRef; sparseRef?.clearAll()
-        indexedRecords = counted
-        takenPaneMembership = takenPanes // the same panes indexed again are no pane list change
+        clearMaps()
+        // Temporary empty cells so the inserts below touch none of `waits` / `keyWaits`.
+        workspaceResourceWaits = IDWaitCells<ResourceID>()
+        workspaceKeyWaits = IDWaitCells<WorkspaceKey>()
+        sparse?.clearAll()
         for workspace in workspaces { insert(workspace) }
         workspaceResourceWaits = waits
         // Only an id whose workspace changed (came, went, or another record) wakes its waits.
@@ -160,19 +163,46 @@ import Foundation
         tabOrderChanged = true
     }
 
+    private func clearMaps() {
+        tabsBySurface.removeAll(keepingCapacity: true)
+        tabsByID.removeAll(keepingCapacity: true)
+        tabsByTerminal.removeAll(keepingCapacity: true)
+        tabsByResource.removeAll(keepingCapacity: true)
+        tabsByTerminalResource.removeAll(keepingCapacity: true)
+        panesByHandle.removeAll(keepingCapacity: true)
+        panesByResource.removeAll(keepingCapacity: true)
+        paneRecordsByID.removeAll(keepingCapacity: true)
+        screensByHandle.removeAll(keepingCapacity: true)
+        screensByResource.removeAll(keepingCapacity: true)
+        screensByID.removeAll(keepingCapacity: true)
+        workspacesByHandle.removeAll(keepingCapacity: true)
+        workspacesByKey.removeAll(keepingCapacity: true)
+        workspacesByID.removeAll(keepingCapacity: true)
+        workspacesByResource.removeAll(keepingCapacity: true)
+        tabGroupsByID.removeAll(keepingCapacity: true)
+        entries.removeAll(keepingCapacity: true)
+        recordsBySurface.removeAll(keepingCapacity: true)
+        recordsByAgentSession.removeAll(keepingCapacity: true)
+        recordsByTerminalResource.removeAll(keepingCapacity: true)
+        provisionalTabCount = 0
+        tabMembership = 0
+        takenMembership = 0
+        paneMembership = 0
+    }
+
     /// The order of tabs in a pane, or of the workspaces, changed.
-    mutating func noteTabOrderChanged() { tabOrderChanged = true }
+    func noteTabOrderChanged() { tabOrderChanged = true }
 
     /// Whether the tab list (tabs, their panes, their order) changed since
     /// the last call; resets it.
-    mutating func takeTabListChange() -> Bool {
+    func takeTabListChange() -> Bool {
         defer { (takenMembership, tabOrderChanged) = (tabMembership, false) }
         return tabOrderChanged || tabMembership != takenMembership
     }
 
     /// Whether the panes (which there are, each in which screen of which workspace) changed since the last call;
     /// resets it.
-    mutating func takePaneListChange() -> Bool {
+    func takePaneListChange() -> Bool {
         defer { takenPaneMembership = paneMembership }
         return paneMembership != takenPaneMembership
     }
@@ -210,45 +240,62 @@ import Foundation
         return hasher.finalize()
     }
 
-    mutating func insert(_ workspace: WorkspaceModel) {
+    func insert(_ workspace: WorkspaceModel) {
+        let bus = sparse?.store?.bus
+        bus?.beginHold()
+        defer { bus?.endHoldAndFlush() }
         remove(workspace)
         add(workspace, .workspace(handle: workspace.handle, key: workspace.key, id: workspace.id, resource: workspace.resourceID), parent: nil)
         for screen in workspace.screens { insert(screen, in: workspace) }
     }
 
-    mutating func insert(_ screen: ScreenModel, in workspace: WorkspaceModel) {
+    func insert(_ screen: ScreenModel, in workspace: WorkspaceModel) {
+        let bus = sparse?.store?.bus
+        bus?.beginHold()
+        defer { bus?.endHoldAndFlush() }
         remove(screen)
         add(screen, .screen(handle: screen.handle, id: screen.id, resource: screen.resourceID), parent: workspace)
         for pane in screen.panes { insert(pane, in: screen) }
     }
 
-    mutating func insert(_ pane: PaneModel, in screen: ScreenModel) {
+    func insert(_ pane: PaneModel, in screen: ScreenModel) {
+        let bus = sparse?.store?.bus
+        bus?.beginHold()
+        defer { bus?.endHoldAndFlush() }
         remove(pane)
         add(pane, .pane(handle: pane.handle, resource: pane.resourceID, groups: pane.tabGroups), parent: screen)
         for tab in pane.tabs { insert(tab, in: pane) }
     }
 
-    mutating func insert(_ tab: TabModel, in pane: PaneModel) {
+    func insert(_ tab: TabModel, in pane: PaneModel) {
+        let bus = sparse?.store?.bus
+        bus?.beginHold()
+        defer { bus?.endHoldAndFlush() }
         remove(tab)
         add(tab, .tab(surface: tab.surface, id: tab.id, terminal: tab.terminalID, resource: tab.resourceID,
                       terminalResource: tab.terminalResourceID, agentSession: tab.agentSession?.session), parent: pane)
     }
 
     /// Drops `record` (a workspace, screen, pane or tab) and its subtree.
-    mutating func remove(_ record: AnyObject) {
+    func remove(_ record: AnyObject) {
+        let bus = sparse?.store?.bus
+        bus?.beginHold()
+        defer { bus?.endHoldAndFlush() }
         remove(id: ObjectIdentifier(record))
     }
 
-    private mutating func remove(id: ObjectIdentifier) {
+    private func remove(id: ObjectIdentifier, enclosingPane: PaneID? = nil) {
         guard let entry = entries.removeValue(forKey: id) else { return }
+        let parentPane = enclosingPane ?? entry.parent.flatMap { (entries[$0]?.record as? PaneModel)?.handle }
+        let childPane = (entry.record as? PaneModel)?.handle ?? parentPane
         tabMembership ^= entry.membership
         paneMembership ^= entry.paneMembership
-        for child in entry.children { remove(id: child) }
+        for child in entry.children { remove(id: child, enclosingPane: childPane) }
         if let parent = entry.parent { entries[parent]?.children.remove(id) }
-        unkey(entry.keys, entry.record)
+        unkey(entry.keys, entry.record, parentPane: parentPane)
     }
 
-    private mutating func add(_ record: AnyObject, _ keys: Keys, parent: AnyObject?) {
+    private func add(_ record: AnyObject, _ keys: Keys, parent: AnyObject?) {
         let id = ObjectIdentifier(record)
         let parentID = parent.map(ObjectIdentifier.init)
         var entry = Entry(record: record, keys: keys, parent: parentID)
@@ -268,7 +315,7 @@ import Foundation
         indexedRecords &+= 1
     }
 
-    private mutating func key(_ keys: Keys, _ record: AnyObject) {
+    private func key(_ keys: Keys, _ record: AnyObject) {
         switch keys {
         case .workspace(let handle, let key, let id, let resource):
             guard let workspace = record as? WorkspaceModel else { return }
@@ -306,11 +353,13 @@ import Foundation
                 recordsByTerminalResource[terminalResource, default: []].append(ObjectIdentifier(tab))
             }
             if Self.isOverlayTab(id: id, surface: surface) { provisionalTabCount += 1 }
-            sparse?.indexTab(tab, workspaceID: pane(holding: tab).flatMap(screen(holding:)).flatMap(workspace(holding:))?.id)
+            let holderPane = pane(holding: tab)
+            sparse?.indexTab(tab, paneID: holderPane?.handle,
+                             workspaceID: holderPane.flatMap(screen(holding:)).flatMap(workspace(holding:))?.id)
         }
     }
 
-    private mutating func unkey(_ keys: Keys, _ record: AnyObject) {
+    private func unkey(_ keys: Keys, _ record: AnyObject, parentPane: PaneID?) {
         switch keys {
         case .workspace(let handle, let key, let id, let resource):
             Self.drop(handle, from: &workspacesByHandle, if: record)
@@ -362,7 +411,7 @@ import Foundation
                 if recordsByTerminalResource[terminalResource]?.isEmpty == true { recordsByTerminalResource[terminalResource] = nil }
             }
             if Self.isOverlayTab(id: id, surface: surface) { provisionalTabCount -= 1 }
-            if let tab = record as? TabModel { sparse?.removeTab(tab) }
+            if let tab = record as? TabModel { sparse?.removeTab(tab, paneID: parentPane) }
         }
     }
 

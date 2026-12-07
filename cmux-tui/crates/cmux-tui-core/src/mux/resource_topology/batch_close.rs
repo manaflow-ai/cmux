@@ -164,48 +164,8 @@ impl Mux {
                 replayed: true,
             });
         }
-        let (workspace, decorations_workspace) = self.with_state(|state| match &request.target {
-            BatchCloseTarget::Tabs(surfaces) => {
-                let single = if request.bare.is_empty() && request.room.is_none() {
-                    let mut found: Option<WorkspaceId> = None;
-                    let mut mixed = false;
-                    for surface in surfaces {
-                        if let Some((index, _)) =
-                            state.pane_of(*surface).and_then(|pane| state.screen_of(pane))
-                        {
-                            let id = state.workspaces[index].id;
-                            if found.is_some_and(|prev| prev != id) {
-                                mixed = true;
-                                break;
-                            }
-                            found = Some(id);
-                        }
-                    }
-                    if mixed { None } else { found }
-                } else {
-                    None
-                };
-                (None, single)
-            }
-            BatchCloseTarget::TabGroup(_) => (None, None),
-            BatchCloseTarget::Pane(pane) => {
-                let ws =
-                    state.screen_of(*pane).map(|(workspace, _)| state.workspaces[workspace].id);
-                (ws, ws)
-            }
-            BatchCloseTarget::Screen(screen) => {
-                let ws = state
-                    .workspaces
-                    .iter()
-                    .find(|workspace| workspace.screens.iter().any(|item| item.id == *screen))
-                    .map(|workspace| workspace.id);
-                (ws, ws)
-            }
-            BatchCloseTarget::Workspace(workspace) => {
-                let ws = state.workspace_index(*workspace).map(|_| *workspace);
-                (ws, ws)
-            }
-        });
+        let (workspace, decorations_workspace) =
+            self.with_state(|state| Self::batch_close_target_workspaces(state, &request));
         if matches!(
             request.target,
             BatchCloseTarget::Pane(_)
@@ -219,12 +179,21 @@ impl Mux {
         let workspace_lifecycle = lifecycle.as_ref().map(|lifecycle| lifecycle.lock().unwrap());
         // Single-workspace closes (workspace, pane, screen, single-workspace close-tabs)
         // serialize that workspace only instead of walking every surface in the session.
-        let notifications = match decorations_workspace {
+        let mut notifications = match decorations_workspace {
             Some(workspace) => self.tree_decorations_of_workspace(workspace),
             None => self.tree_decorations(),
         };
         let mut registry = self.workspace_registry.lock().unwrap();
         let mut state = self.lock_state_pinned(&registry).unwrap();
+        if decorations_workspace.is_some()
+            && Self::batch_close_target_workspaces(&state, &request).1 != decorations_workspace
+        {
+            drop(state);
+            drop(registry);
+            notifications = self.tree_decorations();
+            registry = self.workspace_registry.lock().unwrap();
+            state = self.lock_state_pinned(&registry).unwrap();
+        }
         // The closed workspace's public id and its position before the close.
         let mut closed_workspace = None;
         if let BatchCloseTarget::Workspace(workspace) = &request.target {
@@ -565,7 +534,7 @@ impl Mux {
                 .with_context(|| format!("terminal {public_id} has no durable receipt"))?
                 .incarnation;
             let (removed_runtime, views, _) =
-                remove_terminal_content_from_state(self, &mut plan.state, &public_id);
+                remove_terminal_content_without_reindex(self, &mut plan.state, &public_id);
             anyhow::ensure!(views.is_empty(), "ended terminal {public_id} kept a view");
             if let Some(removed_runtime) = removed_runtime {
                 runtimes.push(removed_runtime);
@@ -578,6 +547,50 @@ impl Mux {
             });
         }
         Ok((runtimes, public_ids, ended))
+    }
+
+    fn batch_close_target_workspaces(
+        state: &State,
+        request: &BatchCloseRequest,
+    ) -> (Option<WorkspaceId>, Option<WorkspaceId>) {
+        match &request.target {
+            BatchCloseTarget::Tabs(surfaces) => {
+                if !request.bare.is_empty() || request.room.is_some() {
+                    return (None, None);
+                }
+                let mut found: Option<WorkspaceId> = None;
+                for surface in surfaces {
+                    if let Some((index, _)) =
+                        state.pane_of(*surface).and_then(|pane| state.screen_of(pane))
+                    {
+                        let id = state.workspaces[index].id;
+                        if found.is_some_and(|prev| prev != id) {
+                            return (None, None);
+                        }
+                        found = Some(id);
+                    }
+                }
+                (None, found)
+            }
+            BatchCloseTarget::TabGroup(_) => (None, None),
+            BatchCloseTarget::Pane(pane) => {
+                let ws =
+                    state.screen_of(*pane).map(|(workspace, _)| state.workspaces[workspace].id);
+                (ws, ws)
+            }
+            BatchCloseTarget::Screen(screen) => {
+                let ws = state
+                    .workspaces
+                    .iter()
+                    .find(|workspace| workspace.screens.iter().any(|item| item.id == *screen))
+                    .map(|workspace| workspace.id);
+                (ws, ws)
+            }
+            BatchCloseTarget::Workspace(workspace) => {
+                let ws = state.workspace_index(*workspace).map(|_| *workspace);
+                (ws, ws)
+            }
+        }
     }
 }
 

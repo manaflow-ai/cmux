@@ -27,13 +27,20 @@ public final class SidebarOffscreenSync {
             self?.handleSessionsChanged(sessions)
         }
         var previousRead = AgentPriorityMarks.shared.state.read
+        var previousArchived = AgentPriorityMarks.shared.state.archived
+        var previousSnoozed = AgentPriorityMarks.shared.state.snoozed
         marksTask = Task { [weak self] in
             for await state in ObservationStream({ AgentPriorityMarks.shared.state }) {
                 guard let self else { return }
                 var changed = Set<String>()
                 for (k, v) in state.read where previousRead[k] != v { changed.insert(k) }
                 for k in previousRead.keys where state.read[k] == nil { changed.insert(k) }
+                for k in state.archived.symmetricDifference(previousArchived) { changed.insert(k) }
+                for (k, v) in state.snoozed where previousSnoozed[k] != v { changed.insert(k) }
+                for k in previousSnoozed.keys where state.snoozed[k] == nil { changed.insert(k) }
                 previousRead = state.read
+                previousArchived = state.archived
+                previousSnoozed = state.snoozed
                 if !changed.isEmpty { self.handleSessionsChanged(changed) }
             }
         }
@@ -50,7 +57,12 @@ public final class SidebarOffscreenSync {
             let key = ObjectIdentifier(store)
             guard daemonTokens[key] == nil else { continue }
             daemonTokens[key] = store.bus.onDeltas { [weak self, weak store] batch in
-                guard let self, let store, let feed = self.feed, !batch.fullReset else { return }
+                guard let self, let store, let feed = self.feed else { return }
+                if batch.fullReset {
+                    let all = store.indexedWorkspaceIDs.map(WorkspaceID.init)
+                    if !all.isEmpty { feed.markOffscreenChanged(all) }
+                    return
+                }
                 var touched = Set<WorkspaceID>()
                 for wsID in batch.workspacesChanged { touched.insert(WorkspaceID(wsID)) }
                 for wsID in batch.workspacesAdded { touched.insert(WorkspaceID(wsID)) }

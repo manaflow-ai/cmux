@@ -177,7 +177,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         var previousWasMachine = false
         // After a document section with no groups, what the next section adds: the row spacing under its block, or
         // nothing under its drop zone (or the drop's gap there), whose row already ends with it. nil: a section gap.
-        var afterBlock: CGFloat?
+        var afterBlock: AfterBlockGap = .section
         var shownEmptyMachine = false
 
         func openGapIfNeeded(section: SectionID, group: GroupID?, index: Int) {
@@ -213,13 +213,13 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                     statusShown = true
                     let (start, pinnedChatsY) = (y, chats.pinnedY)
                     let beforeCount = rows.count
-                    let status = statusRows(sections, spacing: firstSection ? 0 : afterBlock ?? m.sectionSpacing, chats: &chats, options: o, metrics: m, y: &y)
+                    let status = statusRows(sections, spacing: firstSection ? 0 : afterBlock.spacing(m), chats: &chats, options: o, metrics: m, y: &y)
                     // Nothing listed (no visible workspace, no pinned chat): no spacing, and the sections around it
                     // lay out as if the computers were not there.
                     statusListed = !status.isEmpty || chats.pinnedY != pinnedChatsY
                     if statusListed { Self.recordSectionGap(&rowGaps, count: beforeCount, firstSection: firstSection, afterBlock: afterBlock); rows += status; Self.padRowGaps(&rowGaps, to: rows.count) } else { y = start }
                 }
-                if statusListed { (firstSection, previousWasMachine, afterBlock) = (false, false, nil) }
+                if statusListed { (firstSection, previousWasMachine, afterBlock) = (false, false, .section) }
                 continue
             }
             // Nodes that remain, with their visible children.
@@ -288,7 +288,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             // Consecutive computers in one list read as one list: no gap. A block brings its own top padding; under
             // it the next row follows by the row spacing, as under any row (Leo 2026-10-21: no gap after the pins).
             if firstSection && blockHeight > 0 { y -= m.topPadding; leadingTopPadding = false }
-            if !firstSection && !(flat && previousWasMachine) && blockHeight == 0 { y += afterBlock ?? m.sectionSpacing; Self.recordSectionGap(&rowGaps, count: rows.count, firstSection: false, afterBlock: afterBlock) }
+            if !firstSection && !(flat && previousWasMachine) && blockHeight == 0 { y += afterBlock.spacing(m); Self.recordSectionGap(&rowGaps, count: rows.count, firstSection: false, afterBlock: afterBlock) }
             firstSection = false
             if let recents, !projectsHeaded, section.machine != nil, !nodes.isEmpty, recents.projectCount > 0 {
                 projectsHeaded = true
@@ -302,7 +302,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                 && (!nodes.isEmpty || emptyDropZone)
             // An untitled section emptied by a drag has a 0 pt block and its drop zone (or the gap) alone.
             let endsInZone = isDocSection && nodes.isEmpty && (blockHeight == 0 || rowsUnderBlock)
-            afterBlock = endsInZone ? 0 : blockHeight > 0 && nodes.isEmpty ? m.rowSpacing : nil
+            afterBlock = endsInZone ? .none : blockHeight > 0 && nodes.isEmpty ? .row : .section
             // Only a headerless computer joins the next one: rows after a headed section (a remote group,
             // the Chief's) never read as its members.
             previousWasMachine = section.machine != nil && flat

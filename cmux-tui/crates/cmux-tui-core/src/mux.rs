@@ -37,9 +37,9 @@ pub(crate) use detached_terminals::DetachedTerminalSpawn;
 mod terminal_runtime_index;
 use terminal_runtime_index::{
     insert_restored_terminal_runtime_checked, insert_surface_checked,
-    remove_terminal_content_from_state, remove_terminal_runtime_from_state,
-    terminal_placement_for_runtime, unique_surface_runtimes, unique_terminal_match,
-    validate_terminal_hex,
+    remove_terminal_content_from_state, remove_terminal_content_without_reindex,
+    remove_terminal_runtime_from_state, terminal_placement_for_runtime, unique_surface_runtimes,
+    unique_terminal_match, validate_terminal_hex,
 };
 mod restore;
 #[cfg(test)]

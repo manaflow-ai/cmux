@@ -223,7 +223,7 @@ struct SidebarListSplice {
         var tops: [SidebarRowKey: CGFloat] = [:]
         var top: CGFloat = 0, last = -2
         for position in keys.compactMap({ layout.position(of: $0) }).sorted() {
-            if position != last + 1 { top = layout.rows[position].y }
+            if position != last + 1 { top = layout.resolvedRow(at: position).y }
             tops[layout.rows[position].key] = top
             last = position
         }

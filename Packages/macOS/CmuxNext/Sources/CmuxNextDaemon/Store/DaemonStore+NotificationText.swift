@@ -27,13 +27,24 @@ extension DaemonStore {
             texts[surface] = text
         }
         // Only the surfaces whose text changed notify their readers.
-        for surface in ledgerNotificationTexts.keys where texts[surface] == nil { ledgerNotificationTexts[surface] = nil }
-        for (surface, text) in texts { ledgerNotificationTexts[surface] = text }
+        for surface in ledgerNotificationTexts.keys where texts[surface] == nil {
+            ledgerNotificationTexts[surface] = nil
+            if let tab = index.tabsBySurface[surface] { sparse.notifyTabBus(tab) }
+        }
+        for (surface, text) in texts {
+            ledgerNotificationTexts[surface] = text
+            if let tab = index.tabsBySurface[surface] { sparse.notifyTabBus(tab) }
+        }
     }
 
     func recordNotificationText(_ notification: DaemonNotification) {
         // A newer notification replaces the surface's ledger text, even a blank one.
         if let surface = notification.surface { ledgerNotificationTexts.removeValue(forKey: surface) }
+        defer {
+            if let surface = notification.surface, let tab = index.tabsBySurface[surface] {
+                sparse.notifyTabBus(tab)
+            }
+        }
         guard let text = Self.notificationText(title: notification.title, body: notification.body) else { return }
         notificationTexts[notification.notification] = text
         let ids = notificationTexts.keys

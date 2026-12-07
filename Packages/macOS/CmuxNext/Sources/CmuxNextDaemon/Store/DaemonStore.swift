@@ -158,7 +158,7 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored public var notificationLimit = 200
 
     /// O(1) lookups kept in step with the records (StoreIndex.swift).
-    @ObservationIgnored var index = StoreIndex(); @ObservationIgnored public let bus = DaemonEntityBus(); @ObservationIgnored public let sparse = StoreSparseIndex()
+    @ObservationIgnored let index = StoreIndex(); @ObservationIgnored public let bus = DaemonEntityBus(); @ObservationIgnored public let sparse = StoreSparseIndex()
     var tabsBySurface: [SurfaceID: TabModel] { index.tabsBySurface }
     var panesByHandle: [PaneID: PaneModel] { index.panesByHandle }
     var screensByHandle: [ScreenID: ScreenModel] { index.screensByHandle }

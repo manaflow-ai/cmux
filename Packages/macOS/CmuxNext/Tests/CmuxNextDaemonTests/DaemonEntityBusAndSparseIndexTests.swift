@@ -143,7 +143,7 @@ import Testing
         let token = store.bus.onDeltas { batches.append($0) }
         defer { token.cancel() }
 
-        // 1. Tab added & removed emit tab/pane/workspace deltas.
+        // 1. Tab added, tab removed, and pane added emit tab/pane/workspace deltas.
         let newSurface = SurfaceID(rawValue: 8888)
         let addedDelta = TabDelta(
             workspace: WorkspaceHandle(rawValue: 100),
@@ -157,6 +157,34 @@ import Testing
         _ = store.apply(batch: [DaemonEventEnvelope(sequence: 1, event: .tabAdded(addedDelta))])
         #expect(batches.last?.tabsChanged.isEmpty == false)
         #expect(batches.last?.panesChanged.contains(PaneID(rawValue: 100)) == true)
+        #expect(batches.last?.workspacesChanged.contains("ws-0") == true)
+
+        batches.removeAll()
+        let closedDelta = TabDelta(
+            workspace: WorkspaceHandle(rawValue: 100),
+            screen: ScreenID(rawValue: 100),
+            pane: PaneID(rawValue: 100),
+            surface: newSurface,
+            index: nil,
+            entity: nil,
+            clientTransactionID: nil
+        )
+        _ = store.apply(batch: [DaemonEventEnvelope(sequence: 2, event: .tabClosed(closedDelta))])
+        #expect(batches.last?.panesChanged.contains(PaneID(rawValue: 100)) == true)
+        #expect(batches.last?.workspacesChanged.contains("ws-0") == true)
+
+        batches.removeAll()
+        let splitPaneID = PaneID(rawValue: 7777)
+        let paneAddedDelta = PaneDelta(
+            workspace: WorkspaceHandle(rawValue: 100),
+            screen: ScreenID(rawValue: 100),
+            pane: splitPaneID,
+            index: 1,
+            entity: PaneSnapshot(id: splitPaneID, resourceID: ResourceID(rawValue: "pane_split"), tabs: []),
+            clientTransactionID: nil
+        )
+        _ = store.apply(batch: [DaemonEventEnvelope(sequence: 3, event: .paneAdded(paneAddedDelta))])
+        #expect(batches.last?.panesChanged.contains(splitPaneID) == true)
         #expect(batches.last?.workspacesChanged.contains("ws-0") == true)
 
         // 2. Metadata properties (`agentFolder`, `gitBranch`, `pinned`) emit typed deltas.
@@ -175,7 +203,7 @@ import Testing
         tab0.pinned = true
         #expect(batches.last?.tabsChanged.contains(tab0.id) == true)
 
-        // 3. Full snapshot replace sets `fullReset == true`.
+        // 3. Full snapshot replace (new daemon generation) sets `fullReset == true`.
         batches.removeAll()
         let replacement = WorkspaceSnapshot(
             id: WorkspaceHandle(rawValue: 100),
@@ -188,7 +216,7 @@ import Testing
                 panes: [PaneSnapshot(id: PaneID(rawValue: 100), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 1000), kind: .pty, title: "T0")])]
             )]
         )
-        store.apply(snapshot: DaemonTree(workspaces: [replacement]))
+        store.apply(snapshot: DaemonTree(generation: DaemonGeneration(rawValue: "reconnect"), workspaces: [replacement]))
         #expect(batches.last?.fullReset == true)
     }
 
@@ -234,5 +262,55 @@ import Testing
         let secondBrowserOrder = store.sparse.browserTabs.map(\.tab.id)
         #expect(firstBrowserOrder == secondBrowserOrder)
         #expect(firstBrowserOrder.count == 4)
+    }
+
+    /// Regression test for launch-snapshot exclusivity crash (`applyProvisional(snapshot:)` ->
+    /// `rebuildIndex()` -> `StoreIndex.key` -> `StoreSparseIndex.indexTab` / `removeTab`) and
+    /// active bus listeners reading `store.index` during `applyProvisional`, `apply`, and unheld
+    /// `index.remove` calls.
+    @Test func applyProvisionalSnapshotAndTabRemovalDoNotViolateIndexExclusivityWithActiveBusListeners() {
+        let store = DaemonStore()
+        var listenerReadCount = 0
+        var lastBatches: [DaemonDeltaBatch] = []
+        let token = store.bus.onDeltas { batch in
+            lastBatches.append(batch)
+            // Every active subscriber reads `store.index` during delivery (must never trigger exclusivity trap).
+            for id in store.indexedWorkspaceIDs {
+                if store.workspace(indexedID: id) != nil { listenerReadCount += 1 }
+            }
+            _ = store.tab(surface: SurfaceID(rawValue: 2000))
+            _ = store.pane(PaneID(rawValue: 200))
+        }
+        defer { token.cancel() }
+
+        let tab0 = TabSnapshot(surface: SurfaceID(rawValue: 2000), tabResourceID: ResourceID(rawValue: "tab_prov_0"), kind: .pty, title: "Shell 0")
+        let tab1 = TabSnapshot(surface: SurfaceID(rawValue: 2001), tabResourceID: ResourceID(rawValue: "tab_prov_1"), kind: .browser, title: "Page 1", url: "https://example.com")
+        let pane0 = PaneSnapshot(id: PaneID(rawValue: 200), resourceID: ResourceID(rawValue: "pane_prov_0"), tabs: [tab0, tab1])
+        let screen0 = ScreenSnapshot(id: ScreenID(rawValue: 200), layout: .leaf(pane0.id), panes: [pane0])
+        let ws0 = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 200), key: WorkspaceKey(rawValue: "ws-prov-0"), resourceID: ResourceID(rawValue: "ws_prov_0"), name: "Provisional", screens: [screen0])
+        let tree = DaemonTree(generation: DaemonGeneration(rawValue: "prov-1"), workspaces: [ws0])
+
+        // 1. Provisional launch snapshot (exact `launch-snapshot.json` startup path).
+        store.applyProvisional(snapshot: tree)
+        #expect(store.isProvisional)
+        #expect(lastBatches.last?.fullReset == true)
+        #expect(store.tab(surface: SurfaceID(rawValue: 2000)) != nil)
+        #expect(listenerReadCount > 0)
+
+        // 2. Live snapshot takeover on top of provisional models.
+        lastBatches.removeAll()
+        store.apply(snapshot: tree)
+        #expect(store.isLoaded)
+        #expect(!store.isProvisional)
+        #expect(lastBatches.last?.fullReset == true)
+
+        // 3. Direct unheld `index.remove(tab)` (exercising `removeTab` + bus flush with active listener reading `store.index`).
+        lastBatches.removeAll()
+        let removedTab = store.tab(surface: SurfaceID(rawValue: 2001))!
+        store.index.remove(removedTab)
+        #expect(lastBatches.count == 1)
+        #expect(lastBatches.last?.tabsChanged.contains(removedTab.id) == true)
+        #expect(lastBatches.last?.panesChanged.contains(PaneID(rawValue: 200)) == true)
+        #expect(store.tab(surface: SurfaceID(rawValue: 2001)) == nil)
     }
 }

@@ -299,3 +299,92 @@ fn prepared_journal_checkpoint_digest_matches_canonical_json() {
     assert_eq!(prepared.digest.as_slice(), expected_digest.as_slice());
     assert_eq!(prepared.state_json, crate::workspace_registry::canonical_json(&state).unwrap());
 }
+
+#[test]
+fn closing_second_view_of_multiview_terminal_updates_public_tab_ids_under_crosscheck() {
+    let mux = without_crosscheck(|| session(6));
+    let (first_pane, source_surface, terminal_id) = mux.with_state(|state| {
+        let pane = state.workspaces[2].screens[0].root.pane_ids_vec()[0];
+        let surface_id = state.panes.get(&pane).unwrap().tabs[0];
+        let surface = state.surfaces.get(&surface_id).unwrap();
+        (pane, surface_id, surface.terminal_public_id().cloned().unwrap())
+    });
+
+    // Case 1: Project a 2nd view of `terminal_id` into the SAME pane at position 1, leaving
+    // position 0 active & unchanged when position 1 closes.
+    mux.resource_project_terminal_selected(
+        crate::ResourceSelectors {
+            terminal: Some(terminal_id.to_string()),
+            ..Mux::ordinary_resource_selectors()
+        },
+        mux.ordinary_pane_selectors(first_pane).unwrap(),
+        usize::MAX,
+        None,
+        None,
+        &WorkspaceMutation::daemon_local("mv-same-pane-project"),
+    )
+    .unwrap();
+    let same_pane_second_view = mux.with_state(|state| {
+        let pane = state.panes.get(&first_pane).unwrap();
+        assert_eq!(pane.tabs.len(), 2);
+        pane.tabs[1]
+    });
+    // Ensure tab 0 is active so closing tab 1 leaves tab 0 completely unchanged.
+    mux.state.lock().unwrap().panes.get_mut(&first_pane).unwrap().active_tab = 0;
+    let before = mux.resource_projection_stats();
+    let close_same_pane = WorkspaceMutation::daemon("mv-close-same-pane", "test").unwrap();
+    mux.close_tabs(vec![same_pane_second_view], true, &close_same_pane).unwrap();
+
+    // Case 2: Split a sibling pane in the same workspace and project a 2nd view of `terminal_id`
+    // into the sibling pane, then close it while `first_pane`'s tab 0 remains unchanged.
+    let split_surface = without_crosscheck(|| {
+        mux.split_with_options(
+            first_pane,
+            SplitDir::Right,
+            TerminalSpawnOptions::default(),
+            Some((80, 24)),
+        )
+        .unwrap()
+        .id
+    });
+    let sibling_pane = mux.with_state(|state| state.pane_of(split_surface).unwrap());
+    mux.resource_project_terminal_selected(
+        crate::ResourceSelectors {
+            terminal: Some(terminal_id.to_string()),
+            ..Mux::ordinary_resource_selectors()
+        },
+        mux.ordinary_pane_selectors(sibling_pane).unwrap(),
+        usize::MAX,
+        None,
+        None,
+        &WorkspaceMutation::daemon_local("mv-sibling-pane-project"),
+    )
+    .unwrap();
+    let sibling_second_view = mux.with_state(|state| {
+        state
+            .placements_of_content(&ContentPublicId::Terminal(terminal_id.clone()))
+            .iter()
+            .copied()
+            .find(|slot| *slot != source_surface)
+            .expect("projected sibling view")
+    });
+    let close_sibling = WorkspaceMutation::daemon("mv-close-sibling-pane", "test").unwrap();
+    mux.close_tabs(vec![sibling_second_view], true, &close_sibling).unwrap();
+
+    let after = mux.resource_projection_stats();
+    assert_eq!(
+        after.crosscheck_mismatches, 0,
+        "closing 2nd view of multi-view terminal diverged from full projection"
+    );
+    assert_eq!(after.scope_fallbacks, before.scope_fallbacks);
+    // Verify the surviving terminal's journaled public `tab_ids` contains only `source_surface`.
+    let expected_tab_id = mux.with_state(|state| {
+        state.resource_indexes.tab_ids.get(&source_surface).unwrap().to_string()
+    });
+    let mut registry = mux.workspace_registry.lock().unwrap();
+    let stored_value = registry
+        .stated_topology_value_for_test("terminal", terminal_id.as_str())
+        .flatten()
+        .expect("terminal stated in journal fold");
+    assert_eq!(stored_value["tab_ids"], json!([expected_tab_id]));
+}

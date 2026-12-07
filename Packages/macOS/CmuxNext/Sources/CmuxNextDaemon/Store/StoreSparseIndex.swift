@@ -241,7 +241,7 @@ public final class StoreSparseIndex {
         if heldDepth == 0 { markDirty(dirty) }
     }
 
-    func indexTab(_ tab: TabModel, workspaceID: String?) {
+    func indexTab(_ tab: TabModel, paneID: PaneID?, workspaceID: String?) {
         tab.sparseIndex = self
         let oid = ObjectIdentifier(tab)
         let old = facts[oid]
@@ -251,23 +251,21 @@ public final class StoreSparseIndex {
         applyTransition(oid: oid, tab: tab, old: old, new: next)
         facts[oid] = next
         if let store, old == nil || old?.workspaceID != workspaceID {
-            let pane = store.index.pane(holding: tab)?.handle
-            store.bus.recordTabChanged(tab.id, pane: pane, workspace: workspaceID)
+            store.bus.recordTabChanged(tab.id, pane: paneID, workspace: workspaceID)
             if let oldWS = old?.workspaceID, oldWS != workspaceID {
                 store.bus.record { $0.workspacesChanged.insert(oldWS) }
             }
         }
     }
 
-    func removeTab(_ tab: TabModel) {
+    func removeTab(_ tab: TabModel, paneID: PaneID?) {
         let oid = ObjectIdentifier(tab)
         if tab.sparseIndex === self { tab.sparseIndex = nil }
         guard let old = facts.removeValue(forKey: oid) else { return }
         recordBeforeHold(oid, old: old)
         applyTransition(oid: oid, tab: tab, old: old, new: nil)
         if let store {
-            let pane = store.index.pane(holding: tab)?.handle
-            store.bus.recordTabChanged(tab.id, pane: pane, workspace: old.workspaceID)
+            store.bus.recordTabChanged(tab.id, pane: paneID, workspace: old.workspaceID)
         }
     }
 
