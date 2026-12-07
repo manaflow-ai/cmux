@@ -275,6 +275,17 @@ impl MacDesktop {
         if focused.is_none() && overlay_editor_over(&app, &win, t) {
             return Ok(Route::Pid { pid: t.window.pid, window: t.window.id });
         }
+        // The key window is another agent's: it is not taken from them.
+        if let Some((id, label)) = focused
+            .as_ref()
+            .and_then(Ax::window_id)
+            .and_then(|id| crate::leases::held_by_other(&id.to_string()).map(|label| (id, label)))
+        {
+            return Err(DesktopError::Unsupported(format!(
+                "window {} is not its app's key window, and the key window {id} is another agent's ({label}): keys would reach that agent's page, so nothing was sent. Use type_text with element_id, set_value or perform_action (they need no key window), or open a window of your own with press_key cmd+n",
+                t.window.id
+            )));
+        }
         Err(DesktopError::Unsupported(format!(
             "the app has {windows} windows and window {} is not its key window, so keys sent in the background would reach another window. Use type_text with element_id, set_value or perform_action, or delivery foreground",
             t.window.id
@@ -2668,10 +2679,15 @@ fn press_keys_inner(
     // the app's other windows is over it): the window is raised inside its
     // app, the app not activated, so it takes the app's keys; the window
     // order comes back after the keys ([`super::uncover`]).
+    // Not when the key window is another agent's ([`crate::leases`]): then
+    // the keys are refused below, except the new-window chord.
+    let why = if crate::leases::is_new_window(combo) {
+        super::uncover::Why::NewWindow
+    } else {
+        super::uncover::Why::Keys
+    };
     let _raised = if delivery == Delivery::Background {
-        d.ax_window(&t)
-            .ok()
-            .and_then(|(_, w)| super::uncover::uncover(&t, &w, super::uncover::Why::Keys))
+        d.ax_window(&t).ok().and_then(|(_, w)| super::uncover::uncover(&t, &w, why))
     } else {
         None
     };

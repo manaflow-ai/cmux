@@ -316,7 +316,7 @@ fn cannot_run(global: &GlobalArgs, error: &str) -> i32 {
 }
 
 /// The checkout a pull request's copy runs from: $CMUX_APP_TRY_REPO's, else the one around this folder.
-fn pull_checkout() -> Option<PathBuf> {
+pub(super) fn pull_checkout() -> Option<PathBuf> {
     std::env::var_os(REPO_ENV)
         .filter(|repo| !repo.is_empty())
         .and_then(|repo| checkout(Path::new(&repo)))

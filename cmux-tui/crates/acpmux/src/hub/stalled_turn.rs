@@ -45,6 +45,9 @@
 use super::*;
 
 /// How soon a turn held at its deadline (a client shows it, its owner is busy) is looked at again.
+/// How often a heard turn logs `turn_alive` (`log_alive`): well under the shortest stalled bound
+/// (10 min), so a daemon that restarts reads a count at most this old.
+pub(super) const ALIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(120);
 const RECHECK: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// How many periods a turn quiet inside a tool call that has not ended gets: a long command
@@ -200,8 +203,35 @@ impl Hub {
     /// `session`'s model showed a sign of work now (`tap.rs`): its count starts again, and a
     /// stalled end decided before it is not carried out (`stalled_gen`).
     pub(super) fn heard_now(&self, session: &Session) {
-        session.heard_at.store(self.clock_now() as i64, Ordering::Relaxed);
+        let now = self.clock_now() as i64;
+        session.heard_at.store(now, Ordering::Relaxed);
         session.stalled_gen.fetch_add(1, Ordering::SeqCst);
+        self.log_alive(session, now);
+    }
+
+    /// At most once an [`ALIVE_EVERY`], a running turn whose model is heard logs `turn_alive`
+    /// {turnId}: the sign its log keeps. Most of what the tap hears (raw stream lines, a 429
+    /// retry) is never a record a restarted daemon reads back (`hosts/journal.rs`), so an
+    /// adopted turn's count started from its last logged chunk, minutes stale. One host,
+    /// 2026-11-30/12-01: 377 of 447 stalled ends came 4-10 s after an acpmux exe swap (04:48:20:
+    /// 26 turns heard 04:46:02, ended "no sign of work for 15m"). With this the count it
+    /// rebuilds is at most `ALIVE_EVERY` old.
+    fn log_alive(&self, session: &Session, now: i64) {
+        let every = ALIVE_EVERY.as_nanos() as i64;
+        let last = session.alive_logged_at.load(Ordering::Relaxed);
+        if last != 0 && now.saturating_sub(last) < every {
+            return;
+        }
+        let Some(turn) = session.turn() else {
+            return;
+        };
+        if session
+            .alive_logged_at
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        {
+            self.append(session, "mux", "turn_alive", json!({"turnId": turn.turn_id}));
+        }
     }
 
     /// `session`'s harness is alive and working on its turn's model request (`tap.rs`: Claude's
@@ -506,3 +536,7 @@ mod first_sign_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "stalled_turn_goal_tests.rs"]
 mod goal_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "stalled_turn_alive_tests.rs"]
+mod alive_tests;

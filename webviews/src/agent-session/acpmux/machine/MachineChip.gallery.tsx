@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (machine names, plan names and move reasons), not shipped UI.
 //
 // The composer's machine chip (MachineChip.tsx), centered in the composer's bottom row: on a device,
-// setting up a move to Cloud, on Cloud with its card, Move to a device, paused, a failed move with
+// setting up a move to Cloud, on Cloud with its card, Move to a device, asleep, a failed move with
 // Retry, and moving back (Capturing, Restoring); then three placements of the chip (center ships).
 // Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing", "maybe we
 // can put it in the middle? of our composer area".
@@ -28,6 +28,9 @@ const actions: MachineChipActions = {
   cancel: () => undefined,
   retry: () => undefined,
 };
+
+const REFUSAL =
+  'Couldn\'t move the chat. acpmux refused the request: transfer.harness: agent "claude-sr2" is not configured here: this machine needs a harness profile named "claude-sr2" (a `harnesses` entry in its acpmux config) before the chat can move to it';
 
 const MOVE: MoveView = {
   session: "s",
@@ -221,7 +224,7 @@ export default componentEntry<StageProps>({
       play: open,
     },
     "on-cloud": {
-      note: "On Cloud: the machine's name and a green dot.",
+      note: "On Cloud: the machine's name.",
       props: ON_CLOUD,
     },
     "on-cloud-card": {
@@ -235,7 +238,7 @@ export default componentEntry<StageProps>({
       play: openDevices,
     },
     paused: {
-      note: "Paused while idle: a grey dot and Paused; the card offers Wake machine.",
+      note: "Asleep while idle: a grey dot and Asleep; the card offers Wake machine.",
       props: { ...ON_CLOUD, place: { ...CLOUD, status: { ...STATUS, phase: "sleeping" } } },
       play: open,
     },
@@ -251,8 +254,83 @@ export default componentEntry<StageProps>({
       },
       play: open,
     },
+    // Leo's move to Cloud, 2026-12-03: "move to cloud and back, the ui that gemini did isn't in, and it is taking 40+
+    // seconds with nothing happening". The Cloud machine refused the chat's agent profile.
+    "not-moved-agent": {
+      note: "The Cloud machine refused the chat's agent profile: Not moved and a red dot; the menu says why in plain words, wrapped, and where the chat still is. No Retry: it would be refused the same way; Move to Cloud stays for after the profile is fixed.",
+      props: {
+        machine: { kind: "local", name: "Studio" },
+        localName: "Studio",
+        place: {
+          ...LOCAL,
+          move: {
+            ...MOVE,
+            from: "Studio",
+            to: "Cloud Machine 5",
+            state: "failed",
+            chipState: "notMoved",
+            step: "carry",
+            stepIndex: 4,
+            canCancel: false,
+            canRetry: false,
+            reason: REFUSAL,
+            failure: { cause: "agentNotOnTarget", code: "transfer.harness", agent: "claude-sr2" },
+          },
+        },
+        offloads: ["move"],
+      },
+      play: open,
+    },
+    "not-moved-refused": {
+      note: "The machine turned the move down for another reason: Not moved, its own words under it, then Retry (a second try can get past it).",
+      props: {
+        machine: STUDIO,
+        place: {
+          ...LOCAL,
+          move: {
+            ...MOVE,
+            to: "atlas-box",
+            state: "failed",
+            chipState: "notMoved",
+            step: "freeze",
+            stepIndex: 3,
+            canCancel: false,
+            canRetry: true,
+            reason:
+              "Couldn't move the chat. acpmux refused the request: transfer.busy: the chat is in the middle of a turn",
+            failure: { cause: "refused", code: "transfer.busy", said: "the chat is in the middle of a turn" },
+          },
+        },
+        offloads: ["move"],
+      },
+      play: open,
+    },
+    "partly-copied-long-reason": {
+      note: "A copy that stopped part way: Partly copied, and the whole long reason wrapped on as many lines as it needs, never cut mid-word; then Retry.",
+      props: {
+        machine: STUDIO,
+        place: {
+          ...LOCAL,
+          move: {
+            ...MOVE,
+            to: "Cloud Machine 5",
+            state: "failed",
+            chipState: "partial",
+            step: "sync",
+            stepIndex: 2,
+            canCancel: false,
+            canRetry: true,
+            reason:
+              "Couldn't move the chat. The copy of ~/Projects/cmux to Cloud Machine 5 stopped at 61% when the connection dropped; the files already copied stay on the machine for the next try",
+            failure: { cause: "other" },
+          },
+        },
+        offloads: ["move"],
+      },
+      play: open,
+    },
     "failed-on-cloud": {
-      note: "A move back failed on Cloud: Move to a device stays, then the reason on one truncated line (full text on hover), then Retry.",
+      note: "A move back failed on Cloud: Move to a device stays, then the whole reason, wrapped, then Retry.",
       props: {
         ...ON_CLOUD,
         place: {
@@ -345,7 +423,7 @@ export default componentEntry<StageProps>({
       play: open,
     },
     "machine-asleep": {
-      note: "The account says the machine is asleep and the app sends no status: the chip is grey and says Paused, as its card says Asleep and offers Wake machine.",
+      note: "The account says the machine is asleep and the app sends no status: the chip is grey and says Asleep, as its card does, and the card offers Wake machine.",
       props: {
         ...ON_CLOUD,
         place: { mode: "cloud", at: "cloud", cloudName: "atlas-box" },
@@ -355,7 +433,7 @@ export default componentEntry<StageProps>({
       play: open,
     },
     "machine-waking": {
-      note: "The machine is on its way up: the dot pulses and the chip says Waking.",
+      note: "The machine is on its way up: an amber dot and the chip says Waking.",
       props: {
         ...ON_CLOUD,
         place: { mode: "cloud", at: "cloud", cloudName: "atlas-box" },

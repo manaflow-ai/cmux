@@ -353,7 +353,7 @@ for variable in CMUX_NEXT_CMUX_REMOTE_PIN CMUX_NEXT_SKIP_CMUX_REMOTE CMUX_NEXT_R
   CMUX_NEXT_ALLOW_NO_CMUX_REMOTE CMUX_NEXT_EMBED_CMUX_REMOTE_IN_RELEASE; do
   name="the embed phase of the project file has $variable as an input"
   output="the inputs of the phase:"$'\n'"$inputs"
-  if grep -q -F -- "\"\$($variable)\"," <<< "$inputs"; then pass "$name"; else fail "$name"; fi
+  if grep -q -F -- "\"\$($variable)\"," < <(printf '%s\n' "$inputs"); then pass "$name"; else fail "$name"; fi
 done
 
 if [[ "$failed" != 0 ]]; then
