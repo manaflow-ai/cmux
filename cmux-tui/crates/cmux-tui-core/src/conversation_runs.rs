@@ -48,7 +48,12 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS conversation_run (
        PRIMARY KEY(conversation, run, step)
      ) WITHOUT ROWID;
      CREATE INDEX IF NOT EXISTS conversation_run_step_by_rev
-       ON conversation_run_step(conversation, run, rev);";
+       ON conversation_run_step(conversation, run, rev);
+     CREATE TABLE IF NOT EXISTS conversation_run_trimmed (
+       conversation TEXT NOT NULL,
+       run TEXT NOT NULL,
+       PRIMARY KEY(conversation, run)
+     ) WITHOUT ROWID;";
 
 /// A running run written longer ago than this is stale (no work shows).
 pub(crate) const STALE_RUN_MS: u64 = 30 * 60_000;
@@ -62,7 +67,8 @@ pub(crate) const MAX_APPEND_BYTES: usize = 1024 * 1024;
 /// Most bytes of a step's text, of a tool's output, and of a step's file texts together (each
 /// of the three on its own).
 pub(crate) const MAX_STEP_TEXT_BYTES: usize = 32 * 1024;
-/// Most runs one conversation keeps: a new run past it drops the oldest finished ones.
+/// Most whole runs one conversation keeps: a new run past it trims the oldest finished ones to
+/// their agent messages ([`is_agent_message`]), or drops a run that has none.
 pub(crate) const MAX_CONVERSATION_RUNS: u64 = 200;
 /// Most bytes of a tool's input, as JSON.
 pub(crate) const MAX_TOOL_INPUT_BYTES: usize = 16 * 1024;
@@ -729,11 +735,16 @@ fn merge_summary(run: &mut Run, input: &RunInput, now: u64) {
     }
 }
 
-/// Before a new run: drops the oldest finished runs (their steps and attachment references) so
-/// the conversation keeps at most [`MAX_CONVERSATION_RUNS`] with the new one.
+/// Before a new run: keeps at most [`MAX_CONVERSATION_RUNS`] whole runs with the new one. Each
+/// oldest finished run past them loses its trajectory (thoughts, talk, other tools and their
+/// attachment references) but keeps its summary and its agent messages ([`is_agent_message`]):
+/// Home draws a reply's agent pills from them, and they are part of the conversation, not of the
+/// turn's log (user 2026-12-07: after an update, older messages had lost their pills). A run
+/// with no agent message goes whole. A trimmed run (`conversation_run_trimmed`) no longer counts.
 fn prune_runs(connection: &Connection, conversation: &str) -> anyhow::Result<()> {
     let count: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM conversation_run WHERE conversation = ?1",
+        "SELECT COUNT(*) FROM conversation_run r WHERE r.conversation = ?1 AND NOT EXISTS
+           (SELECT 1 FROM conversation_run_trimmed t WHERE t.conversation = r.conversation AND t.run = r.run)",
         params![conversation],
         |row| row.get(0),
     )?;
@@ -742,38 +753,94 @@ fn prune_runs(connection: &Connection, conversation: &str) -> anyhow::Result<()>
         return Ok(());
     }
     let mut statement = connection.prepare(
-        "SELECT run, run_json FROM conversation_run WHERE conversation = ?1
-         ORDER BY started_at ASC, run ASC",
+        "SELECT r.run, r.run_json FROM conversation_run r WHERE r.conversation = ?1 AND NOT EXISTS
+           (SELECT 1 FROM conversation_run_trimmed t WHERE t.conversation = r.conversation AND t.run = r.run)
+         ORDER BY r.started_at ASC, r.run ASC",
     )?;
     let oldest = statement
         .query_map(params![conversation], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut dropped = 0;
+    let mut trimmed = 0;
     for (id, json) in oldest {
-        if dropped >= excess {
+        if trimmed >= excess {
             break;
         }
         let run: Run = serde_json::from_str(&json)?;
         if !run.status.terminal() {
             continue;
         }
-        connection.execute(
-            "DELETE FROM conversation_run_step WHERE conversation = ?1 AND run = ?2",
-            params![conversation, id],
-        )?;
-        connection.execute(
-            "DELETE FROM attachment_ref WHERE conversation = ?1 AND substr(message_id, 1, ?2) = ?3",
-            params![conversation, i64::try_from(run_ref_prefix(&id).len())?, run_ref_prefix(&id)],
-        )?;
-        connection.execute(
-            "DELETE FROM conversation_run WHERE conversation = ?1 AND run = ?2",
-            params![conversation, id],
-        )?;
-        dropped += 1;
+        trim_run(connection, conversation, &id)?;
+        trimmed += 1;
     }
     Ok(())
+}
+
+/// Drops `run`'s steps that are not agent messages and their attachment references; then the run
+/// itself when none is left, else marks it trimmed.
+fn trim_run(connection: &Connection, conversation: &str, run: &str) -> anyhow::Result<()> {
+    let steps = connection
+        .prepare("SELECT step, step_json FROM conversation_run_step WHERE conversation = ?1 AND run = ?2")?
+        .query_map(params![conversation, run], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut kept = 0;
+    for (step, json) in steps {
+        if serde_json::from_str::<Value>(&json).is_ok_and(|value| is_agent_message(&value)) {
+            kept += 1;
+            continue;
+        }
+        connection.execute(
+            "DELETE FROM conversation_run_step WHERE conversation = ?1 AND run = ?2 AND step = ?3",
+            params![conversation, run, step],
+        )?;
+        connection.execute(
+            "DELETE FROM attachment_ref WHERE conversation = ?1 AND message_id = ?2",
+            params![conversation, step_ref(run, &step)],
+        )?;
+    }
+    if kept > 0 {
+        connection.execute(
+            "INSERT OR IGNORE INTO conversation_run_trimmed(conversation, run) VALUES(?1, ?2)",
+            params![conversation, run],
+        )?;
+        return Ok(());
+    }
+    connection.execute(
+        "DELETE FROM attachment_ref WHERE conversation = ?1 AND substr(message_id, 1, ?2) = ?3",
+        params![conversation, i64::try_from(run_ref_prefix(run).len())?, run_ref_prefix(run)],
+    )?;
+    connection.execute(
+        "DELETE FROM conversation_run WHERE conversation = ?1 AND run = ?2",
+        params![conversation, run],
+    )?;
+    Ok(())
+}
+
+/// A step that is a message between the run's agent and another agent, as Home reads them
+/// (CmuxNextHomeEngine `HomeAgentRunMapping`): a `tell` or `spawn` tool call (plain, `optchat.`,
+/// `mcp__optchat__`, or a Codex MCP call whose input names server `optchat`), or a `report:` note.
+fn is_agent_message(step: &Value) -> bool {
+    match step["kind"].as_str() {
+        Some("note") => step["id"].as_str().is_some_and(|id| id.starts_with("report:")),
+        Some("tool") => {
+            let tool = &step["tool"];
+            let named = tool["name"].as_str().is_some_and(|name| {
+                let name = name
+                    .strip_prefix("mcp__optchat__")
+                    .or_else(|| name.strip_prefix("optchat."))
+                    .unwrap_or(name);
+                matches!(name, "tell" | "spawn")
+            });
+            let input = &tool["input"];
+            named
+                || (input["server"] == "optchat"
+                    && matches!(input["tool"].as_str(), Some("tell" | "spawn")))
+        }
+        _ => false,
+    }
 }
 
 impl ConversationStore {

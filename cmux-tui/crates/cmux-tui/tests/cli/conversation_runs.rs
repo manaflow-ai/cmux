@@ -419,7 +419,8 @@ fn an_old_run_past_the_cap_keeps_the_agent_messages_home_draws_pills_from() {
     let again = page.request("conversation-run", json!({"conversation": channel, "run": old}));
     assert_eq!(again["steps"].as_array().unwrap().len(), 4, "{again}");
     // A run with no agent message still goes whole.
-    let gone = page.reply("conversation-run", json!({"conversation": channel, "run": "turn:bulk:0"}));
+    let gone =
+        page.reply("conversation-run", json!({"conversation": channel, "run": "turn:bulk:0"}));
     refused(&gone, "unknown_run");
     let kept = page.request("conversation-runs", json!({"conversation": channel, "limit": 200}));
     assert_eq!(kept["runs"].as_array().unwrap().len(), 200, "{kept}");
