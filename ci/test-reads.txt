@@ -140,7 +140,6 @@
 .github/workflows/cmux-next-hourly-full-tier.yml
 .github/workflows/cmux-next-ios-kit.yml
 .github/workflows/cmux-next-ios-verify-auto.yml
-.github/workflows/cmux-next-ios-verify-resume.yml
 .github/workflows/cmux-next-iphone-clips.yml
 .github/workflows/cmux-next-media.yml
 .github/workflows/cmux-next-merged-before-compile.yml
