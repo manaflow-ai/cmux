@@ -6712,6 +6712,12 @@ jobs:
           BUILD_TRACK: ${{ needs.decide.outputs.track }}
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
+      - name: "Shadow: capture the fresh unsigned Release manifest"
+        id: golden-shadow-capture
+        if: steps.app-release-build.outcome == 'success' && needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 1
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh" capture
       - name: Start the webview checks on the build commit
         if: ${{ !env.LEFT_SLOT }}
         run: python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" webview-checks -- python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
@@ -7012,6 +7018,15 @@ jobs:
           TIP_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tip_sha }}
           REPOSITORY: ${{ github.repository }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/newer-push-waiting.sh"
+      - name: "Shadow: compare the fresh unsigned manifest with the golden Release compile"
+        if: steps.upload_next_appcasts.outputs.feed_written == 'true' && steps.golden-shadow-capture.outputs.manifest != '' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_SHA: ${{ steps.source.outputs.build_sha }}
+          SHADOW_FRESH_MANIFEST: ${{ steps.golden-shadow-capture.outputs.manifest }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh"
       - name: Bundle size budget
         if: ${{ !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
         continue-on-error: true

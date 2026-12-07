@@ -2030,6 +2030,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_pkg_in_one.py
 
+      - name: Validate the NIGHTLY unsigned Release manifest comparison
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_release_product_manifest.py
+
       - name: Validate the advisory checks stay off the PR head
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_advisory_off_head.py
