@@ -4,6 +4,7 @@
 #   large-session-run-here.sh BASE HEAD [--runs N] [--arms small,large] [--lanes LIST] [--only-lanes LIST]
 #                             [--harness REF] [--who NAME] [--wait] [--detach] [--allow-small-host] [--build-only]
 #                             [--loaded-ok] [--tag TAG] [--fixture 1500,15000] [--head-app APP] [--base-app APP]
+#                             [--base-from RUN[:SIDE]]
 #                             [-- BENCH ARGUMENTS...]
 #   large-session-run-here.sh --verify PR [--target METRIC] [--who NAME] [--runs N] [--arms A,B] [--head-app APP] ...
 #   large-session-run-here.sh --status | --attach | --stop
@@ -333,7 +334,7 @@ job() {
   shift
   local base_ref="$1" head_ref="$2"
   shift 2
-  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0 fixture_sizes="" given_head_app="" given_base_app="" verify_pr="" verify_target=""
+  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0 fixture_sizes="" given_head_app="" given_base_app="" verify_pr="" verify_target="" base_from=""
   while (( $# )); do
     case "$1" in
       --runs) runs="$2"; shift 2 ;;
@@ -345,6 +346,7 @@ job() {
       --fixture) fixture_sizes="$2"; shift 2 ;;
       --head-app) given_head_app="$2"; shift 2 ;;
       --verify-pr) verify_pr="$2"; shift 2 ;;
+      --base-from) base_from="$2"; shift 2 ;;
       --target) verify_target="$2"; shift 2 ;;
       --base-app) given_base_app="$2"; shift 2 ;;
       --arms|--lanes|--only-lanes) bench_args+=("$1" "$2"); shift 2 ;;
@@ -450,6 +452,24 @@ job() {
     say "fixture tag: $(basename "$head_app" .app | sed 's/^cmux DEV //') (a fixture is its tag's: the suite's huge arm must run an app of this tag; --tag NAME pins it across commits)"
     say "fixture reports: $(hostname -s):$RUN/fixture-<size>/ ; cache: $ROOT/cache/session-fixtures ($(du -sh "$ROOT/cache/session-fixtures" 2>/dev/null | cut -f1))"
     exit "$code"
+  fi
+  # --base-from RUN[:SIDE]: the base side is not measured again; its reports are an earlier run's (SIDE `head` or `base`
+  # of ~/large-session/runs/RUN, default head: a run of the tip alone). One measurement of a tip serves every pull
+  # request verified against that tip; the page names the run they came from. Same app key or it is refused.
+  if [[ -n "$base_from" ]]; then
+    local from_run="${base_from%%:*}" from_side="head" n=0 d
+    [[ "$base_from" == *:* ]] && from_side="${base_from##*:}"
+    for d in "$ROOT/runs/$from_run/$from_side"-*; do
+      [[ -f "$d/report.json" ]] || continue
+      n=$((n + 1))
+      mkdir -p "$RUN/base-$n"
+      cp "$d/report.json" "$RUN/base-$n/report.json"
+    done
+    (( n > 0 )) || die "--base-from $base_from: no report under $ROOT/runs/$from_run/$from_side-*" 66
+    grep -q "\"commit\": \"$base\"" "$RUN/base-1/report.json" || die "--base-from $base_from: those reports are not of the base commit ${base:0:12}" 66
+    say "base ${base:0:12}: $n report(s) taken from run $from_run ($from_side), not measured again"
+    echo "$from_run:$from_side" > "$RUN/base-from"
+    sides=(head)
   fi
   # Quiet first, then the lock: a run that waits for somebody's build must not hold the lock while it waits.
   (( loaded_ok )) || wait_quiet
