@@ -43,7 +43,7 @@ jobs:
   save:
     name: Save the acpmux cargo build
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
-    runs-on: cmux-linux
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # A cold debug build of acpmux took more than 30 min on a small runner; a warm one a few minutes.
     timeout-minutes: 60
     permissions:

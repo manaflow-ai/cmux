@@ -5,6 +5,7 @@ import { useT, type StringKey } from "../i18n";
 import { askTagText } from "../question/askTag";
 import { ArrowRight } from "./icons";
 import { focusRoute } from "../../../ui/focusRoute";
+import { Button } from "../../../ui/Button";
 import { inlineText } from "../question/inlineText";
 import { CardDismiss } from "../question/CardDismiss";
 import { copyTextResult } from "./clipboard";
@@ -409,7 +410,8 @@ export const NextStepCard = memo(function NextStepCard({
               }}
             />
           </label>
-          <button
+          <Button
+            bare
             type="button"
             className="acpmux-next-step__send"
             tabIndex={-1}
@@ -418,7 +420,7 @@ export const NextStepCard = memo(function NextStepCard({
             onClick={() => send(draft, true)}
           >
             <ArrowRight size={12} className="acpmux-next-step__arrow" />
-          </button>
+          </Button>
         </div>
       )}
       {/* retry-prompt-ok: the person's pick did not send; sending it again is their paid model request. */}
