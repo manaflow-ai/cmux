@@ -118,22 +118,16 @@ enum NotificationHandlers {
         }
     }
 
-    /// The tabs with an unread marker, in tree order; a workspace whose kept unread count is zero is skipped unread.
-    static func unreadTabs(_ context: AppActionContext) -> [LocatedTab] {
-        context.daemon.store.workspaces.filter { $0.unreadCount > 0 }.flatMap { workspace in
-            workspace.screens.flatMap(\.panes).flatMap { pane in pane.tabs.filter(\.hasUnread).map { LocatedTab(tab: $0, pane: pane, workspace: workspace) } }
-        }
-    }
-
-    /// Runs an unread verb: `notifications::plan` names the unread tabs it acknowledges and the one it opens.
+    /// Runs an unread verb: `notifications::plan` names the unread tabs it acknowledges and the one it opens. Jump to
+    /// Latest Unread picks from every place a sidebar dot shows (`DaemonStore.unreadDotPlaces`); the read verbs read notifications.
     static func run(_ verb: WindowRules.UnreadVerb, _ context: AppActionContext) throws {
-        let tabs = unreadTabs(context)
-        guard let plan = WindowRules().unreadPlan(verb, createdAt: tabs.map { $0.tab.notification?.createdAtMs }), plan.refusal == nil else {
+        let places = verb == .jumpToUnread ? context.daemon.store.unreadDotPlaces() : context.daemon.store.unreadNotificationPlaces()
+        guard let plan = WindowRules().unreadPlan(verb, createdAt: places.map(\.createdAtMs)), plan.refusal == nil else {
             throw ActionFailure(message: MiscHandlerStrings.noUnread)
         }
-        let acknowledged = plan.acknowledge.filter(tabs.indices.contains).map { tabs[$0].tab.surface }
+        let acknowledged = plan.acknowledge.filter(places.indices.contains).map { places[$0].tab.surface }
         if !acknowledged.isEmpty { try acknowledge(acknowledged, context) }
-        if let index = plan.open, tabs.indices.contains(index) { try open(tabs[index], context) }
+        if let index = plan.open, places.indices.contains(index) { try open(LocatedTab(places[index]), context) }
     }
 
     /// Shows the tab and opens its notification: it is read unless

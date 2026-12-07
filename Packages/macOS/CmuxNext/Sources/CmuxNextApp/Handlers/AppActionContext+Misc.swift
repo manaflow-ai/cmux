@@ -80,3 +80,5 @@ struct LocatedTab {
     let pane: PaneModel
     let workspace: WorkspaceModel
 }
+
+extension LocatedTab { init(_ place: UnreadPlace) { self.init(tab: place.tab, pane: place.pane, workspace: place.workspace) } }
