@@ -5579,10 +5579,15 @@ export class AcpmuxDirectClient {
     const route = this.newChatTrustRoute;
     return route ? route.peer : this.host.peer;
   }
-  private trustTarget(): { peer: string } | { sessionId: string } | Record<string, never> {
-    // Trust clicks stay with the shown chat.
-    if (this.selectedSessionId) return { sessionId: this.selectedSessionId };
+  private trustTarget(write = false): { peer?: string; sessionId?: string } {
     const peer = this.trustPeer;
+    if (this.selectedSessionId) {
+      if (write && peer) {
+        const id = this.summary?.sessionId;
+        return { sessionId: typeof id === "string" && id ? id : this.selectedSessionId, peer };
+      }
+      return { sessionId: this.selectedSessionId };
+    }
     return peer ? { peer } : {};
   }
 
@@ -5599,7 +5604,7 @@ export class AcpmuxDirectClient {
     return this.request("acp.trust.set", {
       cwd,
       level,
-      ...this.trustTarget(),
+      ...this.trustTarget(true),
     });
   }
 

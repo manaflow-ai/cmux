@@ -1690,6 +1690,10 @@ jobs:
         # check_runs_on_pools: same-repo Linux jobs read fromJSON(vars.RUNNER_POOLS), never a literal label.
         run: python3 tests/test_runner_label_policy.py && python3 scripts/ci/tests/test_check_runs_on_pools.py
 
+      - name: Validate Windows desktop browser GA security parity gate (CMUX-2540)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/ci/tests/test_windows_security_parity.py && python3 scripts/ci/check-windows-security-parity.py
+
       - name: Validate side-lane runs-on reads the capability label array
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_side_lane_capability_labels.py
