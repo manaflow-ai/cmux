@@ -94,6 +94,15 @@ def host_order(raw: str | None) -> tuple[str, ...]:
 
 
 HOSTS = host_order(os.environ.get("NIGHTLY_NEXT_SIGNER_ORDER"))
+# NIGHTLY_NEXT_SIGNER_EXCLUDE (comma-separated hosts): hosts that never sign or hedge. The fleet's reserved hosts
+# (machines/fleet/reservations.json) are published here through the same repository-variable path as
+# NIGHTLY_NEXT_SIGNER_ORDER; a reserved Mac's runner may still carry the signer label, and a build pinned to it waits
+# for a host we may not use (run 47693082357: the hedge queued 25+ min on a reserved Mac's runner). Malformed names are dropped.
+def host_set(raw: str | None) -> frozenset[str]:
+    return frozenset(n for n in (s.strip() for s in (raw or "").split(",")) if HOST_NAME.fullmatch(n))
+
+
+EXCLUDED = host_set(os.environ.get("NIGHTLY_NEXT_SIGNER_EXCLUDE"))
 FALLBACK_HOST = "cmux15"
 FALLBACK_PIN = json.dumps([SIGNER_LABEL], separators=(",", ":"))
 ONE_JOB = "nightly-next-one"
@@ -169,12 +178,12 @@ def labels_of(runner: Mapping[str, Any]) -> set[str]:
 def signers(runners: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
     """Every signer host -> its runners carrying the signer label and their own runner label: HOSTS first (in that
     order, even with no runner listed), then any other census host with a signer runner, by name."""
-    out: dict[str, list[Mapping[str, Any]]] = {host: [] for host in HOSTS}
+    out: dict[str, list[Mapping[str, Any]]] = {host: [] for host in HOSTS if host not in EXCLUDED}
     extra: dict[str, list[Mapping[str, Any]]] = {}
     for runner in runners:
         name = str(runner.get("name") or "")
         host = member(name)
-        if HOST_NAME.fullmatch(host) and SIGNER_LABEL in labels_of(runner) \
+        if HOST_NAME.fullmatch(host) and host not in EXCLUDED and SIGNER_LABEL in labels_of(runner) \
                 and pool.runner_label(name) in labels_of(runner):
             (out if host in out else extra).setdefault(host, []).append(runner)
     return {**out, **dict(sorted(extra.items()))}
