@@ -165,7 +165,12 @@ public final class CloudFrontedChats {
         guard old != new else { return }
         if renamed.count >= Self.renamedLimit { renamed.removeAll() }
         renamed[old] = new
-        guard let front = fronts.removeValue(forKey: old) else { return }
+        // Read first: almost every renamed tab fronts nothing. `removeValue(forKey:)` of a key the dictionary does not
+        // hold is still a write of an observed property, and it ends every tracking that read the fronts (each tab's
+        // title: every sidebar row, every workspace's link places). In a session of 1,449 workspaces that write was
+        // 0.4 to 0.7 s of the main thread per created agent tab, inside the daemon store's drain.
+        guard let front = fronts[old] else { return }
+        fronts[old] = nil
         fronts[new] = front
         persist()
     }
