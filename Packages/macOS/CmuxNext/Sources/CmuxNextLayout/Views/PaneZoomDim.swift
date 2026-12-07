@@ -258,7 +258,7 @@ final class PaneZoomDim {
     /// zoom's dim leaves in the tick that ends the move of its pane.
     func step(_ dt: Double) {
         // A probe's record while `debug.motion` records: the pictures that this frame of a pane's move shows.
-        if MotionTrace.isEnabled, motion.inFlight { motion.notePictures() }
+        if MotionTrace.isEnabled, motion.inFlight { PaneMotionProbe(motion: motion).notePictures() }
         motion.step(dt)
         view?.stepOpacity(dt)
         switch phase {

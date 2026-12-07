@@ -246,7 +246,7 @@ import Testing
             #expect(abs(move.start.width) < 1 && abs(move.start.minX - end.minX) < 1 && abs(move.start.height - end.height) < 1,
                     "the new column's move starts at \(move.start): not with no width on its leading edge \(end.minX), at its height")
         }
-        let reveals = PaneCommitMotion.cameraMoves(on: screen)
+        let reveals = PaneMotionProbe.cameraMoves(on: screen)
         #expect(reveals == shape.reveals, "a camera moves in the key's turn: \(reveals), expected \(shape.reveals)")
         let time = Motion.panes.spring(.split).settlingTime(within: PaneCommitMotion.rest)
         #expect(move.moves && move.animations.allSatisfy { abs($0.duration - time) < 0.001 },

@@ -1,9 +1,12 @@
 import AppKit
 import CmuxNextDesign
 
-/// Where a pane that a split brings starts its move when its neighbours gave it their room, which panes of a close
-/// stay at their place, and what a probe reads of a camera in the pass that shows an act (``cameraMoves(on:)``).
-extension PaneCommitMotion {
+/// Where a pane that a split brings starts its move when its neighbours gave it their room, and which panes of a close
+/// stay at their place (``PaneCommitMotion/panesPlaced(on:)``): pure reads of the act's old and new rects.
+struct PaneMotionStarts {
+    typealias Change = PaneCommitMotion.Change
+    typealias Act = PaneCommitMotion.Act
+
     /// Where a pane that comes into `rect` starts when a neighbour gave it room on an axis (``seam(of:among:across:)``):
     /// with no room on that axis, at the old seam between its two neighbours there, or at the old edge of its one
     /// neighbour there, kept inside `rect`. Each of its edges then goes on the act's spring from that seam to its place,
@@ -11,7 +14,7 @@ extension PaneCommitMotion {
     /// before the act and that no act before still moves, the new pane is at no point of the move over either one, nor
     /// farther from it than at rest, also when one of them grows (an even split of the wider of two panes). With one
     /// neighbour that holds when that neighbour's old edge lies inside `rect`. Nil: no neighbour gave it room
-    /// (``start(of:among:)`` decides). Nothing here depends on the order of `staying`.
+    /// (``PaneCommitMotion/start(of:among:)`` decides). Nothing here depends on the order of `staying`.
     static func seamStart(of rect: CGRect, among staying: [Change]) -> CGRect? {
         seam(of: rect, among: staying, across: true) ?? seam(of: rect, among: staying, across: false)
     }
@@ -100,11 +103,5 @@ extension PaneCommitMotion {
             }
         }
         return growers.map { Change(host: $0.host, old: $0.new, new: $0.new) }
-    }
-
-    /// A camera of `screen` moves in this pass: the strip's (a new column revealed past the screen's edge) or a row
-    /// column's (a new row revealed under rows that overflow). A user's scroll gesture owns the strip's camera.
-    static func cameraMoves(on screen: ScreenContentView) -> Bool {
-        (!screen.isUserScrolling && screen.scroll.value != screen.scroll.target) || screen.rowsMoving
     }
 }
