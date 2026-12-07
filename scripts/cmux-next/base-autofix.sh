@@ -702,7 +702,7 @@ if (( acpmux_ir )) && [[ -d "$repo/$wire_dir" ]]; then
       "cmux-transport|--test wire_lockstep|wire_lockstep_manifest_is_current|relay-frame.json"
     )
     for repair in "${wire_repairs[@]}"; do
-      IFS='|' read -r wire_pkg wire_target wire_test wire_file <<<"$repair"
+      IFS='|' read -r wire_pkg wire_target wire_test wire_file < <(printf '%s\n' "$repair")
       rel="$wire_dir/$wire_file"
       [[ -f "$repo/$rel" && -f "$repo/cmux-tui/crates/$wire_pkg/Cargo.toml" ]] || continue
       wire_log="$(mktemp)"

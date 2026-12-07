@@ -59,7 +59,7 @@
   ],
   "section_actions": {
     "general": ["palette.makeDefaultTerminal", "palette.makeDefaultBrowser", "palette.checkForUpdates", "liveWeb.start", "liveWeb.stop", "palette.clearSearchHistory"],
-    "appearance": ["space.setTheme", "workspace.setTheme", "terminal.setTheme", "palette.openGhosttySettings"],
+    "appearance": ["space.setTheme", "workspace.setTheme", "palette.openGhosttySettings"],
     "terminal": ["palette.openGhosttySettings", "reloadConfiguration"],
     "editor": ["fileEditor.importEditorSettings"],
     "browser": ["importFromBrowser", "browser.extensions.manage", "browser.extensions.webStore", "browser.extensions.loadUnpacked"],
