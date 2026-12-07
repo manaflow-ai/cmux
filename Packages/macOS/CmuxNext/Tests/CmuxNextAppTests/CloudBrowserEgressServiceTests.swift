@@ -3,7 +3,7 @@ import CmuxNextBrowser
 import CmuxNextBrowserCore
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
-import CmuxNextRemoteLocalhost
+@testable import CmuxNextRemoteLocalhost
 @testable import CmuxNextRemoteLocalhostService
 import CmuxNextTestSupport
 import Foundation
@@ -122,5 +122,41 @@ struct CloudBrowserEgressServiceTests {
         #expect(recreated.isEmpty)
         #expect(blankTab.commands.isEmpty)
         #expect(loadedTab.commands == [.reload])
+    }
+
+    @Test func switchingStoresClosesOldStoreListener() async throws {
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        defer { service.proxy.stop() }
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_close"
+        service.setProxyMachine(machine, name: "Cloud", port: 41_005, username: "v2-kl", password: Self.secret, everyHost: true)
+        await service.setCloudBrowserEgress(.local, machine: machine)
+        let localKey = service.cloudStoreKey(machine: machine, egress: .local)
+        let config = try #require(await service.boundConfiguration(forProxyMachine: machine, url: URL(string: "http://localhost:3000/"), base: BrowserTabConfiguration()))
+        let localPort = try #require(config.machineStore?.proxyPort)
+        #expect(service.proxy.machinePorts[localKey] == localPort)
+
+        // Switching back to cloud closes the old `#this-mac` listener so lingering workers cannot reuse it.
+        #expect(await service.setCloudBrowserEgress(.cloud, machine: machine) == .recreate)
+        #expect(service.proxy.machinePorts[localKey] == nil)
+        #expect(service.proxy.route(forListenerPort: localPort) == nil)
+    }
+
+    @Test func restoredCloudBrowserTabFailsClosedBeforeProxyMachineRegisters() async throws {
+        let defaults = ChatMachineSignInBindingTests.defaults()
+        let first = Self.service(defaults)
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_restore"
+        first.setProxyMachine(machine, name: "Cloud", port: 41_006, username: "v2-mn", password: Self.secret, everyHost: true)
+        let tab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 99), kind: .browser))
+        Self.bind(first, tab: tab.id, machine: machine)
+        await first.setCloudBrowserEgress(.cloud, machine: machine)
+
+        // After relaunch, before setProxyMachine runs, neither public nor loopback URLs fall back into the Mac profile store.
+        let relaunched = Self.service(defaults)
+        let github = try #require(URL(string: "https://github.com/"))
+        let localhost = try #require(URL(string: "http://localhost:3000/"))
+        #expect(relaunched.storePlan(for: tab, url: github) == .blank)
+        #expect(relaunched.storePlan(for: tab, url: localhost) == .blank)
+        #expect(await relaunched.configuration(for: tab, url: github, base: BrowserTabConfiguration()) == nil)
+        #expect(await relaunched.configuration(for: tab, url: localhost, base: BrowserTabConfiguration()) == nil)
     }
 }

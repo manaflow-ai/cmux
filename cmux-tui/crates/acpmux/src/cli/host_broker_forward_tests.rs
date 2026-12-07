@@ -221,6 +221,17 @@ async fn the_held_socket_is_offered_only_while_an_owner_is_healthy() {
 }
 
 #[test]
+fn a_much_slower_healthy_owner_goes_behind_a_fast_one() {
+    let owners = Owners::new(&names(&["datapacket-1", "huge-blue", "cp-1"]), None);
+    owners.note("datapacket-1", Ok(Duration::from_millis(643)));
+    owners.note("huge-blue", Ok(Duration::from_millis(76)));
+    owners.note("cp-1", Err("stalled".into()));
+    assert_eq!(owners.order(), names(&["huge-blue", "datapacket-1", "cp-1"]));
+    owners.note("datapacket-1", Ok(Duration::from_millis(120)));
+    assert_eq!(owners.order()[0], "datapacket-1", "within the band the given order holds");
+}
+
+#[test]
 fn the_held_socket_sits_beside_lane_ghs_default() {
     let held = held_socket_path();
     assert!(held.ends_with(".cache/lane-gh/carrier.sock"), "{}", held.display());
