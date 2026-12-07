@@ -148,7 +148,10 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
            "noise": {"judged": len(judged), "stable": sorted(stable), "unstable": sorted(set(judged) - set(stable)),
                      "rule": f"three or more runs of a side; values within {STABLE_PCT:g}% of their median, or within {STABLE_ABS:g} of each other when the median is under 10"},
            "changed": sorted((m for m, e in metrics.items() if e.get("changed")), key=lambda m: -abs(metrics[m].get("delta_pct") or 0))}
-    reproduced = [r["reproduced"] for r in rows if r["side"] == "base" or len(sides) == 1]
+    # The repro is the base's to show (the head is the fix); with one side only, that side's. The sides are the runs'
+    # own, not the metrics': a run with no report has no metric and is still a run that measured nothing.
+    ran = {r["side"] for r in rows}
+    reproduced = [r["reproduced"] for r in rows if r["side"] == "base" or len(ran) == 1]
     out["repro"] = {"runs": len(reproduced), "reproduced": sum(1 for r in reproduced if r is True),
                     "not_measured": sum(1 for r in reproduced if r is None)}
     return out
