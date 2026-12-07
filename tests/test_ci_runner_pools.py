@@ -91,7 +91,8 @@ class Declared(unittest.TestCase):
         # could use Freestyle": a full GCP pool overflows to Freestyle, and Blacksmith only after it.
         self.assertEqual(runner_pools.load_pools()["linux"]["members"],
                          ["cmux-fleet-linux-x64", "cmux-freestyle-linux-x64", "blacksmith-4vcpu-ubuntu-2404",
-                          "blacksmith-16vcpu-ubuntu-2404"])
+                          "blacksmith-16vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-4x16",
+                          "nscloud-ubuntu-24.04-amd64-16x64"])
 
     def test_a_dead_macos_15_label_moves_its_pool_to_macos_26(self) -> None:
         # 2026-11-28 ~12:50-14:35Z blacksmith-6vcpu-macos-15 started nothing for 104+ min (9-10 queued, oldest 99 min)
@@ -360,9 +361,11 @@ class Evidence(unittest.TestCase):
     def test_it_reads_the_variable_the_switch_writes(self) -> None:
         import cloud_overflow_switch as switch
         self.assertEqual(runner_pools.HEALTH_VARIABLE, switch.HEALTH_VARIABLE)
-        # The switch probes every member of the linux pool, so each one has health of its own.
+        # The switch probes every Blacksmith member of the linux pool, so each one has health of its own; its
+        # Namespace members are health-only (HEALTH_LABELS) and never decide Blacksmith overflow.
         self.assertEqual(set(switch.PROBE_LABELS),
-                         {m for m in runner_pools.load_pools()["linux"]["members"] if not runner_pools.owned_lead(m)})
+                         {m for m in runner_pools.load_pools()["linux"]["members"]
+                          if not runner_pools.owned_lead(m) and not runner_pools.namespace(m)})
 
     def test_every_x64_linux_label_a_pool_can_name_is_probed(self) -> None:
         # 2026-11-18: linux_16 and linux_32 sat on blacksmith-32vcpu-ubuntu-2404 while it started nothing
@@ -401,7 +404,7 @@ class Evidence(unittest.TestCase):
         self.assertIn("glaeda-linux-arm64", value[runner_pools.DEAD_KEY])
         # Once its queue no longer waits, its recent start clears the mark and the pool comes back to the fleet.
         later = NOW + dt.timedelta(minutes=10)
-        drained = self.owned_linux_snapshot(queued=1, running=2, oldest=2, started_ago=dt.timedelta(minutes=1))
+        drained = self.owned_linux_snapshot(queued=1, running=2, oldest=1, started_ago=dt.timedelta(minutes=1))
         drained["generated_at"] = runner_pools.iso(later - dt.timedelta(minutes=2))
         drained["label_started"] = {"glaeda-linux-arm64": runner_pools.iso(later - dt.timedelta(minutes=3))}
         dead, started, _ = runner_pools.label_evidence(None, drained, now=later)
@@ -547,15 +550,15 @@ class Evidence(unittest.TestCase):
         FREESTYLE_LED = [name for name, pool in pools.items() if pool["members"][0] == rung]
         GCP_LED = [name for name, pool in pools.items() if pool["members"][0] == gcp]
         self.assertTrue(GCP_LED)
-        for oldest, moves in ((runner_pools.OWNED_FREESTYLE_STALL_MINUTES - 0.5, False),
-                              (runner_pools.OWNED_FREESTYLE_STALL_MINUTES, True), (3, True)):
+        for oldest, moves in ((runner_pools.OWNED_STALL_MINUTES - 0.5, False),
+                              (runner_pools.OWNED_STALL_MINUTES, True), (3, True)):
             with self.subTest(oldest=oldest):
                 snapshot = copy.deepcopy(RECORDED)
                 snapshot["pools"][rung] = {"queued": 7, "running": 40, "reserved_queued": 0,
                                            "oldest_queued_minutes": oldest}
-                # The GCP label's own queue at the same wait is not full: its cutoff is still the Blacksmith one.
+                # The GCP label's own queue here waits under every cutoff, so it stays live and leads.
                 snapshot["pools"][gcp] = {"queued": 3, "running": 600, "reserved_queued": 0,
-                                          "oldest_queued_minutes": oldest}
+                                          "oldest_queued_minutes": 0}
                 snapshot["label_started"] = {rung: runner_pools.iso(SNAPSHOT_AT - dt.timedelta(minutes=1)),
                                              gcp: runner_pools.iso(SNAPSHOT_AT - dt.timedelta(minutes=1))}
                 dead, started, _ = runner_pools.label_evidence(None, snapshot, now=NOW)
@@ -578,12 +581,16 @@ class Evidence(unittest.TestCase):
                     members = pools[name]["members"]
                     self.assertEqual(value[name], members[members.index(rung) + 1] if moves else rung, name)
         self.assertFalse(runner_pools.owned_stalled(rung, 0, 30))
-        self.assertFalse(runner_pools.owned_stalled(gcp, 3, runner_pools.simple_pool_picker.BLACKSMITH_STALL_MINUTES - 1))
-        self.assertTrue(runner_pools.owned_stalled(gcp, 3, runner_pools.simple_pool_picker.BLACKSMITH_STALL_MINUTES))
+        # Every owned lead has the 2 min cutoff now, the GCP label too (it kept the 10 min Blacksmith one until
+        # 2026-12-06). Leo, 2026-12-06: "never accept these waits at face value, this goes for everybody".
+        self.assertFalse(runner_pools.owned_stalled(gcp, 3, runner_pools.OWNED_STALL_MINUTES - 0.5))
+        self.assertTrue(runner_pools.owned_stalled(gcp, 3, runner_pools.OWNED_STALL_MINUTES))
+        self.assertTrue(runner_pools.owned_stalled("glaeda-linux-arm64", 1, runner_pools.OWNED_STALL_MINUTES))
+        self.assertFalse(runner_pools.owned_stalled("blacksmith-4vcpu-ubuntu-2404", 3, 30))
 
     def test_idle_runners_do_not_count_before_the_stall_cutoff_and_a_bad_reading_keeps_the_queue_rule(self) -> None:
         label, quiet = self.gcp_stall_snapshot(idle=0)
-        quiet["pools"][label]["oldest_queued_minutes"] = 2
+        quiet["pools"][label]["oldest_queued_minutes"] = runner_pools.OWNED_STALL_MINUTES - 0.5
         self.assertNotIn(label, runner_pools.label_evidence(None, quiet, now=NOW)[0])
         for reading in ({}, {"idle": None}, {"idle": "400"}, {"idle": True}, {"idle": -1}):
             with self.subTest(reading=reading):
@@ -660,7 +667,8 @@ class Evidence(unittest.TestCase):
         self.assertIn("glaeda-linux-arm64", dead)
 
     def test_an_owned_linux_vm_label_keeping_up_is_serving(self) -> None:
-        snapshot = self.owned_linux_snapshot(queued=2, running=2, oldest=4, started_ago=dt.timedelta(minutes=2))
+        # Under the 2 min cutoff (OWNED_STALL_MINUTES): a short wait while it starts jobs is serving.
+        snapshot = self.owned_linux_snapshot(queued=2, running=2, oldest=1, started_ago=dt.timedelta(minutes=2))
         dead, started, _ = runner_pools.label_evidence(None, snapshot, now=NOW)
         self.assertNotIn("glaeda-linux-arm64", dead)
         self.assertIn("glaeda-linux-arm64", started)
@@ -1169,11 +1177,12 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                            now=now), 0)
         value = json.loads(switch.writes[0][1])
         self.assertEqual(value["linux_16"], "blacksmith-8vcpu-ubuntu-2404")
-        # linux_32 is [32, 16] vCPU, both stalled: it keeps 32 vCPU rather than leave its members.
-        self.assertEqual(value["linux_32"], "blacksmith-32vcpu-ubuntu-2404")
+        # linux_32's Blacksmith sizes [32, 16] both stalled: it overflows to its Namespace member (Leo, 2026-12-06:
+        # "we're sponsored now AND by blacksmith so we need to use more of them").
+        self.assertEqual(value["linux_32"], "nscloud-ubuntu-24.04-amd64-16x64")
         self.assertIn("blacksmith-32vcpu-ubuntu-2404", value["_dead"])
-        # linux is [4, 16] vCPU, both stalled: it keeps its first member, never 2 vCPU outside its members.
-        self.assertEqual(value["linux"], "blacksmith-4vcpu-ubuntu-2404")
+        # linux's Blacksmith sizes [4, 16] both stalled: it overflows to Namespace, never 2 vCPU outside its members.
+        self.assertEqual(value["linux"], "nscloud-ubuntu-24.04-amd64-4x16")
         # The next pass keeps it. It rewrites the variable only to refresh the dead marks' times.
         again = self.Switch(switch.variables)
         self.assertEqual(runner_pools.main([], {"RUNNER_POOLS": switch.writes[0][1]},
@@ -1181,7 +1190,7 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                            switch=again, now=now + dt.timedelta(minutes=1)), 0)
         kept = json.loads(dict(again.writes).get("RUNNER_POOLS", switch.writes[0][1]))
         self.assertEqual((kept["linux_16"], kept["linux_32"]),
-                         ("blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404"))
+                         ("blacksmith-8vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-16x64"))
         self.assertEqual(runner_pools.main(["--check"], {"RUNNER_POOLS": switch.writes[0][1],
                                                          "LINUX_RUNNER": value["linux"]}), 0)
 
@@ -1819,6 +1828,33 @@ class FleetGates(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertEqual(runner_pools.gates_queues(bad, now=NOW)[1], {})
 
+    def test_the_gcp_label_is_read_from_labels_and_idle_runners_keep_it_live(self) -> None:
+        # ci_dash writes the owned GCP label's live queue under "labels" (not "queues"), beside busy and listening.
+        # With it, a 2 min wait marks the GCP label full within one reading, and a newer short wait clears the full
+        # mark a 10-20 min old snapshot set.
+        gcp = "cmux-fleet-linux-x64"
+
+        def reading(seconds, *, listening=0, queues=None):
+            value = gates(NOW - dt.timedelta(seconds=30), queues or {})
+            value["labels"] = {gcp: {"queued": 3, "oldest_queued_s": seconds, "busy": 40, "listening": listening},
+                               "glaeda-nightly-std-xcode-26.6": {"queued": 1, "oldest_queued_s": 900}}
+            return value
+
+        self.assertEqual(runner_pools.gates_queues(reading(150), now=NOW)[1], {gcp: (3, 2.5)})
+        self.assertEqual(runner_pools.gates_queues(reading(150, queues={gcp: (1, 30)}), now=NOW)[1], {gcp: (1, 0.5)})
+        self.assertIn(gcp, runner_pools.label_evidence(None, None, now=NOW, gates=reading(150))[0])
+        self.assertNotIn(gcp, runner_pools.label_evidence(None, None, now=NOW, gates=reading(90))[0])
+        idle = reading(600, listening=runner_pools.OWNED_IDLE_HEADROOM + 1)
+        self.assertEqual(runner_pools.gates_queues(idle, now=NOW)[1], {gcp: (0, 0.0)})
+        self.assertNotIn(gcp, runner_pools.label_evidence(None, None, now=NOW, gates=idle)[0])
+        stale = dict(copy.deepcopy(RECORDED), generated_at=runner_pools.iso(NOW - dt.timedelta(minutes=15)),
+                     label_started={})
+        stale["pools"][gcp] = {"queued": 3, "running": 600, "reserved_queued": 0, "oldest_queued_minutes": 4,
+                               "idle": 0}
+        self.assertIn(gcp, runner_pools.label_evidence(None, stale, now=NOW)[0])
+        self.assertNotIn(gcp, runner_pools.label_evidence(None, stale, now=NOW, gates=reading(10))[0])
+        self.assertEqual(runner_pools.gates_due(reading(150), None, now=NOW), [gcp])
+
     def snapshot(self, oldest_minutes, *, generated=NOW - dt.timedelta(minutes=1)):
         snapshot = dict(copy.deepcopy(RECORDED), generated_at=runner_pools.iso(generated), label_started={})
         snapshot["pools"][RUNG] = {"queued": 5, "running": 40, "reserved_queued": 0,
@@ -1826,7 +1862,7 @@ class FleetGates(unittest.TestCase):
         return snapshot
 
     def test_a_newer_reading_past_two_minutes_marks_the_rung_full(self) -> None:
-        cutoff = runner_pools.OWNED_FREESTYLE_STALL_MINUTES * 60
+        cutoff = runner_pools.OWNED_STALL_MINUTES * 60
         for seconds, full in ((cutoff - 30, False), (cutoff, True), (600, True)):
             with self.subTest(seconds=seconds):
                 dead, started, notes = runner_pools.label_evidence(

@@ -3,7 +3,13 @@ name: CI
 # The guard watcher receives this title before dispatch jobs start. Keep a
 # compact, versioned fingerprint here so it can distinguish equivalent PR
 # coverage from a fuller manual request.
-run-name: ${{ format('v1;sha={0};ref={1};cache={2};release={3};coverage={4}{5}', github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha, github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref_name, inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2', inputs.release_archs != 'default' && inputs.release_archs || vars.CI_RELEASE_BUILD_ARCHS || 'universal', github.event_name != 'pull_request' && 'full' || ((vars.CI_PULL_REQUEST_SUITE || 'compile-only') != 'compile-only' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'full' || 'compile-only', inputs.app_compilation_cache_canary == true && ';app-cache=1' || '') }}
+# A run a label event started (any label but dev-build, which adds the dogfood
+# build) ends in `;trigger=label`: it tests a head an earlier run already
+# tested, and the PR media workflow reads the mark to start no Pick tours job for it
+# (the workflow_run payload names no triggering action; 149 of 467 PR CI
+# completions from 13:02Z to 15:20Z on 2026-11-30). manual_dispatch_guard.py
+# drops the mark before comparing coverage.
+run-name: ${{ format('v1;sha={0};ref={1};cache={2};release={3};coverage={4}{5}{6}', github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha, github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref_name, inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2', inputs.release_archs != 'default' && inputs.release_archs || vars.CI_RELEASE_BUILD_ARCHS || 'universal', github.event_name != 'pull_request' && 'full' || ((vars.CI_PULL_REQUEST_SUITE || 'compile-only') != 'compile-only' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'full' || 'compile-only', inputs.app_compilation_cache_canary == true && ';app-cache=1' || '', github.event_name == 'pull_request' && (github.event.action == 'unlabeled' || github.event.action == 'labeled' && github.event.label.name != 'dev-build') && ';trigger=label' || '') }}
 
 on:
   # Run the router for every pull request. The Linux layer is cheap and the
@@ -1427,8 +1433,12 @@ jobs:
 
   web:
     # Beside static-preflight for the same reason as guards.
+    # Runs on every pull request, so `web / Web status` always reports and
+    # can be a required check: with no web change every job inside skips and
+    # Web status passes in seconds. Skipping this call left no check at all,
+    # so a required check would wait forever, and without one GitHub
+    # auto-merge merged web pull requests before web CI finished.
     needs: [changes]
-    if: ${{ needs.changes.outputs.web != 'false' || needs.changes.outputs.agent_session_web != 'false' }}
     uses: ./.github/workflows/ci-web.yml
     with:
       web: ${{ needs.changes.outputs.web }}
