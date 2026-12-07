@@ -41,7 +41,7 @@ SIGN = re.compile(
     r"|\b[A-Z0-9_]*PRIVATE_KEY\b|\b[A-Z0-9_]*_P12(?:_[A-Z0-9_]+)?\b")
 # A Linux runner label: hosted and Blacksmith Ubuntu, the GCP fleet, cmux-linux, or a RUNNER_POOLS linux key.
 LINUX_LABEL = re.compile(r"ubuntu-[0-9a-z.]+|blacksmith-\d+vcpu-ubuntu-\d+(?:-arm)?|cmux-gcp-[a-z0-9-]+-x64"
-                         r"|cmux-linux|cmux-fleet-linux(?:-[a-z0-9-]+)?")
+                         r"|cmux-linux(?:-\d+vcpu)?|cmux-fleet-linux(?:-[a-z0-9-]+)?")
 LINUX_POOL = re.compile(r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\w+")
 # A Mac selector: macOS labels, the owned glaeda Macs, or the CI_NIGHTLY_* Mac runner variables.
 MAC = re.compile(r"macos|cmux-mac|glaeda-|vars\.CI_NIGHTLY_(?:MINI|SIGN_RUNNER|ONLY_RUNNER)\b", re.I)
@@ -80,9 +80,13 @@ EXCEPTIONS = {
 RELEASE_SECRET = re.compile(
     r"secrets\.(?:CMUX_RELEASE_APP\w*|\w*(?:SIGN|NOTAR|APPLE|_P12|PRIVATE_KEY|SPARKLE|ASC_|RELEASE)\w*)")
 RELEASE_ENVIRONMENT = re.compile(r"release|sign|promote|notar")
-# The only owned label a release job may yield. The other one-job JIT labels (cmux-gcp-nightly-jit-x64 above all) are
-# also served by runner hosts that never hold the release key; only the secret JIT label is kept to hosts that may.
-RELEASE_LABELS = frozenset({SECRET_JIT_LABEL, "ubuntu-24.04"})
+# The owned labels a release job may yield: the two one-job JIT labels that may hold the release App key (cmuxterm-hq
+# tools/fleet-reconcilers/owned_first.json keeps both off the owned boxes; runner_pool.py serves both from jit_only
+# one-job VMs, SPOT_AFTER_WAIT_LABELS alike). The nightly's own control jobs take the nightly one, which the scaler ranks
+# NIGHTLY_PRIORITY: on the secret one they queued FIFO behind ~116 PR jobs (p50 45.9 min, 2026-12-06 06:30-08:30Z) and
+# every 15-min tick was cancelled before decide-main started. Every other one-job JIT label stays refused.
+KEY_JIT_LABELS = frozenset({SECRET_JIT_LABEL, "cmux-gcp-nightly-jit-x64"})
+RELEASE_LABELS = KEY_JIT_LABELS | {"ubuntu-24.04"}
 
 
 def top_level_operands(expression: str) -> list[str]:
@@ -219,15 +223,15 @@ class SecretJobsSecretJitTest(unittest.TestCase):
             FORK_BRANCH + "vars.X != '1' && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}"))
 
 
-    def test_release_jobs_take_only_the_secret_jit_label(self) -> None:
-        """A job with a release or signing secret yields only the secret JIT label, on every attempt."""
+    def test_release_jobs_take_only_a_key_jit_label(self) -> None:
+        """A job with a release or signing secret yields only a key-holding one-job JIT label, on every attempt."""
         offenders = []
         for name, job_id, job in release_linux_jobs():
             stray = sorted(label for label in runner_labels(owner_selector(job["runs-on"]))
                            if label not in RELEASE_LABELS and JIT_LABEL.fullmatch(f"'{label}'"))
             if stray:
                 offenders.append(f"{name} {job_id}: {stray}")
-        self.assertEqual(offenders, [], f"release and signing jobs must ask only for '{SECRET_JIT_LABEL}'")
+        self.assertEqual(offenders, [], f"release and signing jobs must ask only for {sorted(KEY_JIT_LABELS)}")
         self.assertIn(("nightly.yml", "promote-nightly-next"), {(n, j) for n, j, _ in release_linux_jobs()})
 
     def test_release_detector(self) -> None:

@@ -85,6 +85,21 @@ save() {
   rm -rf "$scratch"
 }
 
+lan_object() { # <base url ending in v1/<ns>> <file> <dest>; 0 when the site's LAN cache host wrote DEST
+  # As r2-cache.sh: the mini's glaeda broker asks the LAN cache host, which fetches each object over the
+  # site's uplink once. Anything but a hit (no broker, a miss, the host down) leaves the bucket download.
+  local sock="${CMUX_LAN_CACHE_SOCKET:-$HOME/.local/state/glaeda/lan-fetch/fetch.sock}" public ns dir
+  [[ -S "$sock" ]] && command -v python3 >/dev/null 2>&1 || return 1
+  public="${1%/v1/*}" ns="${1##*/v1/}"
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/git-seed-lan.XXXXXX")" || return 1
+  if python3 "$HERE/lan_cache_fetch.py" "$public" "v1/$ns/objects/$2" "$dir/object" && mv -f "$dir/object" "$3"; then
+    rm -rf "$dir"
+    return 0
+  fi
+  rm -rf "$dir"
+  return 1
+}
+
 fetch_seed() { # <stage>; downloads and unpacks the newest seed
   local stage="$1" base key
   base="${CI_CACHE_R2_PUBLIC_URL:?CI_CACHE_R2_PUBLIC_URL is not set}"
@@ -96,7 +111,8 @@ fetch_seed() { # <stage>; downloads and unpacks the newest seed
   # r2-cache.sh saves .tar.gz where the saver has no zstd.
   local extension archive="$stage.archive"
   for extension in tar.zst tar.gz; do
-    if curl --fail --silent --show-error --location --connect-timeout 10 --max-time 120 \
+    if lan_object "$base" "$key.$extension" "$archive" \
+      || curl --fail --silent --show-error --location --connect-timeout 10 --max-time 120 \
       -o "$archive" "$base/objects/$key.$extension" 2>/dev/null; then
       if [ "$extension" = tar.zst ]; then
         # Drain to EOF: bsdtar stops at the end-of-archive marker, and zstd
