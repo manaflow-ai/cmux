@@ -55,6 +55,7 @@ export default agentPaneEntry({
     // Lawrence, 2026-12-07: "we have capacity now but the error message still exists". The continuation
     // runs and answers while an older acpmux still names the cut turn's wait: no wait shows over it.
     answered: {
+      height: 640,
       note: "Capacity came back: acpmux's continuation answers, so the wait above it is gone; only the failed turn's line stays.",
       snapshot: chat(
         [

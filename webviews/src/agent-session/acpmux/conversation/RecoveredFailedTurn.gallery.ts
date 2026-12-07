@@ -25,6 +25,7 @@ export default agentPaneEntry({
       ]),
     },
     "answering-again": {
+      height: 640,
       note: "The chat went on and the agent answers again, its turn still running: the failure's card is already gone (Lawrence, 2026-12-07).",
       snapshot: chat(
         [
