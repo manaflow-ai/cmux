@@ -70,10 +70,10 @@ on:
         default: true
         type: boolean
       # The nightly tree's caller (cmux-tui-artifacts.yml) sets it: plan-build and package take the nightly's
-      # reserved cmux-gcp-nightly-x64 on attempt 1, so no pull request job queues ahead of them (RFD 0021,
-      # route by need). Every other caller leaves it false and keeps cmux-linux.
+      # reserved cmux-gcp-nightly-x64 (or vars.CMUX_TUI_NIGHTLY_RUNNER) on every attempt, so no pull request job
+      # queues ahead of them (RFD 0021, route by need). Every other caller leaves it false and keeps cmux-linux.
       nightly_runner:
-        description: "Run plan-build and package on the nightly's reserved Linux label (attempt 1)"
+        description: "Run plan-build and package on the nightly's reserved Linux label"
         required: false
         default: false
         type: boolean
@@ -242,7 +242,7 @@ jobs:
     # Skipped when the caller passes targets_matrix: cmux-machine-channel.yml's plan job computes it with the same
     # script, so this 6-second job's pool-queue wait (p50 3.2 min, max 10.7, 2026-11-29) is off the channel's path.
     if: inputs.targets_matrix == ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
@@ -2142,7 +2142,7 @@ jobs:
         needs.build.result == 'success' &&
         (!inputs.include_windows || needs.build-windows.result == 'success')
       }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
