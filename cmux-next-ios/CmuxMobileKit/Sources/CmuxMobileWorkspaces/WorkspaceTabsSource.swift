@@ -105,10 +105,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
         case show
     }
 
-    /// Back to the list: closes a pushed page (once, whichever way asks first: `exitOnce`), or
-    /// shows (or toggles) the list beside a split's.
+    /// Back to the list: closes a pushed page (unless a close is already taking it back:
+    /// `exitAsked`), or shows (or toggles) the list beside a split's.
     func leaveForList(_ request: ListRequest) {
-        if let listBeside { listBeside(request) } else { exitOnce() }
+        if let listBeside { listBeside(request) } else { exitAsked() }
     }
     @ObservationIgnored var surfaces: [String: AgentChatSurface] = [:]
     /// Each chat tab's composer draft, kept across rebuilds and launches (nil: not kept).
