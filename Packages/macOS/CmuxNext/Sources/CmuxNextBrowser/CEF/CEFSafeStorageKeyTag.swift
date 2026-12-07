@@ -11,9 +11,9 @@ import SQLite3
 /// and reports the "v10" key, the one every earlier build wrote, as temporarily unavailable. cmux always runs with
 /// its own root cache, so the first CEF 159 launch could not read one existing cookie: Chromium dropped each one's
 /// eTLD+1 group, and the fork's keep-undecryptable patch did not keep them, because a key counts as unavailable there
-/// only while nothing encrypts, and "v11" did (Lawrence's NIGHTLY, 2026-12-06, after #75865: the default profile went
-/// from about a thousand cookies to the 84 set again since, every one "v11"; each profile not opened yet still had only
-/// "v10" rows).
+/// only while nothing encrypts, and "v11" did (Lawrence's NIGHTLY, 2026-12-06, after #75865: the default profile kept
+/// only the 84 cookies set again since, every one "v11", with 155 of its 168 pages free; each profile not opened since
+/// still had only "v10" rows).
 ///
 /// The feature guards Chrome's one shared "Chrome Safe Storage" item: a Chrome started on another data dir must not
 /// read the default profile's data. cmux's item is already its own, one account per bundle (``CEFKeychainItem``), so
