@@ -81,7 +81,15 @@ fn hold_attach_filter(params: &Value) -> Result<crate::hub::EventFilter, RpcErro
             "hold attach kinds must contain at most 16 non-empty exact kinds",
         ));
     }
-    for name in ["limit", "afterSeq", "beforeSeq", "maxBytes", "toolOutputMaxBytes", "settled"] {
+    for name in [
+        "limit",
+        "afterSeq",
+        "beforeSeq",
+        "maxBytes",
+        "toolOutputMaxBytes",
+        "joinChunks",
+        "settled",
+    ] {
         if params.get(name).is_some() {
             return Err(RpcError::invalid_params(format!("hold attach does not accept {name}")));
         }
@@ -3591,7 +3599,8 @@ async fn dispatch_method(
             // `hub/tool_output_cut.rs`); live records always go whole.
             let page_filter = filter
                 .omitting_superseded(params.get("maxBytes").is_some_and(|b| !b.is_null()))
-                .cutting_tool_output(events::tool_output_max(&params));
+                .cutting_tool_output(events::tool_output_max(&params))
+                .joining_chunks(events::joins_chunks(&params));
             let read = || {
                 hub.events_page(
                     &s.id,

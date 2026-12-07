@@ -487,6 +487,14 @@ def failure_text(err: str, out: str = "") -> str:
     error = error_object(err, out)
     code = error.get("code") if isinstance(error.get("code"), str) else ""
     message = error.get("message") if isinstance(error.get("message"), str) else ""
+    if not code and not message:
+        # A plain-text refusal (no JSON error) is still the cause: run 47666839264 recorded "" for the NIGHTLY's
+        # "cmux cloud start-chat is not available" (Cloud v1 off, #75040). Its last non-empty stderr line, scrubbed.
+        lines = [line.strip() for line in (err or "").splitlines() if line.strip()]
+        message = lines[-1] if lines else ""
+        if "start-chat is not available" in message:
+            code = "cloud_v1_off"
+            return clean(f"{code}: {message} (Cloud v1 is off since #75040; this proof still drives v1)", 1000)
     for cut in ("Run the same command again", "cmux cloud start-chat", "cmux cloud start-session"):
         message = message.split(cut, 1)[0]
     for prompt in (BROWSER_PROOF_PROMPT, args.prompt):
