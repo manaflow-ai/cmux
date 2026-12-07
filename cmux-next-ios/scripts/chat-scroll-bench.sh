@@ -154,7 +154,8 @@ find_log="find ~/$root/sims -path '*/Documents/chat-bench.log' -newer ~/$root/la
 # next launch samples nothing.
 cleanup() {
   on_host "rm -f ~/$root/launch.env" >/dev/null 2>&1 || true
-  [[ -z "$dashboard" ]] || on_host "xcrun simctl --set \$HOME/$root/sims openurl cmux-ios-live-$slot 'cmux-dev://switch?name=perf.dashboard&reset=1'" >/dev/null 2>&1 || true
+  # (Not the `cmux-dev://switch` link: iOS 27 asks "Open in cmux?" before a link `simctl openurl` sends.)
+  [[ -z "$dashboard" ]] || on_host "b=\$(sed -n 's/.*\"bundle_id\": *\"\([^\"]*\)\".*/\1/p' ~/$root/state.json | head -n 1); xcrun simctl --set \$HOME/$root/sims spawn cmux-ios-live-$slot defaults delete \${b:-dev.cmux.mobile} devswitch.perf.dashboard" >/dev/null 2>&1 || true
 }
 dash_args=""
 if [[ -n "$dashboard" ]]; then
