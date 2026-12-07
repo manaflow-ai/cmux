@@ -200,16 +200,13 @@ NT_BOOT_HTML="$(bun scripts/agent-pane/prerenderNewTab.mjs --html)"
   # in order without blocking first paint or #nt-boot-input focus.
   printf '<link rel="preload" as="script" href="%s" />\n' "$PANE_JS"
   printf '%s\n' "$LOADER"
-  # The styles are a file, not a <style>: every chat page of the renderer shares one parsed sheet
-  # (Blink keeps a linked sheet's parsed rules in its memory cache), where each page parsed its own
-  # copy of the whole <style> and kept its text (bench/chat-pages-memory.bench.ts CSS=inline). The id
-  # names it for the chat's drawn copy (chatSnapshot/paint.ts), which links data-copy beside it.
-  printf '<link rel="stylesheet" id="cmux-pane-styles" href="%s" data-copy="%s" />\n' "$PANE_CSS" "$COPY_CSS"
   printf '<style id="cmux-nt-critical">%s</style>\n' "$NT_CRITICAL_CSS"
-  # Prerendered minimal New Tab overlay (#nt-boot, hidden on chat tabs) + external boot script run before
-  # deferred pane.js so cold New Tab opens focus and accept typing at HTML parse time. Chat tabs keep
-  # __snapshot/chat.js + chat-snapshot.js unchanged.
-  printf '</head>\n<body>\n%s\n<script src="%s"></script>\n<main id="root"></main>\n<script async src="__snapshot/chat.js"></script>\n<script src="chat-snapshot.js"></script>\n<script defer src="%s"></script>\n</body>\n</html>\n' "$NT_BOOT_HTML" "$NT_BOOT_JS" "$PANE_JS"
+  # Prerendered minimal New Tab overlay (#nt-boot, hidden on chat tabs) + external boot script run BEFORE
+  # pane.css and deferred pane.js so cold New Tab opens execute nt-boot.js, focus #nt-boot-input, and paint
+  # frame 1 using critical CSS without blocking on the 1.74 MB shared stylesheet. Placing pane.css right
+  # before <main id="root"> keeps Blink's preload scanner fetching it at highest CSS priority, shares the
+  # single parsed sheet across pages, and still render-blocks #root and chat-snapshot.js against FOUC.
+  printf '</head>\n<body>\n%s\n<script src="%s"></script>\n<link rel="stylesheet" id="cmux-pane-styles" href="%s" data-copy="%s" />\n<main id="root"></main>\n<script async src="__snapshot/chat.js"></script>\n<script src="chat-snapshot.js"></script>\n<script defer src="%s"></script>\n</body>\n</html>\n' "$NT_BOOT_HTML" "$NT_BOOT_JS" "$PANE_CSS" "$COPY_CSS" "$PANE_JS"
 } | perl -pe 's/[ \t]+$//' > "$WORK/index.html"
 
 # KaTeX's rules and fonts load with KaTeX, only when a reply draws math (conversation/Math.tsx,

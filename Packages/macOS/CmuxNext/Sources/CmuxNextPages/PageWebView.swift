@@ -136,9 +136,11 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// Runs after each zoom change (the interface scale, the additional zoom): a host that sizes the
     /// page in points from its CSS px reports takes them again.
     public var onZoomChange: (() -> Void)?
-    /// Optional document-start script evaluated once when Chromium sets up the initial document
+    /// Optional document-start script evaluated once when Chromium or WebKit sets up a document
     /// (e.g. injecting `window.__cmuxNewTabContext` so cold New Tab loads skip the `newTab.context` round trip).
-    public var initialDocumentScript: (() -> String?)?
+    public var initialDocumentScript: (() -> String?)? {
+        didSet { refreshInitialDocumentScript() }
+    }
     public var additionalZoom: Double = 1 {
         didSet { if additionalZoom != oldValue { applyUIScale() } }
     }
@@ -467,6 +469,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public convenience init?(descriptor: PageDescriptor, root: URL, testRoot: Bool = false, routes: [PageRoute], route: String? = nil,
                              documentAttributes: [String: String] = [:], options: PageEngineOptions = .standard,
                              surface: SurfaceKind? = nil, dynamicResources: (any PageDynamicResourceSource)? = nil,
+                             initialDocumentScript: (@MainActor () -> String?)? = nil,
                              chromium: (any PageChromiumHosting)? = PageWebView.chromiumHosting,
                              overlayProcess: PageOverlayProcess? = nil) {
         guard Self.mayServe(descriptor, from: root, testRoot: testRoot) else { return nil }
@@ -474,8 +477,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         if decision.engine == .cef, let hosting = chromium {
             self.init(chromiumDescriptor: descriptor, root: root, routes: routes, route: route,
                       documentAttributes: documentAttributes, options: options, surface: surface,
-                      dynamicResources: dynamicResources, hosting: hosting, overlayProcess: overlayProcess,
-                      decision: decision)
+                      dynamicResources: dynamicResources, initialDocumentScript: initialDocumentScript,
+                      hosting: hosting, overlayProcess: overlayProcess, decision: decision)
             return
         }
         let host = Self.hostConfiguration(handler: PageSchemeHandler(page: descriptor, root: root,
@@ -484,8 +487,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
                                           overlayProcess: overlayProcess)
         self.init(descriptor: descriptor, configuration: host.configuration, inputReadiness: host.inputReadiness,
                   routes: routes, route: route, options: options, surface: surface,
-                  dynamicResources: dynamicResources, pooled: false, load: true, chromium: chromium,
-                  overlayProcess: overlayProcess)
+                  dynamicResources: dynamicResources, initialDocumentScript: initialDocumentScript,
+                  pooled: false, load: true, chromium: chromium, overlayProcess: overlayProcess)
     }
 
     /// Chromium-first initializer: avoids allocating an unused hidden `PageWKWebView` and
@@ -493,14 +496,15 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// keeping `webKitBlueprint` ready for instant lazy materialization on fallback.
     private init(chromiumDescriptor descriptor: PageDescriptor, root: URL, routes: [PageRoute], route: String?,
                  documentAttributes: [String: String], options: PageEngineOptions, surface: SurfaceKind?,
-                 dynamicResources: (any PageDynamicResourceSource)?, hosting: any PageChromiumHosting,
-                 overlayProcess: PageOverlayProcess?, decision: PageEngineDecision) {
+                 dynamicResources: (any PageDynamicResourceSource)?, initialDocumentScript: (@MainActor () -> String?)? = nil,
+                 hosting: any PageChromiumHosting, overlayProcess: PageOverlayProcess?, decision: PageEngineDecision) {
         self.descriptor = descriptor
         engineOptions = options
         isPooled = false
         pooledOwner = nil
         themeSurface = surface
         self.dynamicResources = dynamicResources
+        self.initialDocumentScript = initialDocumentScript
         router = PageRouter(descriptor: descriptor, routes: routes)
         inputReadiness = PageInputReadiness()
         webKitBlueprint = WebKitBlueprint(root: root, documentAttributes: documentAttributes, overlayProcess: overlayProcess)
@@ -517,7 +521,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     init(descriptor: PageDescriptor, configuration: WKWebViewConfiguration,
          inputReadiness: PageInputReadiness, routes: [PageRoute], route: String?, options: PageEngineOptions,
-         surface: SurfaceKind?, dynamicResources: (any PageDynamicResourceSource)?, pooled: Bool, load: Bool,
+         surface: SurfaceKind?, dynamicResources: (any PageDynamicResourceSource)?,
+         initialDocumentScript: (@MainActor () -> String?)? = nil, pooled: Bool, load: Bool,
          chromium: (any PageChromiumHosting)? = PageWebView.chromiumHosting, overlayProcess: PageOverlayProcess? = nil) {
         self.descriptor = descriptor
         engineOptions = options
@@ -525,6 +530,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         pooledOwner = nil
         themeSurface = surface
         self.dynamicResources = dynamicResources
+        self.initialDocumentScript = initialDocumentScript
         router = PageRouter(descriptor: descriptor, routes: routes)
         self.inputReadiness = inputReadiness
         overlayProcess?.prepare(configuration)
@@ -546,6 +552,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         configureWebView(madeWebView, bridge: madeBridge, hidden: false)
         finishCommonInit(route: route, healthFeed: chromium?.healthFeed)
         installDocumentStartTheme()
+        refreshInitialDocumentScript()
         allowHealthInjection()
         guard load else { return }
         if engineDecision.engine == .cef, let hosting = chromium {

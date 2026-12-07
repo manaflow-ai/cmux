@@ -452,7 +452,7 @@ struct ChromiumPageHostBridgeTests {
         try await bridge.setUp(documentScripts: [])
         let sent = await calls(page, count: 3) { bridge.documentCommitted(resendInputReadiness: true) }
         #expect(sent == ["Runtime.disable", "Runtime.addBinding", "Runtime.evaluate"])
-        #expect(page.calls.last?.params["expression"] as? String == "globalThis.__cmuxInputReadyResend?.();")
+        #expect(page.calls.last?.params["expression"] as? String == "globalThis.__cmuxPageHostFlush?.();globalThis.__cmuxInputReadyResend?.();")
     }
 
     /// A reload and a navigation the app starts each turn the Runtime domain on (and add the binding,
@@ -624,5 +624,26 @@ struct ChromiumPageHostBridgeTests {
         #expect(context.evaluateScript("sent.join(',')").toString() == "1,2")
         context.evaluateScript("timers.shift()()")
         #expect(context.evaluateScript("timers.length").toInt32() == 0)
+    }
+
+    /// `__cmuxPageHostFlush()` drains queued early messages immediately once the binding is
+    /// installed, without waiting for the retry timer.
+    @Test func hostFlushDrainsQueuedEarlyMessagesImmediatelyWithoutWaitingForTimer() throws {
+        let context = try #require(JSContext())
+        context.evaluateScript("""
+        var timers = [];
+        var cleared = [];
+        globalThis.setTimeout = (callback) => { timers.push(callback); return timers.length; };
+        globalThis.clearTimeout = (id) => { cleared.push(id); };
+        var sent = [];
+        """)
+        context.evaluateScript(ChromiumPageHostBridge.pageScript(handlers: ["cmuxPagePainted"]))
+        context.evaluateScript("globalThis.webkit.messageHandlers.cmuxPagePainted.postMessage('boot');")
+        #expect(context.evaluateScript("sent.length").toInt32() == 0)
+        #expect(context.evaluateScript("timers.length").toInt32() == 1)
+        context.evaluateScript("globalThis.\(ChromiumPageHostBridge.bindingName) = (text) => sent.push(JSON.parse(text).body);")
+        context.evaluateScript("globalThis.__cmuxPageHostFlush();")
+        #expect(context.evaluateScript("sent.join(',')").toString() == "boot")
+        #expect(context.evaluateScript("cleared.length").toInt32() == 1)
     }
 }

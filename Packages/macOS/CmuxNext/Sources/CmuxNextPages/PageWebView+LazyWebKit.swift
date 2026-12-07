@@ -37,6 +37,7 @@ extension PageWebView {
         let hideBehindChromium = chromiumSession != nil || chromiumStart != nil
         configureWebView(made, bridge: madeBridge, hidden: hideBehindChromium)
         installDocumentStartTheme()
+        if !hideBehindChromium { refreshInitialDocumentScript() }
         allowHealthInjection()
         for (name, handler) in chromiumMessageHandlers {
             let controller = made.configuration.userContentController

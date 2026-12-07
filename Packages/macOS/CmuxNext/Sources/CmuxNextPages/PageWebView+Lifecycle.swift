@@ -178,6 +178,7 @@ extension PageWebView {
         webKitLoadsOnReload = false
         onDocumentWillChange?(.reload)
         documentStarted()
+        refreshInitialDocumentScript()
         webView.load(URLRequest(url: descriptor.url(route: route)))
     }
 }

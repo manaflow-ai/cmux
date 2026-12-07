@@ -155,6 +155,20 @@ public nonisolated struct AgentPaneSpareSlot<Spare> {
         return take()
     }
 
+    /// Takes the highest-scoring spare satisfying `requirement` (ties keep oldest), or nil if none qualifies.
+    public mutating func takeBest(where requirement: (Spare) -> Bool = { _ in true }, score: (Spare) -> Int) -> Spare? {
+        var bestIndex: Int?
+        var bestScore = Int.min
+        for (index, spare) in spares.enumerated() where requirement(spare) {
+            let value = score(spare)
+            if value > bestScore {
+                bestScore = value
+                bestIndex = index
+            }
+        }
+        return bestIndex.map { spares.remove(at: $0) }
+    }
+
     /// Every spare, out of the queue (memory pressure, the last window closing).
     public mutating func dropAll() -> [Spare] {
         defer { spares.removeAll() }

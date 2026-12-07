@@ -270,5 +270,49 @@ struct NewTabInstantBootAndMicroShiftTests {
         }
         #expect(updatedScripts[0].source == expectedChat)
     }
+
+    @Test func webKitPageHostInstallsInitialNewTabContextScriptAtDocumentStart() throws {
+        let file = try #require(AgentPageTestRoot.page)
+        let model = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
+        let madePage = AgentPanePageHost.makePage(
+            root: file.deletingLastPathComponent(),
+            testRoot: true,
+            provider: AgentPageProvider { [weak model] _ in model },
+            renderRate: .capped,
+            chromium: nil,
+            chatModel: model
+        )
+        let page = try #require(madePage)
+        defer { page.close() }
+
+        let controller = page.webKitView.configuration.userContentController
+        let injected = controller.userScripts.filter { $0.source.contains("window.__cmuxNewTabContext=") }
+        #expect(injected.count == 1)
+        #expect(injected[0].injectionTime == .atDocumentStart)
+        #expect(injected[0].source.contains("__cmuxBecameChat"))
+    }
+
+    @Test func chromiumDocumentScriptsNeverDuplicateInitialNewTabContextWhenWebKitMaterialized() async throws {
+        let file = try #require(AgentPageTestRoot.page)
+        let model = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
+        let hosting = FakeChromiumHosting()
+        let madePage = AgentPanePageHost.makePage(
+            root: file.deletingLastPathComponent(),
+            testRoot: true,
+            provider: AgentPageProvider { [weak model] _ in model },
+            renderRate: .capped,
+            chromium: hosting,
+            chatModel: model
+        )
+        let page = try #require(madePage)
+        defer { page.close() }
+        // Force WebKit materialization while Chromium setup runs.
+        _ = page.webKitView
+        let setupScripts = hosting.made.first?.calls
+            .filter { $0.method == "Page.addScriptToEvaluateOnNewDocument" }
+            .compactMap { $0.params["source"] as? String }
+            .filter { $0.contains("window.__cmuxNewTabContext=") } ?? []
+        #expect(setupScripts.count <= 1)
+    }
 }
 #endif

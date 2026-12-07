@@ -44,8 +44,8 @@ extension ChromiumPageHostBridge {
 
     /// Installs `window.webkit.messageHandlers.<name>` for ``PageHostTrust/handlerName`` (with
     /// replies) and each of `handlers` (without) over the binding. Messages posted before the
-    /// binding exists wait in the page and go out once it appears (the page looks every 5 ms, for
-    /// 2 s after each send that found none). A call past
+    /// binding exists wait in the page and flush immediately when `__cmuxPageHostFlush()` runs
+    /// after `Runtime.addBinding` (with a microtask check and 1 ms → 5 ms fallback retry). A call past
     /// ``maximumPayloadBytes`` is never sent (``receive(devToolsMessage:)`` drops it unanswered):
     /// it settles at once with a `cmux.protocol.too_large` error envelope.
     public static func pageScript(handlers: [String]) -> String {
@@ -74,15 +74,22 @@ extension ChromiumPageHostBridge {
           const flush = () => {
             const binding = globalThis.\(bindingName);
             if (typeof binding !== "function") return false;
+            if (retryTimer !== null) {
+              if (typeof clearTimeout === "function") clearTimeout(retryTimer);
+              retryTimer = null;
+              retrying = false;
+            }
             while (queue.length) binding(queue.shift());
             return true;
           };
           let retrying = false;
+          let retryTimer = null;
           const retry = () => {
             retrying = false;
+            retryTimer = null;
             if (flush() || ++retries >= 400) return;
             retrying = true;
-            setTimeout(retry, 5);
+            retryTimer = setTimeout(retry, retries <= 10 ? 1 : 5);
           };
           // Every send that finds no binding and no retry pending starts the retries again, also
           // after 400 ran out with messages still queued (they wait for the binding).
@@ -91,8 +98,10 @@ extension ChromiumPageHostBridge {
             if (flush() || retrying) return;
             retries = 0;
             retrying = true;
-            setTimeout(retry, 5);
+            if (typeof queueMicrotask === "function") queueMicrotask(() => { flush(); });
+            retryTimer = setTimeout(retry, 1);
           };
+          Object.defineProperty(globalThis, "__cmuxPageHostFlush", { value: flush });
           Object.defineProperty(globalThis, "\(resolveName)", {
             value: (seq, reply) => { const done = pending.get(seq); if (done) { pending.delete(seq); done(reply); } },
           });

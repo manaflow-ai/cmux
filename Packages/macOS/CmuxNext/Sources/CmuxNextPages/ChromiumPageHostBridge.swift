@@ -160,7 +160,7 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         runtimeEnabled = false
         switchRuntime(calls) { [weak self] in
             guard resendInputReadiness else { return }
-            self?.evaluate("globalThis.__cmuxInputReadyResend?.();")
+            self?.evaluate("globalThis.__cmuxPageHostFlush?.();globalThis.__cmuxInputReadyResend?.();")
         }
     }
 

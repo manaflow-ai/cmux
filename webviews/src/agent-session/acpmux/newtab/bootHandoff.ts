@@ -43,6 +43,7 @@ export type BootHandoffCallbacks = {
 
 type BootWindow = Window & {
   __cmuxNewTabBoot?: NewTabBootHandle;
+  __cmuxNewTabBootCleanup?: () => void;
 };
 
 /** Returns the live prerendered boot handle if `#nt-boot` is still active on `win`. */
@@ -62,6 +63,12 @@ export function dismissNewTabBoot(
   doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
   win: Window | null | undefined = doc?.defaultView ?? (typeof window !== "undefined" ? window : undefined),
 ): void {
+  const bootWin = win as BootWindow | null | undefined;
+  if (bootWin?.__cmuxNewTabBootCleanup) {
+    const cleanup = bootWin.__cmuxNewTabBootCleanup;
+    delete bootWin.__cmuxNewTabBootCleanup;
+    cleanup();
+  }
   const boot = activeNewTabBoot(win);
   if (boot) {
     boot.consume();

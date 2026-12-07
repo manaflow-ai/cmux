@@ -137,6 +137,7 @@ extension PageWebView {
         } else if let webView = webViewIfLoaded {
             // The host loaded a document itself: the crash notice's pending WebKit load is moot.
             webKitLoadsOnReload = false
+            refreshInitialDocumentScript()
             webView.load(URLRequest(url: url))
         }
     }
@@ -149,7 +150,12 @@ extension PageWebView {
         // crash this reload answers, or the old document's silence, as a page to repair.
         documentStarted()
         chromiumSession?.questionKeys?.invalidate()
-        if let chromiumSession { navigateChromium(chromiumSession) { $0.reload() } } else if let webView = webViewIfLoaded { webView.reload() }
+        if let chromiumSession {
+            navigateChromium(chromiumSession) { $0.reload() }
+        } else if let webView = webViewIfLoaded {
+            refreshInitialDocumentScript()
+            webView.reload()
+        }
     }
 
     /// Starts a navigation of the Chromium page (`navigate` loads or reloads it) through the bridge,
@@ -352,6 +358,7 @@ extension PageWebView {
             onCrash?(self, false)
             return
         }
+        refreshInitialDocumentScript()
         webView.load(URLRequest(url: descriptor.url(route: route)))
     }
 
