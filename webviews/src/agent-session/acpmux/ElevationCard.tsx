@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { focusRoute } from "../../ui/focusRoute";
 import { Input } from "../../ui/Input";
 import { motionToken } from "../../ui/motion/motionTokens";
 import { cssTimeMs } from "../../ui/spinnerClock";
@@ -82,7 +83,8 @@ export function ElevationCard({
     event.preventDefault();
     if (sending) return;
     if (!value) {
-      event.currentTarget.querySelector<HTMLInputElement>(".acpmux-elevation-card-field")?.focus();
+      const field = event.currentTarget.querySelector<HTMLInputElement>(".acpmux-elevation-card-field");
+      if (field) focusRoute(field, "person", "Approve with no password: the password field");
       return;
     }
     const sent = value;
