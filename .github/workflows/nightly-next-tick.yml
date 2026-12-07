@@ -421,6 +421,29 @@ jobs:
                 exit
                 ;;
             esac
+            # 4. Compile verdicts and refs/golden/compile without REST (2026-12-07: the tick refused 42
+            #    commits with "the golden compile status could not be read" while their compile was
+            #    green; every per-commit statuses read and the golden ref read got a 403 from the dry
+            #    shared REST pool, run 47734451289). Statuses of the walked commits come from one GraphQL
+            #    walk before the walk (status/<sha>.json, 4b. below), a golden ref from git ls-remote.
+            #    Only `gh api URL --jq F` (or -q F) is answered here; anything else, or a commit the bulk
+            #    read did not cover, goes to the real gh as before.
+            if (( $# == 4 )) && [[ "$3" == --jq || "$3" == -q ]]; then
+              case "$2" in
+                repos/*/commits/*/statuses|repos/*/commits/*/statuses\?*)
+                  sha="${2#repos/*/commits/}"; sha="${sha%%/*}"
+                  if [[ "$sha" =~ ^[0-9a-f]{40}$ && -s "$GH_TICK_CACHE/status/$sha.json" ]]; then
+                    jq -r "$4" "$GH_TICK_CACHE/status/$sha.json" && exit 0
+                  fi
+                  ;;
+                repos/*/git/ref/golden/*)
+                  ref="refs/${2#repos/*/git/ref/}"
+                  if line="$(timeout -k 5 30 git ls-remote origin "$ref" 2>/dev/null)" && [[ "$line" =~ ^([0-9a-f]{40})[[:space:]] ]]; then
+                    jq -nr --arg ref "$ref" --arg sha "${BASH_REMATCH[1]}" '{ref: $ref, object: {sha: $sha, type: "commit"}}' | jq -r "$4" && exit 0
+                  fi
+                  ;;
+              esac
+            fi
           fi
           # 3. The tick's promotion request carries the "tick:" prefix, which
           #    main's promote job admits (a landing's request lacks it), so
@@ -440,6 +463,24 @@ jobs:
           SH
           chmod +x "$GH_TICK_CACHE/bin/gh"
           export PATH="$GH_TICK_CACHE/bin:$PATH"
+          # 4b. One GraphQL walk of the statuses of the newest TICK_WALK_MAX_COMMITS commits of this
+          #     history (100 a page), kept as status/<sha>.json in the REST shape for the shim (4.).
+          #     GraphQL has its own budget, apart from the REST pool that ran dry. A failed page keeps
+          #     what was read; the rest go to REST as before.
+          mkdir -p "$GH_TICK_CACHE/status"
+          gq_owner="${GITHUB_REPOSITORY%%/*}" gq_name="${GITHUB_REPOSITORY#*/}" gq_cursor="" gq_got=0
+          for _ in 1 2 3 4; do
+            gq_page="$("$GH_REAL" api graphql -F owner="$gq_owner" -F name="$gq_name" -F oid="$(git rev-parse HEAD)" ${gq_cursor:+-F cursor="$gq_cursor"} -f query='query($owner: String!, $name: String!, $oid: GitObjectID!, $cursor: String) { repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit { history(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { oid status { contexts { context state description targetUrl } } } } } } } }' 2>/dev/null)" || break
+            while IFS=$'\t' read -r gq_oid gq_body; do
+              [[ "$gq_oid" =~ ^[0-9a-f]{40}$ ]] || continue
+              printf '%s\n' "$gq_body" > "$GH_TICK_CACHE/status/$gq_oid.json"
+              gq_got=$((gq_got + 1))
+            done < <(jq -r '.data.repository.object.history.nodes[] | [.oid, ([(.status.contexts // [])[] | {context, state: (.state | ascii_downcase), description, target_url: .targetUrl}] | tojson)] | @tsv' <<<"$gq_page" 2>/dev/null || true)
+            [[ "$(jq -r '.data.repository.object.history.pageInfo.hasNextPage' <<<"$gq_page" 2>/dev/null)" == true ]] || break
+            gq_cursor="$(jq -r '.data.repository.object.history.pageInfo.endCursor' <<<"$gq_page")"
+            (( gq_got < ${TICK_WALK_MAX_COMMITS:-400} )) || break
+          done
+          echo "compile statuses: $gq_got commits read in one GraphQL walk; their verdicts need no REST call"
           dedupe="" promoted="" published=""
           if refs="$(timeout -k 5 60 git ls-remote origin refs/heads/nightly-next refs/tags/nightly-next 'refs/tags/nightly-next^{}' 2>/dev/null)"; then
             promoted="$(awk '$2 == "refs/heads/nightly-next" {print $1}' <<<"$refs")"
