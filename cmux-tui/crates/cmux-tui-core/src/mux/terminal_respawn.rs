@@ -804,12 +804,26 @@ impl Mux {
             .filter(|kept| kept.on_show)
             .find_map(|kept| kept.last_command.as_ref())
             .map(|last| last.command.as_str());
+        // What the agent was doing before the loss: one idle for longer
+        // than the grace is the person's to bring back (a user restart is
+        // the person asking, so it resumes as before).
+        let at_loss = (!plan.user_restart)
+            .then(|| {
+                let host = self.agent_roster.lock().unwrap_or_else(PoisonError::into_inner);
+                prefill::AgentAtLoss::of_roster(
+                    &host.roster,
+                    plan.public_id.as_str(),
+                    plan.recorded.exited_at_ms,
+                )
+            })
+            .flatten();
         let prefill = self.respawn_prefill(
             &plan.terminal_id,
             record.as_ref(),
             crate::user_settings::resume_agents(),
             program.as_ref().filter(|_| crate::user_settings::resume_agents()),
             freed_last,
+            at_loss,
         );
         if let Some(program) = program.as_ref() {
             let kind = prefill.as_ref().map(|prefill| prefill.kind);
