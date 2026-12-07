@@ -323,7 +323,8 @@ pub static ACTIONS: &[Action] = &[
         symbol: "scope",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[
-            Placement::at("agentChat", "inspect", 1).label(Text::raw("Point at Element…")),
+            // Not in the chat's own menu: the agent pane's native menu already offers Point at Element, so a
+            // catalog row there showed it twice (Leo dogfooding the menu redesign, 2026-12-06).
             // Native UI too (ask-5077a4ec48): the picker starts on the right-clicked tab, pane or sidebar row and
             // costs nothing until then (UIInspectorController: no monitor, observer or hit-test outside a pick).
             Placement::at("tab", "inspect", 510).label(Text::raw("Point at Element…")),

@@ -831,7 +831,9 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "link.circle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menus: &[Placement::at("pane", "inspect", 500).folder("copy")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), // The tab bar's empty area is the pane's own right-click (its target is the pane), so Copy Pane Link
+        // shows there too (Leo 2026-12-06: "PANE COPY PANE LINK"; `copy_links`).
+        context_menus: &[Placement::at("pane", "inspect", 500).folder("copy"), Placement::at("tabStrip", "inspect", 0)], ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab copy-pane-link",
         ..Action::DEFAULT
