@@ -343,7 +343,7 @@ fn reducer_record_backfill_starts_over_when_its_segment_is_gone() {
         .get()
         .execute(
             "UPDATE meta SET value = json_set(value, '$.segment_id', 'segment_gone')
-             WHERE key = 'journal_segment_reducer_records_backfill'",
+             WHERE key = 'journal_segment_reducer_packs_backfill'",
             [],
         )
         .unwrap();
@@ -377,7 +377,7 @@ fn reducer_record_backfill_starts_over_after_an_older_builds_output_cleanup() {
         .get()
         .query_row(
             "SELECT json_extract(value, '$.segment_id') FROM meta
-             WHERE key = 'journal_segment_reducer_records_backfill'",
+             WHERE key = 'journal_segment_reducer_packs_backfill'",
             [],
             |row| row.get(0),
         )
@@ -452,7 +452,7 @@ fn reducer_record_backfill_does_not_trust_a_partly_filled_kind_map() {
         let db = registry.connection.get();
         db.execute(
             "UPDATE meta SET value = json_remove(value, '$.kind_map')
-             WHERE key = 'journal_segment_reducer_records_backfill'",
+             WHERE key = 'journal_segment_reducer_packs_backfill'",
             [],
         )
         .unwrap();
@@ -534,7 +534,7 @@ fn an_output_cleanup_swap_drops_the_kept_reducer_records_and_the_backfill_rebuil
             .connection
             .get()
             .query_row(
-                "SELECT COUNT(*) FROM meta WHERE key = 'journal_segment_reducer_records_backfill'",
+                "SELECT COUNT(*) FROM meta WHERE key = 'journal_segment_reducer_packs_backfill'",
                 [],
                 |row| row.get(0),
             )

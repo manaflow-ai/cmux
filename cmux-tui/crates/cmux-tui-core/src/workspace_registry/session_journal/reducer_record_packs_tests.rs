@@ -387,7 +387,18 @@ fn write_a_moved_registry_for_another_build_to_read() {
         std::env::var("CMUX_TEST_DOWNGRADE_FIXTURE").expect("CMUX_TEST_DOWNGRADE_FIXTURE"),
     );
     let _ = fs::remove_dir_all(&root);
-    let registry = sealed_registry(&root);
+    // `CMUX_TEST_PACK_PUTS`: session puts between the agent records (6 KB each), so a segment is as
+    // most of a real one is: records no reducer folds.
+    let puts: usize = std::env::var("CMUX_TEST_PACK_PUTS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(6_000);
+    let mut registry = WorkspaceRegistry::open(&root, "reducer-packs").unwrap();
+    for batch in sealed_history(puts).chunks(512) {
+        registry.append_journal_records_for_test(batch);
+        registry.connection.request_flush();
+    }
+    registry.seal_journal_for_test("packs");
     as_an_older_build_left_it(&registry);
     let moved = move_into_packs(&registry, usize::MAX);
     assert!(moved.packs >= 2 && number(&registry, LEGACY_ROWS) == 0);

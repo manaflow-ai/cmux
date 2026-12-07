@@ -64,7 +64,13 @@ const SEALED_REDUCER_KINDS_VERSION: u32 = 1;
 const KIND_MAP_RULE: u64 = 2;
 
 /// The backfill's position: the last segment it finished.
-const BACKFILL_META_KEY: &str = "journal_segment_reducer_records_backfill";
+const BACKFILL_META_KEY: &str = "journal_segment_reducer_packs_backfill";
+
+/// The position of the backfill of a build before the packs. This build
+/// deletes it at each open ([`REDUCER_RECORDS_SCHEMA`]) and keeps its own
+/// under another key, so an older build that opens the registry later (a
+/// rollback) finds no position, walks the segments again and writes the rows
+/// it reads from: its reads of a packed segment are slow only until then.
 
 pub(crate) const REDUCER_RECORDS_SCHEMA: &str =
     "CREATE TABLE IF NOT EXISTS journal_segment_reducer_records (
@@ -80,7 +86,8 @@ pub(crate) const REDUCER_RECORDS_SCHEMA: &str =
        uncompressed_bytes INTEGER NOT NULL CHECK(uncompressed_bytes > 0),
        kinds_json TEXT NOT NULL CHECK(json_valid(kinds_json)),
        content BLOB NOT NULL
-     );";
+     );
+     DELETE FROM meta WHERE key = 'journal_segment_reducer_records_backfill';";
 
 /// Rows of an older build that one step of the move into packs deletes.
 const LEGACY_ROWS_PER_DELETE: i64 = 64;
