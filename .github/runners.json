@@ -354,10 +354,6 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next-daemon-macos-shadow.yml#cmux-next-daemon-macos-shadow": {
-      "class": "macos-runtime-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-dev-daily.yml#sign": "apple-signing-release",
     "cmux-next-dev-daily.yml#sign-blacksmith": "apple-signing-release",
     "cmux-next-dev-daily.yml#verify": "apple-signing-release",
@@ -692,7 +688,10 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next.yml#fast-tier-fleet-mac": "apple-swift-tests",
+    "cmux-next.yml#fast-tier-mac-fleet": {
+      "class": "apple-swift-tests",
+      "picker_followup": "Kept in the maintainers notes."
+    },
     "cmux-next.yml#swift-test-fleet": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."

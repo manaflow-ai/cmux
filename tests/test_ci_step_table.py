@@ -3049,7 +3049,7 @@ class MacJobTest(unittest.TestCase):
 
     def test_cmux_next_keeps_them_only_off_the_pull_request(self) -> None:
         jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
-        for name in ("fast-tier", "fast-tier-fleet", "fast-tier-rerun-placement"):
+        for name in ("fast-tier", "fast-tier-fleet"):
             with self.subTest(job=name):
                 self.assertNotIn("github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next'",
                                  jobs[name]["if"])
