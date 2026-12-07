@@ -231,5 +231,20 @@ class StoreSdk(unittest.TestCase):
         self.assertIn("iphoneos27*", run)
 
 
+
+class SignerStartsAfterTheArchive(unittest.TestCase):
+    """The signer held a Mac ~13.5 min a run polling for the archive's hand-off; it now starts after it."""
+
+    def test_signers_need_the_archive(self) -> None:
+        for name, timeout in (("ios-internal-nightly.yml", 40), ("ios-cmux-testflight.yml", 60)):
+            jobs = yaml.safe_load((WORKFLOW.parent / name).read_text())["jobs"]
+            upload = jobs["upload"]
+            needs = upload["needs"] if isinstance(upload["needs"], list) else [upload["needs"]]
+            self.assertIn("archive", needs, name)
+            self.assertIn("needs.archive.result == 'success'", upload["if"], name)
+            self.assertLessEqual(upload["timeout-minutes"], timeout, name)
+            wait = next(s for s in upload["steps"] if s.get("name") == "Wait for the archive")
+            self.assertLessEqual(wait["timeout-minutes"], 10, name)
+
 if __name__ == "__main__":
     unittest.main()

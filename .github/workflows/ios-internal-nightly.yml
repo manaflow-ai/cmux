@@ -546,16 +546,17 @@ jobs:
           path: ${{ runner.temp }}/note-failed.txt
           retention-days: 3  # retention-class: report
 
-  # The signer starts with the run, not after the archive: its Blacksmith queue (0.4-2 min) and
-  # setup (checkout, Xcode, asc, key, certificate, profiles: ~35 s) overlap the archive build, and
-  # "Wait for the archive" returns once the archive job's hand-off step has uploaded it (runs
-  # 46232340084, 46233472511, 2026-11-29). Signing still happens only here, on the ephemeral
+  # The signer starts after the archive job: started with the run, it held a Mac ~13.5 min a run
+  # polling for the hand-off to save a 0.4-2 min queue and ~35 s of setup (hq
+  # docs/findings/2026-12-05-xcode-ci-cache-audit.md). "Wait for the archive" now finds the hand-off
+  # at once and gives only the note its 90 s. Signing still happens only here, on the ephemeral
   # signer with the release environment; the archive job still holds no secret.
   upload:
     name: Sign, validate, upload to cmux INTERNAL
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
+    needs: archive
+    if: ${{ !cancelled() && needs.archive.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
-    timeout-minutes: 120  # waits out the archive job (90) before its own 30
+    timeout-minutes: 40  # starts after the archive; its own 30 plus the note's wait
     environment: release
     permissions:
       contents: read
@@ -627,11 +628,11 @@ jobs:
       # github-script hands its environment to the child process only, never to $GITHUB_ENV, and no
       # signing material exists yet.
       - name: Wait for the archive
-        timeout-minutes: 90
+        timeout-minutes: 10
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '88'], {stdio: 'inherit'})
+            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '8'], {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`ios_internal_wait_handoff.py exited ${run.status ?? run.signal}`)
 
       - name: Download the archive

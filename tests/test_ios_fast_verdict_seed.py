@@ -61,6 +61,20 @@ class IosFastVerdictSeed(unittest.TestCase):
         self.assertIn("refs/heads/feat-cmux-next", save["if"])
         self.assertEqual(save["with"]["backend"], "r2")
 
+    def test_the_called_seed_gets_the_r2_writer_and_seeds_at_most_daily(self):
+        # Run 47578551892: the call passed no credentials, so the seed built for 8 min, saved nothing, the newest
+        # seed stayed days old and every push to feat-cmux-next seeded again.
+        caller = load(WORKFLOWS / "ios-link-ffi-cache-seed.yml")["jobs"]["derived-data"]
+        on = self.seed.get("on") or self.seed.get(True)
+        for name in ("CI_CACHE_R2_ACCESS_KEY_ID", "CI_CACHE_R2_SECRET_ACCESS_KEY", "CI_CACHE_R2_ACCOUNT_ID"):
+            self.assertEqual(caller["secrets"][name],
+                             f"${{{{ github.ref == 'refs/heads/feat-cmux-next' && secrets.{name} || '' }}}}")
+            self.assertIs(on["workflow_call"]["secrets"][name]["required"], False)
+        first = self.seed_steps[0]
+        self.assertEqual(first["name"], "Require the R2 write credentials")
+        self.assertIn("exit 1", first["run"])
+        self.assertGreaterEqual(int(self.seed["env"]["SEED_INTERVAL_MINUTES"]), 20 * 60)
+
     def test_the_seed_restores_the_ffi_as_the_verdict_does(self):
         # A Blacksmith Mac's actions/cache misses the GitHub-store FFI entry, so a seed that required it failed every
         # run (21 of 21 on 2026-11-28, run 46139239654) and every hosted verdict built cold. The seed falls back to R2

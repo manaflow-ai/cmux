@@ -309,3 +309,10 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/ios-fast-verdict-seed.yml
+    # The R2 write credentials, on feat-cmux-next only, as cmux-machine-channel-cargo-seed.yml's callers pass them.
+    # Without them every called seed built for 8 min and its save warned "AWS_ACCESS_KEY_ID is not set; nothing
+    # saved" (run 47578551892), so the newest seed never moved and every push seeded again.
+    secrets:
+      CI_CACHE_R2_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
+      CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
+      CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
