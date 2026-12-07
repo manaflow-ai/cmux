@@ -1336,10 +1336,33 @@ fn a_notification_ring_is_one_tab_delta_and_never_a_tree_change() {
 /// send `tree-changed`, which makes a delta client read the whole tree again (a reply that
 /// grows with the session). 100 rounds of: a notification, the ack that clears its ring, a
 /// notification and the scoped clear of its terminal, a tab rename, a workspace rename, a tab
-/// move inside its pane and a workspace move. Counted in a session of 40 workspaces and of
-/// 1,500: 0 whole-tree events in both, and as many events in all.
+/// move inside its pane and a workspace move. Counted in a session of 3 workspaces and of 40
+/// here, and of 1,500 in the slow test below: 0 whole-tree events, and as many events in all.
 #[test]
 fn a_hundred_notifications_renames_and_moves_send_no_tree_change_in_any_session_size() {
+    assert_eq!(
+        frequent_actions_events(3),
+        frequent_actions_events(40),
+        "the events of the same actions grew with the session"
+    );
+}
+
+/// The same count in a session of 1,500 workspaces against one of 40. Making 1,500 workspaces
+/// takes about 4 minutes of a debug build, so it is not in the default run:
+/// `cargo test -p cmux-tui-core --lib frequent_actions_at_1500 -- --ignored`.
+#[test]
+#[ignore = "slow: makes 1,500 workspaces (about 4 min); run by name with --ignored"]
+fn frequent_actions_at_1500_workspaces_send_no_tree_change_and_as_many_events_as_at_40() {
+    assert_eq!(
+        frequent_actions_events(40),
+        frequent_actions_events(1_500),
+        "the events of the same actions grew with the session"
+    );
+}
+
+/// Runs the 100 rounds in a session of `workspaces` workspaces, fails on any `tree-changed`,
+/// and returns how many events the rounds sent in all.
+fn frequent_actions_events(workspaces: usize) -> usize {
     let run = |workspaces: usize| {
         let mux = unique_test_mux("no-tree-change");
         let first = mux.new_workspace(None, None).unwrap();
@@ -1426,5 +1449,5 @@ fn a_hundred_notifications_renames_and_moves_send_no_tree_change_in_any_session_
         stop_test_daemon(mux);
         all
     };
-    assert_eq!(run(40), run(1_500), "the events of the same actions grew with the session");
+    run(workspaces)
 }

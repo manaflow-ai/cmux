@@ -1182,8 +1182,17 @@ object{event:"workspace-presentation-changed",workspace:Id,entity:Workspace}
 
 Emitted when a tab's metadata changes without a structural change: its
 pinned flag, its presented directory (and so its git HEAD), or its unread
-notification marker. `entity` is the full refreshed `Tab`. It carries no
-workspace revision.
+notification marker. Also emitted when a tab moves to another index of its
+pane or to another pane that exists: `pane` and `index` name where the tab
+is now, and a client moves its record there. `entity` is the full refreshed
+`Tab`. It carries no workspace revision.
+
+A notification that raises a tab's unread marker, the read or clear that
+takes it down, and a tab move between panes that exist send `tab-changed`
+alone, with no `tree-changed`: a `deltas` subscriber applies the delta and
+does not read the tree again. A `coarse` subscriber receives `tree-changed`
+in its place, as for every delta. A move that adds or removes a pane has no
+delta and sends `tree-changed`.
 
 ```text
 object{event:"tab-changed",workspace:Id,screen:Id,pane:Id,surface:Id,index:usize,entity:Tab,transaction?:string}
@@ -1193,7 +1202,8 @@ After a tab drag command (`move-tab`, `move-tab-to-workspace`,
 `move-tab-to-split`, `move-tab-to-column`, `move-tab-to-new-workspace`), the
 moved tab's `tab-changed` carries the request's `transaction` so the frontend
 that dropped the tab can reconcile its optimistic layout. It follows the
-drag's `tree-changed`.
+drag's `tree-changed` when the drag sends one: `move-tab` between panes that
+exist sends none.
 
 ### tree-changed
 
