@@ -135,10 +135,29 @@ import Testing
         runtime.handle(.tab(.extensionActionsChanged, browser: a1, window: 9, value: 0))
         #expect(WindowsShim.record.iconReads == [a0], "pane A owns window 9 through its tab there; pane B does not")
 
+        let tracked = runtime.windowOwners.trackedBrowserCount
         runtime.handle(.beforeClose(browser: a1))
+        #expect(runtime.windowOwners.trackedBrowserCount == tracked - 1, "the closed browser left the index")
         WindowsShim.record.iconReads = []
         runtime.handle(.tab(.extensionActionsChanged, browser: a0, window: 9, value: 0))
         #expect(WindowsShim.record.iconReads.isEmpty, "the tab in window 9 closed: no pane owns it")
+    }
+
+    /// Chromium destroyed a window whose tab it sent no `removed` event for, and the tab is now in a window that sends
+    /// no tab events: its pane owns that window.
+    @Test func aTabOfADestroyedWindowMakesItsPaneAnOwnerWhereverChromiumPutsIt() throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = try Self.pane(runtime, window: 3, tabs: 1, recordsAtCreation: false, shown: true)
+        let b = try Self.pane(runtime, window: 4, tabs: 1, recordsAtCreation: true, shown: true)
+        let a0 = a.browsers[0]
+
+        WindowsShim.record.windows[a0] = 8
+        runtime.handle(.tab(.windowDestroyed, browser: 0, window: 3, value: 0))
+        WindowsShim.record.iconReads = []
+        runtime.handle(.tab(.extensionActionsChanged, browser: a0, window: 8, value: 0))
+        #expect(WindowsShim.record.iconReads == [a0], "pane A owns window 8 through its tab there")
+        #expect(!WindowsShim.record.iconReads.contains(b.browsers[0]))
     }
 
     /// A pane whose window is still being made owns no window; its window's id read 0 at creation, and window 0 names

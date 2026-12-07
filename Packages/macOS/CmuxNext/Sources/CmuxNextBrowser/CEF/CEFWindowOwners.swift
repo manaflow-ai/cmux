@@ -23,7 +23,9 @@ import Foundation
 ///   and the destruction keep it): one in a window that sends no tab events (a window Chromium made outside cmux,
 ///   a popup window's first tab), between its creation and its insertion, or on a fork that sends none.
 /// Only a host's tab can make the host an owner: `tabsByBrowser[b]` is the one tab whose browser is `b` (only
-/// `register` gives a tab its browser; `handBrowserOver` and `browserDidClose` take it back).
+/// `register` gives a tab its browser; `handBrowserOver` and `browserDidClose` take it back). A host is in `hosts` when
+/// `runtime.hosts[host.key] === host`: every writer of `hosts` stores a host under its own `key` (`host(for:)`, a
+/// regroup, the spare window's take and give-back with `rekey`).
 @MainActor
 final class CEFWindowOwners {
     /// Its owner, which outlives it (the runtime lives for the rest of the process once started).
@@ -46,7 +48,10 @@ final class CEFWindowOwners {
     func hosts(owning window: Int32) -> [CEFPaneHost] {
         guard window != 0, let runtime else { return [] }
         var owners: [CEFPaneHost] = []
-        if recorded[window]?.contains(where: { $0.value.host == nil }) == true { recorded[window] = recorded[window]?.filter { $0.value.host != nil } }
+        if let entries = recorded[window], entries.contains(where: { $0.value.host == nil }) {
+            let live = entries.filter { $0.value.host != nil }
+            recorded[window] = live.isEmpty ? nil : live
+        }
         for host in recorded[window]?.values.compactMap(\.host) ?? [] where Self.recordedWindow(host.window) == window && runtime.hosts[host.key] === host {
             owners.append(host)
         }
@@ -94,6 +99,9 @@ final class CEFWindowOwners {
         let live = recorded[window]?.filter { entry in entry.value.host.map { Self.recordedWindow($0.window) == window } ?? false }
         recorded[window] = live?.isEmpty == false ? live : nil
     }
+
+    /// The browsers the index keeps a window or an `unseen` entry for (`debug` and tests: a closed browser leaves none).
+    var trackedBrowserCount: Int { windowOf.count + unseen.count }
 
     /// `browser` has a tab now (`CEFRuntime.register`).
     func registered(_ browser: Int32) {
