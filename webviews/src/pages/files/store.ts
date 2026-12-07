@@ -139,8 +139,8 @@ export class FilesStore {
   private activeFile: ActiveFileState | null = null;
   private mdMode: MarkdownViewMode = "preview";
   private recents: string[] = [];
-  private history: (string | null)[] = [null];
-  private historyIndex = 0;
+  private history: Array<{ folder: string; file: string | null }> = [];
+  private historyIndex = -1;
   private drafts = new Map<string, { text: string; baseHash: string }>();
   private gitStatuses: Record<string, GitBadge> = {};
   private gitStatusEpoch = 0;
@@ -202,6 +202,8 @@ export class FilesStore {
       name: info.name || baseName(info.folder) || "/",
       ...(info.initialFile ? { initialFile: info.initialFile } : {}),
     };
+    this.history = [{ folder: info.folder, file: null }];
+    this.historyIndex = 0;
     this.recents = readStoredRecents(this.root.folder);
     this.emit();
     void this.fetchGitStatus();
@@ -215,7 +217,7 @@ export class FilesStore {
     try {
       const result = await this.client.call<ChooseFolderResult>(FilesOps.chooseFolder, {});
       if (result.cancelled || !result.folder) return false;
-      await this.switchToRoot(result.folder, result.name || baseName(result.folder) || "/");
+      await this.switchToRoot(result.folder, result.name || baseName(result.folder) || "/", { pushHistory: true });
       return true;
     } catch (error) {
       this.notice = userMessage(error, SENTENCES);
@@ -224,12 +226,18 @@ export class FilesStore {
     }
   }
 
-  async openFolder(path: string): Promise<boolean> {
+  async openFolder(
+    path: string,
+    { pushHistory = true, openFileAfter }: { pushHistory?: boolean; openFileAfter?: string | null } = {},
+  ): Promise<boolean> {
     if (!this.client || !path) return false;
     this.notice = undefined;
     try {
       const result = await this.client.call<RootInfo>(FilesOps.openFolder, { path });
-      await this.switchToRoot(result.folder, result.name || baseName(result.folder) || "/");
+      await this.switchToRoot(result.folder, result.name || baseName(result.folder) || "/", {
+        pushHistory,
+        openFileAfter,
+      });
       return true;
     } catch (error) {
       this.notice = userMessage(error, SENTENCES);
@@ -297,7 +305,11 @@ export class FilesStore {
     }
   }
 
-  private async switchToRoot(folder: string, name: string): Promise<void> {
+  private async switchToRoot(
+    folder: string,
+    name: string,
+    { pushHistory = true, openFileAfter }: { pushHistory?: boolean; openFileAfter?: string | null } = {},
+  ): Promise<void> {
     this.root = { folder, name };
     this.failed = undefined;
     this.notice = undefined;
@@ -308,8 +320,13 @@ export class FilesStore {
     this.readSeq++;
     this.activeFile = null;
     this.drafts.clear();
-    this.history = [null];
-    this.historyIndex = 0;
+    if (pushHistory) {
+      const cur = this.history[this.historyIndex];
+      if (!cur || cur.folder !== folder || cur.file !== null) {
+        this.history = [...this.history.slice(0, this.historyIndex + 1), { folder, file: null }].slice(-MAX_HISTORY);
+        this.historyIndex = this.history.length - 1;
+      }
+    }
     this.prefetchedSearch = false;
     this.gitStatuses = {};
     this.gitVersion++;
@@ -318,6 +335,7 @@ export class FilesStore {
     void this.fetchGitStatus();
     void this.fetchRecentFolders();
     await this.list("");
+    if (openFileAfter) this.openFile(openFileAfter, { pushHistory: false });
   }
 
   private async fetchRecentFolders(): Promise<void> {
@@ -338,12 +356,14 @@ export class FilesStore {
     await Promise.all([...unique].sort().map((folder) => this.list(folder)));
   }
 
-  /** Lazily loads top-level folders once when the user searches so nested files show up in quick search. */
+  /** Lazily loads top-level folders once when the user searches, prioritizing visible directories over dotfiles. */
   prefetchForSearch(): void {
     if (this.prefetchedSearch) return;
     this.prefetchedSearch = true;
-    const topDirs = (this.folders.get("")?.entries ?? []).filter((e) => e.kind === "directory").slice(0, 18);
-    for (const dir of topDirs) {
+    const dirs = (this.folders.get("")?.entries ?? []).filter((e) => e.kind === "directory");
+    const visible = dirs.filter((e) => !e.name.startsWith("."));
+    const hidden = dirs.filter((e) => e.name.startsWith("."));
+    for (const dir of [...visible, ...hidden].slice(0, 24)) {
       if (!this.folders.get(dir.name)?.entries) void this.list(dir.name);
     }
   }
@@ -351,25 +371,43 @@ export class FilesStore {
   searchEntries(query: string): SearchHit[] {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    const hits: SearchHit[] = [];
+    const wantsHidden = q.startsWith(".");
+    const scored: Array<{ hit: SearchHit; rank: number; hidden: number; depth: number }> = [];
     for (const [folder, state] of this.folders.entries()) {
       for (const entry of state.entries ?? []) {
         const path = joinPath(folder, entry.name);
-        const hay = path.toLowerCase();
-        if (hay.includes(q)) {
-          const git = entry.git ?? this.gitBadgeFor(path);
-          hits.push({ path, name: entry.name, folder, kind: entry.kind, ...(git ? { git } : {}) });
+        const nameLower = entry.name.toLowerCase();
+        const pathLower = path.toLowerCase();
+        if (!pathLower.includes(q)) continue;
+        const isHidden = path.split("/").some((segment) => segment.startsWith("."));
+        if (isHidden && !wantsHidden && !nameLower.startsWith(q)) continue;
+        let rank = 4;
+        if (nameLower === q) rank = 0;
+        else if (nameLower.startsWith(q)) rank = 1;
+        else if (nameLower.includes(q)) {
+          const idx = nameLower.indexOf(q);
+          const prev = idx > 0 ? nameLower[idx - 1] : "";
+          rank = prev === "-" || prev === "_" || prev === "." || prev === " " ? 2 : 3;
         }
+        const depth = folder ? folder.split("/").length : 0;
+        const git = entry.git ?? this.gitBadgeFor(path);
+        scored.push({
+          hit: { path, name: entry.name, folder, kind: entry.kind, ...(git ? { git } : {}) },
+          rank,
+          hidden: isHidden ? 1 : 0,
+          depth,
+        });
       }
     }
-    hits.sort((a, b) => {
-      const aStarts = a.name.toLowerCase().startsWith(q) ? 0 : 1;
-      const bStarts = b.name.toLowerCase().startsWith(q) ? 0 : 1;
-      if (aStarts !== bStarts) return aStarts - bStarts;
-      if (a.kind !== b.kind) return a.kind === "file" ? -1 : 1;
-      return a.path.localeCompare(b.path);
-    });
-    return hits.slice(0, 40);
+    scored.sort(
+      (a, b) =>
+        a.hidden - b.hidden ||
+        a.rank - b.rank ||
+        a.depth - b.depth ||
+        a.hit.name.length - b.hit.name.length ||
+        a.hit.path.localeCompare(b.hit.path),
+    );
+    return scored.slice(0, 40).map((item) => item.hit);
   }
 
   select(path: string | undefined): void {
@@ -389,9 +427,15 @@ export class FilesStore {
     this.stashActiveDraft();
     this.setSelection(clean);
     this.expandAncestors(clean);
-    if (pushHistory && this.history[this.historyIndex] !== clean) {
-      this.history = [...this.history.slice(0, this.historyIndex + 1), clean].slice(-MAX_HISTORY);
-      this.historyIndex = this.history.length - 1;
+    if (pushHistory && this.root) {
+      const cur = this.history[this.historyIndex];
+      if (!cur || cur.folder !== this.root.folder || cur.file !== clean) {
+        this.history = [
+          ...this.history.slice(0, this.historyIndex + 1),
+          { folder: this.root.folder, file: clean },
+        ].slice(-MAX_HISTORY);
+        this.historyIndex = this.history.length - 1;
+      }
     }
     this.recordRecent(clean);
     this.emit();
@@ -402,9 +446,15 @@ export class FilesStore {
     this.stashActiveDraft();
     this.readSeq++;
     this.activeFile = null;
-    if (pushHistory && this.history[this.historyIndex] !== null) {
-      this.history = [...this.history.slice(0, this.historyIndex + 1), null].slice(-MAX_HISTORY);
-      this.historyIndex = this.history.length - 1;
+    if (pushHistory && this.root) {
+      const cur = this.history[this.historyIndex];
+      if (!cur || cur.folder !== this.root.folder || cur.file !== null) {
+        this.history = [
+          ...this.history.slice(0, this.historyIndex + 1),
+          { folder: this.root.folder, file: null },
+        ].slice(-MAX_HISTORY);
+        this.historyIndex = this.history.length - 1;
+      }
     }
     this.emit();
   }
@@ -412,17 +462,29 @@ export class FilesStore {
   goBack(): void {
     if (this.historyIndex <= 0) return;
     this.historyIndex--;
-    const target = this.history[this.historyIndex] ?? null;
-    if (target === null) this.goHome({ pushHistory: false });
-    else this.openFile(target, { pushHistory: false });
+    const target = this.history[this.historyIndex];
+    if (!target) return;
+    if (this.root && target.folder !== this.root.folder) {
+      void this.openFolder(target.folder, { pushHistory: false, openFileAfter: target.file });
+    } else if (target.file === null) {
+      this.goHome({ pushHistory: false });
+    } else {
+      this.openFile(target.file, { pushHistory: false });
+    }
   }
 
   goForward(): void {
     if (this.historyIndex >= this.history.length - 1) return;
     this.historyIndex++;
-    const target = this.history[this.historyIndex] ?? null;
-    if (target === null) this.goHome({ pushHistory: false });
-    else this.openFile(target, { pushHistory: false });
+    const target = this.history[this.historyIndex];
+    if (!target) return;
+    if (this.root && target.folder !== this.root.folder) {
+      void this.openFolder(target.folder, { pushHistory: false, openFileAfter: target.file });
+    } else if (target.file === null) {
+      this.goHome({ pushHistory: false });
+    } else {
+      this.openFile(target.file, { pushHistory: false });
+    }
   }
 
   async createFile(folder: string, rawName: string): Promise<boolean> {

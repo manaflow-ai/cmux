@@ -112,36 +112,16 @@ function FileStageViewer({
   return <MonacoFilePane file={file} wordWrap={wordWrap} minimap={minimap} onChange={onChange} onSave={onSave} />;
 }
 
-export function FilesPage({ store, strings }: { store: FilesStore; strings: Strings }) {
-  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const {
-    loaded,
-    root,
-    homeDir,
-    recentFolders,
-    draggingPath,
-    rows,
-    folders,
-    activeFile,
-    mdMode,
-    recents,
-    canGoBack,
-    canGoForward,
-  } = snapshot;
-  const isDragging = draggingPath !== undefined;
-
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [sidebarWidth, setSidebarWidth] = useState(248);
-  const [wordWrap, setWordWrap] = useState(false);
-  const [minimap, setMinimap] = useState(false);
-  const [reading, setReading] = useState<ReadingPrefs>({ font: "sans", size: 15, width: "68ch" });
+function useFilesSearch(
+  store: FilesStore,
+  folders: ReadonlyMap<string, unknown>,
+  hasActiveFile: boolean,
+  onOpenSidebar: () => void,
+) {
   const [quickOpen, setQuickOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIndex, setSearchIndex] = useState(0);
-  const [creatingIn, setCreatingIn] = useState<CreateTarget | null>(null);
-
   const homeSearchRef = useRef<HTMLInputElement | null>(null);
-  const hasActiveFile = activeFile !== null;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -164,6 +144,128 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
     void folders;
     return searchQuery.trim() ? store.searchEntries(searchQuery) : [];
   }, [searchQuery, folders, store]);
+
+  const handleCloseQuickOpen = useCallback(() => setQuickOpen(false), []);
+  const handleFocusHomeSearch = useCallback(
+    () => focusRoute(homeSearchRef.current, "person", "search button focuses Files Home search"),
+    [],
+  );
+  const handleToggleQuickOpen = useCallback(() => {
+    store.prefetchForSearch();
+    setQuickOpen((open) => !open);
+    setSearchIndex(0);
+  }, [store]);
+
+  const handleSearchChange = useCallback((value: string) => {
+    setSearchQuery(value);
+    setSearchIndex(0);
+  }, []);
+
+  const handleSearchPick = useCallback(
+    (hit: SearchHit) => {
+      setSearchQuery("");
+      setQuickOpen(false);
+      if (hit.kind === "directory") {
+        const abs = store.absolutePath(hit.path);
+        if (abs) {
+          void store.openFolder(abs).then((opened) => {
+            if (!opened) {
+              onOpenSidebar();
+              store.expand(hit.path);
+              store.select(hit.path);
+            }
+          });
+        } else {
+          onOpenSidebar();
+          store.expand(hit.path);
+          store.select(hit.path);
+        }
+      } else {
+        store.openFile(hit.path);
+      }
+    },
+    [onOpenSidebar, store],
+  );
+
+  const handleSearchKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "Escape") {
+        setSearchQuery("");
+        setQuickOpen(false);
+        return;
+      }
+      const visibleCount = quickOpen ? Math.min(searchHits.length, 12) : searchHits.length;
+      if (!visibleCount) return;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setSearchIndex((i) => Math.min(visibleCount - 1, i + 1));
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setSearchIndex((i) => Math.max(0, i - 1));
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        const clamped = Math.min(searchIndex, visibleCount - 1);
+        const hit = searchHits[clamped] ?? searchHits[0];
+        if (hit) handleSearchPick(hit);
+      }
+    },
+    [quickOpen, searchHits, searchIndex, handleSearchPick],
+  );
+
+  return {
+    homeSearchRef,
+    quickOpen,
+    searchQuery,
+    searchIndex,
+    searchHits,
+    handleCloseQuickOpen,
+    handleFocusHomeSearch,
+    handleToggleQuickOpen,
+    handleSearchChange,
+    handleSearchPick,
+    handleSearchKeyDown,
+  };
+}
+
+export function FilesPage({ store, strings }: { store: FilesStore; strings: Strings }) {
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const {
+    loaded,
+    root,
+    homeDir,
+    recentFolders,
+    draggingPath,
+    rows,
+    folders,
+    activeFile,
+    mdMode,
+    recents,
+    canGoBack,
+    canGoForward,
+  } = snapshot;
+  const isDragging = draggingPath !== undefined;
+
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(248);
+  const [wordWrap, setWordWrap] = useState(true);
+  const [minimap, setMinimap] = useState(false);
+  const [reading, setReading] = useState<ReadingPrefs>({ font: "sans", size: 15, width: "68ch" });
+  const [creatingIn, setCreatingIn] = useState<CreateTarget | null>(null);
+
+  const handleBrowseFiles = useCallback(() => setSidebarOpen(true), []);
+  const {
+    homeSearchRef,
+    quickOpen,
+    searchQuery,
+    searchIndex,
+    searchHits,
+    handleCloseQuickOpen,
+    handleFocusHomeSearch,
+    handleToggleQuickOpen,
+    handleSearchChange,
+    handleSearchPick,
+    handleSearchKeyDown,
+  } = useFilesSearch(store, folders, activeFile !== null, handleBrowseFiles);
 
   const handleStartCreate = useCallback(
     (folder: string, kind: "file" | "folder") => {
@@ -200,7 +302,6 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
   const handleGoHome = useCallback(() => store.goHome(), [store]);
   const handleSetMdMode = useCallback((mode: "preview" | "source") => store.setMarkdownMode(mode), [store]);
   const handleToggleSidebar = useCallback(() => setSidebarOpen((open) => !open), []);
-  const handleBrowseFiles = useCallback(() => setSidebarOpen(true), []);
   const handlePrefetchSearch = useCallback(() => store.prefetchForSearch(), [store]);
   const handleNewRootFile = useCallback(() => handleStartCreate("", "file"), [handleStartCreate]);
   const handleChooseFolder = useCallback(() => void store.chooseFolder(), [store]);
@@ -209,61 +310,6 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
   const handleStartDragFolder = useCallback((folderPath: string) => store.startDragFolder(folderPath), [store]);
   const handleToggleWordWrap = useCallback(() => setWordWrap((w) => !w), []);
   const handleToggleMinimap = useCallback(() => setMinimap((m) => !m), []);
-  const handleCloseQuickOpen = useCallback(() => setQuickOpen(false), []);
-  const handleFocusHomeSearch = useCallback(
-    () => focusRoute(homeSearchRef.current, "person", "search button focuses Files Home search"),
-    [],
-  );
-  const handleToggleQuickOpen = useCallback(() => {
-    store.prefetchForSearch();
-    setQuickOpen((open) => !open);
-    setSearchIndex(0);
-  }, [store]);
-
-  const handleSearchChange = useCallback((value: string) => {
-    setSearchQuery(value);
-    setSearchIndex(0);
-  }, []);
-
-  const handleSearchPick = useCallback(
-    (hit: SearchHit) => {
-      setSearchQuery("");
-      setQuickOpen(false);
-      if (hit.kind === "directory") {
-        setSidebarOpen(true);
-        store.expand(hit.path);
-        store.select(hit.path);
-      } else {
-        store.openFile(hit.path);
-      }
-    },
-    [store],
-  );
-
-  const handleSearchKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLInputElement>) => {
-      if (event.key === "Escape") {
-        setSearchQuery("");
-        setQuickOpen(false);
-        return;
-      }
-      const visibleCount = quickOpen ? Math.min(searchHits.length, 12) : searchHits.length;
-      if (!visibleCount) return;
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        setSearchIndex((i) => Math.min(visibleCount - 1, i + 1));
-      } else if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setSearchIndex((i) => Math.max(0, i - 1));
-      } else if (event.key === "Enter") {
-        event.preventDefault();
-        const clamped = Math.min(searchIndex, visibleCount - 1);
-        const hit = searchHits[clamped] ?? searchHits[0];
-        if (hit) handleSearchPick(hit);
-      }
-    },
-    [quickOpen, searchHits, searchIndex, handleSearchPick],
-  );
 
   const activePath = activeFile?.path;
   const handleOpenActiveTab = useCallback(() => {

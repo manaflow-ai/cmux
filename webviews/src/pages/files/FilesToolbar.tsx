@@ -242,7 +242,7 @@ function ToolbarQuickOpen({
           ref={inputRef}
           type="text"
           className="fv-quick-input"
-          placeholder="Files, Folders..."
+          placeholder="Search for files, folders..."
           value={searchQuery}
           onChange={(event) => onSearchChange(event.target.value)}
           onKeyDown={onSearchKeyDown}

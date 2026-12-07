@@ -467,3 +467,38 @@ test("renders empty state when tab has no folder, opens chosen/recent folders, a
   await act(() => store.chooseFolder());
   expect(store.getSnapshot().root?.folder).toBe("/Users/you/code/picked");
 });
+
+test("ranks visible search matches above dotfolders and navigates Back/Forward across opened folders", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { MockFilesProvider } = await import("../src/pages/files/mockProvider");
+  const provider = new MockFilesProvider(
+    {
+      ".acpmux": { "acpmux.bg-8f213de250e8.lock": null },
+      ".capy": { device: {} },
+      Desktop: {},
+      Developer: { "design-lab": {} },
+    },
+    { folder: "/Users/lucas", name: "lucas", home: "/Users/lucas" },
+  );
+  const store = new FilesStore(provider);
+  await store.start();
+  store.prefetchForSearch();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const hits = store.searchEntries("de").map((h) => h.path);
+  expect(hits.slice(0, 3)).toEqual(["Desktop", "Developer", "Developer/design-lab"]);
+  expect(hits).not.toContain(".acpmux/acpmux.bg-8f213de250e8.lock");
+
+  await store.openFolder("/Users/lucas/Developer");
+  expect(store.getSnapshot().root?.folder).toBe("/Users/lucas/Developer");
+  expect(store.getSnapshot().canGoBack).toBe(true);
+
+  store.goBack();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().root?.folder).toBe("/Users/lucas");
+  expect(store.getSnapshot().canGoForward).toBe(true);
+
+  store.goForward();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().root?.folder).toBe("/Users/lucas/Developer");
+});

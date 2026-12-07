@@ -159,13 +159,16 @@ html[data-cmux-page="files"] body {
 .fv-home-inner {
   width: 100%;
   max-width: 500px;
+  height: max-content;
   padding: 10px 28px 36px;
   display: flex;
   flex-direction: column;
 }
 
 .fv-search-box {
+  flex: none;
   height: 36px;
+  min-height: 36px;
   padding: 0 12px;
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--page-text) 14%, transparent);
@@ -230,6 +233,7 @@ html[data-cmux-page="files"] body {
 }
 
 .fv-home-row {
+  flex: none;
   width: 100%;
   height: 34px;
   padding: 0 8px;
@@ -938,6 +942,7 @@ html[data-cmux-page="files"] body {
   gap: 6px;
 }
 .fv-quick-input-wrap {
+  flex: none;
   height: 30px;
   padding: 0 9px;
   border-radius: 7px;

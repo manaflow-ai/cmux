@@ -77,7 +77,7 @@ export const FilesHome = memo(function FilesHome({
             ref={searchInputRef}
             type="text"
             className="fv-search-input"
-            placeholder="Files, Folders..."
+            placeholder="Search for files, folders..."
             value={searchQuery}
             onFocus={onSearchFocus}
             onChange={(event) => onSearchChange(event.target.value)}
