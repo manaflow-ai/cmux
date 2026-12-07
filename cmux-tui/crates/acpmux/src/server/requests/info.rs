@@ -54,7 +54,13 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         obj.insert("ownershipEpoch".into(), json!(s.ownership_epoch()));
         // A move of the chat under way, as its client reports it, and what a move copies
         // (`hub/transfer_live.rs`).
-        obj.insert("moveProgress".into(), hub.move_progress(&s.id));
+        let mut progress = hub.move_progress(&s.id);
+        if progress.is_null()
+            && let Some(record) = hub.auto_record(&s)
+        {
+            progress = record.move_progress();
+        }
+        obj.insert("moveProgress".into(), progress);
         // A move whose target has not said whether it took the chat (`transfer_watch.rs`).
         obj.insert("moveUndecided".into(), hub.move_undecided(&s));
         obj.insert("historyBytes".into(), json!(hub.history_bytes(&s.id)));

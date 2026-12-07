@@ -87,3 +87,22 @@ fn the_row_names_the_cloud_machine_that_holds_the_chat() {
     assert_eq!(old.machine, None);
     assert!(old.row().get("machine").is_none());
 }
+
+#[test]
+fn move_progress_names_the_stage_of_a_move_by_hand() {
+    let mut record = AutoRecord::on();
+    assert_eq!(record.move_progress(), Value::Null, "no move, no progress");
+    record.moving = Some(MoveTo::Cloud);
+    assert_eq!(record.move_progress()["phase"], "asked");
+    record.state = State::Resuming;
+    record.machine = Some("vm_1".into());
+    let assigned = record.move_progress();
+    assert_eq!(assigned["phase"], "assigned");
+    assert_eq!(assigned["machine"], "vm_1");
+    assert_eq!(assigned["ackBoundMs"], 180_000);
+    record.state = State::Cloud;
+    assert_eq!(record.move_progress()["phase"], "acked");
+    record.moving = Some(MoveTo::Local);
+    assert_eq!(record.move_progress()["phase"], "coming_back");
+    assert_eq!(record.move_progress()["to"], "local");
+}

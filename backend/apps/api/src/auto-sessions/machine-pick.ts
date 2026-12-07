@@ -34,13 +34,30 @@ export const lookBackoffMs = (tries: number): number => Math.min(MAX_LOOK_BACKOF
 /** The states a machine can be started from or is on its way to running in: never one being deleted, never a failed one. */
 const USABLE = new Set(["running", "starting", "resuming", "provisioning", "pausing", "paused", "stopped"])
 
+/** The states that claim a machine is, or is about to be, live: a daemon on it is expected to answer. */
+const LIVE = new Set(["running", "starting", "resuming", "provisioning", "pausing"])
+
+/**
+ * A machine whose last lifecycle change failed (its `error`, e.g. code cloud.machine.pause_unconfirmed: the pause was
+ * not confirmed by its deadline) while its status still says it is live. Its daemon answers nothing, so a chat given to
+ * it is never heard from and comes back after ASSIGN_ACK_MS (3 minutes). It is never picked, and a kept pick that
+ * becomes one is replaced (findMachine). A paused or stopped machine with an error stays usable: its start retries.
+ * RFD 0080: Auto placement picks; nobody names a machine.
+ */
+export const wedged = (status: string, error: unknown): boolean => {
+  if (!LIVE.has(status) || !error || typeof error !== "object") return false
+  const code = (error as { code?: unknown }).code
+  return typeof code === "string" && code.length > 0
+}
+
 type Candidate = { readonly id: string; readonly running: boolean; readonly usedAt: number }
 
 /** `machine` (a `CloudMachine` of the wire) when the owner's Auto chats may go to it: their own, usable, and not one still on cmux Cloud classic. */
 const candidate = (machine: unknown, owner: string): Candidate | null => {
-  const m = machine as { id?: unknown; creator?: unknown; status?: unknown; classic?: unknown; last_active_at?: unknown; created_at?: unknown } | null
+  const m = machine as { id?: unknown; creator?: unknown; status?: unknown; classic?: unknown; last_active_at?: unknown; created_at?: unknown; error?: unknown } | null
   if (!m || typeof m.id !== "string" || !MACHINE.test(m.id) || m.creator !== owner || m.classic === true) return null
   if (typeof m.status !== "string" || !USABLE.has(m.status)) return null
+  if (wedged(m.status, m.error)) return null
   const at = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0)
   return { id: m.id, running: m.status === "running", usedAt: Math.max(at(m.last_active_at), at(m.created_at)) }
 }

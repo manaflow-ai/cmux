@@ -173,6 +173,30 @@ impl AutoRecord {
 
     /// The row's `autoSession` for a chat with this record, or with none: every row carries
     /// the field, so the pane tells a chat with Auto off from a daemon that has no Auto.
+    /// How far a move by hand has got, for `session info` (`moveProgress`), read from the record alone:
+    /// `asked` (the Cloud has the wish; the holder has not given the chat), `assigned` (a Cloud machine holds it
+    /// and has not answered; the store takes the chat back at `ackBoundMs`), `acked` (the machine answered and
+    /// the chat is on it), `coming_back` (a handback is due). Null when no move is on, or the report is one a
+    /// moving client made itself (`hub/transfer_live.rs`), which wins.
+    pub fn move_progress(&self) -> Value {
+        let Some(to) = self.moving else { return Value::Null };
+        let (phase, text) = match (to, self.state) {
+            (MoveTo::Local, _) => ("coming_back", "waiting for the Cloud machine to give the chat back"),
+            (MoveTo::Cloud, State::Resuming) => {
+                ("assigned", "the Cloud machine has the chat and has not answered yet")
+            }
+            (MoveTo::Cloud, State::Cloud) => ("acked", "the Cloud machine answered; the chat is moving onto it"),
+            (MoveTo::Cloud, _) => ("asked", "the Cloud has the move; waiting for the chat to be given"),
+        };
+        json!({
+            "phase": phase,
+            "text": text,
+            "to": if to == MoveTo::Cloud { "cloud" } else { "local" },
+            "machine": self.machine,
+            "ackBoundMs": cmux_auto_session::consts::ASSIGN_ACK_MS,
+        })
+    }
+
     pub fn row_of(record: Option<&AutoRecord>) -> Value {
         match record {
             Some(record) => record.row(),
