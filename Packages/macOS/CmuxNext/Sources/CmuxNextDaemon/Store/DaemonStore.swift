@@ -421,8 +421,8 @@ public final class DaemonStore: StateResourceQueries {
         guard !isLoaded else { return }
         withOverlayLifted {
             applyTree(tree)
-            // A launch snapshot is not the live tree: the first live one applies in full.
-            snapshotMemo.reset()
+            // The records equal this tree: the memo the first live tree of the same daemon is diffed against.
+            recordLaunchMemo(tree)
             isProvisional = true
             // Launch snapshot tabs are restored tabs (pages made from them reload).
             restoredTabIDs = currentTabIDs
