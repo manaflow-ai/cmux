@@ -436,6 +436,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
           BASE: ${{ steps.resolve.outputs.base }}
+          # pulls/N/files rows (status, path, previous path) are a file list only when every row is a file: on an HTTP
+          # error gh writes the error body to stdout, and cmux#75859's dispatch (run 47723636270) routed a rate-limit
+          # body's lines as paths, matched none and skipped the Rust compile. No row, or one that is not a file, is no
+          # list: the gates and the compiles run.
+          PR_FILES_OK: &pr-files-ok >-
+            $1 !~ /^(added|removed|modified|renamed|copied|changed|unchanged)$/ || $2 == "" { bad = 1 }
+            END { exit bad || NR == 0 }
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
@@ -444,10 +451,17 @@ jobs:
               || { echo "::notice title=fast check route::the base is not checked out, so every gate runs"; exit 0; }
             files="$RUNNER_TEMP/fast-check-route-files.tsv"
             changed="$RUNNER_TEMP/fast-check-route-changed.txt"
-            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
-              --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > "$files"
+            # The list is written only once it is read and checked; the compile route reads it after this step.
+            if ! gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+                --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > "$files.part" \
+              || ! awk -F'\t' "$PR_FILES_OK" "$files.part"; then
+              rm -f "$files.part"
+              echo "::notice title=fast check route::#$PR's file list could not be read, so every gate runs"
+              exit 0
+            fi
+            mv "$files.part" "$files"
             count=$(wc -l < "$files")
-            if (( count == 0 || count >= 3000 )); then
+            if (( count >= 3000 )); then
               echo "::notice title=fast check route::#$PR lists $count files, so every gate runs"
               exit 0
             fi
@@ -469,8 +483,8 @@ jobs:
 
       # A dispatch is the run whose verdict lands the pull request (the head merged with the current tip), so it compiles
       # what the change touches there too: compile-rust runs on that merge and post folds its result into the status.
-      # The base's router on the route step's file list (or one pulls/N/files read when it wrote none); no list routes
-      # the compile on (cmux_next_fast_gates.py compile_route). Before, only a pull_request event compiled, on a merge
+      # The base's router on the route step's file list (or one pulls/N/files read when it wrote none); no list (a failed
+      # read, or rows that are not files: PR_FILES_OK) routes the compile on (cmux_next_fast_gates.py compile_route). Before, only a pull_request event compiled, on a merge
       # ref as old as the last push, and the landing verdict compiled nothing (cmux#67401, 2026-11-29).
       - name: Route the compile on the merged tree (dispatch)
         id: compile-route
@@ -481,13 +495,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
           BASE: ${{ steps.resolve.outputs.base }}
+          PR_FILES_OK: *pr-files-ok
         run: |
           set -uo pipefail
           files="$RUNNER_TEMP/fast-check-route-files.tsv"
           changed="$RUNNER_TEMP/compile-route-changed.txt"
-          if [[ ! -s "$files" ]]; then
+          # The route step's list when it holds one, else one read of our own; neither is no list (all compiles run).
+          if ! awk -F'\t' "$PR_FILES_OK" "$files" 2>/dev/null; then
             gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
-              --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > "$files" 2>/dev/null || : > "$files"
+              --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > "$files" 2>/dev/null
+            awk -F'\t' "$PR_FILES_OK" "$files" 2>/dev/null || : > "$files"
           fi
           # Both sides of a rename; 3,000 files is the API's cap, so a list that long may be cut: no list.
           if (( $(wc -l < "$files") < 3000 )); then awk -F'\t' '{ print $2; if ($3 != "") print $3 }' "$files" > "$changed"; else : > "$changed"; fi

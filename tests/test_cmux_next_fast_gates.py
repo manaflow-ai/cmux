@@ -719,7 +719,8 @@ class WorkflowShape(unittest.TestCase):
                 (root / "files.tsv").write_text("".join("\t".join(row) + "\n" for row in files))
                 output = root / "output"
                 output.write_text("")
-                env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "EVENT_NAME": "workflow_dispatch",
+                env = {**os.environ, "PR_FILES_OK": step["env"]["PR_FILES_OK"],
+                       "PATH": f"{bin_dir}:{os.environ['PATH']}", "EVENT_NAME": "workflow_dispatch",
                        "LABELS": labels, "PR": "28116", "BASE": head, "RUNNER_TEMP": str(root),
                        "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_OUTPUT": str(output),
                        "FILES": str(root / "files.tsv"), "CALLS": str(root / "calls")}
@@ -741,6 +742,69 @@ class WorkflowShape(unittest.TestCase):
             # No file list, or a checkout that is not the base, writes nothing: the gates run.
             self.assertEqual(route([]), "")
             self.assertEqual(route([("modified", "tests/test_x.py", "")], head="f" * 40), "")
+
+    def test_a_failed_file_read_routes_every_gate_and_compile_on(self):
+        """cmux#75859's dispatch (run 47723636270, 2026-12-07 00:48Z): pulls/N/files met "API rate limit exceeded",
+        and gh wrote the error body to stdout. The route step left that body as its file list; the compile route
+        trusted a non-empty list, read the body's lines as paths, matched none and skipped the Rust compile for a
+        change to 34 cmux-tui files. A list counts only when the read worked and every row is a file."""
+        steps = {s.get("id"): s for s in job(workflow(), "resolve")["steps"]}
+        with tempfile.TemporaryDirectory(prefix="fast-gates-route-fail-") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "-q")
+            for rel in ("scripts/ci/fast_check_route.py", "scripts/ci/fast-check-inputs.json",
+                        "scripts/ci/detect_linux_guard_changes.py", "scripts/ci/workflow_guard_groups.py",
+                        "scripts/ci/workload_entrypoints.py", ".github/runners.json",
+                        "scripts/ci/cmux_next_fast_gates.py", "scripts/ci/ci_scratch.py"):
+                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / rel, repo / rel)
+            base = commit(repo, {".github/workflows/cmux-next-fast-gates.yml": WORKFLOW.read_text()}, "base")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            # gh api on an HTTP error: the body on stdout, the message on stderr, exit 1.
+            (bin_dir / "gh").write_text('#!/bin/sh\nif [ -n "$GH_FAIL" ]; then\n'
+                                        '  printf \'{\\n\\t"message": "API rate limit exceeded for installation",\\n'
+                                        '\\t"documentation_url": "https://docs.github.com/rest"\\n}\'\n'
+                                        '  echo "gh: API rate limit exceeded for installation" >&2; exit 1\nfi\n'
+                                        'cat "$FILES"\n')
+            (bin_dir / "gh").chmod(0o755)
+            listed = root / "fast-check-route-files.tsv"
+
+            def run(step_id: str, *, fail: bool, files: list[tuple[str, str, str]] = ()) -> str:
+                (root / "files.tsv").write_text("".join("\t".join(row) + "\n" for row in files))
+                output = root / "output"
+                output.write_text("")
+                step = steps[step_id]
+                env = {**os.environ, "PR_FILES_OK": step["env"]["PR_FILES_OK"],
+                       "PATH": f"{bin_dir}:{os.environ['PATH']}", "EVENT_NAME": "workflow_dispatch",
+                       "LABELS": "", "PR": "75859", "BASE": base, "RUNNER_TEMP": str(root),
+                       "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_OUTPUT": str(output),
+                       "FILES": str(root / "files.tsv"), "GH_FAIL": "1" if fail else ""}
+                result = subprocess.run(["bash", "-c", step["run"]], cwd=repo, env=env, capture_output=True,
+                                        text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return output.read_text()
+
+            def routed(text: str) -> dict[str, str]:
+                return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+            all_on = {"swift": "true", "rust": "true", "locks": "true"}
+            # The read fails on both steps: no route, so every gate runs, and every compile runs.
+            self.assertEqual(run("route", fail=True), "")
+            self.assertFalse(listed.exists() and listed.read_text().strip(), "an error body is not a file list")
+            self.assertLessEqual(all_on.items(), routed(run("compile-route", fail=True)).items())
+            # An error body an older step left behind is no list either: the compile route reads again.
+            listed.write_text('{\n\t"message": "API rate limit exceeded for installation"\n}')
+            got = routed(run("compile-route", fail=False, files=[("modified", "cmux-tui/crates/x/src/lib.rs", "")]))
+            self.assertEqual((got["rust"], got["swift"]), ("true", "false"))
+            listed.write_text('{\n\t"message": "API rate limit exceeded for installation"\n}')
+            self.assertLessEqual(all_on.items(), routed(run("compile-route", fail=True)).items())
+            # A good read still routes: docs only compile nothing, and the route step leaves the list for the compile.
+            self.assertEqual(run("route", fail=False, files=[("modified", "docs/x.md", "")]), "fast_gates=false\n")
+            got = routed(run("compile-route", fail=True))
+            self.assertEqual((got["rust"], got["swift"], got["locks"]), ("false", "false", "false"))
 
     def test_receipt_steps_run_only_the_base_verifier_and_only_when_named(self):
         doc = workflow()
