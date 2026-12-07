@@ -91,6 +91,10 @@ fn move_into_packs(registry: &WorkspaceRegistry, steps: usize) -> Moved {
         }
         moved.longest_hold = moved.longest_hold.max(held);
         moved.holds += held;
+        // As the owner's backfill does after a slice: the syncer checkpoints what is due.
+        if (moved.packs + moved.deletes) % 32 == 0 {
+            registry.connection.request_flush();
+        }
     }
     moved
 }
@@ -155,6 +159,15 @@ fn rows_of_an_older_build_move_into_packs_and_the_reads_stay_the_same() {
     assert_eq!(read_agent_records(&registry), agents, "the reads take the packs");
     drop(registry);
     let _ = fs::remove_dir_all(&root);
+}
+
+/// Copy the whole write-ahead log into the registry file, so the file's size is the registry's.
+fn checkpoint_all(registry: &WorkspaceRegistry) {
+    let copied =
+        registry.connection.get().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
+        });
+    println!("reducer_record_packs_large: checkpoint (busy, log, copied) = {copied:?}");
 }
 
 /// Words of a text that compresses as prose does, not as a repeated line.
@@ -231,14 +244,16 @@ fn a_multi_gigabyte_table_of_legacy_rows_moves_into_packs_in_short_steps() {
         }
         appended += RECORDS_A_SEAL;
         registry.seal_journal_for_test(&format!("large_{appended}"));
-        // What the owner's maintenance does after a seal: give the freed pages back.
+        // What the owner's maintenance does after a seal: give the freed pages back, and let the
+        // syncer checkpoint (no answered request does it in this test).
         while registry.incremental_journal_vacuum(16_384).unwrap() {}
+        registry.connection.request_flush();
     }
     let packed_file = file_bytes();
     let packed_bytes =
         number(&registry, "SELECT SUM(length(content)) FROM journal_segment_reducer_packs");
     as_an_older_build_left_it(&registry);
-    registry.connection.get().execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+    checkpoint_all(&registry);
     let legacy_rows = number(&registry, LEGACY_ROWS);
     let legacy_json =
         number(&registry, "SELECT SUM(length(record_json)) FROM journal_segment_reducer_records");
@@ -280,7 +295,7 @@ fn a_multi_gigabyte_table_of_legacy_rows_moves_into_packs_in_short_steps() {
             break;
         }
     }
-    registry.connection.get().execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+    checkpoint_all(&registry);
     println!(
         "reducer_record_packs_large: moved in {move_time:?} (registry connection held {:?} in all, \
          longest hold {:?}): packs={} delete_steps={} most_rows_a_delete={} \
