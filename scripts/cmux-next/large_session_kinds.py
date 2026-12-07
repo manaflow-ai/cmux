@@ -306,7 +306,9 @@ class Session:
         rows = [r for w in report.get("windows") or [] if isinstance(w, dict) for r in w.get("rows") or [] if isinstance(r, dict)]
         items = [i for w in report.get("windows") or [] if isinstance(w, dict) for i in w.get("items") or [] if isinstance(i, dict)]
         row = next((r for r in rows if r.get("key") == key), None)
-        return row, [i for i in items if i.get("ref") == key or (row or {}).get("item") in (i.get("id"), i.get("ref"))], {"rows": len(rows), "items": len(items), "error": why(report) or None}
+        item = (row or {}).get("item")
+        named = [i for i in items if i.get("ref") == key or (item and item in (i.get("id"), i.get("ref")))]
+        return row, named, {"rows": len(rows), "items": len(items), "error": why(report) or None}
 
 
 # ---------------------------------------------------------------- the kinds
