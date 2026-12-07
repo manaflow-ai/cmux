@@ -40,7 +40,7 @@ QUEUE_OPERAND = "vars.CI_QUEUE_RESERVED == '1' && 'cmux-gcp-queue-jit-x64' || "
 # The same jobs with the switch's value written out: the queue label alone.
 QUEUE_LITERAL = FORK_BRANCH + "'cmux-gcp-queue-jit-x64' }}"
 # A job whose switch was written out: one literal one-job label after the fork branch.
-LITERAL_LEAD = re.compile(r"'(cmux-gcp-[a-z-]+-jit-x64|blacksmith-\dvcpu-ubuntu-2404)' }}$")
+LITERAL_LEAD = re.compile(r"'(cmux-gcp-[a-z-]+-jit-x64|blacksmith-\dvcpu-ubuntu-2404|cmux-linux-\d+vcpu)' }}$")
 QUEUE_LABEL = "cmux-gcp-queue-jit-x64"
 QUEUE_WORKFLOWS = frozenset({
     "ci-cla-quota-rerun.yml",
