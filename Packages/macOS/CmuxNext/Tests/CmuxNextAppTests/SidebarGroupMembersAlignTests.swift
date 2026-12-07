@@ -17,13 +17,14 @@ import Testing
     static let leadID = WorkspaceID("ws-lead")
     static let otherID = WorkspaceID("ws-95")
 
-    static func sidebar(selected: WorkspaceID) -> (SidebarView, NSWindow) {
+    static func sidebar(selected: WorkspaceID, tint: GroupTint = .palette(.blue)) -> (SidebarView, NSWindow) {
         _ = NSApplication.shared
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
-        let coordinator = SidebarGroup(id: group, name: "Coordinator", color: .blue, workspaces: [
+        var coordinator = SidebarGroup(id: group, name: "Coordinator", color: .blue, workspaces: [
             SidebarWorkspace(id: leadID, title: "COORDINATOR (claude-sr2) - working view"),
             SidebarWorkspace(id: otherID, title: "workspace-95"),
         ])
+        coordinator.tint = tint
         let model = SidebarModel(sections: [
             SidebarSection(kind: .machine(machine), nodes: [.workspace(SidebarWorkspace(id: looseID, title: "scratch")), .group(coordinator)]),
         ], activeWorkspaceID: selected)
@@ -73,6 +74,46 @@ import Testing
         let header = try #require(list.rowViews[.group(Self.group)] as? GroupHeaderRowView)
         #expect(header.frame.minX == max(loose.frame.minX - SidebarStyle.groupRailReach, SidebarStyle.groupEdgePadding),
                 "header starts at \(header.frame.minX), rows at \(loose.frame.minX)")
+    }
+
+    /// Lawrence 2026-12-06, a selected member's pill about 10 pt right of its "Priority" header's bar: "76203 is not
+    /// left aligned with prioirty (group thing)". Every grouped row's hover and selection pill and its header's bar
+    /// share one left edge and one right edge, and the header's name sits on its members' text column, in every header
+    /// look, rail layout and density, for a colored group (its rail) and a group with no color (its block). The offset
+    /// came in with ab905adeadd0 (2026-10-23), which reached the header's frame left over its members' rail.
+    @Test(arguments: SidebarGroupHeaderStyle.allCases, SidebarGroupLineLayout.allCases)
+    func aGroupsHeaderAndItsRowsShareOnePillEdge(style: SidebarGroupHeaderStyle, layout: SidebarGroupLineLayout) throws {
+        TunableStore.shared.activate(file: nil)
+        TunableStore.shared.register(SidebarTunables.all)
+        let keys = [SidebarGroupHeaderStyle.tunable.key, SidebarGroupLineLayout.tunable.key]
+        let design = DesignSettings.shared
+        let saved = design.sidebarSections
+        defer {
+            keys.forEach { TunableStore.shared.set($0, nil) }
+            design.sidebarSections = saved
+        }
+        try #require(TunableStore.shared.set(keys[0], style.tunableValue) == style.tunableValue)
+        try #require(TunableStore.shared.set(keys[1], layout.tunableValue) == layout.tunableValue)
+        for density in SidebarDensity.allCases {
+            design.sidebarSections.density = density
+            for tint in [GroupTint.palette(.blue), .none] {
+                let label = "\(style.rawValue) \(layout.rawValue) \(density.rawValue) \(tint.isNone ? "no color" : "blue")"
+                let (sidebar, window) = Self.sidebar(selected: Self.leadID, tint: tint)
+                defer { window.close() }
+                let list = sidebar.list
+                list.setHovered(.workspace(Self.otherID))
+                let header = try #require(list.rowViews[.group(Self.group)] as? GroupHeaderRowView, "\(label): no header")
+                header.layoutSubtreeIfNeeded()
+                let name = list.convert(header.titleFrame, from: header).minX
+                for id in [Self.leadID, Self.otherID] { // selected, hovered
+                    let member = try Self.row(sidebar, id)
+                    #expect(member.frame.minX == header.frame.minX && member.frame.maxX == header.frame.maxX,
+                            "\(label): \(id.rawValue)'s pill spans \(member.frame.minX)...\(member.frame.maxX), its header's \(header.frame.minX)...\(header.frame.maxX)")
+                    let title = list.convert(member.title.frame, from: member).minX
+                    #expect(title == name, "\(label): \(id.rawValue)'s title starts at \(title), its header's name at \(name)")
+                }
+            }
+        }
     }
 
     /// The members' line stays (the group's mark) but sits in the inset left of the rows: it never pushes them in
