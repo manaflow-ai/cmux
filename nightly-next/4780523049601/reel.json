@@ -1,0 +1,181 @@
+{
+  "version": 1,
+  "build": "4780523049601",
+  "notes": "notes/4780523049601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76298,
+      "title": "base red: ResizeInvariantTests sets HomeSidebarSplitView.tunables through @testable (from d6bf28558618)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74828,
+      "title": "Agent chat: videos show their first frame and play in place (PR clips, GitHub attachments)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74828/before-after-chat-video-v2.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76436,
+      "title": "cmux-tui: a tab ack reads no notification receipt",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76437,
+      "title": "ios chat: a streaming answer's last block is read by bytes, and its cells and items are laid out once",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74573,
+      "title": "base autofix window: a run that pushed no repair, or is stuck in flight, never holds the next",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76409,
+      "title": "perf(acpmux): a delivered event's row reads no agent host record, record reads per event up to 1 scan/s → 0",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76328,
+      "title": "cmux NEXT Cloud browser: egress switch (local/cloud) before Annotate Page",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76415,
+      "title": "main-thread ratchet: session-scale Swift rules run in CI on every Mac Swift pull request",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76467,
+      "title": "ci: every runs-on asks for its provider-agnostic cmux-need-* label; a guard refuses provider-named labels",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76467/hv-d999bed0338d-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 75968,
+      "title": "WIP: automatic checkpoint (sweep: work older than 20 min)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76376,
+      "title": "cmux-tui: a window record put names the ids it changed, not each tab it keeps",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76376/hv-655996b2ca45-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76333,
+      "title": "cli: a joined move waits its real bound; chat waits end on SIGTERM",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76333/hv-3d5b66c086d7-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76302,
+      "title": "Chief chat field: wrap text before the send button, never under it (issue 76203)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76315,
+      "title": "iPhone chat opens on more than one short turn: acpmux joins a streamed reply's chunks in a page",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76315/hv-879f77038b9f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 72114,
+      "title": "cmux-vm: ask for a start's provider slot beside the ownership read",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76313,
+      "title": "pr-router: a draft marked ready and full-ci at the same head queue in one group, not two full runs",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76297,
+      "title": "ci: scripts/ci and the CI guard tests are a pinned copy of cmux-infra (edit them there)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76389,
+      "title": "ci: narrow python-tests-reading-changes base comparison to failing head tests",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76367,
+      "title": "nightly-next-one: run on the signer its pick chose",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76362,
+      "title": "nightly-next: skip overloaded signers, pass superseded readbacks, retry the golden ref move",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76365,
+      "title": "ci(private-names): no concurrency cancel, so an event burst leaves no cancelled check",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71230,
+      "title": "acpmux: a root-owned flag starts new agent hosts with no_new_privs",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76342,
+      "title": "cloud start trace: agent_auth leaves out the journey's own probes",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76429,
+      "title": "feat(next): composer Environment variables: quick view and paste, masked, in the vault",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74723,
+      "title": "fix(app-try): side-try lifetime, watchdog, and ls/end subcommands (#72532 on today's base)",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74723/hv-35a2468b5422-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76354,
+      "title": "acpmux: an idle harness counts the MCP servers a wrapper added to its argv",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74892,
+      "title": "acpmux urgent-steer: background a running call instead of stopping it; name the rule",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74892/hv-5e4b07b0a0b7-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
