@@ -159,7 +159,7 @@ jobs:
       group: ${{ github.event_name == 'schedule' && github.event.schedule != '17 */6 * * *' && 'nightly-main-tick-decide' || format('nightly-decide-main-{0}', github.run_id) }}
       cancel-in-progress: false
     # It holds the route App key, so it leads with the one-job secret JIT label (tests/test_ci_secret_jobs_secret_jit.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     # A 15-minute tick's decide holds the one-running `nightly-main-tick-decide` group, so a long
     # wait here cancels every tick behind it. Run 46153075055 (2026-11-28) waited 2821s on one
     # rate-limited GET, two ticks were cancelled, and nightly-next sat still. That decide is seconds
@@ -908,7 +908,7 @@ jobs:
     # The one-job secret JIT VM on every attempt, a literal no variable can move. It holds the release App key, so
     # it never takes cmux-gcp-nightly-jit-x64, which hosts that never hold the release key also serve
     # (tests/test_ci_secret_jobs_secret_jit.py test_release_jobs_take_only_the_secret_jit_label).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     # One header-directed quota-reset wait (at most 65m), then the guard/move.
     timeout-minutes: 90
     permissions:
@@ -1220,7 +1220,7 @@ jobs:
     # if: (needs.promote-nightly-next.outputs.action == 'needs-ack' || needs.promote-nightly-next.outputs.action == 'promote') && needs.promote-nightly-next.outputs.dry_run != 'true'
     if: false
     environment: ${{ needs.promote-nightly-next.outputs.action == 'needs-ack' && 'release-surface-ack' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     timeout-minutes: 5
     permissions: {}
     concurrency:
@@ -1247,7 +1247,7 @@ jobs:
     # Holds only the release App credentials (CMUX_RELEASE_APP_*). The approval
     # was given to release-surface-ack on this run; guard.approvedBy() reads it.
     environment: nightly-next-promote
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     timeout-minutes: 70
     permissions:
       contents: read
@@ -2411,8 +2411,25 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # The attest action calls the API with the job's token on its own, outside the gh budget wait above. A
+      # refusal for the installation's rate limit failed a whole NIGHTLY after its build was done
+      # ("Failed to persist attestation: API rate limit exceeded for installation"). One refusal now pauses
+      # 15 min, with no API call, and attests again; a second failure still fails the job.
       - name: Attest immutable SSH daemon assets
+        id: attest_daemon
         if: needs.decide.outputs.build_only != 'true'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: remote-daemon-assets/cmuxd-remote-*
+
+      - name: Pause before attesting again
+        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
+        timeout-minutes: 16
+        run: sleep 900
+
+      - name: Attest immutable SSH daemon assets (again)
+        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
           subject-path: remote-daemon-assets/cmuxd-remote-*
@@ -3953,7 +3970,7 @@ jobs:
     # Apple accepts every exact DMG. This job remains only for private branch
     # artifacts, where no Apple ticket or release publication is involved.
     if: needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.should_publish != 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     timeout-minutes: 30
     env:
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}

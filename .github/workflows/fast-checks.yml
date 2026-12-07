@@ -565,7 +565,10 @@ jobs:
           ref: ${{ github.sha }}
           path: .fast-checks-cargo-tools
           persist-credentials: false
-          sparse-checkout: scripts/ci/cargo_package_workspace_check.py
+          sparse-checkout: |
+            scripts/ci/cargo_package_workspace_check.py
+            scripts/ci/cargo-mem-clamp.sh
+            scripts/ci/cargo-disk-room.py
           sparse-checkout-cone-mode: false
 
       # FAST_CHECKS_OUT is an empty directory the command may write files to (screenshots,
@@ -586,7 +589,7 @@ jobs:
           rm -rf -- "$FAST_CHECKS_OUT"
           mkdir -p -- "$FAST_CHECKS_OUT"
           python3 - <<'PY'
-          import hashlib, json, os, pathlib, shlex, signal, subprocess, time
+          import hashlib, json, os, pathlib, shlex, signal, subprocess, sys, time
           root = pathlib.Path.cwd().resolve()
           directory = (root / os.environ['FAST_CHECKS_DIRECTORY']).resolve()
           directory.relative_to(root)
@@ -642,13 +645,47 @@ jobs:
                       run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count())
                   write_receipt(result)
                   raise SystemExit(refused)
+          # Free the cargo target dir's disk before a command that builds: a slot's disk is small and an earlier job's
+          # debug target fills it. Prunes incremental state first, the whole target when that is not enough.
+          room = pathlib.Path(os.environ.get('GITHUB_WORKSPACE', '/nonexistent'), '.fast-checks-cargo-tools', 'scripts', 'ci', 'cargo-disk-room.py')
+          if sys.platform == 'linux' and room.is_file() and 'cargo' in command_text:
+              subprocess.run(['python3', str(room)], check=False)
           started_at = time.time()
           start = time.monotonic()
+          def child_env():
+              # tsc of webviews/ passes V8's default ~4 GB heap: size it from the runner's RAM (3/4, floor 4096 MB)
+              env = dict(os.environ)
+              opts = env.get('NODE_OPTIONS', '')
+              if 'max-old-space-size' not in opts:
+                  try:
+                      if sys.platform == 'darwin':
+                          mem = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'], text=True)) // 1048576
+                      else:
+                          mem = next(int(l.split()[1]) // 1024 for l in open('/proc/meminfo') if l.startswith('MemTotal:'))
+                  except Exception:
+                      mem = 0
+                  opts = (opts + ' ' if opts else '') + '--max-old-space-size=%d' % max(4096, mem * 3 // 4)
+              env['NODE_OPTIONS'] = opts
+              # A CARGO_BUILD_JOBS the command exports beats the pool's memory-sized cargo config; a `cargo` first on
+              # PATH lowers it to what the slot's memory holds (run 47659653256: four rustc in 8 GiB, SIGKILL).
+              clamp = pathlib.Path(os.environ.get('GITHUB_WORKSPACE', '/nonexistent'), '.fast-checks-cargo-tools', 'scripts', 'ci', 'cargo-mem-clamp.sh')
+              if sys.platform == 'linux' and clamp.is_file():
+                  shim = pathlib.Path(os.environ['RUNNER_TEMP'], 'cargo-mem-clamp-bin')
+                  shim.mkdir(exist_ok=True)
+                  link = shim / 'cargo'
+                  if not link.exists():
+                      link.symlink_to(clamp.resolve())
+                  env['PATH'] = str(shim) + os.pathsep + env.get('PATH', '')
+              # A debug build writes incremental state a cold CI build never reuses; it filled a slot's disk ("No space
+              # left on device", runs 47678376512 and 47680304968, at -j2). A command that sets it keeps its value.
+              env.setdefault('CARGO_INCREMENTAL', '0')
+              return env
+
           command = subprocess.Popen(
               ['timeout', '--signal=TERM', '--kill-after=30s',
                os.environ['FAST_CHECKS_TIMEOUT'] + 's', 'bash', '-c',
                command_text],
-              cwd=directory, start_new_session=True)
+              cwd=directory, env=child_env(), start_new_session=True)
           command_pgid = command.pid
           try:
               code = command.wait()
@@ -870,7 +907,7 @@ jobs:
           rm -rf -- "$FAST_CHECKS_OUT"
           mkdir -p -- "$FAST_CHECKS_OUT"
           python3 - <<'PY'
-          import hashlib, json, os, pathlib, signal, subprocess, time
+          import hashlib, json, os, pathlib, signal, subprocess, sys, time
           root = pathlib.Path.cwd().resolve()
           directory = (root / os.environ['FAST_CHECKS_DIRECTORY']).resolve()
           directory.relative_to(root)
@@ -880,8 +917,24 @@ jobs:
           started_at = time.time()
           start = time.monotonic()
           command_text = os.environ['FAST_CHECKS_COMMAND']
+          def child_env():
+              # tsc of webviews/ passes V8's default ~4 GB heap: size it from the runner's RAM (3/4, floor 4096 MB)
+              env = dict(os.environ)
+              opts = env.get('NODE_OPTIONS', '')
+              if 'max-old-space-size' not in opts:
+                  try:
+                      if sys.platform == 'darwin':
+                          mem = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'], text=True)) // 1048576
+                      else:
+                          mem = next(int(l.split()[1]) // 1024 for l in open('/proc/meminfo') if l.startswith('MemTotal:'))
+                  except Exception:
+                      mem = 0
+                  opts = (opts + ' ' if opts else '') + '--max-old-space-size=%d' % max(4096, mem * 3 // 4)
+              env['NODE_OPTIONS'] = opts
+              return env
+
           command = subprocess.Popen(['bash', '-c', command_text],
-                                     cwd=directory, start_new_session=True)
+                                     cwd=directory, env=child_env(), start_new_session=True)
           command_pgid = command.pid
           timed_out = False
           try:

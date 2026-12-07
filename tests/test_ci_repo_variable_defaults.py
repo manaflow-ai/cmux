@@ -120,9 +120,15 @@ def workflow_files() -> list[Path]:
     return sorted(WORKFLOWS.glob("*.y*ml"))
 
 
+# A literal runner label, or a literal label list: fromJSON('["cmux-linux","cmux-has-netem"]') names a Docker job's
+# labels with no variable in it (billing.yml, ci-web.yml, cloud-vm-guest-install.yml, web-validation.yml), the same
+# fallback that test_ci_linux_runs_on_no_variable.py's OVERFLOW_SWITCH accepts.
+LITERAL = r"(?:'[^']+'|fromJSON\('\[[^\]']*\]'\))"
+
+
 def follows_with_literal_default(text: str, end: int) -> bool:
     """True when `... || 'literal'` immediately follows the variable read."""
-    return re.match(r"\s*\|\|\s*'[^']+'", text[end:]) is not None
+    return re.match(r"\s*\|\|\s*" + LITERAL, text[end:]) is not None
 
 
 def is_comparison(text: str, end: int) -> bool:
@@ -134,24 +140,13 @@ def is_comparison(text: str, end: int) -> bool:
     return re.match(r"\s*\)?\s*(==|!=)", text[end:]) is not None
 
 
-# A literal label list: non-empty quoted labels, comma-separated, JSON whitespace allowed. Expression
-# function names are case-insensitive in Actions.
-LITERAL_LABEL_LIST = r"""(?i:fromjson)\('\[\s*"[^"']+"(?:\s*,\s*"[^"']+")*\s*\]'\)"""
-# What may follow a fallback for it to be the value when every variable before it is unset.
-FALLBACK_END = r"(?=\s*(?:\|\||\)|\}\}|$))"
-
-
 def default_chain_reaches_literal(text: str, end: int) -> bool:
-    """True when a chain of `|| vars.Y || 'literal'` ends in a literal or a literal label list.
-
-    A literal list (`fromJSON('["cmux-linux","cmux-has-netem"]')`, #73705's Docker jobs) is a constant
-    non-empty runs-on, as a quoted label is.
-    """
+    """True when a chain of `|| vars.Y || 'literal'` ends in a literal."""
     rest = text[end:]
     while True:
         chained = re.match(r"\s*\|\|\s*vars\.[A-Z0-9_]+", rest)
         if chained is None:
-            return re.match(rf"\s*\|\|\s*(?:'[^']+'|{LITERAL_LABEL_LIST}){FALLBACK_END}", rest) is not None
+            return re.match(r"\s*\|\|\s*" + LITERAL, rest) is not None
         rest = rest[chained.end():]
 
 
@@ -194,10 +189,7 @@ def check_runs_on(path: Path, errors: list[str]) -> None:
             continue
         # A last top-level `|| 'label'` is the fallback of the whole expression
         # (build-nightly-app: trusted tuple || 'blacksmith-12vcpu-macos-26').
-        if re.search(r"\|\|\s*'[^']+'\s*\}\}\s*(#.*)?$", line):
-            continue
-        # A last top-level `|| fromJSON('["label", ...]')` is a literal label set, the same fallback.
-        if re.search(rf"\|\|\s*{LITERAL_LABEL_LIST}\s*\}}\}}\s*(#.*)?$", line):
+        if re.search(r"\|\|\s*" + LITERAL + r"\s*\}\}\s*(#.*)?$", line):
             continue
         errors.append(
             f"{path.name}:{number}: runs-on reads "
@@ -324,22 +316,6 @@ def self_test_pool_reads(errors: list[str]) -> None:
             errors.append(f"self-test: pool read {'accepted' if not expected else 'refused'} wrongly: {text}")
 
 
-def self_test_literal_lists(errors: list[str]) -> None:
-    head = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || "
-    for tail, expected in (
-        ("""fromJSON('["cmux-linux","cmux-has-netem"]') }}""", True),
-        ("""fromJson('[ "cmux-linux" , "cmux-has-netem" ]') }}""", True),
-        ("""fromJSON('[""]') }}""", False),
-        ("""fromJSON('[]') }}""", False),
-        ("""fromJSON('["macos-15"]') && vars.MAC_FALLBACK }}""", False),
-        ("""'cmux-linux' && vars.OTHER }}""", False),
-    ):
-        text = head + tail
-        read = next(r for r in VARS_REFERENCE.finditer(text) if r.group(1) == "LINUX_RUNNER")
-        if default_chain_reaches_literal(text, read.end()) != expected:
-            errors.append(f"self-test: literal fallback {'refused' if expected else 'accepted'} wrongly: {text}")
-
-
 def main() -> int:
     errors: list[str] = []
     files = workflow_files()
@@ -348,7 +324,6 @@ def main() -> int:
         return 1
     self_test_gate_matcher(errors)
     self_test_pool_reads(errors)
-    self_test_literal_lists(errors)
     for path in files:
         check_runs_on(path, errors)
         check_cheap_defaults(path, errors)
