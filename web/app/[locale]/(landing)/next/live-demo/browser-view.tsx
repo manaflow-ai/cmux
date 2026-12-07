@@ -58,7 +58,7 @@ function SparkGlyph() {
 
 /** Chrome's extensions glyph, placed in the toolbar. */
 function PuzzleGlyph() {
-  return <ExtensionsGlyph className="b-ic" style={{ left: 337, top: 6 }} />;
+  return <ExtensionsGlyph className="b-ic" style={{ right: 81, top: 6 }} />;
 }
 
 /** Chrome's menu: three dots, 4x13. */

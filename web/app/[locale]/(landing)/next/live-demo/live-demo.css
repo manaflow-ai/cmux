@@ -620,7 +620,8 @@
 }
 .cmux-demo .b-avatar {
   position: absolute;
-  left: 372px;
+  /* Anchored right like Chrome's toolbar, so a wider pane keeps it clear of the star. */
+  right: 48px;
   top: 6.5px;
   width: 18px;
   height: 18px;
