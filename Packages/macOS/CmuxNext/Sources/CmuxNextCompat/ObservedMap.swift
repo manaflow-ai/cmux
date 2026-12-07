@@ -27,7 +27,7 @@ public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
     /// Fixed bucket key paths for sparse absent-key tracking: zero per-key allocation while avoiding
     /// waking all 2,800+ absent readers when one unrelated key appears or disappears.
     @ObservationIgnored private var sparseBuckets: [Int: KeyPath<ObservedMap, UInt8>] = [:]
-    private static let sparseBucketMask = 255
+    private static var sparseBucketMask: Int { 255 }
     /// Bumped when a key gets its first value or loses it.
     public private(set) var keysRevision: UInt64 = 0
 

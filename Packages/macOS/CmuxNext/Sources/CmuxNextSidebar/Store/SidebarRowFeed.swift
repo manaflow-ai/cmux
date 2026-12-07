@@ -112,7 +112,7 @@ public final class SidebarRowFeed {
         }
     }
 
-    private final class Entry {
+    final class Entry {
         var make: Make
         /// The last mapped row; each write moves `revision`.
         var row: SidebarWorkspace { didSet { revision &+= 1 } }
@@ -167,16 +167,16 @@ public final class SidebarRowFeed {
         }
     }
 
-    private var entries: [WorkspaceID: Entry] = [:]
+    var entries: [WorkspaceID: Entry] = [:]
     private var listings: [WorkspaceID: Listing] = [:]
     /// Listings the pass ran (new or stale) that `fill` observes; listings whose observation fired, for the check.
     private var unarmedListings: [WorkspaceID] = []
     private var staleListings: Set<WorkspaceID> = []
     private var listingCheckScheduled = false
     private let listingFlips = SidebarListingFlips()
-    private var dirty: Set<WorkspaceID> = []
+    var dirty: Set<WorkspaceID> = []
     private var flushScheduled = false
-    private var pass: UInt64 = 0; private var contentVersionSeq: UInt64 = 1
+    private var pass: UInt64 = 0; var contentVersionSeq: UInt64 = 1; var viewportIDs: Set<WorkspaceID>?
     /// The by-value inputs of the last pass, and whether a pass since the last `fill` changed them.
     private var inputs: AnyHashable?
     private var inputsChanged = false
@@ -330,14 +330,10 @@ public final class SidebarRowFeed {
         // A row whose content changed since its last map (dirty) keeps that row here: the scheduled flush maps it
         // and sends it as a patch. Mapped here, a tick's status would ride this pass as a structural set (hitch17:
         // a sidebar reload and an anchored offset shift every 1-2 s under 50 ticking terminals).
-        let due = named.filter { id in entries[id].map { remap || (!$0.armed && !dirty.contains(id)) } ?? false }
-        for (entry, var row) in map(due) { row.contentVersion = .init(contentVersionSeq); contentVersionSeq &+= 1; entry.row = row }
-        for id in named {
-            guard let entry = entries[id] else { continue }
-            // The pass holds this row already, unless it was a stub or was mapped again since.
-            if entry.revision != entry.namedRevision { rows.append(entry.row) }
-            entry.namedRevision = entry.revision
-        }
+        let vp = entries.count > Self.virtualizationThreshold ? viewportIDs : nil
+        let due = named.filter { id in entries[id].map { (remap || (!$0.armed && !dirty.contains(id))) && ((vp?.contains(id) ?? true) || $0.namedRevision == .max) } ?? false }
+        for (entry, var row) in map(due) { row.contentVersion = .init(contentVersionSeq); contentVersionSeq &+= 1; entry.row = row; if let vp, !vp.contains(row.id) { disarm(entry) } }
+        for id in named { guard let entry = entries[id] else { continue }; if entry.revision != entry.namedRevision { rows.append(entry.row) }; entry.namedRevision = entry.revision }
         if remap { dirty.subtract(named) }
         return SidebarRowIndex.patching(rows, in: sections)
     }
@@ -347,7 +343,7 @@ public final class SidebarRowFeed {
     /// observed twice, its stage and its finish, both under its cancel signal. A row whose batch could not run is not
     /// in the result: it keeps its last row, its stage stays observed, and the next change it read maps it again
     /// (or the pass that shows its space again: `unparkedEntry`).
-    private func map(_ ids: [WorkspaceID]) -> [(Entry, SidebarWorkspace)] {
+    func map(_ ids: [WorkspaceID]) -> [(Entry, SidebarWorkspace)] {
         var seen = Set<WorkspaceID>(), picked: [(id: WorkspaceID, entry: Entry)] = []
         for id in ids where seen.insert(id).inserted {
             guard let entry = entries[id] else { continue }
@@ -375,7 +371,7 @@ public final class SidebarRowFeed {
 
     /// Removes `entry`'s armed observations: the write fires them (the registrar
     /// drops them) and the new generation makes their callbacks no-ops.
-    private func disarm(_ entry: Entry) {
+    func disarm(_ entry: Entry) {
         entry.generation &+= 1
         guard entry.armed || entry.lingering else { return }
         entry.armed = false

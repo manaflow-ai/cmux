@@ -155,10 +155,8 @@ final class SidebarBridge {
         guard let windowState = state else { return }
         // Decorations go on after the feed: the pass names rows by stub (no title yet), and a patched row is undecorated.
         let feed = rowFeed, customization = services.sidebarCustomization, faces = faceBuffers, decor = SidebarDecorationCache()
-        feed.onChange = { [weak self] changed in
-            let decorations = customization.rowDecorations
-            self?.rows.patch(changed.map { $0.decorated(by: decorations) })
-        }
+        feed.onChange = { [weak self] changed in let d = customization.rowDecorations; self?.rows.patch(changed.map { $0.decorated(by: d) }) }
+        model.onRealizedWorkspacesChanged = { [weak feed] ids in feed?.setViewport(ids) }
         // `state.id` is read inside: the launch window adopts a saved id.
         // The layout too: removing the Home item lists the home workspace.
         // And the New Tab pages (a chat lists as a chat) and the muted set.
