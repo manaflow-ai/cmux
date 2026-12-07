@@ -67,6 +67,10 @@ on:
         description: "Run acpmux exec-router conformance on the journey's machine, every routed side on a run VM (dispatch only: it forks one run VM per case)"
         type: boolean
         default: false
+      restart_watch:
+        description: "Record guest daemon restart process names and their parents"
+        type: boolean
+        default: false
       mac_back:
         description: "Times the Mac side is cut mid-turn and the reconnect timed to the client catching up with the turn the VM finished (0-100; 0 skips it). p50/p95 land in summary.md under Time until useful work without your computer"
         type: string
@@ -79,7 +83,7 @@ permissions:
 # pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
 # journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref) }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.restart_watch) }}
   cancel-in-progress: false
 
 env:
@@ -334,6 +338,8 @@ jobs:
           # sign-in and AutoCloud on (cloud-journey-exec-conformance.ts). Dispatch only: each case forks a run VM, and the
           # test team's create limit is 20 an hour.
           CMUX_JOURNEY_EXEC_CONFORMANCE: ${{ github.event_name == 'workflow_dispatch' && inputs.exec_conformance && '1' || '' }}
+          # Older journey refs only recognize "1" and record command arguments.
+          CMUX_JOURNEY_RESTART_WATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.restart_watch && 'names' || '' }}
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/cloud-journey"
