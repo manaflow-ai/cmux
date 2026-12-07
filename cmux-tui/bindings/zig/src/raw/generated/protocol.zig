@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "c5f279ee3bf1e432c74e58694943730ecc2b9f608fcf8175500a1b22b1835129";
+pub const ir_sha256 = "7f6d9b6c0fae8f9423af1937831da6cf74843f587194c4165f9645e980746e77";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -10799,6 +10799,7 @@ pub const ShutdownDaemonRequest = struct {
     end_terminals: ?bool = null,
     force: ?bool = null,
     generation: []const u8,
+    hand_listener_to: wire.Field([]const u8) = .absent,
     if_idle: ?bool = null,
     keep_layout: ?bool = null,
     pid: u32,
@@ -10823,6 +10824,7 @@ pub fn shutdownDaemon(client: anytype, request: ShutdownDaemonRequest) !wire.Dec
             .fields = &.{
                 .{ .name = "end_terminals", .since = 12, .capability = "terminal-reap-v1" },
                 .{ .name = "force", .since = 10, .capability = "daemon-handoff-force-v1" },
+                .{ .name = "hand_listener_to", .since = 12, .capability = "daemon-takeover-v1" },
                 .{ .name = "if_idle", .since = 12, .capability = "daemon-stop-if-idle-v1" },
                 .{ .name = "keep_layout", .since = 12, .capability = "end-terminals-keep-layout-v1" },
                 .{ .name = "restart", .since = 12, .capability = null },
