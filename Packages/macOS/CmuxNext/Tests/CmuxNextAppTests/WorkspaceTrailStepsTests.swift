@@ -30,15 +30,17 @@ struct WorkspaceTrailStepsTests {
         }
     }
 
-    @Test func aBackThatLandsOnAnotherTabOfItsWorkspaceKeepsTheForwardSteps() throws {
+    @Test func aBackThatLandsOnAnotherTabOfItsWorkspaceKeepsTheForwardSteps() {
         var trail = LocationTrail()
         Self.settle([Self.place("A", "a1"), Self.place("B", "b1"), Self.place("C", "c1")], into: &trail)
-        #expect(try #require(trail.back(scope: .window)).location.workspace == "B")
+        let back = trail.back(scope: .window)
+        #expect(back?.location.workspace == "B")
         // Workspace B shows b2: b1 closed, or B kept its own selection.
         trail.record(Self.place("B", "b2"), at: Date(timeIntervalSince1970: 100), scope: .workspaces)
         #expect(trail.entries.map(\.location.workspace) == ["A", "B", "C"], "the arrival in B was recorded as a new step")
         #expect(trail.current?.location.key.tab == "b2", "B's step remembers the tab it shows now")
-        #expect(try #require(trail.forward(scope: .window)).location.workspace == "C", "Forward lost C")
+        let forward = trail.forward(scope: .window)
+        #expect(forward?.location.workspace == "C", "Forward lost C")
     }
 
     /// The rule Back, Forward and their menus use, and what History rows leave out (`shown:` the row itself).
