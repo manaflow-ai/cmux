@@ -19294,6 +19294,10 @@ SCANNERS = {
     "failed_steps_log.step_owners": lambda f: (excuse.step_owners(f.job, f.log, **UNKNOWN),
                                               excuse.step_owners(f.job, f.flood, **UNKNOWN)),
     "failed_steps_log._live_red": lambda f: excuse._live_red(f.lines, 0, len(f.lines), opened=True),
+    # A step header the runner printed with secrets masked (`***`), fitted to the workflow's header: one `***` per
+    # log line, so the walk finds each part once; and the same with a last part that never fits.
+    "failed_steps_log._header_fits": lambda f: (excuse.steps_log._header_fits("***".join(f.raw), f.log, True),
+                                                excuse.steps_log._header_fits("***".join(f.raw) + "~", f.log, True)),
     "failed_steps_log._lead": lambda f: excuse.steps_log._lead(f.lines, f.raw, len(f.lines) - 1, 0),
     "failed_steps_log._one_to_one_starts": lambda f: excuse._one_to_one_starts(
         [s for s in f.job["steps"]], f.raw, f.lines, f.windows, excuse.STEP_NAMES_UNKNOWN),
