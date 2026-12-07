@@ -137,6 +137,27 @@ import Testing
         }
     }
 
+    /// A pinned workspace's tinted symbol inks in its tint, as its list row's symbol does (`SidebarIconView`); it drew
+    /// in the secondary label color, so a purple star turned gray when pinned.
+    @Test(arguments: Appearance.allCases)
+    func aPinnedWorkspacesSymbolKeepsItsTint(_ appearance: Appearance) throws {
+        try Self.themed(appearance) {
+            let (list, window) = Self.sidebar(color: .purple, icon: .symbol("star.fill", tint: .purple), selected: false)
+            defer { window.contentView = nil; window.close() }
+            let item = try HomePinnedRowAlignmentTests.item(list, Self.pinnedItem.id)
+            let ink = try #require(item.icon.contentTintColor, "the pinned symbol has an ink")
+            var shown: CGColor?, want: CGColor?
+            item.effectiveAppearance.performAsCurrentDrawingAppearance {
+                (shown, want) = (ink.cgColor, SidebarStyle.color(.purple).cgColor)
+            }
+            #expect(Self.same(shown.map { [$0] }, want.map { [$0] }), "\(appearance): the pinned star draws \(String(describing: shown)), not its purple")
+            #expect(item.info.symbolTint == .purple)
+            let off = Self.pinnedInfo(color: .purple, icon: .symbol("star.fill", tint: .purple), active: false)
+                .showingColor(showsColors: false, style: .glass)
+            #expect(off.symbolTint == nil, "colors off: the symbol draws uncolored, as on the list row")
+        }
+    }
+
     /// One item view reused across looks (Pinned turned from rows into tiles): the glass moves over the new fill (a tile's
     /// well, which is opaque) and a Left Rail bar stays inside the tile's well, not on its caption (review of #76179).
     @Test func aReusedPinnedItemKeepsItsColorOverItsFillAcrossLooks() throws {

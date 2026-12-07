@@ -51,6 +51,8 @@ import Testing
                                         look: .quiet, metrics: metrics, drawsLines: false, appHeights: [:])
         list.frame = NSRect(x: 0, y: 0, width: 270, height: 380)
         list.reload(animated: false)
+        // The band marks its shown item as the app does (`SidebarView+Sections` sets it from the selection).
+        if let item = items.first(where: { $0.ref == .workspace("local:\(selected)") }) { list.activeTopItem = item.id }
         return list
     }
 

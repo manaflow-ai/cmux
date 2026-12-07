@@ -251,8 +251,9 @@ class SidebarItemRowView: NSView {
             }
             icon.contentTintColor = fallbackAgentTint
                 ?? (wells && info.color != nil ? Palette.textOnPrimary
-                : style == .favorite ? Palette.textPrimary
-                : info.isActive || isRailButton || strong ? Palette.textPrimary : Palette.textSecondary)
+                // A workspace's tinted symbol inks in its tint, as on its list row (a pinned workspace's star stays purple).
+                : info.symbolTint.map(SidebarStyle.color) ?? (style == .favorite ? Palette.textPrimary
+                : info.isActive || isRailButton || strong ? Palette.textPrimary : Palette.textSecondary))
             // A theme change can change a favicon's drawing (a mono icon tints on dark, not on light); a tinted one
             // takes the label colour.
             if let favicon = info.favicon, let side = shownGlyph?.side {

@@ -43,6 +43,13 @@ extension SidebarItemInfo {
         return info
     }
 
+    /// The tint of a workspace's symbol icon, as its list row inks the symbol (`SidebarIconView`); nil for every other
+    /// item or with colors off (``showingColor(showsColors:style:)`` clears `color`).
+    public var symbolTint: GroupColor? {
+        guard case .symbol? = workspaceRow?.icon else { return nil }
+        return color
+    }
+
     /// This item as a pinned row draws it: a shown tab's icon gives way to the pin, so the row reads as a workspace
     /// with no icon of its own (text only); an icon or color the user chose keeps the pin's place (#38061).
     public func droppingShownTabIcon() -> SidebarItemInfo {
