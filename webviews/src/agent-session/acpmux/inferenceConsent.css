@@ -56,6 +56,27 @@
   display: block;
   width: 100%;
   height: var(--ds-space-fixed-1);
+  appearance: none;
+  -webkit-appearance: none;
+}
+/* The bar's track and fill in the sheet's own inks: the native meter's green says "good" of a limit that is used. */
+.acpmux-cloud-limit-sheet__usage meter::-webkit-meter-bar {
+  height: var(--ds-space-fixed-1);
+  border: 0;
+  border-radius: var(--ds-space-fixed-1);
+  background: color-mix(in srgb, var(--agent-text, var(--ds-color-fg)) 14%, transparent);
+}
+.acpmux-cloud-limit-sheet__usage meter::-webkit-meter-optimum-value {
+  border-radius: var(--ds-space-fixed-1);
+  background: var(--agent-text, var(--ds-color-fg));
+}
+.acpmux-cloud-limit-sheet__usage meter::-webkit-meter-suboptimum-value {
+  border-radius: var(--ds-space-fixed-1);
+  background: var(--agent-text, var(--ds-color-fg));
+}
+.acpmux-cloud-limit-sheet__usage meter::-webkit-meter-even-less-good-value {
+  border-radius: var(--ds-space-fixed-1);
+  background: var(--agent-text, var(--ds-color-fg));
 }
 .acpmux-cloud-limit-sheet__numbers {
   display: flex;

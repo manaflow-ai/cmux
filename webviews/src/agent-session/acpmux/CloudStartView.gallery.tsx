@@ -293,7 +293,8 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
       },
     },
     "limit-model-usage": {
-      note: "The plan's zero data retention model usage is used: the free shared-data switch with the server's multiple leads, then Upgrade, Buy credits, the person's own login and This Mac.",
+      note: "The month's included model usage is used: the limit's sheet, in the shared-data ask's format, over the chat's own line. Upgrade is filled and first, then Buy credits, the free shared-data switch with the server's multiple, the person's own account and This Mac.",
+      height: 620,
       props: {
         start: {
           ...begun,
@@ -319,6 +320,34 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
         onDismiss: () => undefined,
       },
     },
+    "limit-model-usage-window": {
+      note: "The rolling five-hour window is used on a backend that sells no credits: the headline says for now, the numbers say which window and when it resets, and no line speaks of credits or purchases.",
+      height: 560,
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          code: "cloud_inference_limit",
+          message: "You've used up your included model usage for now.",
+          limit: {
+            kind: "inference_zdr",
+            scope: "person",
+            plan: "next_plus",
+            unit: "usd",
+            used: 0.5,
+            limit: 0.5,
+            windowHours: 5,
+            resetsAt: Date.UTC(2026, 11, 7, 3, 33),
+            upgradeTo: "next_pro",
+            credits: { balance: 0, canBuy: false },
+            switchTo: "retained",
+            retainedMultiplier: 3,
+          },
+        },
+        limitHandlers: { run: async () => ({}) },
+        onDismiss: () => undefined,
+      },
+    },
     "consent-needed": {
       note: "The backend asks for the shared-data agreement before this start can run: the consent sheet opens over it; this card keeps the prompt and offers Review, which opens the sheet again.",
       props: {
@@ -334,7 +363,8 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
       },
     },
     "limit-machine-minutes": {
-      note: "The plan's machine minutes are used: Upgrade leads, then Buy credits, Retry and This Mac.",
+      note: "The plan's machine minutes are used: the same sheet. Upgrade leads, then Buy credits, Retry and This Mac.",
+      height: 560,
       props: {
         start: {
           ...begun,
