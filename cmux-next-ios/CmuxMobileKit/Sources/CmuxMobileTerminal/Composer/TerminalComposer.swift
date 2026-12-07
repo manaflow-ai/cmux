@@ -20,6 +20,8 @@ import UniformTypeIdentifiers
 struct TerminalComposer: View {
     @Bindable var model: TerminalModel
     @State private var photoItems: [PhotosPickerItem] = []
+    /// The finger on the field, for its drawn surface's touch light (`ComposerFieldSurface`).
+    @State private var fieldPress = ComposerFieldPress()
     private let voice = AgentVoiceLauncher.shared
 
     var body: some View {
@@ -134,6 +136,9 @@ struct TerminalComposer: View {
         .accessibilityIdentifier("terminal.composer.voice")
     }
 
+    /// The text's inset from the field's leading edge.
+    private static let fieldLeading: CGFloat = 14
+
     /// The field and its send circle share one rounded field; the circle rides
     /// the last line as the field grows (classic, iMessage).
     private var fieldContainer: some View {
@@ -152,12 +157,15 @@ struct TerminalComposer: View {
                 },
                 onReturn: { send() },
                 shouldInsert: { model.composerShouldInsert($0) },
-                onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil
+                onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil,
+                onPress: { [fieldPress] point in
+                    fieldPress.update(point.map { CGPoint(x: $0.x + Self.fieldLeading, y: $0.y) })
+                }
             )
             sendButton
                 .padding(.vertical, TerminalDockMetrics.fieldPadding)
         }
-        .padding(.leading, 14)
+        .padding(.leading, Self.fieldLeading)
         .padding(.trailing, TerminalDockMetrics.fieldPadding)
         // No vertical padding around the text: the text view runs from the
         // field's top edge to its bottom edge (`textVerticalInset` keeps the
@@ -167,7 +175,8 @@ struct TerminalComposer: View {
         .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
         // The one-line glass look at every height (`ComposerFieldSurface`): iOS 26's glass changes
         // with the field's height over a dark theme's backing.
-        .composerFieldSurface(cornerRadius: TerminalDockMetrics.fieldCornerRadius, backing: model.pageBackground)
+        .composerFieldSurface(cornerRadius: TerminalDockMetrics.fieldCornerRadius, backing: model.pageBackground,
+                              press: fieldPress)
     }
 
     private var sendButton: some View {

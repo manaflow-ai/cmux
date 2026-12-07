@@ -15,17 +15,21 @@ import UIKit
 ///
 /// The dock's backing is solid (`TerminalViewController.bottomBacking`, the terminal theme's
 /// background): nothing scrolls behind the field, so the glass has nothing to bend, and its look
-/// there is a fill and a 1 pt rim. Over a dark backing this draws those, measured from the one-line
-/// glass over black and over a 27 gray, so the field keeps that look as it grows. Over a light
+/// there is a fill and a 1 pt rim. Over a dark backing this draws the one-line glass's fill and rim
+/// for that backing (`ComposerFieldLook.glass26(over:)`), so the field keeps that look as it grows,
+/// and a touch lights it the way the interactive glass does (`ComposerFieldPress`). Over a light
 /// theme's backing the glass turns light and already keeps one look at every height, so the field
-/// stays glass there (`ComposerFieldLook.current(over:)`). The paperclip and voice circles beside
-/// it stay real glass: they are always 40 pt.
+/// stays glass there. The paperclip and voice circles beside it stay real glass: they are always
+/// 40 pt.
 struct ComposerFieldSurface: ViewModifier {
     let cornerRadius: CGFloat
     /// What the dock paints behind the field: the terminal theme's background.
     let backing: UIColor
+    /// The finger on the field, for the drawn look's touch light; nil: none is tracked.
+    let press: ComposerFieldPress?
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
@@ -36,30 +40,66 @@ struct ComposerFieldSurface: ViewModifier {
         // change would make a new text view and drop the keyboard.
         content
             .background {
-                let drawn = look ?? .glass26
+                let drawn = look ?? .glass26Opaque
                 ZStack {
                     shape.inset(by: ComposerFieldLook.rimWidth).fill(drawn.fill)
+                    if look != nil, let press { touchLight(press, in: shape) }
                     ForEach(drawn.rim.indices, id: \.self) { ring in
                         shape.inset(by: CGFloat(ring) * ComposerFieldLook.ringWidth)
                             .strokeBorder(drawn.rim[ring], lineWidth: ComposerFieldLook.ringWidth)
                     }
                 }
+                .modifier(TouchGrow(press: look == nil || reduceMotion ? nil : press))
                 .opacity(look == nil ? 0 : 1)
             }
             .glassEffect(look == nil ? .regular.interactive() : .identity, in: shape)
+    }
+
+    /// The interactive glass's light under a finger: a soft white glow centered on the touch that
+    /// follows it, flares as the finger lands and settles while it stays, and fades as it lifts.
+    private func touchLight(_ press: ComposerFieldPress, in shape: RoundedRectangle) -> some View {
+        let radius = ComposerFieldLook.touchLightRadius
+        let down = press.isDown
+        return Circle()
+            .fill(RadialGradient(stops: ComposerFieldLook.touchLightStops, center: .center, startRadius: 0, endRadius: radius))
+            .frame(width: 2 * radius, height: 2 * radius)
+            .position(press.point)
+            .keyframeAnimator(initialValue: 0.0, trigger: press.touches) { light, level in
+                light.opacity(level)
+            } keyframes: { _ in
+                KeyframeTrack {
+                    LinearKeyframe(1.0, duration: ComposerFieldLook.touchFlare)
+                    CubicKeyframe(ComposerFieldLook.touchHeld, duration: ComposerFieldLook.touchSettle)
+                }
+            }
+            .opacity(down ? 1 : 0)
+            .animation(down ? nil : .easeOut(duration: ComposerFieldLook.touchFade), value: down)
+            .clipShape(shape.inset(by: ComposerFieldLook.rimWidth))
+            .allowsHitTesting(false)
+    }
+}
+
+/// The interactive glass grows about 1.6 pt a side under a finger and settles back as it lifts; the
+/// drawn surface does the same. Not with Reduce Motion.
+private struct TouchGrow: ViewModifier {
+    let press: ComposerFieldPress?
+
+    func body(content: Content) -> some View {
+        let down = press?.isDown ?? false
+        content
+            .padding(down ? -ComposerFieldLook.touchGrow : 0)
+            .animation(.spring(duration: ComposerFieldLook.touchFade, bounce: 0.3), value: down)
     }
 }
 
 extension View {
     /// The composer field's surface over the dock's `backing` (`ComposerFieldSurface`).
-    func composerFieldSurface(cornerRadius: CGFloat, backing: UIColor) -> some View {
-        modifier(ComposerFieldSurface(cornerRadius: cornerRadius, backing: backing))
+    func composerFieldSurface(cornerRadius: CGFloat, backing: UIColor, press: ComposerFieldPress? = nil) -> some View {
+        modifier(ComposerFieldSurface(cornerRadius: cornerRadius, backing: backing, press: press))
     }
 }
 
 /// The one-line glass field's fill and rim, per system, backing and setting (`ComposerFieldSurface`).
-/// Each color is what the glass adds over the backing: measured over black and over a 27 gray,
-/// solved for the color and opacity that give both (iOS 26.5, 17 Pro Max).
 struct ComposerFieldLook: Equatable {
     /// The fill inside the rim.
     let fill: Color
@@ -69,11 +109,43 @@ struct ComposerFieldLook: Equatable {
     static let ringWidth: CGFloat = 1.0 / 3.0
     static let rimWidth: CGFloat = 1
 
-    /// iOS 26, a dark backing (the field is always in the dark style): the one-line glass over
-    /// black reads fill 19 and rim 47, 39, 32 from the edge in; over a 27 gray, 26 and 56, 49, 40.
-    static let glass26 = ComposerFieldLook(
-        fill: Color(white: 0.1004, opacity: 0.741),
-        rim: [Color(white: 0.2765, opacity: 0.667), Color(white: 0.2427, opacity: 0.630), Color(white: 0.1784, opacity: 0.704)])
+    /// What a one-line glass field reads over a gray backing (iOS 26.5, 17 Pro Max, a lab screen of
+    /// real glass fields), 0-255: the rim's rings from the edge in, then the fill.
+    struct Reading: Sendable {
+        let backing: Double
+        let rim: [Double]
+        let fill: Double
+    }
+
+    /// The one-line glass over five grays, black to 64.
+    static let oneLineGlass: [Reading] = [
+        Reading(backing: 0, rim: [47, 39, 32], fill: 19),
+        Reading(backing: 26.775, rim: [56, 49, 40], fill: 26),
+        Reading(backing: 40, rim: [62, 53, 45], fill: 31),
+        Reading(backing: 56, rim: [71, 62, 51], fill: 37),
+        Reading(backing: 64, rim: [74, 66, 55], fill: 41),
+    ]
+
+    /// The brightest backing channel (0-255) the drawn look stands in for: the top of the measured
+    /// grays. Past it the glass turns toward its light style (a mid gray of 128 gives fill 88, and
+    /// Solarized Light's cream fill 251), which no drawn color can follow, so the field stays glass.
+    static let measuredBackingLimit: Double = 64
+
+    /// The one-line glass over `backing` on iOS 26: each color channel of each ring and the fill
+    /// interpolated in linear light between the two measured grays around it. Over Solarized Dark,
+    /// One Dark and Nord, which it was not fitted to, it is within 1 of the real glass. Nil for a
+    /// backing past ``measuredBackingLimit``.
+    static func glass26(over backing: UIColor) -> ComposerFieldLook? {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard backing.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return nil }
+        let channels = [red, green, blue].map { max(0, Double($0) * 255) }
+        guard channels.allSatisfy({ $0 <= measuredBackingLimit + 0.5 }) else { return nil }
+        func element(_ value: (Reading) -> Double) -> Color {
+            let linear = channels.map { interpolate(linearLight($0), value) }
+            return Color(.sRGBLinear, red: linear[0], green: linear[1], blue: linear[2])
+        }
+        return ComposerFieldLook(fill: element { $0.fill }, rim: (0..<3).map { ring in element { $0.rim[ring] } })
+    }
 
     /// iOS 26 with Reduce Transparency or Increase Contrast: the one-line glass turns opaque, fill
     /// 20 and rim 48, 41, 33 over black and over a 27 gray alike.
@@ -81,25 +153,48 @@ struct ComposerFieldLook: Equatable {
         fill: Color(white: 20.0 / 255),
         rim: [Color(white: 48.0 / 255), Color(white: 41.0 / 255), Color(white: 33.0 / 255)])
 
-    /// The brightest backing (luma, 0-255) the drawn look stands in for. Over Solarized Dark's
-    /// navy (33) it reads within 3 of the glass; a mid gray (128) turns the glass to fill 88, and
-    /// Solarized Light's cream (239) to fill 251, which the drawn colors cannot give.
-    static let darkBackingLimit: Double = 56
-
     /// The drawn look for a field over `backing`, or nil where the field keeps the system's glass:
     /// iOS 27 (its glass keeps one look at every height and adapts to what is behind it), and a
-    /// backing brighter than ``darkBackingLimit``.
+    /// backing past ``measuredBackingLimit``.
     static func current(over backing: UIColor, reduceTransparency: Bool, increasedContrast: Bool) -> ComposerFieldLook? {
         if #available(iOS 27.0, *) { return nil }
-        guard let luma = luma(backing), luma <= darkBackingLimit else { return nil }
-        return reduceTransparency || increasedContrast ? glass26Opaque : glass26
+        guard let look = glass26(over: backing) else { return nil }
+        return reduceTransparency || increasedContrast ? glass26Opaque : look
     }
 
-    /// `color`'s luma (Rec. 601 over its sRGB components), 0-255; nil when it has none.
-    static func luma(_ color: UIColor) -> Double? {
-        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-        guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return nil }
-        return (0.299 * Double(red) + 0.587 * Double(green) + 0.114 * Double(blue)) * 255
+    /// An sRGB level (0-255) in linear light (0-1).
+    static func linearLight(_ level: Double) -> Double {
+        let value = level / 255
+        return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
     }
+
+    private static func interpolate(_ backing: Double, _ value: (Reading) -> Double) -> Double {
+        let points = oneLineGlass.map { (linearLight($0.backing), linearLight(value($0))) }
+        let upper = max(1, points.firstIndex { $0.0 >= backing } ?? points.count - 1)
+        let (x0, y0) = points[upper - 1], (x1, y1) = points[upper]
+        return y0 + (backing - x0) / (x1 - x0) * (y1 - y0)
+    }
+
+    // The interactive glass under a finger (the every-line test's drag over a 16-line field,
+    // iOS 26.5, 10 frames a second): at the touch the fill reads 15 + 17, half that about 110 pt
+    // away and nothing past about 220 pt. It lands within a frame, is +11 0.2 s later with the
+    // finger still down, and is gone 0.3 s after the finger lifts.
+
+    /// White over the fill at the touch and outward: +17 over a fill of 15 at the center.
+    static var touchLightStops: [Gradient.Stop] {
+        [
+            .init(color: .white.opacity(0.070), location: 0),
+            .init(color: .white.opacity(0.058), location: 0.25),
+            .init(color: .white.opacity(0.035), location: 0.5),
+            .init(color: .white.opacity(0.014), location: 0.75),
+            .init(color: .white.opacity(0), location: 1),
+        ]
+    }
+    static let touchLightRadius: CGFloat = 230
+    static let touchFlare: TimeInterval = 0.06
+    static let touchSettle: TimeInterval = 0.25
+    static let touchHeld: Double = 0.65
+    static let touchFade: TimeInterval = 0.3
+    static let touchGrow: CGFloat = 1.6
 }
 #endif
