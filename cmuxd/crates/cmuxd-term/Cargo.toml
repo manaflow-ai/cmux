@@ -20,7 +20,7 @@ flate2.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
 ghostty-vt = { path = "../../../cmux-tui/crates/ghostty-vt", optional = true }
 
 [target.'cfg(unix)'.dependencies]

@@ -1096,12 +1096,20 @@ mod gate1 {
         }
 
         // 9. move-tab-to-workspace (new workspace) + close-tabs rejects unknown/already-closed surface!
+        let tree_before = ctrl.rpc(json!({"cmd": "list-workspaces"})).await;
+        let old_ws = tree_before["data"]["workspaces"][0]["id"]
+            .as_u64()
+            .expect("old workspace id");
         let mv = ctrl
-            .rpc(json!({"cmd": "move-tab-to-workspace", "surface": surface}))
+            .rpc(json!({"cmd": "move-tab-to-workspace", "surface": surface, "workspace": Value::Null}))
             .await;
         assert_eq!(mv["ok"], true, "move-tab-to-workspace failed: {mv}");
         assert_eq!(mv["data"]["moved"], true);
         let moved_ws = mv["data"]["workspace"].as_u64().expect("moved workspace");
+        assert_ne!(
+            moved_ws, old_ws,
+            "move-tab-to-workspace with workspace: null must create a NEW workspace"
+        );
         let cl_ws = ctrl
             .rpc(json!({"cmd": "close-workspace", "workspace": moved_ws, "end_terminals": true}))
             .await;

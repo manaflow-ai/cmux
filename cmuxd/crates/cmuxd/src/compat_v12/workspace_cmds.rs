@@ -151,10 +151,13 @@ pub(crate) fn handle_move_tab_to_workspace(
     let Some(tab_id) = find_tab_by_handle(rt, surf_h) else {
         return V12CommandOutcome::err("not_found", "surface not found");
     };
-    let target_ws = if let Some(ws) = find_workspace_by_param(rt, meta, msg) {
-        ws
-    } else if msg.get("workspace").is_some() || msg.get("key").is_some() {
-        return V12CommandOutcome::err("not_found", "workspace not found");
+    let has_target = msg.get("workspace").and_then(Value::as_u64).is_some()
+        || msg.get("key").and_then(Value::as_str).is_some();
+    let target_ws = if has_target {
+        match find_workspace_by_param(rt, meta, msg) {
+            Some(ws) => ws,
+            None => return V12CommandOutcome::err("not_found", "workspace not found"),
+        }
     } else {
         let title = msg
             .get("name")

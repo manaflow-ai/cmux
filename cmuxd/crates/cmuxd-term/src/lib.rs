@@ -1,6 +1,7 @@
 //! `cmuxd-term`: Cross-platform isolated PTY (POSIX openpty + Win32 ConPTY) and
 //! pluggable `TerminalScreen` (real `ghostty-vt` on macOS/Linux) runtime for `cmuxd` v2.
 
+pub mod attach_stream_v12;
 pub mod colors;
 #[cfg(feature = "ghostty")]
 pub mod ghostty_backend;
@@ -22,6 +23,10 @@ pub mod sizing;
 pub mod tap;
 pub mod wire_v12;
 
+pub use attach_stream_v12::{
+    ActiveAttach, ByteAttachState, SnapshotAttachState, handle_tap_event, run_snapshot_maintenance,
+    send_one_idle_history_chunk,
+};
 pub use colors::{CursorStyle, DefaultColors, Rgb, TerminalColors};
 #[cfg(feature = "ghostty")]
 pub use ghostty_backend::{GhosttyScreen, host_snapshot_version};

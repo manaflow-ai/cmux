@@ -135,7 +135,7 @@ where
                     let ended = handle_tap_event(
                         attach,
                         ev,
-                        rt,
+                        &rt.terminals,
                         conn.attach_frames_v1,
                         conn.color_overrides,
                         conn.pending_sequence,
@@ -150,7 +150,7 @@ where
             }
             _ = sleep_until_opt(maint_deadline), if maint_deadline.is_some() => {
                 if let Some(attach) = conn.active_attach.as_mut() {
-                    run_snapshot_maintenance(attach, rt, conn.attach_frames_v1, write_half).await?;
+                    run_snapshot_maintenance(attach, &rt.terminals, conn.attach_frames_v1, write_half).await?;
                 }
             }
             sz_res = size_rx.recv(), if wants_size => {
