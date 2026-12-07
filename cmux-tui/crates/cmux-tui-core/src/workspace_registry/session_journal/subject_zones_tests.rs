@@ -301,6 +301,40 @@ fn a_large_index_of_an_older_build_is_backfilled_in_short_steps_and_dropped_at_t
     let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
     let first_open = opened.elapsed();
     assert!(has_legacy_index(&registry));
+    // A stop in the middle of the backfill, and a start: the index stays, the reads are right, and the
+    // backfill goes on from its cursor.
+    {
+        let reader = open_registry_database_read_only(&path).unwrap();
+        for _ in 0..5 {
+            let SubjectZoneBackfillStep::Range { after, through } =
+                registry.plan_subject_zone_backfill().unwrap()
+            else {
+                break;
+            };
+            let zone_rows = subject_zone_rows(&reader, after, through).unwrap();
+            let mut chunks = zone_rows.chunks(BACKFILL_COMMIT_ROWS).peekable();
+            while let Some(chunk) = chunks.next() {
+                let last = chunks.peek().is_none();
+                registry.commit_subject_zone_backfill(chunk, last.then_some(through)).unwrap();
+            }
+        }
+    }
+    let cursor_at_stop = number(
+        &registry,
+        "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'journal_subject_zones_through'",
+    );
+    drop(registry);
+    let opened = Instant::now();
+    let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
+    let open_mid_backfill = opened.elapsed();
+    assert!(has_legacy_index(&registry) && !registry.subject_zones_complete_for_test());
+    let read = Instant::now();
+    assert_reads_match_the_rows(&registry, "after a stop in the middle of the backfill");
+    println!(
+        "subject_zones_large: stop in the middle: cursor={cursor_at_stop} open={open_mid_backfill:?} \
+         reads by the index={:?}",
+        read.elapsed()
+    );
     let wal_before = registry.connection.wal_frame_bytes();
     let reader = open_registry_database_read_only(&path).unwrap();
     let started = Instant::now();
