@@ -47,7 +47,13 @@ fn killed(kill_switch: Option<&str>) -> bool {
 /// AutoCloud never turns into this machine without a word. None when it goes to AutoCloud.
 /// `cmux autocloud` has its own sign-in (`cmux autocloud login`, `login.rs`): the app's
 /// `cmux login` does not count, which is what sent a signed-in `cmux whoami` here silently.
+/// With Cloud v1 off (`CLOUD_V1_OFF`) signing in only trades this for a refusal, so the note
+/// says that instead of offering the sign-in as the fix.
 pub fn local_note(kill_switch: Option<&str>, signed_in: bool) -> Option<String> {
+    note_for(kill_switch, signed_in, CLOUD_V1_OFF)
+}
+
+fn note_for(kill_switch: Option<&str>, signed_in: bool, cloud_v1_off: bool) -> Option<String> {
     if killed(kill_switch) {
         let value = kill_switch.unwrap_or_default().trim();
         return Some(format!(
@@ -55,7 +61,15 @@ pub fn local_note(kill_switch: Option<&str>, signed_in: bool) -> Option<String> 
              (unset it to chat on your AutoCloud machine)."
         ));
     }
-    (!signed_in).then(|| {
+    if signed_in {
+        return None;
+    }
+    Some(if cloud_v1_off {
+        "Chatting on this machine: `cmux autocloud` does not start AutoCloud machines in this \
+         build (Cloud chats start from the chat composer now). Pass --local to stay here without \
+         this note."
+            .to_owned()
+    } else {
         "Chatting on this machine: `cmux autocloud` is not signed in (its sign-in is its own; \
          `cmux login` does not carry over). Run `cmux autocloud login` to chat on your AutoCloud \
          machine, or pass --local to stay here without this note."

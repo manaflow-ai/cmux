@@ -55,8 +55,9 @@ enum Cmd {
 struct ChatArgs {
     /// An AutoCloud machine, over the Cloud carrier (needs `cmux autocloud login`, its own sign-in:
     /// `cmux login` does not carry over). Signed in that way and with no target, the chat goes to
-    /// your AutoCloud machine anyway, starting one when there is none; not signed in, it stays on
-    /// this machine and says so.
+    /// your AutoCloud machine anyway, starting one when there is none (in builds where Cloud v1 is
+    /// off, it says AutoCloud is not available); not signed in, it stays on this machine and says
+    /// why.
     #[arg(long, conflicts_with_all = ["host", "via", "new_machine", "local"])]
     machine: Option<String>,
     /// Start a new AutoCloud machine for this chat (needs `login`).
