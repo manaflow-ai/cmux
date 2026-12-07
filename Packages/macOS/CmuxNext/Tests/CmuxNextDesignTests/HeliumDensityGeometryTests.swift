@@ -19,8 +19,8 @@ import Testing
                  omnibar: preset == .cozy ? 34 : (28 / 0.9 * preset.omnibarScaleFactor * 2).rounded() / 2, title: 14 * preset.scaleFactor)
     }
 
-    /// The strip padding: Default's 3 pt times the factor below Default, and Default's own 5 (`defaultStripPadding`,
-    /// Lucas 2026-11-20) times the factor from Default up: 5, 5.5 and 6.5 (Spacious's half point more, `spaciousGapNudge`).
+    /// The strip padding: Default's 3 pt times the factor below Default, and Default's own 2.5 (`defaultStripPadding`,
+    /// Lawrence 2026-12-06) times the factor from Default up: 2.5, 3 and 3.5 (Spacious's half point more, `spaciousGapNudge`).
     nonisolated static func stripPadding(_ preset: DensityPreset) -> CGFloat {
         switch preset {
         case .cozy, .comfortable: return CGFloat((DensityPreset.defaultStripPadding * preset.scaleFactor * 2).rounded() / 2)
