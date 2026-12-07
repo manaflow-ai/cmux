@@ -732,9 +732,9 @@ public final class AgentPaneView: NSView {
         themeFollower.rebind(); if superview != nil { applyTheme() }; redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
-        // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket
-        // hears whether anyone sees it (``AgentPaneFramePacer/parkedAway(_:)``).
-        transportPacer?.visibilityChanged()
+        // Parked or back in a pane, in the same window (no window move tells the probe or the page): the socket hears whether anyone sees it
+        // (``AgentPaneFramePacer/parkedAway(_:)``), Chromium whether it shows (https://github.com/manaflow-ai/cmux/issues/76216: a drawn-away chat stayed hidden).
+        transportPacer?.visibilityChanged(); if let page { PageWebView.syncChromiumVisibility(in: page) }
         onNativeToolOwnerChange?()
     }
 
