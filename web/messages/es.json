@@ -3648,6 +3648,18 @@
           "caption": "Una pestaña Chromium junto a un terminal, con el botón de extensiones en su barra de herramientas.",
           "alt": "Una columna de terminal Ghostty junto a una columna de navegador Chromium que muestra la documentación de Ghostty, con el botón de extensiones y la insignia de perfil en la barra de herramientas del navegador"
         },
+        "agentsSide": {
+          "caption": "Un chat junto a Claude Code y Codex, cada uno en su propio terminal Ghostty.",
+          "alt": "Una ventana de cmux con un chat de agente a la izquierda y Claude Code y Codex ejecutándose en dos paneles de terminal a la derecha"
+        },
+        "diff": {
+          "caption": "El chat de un agente junto al diff que está creando.",
+          "alt": "Una ventana de cmux con un chat de agente a la izquierda y un diff de Swift con líneas añadidas y eliminadas a la derecha"
+        },
+        "newTab": {
+          "caption": "Nueva pestaña: un cuadro para una pregunta, un comando o una URL.",
+          "alt": "Una ventana de cmux que muestra Nueva pestaña sobre un fondo de Starry Night, con un cuadro para escribir una pregunta, un comando o una URL y selectores de proyecto y máquina encima"
+        },
         "screens": {
           "caption": "Varias pantallas en un espacio de trabajo, en la barra de pantallas.",
           "alt": "Un espacio de trabajo con tres pantallas mostradas como pestañas en la barra de pantallas"

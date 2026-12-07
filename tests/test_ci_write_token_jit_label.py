@@ -40,7 +40,7 @@ QUEUE_OPERAND = "vars.CI_QUEUE_RESERVED == '1' && 'cmux-need-gate-queue' || "
 # The same jobs with the switch's value written out: the queue label alone.
 QUEUE_LITERAL = FORK_BRANCH + "'cmux-need-gate-queue' }}"
 # A job whose switch was written out: one literal one-job label after the fork branch.
-LITERAL_LEAD = re.compile(r"'(cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*|blacksmith-\dvcpu-ubuntu-2404)' }}$")
+LITERAL_LEAD = re.compile(r"'(cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*|blacksmith-\dvcpu-ubuntu-2404|cmux-linux-\d+vcpu)' }}$")
 QUEUE_LABEL = "cmux-need-gate-queue"
 QUEUE_WORKFLOWS = frozenset({
     "ci-cla-quota-rerun.yml",
