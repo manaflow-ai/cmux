@@ -56,9 +56,10 @@ struct DrawnAwayChatEntersItsPaneTests {
         chat.frame = parking.bounds
         parking.addSubview(chat)
         chat.layoutSubtreeIfNeeded()
+        // Set drawnSize before notePainted so drawAwayIfNeeded does not leave an unresolved frame-wait hold.
+        page.awayDrawing.drawnSize = page.bounds.size
         page.notePainted()
         chat.model.markPainted()
-        page.awayDrawing.drawnSize = page.bounds.size
         page.setChromiumVisibility(true)
         try #require(chromium.visibility.last == false, "setup: a chat that drew out of sight reports hidden")
 

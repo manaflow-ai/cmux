@@ -47,6 +47,21 @@ enum CEFHiddenDiscipline {
             }
         }
     }
+    static func parkingDidChange(_ container: CEFTabContentView) {
+        if isHidden(container) {
+            container.leaveCommitAhead()
+            container.dropHold(keepingKeyHold: true)
+            container.refreshSyncedDrag()
+            container.tab?.contentDidDisappear()
+            return
+        }
+        flushContainer(container)
+        guard let tab = container.tab, container.window != nil else { return }
+        container.refreshSyncedDrag()
+        tab.pageThemeDidChange()
+        tab.contentDidAppear(in: container)
+        container.resumePageHold()
+    }
 }
 
 extension CEFHostView: ParkingObserver {
@@ -54,6 +69,6 @@ extension CEFHostView: ParkingObserver {
 }
 
 extension CEFTabContentView: ParkingObserver, RevealPreparable {
-    func parkingDidChange() { CEFHiddenDiscipline.flushContainer(self) }
+    func parkingDidChange() { CEFHiddenDiscipline.parkingDidChange(self) }
     func prepareForReveal(targetRect: CGRect, scale: CGFloat) { CEFHiddenDiscipline.prepareForReveal(self, targetRect: targetRect) }
 }

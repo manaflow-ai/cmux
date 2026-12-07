@@ -852,7 +852,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     var isShown: Bool {
         guard host.visibleTab === self, !isOccluded, let window = container.window,
               window.identifier != .agentRenderWindow else { return false }
-        return !sequence(first: container as NSView, next: \.superview).contains { $0.isHidden }
+        return !sequence(first: container as NSView, next: \.superview).contains { $0.isHidden || ($0 as? any ParkingContainer)?.isParkedOffScreen == true }
     }
 
     /// Grants focus asked for while this page could not take it, once it shows: its view entered a

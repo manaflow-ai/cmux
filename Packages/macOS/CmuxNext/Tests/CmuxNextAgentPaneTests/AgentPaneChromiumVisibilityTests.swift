@@ -249,18 +249,22 @@ struct AgentPaneChromiumVisibilityTests {
         window.setContentSize(size.size)
         view.layoutSubtreeIfNeeded()
         let page = try #require(view.page)
-        page.notePainted()
-        view.model.markPainted()
-        // It drew its frame at this size out of sight already: away, it reports hidden.
-        page.awayDrawing.drawnSize = page.bounds.size
         let host = NSView(frame: size)
         window.contentView = host
         let parking = PageOffscreenParking(frame: PageOffscreenParking.frame(in: host.bounds, size: size.size))
         (parking.identifier, parking.autoresizingMask) = (AgentPaneView.paintParkingID, [])
         host.addSubview(parking)
+        view.frame = parking.bounds
         parking.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        // It drew its frame at this size out of sight already: away, it reports hidden.
+        // Set drawnSize before notePainted so drawAwayIfNeeded does not leave an unresolved frame-wait hold.
+        page.awayDrawing.drawnSize = page.bounds.size
+        page.notePainted()
+        view.model.markPainted()
         try #require(view.frame.size == size.size && page.awayDrawing.drawnSize == page.bounds.size, "setup: parked at the size it drew at")
         try #require(chromium.visibility.last == false, "setup: a chat that drew out of sight reports hidden")
+        try #require(!page.needsLayout, "setup: page was already laid out in parking")
         // The pane takes it: same window, same size.
         host.addSubview(view)
         view.layoutSubtreeIfNeeded()
