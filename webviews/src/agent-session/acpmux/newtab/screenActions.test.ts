@@ -2,6 +2,18 @@ import { expect, test } from "bun:test";
 import { setCloudMachinesForTest } from "../cloudMachines";
 import { newTabScreenActions } from "./screenActions";
 
+test("the New Tab actions start no fix from a GitHub issue link", () => {
+  const actions = newTabScreenActions({
+    callNative: async () => undefined,
+    cwd: "/tmp/widget",
+    leave: () => {},
+    selectSession: () => {},
+    showAllChats: () => {},
+    runShell: () => {},
+  });
+  expect(actions).not.toHaveProperty("onFixFromLink");
+});
+
 test("every pick from the field opens in the page's tab, never a split; Option-Return opens beside", () => {
   const opens: Record<string, unknown>[] = [];
   let left = 0;
