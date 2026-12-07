@@ -106,6 +106,7 @@ public final class CustomSnoozeSheet: NSObject {
         amountField.integerValue = 2
         amountField.font = Typography.body
         amountField.alignment = .right
+        amountField.focusRingType = .none
         amountField.target = self
         amountField.action = #selector(fieldChanged)
         amountField.frame = NSRect(x: 0, y: 24, width: 64, height: 24)
