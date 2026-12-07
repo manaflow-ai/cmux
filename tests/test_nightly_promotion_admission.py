@@ -86,6 +86,10 @@ const github = {
     checks: { listAnnotations: async ({ check_run_id }) => ({ data: (scenario.annotations || {})[check_run_id] || [] }) },
     git: {
       getRef: async ({ ref }) => {
+        if (ref === 'golden/compile' && scenario.goldenRef === 'throw') throw Object.assign(new Error('Bad Gateway'), { status: 502 });
+        // G7: by default refs/golden/compile is the requested commit; 'none' is a missing ref.
+        if (ref === 'golden/compile' && scenario.goldenRef === 'none') throw Object.assign(new Error('Not Found'), { status: 404 });
+        if (ref === 'golden/compile') return { data: { object: { sha: scenario.goldenRef || scenario.sha } } };
         if (ref === 'heads/feat-cmux-next') return { data: { object: { sha: scenario.sourceHead } } };
         if (ref === 'heads/nightly-next') return { data: { object: { sha: scenario.current } } };
         throw Object.assign(new Error('missing'), { status: 404 });
@@ -115,6 +119,12 @@ const github = {
       },
     },
     repos: {
+      // G7: scenario.goldenStatuses is each commit's nightly-golden/compile state.
+      listCommitStatusesForRef: async ({ ref }) => ({
+        // With no goldenStatuses every commit has a golden pass, so a fallback commit is not refused for want of one.
+        data: scenario.goldenStatuses === undefined ? [{ context: 'nightly-golden/compile', state: 'success' }]
+          : scenario.goldenStatuses[ref] ? [{ context: 'nightly-golden/compile', state: scenario.goldenStatuses[ref] }] : [],
+      }),
       // A small commit graph: compare(base...head) lists every commit reachable
       // from head and not from base (all parents), paginated, with the range's
       // files capped as GitHub caps them.
@@ -429,6 +439,39 @@ def test_fallback_never_promotes_a_descendant_of_an_older_requested_sha() -> Non
     out = run(case)
     assert out["decision"]["action"] == "refuse", out
     assert "no earlier green source commit" in out["decision"]["reason"], out
+
+
+def test_a_missing_golden_ref_refuses() -> None:
+    out = run(scenario(goldenRef="none"))
+    assert out["decision"]["action"] == "refuse" and "does not exist" in out["decision"]["reason"], out
+
+
+def test_a_golden_commit_is_promoted_itself() -> None:
+    out = run(scenario(goldenRef=MID, goldenStatuses={SHA: "success"}))
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out
+
+
+def test_a_commit_without_a_golden_compile_promotes_the_golden_ref_instead() -> None:
+    # 2026-12-06: a manual promote of a commit with no golden status shipped a Release compile break.
+    out = run(scenario(goldenRef=MID, goldenStatuses={SHA: "failure"}))
+    assert out["decision"]["action"] == "promote", out
+    assert out["decision"]["sha"] == MID, out
+    assert any("newest commit known to compile" in note for note in out["notices"]), out["notices"]
+
+
+def test_a_commit_the_golden_ref_is_not_under_is_refused() -> None:
+    other = "9" * 40
+    case = scenario(goldenRef=other, goldenStatuses={})
+    case["commits"].append({"sha": other, "parents": [{"sha": CURRENT}], "author": {"login": "x"},
+                            "committer": {"login": "x"}, "files": []})
+    out = run(case)
+    assert out["decision"]["action"] == "refuse", out
+    assert "no green nightly-golden/compile" in out["decision"]["reason"], out
+
+
+def test_an_unreadable_golden_ref_refuses() -> None:
+    out = run(scenario(goldenRef="throw"))
+    assert out["decision"]["action"] == "refuse" and "cannot be read" in out["decision"]["reason"], out
 
 
 def test_admission_retries_while_the_index_lags() -> None:
@@ -1047,8 +1090,10 @@ def test_non_macos_nightly_next_orchestration_uses_the_trusted_fast_check_fallba
         "report-nightly-failure",
     ):
         runner = str(jobs[name]["runs-on"])
-        # Owned labels since Blacksmith retired (Leo, 2026-11-29): the secret JIT VM or the Linux fleet.
-        assert "cmux-gcp-secret-jit-x64" in runner or "cmux-linux" in runner, name
+        # Owned labels since Blacksmith retired (Leo, 2026-11-29): a key-holding one-job JIT VM (the nightly's own
+        # label or the secret one) or the Linux fleet.
+        assert ("cmux-gcp-nightly-jit-x64" in runner or "cmux-gcp-secret-jit-x64" in runner
+                or "cmux-linux" in runner), name
         assert runner != "ubuntu-24.04", name
     probe = yaml.safe_load((ROOT / ".github/workflows/nightly-tag-permission-probe.yml").read_text())
     # The probe holds a write token, so it runs on the secret JIT label.
