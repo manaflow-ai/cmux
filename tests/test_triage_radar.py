@@ -154,6 +154,15 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn("group: triage-radar", workflow)
         self.assertIn('TRIAGE_RADAR_ISSUE: "13512"', workflow)
 
+    def test_a_failed_refresh_is_run_once_more_before_the_job_fails(self):
+        # Run 47649160620 (2026-12-06 12:25Z) failed on one GitHub blip and kept main red for six hours.
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        first, _, retry = workflow.partition("- name: Refresh again after a failed attempt")
+        self.assertIn("id: refresh", first)
+        self.assertIn("continue-on-error: true", first.split("id: refresh", 1)[1])
+        self.assertIn("if: steps.refresh.outcome == 'failure'", retry)
+        self.assertIn("run: python3 scripts/ci/triage-radar.py", retry)
+
 
 if __name__ == "__main__":
     unittest.main()

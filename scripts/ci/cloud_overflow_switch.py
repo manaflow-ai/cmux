@@ -116,8 +116,11 @@ PROBE_LABELS = ("blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404")
 # CI_CLOUD_LABEL_HEALTH only and never decide overflow: on 2026-11-18 linux_16 and linux_32 sat on
 # blacksmith-32vcpu-ubuntu-2404 from about 23:12Z with nothing starting there, because no probe asked for it
 # and the janitor's snapshot (truncated at 2,500 queued runs) said nothing either.
+# The Namespace sizes after them are the second sponsor's (runner_pools.NAMESPACE_LINUX): pools list them after their
+# Blacksmith members, so their health is what lets a pool whose Blacksmith sizes start nothing move there.
 HEALTH_LABELS = (*PROBE_LABELS, "blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404",
-                 "blacksmith-32vcpu-ubuntu-2404")
+                 "blacksmith-32vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-2x8", "nscloud-ubuntu-24.04-amd64-4x16",
+                 "nscloud-ubuntu-24.04-amd64-8x32", "nscloud-ubuntu-24.04-amd64-16x64")
 # Where Linux overflow goes while the probed label stalls: another Blacksmith
 # Linux size, never GitHub-hosted Ubuntu. Every CI_TRUSTED_RUNNER reader
 # accepts ubuntu-24.04 and the 2 and 4 vCPU labels (docs/ci-runners.md), so it
