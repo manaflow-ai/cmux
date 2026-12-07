@@ -64,6 +64,8 @@ public final class BrowserChromeTabState: Sendable {
     public var egressSwitch: ((URL?) -> BrowserEgressSwitch?)? { didSet { chrome?.updateMachineBadge() } }
     /// A choice made with the egress switch.
     public var onEgressChoice: ((BrowserEgressSwitch.Choice) -> Void)? { didSet { chrome?.addressBar.onEgressChoice = onEgressChoice } }
+    /// The egress switch's menu (`browser.cloudEgress` rows).
+    public var egressMenu: (() -> NSMenu?)? { didSet { chrome?.addressBar.egressMenu = egressMenu } }
     /// Reads the egress switch again (its machine's choice changed).
     public func refreshEgressSwitch() { chrome?.updateMachineBadge() }
     public var bookmarkStar: BookmarkStarState = .hidden { didSet { chrome?.addressBar.setBookmarkStar(bookmarkStar) } }

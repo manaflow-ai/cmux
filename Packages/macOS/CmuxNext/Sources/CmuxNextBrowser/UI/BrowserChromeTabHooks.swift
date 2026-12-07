@@ -23,6 +23,7 @@ struct BrowserChromeTabHooks {
         bar.tabKey = state.tabKey
         bar.machineBadgeMenu = state.machineBadgeMenu
         bar.onEgressChoice = state.onEgressChoice
+        bar.egressMenu = state.egressMenu
         bar.onBookmarkStar = state.onBookmarkStar
         bar.onPageURLChange = state.onPageURLChange
         bar.rowFavicon = state.rowFavicon

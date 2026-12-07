@@ -53,6 +53,14 @@ extension AppActions {
             guard let key = chrome(invocation)?.addressBar.tabKey else { return }
             _ = services.openTabOnMachine(key: key)
         })
+        // A Cloud browser tab's egress (the omnibar switch's menu rows and the palette): where its machine's tabs load
+        // sites from. A menu row names its tab; the palette acts on the focused one.
+        registry.bind("browser.cloudEgress", isEnabled: { chrome()?.addressBar.egressSwitch != nil }, invoke: { invocation in
+            guard let raw = invocation["choice"]?.stringValue, let choice = BrowserEgressSwitch.Choice(rawValue: raw) else { return }
+            let named = invocation.target.flatMap { $0.kind == .tab ? $0.id : nil }
+            guard let key = named ?? chrome(invocation)?.addressBar.tabKey, let entry = services.cache.existingBrowser(key) else { return }
+            entry.state.onEgressChoice?(choice)
+        })
         // Site settings of the site that blocked the newest download (the
         // blocked-download notice's button, without the mouse).
         registry.bind("browser.download.openBlockedSiteSettings", isEnabled: { services.cache.pageRequests.canOpenLatestBlockedSiteSettings },

@@ -1,4 +1,6 @@
 import AppKit
+import CmuxNextActions
+@testable import CmuxNextApp
 @testable import CmuxNextBrowser
 import CmuxNextBrowserCore
 import CmuxNextIcons
@@ -63,14 +65,21 @@ import Testing
         let (chrome, window) = chrome(url: "https://example.com/")
         defer { window.close() }
         let bar = chrome.addressBar
-        var chosen: [BrowserEgressSwitch.Choice] = []
-        bar.onEgressChoice = { chosen.append($0) }
-        bar.setEgressSwitch(BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "Cloud"))
+        let shown = BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "Cloud")
+        // Each row runs the registered action (the menu-rows guard), on its tab, with the choice as its argument.
+        let registry = ActionRegistry(catalog: ActionCatalog.all.filter { $0.id == "browser.cloudEgress" })
+        var ran: [(tab: String?, choice: String?)] = []
+        registry.bind("browser.cloudEgress", invoke: { ran.append(($0.target?.id, $0["choice"]?.stringValue)) })
+        bar.egressMenu = { AppServices.egressMenu(shown, tab: "browser-1", registry: registry) }
+        #expect(bar.egressButton.choicesMenu() == nil, "no menu while the switch is hidden")
+        bar.setEgressSwitch(shown)
         let menu = try #require(bar.egressButton.choicesMenu())
         #expect(menu.items.map(\.title) == ["Automatic: localhost from Cloud", "Every Site from Cloud", "Every Site from This Mac"])
         #expect(menu.items.map(\.state) == [.off, .on, .off])
+        #expect(menu.items.allSatisfy { $0.identifier?.rawValue == "cmux.action.browser.cloudEgress" })
         menu.performActionForItem(at: 0)
-        #expect(chosen == [.automatic])
+        #expect(ran.map(\.tab) == ["browser-1"])
+        #expect(ran.map(\.choice) == ["automatic"])
     }
 
     @Test func theTabStateDrivesTheSwitchForEachPage() {

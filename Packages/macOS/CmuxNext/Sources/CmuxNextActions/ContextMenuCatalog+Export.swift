@@ -41,6 +41,7 @@ nonisolated extension ContextMenuCatalog {
         ["name": "browserMedia", "source": "CmuxNextApp/Handlers/BrowserMediaMenu.swift"],
         ["name": "browserDevice", "source": "CmuxNextBrowser/UI/BrowserDeviceMenu.swift"],
         ["name": "browserMachineBadge", "source": "CmuxNextApp/AppServices+BrowserTabMachines.swift"],
+        ["name": "browserCloudEgress", "source": "CmuxNextApp/AppServices+BrowserTabMachines.swift"],
         ["name": "remoteBrowserPage", "source": "CmuxNextRemoteBrowser/Native/RemoteBrowserNativeUI.swift"],
         ["name": "sidebarNoticeCard", "source": "CmuxNextSidebar/Views/SidebarNoticeCardView.swift"],
         ["name": "sidebarUpdateCard", "source": "CmuxNextSidebar/Views/SidebarUpdateCardView.swift"],

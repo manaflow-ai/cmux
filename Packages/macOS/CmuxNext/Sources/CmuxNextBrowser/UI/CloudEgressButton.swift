@@ -38,12 +38,21 @@ public struct BrowserEgressSwitch: Equatable, Sendable {
 
     /// The accessibility label: where the page loads from.
     var label: String { leavesFromCloud ? Strings.egressFromMachine(machineName) : Strings.egressFromThisMac }
+
+    /// The switch menu's row title for `choice` on this machine.
+    public func menuTitle(_ choice: Choice) -> String {
+        switch choice {
+        case .automatic: Strings.egressMenuAutomatic(machineName)
+        case .cloud: Strings.egressMenuCloud(machineName)
+        case .local: Strings.egressMenuLocal
+        }
+    }
 }
 
 /// The egress switch, right before Annotate Page in the omnibar of a Cloud browser tab: the cloud while the page
 /// loads from the Cloud machine, the Mac while it loads from this Mac. A click sends every site the other way
 /// (`BrowserEgressSwitch.toggled`); its menu (right click, or Control-click) offers all three choices, Automatic
-/// included. The plate, size and hover are the star's, as Annotate Page's.
+/// included, as `browser.cloudEgress` rows the App makes. The plate, size and hover are the star's, as Annotate Page's.
 final class CloudEgressButton: NSView, PointerHoverReporting {
     private let image = InkCenteredGlyphView()
     private var hover: PointerHover?
@@ -143,26 +152,14 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     override func rightMouseDown(with event: NSEvent) { showChoices() }
 
-    /// The three choices, the current one checked.
+    /// Makes the menu of the three choices (right click, Control-click, VoiceOver's Show Menu). The App builds it
+    /// from `browser.cloudEgress` rows, one per choice, the current one checked; nil shows no menu.
+    var makeChoicesMenu: (() -> NSMenu?)?
+
+    /// The choices menu now; nil while the switch is hidden or no menu is set.
     func choicesMenu() -> NSMenu? {
-        guard let shown else { return nil }
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for choice in BrowserEgressSwitch.Choice.allCases {
-            let title = switch choice {
-            case .automatic: Strings.egressMenuAutomatic(shown.machineName)
-            case .cloud: Strings.egressMenuCloud(shown.machineName)
-            case .local: Strings.egressMenuLocal
-            }
-            let trampoline = MenuTrampoline()
-            trampoline.action = { [weak self] in self?.onChoose?(choice) }
-            let item = NSMenuItem(title: title, action: #selector(MenuTrampoline.fire), keyEquivalent: "")
-            item.target = trampoline
-            item.representedObject = trampoline // the item keeps its target alive
-            item.state = choice == shown.choice ? .on : .off
-            menu.addItem(item)
-        }
-        return menu
+        guard shown != nil else { return nil }
+        return makeChoicesMenu?()
     }
 
     private func showChoices() {

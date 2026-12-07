@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 
 // The Cloud browser's egress switch (https://github.com/manaflow-ai/cmux/issues/76303), right before Annotate Page.
 extension AddressBarView {
@@ -16,5 +16,11 @@ extension AddressBarView {
     public var onEgressChoice: ((BrowserEgressSwitch.Choice) -> Void)? {
         get { egressButton.onChoose }
         set { egressButton.onChoose = newValue }
+    }
+
+    /// The switch's menu: the App's `browser.cloudEgress` rows (`BrowserEgressSwitch.menuTitle(_:)`).
+    public var egressMenu: (() -> NSMenu?)? {
+        get { egressButton.makeChoicesMenu }
+        set { egressButton.makeChoicesMenu = newValue }
     }
 }

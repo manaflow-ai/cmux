@@ -94,6 +94,7 @@ pub const MENUS: &[HandBuiltMenu] = &[
     menu("browserMedia", "CmuxNextApp/Handlers/BrowserMediaMenu.swift", &["browser.media.show", "tab.focus"]),
     menu("browserDevice", "CmuxNextBrowser/UI/BrowserDeviceMenu.swift", &["browserDevice"]),
     menu("browserMachineBadge", "CmuxNextApp/AppServices+BrowserTabMachines.swift", &["browser.openOnMachine"]),
+    menu("browserCloudEgress", "CmuxNextApp/AppServices+BrowserTabMachines.swift", &["browser.cloudEgress"]),
     menu("remoteBrowserPage", "CmuxNextRemoteBrowser/Native/RemoteBrowserNativeUI.swift", &[])
         .pointer_rows("Debug builds only: a remote page's own right-click menu and <select> options, sent by that page and answered back to it"),
     menu("sidebarNoticeCard", "CmuxNextSidebar/Views/SidebarNoticeCardView.swift", &[

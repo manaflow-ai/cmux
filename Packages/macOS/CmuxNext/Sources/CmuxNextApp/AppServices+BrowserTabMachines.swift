@@ -42,6 +42,27 @@ extension AppServices {
         return menu
     }
 
+    /// The Cloud browser egress switch's menu on tab `key`: a `browser.cloudEgress` row per choice, the machine's
+    /// current one checked. Nil for a tab that is not a Cloud browser's.
+    func egressMenu(key: String) -> NSMenu? {
+        guard let shown = remoteLocalhost.egressSwitch(ofTab: key, url: nil) else { return nil }
+        return Self.egressMenu(shown, tab: key, registry: registry)
+    }
+
+    /// The rows of ``egressMenu(key:)`` for `shown` (tests build it with their own registry).
+    static func egressMenu(_ shown: BrowserEgressSwitch, tab key: String, registry: ActionRegistry) -> NSMenu? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for choice in BrowserEgressSwitch.Choice.allCases {
+            guard let item = registry.makeArgumentMenuItem(for: "browser.cloudEgress", target: ActionTargetRef(kind: .tab, id: key),
+                                                           arguments: ["choice": .string(choice.rawValue)],
+                                                           title: shown.menuTitle(choice)) else { return nil }
+            item.state = choice == shown.choice ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
     /// `browser.openOnMachine`: the tab's page moves to its machine (the
     /// machine browser page: running there, or why not yet).
     func openTabOnMachine(key: String) -> Bool {
@@ -52,7 +73,9 @@ extension AppServices {
 
     func attachMachineBadgeMenu(_ entry: BrowserEntry) {
         guard let key = entry.state.tabKey else { return }
-        entry.state.machineBadgeMenu = { [weak self] in self?.machineBadgeMenu(key: key) }; remoteLocalhost.attachEgressSwitch(to: entry.state, key: key, browser: { [weak self] in self?.cache.existingBrowser($0) }, recreate: { [weak self] in self?.cache.reroute($0, to: $1) }) // and the Cloud browser's egress switch
+        entry.state.machineBadgeMenu = { [weak self] in self?.machineBadgeMenu(key: key) }
+        entry.state.egressMenu = { [weak self] in self?.egressMenu(key: key) }
+        remoteLocalhost.attachEgressSwitch(to: entry.state, key: key, browser: { [weak self] in self?.cache.existingBrowser($0) }, recreate: { [weak self] in self?.cache.reroute($0, to: $1) }) // and the Cloud browser's egress switch
     }
 
     func wireBrowserTabMachines() {
