@@ -91,10 +91,6 @@ jobs:
       # Rust legs run on the background lane (free GitHub-hosted capacity)
       # unless a dispatch names a runner. See docs/ci-runners.md.
       macos_runner: ${{ inputs.macos_runner || github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_BACKGROUND || 'blacksmith-6vcpu-macos-15' }}
-      # Leo: "i thought we were already skipping intel". The x86_64-apple-darwin
-      # binaries still ship (stable's universal client, Intel machine installs), but
-      # they cross-compile on Linux (scripts/ci/macos-cross.sh), so no Mac builds Intel.
-      macos_x64_on_linux: true
 
   publish:
     # R2 upload credentials only. A commit-addressed cmux-tui build is not a
