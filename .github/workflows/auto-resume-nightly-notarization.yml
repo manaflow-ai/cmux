@@ -96,51 +96,9 @@ jobs:
           t="$GITHUB_WORKSPACE/.preflight-tooling"
           rm -rf -- "$t" && mkdir -p "$t"
           git -c safe.directory="$m" --git-dir="$m" archive "$SHA" -- $PATHS | tar -x -C "$t"
-          p="$RUNNER_TEMP/continuation-tools-pack"
-          rm -rf -- "$p"
-          if git init -q "$p/repo" &&
-            git -C "$p/repo" -c safe.directory="$m" -c uploadpack.allowAnySHA1InWant=true fetch -q --depth 1 --no-tags "file://$m" "$SHA" &&
-            git -C "$p/repo" update-ref --no-deref HEAD "$SHA" &&
-            tar -C "$p/repo" -cf "$p/source.tar" .git; then
-            rm -rf -- "$p/repo"
-            echo "packed=true" >> "$GITHUB_OUTPUT"
-            echo "packed $SHA for the hosted runners: $(du -m "$p/source.tar" | cut -f1) MB"
-          fi
+          echo "mirror=$m" >> "$GITHUB_OUTPUT"
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $SHA:$PATHS from the host mirror (github.com git fetches this job: 0)"
-
-      # One pack per commit: every run of main's tip packed and uploaded the same ~150 MB tree again
-      # (200 uploads of 8 commits, 29 GiB, on 2026-12-04 when the org's artifact storage quota stopped
-      # every publish). A live pack of this commit that outlasts this run is reused by its run id.
-      - name: Reuse a live tools pack of this commit
-        id: tools-pack-reuse
-        if: steps.mirror.outputs.packed == 'true'
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          NAME: cmux-continuation-tools-${{ github.sha }}
-        run: |
-          set -euo pipefail
-          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=20" --jq \
-            '[.artifacts[] | select(.expired | not) | select((.expires_at | fromdateiso8601) > (now + 4 * 3600))]
-             | sort_by(.created_at) | last | .workflow_run.id // empty')"
-          if [ -n "$run" ]; then
-            echo "run=$run" >> "$GITHUB_OUTPUT"
-            echo "reusing run $run's $NAME (no upload)"
-          fi
-
-      - name: Upload the trusted tools pack for hosted runners
-        if: steps.mirror.outputs.packed == 'true' && steps.tools-pack-reuse.outputs.run == ''
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: cmux-continuation-tools-${{ github.sha }}
-          path: ${{ runner.temp }}/continuation-tools-pack/source.tar
-          # Git's packs are already compressed.
-          compression-level: 0
-          if-no-files-found: ignore
-          retention-days: 1
 
       - name: Checkout the rate-limit wrapper
         if: steps.mirror.outputs.served != 'true'
@@ -285,6 +243,62 @@ jobs:
             echo "short_sha=$short_sha"
             echo "dmg_prefix=cmux-${channel}-macos"
           } >> "$GITHUB_OUTPUT"
+
+      # Only a ready source run has jobs that read the pack (poll, wait-and-staple). Preflight
+      # used to pack and upload it on every trigger, and most triggers stop at ready=false,
+      # so nothing read those uploads. It is packed and uploaded only when ready.
+      # One pack per commit: every run of main's tip packed and uploaded the same ~150 MB tree again
+      # (200 uploads of 8 commits, 29 GiB, on 2026-12-04 when the org's artifact storage quota stopped
+      # every publish). A live pack of this commit that outlasts this run is reused by its run id.
+      - name: Reuse a live tools pack of this commit
+        id: tools-pack-reuse
+        if: steps.mirror.outputs.served == 'true' && steps.check.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          NAME: cmux-continuation-tools-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=20" --jq \
+            '[.artifacts[] | select(.expired | not) | select((.expires_at | fromdateiso8601) > (now + 4 * 3600))]
+             | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          if [ -n "$run" ]; then
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "reusing run $run's $NAME (no pack, no upload)"
+          fi
+
+      - name: Pack the trusted tools for hosted runners
+        id: pack
+        if: steps.mirror.outputs.served == 'true' && steps.check.outputs.ready == 'true' && steps.tools-pack-reuse.outputs.run == ''
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.sha }}
+          MIRROR: ${{ steps.mirror.outputs.mirror }}
+        run: |
+          set -euo pipefail
+          m="$MIRROR" p="$RUNNER_TEMP/continuation-tools-pack"
+          rm -rf -- "$p"
+          git init -q "$p/repo"
+          git -C "$p/repo" -c safe.directory="$m" -c uploadpack.allowAnySHA1InWant=true fetch -q --depth 1 --no-tags "file://$m" "$SHA"
+          git -C "$p/repo" update-ref --no-deref HEAD "$SHA"
+          tar -C "$p/repo" -cf "$p/source.tar" .git
+          rm -rf -- "$p/repo"
+          echo "packed=true" >> "$GITHUB_OUTPUT"
+          echo "packed $SHA for the hosted runners: $(du -m "$p/source.tar" | cut -f1) MB"
+
+      - name: Upload the trusted tools pack for hosted runners
+        if: steps.pack.outputs.packed == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: ${{ runner.temp }}/continuation-tools-pack/source.tar
+          # Git's packs are already compressed.
+          compression-level: 0
+          if-no-files-found: ignore
+          retention-days: 1
 
   # Query Apple from an Ubuntu worker while the submission is in progress.
   # The macOS staple jobs are admitted only after every saved submission is
