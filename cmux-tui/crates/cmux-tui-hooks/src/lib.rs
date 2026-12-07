@@ -49,9 +49,10 @@ use windows_sys::Win32::System::Threading::{
 
 #[cfg(test)]
 mod claude_worktree_tests;
+mod codex_trust;
 #[cfg(test)]
 mod installed_commands_tests;
-mod codex_trust;
+mod legacy_hooks;
 mod message_hooks;
 mod resume_offer;
 mod status_conflict;
@@ -65,6 +66,7 @@ use codex_trust::{
     codex_trust_state_verified, commit_codex_trust_state_or_rollback, prepare_codex_trust_state,
     snapshot_file,
 };
+pub use legacy_hooks::refresh_legacy_hooks;
 #[cfg(unix)]
 use message_hooks::hook_command_with;
 use message_hooks::{
@@ -136,8 +138,14 @@ const HERMES_COMMAND_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 pub const HOOK_MODE_ARG: &str = "__agent-hook";
 
 /// Builds the helper command embedded in a provider's native hook config.
-fn helper_command(provider: &str, event: &str) -> String {
-    format!("cmux-tui-hook {provider} {event}")
+/// The command an older installer wrote for the Antigravity, Rovo Dev and Kimi
+/// configs: the helper by bare name. No cmux puts a `cmux-tui-hook` on a
+/// terminal's PATH (the app's terminals export `CMUX_TUI_HOOK` instead), so it
+/// ran whatever `cmux-tui-hook` the PATH held (a stale `cargo install` whose
+/// flags differ) or nothing at all: every hook of those agents failed, and their
+/// turns never notified. [`legacy_hooks::refresh_legacy_hooks`] rewrites them.
+fn legacy_bare_helper_prefix(provider: &str) -> String {
+    format!("\"cmux-tui-hook {provider} ")
 }
 
 #[cfg(test)]
@@ -1509,7 +1517,7 @@ fn install_provider(
             lines.push("  events:");
             let mut owned = lines.iter().map(|line| (*line).to_string()).collect::<Vec<_>>();
             for event in provider.events {
-                let command = helper_command(provider.id, event);
+                let command = hook_command(provider.id, event);
                 owned.push(format!("    - name: {event}"));
                 owned.push("      commands:".into());
                 owned.push(format!("        - command: {command:?}"));
@@ -1541,7 +1549,7 @@ fn install_provider(
                 lines.push(format!("event = \"{event}\""));
                 lines.push(format!(
                     "command = \"{}\"",
-                    helper_command(provider.id, event).replace('\\', "\\\\").replace('"', "\\\"")
+                    hook_command(provider.id, event).replace('\\', "\\\\").replace('"', "\\\"")
                 ));
                 lines.push("timeout = 5".into());
                 lines.push(String::new());
@@ -1560,7 +1568,7 @@ fn install_provider(
             let existing = root.clone();
             let mut group = Map::new();
             for event in provider.events {
-                let command = helper_command(provider.id, event);
+                let command = hook_command(provider.id, event);
                 let hook = json!({"type": "command", "command": command, "timeout": 10});
                 let entry = if *event == "PreToolUse" || *event == "PostToolUse" {
                     json!({"matcher": "*", "hooks": [hook]})
@@ -1749,6 +1757,7 @@ fn provider_status(
             }
         }
         Format::RovoYaml => match fs::read_to_string(path) {
+            Ok(content) if legacy_hooks::holds_legacy_helper(provider, &content) => "partial",
             Ok(content)
                 if content.contains("# cmux hooks rovodev begin")
                     && content.contains("# cmux hooks rovodev end") =>
@@ -1759,6 +1768,7 @@ fn provider_status(
             _ => "absent",
         },
         Format::KimiToml => match fs::read_to_string(path) {
+            Ok(content) if legacy_hooks::holds_legacy_helper(provider, &content) => "partial",
             Ok(content)
                 if content
                     .contains("# cmux-kimi-hooks-7c3a9f12-4e8b-4d2a-9f15-6b8c0d1e2a3f begin")
@@ -1770,6 +1780,13 @@ fn provider_status(
             _ => "absent",
         },
         Format::AntigravityJson => match read_json_object(path) {
+            Ok(root)
+                if root.get("cmux").is_some_and(|group| {
+                    legacy_hooks::holds_legacy_helper(provider, &group.to_string())
+                }) =>
+            {
+                "partial"
+            }
             Ok(root) if root.contains_key("cmux") => "installed",
             _ => "absent",
         },

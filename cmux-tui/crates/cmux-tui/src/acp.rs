@@ -152,6 +152,7 @@ pub(crate) fn install_daemon_acpmux(mux: &cmux_tui_core::Mux, socket: &Path) {
             cmux_tui_hooks::resume_offer_agent(program).map(|agent| (agent.id, agent.name))
         },
         needed: cmux_tui_hooks::resume_offer_needed,
+        refresh: cmux_tui_hooks::refresh_legacy_hooks,
     });
     if let Some(sender) = daemon_feed_reply_sender() {
         mux.set_feed_reply_sender(sender);
