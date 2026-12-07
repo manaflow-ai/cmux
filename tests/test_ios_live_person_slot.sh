@@ -252,6 +252,8 @@ case "$1" in
 esac
 FAKE
 echo 'let a = 1' >"$src/cmux-next-ios/A.swift"
+# has_live_code also wants the app's redraw hook in its sources (a checkout before live code has none).
+mkdir -p "$src/cmux-next-ios/App"; echo 'LiveCodeRedraw.install()' >"$src/cmux-next-ios/App/Live.swift"
 git -C "$src" init -q && git -C "$src" add -A && git -C "$src" commit -qm base
 base="$(git -C "$src" rev-parse HEAD)"
 echo 'let a = 2' >"$src/cmux-next-ios/A.swift"
