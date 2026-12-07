@@ -38,7 +38,7 @@ fn ptmx_handles(pid: u32) -> usize {
 }
 
 /// A `cmux.protocol/2` request; its `result`, asserting `ok`.
-fn v2(socket: &Path, operation: &str, params: Value, key: &str) -> Value {
+pub(super) fn v2(socket: &Path, operation: &str, params: Value, key: &str) -> Value {
     let mut scoped = json!({"machine": "current", "session": "current"});
     for (name, value) in params.as_object().into_iter().flatten() {
         scoped[name] = value.clone();
@@ -68,7 +68,7 @@ fn v2(socket: &Path, operation: &str, params: Value, key: &str) -> Value {
 }
 
 /// The record of `terminal` anywhere in a `terminal.list` answer.
-fn find_terminal<'a>(value: &'a Value, terminal: &str) -> Option<&'a Value> {
+pub(super) fn find_terminal<'a>(value: &'a Value, terminal: &str) -> Option<&'a Value> {
     match value {
         Value::Object(map) if map.get("id").and_then(Value::as_str) == Some(terminal) => {
             Some(value)
