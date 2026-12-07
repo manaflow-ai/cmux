@@ -168,6 +168,8 @@ public struct WorkspaceScreen: View {
             .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
+            // The command palette's overlay styles and their ways in (Command Palette Style).
+            .modifier(PaletteStyleHost(source: source))
             .onAppear {
                 if let splitDetail {
                     source.exit = splitDetail.close
@@ -278,13 +280,20 @@ public struct WorkspaceScreen: View {
         return ZStack(alignment: showsGrid ? .bottom : .top) { workspaceToast(placement) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: showsGrid ? .bottom : .top)
             .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.toastText)
+            .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.closeNotice)
             .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.pendingTabTitle)
             .animation(theme.motion.snappy.animation.unlessReduceMotion, value: showsGrid)
     }
 
     @ViewBuilder
     private func workspaceToast(_ placement: ToastPlacement) -> some View {
-        if let title = source.pendingTabTitle {
+        if showsGrid, let notice = source.closeNoticePage {
+            // What closed on the Mac under the grid (+ClosedUnderYou); on a page it is the page's
+            // top toast (`WorkspacePageNotice`).
+            ConnectionToast(notice)
+                .padding(.bottom, placement.inset)
+                .transition(.opacity.combined(with: .offset(y: 12)))
+        } else if let title = source.pendingTabTitle {
             // A tab on its way: the grid keeps its cards until the Mac lists it.
             HStack(spacing: 8) {
                 CmuxSpinner().controlSize(.small)
