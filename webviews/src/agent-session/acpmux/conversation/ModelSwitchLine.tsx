@@ -12,9 +12,9 @@ import { ModelSwitchCatalog, modelSwitchSideDisplay } from "../modelSwitch";
 import "./ModelSwitchLine.css";
 
 function Side({ side }: { side: ModelSwitchSide }) {
-  const { name, harness } = modelSwitchSideDisplay(side, use(ModelSwitchCatalog));
+  const { name, title } = modelSwitchSideDisplay(side, use(ModelSwitchCatalog));
   return (
-    <span className="cv-model-switch__side" title={harness}>
+    <span className="cv-model-switch__side" title={title}>
       <AgentMark agent={side.harness} size={14} />
       <span className="cv-model-switch__name">{name}</span>
     </span>

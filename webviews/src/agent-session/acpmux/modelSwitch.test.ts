@@ -44,7 +44,7 @@ describe("model switch names", () => {
   test("the line shows the model after the harness's mark, and the harness only with no known model", () => {
     expect(modelSwitchSideDisplay({ harness: "claude", model: "claude-opus-5-5" }, catalog)).toEqual({
       name: "Opus 5.5",
-      harness: "Claude Code",
+      title: "Claude Code · Opus 5.5",
     });
     expect(modelSwitchSideDisplay({ harness: "antigravity", model: "gemini-4-neon" }, catalog).name).toBe(
       "Gemini 4 Neon",

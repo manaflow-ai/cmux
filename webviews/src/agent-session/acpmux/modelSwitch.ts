@@ -38,10 +38,14 @@ export function modelSwitchSideName(side: ModelSwitchSide, catalog?: Catalog): s
 }
 
 /// One side as the line shows it after the harness's mark: its model ("Opus 5.5"), or its harness
-/// ("Antigravity") when the model is not known. The harness is the hover title.
-export function modelSwitchSideDisplay(side: ModelSwitchSide, catalog?: Catalog): { name: string; harness: string } {
+/// ("Antigravity") when the model is not known. The hover title is the whole side ("Claude Code · Opus 5.5"),
+/// so it names the harness and a cut-off model in full.
+export function modelSwitchSideDisplay(side: ModelSwitchSide, catalog?: Catalog): { name: string; title: string } {
   const label = modelSwitchSideLabel(side, catalog);
-  return { name: label.model ?? label.harness, harness: label.harness };
+  return {
+    name: label.model ?? label.harness,
+    title: label.model ? `${label.harness} · ${label.model}` : label.harness,
+  };
 }
 
 /// Both sides' names, for the line's words (Find, Copy, assistive tech).
