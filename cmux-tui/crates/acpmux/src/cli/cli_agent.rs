@@ -25,6 +25,7 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+#[cfg(not(unix))]
 use std::process::Stdio;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};

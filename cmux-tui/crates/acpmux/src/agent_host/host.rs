@@ -605,7 +605,7 @@ impl Started {
                 let stdin = child.stdin.take().context("harness stdin")?;
                 let pgid = child.id().map(|p| p as i32);
                 let stdout: Reader = match &holder {
-                    Some(h) => ring_reader(stdout.into_owned_fd()?, h)?,
+                    Some(h) => ring_reader(stdout.into_blocking_fd()?, h)?,
                     None => Box::new(stdout),
                 };
                 (Box::new(stdin), stdout, Box::new(stderr), pgid, HarnessExit::Child(child))

@@ -79,7 +79,7 @@ public final class SettingsPrefSlices {
 
     @Observable
     @MainActor
-    private final class SliceCell<Value: Equatable>: SliceUpdating {
+    final class SliceCell<Value: Equatable>: SliceUpdating {
         private(set) var value: Value
         @ObservationIgnored private let keyPath: KeyPath<CmuxConfigSnapshot, Value>
         @ObservationIgnored private var nextID: UInt64 = 1

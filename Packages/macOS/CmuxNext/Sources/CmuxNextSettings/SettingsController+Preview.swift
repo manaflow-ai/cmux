@@ -92,7 +92,7 @@ extension SettingsController {
         // A preview that started while the write reloaded keeps showing.
         if previewingKey == nil {
             previewSnapshot = nil
-            syncPrefSlices(loaded: rawSnapshot, preview: nil)
+            prefs.syncPreview(nil)
         }
     }
 
