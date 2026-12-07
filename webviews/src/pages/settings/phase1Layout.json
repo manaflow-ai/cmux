@@ -29,14 +29,6 @@
     }
   ],
   "conditionals": {
-    "appearance.pictureOpacity": {
-      "parent": "appearance.background",
-      "notEquals": "none"
-    },
-    "appearance.backgroundBlurRadius": {
-      "parent": "appearance.backgroundBlur",
-      "equals": "frosted"
-    },
     "workspaces.hibernation.idleMinutes": {
       "parent": "workspaces.hibernation.enabled",
       "equals": true

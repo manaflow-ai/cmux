@@ -33,6 +33,27 @@ import Testing
         #expect(abs((backdrop(window: 0.5, picture: nil).pictureOpacity ?? 0) - theme) < 0.0001)
     }
 
+    /// A window that hides nothing still knows its picture's strength, so Settings' unset Picture
+    /// Opacity slider sits where the picture is (it read 100% at Window Opacity 0).
+    @Test func pictureOpacityReadsTheSameAtWindowOpacityZero() {
+        #expect(abs((backdrop(window: 0, picture: 0.4).pictureOpacity ?? -1) - 0.4) < 0.0001)
+        #expect(backdrop(window: 0, picture: 0.4).windowOpacity == 0)
+    }
+
+    /// The window opacity a scope sets reaches its descendants and nothing else: a scope of its own
+    /// (a test's, a room's) never changes the app's (it used to live on the shared theme store).
+    @Test func windowOpacityIsTheScopesAndItsDescendants() {
+        let app = ThemeScope.app.backdropWindowOpacity
+        let parent = ThemeScope(level: .room), child = ThemeScope(level: .room, parent: parent), other = ThemeScope(level: .room)
+        parent.setBackdropWindowOpacity(0.5)
+        #expect(child.backdropWindowOpacity == 0.5)
+        #expect(other.backdropWindowOpacity == app && ThemeScope.app.backdropWindowOpacity == app)
+        child.setBackdropWindowOpacity(0.8)
+        #expect(child.backdropWindowOpacity == 0.8 && parent.backdropWindowOpacity == 0.5)
+        parent.setBackdropWindowOpacity(nil)
+        #expect(parent.backdropWindowOpacity == app)
+    }
+
     @Test func unsetBothDrawsTheWindowAsBefore() {
         let unset = backdrop(window: nil, picture: nil)
         let before = WindowBackdrop(tokens, selection: art)

@@ -1602,7 +1602,10 @@
             "text": "A paused video shows a still frame. Videos always pause when hidden or in Low Power Mode."
           },
           "kind": "choice",
-          "swift_owner": "BackgroundVideoPlaybackSetting",
+          "swift_owner": {
+            "type": "WindowBackgroundSetting",
+            "prefixed": true
+          },
           "swift_enum": {
             "name": "BackgroundVideoPlayback",
             "generated": false,

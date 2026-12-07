@@ -35,6 +35,8 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     /// The art's own opacity: 1, or ``windowGlassArtOpacity`` under Window Glass (the Clear Glass
     /// material over art, cx-t2x.6), so the desktop and the windows behind read through it a little.
     public var artOpacity: Double = 1
+    /// The theme color's share over the picture this backdrop was made with (nil: none was given).
+    public private(set) var veil: Double?
     /// How much of the art covers what is behind a Window Glass window: most of it, so the art leads
     /// and the desktop shows only a little. At 0.55 the desktop was nearly half the picture (Leo,
     /// 2026-11-07: "the point is to have the art show through and be shown nicely / the desktop ehhh i
@@ -142,6 +144,7 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
         let split = windowOpacity.map { Self.layers(windowOpacity: $0, veil: veil) }
         self.init(backgroundOpacity: split?.tint ?? veil, backgroundBlur: tokens.backgroundBlur,
                   reduceTransparency: reduceTransparency)
+        self.veil = resolvedSelection == nil ? nil : veil
         if let split {
             artOpacity = split.art
         } else if resolvedSelection != nil, !isOpaque, tokens.backgroundBlur == -2 {
@@ -172,12 +175,8 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
         let window = min(max(windowOpacity, 0), 1), veil = min(max(veil, 0), 1)
         // A window that hides the desktop: the picture fully, under the veil as it always was.
         guard window < 1 else { return (1, veil) }
-        let tint = window * veil
-        let shown = 1 - tint
-        // Nothing of the picture or the desktop shows (an opaque window all theme color): the art
-        // is hidden under the opaque tint anyway.
-        guard shown > 0 else { return (1, 1) }
-        return (min(max(window * (1 - veil) / shown, 0), 1), tint)
+        let tint = window * veil // below 1, so 1 - tint is never 0
+        return (min(max(window * (1 - veil) / (1 - tint), 0), 1), tint)
     }
 
     /// How much of what is behind the window it hides: the art and the tint over it together.
@@ -192,8 +191,6 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     public var pictureOpacity: Double? {
         guard selection != nil else { return nil }
         if isOpaque { return 0 }
-        let hidden = windowOpacity
-        guard hidden > 0 else { return 1 - tintOpacity }
-        return min(max((1 - tintOpacity) * artOpacity / hidden, 0), 1)
+        return 1 - (veil ?? tintOpacity)
     }
 }

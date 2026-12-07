@@ -89,13 +89,13 @@ public nonisolated enum WindowBackgroundSetting {
                                                       message: "expected a number of points from 0 to 64, such as 20"))
             }
         }
-        // Read where they apply (``pictureOpacity(in:)``, `BackgroundVideoPlaybackSetting.value(in:)`);
+        // Read where they apply (``pictureOpacity(in:)``, ``videoPlayback(in:)``);
         // a bad value is reported here, with the window background it goes with.
         if root.value(at: pictureOpacityPath) != nil, pictureOpacity(in: root) == nil {
             diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "appearance.pictureOpacity",
                                                   message: "expected a number from 0 to 1, such as 0.4"))
         }
-        if let diagnostic = BackgroundVideoPlaybackSetting.diagnostic(root) { diagnostics.append(diagnostic) }
+        if let diagnostic = videoPlaybackDiagnostic(root) { diagnostics.append(diagnostic) }
         return WindowBackgroundOverride(opacity: opacity, material: material, cellBackgrounds: cellBackgrounds, blurRadius: blurRadius)
     }
 

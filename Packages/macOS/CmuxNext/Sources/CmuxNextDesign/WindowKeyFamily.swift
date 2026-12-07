@@ -18,14 +18,15 @@ final class WindowKeyFamily {
     private weak var window: NSWindow?
     private let environment: WindowKeyEnvironment
     private let views = NSHashTable<WindowMaterialView>.weakObjects()
-    /// The window's moving backdrops (``BackdropPlaybackSignals``), told when the window's focus
-    /// flips: Play Video Backgrounds' While Focused runs them only while it is in front.
+    /// The window's moving backdrops (``BackdropPlaybackSignals``), told when ``isFocused`` changes:
+    /// Play Video Backgrounds' While Focused runs them only while the window is in front.
     let playbackSignals = NSHashTable<BackdropPlaybackSignals>.weakObjects()
     private var observers: [MainActorObservation] = []
     /// The keyboard left the window's family after the family held it.
     private(set) var isInactive = false
-    /// The app is active and the keyboard has not left the window's family: the window is in front.
-    var isFocused: Bool { environment.isAppActive() && !isInactive }
+    /// The app is active and the window's family holds its keys (at the last settled check): the
+    /// window is in front. Its moving backdrops are told when it changes (``playbackSignals``).
+    private(set) var isFocused = false
     /// The window keeps AppKit's key look while its own page window holds the keys
     /// (``PageWindowKeyLook``): its controls are told when that starts or stops while the window is not key.
     var keepsPageKeyLook = false {
@@ -138,6 +139,11 @@ final class WindowKeyFamily {
             let holds = WindowMaterialView.family(of: window, holds: key, owner: { $0.parent ?? $0.sheetParent })
                 || (parentlessPage && window.isMainWindow)
             let active = self.environment.isAppActive()
+            // Settled only: an active app with no key window is between a resign and a become.
+            if !active || key != nil, (active && holds) != self.isFocused {
+                self.isFocused = active && holds
+                for signals in self.playbackSignals.allObjects { signals.refresh() }
+            }
             self.updatePageKeyLook(of: window, key: key)
             let inactive = WindowMaterialView.looksInactive(appActive: active, familyHoldsKey: holds,
                                                             familyHeldKey: self.familyHeldKey)
@@ -159,7 +165,6 @@ final class WindowKeyFamily {
             // window may be between a resign and a become that a later pass posts: the wash
             // eases then, so a reversal one pass later does not flash.
             self.forEachView { $0.updateInactiveTint(fades: !settled) }
-            for signals in self.playbackSignals.allObjects { signals.refresh() }
             self.onInactiveChange?(inactive)
         }
     }

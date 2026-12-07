@@ -146,8 +146,9 @@ public final class BackdropVideoView: NSView {
     public var wantsPlayback: Bool { seen && !coverage.resting }
 
     /// Whether someone could see the video now: on screen, uncovered, the screens awake. A video
-    /// held for Low Power Mode or Reduce Motion is still seen and keeps its frame and decoder.
-    public var canBeSeen: Bool { onScreen && !coverage.resting }
+    /// held for Low Power Mode, Reduce Motion or While Focused is still seen and keeps its frame
+    /// and decoder; under Play Video Backgrounds Never it is not, so its decoder goes.
+    public var canBeSeen: Bool { onScreen && !coverage.resting && players.playback != .paused }
 
     /// Everything ``wantsPlayback`` asks but coverage, which is sampled only while this holds.
     private var seen: Bool {

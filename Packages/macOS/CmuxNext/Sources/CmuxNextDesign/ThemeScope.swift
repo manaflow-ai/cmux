@@ -45,8 +45,9 @@ public final class ThemeScope {
     /// on top.
     public var backdropTintOpacity: Double? { shown?.pinnedTint ?? pinnedTint ?? inheritedWindowTint }
     private var pinnedTint: Double?
-    /// `1 - appearance.pictureOpacity`: the theme color over art, set on the app's scope.
+    /// `1 - appearance.pictureOpacity` and `appearance.backgroundOpacity` over art, set on the app's scope.
     private var windowTint: Double?
+    var windowOpacity: Double? // ThemeScope+WindowOpacity.swift
     private var inheritedWindowTint: Double? { windowTint ?? parent?.inheritedWindowTint }
     /// Whether ``pinBackdrop(_:)`` gave this scope a background of its own.
     private var pinsBackdrop: Bool { pinsNoBackdrop || isPinned }

@@ -67,10 +67,6 @@ public final class ThemeStore {
     /// Bumped when any theme scope's shown picture or tuning changes (``ThemeScope/shownWindowOpacity``
     /// readers observe it).
     @ObservationIgnored package let backdropRevision = BackdropRevision()
-    /// The window's opacity over a picture (`appearance.backgroundOpacity`), one for the store's
-    /// whole tree (``ThemeScope/setBackdropWindowOpacity(_:)``); nil keeps the picture covering
-    /// what is behind the window.
-    @ObservationIgnored var backdropWindowOpacity: Double?
     /// The Ghostty config's colors reached the windows once: later changes are color changes that
     /// animate (`ColorTransition.current` is instant until then, so launch never fades in).
     @ObservationIgnored public private(set) var hasAppliedConfig = false

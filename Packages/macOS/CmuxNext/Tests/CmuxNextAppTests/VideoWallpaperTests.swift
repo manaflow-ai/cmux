@@ -57,7 +57,7 @@ import CmuxNextWakeupsTestSupport
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         if let focus {
-            focus.window = window
+            if focus.key == nil { focus.key = window }
             _ = WindowKeyFamily.of(window, environment: focus.environment)
         }
         let root = NSView(frame: frame)
@@ -111,14 +111,14 @@ import CmuxNextWakeupsTestSupport
         #expect(h.video.url == nil && h.video.isHidden && h.video.playerLayer.player == nil, "a still wallpaper keeps the video")
     }
 
-    /// The app's focus as a test sets it: the window holds the keys while the app is active.
+    /// The app's focus as a test sets it: the first window made with it holds the keys while the app is active.
     final class Focus {
         let center = NotificationCenter()
         var active = true
-        weak var window: NSWindow?
+        weak var key: NSWindow?
 
         var environment: WindowKeyEnvironment {
-            WindowKeyEnvironment(center: center, keyWindow: { [unowned self] in self.active ? self.window : nil },
+            WindowKeyEnvironment(center: center, keyWindow: { [unowned self] in self.active ? self.key : nil },
                                  isAppActive: { [unowned self] in self.active }, nextTurn: { check in check() })
         }
 
@@ -151,8 +151,25 @@ import CmuxNextWakeupsTestSupport
         focus.set(active: true)
         #expect(!h.video.isPlaying, "Never plays")
         #expect(h.video.playerLayer.player != nil, "a paused video lets go of its frame")
+        #expect(!h.video.canBeSeen, "Never keeps the decoder of a video that never plays")
         players.playback = .visible
         #expect(h.video.isPlaying)
+    }
+
+    /// While Focused plays only the window in front: a window that never held the keys (a second
+    /// restored window) rests, and plays once it takes them.
+    @Test func whileFocusedRestsAWindowThatNeverHeldTheKeys() async throws {
+        let clip = try await Self.clip()
+        let focus = Focus()
+        let front = make(.file(path: clip.path), players: BackdropVideoPlayers(), focus: focus)
+        let players = BackdropVideoPlayers()
+        players.playback = .focused
+        let behind = make(.file(path: clip.path), players: players, focus: focus)
+        defer { front.close(); behind.close() }
+        #expect(!behind.video.isPlaying, "While Focused plays in a window that never held the keys")
+        focus.key = behind.window
+        focus.center.post(name: NSWindow.didBecomeKeyNotification, object: behind.window)
+        #expect(behind.video.isPlaying, "While Focused does not play the window that took the keys")
     }
 
     @Test func windowsShowingOneVideoShareOneDecoderAndAClosedWindowLetsItGo() async throws {
