@@ -12,7 +12,7 @@ use std::net::TcpListener;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,12 @@ struct Store {
     /// `POST /v1/sync/roots` asked, and how many still to refuse with 503.
     root_posts: AtomicU64,
     refuse_roots: AtomicU64,
+    /// PUTs by blob hash, refused or not.
+    puts: Mutex<HashMap<String, u32>>,
+    /// Full: a PUT of a new blob answers 507 `sync.quota_exceeded`.
+    full: AtomicBool,
+    /// Not served: every `/v1/sync` path answers 404 `sync.not_found`.
+    off: AtomicBool,
 }
 
 fn serve_store() -> (String, Arc<Store>) {
@@ -84,6 +90,10 @@ fn answer_http(mut connection: std::net::TcpStream, store: &Store) {
     let person = bearer == CREDENTIAL;
     let (status, reply): (&str, Vec<u8>) = match (method, path) {
         _ if !(person || (method == "GET" && bearer == GRANT)) => ("401 Unauthorized", vec![]),
+        _ if store.off.load(Ordering::SeqCst) => (
+            "404 Not Found",
+            json!({"code": "sync.not_found", "message": "not served"}).to_string().into_bytes(),
+        ),
         ("POST", "/v1/sync/blobs/missing") => {
             let asked: Value = serde_json::from_slice(&body).unwrap();
             let blobs = store.blobs.lock().unwrap();
@@ -122,8 +132,19 @@ fn answer_http(mut connection: std::net::TcpStream, store: &Store) {
         }
         ("PUT", path) => {
             let hash = path.trim_start_matches("/v1/sync/blobs/");
+            *store.puts.lock().unwrap().entry(hash.to_string()).or_default() += 1;
             if sha(&body) != hash {
                 ("400 Bad Request", vec![])
+            } else if store.full.load(Ordering::SeqCst)
+                && !store.blobs.lock().unwrap().contains_key(hash)
+            {
+                (
+                    "507 Insufficient Storage",
+                    json!({"_tag": "SyncQuotaExceeded", "code": "sync.quota_exceeded",
+                           "message": "full", "usedBytes": 900, "limitBytes": 1000})
+                    .to_string()
+                    .into_bytes(),
+                )
             } else {
                 store.uploaded.fetch_add(body.len() as u64, Ordering::SeqCst);
                 store.blobs.lock().unwrap().insert(hash.to_string(), body);
@@ -690,4 +711,63 @@ fn a_push_registers_its_folders_gc_root_naming_every_blob_it_keeps() {
     push(&machine, &repo, Some(&origin), &store);
     let (_, named_last) = only_root(&store);
     assert!(named_last.contains(&sha(b"third\n")));
+}
+
+/// A repository with a 24 MiB file and some small ones, past the store's minimum.
+fn repo_with_large_file(root: &Path, seed: u64) -> PathBuf {
+    let repo = root.join("app");
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::create_dir_all(repo.join("assets")).unwrap();
+    for index in 0..8u64 {
+        std::fs::write(repo.join(format!("src/f{index}.rs")), noise(seed + index, 200 * 1024))
+            .unwrap();
+    }
+    std::fs::write(repo.join("assets/model.bin"), noise(seed + 100, 24 * 1024 * 1024)).unwrap();
+    repo
+}
+/// Leo, 2026-11-17: "on folders and the big ones, doing better than just rsync". A full store
+/// (507 `sync.quota_exceeded`) is never retried: one line says so and the link copies it all.
+#[test]
+fn a_full_store_is_not_retried_and_the_link_copies_it_all() {
+    let root = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(root.path()).unwrap();
+    let repo = repo_with_large_file(&root, 60);
+    let (origin, store) = serve_store();
+    store.full.store(true, Ordering::SeqCst);
+    let machine = machine(&root, "full");
+    let started = Instant::now();
+    let output = run_push(&machine, &repo, Some(&origin));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(summary["store"]["used"], false, "{summary}");
+    assert_eq!(summary["store"]["code"], "sync.quota_exceeded", "{summary}");
+    assert_eq!(stderr.matches("sync.quota_exceeded").count(), 1, "{stderr}");
+    assert!(stderr.contains("the Cloud store is full (900 of 1000 bytes used)"), "{stderr}");
+    let puts = store.puts.lock().unwrap().clone();
+    assert!(!puts.is_empty());
+    assert!(puts.values().all(|count| *count == 1), "a 507 was retried: {puts:?}");
+    same_tree(&repo, &machine.home.join("work/app"));
+    assert!(store.roots.lock().unwrap().is_empty());
+    assert!(started.elapsed() < Duration::from_secs(60));
+}
+
+/// A store that is off (404 `sync.not_found`) leaves the copy to the link; the start goes on.
+#[test]
+fn a_store_that_is_not_served_leaves_the_copy_to_the_link() {
+    let root = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(root.path()).unwrap();
+    let repo = repo_with_large_file(&root, 70);
+    let (origin, store) = serve_store();
+    store.off.store(true, Ordering::SeqCst);
+    let machine = machine(&root, "off");
+    let pushed = push(&machine, &repo, Some(&origin), &store);
+    assert_eq!(pushed.summary["store"]["used"], false, "{}", pushed.summary);
+    assert!(
+        pushed.summary["store"]["error"].as_str().unwrap().contains("404"),
+        "{}",
+        pushed.summary
+    );
+    same_tree(&repo, &machine.home.join("work/app"));
+    assert!(store.roots.lock().unwrap().is_empty());
 }

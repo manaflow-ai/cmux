@@ -15,8 +15,11 @@
 //! once per person.
 //!
 //! Anything that goes wrong before the machine wrote a file (no store, an
-//! older machine, the store unreachable or refusing) leaves the push to the
-//! direct copy over the link, as before; the caller does that.
+//! older machine, the store off with 404 `sync.not_found`, unreachable,
+//! refusing the credential, answering 5xx, or full with 507
+//! `sync.quota_exceeded`, which is never retried: [`QuotaExceeded`]) leaves
+//! the push to the direct copy over the link, as before; the caller does
+//! that. A start never fails because the store is down.
 //!
 //! From Mutagen: content addressed by digest and verified on arrival before
 //! it is renamed into place (its staging), the writing side pulling what it
@@ -248,6 +251,27 @@ impl std::fmt::Display for Superseded {
 }
 
 impl std::error::Error for Superseded {}
+
+/// The store refused a new blob: the person's stored bytes would pass their limit (HTTP 507
+/// `sync.quota_exceeded`). Retrying cannot help, so the push gives up on the store at once and
+/// copies over the link.
+#[derive(Debug)]
+pub(super) struct QuotaExceeded {
+    pub used: Option<u64>,
+    pub limit: Option<u64>,
+}
+
+impl std::fmt::Display for QuotaExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the Cloud store is full")?;
+        if let (Some(used), Some(limit)) = (self.used, self.limit) {
+            write!(f, " ({used} of {limit} bytes used)")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for QuotaExceeded {}
 
 /// Where the first chunk of `data` ends ([`cmux_projection::cdc::cut`], the chunker a
 /// projection shares). `data` is the rest of the file, or at least [`CHUNK_MAX`] of it.
@@ -506,6 +530,9 @@ impl Client {
             .default_headers(cmux_build_space::headers()?)
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
+            // A store that cannot be reached leaves the copy to the link soon, not after the
+            // whole request's time.
+            .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(120))
             .build()?;
         Ok(Self {
@@ -580,6 +607,16 @@ impl Client {
                 .await;
             match sent {
                 Ok(response) if response.status().is_success() => return Ok(()),
+                // Full: no retry, and the push copies over the link.
+                Ok(response) if response.status() == reqwest::StatusCode::INSUFFICIENT_STORAGE => {
+                    let body: Value = response.json().await.unwrap_or(Value::Null);
+                    let number = |name: &str| body.get(name).and_then(Value::as_u64);
+                    return Err(QuotaExceeded {
+                        used: number("usedBytes"),
+                        limit: number("limitBytes"),
+                    }
+                    .into());
+                }
                 Ok(response) if response.status().is_server_error() => {
                     last = anyhow!("the store answered {}", response.status().as_u16());
                 }
