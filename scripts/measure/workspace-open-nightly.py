@@ -173,6 +173,25 @@ def select_workspace(app, events, session, workspace, timeout, app_process=None)
     return sample
 
 
+def prime_stream_workspace(app, events, session, workspace, index, timeout):
+    # The workspace may restore its terminal as the active tab. Focus the actual chat before pinning it.
+    tab = bm.chat_tab_of(app, workspace)
+    if not tab:
+        raise RuntimeError(f"streaming fixture {index} has no chat tab in its workspace")
+    started, begin = time.monotonic(), time.time()
+    action(app, "goToWorkspace", workspace=workspace, focus=True, wait=False)
+    focused = app.call("action.run", {"action": "palette.goToTab", "target": {"kind": "tab", "id": tab},
+                                     "focus": True}, timeout=30)
+    if focused.get("error") or focused.get("code"):
+        raise RuntimeError(f"could not focus streaming fixture {index}: {str(focused)[:300]}")
+    opened = wait_for_paint(events, session, begin, started + timeout)
+    if opened["status"] != "painted":
+        raise RuntimeError(f"streaming fixture {index} had no visible chat paint: {opened.get('mark')}")
+    if not load.pin_chat(app, workspace):
+        raise RuntimeError(f"could not pin streaming fixture {index}")
+    print(f"workspace-open primed streaming fixture {index}", flush=True)
+
+
 def streaming_control(pid, bundle, window_ms):
     before = cpu_sample(pid, bundle)
     started = time.monotonic()
@@ -325,10 +344,8 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                         raise RuntimeError("the app's chat-open log stream did not become ready")
                     live_sessions = background[:streaming]
                     if live_sessions:
-                        for session, workspace in zip(live_sessions, background_workspaces):
-                            opened = select_workspace(app, events, session, workspace, timeout)
-                            if opened["status"] != "painted" or not load.pin_chat(app, workspace):
-                                raise RuntimeError("a foregrounded streaming fixture could not be pinned")
+                        for index, (session, workspace) in enumerate(zip(live_sessions, background_workspaces), 1):
+                            prime_stream_workspace(app, events, session, workspace, index, timeout)
                         before_send = stream_latest(local_socket, live_sessions)
                         stream_seconds = 4 * pairs * timeout + (150 if relaunch_app else 60)
                         stream_deadline = time.monotonic() + stream_seconds
