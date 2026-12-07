@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 905,
+  "count": 906,
   "sections": [
     {
       "id": "general",
@@ -6520,6 +6520,14 @@
             "calm",
             "still"
           ]
+        },
+        {
+          "key": "ui.haptics.dragReorder",
+          "title": "Drag-to-Reorder Haptics",
+          "help": "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Motion"
         },
         {
           "key": "ui.paneAnimations",

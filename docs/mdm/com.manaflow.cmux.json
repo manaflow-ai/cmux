@@ -8578,6 +8578,12 @@
       "title" : "Calm Mode",
       "type" : "string"
     },
+    "ui.haptics.dragReorder" : {
+      "default" : true,
+      "description" : "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad.",
+      "title" : "Drag-to-Reorder Haptics",
+      "type" : "boolean"
+    },
     "ui.paneAnimations" : {
       "default" : true,
       "description" : "Splits, closes, moves, zooms and column scrolls slide into place.",

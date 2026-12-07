@@ -138,7 +138,7 @@ enum PaletteText {
     static func height(_ field: NSTextField) -> CGFloat {
         let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         let natural = field.cell?.cellSize(forBounds: unbounded).height ?? field.intrinsicContentSize.height
-        let scale = field.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = field.window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         return ceil(natural * scale) / scale
     }
 

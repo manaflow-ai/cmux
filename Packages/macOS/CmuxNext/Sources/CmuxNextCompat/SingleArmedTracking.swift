@@ -19,6 +19,11 @@ public final class SingleArmedTracking {
 
     public init() {}
 
+    /// The next ``track(shape:_:onChange:fileID:line:)`` arms again though the armed registration has not fired: an untracked
+    /// run found a result that registration did not predict (it read a value no registration observes). The old registration
+    /// stays until one of its values changes, so call this only on such a result, never on every run.
+    public func rearm() { armed.store(false, ordering: .releasing) }
+
     /// `apply`, tracked unless the armed registration covers it; `onChange` runs once when a value the armed
     /// registration read is about to change (synchronously inside the mutation, like `withObservationTracking`'s).
     public func track<T>(shape: [ObjectIdentifier], _ apply: () -> T, onChange: @escaping @Sendable () -> Void,

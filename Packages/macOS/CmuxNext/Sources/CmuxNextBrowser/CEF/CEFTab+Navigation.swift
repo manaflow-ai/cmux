@@ -33,7 +33,7 @@ extension CEFTab {
         navigation = id
         machine.apply(.started(id, url: url))
         if let browserID {
-            runtime.shim?.loadURL(browserID, url.absoluteString)
+            if placeholderThaw.waiting { placeholderThaw.url = url.absoluteString } else { runtime.shim?.loadURL(browserID, url.absoluteString) }
         } else {
             pendingURL = url
             // Creation already read the URL: `attach` loads this one.

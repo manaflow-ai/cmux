@@ -58,7 +58,7 @@ public final class InkCenteredGlyphView: NSImageView {
             rendered = nil
             return
         }
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         if let rendered, rendered.size == bounds.size, rendered.scale == scale, image != nil { return }
         rendered = (bounds.size, scale)
         image = Self.centered(glyph, in: bounds.size, scale: scale)
