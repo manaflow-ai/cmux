@@ -22,6 +22,16 @@ extension ActionRegistry {
         item.identifier = NSUserInterfaceItemIdentifier("cmux.action.\(id.rawValue)")
         return item
     }
+
+    /// A menu bar item for `id`: ``makeMenuItem(for:)``, hidden for a palette-only action (``ActionID/isPaletteOnly``,
+    /// Screen Sharing), whose item shows no row but keeps its key in every window, also where the key router does not
+    /// decide keys (the floating chat, a browser popup).
+    public func makeMainMenuItem(for id: ActionID) -> NSMenuItem? {
+        guard let item = makeMenuItem(for: id) else { return nil }
+        item.isHidden = id.isPaletteOnly
+        item.allowsKeyEquivalentWhenHidden = item.isHidden
+        return item
+    }
 }
 
 extension ActionRegistry {

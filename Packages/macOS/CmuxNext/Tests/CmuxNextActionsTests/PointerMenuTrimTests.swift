@@ -36,7 +36,7 @@ struct PointerMenuTrimTests {
             "disconnectRemoteTab", "duplicateTab", "file.openAsPage",
             "home.messageAbout",
             // macScreen.stopViewing: a Screen Sharing tab's Stop Viewing row (#42789). Its Screen Sharing row is
-            // palette-only (``PaletteOnlyActions``, Lawrence 2026-12-07).
+            // palette-only (``ActionID/isPaletteOnly``, Lawrence 2026-12-07).
             "macScreen.stopViewing",
             // moveSurfaceLeft, moveSurfaceRight: the strip reorders by drag (dragGesture, Leo 2026-11-22).
             "moveSurfaceToNextPane", "moveSurfaceToPaneDown", "moveSurfaceToPaneLeft",
