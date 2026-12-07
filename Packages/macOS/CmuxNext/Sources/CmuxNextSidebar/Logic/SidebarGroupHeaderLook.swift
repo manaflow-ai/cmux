@@ -32,8 +32,9 @@ public nonisolated enum SidebarGroupHeaderStyle: String, Sendable, CaseIterable,
 /// Where a sidebar group's members' line sits against its header (`sidebar.groupLineLayout`, Debug). Leo
 /// 2026-10-23, on the line: "The thhin purple liine is the group!!!! The point is why did it get so ovff
 /// CENTER ... Plus the shaping on it... What happened to it being pushed to the left!?" Every layout keeps
-/// the line where the header's rail reach puts it (`SidebarStyle.groupRailReach`) and draws Chrome's shape: 2 pt,
-/// flat ends, the header bar's color. The members keep the ungrouped rows' left edge in every layout.
+/// the line inside the pill edge its header and members share (`SidebarStyle.groupRailOffset`) and draws Chrome's
+/// shape: 2 pt, flat ends, the header bar's color. The header and members keep the ungrouped rows' left edge in
+/// every layout.
 public nonisolated enum SidebarGroupLineLayout: String, Sendable, CaseIterable, Hashable, TunableChoice {
     /// The line's left edge is the header bar's (Lawrence 2026-10-23), a cut below the bar.
     case edge

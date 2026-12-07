@@ -976,19 +976,9 @@ jobs:
           elif [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next && "$POSTMERGE_BATCH_RUN" == false ]]; then
             current=false
             echo "CI_POSTMERGE_BATCH: $SHA is inside a taken batch window; its window's run covers it."
-          elif [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next ]]; then
-            authorization="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-            remote_sha="$(timeout 15 git -c "http.extraHeader=Authorization: Basic $authorization" \
-              ls-remote "${SERVER_URL}/${REPOSITORY}.git" "$REF" 2>/dev/null | awk 'NR==1{print $1}')" || remote_sha=""
-            if [[ -n "$remote_sha" && "$remote_sha" != "$SHA" ]]; then
-              current=false
-              echo "Superseded feat-cmux-next push $SHA; current branch head is $remote_sha."
-            elif [[ -z "$remote_sha" ]]; then
-              echo "::warning::could not resolve the current feat-cmux-next head; keeping macOS work enabled"
-            else
-              echo "Current feat-cmux-next head is $SHA."
-            fi
           fi
+          # Leo, emphatically: stop superseding a push just because it is outdated. A started
+          # feat-cmux-next push run finishes; newer merges wait for the next slot.
           echo "current=$current" >> "$GITHUB_OUTPUT"
   # Why: note-368
   path_route:
@@ -4376,7 +4366,8 @@ jobs:
         env:
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           # Why: note-552
-          CMUX_LAN_CACHE_TIMEOUT: "480"
+          CMUX_LAN_CACHE_TIMEOUT: ${{ github.job == 'daemon-test' && '180' || '480' }}
+          CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS: ${{ github.job == 'daemon-test' && '420' || '' }}
         with: &restore-the-cmuxnext-build-the-base-seed-with
           backend: r2
           path: ${{ format('{0}/Packages/macOS/CmuxNext/.build', steps.spm-root.outputs.root || github.workspace) }}

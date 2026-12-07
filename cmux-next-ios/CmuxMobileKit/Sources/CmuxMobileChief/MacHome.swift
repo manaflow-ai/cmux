@@ -1,6 +1,7 @@
 import CmuxConversationCore
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
+import CmuxMobileArtifacts
 import Foundation
 import Observation
 
@@ -446,7 +447,10 @@ public final class MacHomeFeed {
                 .first { $0["kind"] as? String == "agent" }?["id"] as? String
             let identity = ChiefIdentity(chiefID: agent ?? "agent_unknown", title: route.title,
                                          avatar: homeInitials(route.title))
-            let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID)
+            // An agent's recording on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
+            let files = LinkFileArtifactSource(macName: String(localized: "your Mac"), baseDirectory: nil) { link }
+            let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
+                                             movies: .over(files))
             let session: ChiefSession
             if let kept = keptSessions.removeValue(forKey: route.conversationID) {
                 // The screen already shows this session's kept messages: it goes live in place.
