@@ -1290,3 +1290,44 @@ fn antigravity_stop_without_fully_idle_still_completes() {
         serde_json::json!("conv-agy-legacy")
     );
 }
+
+/// A notification's ring is one tab's marker: the daemon says so with that tab's
+/// `tab-changed`, and never with `tree-changed`, which makes a delta client read the
+/// whole tree again (a reply that grows with the session). The same for the read that
+/// clears the ring. Counted over a session of 3 workspaces and one of 40: the events of
+/// one notification do not grow with the session.
+#[test]
+fn a_notification_ring_is_one_tab_delta_and_never_a_tree_change() {
+    let ring_events = |workspaces: usize| {
+        let mux = unique_test_mux("notification-ring");
+        let surface = mux.new_workspace(None, None).unwrap().id;
+        for _ in 1..workspaces {
+            mux.new_workspace(None, None).unwrap();
+        }
+        let events = mux.subscribe();
+        mux.post_notification("done".into(), "".into(), NotificationLevel::Info, Some(surface))
+            .unwrap();
+        let raised: Vec<MuxEvent> = events.try_iter().collect();
+        let tree_changes =
+            raised.iter().filter(|event| matches!(event, MuxEvent::TreeChanged)).count();
+        let tab_deltas: Vec<&TreeDelta> = raised
+            .iter()
+            .filter_map(|event| match event {
+                MuxEvent::TreeDelta(delta) => Some(delta),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tree_changes, 0, "a notification sent tree-changed: {raised:?}");
+        assert_eq!(tab_deltas.len(), 1, "one tab shows the ring: {raised:?}");
+        assert_eq!(tab_deltas[0].kind, TreeDeltaKind::TabChanged);
+        assert_eq!(tab_deltas[0].surface, Some(surface));
+        assert!(
+            !tab_deltas[0].entity["notification"].is_null(),
+            "the delta carries the ring: {}",
+            tab_deltas[0].entity
+        );
+        stop_test_daemon(mux);
+        raised.len()
+    };
+    assert_eq!(ring_events(3), ring_events(40), "a notification's events grew with the session");
+}
