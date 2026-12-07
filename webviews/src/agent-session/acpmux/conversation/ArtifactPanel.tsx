@@ -11,7 +11,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SplitEdge, useSplitOpenResize } from "../../../ui/SplitEdge";
 import { useT } from "../i18n";
-import { artifactFileName, documentName, previewHtml, type Artifact, type ArtifactKind } from "./artifactPreview";
+import {
+  ArtifactContext,
+  artifactFileName,
+  documentName,
+  previewHtml,
+  type Artifact,
+  type ArtifactKind,
+} from "./artifactPreview";
 import {
   artifactCanRender,
   artifactFrameURL,
@@ -121,9 +128,11 @@ export function ArtifactPanel({
       if (opener?.isConnected && (!focused || focused === document.body)) opener.focus({ preventScroll: true });
     };
   }, []);
-  // The document's own name (its heading or <title>), else its language.
+  // The document's own name (its heading or <title>), else its file's, else what it is: a table, or
+  // its language.
   const language = languageLabel(artifact.lang, t);
-  const title = documentName(artifact) || artifact.path?.split("/").pop() || language;
+  const title =
+    documentName(artifact) || artifact.path?.split("/").pop() || (artifact.table ? t("artifact.table") : language);
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the panel from its tabs, buttons or a focused frame's edge.
     <aside
@@ -267,7 +276,10 @@ export function ArtifactPanel({
           <CodeBlock code={artifact.code} lang={artifact.lang} />
         ) : artifact.kind === "markdown" ? (
           <div className="acpmux-artifact-doc">
-            <Markdown>{artifact.code}</Markdown>
+            {/* Already open here: its tables and fences offer no Open into the panel that shows them. */}
+            <ArtifactContext.Provider value={undefined}>
+              <Markdown>{artifact.code}</Markdown>
+            </ArtifactContext.Provider>
           </div>
         ) : (
           // Each version is its own frame: a frame draws the first document it is sent, and a

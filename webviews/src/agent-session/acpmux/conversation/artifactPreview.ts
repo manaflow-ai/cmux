@@ -14,6 +14,8 @@ export type Artifact = {
   revision?: number;
   /** Full file identity when the artifact came from a completed write. */
   path?: string;
+  /** A reply's table opened on its own (TableBlock.tsx): the panel names it "Table" when it has no heading. */
+  table?: boolean;
 };
 
 const KINDS: Record<string, ArtifactKind> = {

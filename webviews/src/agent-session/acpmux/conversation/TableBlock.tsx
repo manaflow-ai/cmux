@@ -51,7 +51,7 @@ export function TableBlock({
             className="cv-iconbtn cv-iconbtn--compact"
             aria-label={t("table.open")}
             title={t("table.open")}
-            onClick={() => open({ kind: "markdown", lang: "markdown", code: markdown })}
+            onClick={() => open({ kind: "markdown", lang: "markdown", code: markdown, table: true })}
           >
             <Expand size={TABLE_ACTION_ICON_SIZE} />
           </button>

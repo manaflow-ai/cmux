@@ -1034,6 +1034,20 @@ img.cv-user__image {
   .acpmux-artifact > .ui-split-edge {
     display: none;
   }
+  /* Covering the pane, it hides what it covers, as the Inspector does (Inspector.css). Its fill is
+     the page background, which is clear wherever the pane or the window paints the ground (a
+     picture, glass, a surface background: AgentPaneTheme.pageColor), so the chat under it read
+     through the document line over line (Lawrence 2026-12-07, a reply's table opened in a narrow
+     pane). Hidden, what it covers leaves the panel on the ground the chat sits on, and leaves the
+     tab order. What comes after it (the docked Background tasks panel, the image viewer, dialogs)
+     draws over it and stays. */
+  .acpmux-shell:has(> .acpmux-artifact) > :has(~ .acpmux-artifact) {
+    visibility: hidden;
+  }
+  /* In the offered tab row the panel starts under the row, and the header's tools stay in it. */
+  .acpmux-shell[data-tab-row]:has(> .acpmux-artifact) .acpmux-header {
+    visibility: visible;
+  }
   .acpmux-shell[data-tab-row]:has(> .acpmux-artifact) {
     --acpmux-artifact-push: 0px;
   }
@@ -1130,7 +1144,7 @@ img.cv-user__image {
   margin: 0 var(--ds-space-3) var(--ds-space-3);
 }
 .acpmux-artifact-doc {
-  padding: var(--ds-space-1) var(--ds-space-5) var(--ds-space-5);
+  padding: var(--ds-space-3) var(--ds-space-5) var(--ds-space-5);
 }
 .acpmux-artifact-run {
   flex: 1;
