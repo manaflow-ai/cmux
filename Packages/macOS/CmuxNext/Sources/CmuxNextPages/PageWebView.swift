@@ -129,9 +129,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     private lazy var themeFollower = ThemeFollower(self) { [weak self] in self?.applyTheme() }
     /// The wallpaper still the page's glass lenses (`cmuxTheme.backdrop`), pushed after each theme.
     private lazy var glassFeed = GlassBackdropFeed(host: self, zoom: { [weak self] in self?.pageZoom ?? 1 }) { [weak self] in self?.evaluateInPage($0) }
-    private var uiScaleObservation: Task<Void, Never>?
+    private var uiScaleObservation: OwnedTask? // a reassign and the page's release cancel it (on any thread)
     /// The static status look (`WebTheme.statusIndicators`): the setting and Reduce Motion.
-    private var statusLookObservation: Task<Void, Never>?
+    private var statusLookObservation: OwnedTask?
     private var reduceMotionObservers: [MainActorObservation] = []
     /// Runs after each zoom change (the interface scale, the additional zoom): a host that sizes the
     /// page in points from its CSS px reports takes them again.
@@ -613,13 +613,13 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The theme carries the static status look (`data-status-indicators`, cx-sya4n) and the sidebar
     /// cards' sizes (`--cmux-sidebar-card-*`): a change of the setting, of Reduce Motion or of the
     /// sidebar's density or text size pushes the theme again.
-    private func observeStatusLook() {
+    func observeStatusLook() {
         statusLookObservation = Task { [weak self] in
             for await _ in ObservationStream({ (DesignSettings.shared.statusIndicator.animation, SidebarRowTokens.current.card) }) {
                 guard let self else { return }
                 self.applyTheme()
             }
-        }
+        }.owned()
         // Reduce Motion is not observable through Observation.
         reduceMotionObservers = [
             MainActorObservation(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
@@ -643,7 +643,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
                 guard let self else { return }
                 self.applyUIScale()
             }
-        }
+        }.owned()
     }
 
     /// Page zoom follows `uiScale` times this page's additional zoom (and Agent Chat Zoom for a page that

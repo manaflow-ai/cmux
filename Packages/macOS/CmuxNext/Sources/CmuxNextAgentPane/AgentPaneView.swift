@@ -134,7 +134,7 @@ public final class AgentPaneView: NSView {
     var heldKeyTyping: Task<Void, Never>?
     /// Re-pushes the theme when ui.animationSpeed or Reduce Motion changes, so the
     /// page's `--agent-motion-*` fades follow them (AgentPaneTheme.values).
-    private var motionObservation: Task<Void, Never>?, iconFamilyObservation: Task<Void, Never>?
+    private var motionObservation: OwnedTask?, iconFamilyObservation: OwnedTask? // a reassign and the pane's release cancel them
     /// The theme last pushed to the page (I5: a push only when it changed since then; a page load
     /// pushes again with `force`, a page-host replay or a crash forgets it).
     var deliveredThemeEvent: AgentPageEvent?
@@ -149,7 +149,7 @@ public final class AgentPaneView: NSView {
     }) { [weak self] in
         self?.evaluateScript($0)
     }
-    private var uiScaleObservation: Task<Void, Never>?
+    private var uiScaleObservation: OwnedTask?
     /// Hands the old host's document `app.language` on every change (``observeLanguage()``).
     var languageObservation: Task<Void, Never>?
     /// Tells the page each time this app's acpmux answers a lookup (``observeAcpmuxAnswers()``).
@@ -490,16 +490,16 @@ public final class AgentPaneView: NSView {
                 guard let self else { return }
                 self.applyIconFamily()
             }
-        }
+        }.owned()
     }
 
-    private func observeMotion() {
+    func observeMotion() {
         motionObservation = Task { [weak self] in
             for await _ in ObservationStream({ (Motion.speed, Motion.web.isEnabled, Motion.indicators.isEnabled, DesignSettings.shared.statusIndicator.animation, DesignSettings.shared.focusRing.enabled, DesignSettings.shared.homeCardStyle) }) {
                 guard let self else { return }
                 self.applyTheme()
             }
-        }
+        }.owned()
         // Reduce Motion is not observable through Observation.
         reduceMotionObserver = MainActorObservation(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
             self?.applyTheme()
@@ -509,7 +509,7 @@ public final class AgentPaneView: NSView {
         }
     }
 
-    private func observeUIScale() {
+    func observeUIScale() {
         guard page == nil else { return }
         applyZoom()
         uiScaleObservation = Task { [weak self] in
@@ -517,7 +517,7 @@ public final class AgentPaneView: NSView {
                 guard let self else { return }
                 self.applyZoom()
             }
-        }
+        }.owned()
     }
 
     func applyZoom() {
