@@ -18,6 +18,11 @@ path = "tests/test_acpmux_soak.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_action_stages.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_action_stages.py"
+
+[[test]]
 path = "tests/test_actions_artifact_prune.py"
 lane = "linux-guard"
 
@@ -27,6 +32,15 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_advisory_job_names.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_agent_bridge_contract_ops.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_agent_bridge_contract_ops.py"
+
+[[test]]
+path = "tests/test_agent_instructions.py"
 lane = "linux-guard"
 
 [[test]]
@@ -69,7 +83,8 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_ask_golden_tree.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ask_golden_tree.py"
 
 [[test]]
 path = "tests/test_attachment_caps_guard.py"
@@ -217,6 +232,11 @@ lane = "manual"
 reason = "Shell-script unit test (no app, no network): run it with python3 -I before a change to merge-cef-universal.sh, build-cef-shim.sh or embed-cef.sh; no CI job runs it (kept manual under the 2026-10-23 no-new-CI rule, since lifted)."
 
 [[test]]
+path = "tests/test_cef_sandbox_guard.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cef_sandbox_guard.py"
+
+[[test]]
 path = "tests/test_checks_pr_gate.py"
 lane = "linux-guard"
 
@@ -236,10 +256,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_classic_cloud_routes.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_classic_frozen_guard.py"
 lane = "linux-guard"
 
 [[test]]
@@ -371,6 +387,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_fast_gates_sparse_covers_check_inputs.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_fast_tier_cargo_replay.py"
+lane = "manual"
+reason = "No workflow step runs this focused receipt regression test. Run python3 tests/test_fast_tier_cargo_replay.py after changing the cargo replay helper or its reuse steps."
 
 [[test]]
 path = "tests/test_feat_ci_guard_group.py"
@@ -603,6 +624,16 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_language_boundaries.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_large_session_bench.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_bench.py"
+
+[[test]]
+path = "tests/test_large_session_summary.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_summary.py"
 
 [[test]]
 path = "tests/test_launch_tti_check.py"
@@ -848,7 +879,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_no_new_fixed_tmp_cmux_paths.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_no_new_fixed_tmp_cmux_paths.py"
 
 [[test]]
 path = "tests/test_no_phone_only_refusals.py"
@@ -1030,6 +1062,10 @@ path = "tests/test_publish_cmux_tui_tree.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_publish_language_packs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_publish_nightly_next_r2.py"
 lane = "linux-guard"
 
@@ -1048,6 +1084,10 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Checks that 
 
 [[test]]
 path = "tests/test_python_http_server_no_lookup.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_python_reads_base_narrowing.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1229,6 +1269,10 @@ lane = "manual"
 reason = "Kept manual under the 2026-10-23 no-new-CI rule, since lifted: run python3 tests/test_script_module_loads.py after a test loads a scripts/ module by path or imports a new one by name (static scan plus two subprocess import orders; needs pytest for the route pair)."
 
 [[test]]
+path = "tests/test_scripts_ci_moved_to_cmux_infra.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_scroll_measurement_metrics.py"
 lane = "manual"
 reason = "Run through cmux-ci after changing native scroll receipt validation; isolated Python checks launch no app. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."
@@ -1288,6 +1332,11 @@ reason = "Run by the lane that changes side-instance.sh (kept manual under the 2
 path = "tests/test_side_instance_stale_default.py"
 lane = "manual"
 reason = "Run by the lane that changes side-instance.sh (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_side_instance_stale_default.py; needs only bash and python3."
+
+[[test]]
+path = "tests/test_sidebar_conformance.py"
+lane = "manual"
+reason = "No workflow step runs it. The pure parts of scripts/cmux-next/sidebar_conformance.py (a lane result's summary, the A/B pass lines); run python3 tests/test_sidebar_conformance.py yourself after changing them (under 1 s, no app, no build)."
 
 [[test]]
 path = "tests/test_sidebar_row_oracle.py"
@@ -1411,6 +1460,11 @@ reason = "No new CI tests (Lawrence 2026-10-23). Run it yourself: python3 tests/
 [[test]]
 path = "tests/test_swiftpm_test_product.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_tab_content_lane.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_tab_content_lane.py"
 
 [[test]]
 path = "tests/test_tab_popup_shown.py"

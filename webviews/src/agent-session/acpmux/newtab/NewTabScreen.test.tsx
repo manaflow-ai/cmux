@@ -1391,9 +1391,9 @@ test("a chosen document uses the New Tab upload path and becomes sendable", asyn
   Object.defineProperty(input, "files", { configurable: true, value: [file] });
   await act(async () => input.dispatchEvent(new dom!.window.Event("change", { bubbles: true })));
   expect(uploaded).toEqual([[file]]);
-  // The tray is the default view (#55723): the document shows once, in the tray, not in the text.
-  expect(container.querySelectorAll(".acpmux-attachments .acpmux-attachment").length).toBe(1);
-  expect(container.querySelector(".acpmux-md-inline-chip")).toBeNull();
+  // Inline is the default view: the document shows once, in the text, not in the tray.
+  expect(container.querySelectorAll(".acpmux-md-inline-chip").length).toBe(1);
+  expect(container.querySelectorAll(".acpmux-attachments .acpmux-attachment").length).toBe(0);
   const send = container.querySelector<HTMLButtonElement>(".nt-send")!;
   expect(send.disabled).toBe(false);
   await act(async () => send.click());
@@ -2119,9 +2119,9 @@ test("a page that goes with an unsent draft hands it over; an untouched page han
   await act(async () => root!.render(<main />));
   expect(left).toHaveLength(1);
   const attachment = (left[0]![1] as ComposerAttachment[])[0]!;
-  // In the default tray view (#55723) the text holds no mark; the attachment goes with the draft.
+  // In the default inline view the draft text holds the attachment's inline mark.
   expect(attachment.id).toBeTruthy();
-  expect(left).toEqual([["", [expect.objectContaining({ path: "/tmp/notes.txt" })]]]);
+  expect(left).toEqual([[inlineToken(attachment.id), [expect.objectContaining({ path: "/tmp/notes.txt" })]]]);
 });
 
 async function clickProjectOption(label: string) {
@@ -3208,7 +3208,9 @@ test("a send held for a screenshot that is then removed runs no command", async 
   expect(rows.every((row) => row.dataset.type === "ask")).toBe(true);
   await press(field, "Enter");
   expect(asks).toEqual([]);
-  const remove = document.querySelector<HTMLButtonElement>(".acpmux-attachment-pending .acpmux-attachment-remove")!;
+  const remove = document.querySelector<HTMLButtonElement>(
+    ".acpmux-md-inline-remove, .acpmux-attachment-pending .acpmux-attachment-remove",
+  )!;
   await act(async () => remove.click());
   await act(async () => screenshot.release());
   for (let turn = 0; turn < 20; turn++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -3420,9 +3422,12 @@ test("with This Mac picked a GitHub repository's pick checks nothing out; Return
   await typePrompt("fix the login bug");
   await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
   await settle();
-  // Return checks it out here and holds the prompt until the checkout lands.
+  // Return checks it out here and holds the prompt until the checkout lands, showing it with the clone step.
   expect(worktrees).toEqual([["github:acme/api", { repo: "acme/api", candidates: [] }]]);
   expect(asks).toEqual([]);
+  const cloneStep = container.querySelector(".acpmux-local-clone-start");
+  expect(cloneStep?.querySelector(".cv-user")?.textContent).toContain("fix the login bug");
+  expect(cloneStep?.textContent).toContain("acme/api");
   // A second Return while it clones starts no second checkout.
   await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
   await settle();
@@ -3430,6 +3435,7 @@ test("with This Mac picked a GitHub repository's pick checks nothing out; Return
   await act(async () => land("/Users/you/.cmux/worktrees/api/lane"));
   await settle();
   await settle();
+  expect(container.querySelector(".acpmux-local-clone-start")).toBeNull();
   expect(asks.length).toBe(1);
   expect(asks[0]![1]).toBe("fix the login bug");
   expect(asks[0]![2]).toBe("/Users/you/.cmux/worktrees/api/lane");
@@ -3566,4 +3572,36 @@ test("a `/name` the agent has no command for still offers its file", async () =>
   });
   await typePrompt("/tmp ");
   expect(document.querySelector('.nt-row[data-type="open"]')).toBeTruthy();
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76080: the Cloud options are remembered per project, and the New Tab page
+// holds its own project pick, so it says which project it shows (App.tsx keys the options by it).
+test("the page reports the project it shows, and each project picked after", async () => {
+  const shown: (string | undefined)[] = [];
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        snapshot={noChat()}
+        cwd="/Users/you/src/cmux"
+        environments
+        projects={[
+          { cwd: "/Users/you/src/cmux", label: "cmux" },
+          { cwd: "/Users/you/src/web", label: "web" },
+        ]}
+        onProjectShown={(project) => shown.push(project)}
+        onAsk={() => {}}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+        runMode={{ mode: "cloud", onMode: () => {} }}
+      />,
+    );
+  });
+  expect(shown.at(-1)).toBe("/Users/you/src/cmux");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-location .acpmux-location-button")!.click());
+  await clickProjectOption("web");
+  expect(shown.at(-1)).toBe("/Users/you/src/web");
 });

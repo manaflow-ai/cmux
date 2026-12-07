@@ -4,7 +4,7 @@ import { lstatSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSyn
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { FolderGit, FolderManifest } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_MAX_BYTES, FOLDER_MAX_FILES } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_MAX_BYTES, FOLDER_MAX_FILES, folderHome } from "@cloud-ts/protocol/ext/folder";
 import { portableGitRemote } from "@cloud-ts/protocol/ext/github";
 import type { BlobRef } from "@cloud-ts/protocol/ext/move";
 import { MOVE_CHUNK_BYTES } from "@cloud-ts/protocol/ext/move";
@@ -436,6 +436,15 @@ export async function streamUpload(io: BlobIO, src: AsyncIterable<Uint8Array>, o
   return { size, chunks: shas };
 }
 
+/** `p` with its links resolved, when it can be: a home or a folder reached through one (`/var` and `/private/var`) still compares. */
+export function real(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
 /** Pack the folder and stream it up; the manifest the machine unpacks it from. */
 export async function uploadFolder(io: BlobIO, p: PreparedFolder): Promise<FolderManifest> {
   let payload: BlobRef;
@@ -451,7 +460,8 @@ export async function uploadFolder(io: BlobIO, p: PreparedFolder): Promise<Folde
   } finally {
     p.discard?.();
   }
-  return { v: 1, name: p.name, kind: p.kind, payload, ...(p.git ? { git: p.git } : {}), skipped: p.skipped, files: p.files, bytes: p.bytes };
+  const home = folderHome(real(p.cwd), real(homedir()));
+  return { v: 1, name: p.name, ...(home ? { home } : {}), kind: p.kind, payload, ...(p.git ? { git: p.git } : {}), skipped: p.skipped, files: p.files, bytes: p.bytes };
 }
 
 export type SentFolder = { manifest: FolderManifest; packMs: number };

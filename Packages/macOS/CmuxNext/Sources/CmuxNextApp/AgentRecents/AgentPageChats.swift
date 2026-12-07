@@ -173,7 +173,7 @@ final class AgentPageChats {
         (tabs.pageChats.cloudStart, tabs.pageChats.cloudSendGesture) = (CloudStartChat.runner(tabs, services: services), CloudStartChat.sendGesture(tabs, services: services))
         tabs.pageChats.cloudSignIn = { [weak services] in await services?.cloud.auth.signInEndedOnCancel() ?? false }
         tabs.pageChats.cloudSignedIn = { [weak services] in services?.cloud.auth.isSignedIn ?? false }
-        CloudStartChat.wireSetup(services)
+        CloudStartChat.wireSetup(services); tabs.cloudMachines.defaultMachineSize = { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultMachineSize(in: $0.snapshot.root).rawValue } } // the size menu's Default tag
         tabs.pageChats.cloudSetup = services.cloud.setup
         tabs.pageChats.mayRecoverCloudConnection = { [weak services] tabID in
             guard let services, let (tab, _) = services.locateTab(tabID),
@@ -182,7 +182,7 @@ final class AgentPageChats {
             return await CloudMove.ownerAnswer(machine).vmKind == "owner" ? machine.machineID : nil
         }
         tabs.pageChats.cloudRepick = CloudStartChat.repickRunner(tabs, services: services)
-        tabs.pageChats.gitHub = .live(CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity)) { LinkRouter.shared.openGitHubConnect($0) }
+        tabs.pageChats.gitHub = .live(CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity), settings: services.settings) { LinkRouter.shared.openGitHubConnect($0) }
         let warmFolder: @MainActor (String) -> Void = { [weak services] folder in
             guard let services, !services.registry.disabledFeatures.contains(.cloud), services.cloud.mayCallCloud, services.cloud.isSignedIn,
                   !AgentPaneGitHubFolder.isRepository(folder),

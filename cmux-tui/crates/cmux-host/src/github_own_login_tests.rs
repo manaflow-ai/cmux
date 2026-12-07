@@ -1,50 +1,120 @@
 use super::*;
-use crate::github_cli::refused;
+use crate::github_cli::{gh_ask, refused};
 
 const TOKEN: &str = "gho_carried0000000000000000000000000000";
+const APP_TOKEN: &str = "ghs_app_token_000000000000000000000000";
 const PUSH: &str = "protocol=https\nhost=github.com\npath=octo/repo.git\n\n";
 
 fn app_never(_: &TokenAsk) -> Result<Minted, Refused> {
-    panic!("the App was asked although the carried login covers it")
+    panic!("the App was asked unexpectedly")
+}
+
+fn probe_never(_: &str) -> Reach {
+    panic!("the carried personal login was probed unexpectedly")
+}
+
+fn denied_with(reason: &str) -> Refused {
+    Refused { reason: Some(reason.to_owned()), ..refused("policy.denied", "denied") }
 }
 
 #[test]
-fn the_carried_login_answers_first_when_it_can_push() {
-    let mut probed = Vec::new();
-    let mut probe = |repo: &str| {
-        probed.push(repo.to_owned());
-        Reach::Write
-    };
+fn the_github_app_answers_first_even_when_a_carried_login_exists() {
+    let mut minted = |_: &TokenAsk| Ok(Minted { token: APP_TOKEN.to_owned() });
+    let mut probe = probe_never;
     let (out, note) = credential_get_own_first(
         PUSH,
         GitOp::Push,
         false,
         Some((TOKEN, &mut probe)),
-        &mut app_never,
+        &mut minted,
     );
-    assert_eq!(out, format!("username=x-access-token\npassword={TOKEN}\n"));
+    assert_eq!(out, format!("username=x-access-token\npassword={APP_TOKEN}\n"));
     assert_eq!(note, None);
-    assert_eq!(probed, ["octo/repo"]);
 }
 
 #[test]
-fn a_read_only_login_reads_but_a_push_goes_to_the_app() {
+fn team_policy_denials_never_fall_back_to_carried_login() {
+    let refusals = [
+        denied_with("repo_not_allowed"),
+        denied_with("workflows_not_allowed"),
+        denied_with("permissions_not_granted"),
+        denied_with("connection_other_owner"),
+        refused("policy.denied", "team policy denied"),
+        refused("auth.sso_required", "SSO required"),
+        refused("auth.forbidden", "forbidden"),
+    ];
+    for err in refusals {
+        assert!(!app_does_not_cover(&err), "must not fall back for {err:?}");
+        let mut refuse = |_: &TokenAsk| Err(err.clone());
+        let mut probe = probe_never;
+        let (out, note) = credential_get_own_first(
+            PUSH,
+            GitOp::Push,
+            false,
+            Some((TOKEN, &mut probe)),
+            &mut refuse,
+        );
+        assert_eq!(out, "", "team policy must win for {err:?}");
+        let note = note.unwrap();
+        assert!(!note.contains(TOKEN), "{note}");
+    }
+}
+
+#[test]
+fn falls_back_to_carried_login_when_app_does_not_cover_repo() {
+    let uncovered = [
+        refused("integration.not_found", "no GitHub connection"),
+        refused("github.not_connected", "not connected"),
+        denied_with("owner_not_connected"),
+        denied_with("repo_not_granted"),
+    ];
+    for err in uncovered {
+        assert!(app_does_not_cover(&err), "should fall back for {err:?}");
+        let mut probed = Vec::new();
+        let mut probe = |repo: &str| {
+            probed.push(repo.to_owned());
+            Reach::Write
+        };
+        let mut refuse = |_: &TokenAsk| Err(err.clone());
+        let (out, note) = credential_get_own_first(
+            PUSH,
+            GitOp::Push,
+            false,
+            Some((TOKEN, &mut probe)),
+            &mut refuse,
+        );
+        assert_eq!(out, format!("username=x-access-token\npassword={TOKEN}\n"));
+        assert_eq!(note, None);
+        assert_eq!(probed, ["octo/repo"]);
+    }
+}
+
+#[test]
+fn a_read_only_carried_login_covers_reads_but_not_pushes_on_fallback() {
+    let mut refuse = |_: &TokenAsk| Err(denied_with("owner_not_connected"));
     let mut probe = |_: &str| Reach::Read;
-    let (out, _) = credential_get_own_first(
+    let (out, note) = credential_get_own_first(
         PUSH,
         GitOp::Read,
         false,
         Some((TOKEN, &mut probe)),
-        &mut app_never,
+        &mut refuse,
     );
     assert!(out.contains(TOKEN));
+    assert_eq!(note, None);
+
     let mut probe = |_: &str| Reach::Read;
-    let mut minted = |_: &TokenAsk| Ok(Minted { token: "ghs_app".to_owned() });
-    let (out, note) =
-        credential_get_own_first(PUSH, GitOp::Push, false, Some((TOKEN, &mut probe)), &mut minted);
-    assert!(out.contains("ghs_app") && !out.contains(TOKEN));
+    let (out, note) = credential_get_own_first(
+        PUSH,
+        GitOp::Push,
+        false,
+        Some((TOKEN, &mut probe)),
+        &mut refuse,
+    );
+    assert_eq!(out, "");
     let note = note.unwrap();
     assert!(note.contains("can read octo/repo but not push"), "{note}");
+    assert!(note.contains("The cmux GitHub App:"), "{note}");
     assert!(!note.contains(TOKEN));
 }
 
@@ -59,6 +129,80 @@ fn when_neither_reaches_the_note_names_both() {
     assert!(note.starts_with("your GitHub login can't reach octo/repo."), "{note}");
     assert!(note.contains("The cmux GitHub App:"), "{note}");
     assert!(!note.contains(TOKEN));
+}
+
+#[test]
+fn gh_auto_uses_app_first_respects_policy_and_falls_back_when_uncovered() {
+    let write_asks = vec![gh_ask("octo/repo", true), gh_ask("octo/repo", false)];
+    let read_asks = vec![gh_ask("octo/repo", false)];
+
+    // App succeeds -> App token returned even when carried login exists (never probed).
+    let mut probe = probe_never;
+    let res = resolve_gh_auto_token(
+        "octo/repo",
+        false,
+        &write_asks,
+        Some((TOKEN, &mut probe)),
+        &mut |_| Ok(Minted { token: APP_TOKEN.to_owned() }),
+    );
+    assert_eq!(res, GhAutoToken::App { token: APP_TOKEN.to_owned(), note: None });
+
+    // Team policy denial -> carried login NEVER probed or used.
+    for err in [
+        denied_with("repo_not_allowed"),
+        denied_with("workflows_not_allowed"),
+        denied_with("permissions_not_granted"),
+        refused("auth.sso_required", "SSO required"),
+        refused("auth.forbidden", "forbidden"),
+    ] {
+        let mut probe = probe_never;
+        let res = resolve_gh_auto_token(
+            "octo/repo",
+            false,
+            &write_asks,
+            Some((TOKEN, &mut probe)),
+            &mut |_| Err(err.clone()),
+        );
+        assert!(matches!(res, GhAutoToken::Untokened { .. }), "policy must win for {err:?}: {res:?}");
+    }
+
+    // App does not cover repo -> carried login used when it reaches the repo.
+    for err in [
+        refused("integration.not_found", "no GitHub connection"),
+        denied_with("owner_not_connected"),
+        denied_with("repo_not_granted"),
+    ] {
+        let mut probe = |_: &str| Reach::Write;
+        let res = resolve_gh_auto_token(
+            "octo/repo",
+            false,
+            &write_asks,
+            Some((TOKEN, &mut probe)),
+            &mut |_| Err(err.clone()),
+        );
+        assert_eq!(res, GhAutoToken::Own { token: TOKEN.to_owned(), note: None });
+    }
+
+    // Read-only carried login on read command gets no warning; on write command gets a warning.
+    let mut probe = |_: &str| Reach::Read;
+    let res = resolve_gh_auto_token(
+        "octo/repo",
+        true,
+        &read_asks,
+        Some((TOKEN, &mut probe)),
+        &mut |_| Err(denied_with("owner_not_connected")),
+    );
+    assert_eq!(res, GhAutoToken::Own { token: TOKEN.to_owned(), note: None });
+
+    let mut probe = |_: &str| Reach::Read;
+    let res = resolve_gh_auto_token(
+        "octo/repo",
+        false,
+        &write_asks,
+        Some((TOKEN, &mut probe)),
+        &mut |_| Err(denied_with("owner_not_connected")),
+    );
+    assert!(matches!(res, GhAutoToken::Own { ref token, note: Some(_) } if token == TOKEN));
 }
 
 #[test]
