@@ -44,8 +44,8 @@ import Testing
             let shown = min(tv.clip.bounds.width, tv.scrollView.contentSize.width)
             let container = (field.textContainer?.size.width ?? 0) + 2 * field.textContainerInset.width
             // The container wraps the lines; AppKit rounds the text view's own frame to the zoomed window's pixels
-            // (under half a point at zoom 0.85), which moves no glyph.
-            guard abs(container - shown) > 0.01 || abs(field.frame.width - shown) > 1 else { return nil }
+            // (up to 1/zoom pt on a 1x display), which moves no glyph.
+            guard abs(container - shown) > 0.01 else { return nil }
             return "view \(field.frame.width) container \(container) shown \(shown)"
         }
 
@@ -164,7 +164,7 @@ import Testing
         typeChecked(b, Self.longWord, "after a drag in and out")
     }
 
-    /// A wrap width left behind (here: the container set narrower by hand, as a path that skipped `place` would leave
+    /// A wrap width left behind (here: the container set wider by hand, as a path that skipped `place` would leave
     /// it) is right again at the next key.
     @Test func aKeyRestoresAWrapWidthLeftBehind() async throws {
         let b = try await box(width: 900)
@@ -176,5 +176,19 @@ import Testing
         try #require(b.wrapWidthFault() != nil, "fixture: the container's width did not change")
         b.type("x")
         #expect(b.faults().isEmpty, "the next key left: \(b.faults())")
+    }
+
+    /// Keys on the same line in a zoomed chat place the field no more: the check at each key reads the wrap width,
+    /// which `place` sets exactly, not the text view's frame AppKit rounds to the window's pixels.
+    @Test(arguments: [0.5, 0.85, 1.0, 1.5])
+    func keysOnOneLinePlaceNothingInAZoomedChat(_ zoom: Double) async throws {
+        let b = try await box(width: 1100, zoom: CGFloat(zoom))
+        defer { b.rig.stop() }
+        b.type("a")
+        let places = b.compose.textView.fullPlaces
+        b.type("bcdefghij")
+        #expect(b.compose.textView.fullPlaces == places,
+                "zoom \(zoom): \(b.compose.textView.fullPlaces - places) places for 9 keys on one line")
+        #expect(b.faults().isEmpty, "zoom \(zoom): \(b.faults())")
     }
 }

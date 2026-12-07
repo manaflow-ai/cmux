@@ -740,6 +740,8 @@ final class ComposeTextView {
         placingWaitingWidth = false
     }
     private var placingWaitingWidth = false
+    /// cmux: how many times `place` sized and laid out the text (read by tests: a key on the same line places none).
+    private(set) var fullPlaces = 0
     func insertText(_ s: String) { view.insertText(s, replacementRange: view.selectedRange()) }
 
     /// cmux: the width the field shows its text in: the clip's, or the scroll view's content when AppKit rounded that
@@ -751,9 +753,9 @@ final class ComposeTextView {
     var wrapsAtShownWidth: Bool {
         let shown = shownWidth
         let container = view.textContainer.map { $0.size.width + 2 * view.textContainerInset.width } ?? shown
-        // The container wraps the lines; AppKit rounds the view's own frame to a zoomed window's pixels (under half a
-        // point at zoom 0.85), which moves no glyph and would otherwise place the field again at every key.
-        return abs(container - shown) < 0.01 && abs(view.frame.width - shown) < 1
+        // The container alone: it wraps the lines. AppKit rounds the view's own frame to a zoomed window's pixels (up to
+        // 1/zoom pt on a 1x display), which moves no glyph and would otherwise place the field again at every key.
+        return abs(container - shown) < 0.01
     }
 
     /// The clip at FRAME (host coordinates): the document is at least the clip's height, as wide
@@ -782,6 +784,7 @@ final class ComposeTextView {
         // display-link misses above the empty-window floor (cx-3cb resize-drops, rig A/B).
         if old != frame, deferWidth(to: frame) { return }
         widthWaiting = nil
+        fullPlaces += 1
         if FieldTextView.caretLog { FieldTextView.log("place \(frame) from \(clip.frame) view \(view.frame.size) container \(view.textContainer?.size.width ?? -1)") }
         defer { if FieldTextView.caretLog { FieldTextView.log("placed view \(view.frame.size) content \(scrollView.contentSize) container \(view.textContainer?.size.width ?? -1) clip \(scrollView.contentView.bounds)") } }
         clip.frame = frame
