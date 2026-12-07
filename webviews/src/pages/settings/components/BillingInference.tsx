@@ -10,6 +10,7 @@
 // this file has no plan's number, multiple, price or pack of its own.
 import { Fragment, useMemo, type ReactNode } from "react";
 import { intl } from "../../../ui/intl";
+import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
 import { useCardWindow, windowGap } from "../cardWindow";
 import type { AccountUsage, AccountUsageBar } from "../ops";

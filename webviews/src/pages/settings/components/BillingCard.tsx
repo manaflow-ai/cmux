@@ -11,6 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
 import { Disclosure } from "../../../ui/Disclosure";
+import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
 import { useStore } from "../context";
 import {

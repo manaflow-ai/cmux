@@ -272,3 +272,31 @@ test("Settings > Accounts mounts the Billing card", async () => {
   expect(card(page.container)).not.toBeNull();
   page.unmount();
 });
+
+test("Billing card loads Settings' paneStrings table and renders no raw cloudIncluded keys", async () => {
+  const { readFileSync } = await import("node:fs");
+  expect(readFileSync(new URL("./components/BillingCard.tsx", import.meta.url), "utf8")).toContain(
+    'import "../paneStrings"',
+  );
+  expect(readFileSync(new URL("./components/BillingInference.tsx", import.meta.url), "utf8")).toContain(
+    'import "../paneStrings"',
+  );
+  const subset = JSON.parse(readFileSync(new URL("./generated/pane-strings.json", import.meta.url), "utf8"));
+  const before = globalThis.__cmuxPaneStrings;
+  globalThis.__cmuxPaneStrings = subset;
+  try {
+    const page = await renderCard(<BillingCard />, {
+      setup: (provider) => void (provider.billing = structuredClone(mockBilling.twoBalances)),
+    });
+    const element = card(page.container)!;
+    await openDetails(element);
+    expect(element.textContent).toContain("Manage subscription");
+    expect(element.textContent).toContain("Model usage");
+    expect(element.textContent).toContain("Cloud machine time");
+    expect(element.textContent).toContain("Details");
+    expect(element.textContent).not.toContain("cloudIncluded.");
+    page.unmount();
+  } finally {
+    globalThis.__cmuxPaneStrings = before;
+  }
+});
