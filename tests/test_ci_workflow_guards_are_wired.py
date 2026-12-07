@@ -138,7 +138,7 @@ UNWIRED: set[str] = {
     "tests/test_install_axe_ci.py",
     # lane = "manual" in tests/test-execution.d/ci.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
     # 2026-11-18). It evaluates every PR- and merge-queue-reachable runs-on, runner input and env against the reserved
-    # cmux-gcp-nightly(-jit)-x64 labels. Run it by hand when a PR-triggered or reusable workflow's runner changes. Exit:
+    # cmux-need-xl and cmux-need-secret-nightly labels. Run it by hand when a PR-triggered or reusable workflow's runner changes. Exit:
     # as below.
     "tests/test_ci_nightly_labels_reserved.py",
     # lane = "manual" (kept manual under the 2026-10-23 no-new-CI rule, lifted 2026-11-18). It checks pool reads against
@@ -326,10 +326,10 @@ UNWIRED: set[str] = {
     # lane-branch push of cmux-tui artifacts skips before it takes a Blacksmith runner (#45997). Run it by hand after
     # changing cmux-tui-artifacts.yml's gate. Exit: as above.
     "tests/test_cmux_tui_superseded_gate.py",
-    # lane = "manual" (no new CI tests, CLAUDE.md). It checks that feat-cmux-next tree publishing is latest-wins:
-    # tree-preflight's shared feat push group and supersede-feat-runs cancelling only never-started older push runs
-    # (#48296). Run it by hand after changing either or scripts/ci/cmux_tui_feat_supersede.py. Exit: as above.
-    "tests/test_cmux_tui_feat_latest_wins.py",
+    # lane = "manual" (no new CI tests, CLAUDE.md). It checks that a feat-cmux-next tree build runs to completion
+    # and next-feat-build then builds the head current at that point (Leo, 2026-12-06). Run it by hand after changing
+    # tree-preflight's group, the coalesce calls, base-coalesce.yml's queue_dispatch or next-feat-build. Exit: as above.
+    "tests/test_cmux_tui_feat_run_to_completion.py",
     # lane = "manual" (kept manual under the 2026-10-23 no-new-CI rule, since lifted). It checks that every git fetch
     # and curl in nightly.yml's nightly- next-one job has its own bound and the ones that fail it retry (nightly run
     # 44232805509). Run it by hand after changing a fetch or download there. Exit: as above.
