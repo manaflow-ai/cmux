@@ -9112,7 +9112,8 @@ def ws_check_crash(section: list[str]) -> str | None:
 
 def ws_check_step(lines: list[str], end: int, step: str) -> dict:
     """{"tests", "lines", "failures" ({test: its failure text, unittest_failures'})} for red STEP, whose closing line
-    is LINES[END]; Refused when its output cannot be read."""
+    is LINES[END]: its group's lines, or the result line of ws-check's own groupless step (WS_CHECK_OWN_STEP); Refused
+    when its output cannot be read."""
     start = next((n for n in range(end - 1, -1, -1) if lines[n] in (f"##[group]{step}", f"::group::{step}")), None)
     code = WS_CHECK_STEP_EXIT.search(lines[end])
     if start is None and step.startswith(WS_CHECK_OWN_STEP) and code is not None:
