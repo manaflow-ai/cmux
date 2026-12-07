@@ -264,7 +264,7 @@ struct AgentPaneMenuLookTests {
             selection: nil,
             devTools: false,
             chatMenu: [find, .separator(), catalogPoint],
-            actions: .init(copy: { _ in }, retry: { _ in }, edit: { _ in }, open: { _ in }, fork: { _ in }, inspectElement: {}),
+            actions: .init(copy: { _ in }, fork: { _ in }, retry: { _ in }, edit: { _ in }, open: { _ in }, inspectElement: {}),
         )
         let titles = menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
         #expect(titles == ["Find in Chat…", "-", AgentPaneMenuStrings.pointAtElement])
