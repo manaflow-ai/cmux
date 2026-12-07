@@ -181,6 +181,10 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   never a pool thread, so the forced quit's last draft write runs with the pool full; CmuxHomeCore, shared with iOS),
   `cmux.chief.movedMarker` (the Chief home's `state/moved.json` vnode watch, utility, serial: event delivery only,
   it blocks on nothing; one re-arm per folder change; ChiefMovedMarkerAttachment)
+- Page tab titles: `cmux.page-tab-titles` (PageTabDocumentTitles, utility, serial: reads the first 16 KB of a
+  Markdown file a restored tab names, to name it for its title; it blocks only on that read of a regular file on
+  disk (never a pipe, a device or a cloud file not downloaded); one read per path at a time, the main thread only
+  queues it and takes the heading back on the main actor)
 - Remote and mobile: `com.cmuxterm.next.remote-localhost`, `com.cmuxterm.next.remote-localhost.peer-scan`, `com.cmuxterm.next.cloud-browser-proxy`,
   `com.cmuxterm.next.cloud-hub-loopback` (Open Desktop's SOCKS connections to the app's WireGuard hub),
   `cmux.cloud.machine-io.stdin` (one Worker machine exec or file call's request into the bundled cmux's stdin,

@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "c5f279ee3bf1e432c74e58694943730ecc2b9f608fcf8175500a1b22b1835129";
+inline constexpr std::string_view kProtocolIrSha256 = "7f6d9b6c0fae8f9423af1937831da6cf74843f587194c4165f9645e980746e77";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -6211,6 +6211,7 @@ struct ShutdownDaemonRequest {
     std::optional<bool> end_terminals{};
     std::optional<bool> force{};
     std::string generation{};
+    Field<std::string> hand_listener_to{};
     std::optional<bool> if_idle{};
     std::optional<bool> keep_layout{};
     std::uint32_t pid{};

@@ -16,6 +16,7 @@ import json
 import re
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -240,6 +241,29 @@ class SignerOrderTests(unittest.TestCase):
     def test_the_workflow_passes_the_variable_to_the_pick(self):
         text = (ROOT / ".github/workflows/nightly.yml").read_text()
         self.assertIn("NIGHTLY_NEXT_SIGNER_ORDER: ${{ vars.NIGHTLY_NEXT_SIGNER_ORDER }}", text)
+
+
+class ReservedHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_EXCLUDE: a reserved host is never picked and never hedges, even with signer runners online."""
+
+    def test_host_set_drops_malformed_names(self):
+        self.assertEqual(pick_mod.host_set(" spare-mac , ,Bad Name,ultra1"), frozenset({"spare-mac", "ultra1"}))
+        self.assertEqual(pick_mod.host_set(None), frozenset())
+
+    def test_a_reserved_host_is_never_picked_or_hedged(self):
+        runners = fleet(**{"spare_mac_glaeda": runner("spare-mac-glaeda")})
+        self.assertIn("spare-mac", pick_mod.signers(runners))
+        with mock.patch.object(pick_mod, "EXCLUDED", frozenset({"spare-mac"})):
+            self.assertNotIn("spare-mac", pick_mod.signers(runners))
+            host, pin, _ = pick_mod.pick(runners, [])
+            self.assertNotEqual(host, "spare-mac")
+            self.assertNotIn("spare-mac", pin)
+            other = next(h for h in pick_mod.signers(runners) if h != host)
+            self.assertNotEqual(pick_mod.hedge(runners, [], other)[0], "spare-mac")
+
+    def test_workflow_passes_the_variable(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("NIGHTLY_NEXT_SIGNER_EXCLUDE: ${{ vars.NIGHTLY_NEXT_SIGNER_EXCLUDE }}", text)
 
 
 class EvaluateTests(unittest.TestCase):
@@ -516,7 +540,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/nightly-next'", self.pick["if"])
         self.assertEqual(self.pick.get("permissions"), {"actions": "read", "contents": "read"})
         self.assertIn("pick-nightly-next-signer", self.one["needs"])
-        self.assertIn("vars.CI_NIGHTLY_MINI == ''", self.pick["if"])
+        # The pick's `if` no longer reads vars.CI_NIGHTLY_MINI (nightly.yml replaced it with `true`): the pick runs
+        # whether or not the mini variable is set.
+        self.assertNotIn("vars.CI_NIGHTLY_MINI", self.pick["if"])
         self.assertTrue(self.pick.get("continue-on-error"))
         self.assertLessEqual(int(self.pick.get("timeout-minutes", 99)), 5)
         self.assertIn("nightly_next_signer_pick.py", text)
@@ -527,6 +553,33 @@ class WorkflowTests(unittest.TestCase):
         for step in pick_mod.FINISH_STEPS:
             self.assertIn(step, names)
 
+
+
+class OverloadedHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_LOAD: a signer whose load is over its cores goes after every other one."""
+
+    def load(self, minutes_ago=5, **hosts):
+        generated = (NOW - dt.timedelta(minutes=minutes_ago)).isoformat().replace("+00:00", "Z")
+        return json.dumps({"generated_at": generated, "hosts": hosts})
+
+    def test_load_over_cores_is_overloaded(self):
+        raw = self.load(cmux15={"load1": 105, "cores": 30}, ultra1={"load1": 3, "cores": 30})
+        self.assertEqual(pick_mod.overloaded_hosts(raw, NOW), {"cmux15"})
+
+    def test_a_stale_or_malformed_reading_demotes_nothing(self):
+        for raw in (self.load(minutes_ago=31, cmux15={"load1": 105, "cores": 30}), "", "{", "[]",
+                    json.dumps({"hosts": {"cmux15": {"load1": 105, "cores": 30}}})):
+            with self.subTest(raw=raw):
+                self.assertEqual(pick_mod.overloaded_hosts(raw, NOW), frozenset())
+
+    def test_the_pick_takes_the_quiet_host_over_the_overloaded_one(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        host, _, why = pick_mod.pick(fleet(), [], {first})
+        self.assertEqual(host, second, why)
+
+    def test_the_workflow_passes_the_variable_to_the_pick(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("NIGHTLY_NEXT_SIGNER_LOAD: ${{ vars.NIGHTLY_NEXT_SIGNER_LOAD }}", text)
 
 if __name__ == "__main__":
     unittest.main()
