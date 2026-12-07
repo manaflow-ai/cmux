@@ -53,7 +53,7 @@ struct AgentTabOpeningPaneWorkspaceTests {
         } onChange: {
             MainActor.assumeIsolated {
                 let tab = screen.panes.lazy.flatMap(\.tabs).first { $0.agentSession?.session == session }
-                selection.revealTurn = tab.flatMap { tabs.pendingTurns[AgentTabKey(machine: machine, key: $0.id)] }
+                selection.revealTurn = tab.flatMap { tabs.pendingTurns[tabs.tabKey($0.id, machine: machine)] }
             }
         }
         let pending = try tabs.open(in: source.handle, of: services.daemon, session: session, split: .right, revealTurn: reveal)
