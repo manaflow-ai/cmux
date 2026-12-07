@@ -443,6 +443,10 @@ private final class Run {
         XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): Chief's composer\n\(app.debugDescription)")
         XCTAssertTrue(probe.waitForExistence(timeout: 10), "\(look): the keyboard pin probe")
         Thread.sleep(forTimeInterval: 2)
+        // The window, the composer and the probe as launched: on the iPhone Duo's outer display
+        // (466 pt wide) the composer was laid out above the window's top edge.
+        print("T58 NOTE \(look) | launched: window \(app.windows.firstMatch.frame) composer \(field.frame) "
+              + "hittable \(field.isHittable) probe \(probe.value as? String ?? "-")")
     }
 
     var keyboard: XCUIElement { app.keyboards.firstMatch }
