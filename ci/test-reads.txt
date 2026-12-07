@@ -219,6 +219,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionCatalog.xcstrings
 Packages/macOS/CmuxNext/Sources/CmuxNextActions/AppStoreActions.xcstrings
 Packages/macOS/CmuxNext/Sources/CmuxNextActions/HistoryActions.xcstrings
 Packages/macOS/CmuxNext/Sources/CmuxNextActions/RemoteActions.xcstrings
+Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPageProvider.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartChat+Machine.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Localizable.xcstrings
 Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift
@@ -393,6 +394,7 @@ release-notes/next/flags.json
 release-notes/next/highlights/sidebar-archive.md
 release-notes/next/kill-switches.json
 release-notes/next/retired-feed-announcements.json
+schemas/agent-bridge/contract.json
 schemas/defaults/cmux-next.json
 schemas/design-scale/design-scale.json
 schemas/motion-scale/motion-scale.json
