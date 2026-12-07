@@ -3492,7 +3492,7 @@ async fn dispatch_method(
                 if attach_shows(conn, &params) {
                     hub.wake_for(&s, super::trust_gate::for_web(conn.origin, &params), "click");
                     if person_asks(conn) {
-                        hub.release_session_hold_for_view(&s);
+                        hub.release_for_view(&s);
                     }
                 }
                 view::attach(
@@ -3653,7 +3653,7 @@ async fn dispatch_method(
             {
                 hub.wake_for(&session, super::trust_gate::for_web(conn.origin, &params), "click");
                 if person_asks(conn) {
-                    hub.release_session_hold_for_view(&session);
+                    hub.release_for_view(&session);
                 }
             }
             Ok(done)
@@ -3888,9 +3888,6 @@ async fn dispatch_method(
             let purge = params.get("purge").and_then(Value::as_bool).unwrap_or(false);
             // `ifIdle`: refused unless idle, checked under the turn lock (`stop_if_idle.rs`).
             let condition = crate::hub::stop_if_idle::StopCondition::from_params(&params)?;
-            // A conditional stop (the idle reaper's `--if-idle`) keeps a stopped chat's
-            // reopen-on-prompt, so a coordinator's later send still lands; any other stop holds.
-            let soft_stop = crate::hub::stop_if_idle::StopCondition::asked(&params);
             // Who asked, and the `reason`/`outcome` it gave (`close_why.rs`): recorded, never
             // refused.
             let why = crate::close_why::CloseWhy::from_params(conn.close_actor(&s.id), &params);
@@ -3899,11 +3896,7 @@ async fn dispatch_method(
             if purge && crate::hub::soft_delete::asks_grace(&params) {
                 return heap(|| hub.soft_delete(&s, condition, why)).await;
             }
-            heap(|| hub.stop_why(&s, purge, condition, why)).await?;
-            // A stopped chat stays stopped: held, so no notice reopens it (`hub/session_hold.rs`).
-            if !purge && !soft_stop {
-                hub.hold_stopped(&s).await;
-            }
+            heap(|| hub.stop_then_hold(&s, purge, condition, why, &params)).await?;
             Ok(json!({"sessionId": s.id, "purged": purge}))
         }
         // Hibernate an idle session now, or start a hibernated one's agent now (`hub/pause.rs`).

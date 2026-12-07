@@ -291,10 +291,29 @@ impl Hub {
         let _ = self.set_session_hold(session, true).await;
     }
 
+    /// `stop_why`, then holds the chat. A conditional stop (the idle reaper's `--if-idle`) keeps a
+    /// stopped chat's reopen-on-prompt, so a coordinator's later send still lands; any other stop
+    /// holds it (`hold_stopped`).
+    pub(crate) async fn stop_then_hold(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        purge: bool,
+        condition: stop_if_idle::StopCondition,
+        why: crate::close_why::CloseWhy,
+        params: &Value,
+    ) -> Result<(), RpcError> {
+        let soft = stop_if_idle::StopCondition::asked(params);
+        self.stop_why(session, purge, condition, why).await?;
+        if !purge && !soft {
+            self.hold_stopped(session).await;
+        }
+        Ok(())
+    }
+
     /// The person opened `session` in the app (an attach or view): an open chat's hold lifts, as
     /// with their prompt. A stopped one keeps it: reading a stopped chat is no ask to run it, and
     /// lifting it let the next notice reopen the chat. Their prompt still lifts it.
-    pub(crate) fn release_session_hold_for_view(self: &Arc<Self>, session: &Arc<Session>) {
+    pub(crate) fn release_for_view(self: &Arc<Self>, session: &Arc<Session>) {
         if session.status() == SessionStatus::Closed {
             return;
         }

@@ -339,7 +339,7 @@ async fn a_stopped_chat_stays_stopped() {
     hub.kill(&s, false).await.unwrap();
     hub.hold_stopped(&s).await;
     assert!(hub.session_held(&s));
-    hub.release_session_hold_for_view(&s);
+    hub.release_for_view(&s);
     assert!(hub.session_held(&s), "opening a stopped chat lifted its hold");
     // Refused while its close settles, or kept in the inbox once held: either way no turn.
     let receipt = hub.prompt_with(&s, text("merged"), "test", false, notice_opts("n-s")).await;
@@ -362,7 +362,7 @@ async fn a_stopped_chat_stays_stopped() {
 async fn opening_an_open_held_chat_releases_it() {
     let (hub, s) = chat().await;
     hub.set_session_hold(&s, true).await.unwrap();
-    hub.release_session_hold_for_view(&s);
+    hub.release_for_view(&s);
     assert!(!hub.session_held(&s));
 }
 
