@@ -734,6 +734,10 @@ pub const TERMINAL_STATE_CAPABILITY: &str = "terminal-state-v1";
 /// `window_record.list|put|delete`: one personal record per app window with
 /// a per-record revision (OWNERSHIP-PRINCIPLES single writer).
 pub const WINDOW_RECORDS_CAPABILITY: &str = "window-records-v1";
+/// `window_record.put {patch}` and `window_record.list {part}`: a window
+/// record's lists are parts, written and read one entry at a time
+/// (`state/window_record_patch.rs`).
+pub const WINDOW_RECORD_PATCH_CAPABILITY: &str = "window-record-patch-v1";
 /// `owner` on frontend browser records: the raw `new-frontend-browser-tab`
 /// and `update-frontend-browser-tab` field, `tab.update {owner}`, and the
 /// tab's `extra.owner` and raw `browser_owner`.

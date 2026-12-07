@@ -647,6 +647,20 @@ fn window_of_workspace(
     connection: &Connection,
     workspace_id: &str,
 ) -> anyhow::Result<Option<String>> {
+    // A record in parts lists its workspaces as rows, found by key.
+    let key = connection
+        .query_row(
+            "SELECT workspace_key FROM resource_workspaces WHERE public_id = ?1",
+            [workspace_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(key) = key
+        && let Some(window) = super::window_record_parts::window_listing(connection, &key)?
+    {
+        return Ok(Some(window));
+    }
     Ok(connection
         .query_row(
             "SELECT r.install_id || '/' || r.window_id
