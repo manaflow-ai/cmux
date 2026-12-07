@@ -163,6 +163,36 @@ async fn bounded_step<T>(
         .map_err(|_| timeout_error(budget, step, remaining))
 }
 
+/// `future`, a read of several requests that counts each one the daemon answered in
+/// `answered`: it ends as stalled when no request was answered for [`LS_STEP_DEADLINE`], or at
+/// the budget's end. A list of 1,500 chats is 16 requests, and its whole read had one step's
+/// bound: while 200 chats restarted, each request was answered in a few hundred milliseconds
+/// and `ls` said "the daemon is not answering" after 4 s (2026-12-06).
+async fn bounded_answering<T>(
+    budget: &ListBudget,
+    step: &str,
+    answered: &std::sync::atomic::AtomicU64,
+    future: impl Future<Output = T>,
+) -> Result<T> {
+    let count = || answered.load(std::sync::atomic::Ordering::Relaxed);
+    tokio::pin!(future);
+    loop {
+        let before = count();
+        let left = budget.deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return Err(timeout_error(budget, step, LS_TOTAL_DEADLINE));
+        }
+        match tokio::time::timeout(left.min(LS_STEP_DEADLINE), &mut future).await {
+            Ok(read) => return Ok(read),
+            // A whole step's bound with no request answered: one of them got no reply.
+            Err(_) if count() == before => {
+                return Err(timeout_error(budget, step, left.min(LS_STEP_DEADLINE)));
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 async fn bounded_total<T>(
     budget: &ListBudget,
     step: &str,
@@ -548,6 +578,7 @@ async fn scoped_output_with_budget(
                     && daemon_status.is_none_or(|st| r["status"].as_str() == Some(st))
                     && (!rows.local_only() || r["peer"].as_str().is_none())
             };
+            let answered = std::sync::atomic::AtomicU64::new(0);
             let form = list_read::Form {
                 view,
                 may_keep: &may_keep,
@@ -560,12 +591,13 @@ async fn scoped_output_with_budget(
                 }),
                 with_tools,
                 usage,
+                answered: Some(&answered),
             };
             let fetched = match budget {
                 Some(budget) => {
                     crate::cli::slow_notice::noted(
                         "the session list",
-                        bounded_step(budget, "read", source.read(form)),
+                        bounded_answering(budget, "read", &answered, source.read(form)),
                     )
                     .await??
                 }
@@ -587,7 +619,8 @@ async fn scoped_output_with_budget(
                 Some(budget) => {
                     crate::cli::slow_notice::noted(
                         "the session list",
-                        bounded_step(
+                        // Each page is a request with the step's bound (`fetch`).
+                        bounded_total(
                             budget,
                             "read",
                             ls_pages::read(params, cursor, plan, step, fetch),
@@ -854,6 +887,42 @@ mod timeout_tests {
         assert!(error.contains("joined-vm"));
         assert!(error.contains("hub/carrier"));
         assert!(error.contains("read step stalled after 15s"));
+    }
+
+    /// A read whose every request is answered within the step's bound runs past that bound: it
+    /// ends with the read. One that stops being answered ends a step's bound later.
+    #[tokio::test(start_paused = true)]
+    async fn a_read_that_is_answered_request_by_request_outlasts_one_steps_bound() {
+        let budget = ListBudget {
+            deadline: tokio::time::Instant::now() + LS_TOTAL_DEADLINE,
+            machine: "local".to_owned(),
+            route: LOCAL_ROUTE,
+        };
+        let answered = std::sync::atomic::AtomicU64::new(0);
+        // Sixteen requests of 600 ms: 9.6 s, more than two step bounds.
+        let read = async {
+            for _ in 0..16 {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                answered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            16
+        };
+        let from = tokio::time::Instant::now();
+        assert_eq!(bounded_answering(&budget, "read", &answered, read).await.unwrap(), 16);
+        assert!(from.elapsed() > LS_STEP_DEADLINE * 2);
+
+        // Two requests answered, then none: stalled a step's bound after the last.
+        let stuck = async {
+            for _ in 0..2 {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                answered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            std::future::pending::<()>().await
+        };
+        let from = tokio::time::Instant::now();
+        let error = bounded_answering(&budget, "read", &answered, stuck).await.unwrap_err();
+        assert!(error.to_string().contains("read step stalled after 4s"), "{error}");
+        assert!(from.elapsed() <= LS_STEP_DEADLINE * 2, "it ends within two step bounds");
     }
 
     /// A send relay listing that never answers ends at the far budget, well before the total,
