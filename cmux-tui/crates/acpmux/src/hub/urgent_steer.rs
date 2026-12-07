@@ -12,6 +12,16 @@
 //! at most. Stop condition: the steer was read or answered, the turn ended or changed, or the
 //! agent went. Cleanup: the hub's scope owns the task, so it ends with the hub; it holds only
 //! the session, which the hub holds anyway.
+//!
+//! Never while a tool call of the turn runs ([`waits_for_tool`]): Claude Code reads a steer at its
+//! next tool boundary, so the call's end delivers it anyway, and a stop there cuts the call and
+//! reaches the agent as "[Request interrupted by user for tool use]" with "The user doesn't want
+//! to proceed ... STOP", which it reads as the person stopping it. Leo, 2026-12-07: "why do we keep
+//! getting those interruptiosn still. get rid of them". On one Mac, 35 of the 45 turns cut in the
+//! 24 h to 2026-12-07 02:00Z were this stop (a `repo_publish` at 2026-12-06 05:20:00Z, cut 120 s
+//! after a blocker notice was queued, then held for "your go-ahead" for 20 hours). A round that finds a call running logs `steer_unread_deferred` and looks
+//! again after [`UNREAD_AFTER`]; only a step with no call in flight (a model request that hangs,
+//! the case this module was made for) is stopped.
 
 use super::*;
 use std::time::Duration;
@@ -30,6 +40,16 @@ pub(super) fn carries_blocker(provenance: Option<&Value>) -> bool {
         .and_then(|p| p.get("threads"))
         .and_then(Value::as_array)
         .is_some_and(|threads| threads.iter().any(|t| t["blocker"] == true))
+}
+
+/// Whether the stop for an unread blocker's steer waits: a tool call of the turn is in flight
+/// (`transfer_out.rs` `tool_runs`, the boundary a move waits for too). One that only waits on the
+/// person's permission answer has not started, so the step may stop then.
+pub(super) fn waits_for_tool(
+    doing: &super::activity::TurnActivity,
+    pending: &[(String, Value)],
+) -> bool {
+    super::transfer_out::tool_runs(doing, pending)
 }
 
 impl Hub {
@@ -55,6 +75,16 @@ impl Hub {
                 let same_turn = session.turn().is_some_and(|t| t.turn_id == turn_id);
                 if !waiting || !same_turn {
                     return;
+                }
+                if session.turn().is_some_and(|t| waits_for_tool(&t.doing, &session.pending_permissions())) {
+                    // The call's end is the boundary the steer is read at (module docs).
+                    hub.append(
+                        &session,
+                        "mux",
+                        "steer_unread_deferred",
+                        json!({"promptId": prompt_id, "turnId": turn_id, "step": step, "why": "tool_in_flight"}),
+                    );
+                    continue;
                 }
                 let child = session.child.lock().await.clone();
                 let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone())) else {
