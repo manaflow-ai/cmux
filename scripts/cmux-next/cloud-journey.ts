@@ -859,6 +859,23 @@ export async function teamAccessToken(apiOrigin: string, install: { id: string; 
   return tok.body.access_token as string;
 }
 
+/** The challenge fields for an install token. A team is part of the challenge, not only the API header. */
+export function installChallengeParams(user: string, install: string, team?: string): Record<string, string> {
+  return { user, install, ...(team ? { team } : {}) };
+}
+
+/** The scoped mint, when its team is the team the journey's machines are made in (API_TEAM, the --team the main Api
+ *  sends); else none. Without --team the machine is made in the account's default team, and a shared-team token reads
+ *  it as cloud.machine.not_found (journey-production after cmux#73656, runs 47719151382 and 47720091478). */
+export function scopedInstallForMachines<S extends { team: string }>(scoped: S | undefined, apiTeam: string | undefined): S | undefined {
+  return scoped && apiTeam && scoped.team === apiTeam ? scoped : undefined;
+}
+
+/** Keep the shared-team install token and its expiry when the scoped mint succeeds. */
+export function activeInstallToken<T extends { token: string; expiresAt: number; team?: string }>(install: T, scoped?: { token: string; expiresAt: number; team: string }): T {
+  return scoped ? { ...install, ...scoped } : install;
+}
+
 export class Api {
   bearer = "";
   /** An install token lives ACCESS_TOKEN_TTL_SECONDS (600 s, backend/apps/api/src/auth.ts): a journey that holds one
@@ -5150,6 +5167,41 @@ export function stubSettingsKeepDetail(stdout: string, port: string): { ok: bool
 }
 
 /**
+ * The image's managed Claude route (web/scripts/cmux-vm-image/bake.ts agentModelRouteFiles): wherever the machine's
+ * coderouter edge alias resolves, the one-shot cmux-agent-model-route unit copies it to
+ * /etc/claude-code/managed-settings.json when the clone binds, and Claude applies it over settings.json, so a stub
+ * chat went to CodeRouter. Prod journey run 46594030523 (2026-12-01 07:44Z, a cold-created machine): "the reply does
+ * not carry the stub's read ...: I'm on Earth.; the stub logged 0 turn requests; ... managed settings base URL host:
+ * coderouter.cmux.internal". With the stub on the machine, the stub is the model route: the unit's pass is run first
+ * (a no-op once it ran; it cannot copy the route back later), then the managed base URL is pointed at the stub as root
+ * (sudo -n). The placeholder apiKeyHelper stays: the stub takes any key. `managed` is the path (tests).
+ */
+export function stubManagedRouteProgram(port: string, managed = "/etc/claude-code/managed-settings.json", root = "sudo -n "): string {
+  const want = `http://127.0.0.1:${port}`;
+  const read = `python3 -I -c 'import json,sys; print((json.load(open(sys.argv[1])).get("env") or {}).get("ANTHROPIC_BASE_URL") or "")' ${shq(managed)} 2>/dev/null`;
+  return (
+    `${root}systemctl start ${shq("cmux-agent-model-route.service")} >/dev/null 2>&1; ` +
+    `[ -e ${shq(managed)} ] || { echo "@@managed-none"; exit 0; }; ` +
+    `b=$(${read}); ` +
+    `if [ -z "$b" ]; then echo "@@managed-none"; elif [ "$b" = ${shq(want)} ]; then echo "@@managed-stub"; else ` +
+    `h=$(printf '%s' "$b" | sed -E 's#^[a-z]+://##; s#/.*##'); ` +
+    `${root}python3 -I -c 'import json,os,sys; p,u=sys.argv[1],sys.argv[2]; s=json.load(open(p)); s.setdefault("env",{})["ANTHROPIC_BASE_URL"]=u; t=p+".journey"; open(t,"w").write(json.dumps(s,indent=2)+"\\n"); os.chmod(t,0o644); os.replace(t,p)' ${shq(managed)} ${shq(want)} 2>/dev/null; ` +
+    `if [ "$(${read})" = ${shq(want)} ]; then echo "@@managed-pointed $h"; else echo "@@managed-stuck $h"; fi; fi`
+  );
+}
+
+/** stubManagedRouteProgram's output as a step detail; null when the machine has no managed base URL (nothing to say). */
+export function stubManagedRouteDetail(stdout: string, port: string): { ok: boolean; detail: string | null } {
+  if (stdout.includes("@@managed-none")) return { ok: true, detail: null };
+  if (stdout.includes("@@managed-stub")) return { ok: true, detail: `managed settings already name the stub at 127.0.0.1:${port}` };
+  const pointed = /@@managed-pointed (\S*)/.exec(stdout);
+  if (pointed) return { ok: true, detail: `managed settings routed Claude to ${pointed[1]} (the image's edge route, above settings.json); pointed them at the stub at 127.0.0.1:${port}` };
+  const stuck = /@@managed-stuck (\S*)/.exec(stdout);
+  if (stuck) return { ok: false, detail: `managed settings route Claude to ${stuck[1]}, above settings.json's stub, and pointing them at the stub failed (sudo -n refused, or the file did not take the write)` };
+  return { ok: false, detail: `the managed settings check did not run: ${stdout.trim().slice(-200)}` };
+}
+
+/**
  * --model stub, Codex: the Python program (argv: the stub's port, then config.toml, by default the work user's) that
  * points Codex at the stub. A model provider on the stub's /v1 that uses the ChatGPT sign-in, and:
  * - model "stub-model": a catalog model (the default) gets Code Mode, one JavaScript exec tool sent as an
@@ -7621,11 +7673,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     );
     const scopedTeam = found.team;
     const via = team ? "--team" : "user.teams.list (which heals the team before the mint)";
+    let scopedInstall: { token: string; expiresAt: number; team: string } | undefined;
     if (!scopedTeam && !found.why) J.skip("team-scoped install token", "the account has no shared team (pass --team to name one)");
     else if (!scopedTeam) await J.step("team-scoped install token", async () => { throw new Error(found.why); }).catch(() => undefined);
     else await J.step("team-scoped install token", async () => {
       const userId = user.id ?? user.user?.id;
-      const ch = await http("POST", `${backend.api}/v1/auth/challenge`, { user: userId, install: install.id, team: scopedTeam }, {});
+      const ch = await http("POST", `${backend.api}/v1/auth/challenge`, installChallengeParams(userId, install.id, scopedTeam), {});
       if (ch.status !== 200) throw new Error(`challenge HTTP ${ch.status} ${short(ch.body)}`);
       const t0 = Date.now();
       // 25 s: the app's own limit on this request.
@@ -7634,13 +7687,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       if (tok.status !== 200 || typeof tok.body.access_token !== "string") throw new Error(`token HTTP ${tok.status} after ${ms} ms ${short(tok.body.error ?? tok.body)}`);
       J.secrets.push(tok.body.access_token);
       if (tok.body.team !== scopedTeam) throw new Error(`token names team ${tok.body.team}, asked for ${scopedTeam}`);
+      scopedInstall = { token: tok.body.access_token as string, expiresAt: expiresAtMs(Number(tok.body.expires_at)), team: scopedTeam };
       return { value: null, detail: `team ${scopedTeam} via ${via}, minted in ${ms} ms` };
     }).catch(() => undefined);
-    const installApi = new Api(backend.api, team);
-    installApi.bearer = install.token;
-    installApi.expiresAt = expiresAtMs(install.expiresAt);
+    const activeInstall = activeInstallToken(install, scopedInstallForMachines(scopedInstall, api.team));
+    const installApi = new Api(backend.api, activeInstall.team ?? team);
+    installApi.bearer = activeInstall.token;
+    installApi.expiresAt = expiresAtMs(activeInstall.expiresAt);
     installApi.remint = async () => {
-      const ch = await http("POST", `${backend.api}/v1/auth/challenge`, { user: install.user, install: install.id }, {});
+      const ch = await http("POST", `${backend.api}/v1/auth/challenge`, installChallengeParams(install.user, install.id, installApi.team), {});
       if (ch.status !== 200) throw new Error(`install token re-mint: challenge HTTP ${ch.status} ${short(ch.body)}`);
       const tok = await http("POST", `${backend.api}/v1/auth/token`, { user: install.user, install: install.id, nonce: ch.body.nonce, signature: await sign(install.key, `${ch.body.message_prefix}${ch.body.nonce}`) }, {});
       if (tok.status !== 200 || typeof tok.body.access_token !== "string") throw new Error(`install token re-mint: token HTTP ${tok.status} ${short(tok.body)}`);
@@ -7729,7 +7784,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (!Number.isInteger(n) || n < 1 || n > 10) throw new Error("--start-bench must be 1..10");
         if (!cmux) throw new Error("--start-bench needs --cmux PATH for the warm the app sends (the spare path)");
         return await J.step("start bench", async () => {
-          const samples = await runStartBench({ api, journey: J, backend: backend.name, tag, n, cmux, install, account, accountTeam, stack, login: claudeLogin, outDir, privateRowsPath: process.env.PRECLAIM_PRIVATE_ROWS });
+          const samples = await runStartBench({ api, journey: J, backend: backend.name, tag, n, cmux, install: activeInstall, account, accountTeam, stack, login: claudeLogin, outDir, privateRowsPath: process.env.PRECLAIM_PRIVATE_ROWS });
           const failed = samples.filter((s) => !s.ok).length;
           return { value: 0, detail: `${samples.length} starts, ${failed} failed; table in start-bench.md` };
         });
@@ -7749,7 +7804,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           backend,
           api,
           cmux: cmux!,
-          install,
+          install: activeInstall,
           account,
           login: claudeLogin,
           claims: preclaimClaims,
@@ -7849,9 +7904,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           preclaimStateDir = mkdtempSync(path.join(tmpdir(), "cmux-preclaim-login-"));
           const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
           const account = `${String(user?.id ?? user?.user?.id ?? "")}/${team ?? String(user?.personal_team ?? user?.team ?? "")}`;
-          const wireTeam = team ?? install.team ?? (String(user?.personal_team ?? user?.team ?? "") || api.team);
+          const wireTeam = team ?? activeInstall.team ?? (String(user?.personal_team ?? user?.team ?? "") || api.team);
           const { prepared: got, wait } = await waitForReadySpare(() => warmSpareOnly({
-            api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token, request: { platform, account }, wireTeam, readyBudgetMs: 120_000,
+            api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: activeInstall.token, request: { platform, account }, wireTeam, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}${wait.misses ? `; misses: ${wait.misses}` : ""}` : "";
           J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : `warm-spare named no spare${got.warmMiss ? ` (${got.warmMiss})` : ""}`) + waited + preclaimPhasesText(got.phases) });
@@ -7864,19 +7919,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         try {
           if (!validLogin(provider, login)) throw new Error(provider === "codex" ? "the Codex login is not a ChatGPT sign-in (auth.json with tokens)" : "CLAUDE_CODE_OAUTH_TOKEN is not a `claude setup-token` login");
           preclaimStateDir = mkdtempSync(path.join(tmpdir(), "cmux-preclaim-login-"));
-          const scopeTeam = team ?? install.team ?? String(user?.personal_team ?? user?.team ?? "");
+          const scopeTeam = team ?? activeInstall.team ?? String(user?.personal_team ?? user?.team ?? "");
           // The platform the app sends a warm to: client-config's platform_origin, as the burst does. The API host
           // forwards no /v1/machines/reservations and answers an empty 404, so every production run from 11-18 to 11-20
           // skipped this step and measured a cold create.
           const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
-          const scope = { platform, team: scopeTeam, install: install.id, credential: createHash("sha256").update(login).digest("hex") };
+          const scope = { platform, team: scopeTeam, install: activeInstall.id, credential: createHash("sha256").update(login).digest("hex") };
           const account = `${String(user?.id ?? user?.user?.id ?? "")}/${team ?? String(user?.personal_team ?? user?.team ?? "")}`;
           // --spare-wait: the app warms when it opens, long before a person's first chat; one warm 2 s before create
           // finds an empty pool every time (11-22 06:50Z: "warm-spare named no spare"). So warm and wait, bounded, before
           // create, outside the create -> first text window, as the burst does.
           const wireTeam = scopeTeam || api.team;
           const { prepared: got, wait } = await waitForReadySpare(() => prepareSpareLogin({
-            api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token,
+            api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: activeInstall.token,
             request: { platform, account, scope, currentScope: scope }, wireTeam,
             programs: loginPrograms(readFileSync(INSTALLER_SWIFT, "utf8"), provider, Boolean(team)), login, provider,
             ownerScope: team ? "owner or team" : "owner", index: 0, journey: J, readyBudgetMs: 120_000,
@@ -7941,9 +7996,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       await J.step(MEMORY_PUSH_STEP, async () => {
         const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
         const { home, record } = memoryDeviceHome(memoryCodeword);
-        const f = await memoryFollow(platform, install.token);
+        const f = await memoryFollow(platform, activeInstall.token);
         if (!f.ok) throw new Error(scrub(f.detail, J.secrets));
-        const r = memoryPush(cmux!, platform, install.token, home, record);
+        const r = memoryPush(cmux!, platform, activeInstall.token, home, record);
         if (!r.ok) throw new Error(scrub(r.detail, J.secrets));
         return { value: null, detail: `${f.detail}; ${r.detail} at ${platform} (user CLAUDE.md, codeword ${memoryCodeword})` };
       }).catch(() => undefined);
@@ -8257,9 +8312,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         await J.step(FIRST_RUN_FORK_STEP, async () => {
           // The team the machine was made in (the create's own), not the account's shared team: a token for another
           // team answers the fork 404 machine.not_found (staging, 2026-11-29).
-          const forkTeam = api.team ?? install.team;
+          const forkTeam = api.team ?? activeInstall.team;
           const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
-          const token = await teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
+          const token = await teamAccessToken(backend.api, activeInstall, activeInstall.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
           // The parent must hold logins for the fork's reading to mean anything: today's agent VM has none of its own
           // (G1), so placeholder login files go on it first and its own machine-auth must name them.
           const parentExec = directExec(api, created.id, J);
@@ -8425,8 +8480,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           // personal team), not the account's shared team: run 46623829893 forked in the shared team (scopedTeam) while
           // the machine lived in the personal team, so every case got 404 machine.not_found and cmux-platform's
           // adopt-on-miss logged why=missing (log read run 46648064116).
-          const forkTeam = api.team ?? install.team ?? (String(user?.personal_team ?? user?.team ?? "") || undefined);
-          const forkToken = () => teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
+          const forkTeam = api.team ?? activeInstall.team ?? (String(user?.personal_team ?? user?.team ?? "") || undefined);
+          const forkToken = () => teamAccessToken(backend.api, activeInstall, activeInstall.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
           const rows: ReturnType<typeof parseRows> = [];
           for (const name of cases) {
             // A token fresh for each case (it lives 600 s; the fork backend reads it once per run).
@@ -8733,7 +8788,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       await J.step("cmux inference setup (gateway machine)", async () => {
         const dir = mkdtempSync(path.join(tmpdir(), "cmux-gw-"));
         const tokenFile = path.join(dir, "token");
-        writeFileSync(tokenFile, install.token, { mode: 0o600 });
+        writeFileSync(tokenFile, activeInstall.token, { mode: 0o600 });
         try {
           const args = ["inference", "setup", "--machine", created.id, "--gateway-machine", g.id, "--upstream", upstream, "--path", "gateway", "--api", backend.api, "--token-file", tokenFile];
           if (team) args.push("--team", team);
@@ -8753,7 +8808,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const dir = mkdtempSync(path.join(tmpdir(), "cmux-gw-local-"));
         localGatewayDir = dir;
         const tokenFile = path.join(dir, "token");
-        writeFileSync(tokenFile, install.token, { mode: 0o600 });
+        writeFileSync(tokenFile, activeInstall.token, { mode: 0o600 });
         const log = path.join(dir, "gateway.log");
         const args = ["inference", "gateway", "--api", backend.api, "--upstream", gatewayUpstream, "--token-file", tokenFile];
         if (team) args.push("--team", team);
@@ -8773,7 +8828,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       await J.step("cmux inference setup (this computer's gateway)", async () => {
         const dir = mkdtempSync(path.join(tmpdir(), "cmux-gw-"));
         const tokenFile = path.join(dir, "token");
-        writeFileSync(tokenFile, install.token, { mode: 0o600 });
+        writeFileSync(tokenFile, activeInstall.token, { mode: 0o600 });
         try {
           const args = ["inference", "setup", "--machine", created.id, "--path", "gateway", "--api", backend.api, "--token-file", tokenFile];
           if (team) args.push("--team", team);
@@ -8829,6 +8884,31 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         J.record({ step, status: "skip", ms: Date.now() - t0, detail: `pool read failed: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
       }
     };
+    // The model stub stands in for the model; the app takes no such step. Its set-up and its queued retry answers ran
+    // in line after the login, 9 to 14 s between login_ready and session_start in prod journeys (run 47607970464:
+    // 7.5 s and 3.7 s). Claude's starts it beside the login now; "stub base URL kept" still runs after both, so a
+    // settings.json the login install rewrote is pointed back before the start.
+    const stubWanted = Boolean(modelStub && provider && !only.has("chat") && stubOn !== created.id);
+    const stubSetUp = async () => {
+      await J.step("model stub on the machine", async () => {
+        const port = await setUpModelStub(created.id, exec);
+        stubPort = port;
+        return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
+      });
+      if (stubPort && provider === "claude" && stubRetries) {
+        await J.step("stub retry answers queued (429, 529)", async () => {
+          const r = await exec(stubFaultsProgram(stubPort!));
+          const n = /@@faults (\d+)/.exec(r.stdout)?.[1];
+          if (!n) throw new Error(`the stub took no faults: ${(/@@nofaults (.*)/.exec(r.stdout)?.[1] ?? r.stdout.slice(-200)) || r.stderr.slice(-200)}`);
+          stubRetriesQueued = true;
+          return { value: null, detail: `${n} faults queued: the first turn answers 429 rate_limit_error, then 529 overloaded_error, then the script` };
+        });
+      }
+    };
+    // Codex keeps the order: its stub set-up writes config.toml, which "Codex names the stub's model" edits after it.
+    const stubEarly = stubWanted && provider === "claude" ? stubSetUp() : null;
+    // Awaited before session_start; a throw is kept for that await, not left unhandled while the login runs.
+    stubEarly?.catch(() => {});
     /** The copy path's launcher check, started once the login is installed; the start waits for it. */
     let loginSeen: Promise<unknown> | null = null;
     J.firstText.mark("login");
@@ -8838,7 +8918,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       J.skip(loginStep, !provider ? `agent ${agent}` : "--skip");
     } else if (!login) {
       J.skip(loginStep, stubNoLogin ? "--stub-login none: no login of the person's; the agent takes the machine's own route (team mode)" : provider === "codex" ? "no CODEX_AUTH_JSON: the reply needs the person's Codex login on the machine" : claudeTeam ? "team mode: every login slot is spent, so none is copied; the agent takes the team's model route" : "no CLAUDE_CODE_OAUTH_TOKEN: the reply needs the person's Claude login on the machine");
-    } else if (loginPathAfterClaim({ receipt: Boolean(prepared?.spare === created.id && preclaimLoginCmux && preclaimStateDir && await spareLoginReceipt(preclaimLoginCmux, api, preclaimStateDir, install.token, prepared!, created.id)), launchCredential, launchOnMiss }) === "receipt") {
+    } else if (loginPathAfterClaim({ receipt: Boolean(prepared?.spare === created.id && preclaimLoginCmux && preclaimStateDir && await spareLoginReceipt(preclaimLoginCmux, api, preclaimStateDir, activeInstall.token, prepared!, created.id)), launchCredential, launchOnMiss }) === "receipt") {
       // The claim handed out the spare whose login was copied on spare.ready, and its receipt says installed. The app
       // reads that receipt from its own ledger (spare_warm.rs login_receipt, no machine call) and starts the agent;
       // it runs no launcher check on the machine. So the journey's check that the launcher sees the login (one
@@ -8951,22 +9031,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return { value: null, detail: 'model = "stub-model"; model_provider stays "cmux" (the edge, the placeholder key)' };
       });
     }
-    if (modelStub && provider && !only.has("chat") && stubOn !== created.id) {
-      await J.step("model stub on the machine", async () => {
-        const port = await setUpModelStub(created.id, exec);
-        stubPort = port;
-        return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
-      });
-      if (stubPort && provider === "claude" && stubRetries) {
-        await J.step("stub retry answers queued (429, 529)", async () => {
-          const r = await exec(stubFaultsProgram(stubPort!));
-          const n = /@@faults (\d+)/.exec(r.stdout)?.[1];
-          if (!n) throw new Error(`the stub took no faults: ${(/@@nofaults (.*)/.exec(r.stdout)?.[1] ?? r.stdout.slice(-200)) || r.stderr.slice(-200)}`);
-          stubRetriesQueued = true;
-          return { value: null, detail: `${n} faults queued: the first turn answers 429 rate_limit_error, then 529 overloaded_error, then the script` };
-        });
-      }
-    }
+    if (stubEarly) await stubEarly;
+    else if (stubWanted) await stubSetUp();
     if (modelStub && provider === "claude" && !only.has("chat") && stubPort) {
       // Incident hosted#1677: on a warm spare whose daemon restarted, settings.json lost the stub's base URL between
       // the stub step and the start, and every reply was a 401 from the machine's own route. Point it back first.
@@ -8977,7 +9043,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const r = await execNonEmpty(exec, stubSettingsKeepProgram(port, !login));
         const kept = stubSettingsKeepDetail(r.stdout, port);
         if (!kept.ok) throw new Error(`${kept.detail}${r.stdout.trim() ? "" : `; ${execAnswerDetail(r)}`}`);
-        return { value: null, detail: kept.detail };
+        const managed = stubManagedRouteDetail((await execNonEmpty(exec, stubManagedRouteProgram(port))).stdout, port);
+        if (!managed.ok) throw new Error(`${kept.detail}; ${managed.detail}`);
+        return { value: null, detail: managed.detail ? `${kept.detail}; ${managed.detail}` : kept.detail };
       });
     }
     let session = `journey-${tag}`;
@@ -9574,7 +9642,25 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
       await scrollProbe();
       if (autocloudTui) {
-        await J.step("autocloud TUI chat (cmux-autocloud --machine)", async () => ({ value: null, detail: autocloudTuiChat(autocloudTui, cmux, api, created.id, agent, modelStub ? null : "pong") }));
+        // A team with no model gateway has no Claude for a chat machine to reach (a chat machine holds no login, and
+        // no model is called in CI): the Cloud service answers auth.signed_out. That is a skip with its reason, not a
+        // failed journey; any other failure still fails the step.
+        const tuiName = "autocloud TUI chat (cmux-autocloud --machine)"
+        const tui: { detail: string; err?: undefined } | { err: Error; detail?: undefined } = (() => {
+          try {
+            return { detail: autocloudTuiChat(autocloudTui, cmux, api, created.id, agent, modelStub ? null : "pong") }
+          } catch (e) {
+            return { err: e as Error }
+          }
+        })()
+        if (tui.err && /auth\.signed_out/.test(tui.err.message)) {
+          J.skip(tuiName, "the team has no model gateway (auth.signed_out), so a chat machine has no Claude to reach; run it with a modelStub or after `cmux inference setup`")
+        } else {
+          await J.step(tuiName, async () => {
+            if (tui.err) throw tui.err
+            return { value: null, detail: tui.detail }
+          })
+        }
       }
     } else {
       // Without a cmux binary (the production journeys) the dial cannot run; its platform half still can: the
@@ -9681,9 +9767,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const routeToken = async () => {
           if (routeMinted && Date.now() - routeMinted.at < 5 * 60_000) return routeMinted.token;
           const userId = user.id ?? user.user?.id;
-          const ch = await http("POST", `${backend.api}/v1/auth/challenge`, { user: userId, install: install.id, ...(api.team ? { team: api.team } : {}) }, {});
+          const ch = await http("POST", `${backend.api}/v1/auth/challenge`, installChallengeParams(userId, activeInstall.id, api.team), {});
           if (ch.status !== 200) throw new Error(`resume route token: challenge HTTP ${ch.status} ${short(ch.body)}`);
-          const tok = await http("POST", `${backend.api}/v1/auth/token`, { user: userId, install: install.id, nonce: ch.body.nonce, signature: await sign(install.key, `${ch.body.message_prefix}${ch.body.nonce}`) }, {}, 25_000);
+          const tok = await http("POST", `${backend.api}/v1/auth/token`, { user: userId, install: activeInstall.id, nonce: ch.body.nonce, signature: await sign(activeInstall.key, `${ch.body.message_prefix}${ch.body.nonce}`) }, {}, 25_000);
           if (tok.status !== 200 || typeof tok.body.access_token !== "string") throw new Error(`resume route token: HTTP ${tok.status} ${short(tok.body.error ?? tok.body)}`);
           J.secrets.push(tok.body.access_token);
           routeMinted = { token: tok.body.access_token, at: Date.now() };

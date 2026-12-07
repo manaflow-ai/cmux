@@ -28,6 +28,7 @@ extension TabStripView {
             grabY: local.y,
             lastMoveX: contentX
         )
+        drag?.haptics.update(TabDragSlot(index: index, group: displayed[index].groupID)) // the lift's slot: quiet
         self.press = nil
         setHovered(nil)
         hoverCards.dismiss(.action)
@@ -79,6 +80,7 @@ extension TabStripView {
         if moved { drag.lastMoveX = contentX }
         drag.currentIndex = index
         drag.targetGroup = group
+        drag.haptics.update(TabDragSlot(index: index, group: group))
         self.drag = drag
         if moved {
             relayout(animated: !reduceMotion)

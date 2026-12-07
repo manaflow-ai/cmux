@@ -54,6 +54,7 @@ jobs:
       contents: write # refs/golden/compile
       statuses: write # nightly-golden/compile
       issues: write # the nightly-fail-fast issue
+      actions: write # cmux-tui-tree-request.yml for this commit's tree (below)
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
@@ -77,11 +78,53 @@ jobs:
           SDKROOT="$(env -u SDKROOT xcrun --sdk macosx --show-sdk-path)" || SDKROOT=""
           [ -d "$SDKROOT" ] || { echo "::error title=No macOS SDK::xcrun named no macOS SDK for DEVELOPER_DIR=${DEVELOPER_DIR:-unset}"; exit 1; }
           echo "SDKROOT=$SDKROOT" | tee -a "$GITHUB_ENV"
+      # This job's gh calls (the statuses, refs/golden/compile, the alert, the tree request) go out as the cmux-bot
+      # App, with github.token as the fallback (scripts/ci/gh_app_token.sh, as nightly-next-tick.yml does).
+      # github.token is one actor for every workflow in the repo, and on 2026-12-06 it was rate limited for whole
+      # runs: run 47715765101 compiled bf0633202456 green in 10 min, then "Record the verdict" waited its full
+      # 20 min and failed ("nightly golden verdict lost"), and run 47721526294 (337137cf1980) did the same. Neither
+      # commit got nightly-golden/compile=success, so the tick saw no golden commit and NIGHTLY stayed 4 h behind.
+      # The job's own permissions below, and no more. A failed mint leaves every call on github.token, as before.
+      - name: Mint the cmux-bot token for this job's gh calls
+        id: cmux-bot-token
+        if: vars.CMUX_BOT_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-contents: write
+          permission-statuses: write
+          permission-issues: write
+          permission-actions: write
+      - name: Send this job's gh calls as the cmux-bot App, github.token as the fallback
+        if: steps.cmux-bot-token.outputs.token != ''
+        continue-on-error: true
+        env:
+          GH_APP_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/gh_app_token.sh --install
       - name: Pending status
         run: gh api "repos/$GITHUB_REPOSITORY/statuses/$BUILD_SHA" -f state=pending -f context=nightly-golden/compile -f description="Release compile running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null || true
       - name: Release compile (the nightly's Xcode, defines and settings)
         id: compile
         run: bash scripts/ci/nightly-golden-compile.sh "$RUNNER_TEMP/golden-compile.log"
+      # Measurement for reuse: per-file digests of this unsigned product, which the nightly's own fresh Release
+      # build of the same commit compares with its own (scripts/ci/nightly-steps/shadow-compare-golden.sh).
+      - name: Digest the unsigned product (shadow comparison input)
+        if: steps.compile.outcome == 'success'
+        continue-on-error: true
+        run: python3 -I scripts/ci/release_product_manifest.py write "${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}/Build/Products/Release/cmux.app" "$RUNNER_TEMP/golden-release-manifest.json" --sha "$BUILD_SHA" --recipe nightly-golden-compile
+      - name: Upload the product digests
+        if: steps.compile.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: golden-release-manifest
+          path: ${{ runner.temp }}/golden-release-manifest.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Record the verdict and alert on a failure
         # Only a run from feat-cmux-next records: a dispatch from a PR branch (proof of a fix to this workflow before
         # it merges) must not create refs/golden/compile at a commit feat-cmux-next never descends from.
@@ -89,6 +132,17 @@ jobs:
         env:
           RESULT: ${{ steps.compile.outcome }}
         run: python3 -I scripts/ci/nightly_golden.py record --sha "$BUILD_SHA" --result "$RESULT" --log "$RUNNER_TEMP/golden-compile.log"
+      # The tick promotes a commit only with both its cmux-tui tree published and this compile green
+      # (request-nightly-next.sh). Both workflows keep one run and one pending and a newer push replaces the pending
+      # one, so on a busy branch they settled on different commits and no commit got both: nightly-next stayed at
+      # 5e1a0f8d from 2026-12-06 10:03Z while 168 commits waited (162 refused, 154 for their tree). So a green commit
+      # asks for its own tree through cmux-tui-tree-request.yml, which re-runs the commit's ended push run. While that
+      # run is still active the request starts nothing, so each tick asks again until the commit is promoted
+      # (scripts/cmux-next/ask-golden-tree.sh).
+      - name: Ask for the green commit's cmux-tui tree
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' }}
+        continue-on-error: true
+        run: gh workflow run cmux-tui-tree-request.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$BUILD_SHA"
 
       # CI v2 warm affinity (cmuxterm-hq sched/warm.go, RFD 0106): this Mac's asker reports the marker, and the
       # controller prefers the Mac whose kept golden tree is nearest the next job's commit (12 s at most).

@@ -60,6 +60,12 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "file",
+        "Palette-only (Lawrence 2026-12-07): Screen Sharing is found only with Shift-Cmd-P, its key and \
+         the CLI; PaletteOnlyActions.swift hides every menu row of it",
+        &["macScreen.open"],
+    ),
+    (
         "edit",
         "Edit keeps the standard responder-chain rows: as menu key equivalents these would claim keys \
          terminal keybinds and panels expect",
@@ -231,17 +237,22 @@ fn every_main_menu_placement_is_shown_or_palette_only_by_reason() {
     );
 }
 
-/// Screen Sharing is a File row beside Connect to Machine… and Add Device….
+/// Screen Sharing is palette-only (Lawrence 2026-12-07): no File row, though the catalog still places
+/// it in File, and `PaletteOnlyActions` names it so no other menu shows it either.
 #[test]
-fn screen_sharing_is_in_file_beside_the_device_rows() {
+fn screen_sharing_is_palette_only() {
     let file = compact_rows(&main_menu_swift()).remove("file").expect("a File menu");
-    let at = |id: &str| {
-        file.iter()
-            .position(|row| row == id)
-            .unwrap_or_else(|| panic!("{id} not in File: {file:?}"))
-    };
-    let screen = at("macScreen.open");
-    assert_eq!(at("remote.connect"), screen + 1, "{file:?}");
-    assert_eq!(at("device.add"), screen + 2, "{file:?}");
+    assert!(!file.iter().any(|row| row == "macScreen.open"), "{file:?}");
+    assert!(file.iter().any(|row| row == "remote.connect"), "{file:?}");
     assert_eq!(cmux_action_catalog::find("macScreen.open").and_then(|a| a.main_menu), Some("file"));
+    // affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextActions/PaletteOnlyActions.swift
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let rule = std::fs::read_to_string(
+        root.join("Packages/macOS/CmuxNext/Sources/CmuxNextActions/PaletteOnlyActions.swift"),
+    )
+    .expect("PaletteOnlyActions.swift");
+    assert!(
+        rule.contains("ids: Set<ActionID> = [\"macScreen.open\"]"),
+        "PaletteOnlyActions lists Screen Sharing"
+    );
 }

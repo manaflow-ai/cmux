@@ -36,7 +36,7 @@ if [[ ! -s "$out/startup_loop.json" ]]; then
   /usr/bin/python3 -I - "$out/startup_loop.json" "$rc" <<'PY'
 import json, sys, datetime, socket
 json.dump({"schema": "dev-loop-ceiling/loop/v1", "loop": "startup_loop", "commit": None, "host": socket.gethostname(),
-           "measured_at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "target": None,
+           "measured_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "target": None,
            "error": "run.py exited %s before writing its json" % sys.argv[2], "rounds": [], "floors_ms": {}, "graph": {},
            "notes": []}, open(sys.argv[1], "w"), indent=1)
 PY

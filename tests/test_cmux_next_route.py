@@ -149,6 +149,7 @@ NATIVE_SCRIPT_SEEDS = (
     "scripts/strip-release-bundle.sh", "scripts/write-app-symbol-map.py", "scripts/thin-app-bundle.sh",
     "scripts/sign-cmux-bundle.sh", "scripts/sign-cmux-bundle-helpers.sh",
 )
+_GLOB_LITERAL = re.compile(r"""["']([A-Za-z0-9_@-]{5,}[A-Za-z0-9_.@-]*\*[A-Za-z0-9_.@*-]*\.[a-z]{2,6})["']""")
 _PATH_TOKEN = re.compile(r"[A-Za-z0-9_.@-]*(?:/[A-Za-z0-9_.@-]+)+|[A-Za-z0-9_-]+\.[A-Za-z]{2,6}\b|\b[A-Z][A-Z_]+[A-Z]\b")
 # Comments, docstrings and messages name files they do not read.
 _NOT_A_READ = re.compile(r"^\s*(#|//|\"\"\")|\b(echo|printf|print|warn|die|fail|log)\b[ (]")
@@ -215,6 +216,12 @@ def native_script_reads() -> dict[str, set[str]]:
         text = (ROOT / script).read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines() if project else [line for line in text.splitlines() if not _NOT_A_READ.search(line)]
         for line in lines:
+            if not project:
+                # A glob literal (`directory.glob("swift-exports-*.bin")`) reads every file it matches beside the script.
+                for pattern in _GLOB_LITERAL.findall(line):
+                    for match in (ROOT / script).parent.rglob(pattern):
+                        if match.is_file() and (rel := match.relative_to(ROOT).as_posix()) != script:
+                            reads.setdefault(rel, set()).add(script)
             for token in _PATH_TOKEN.findall(line):
                 if not project and f"({token})" in line:
                     continue  # a citation in a message: "... (plans/cmux-next/crash-elimination.md)"
@@ -686,8 +693,6 @@ class PullRequestTiers(unittest.TestCase):
             # Push tier only (#54763): no pull request starts them.
             "fast-tier": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
             "fast-tier-fleet": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
-            # The Mac fallback of the push-only fleet fast tier: it runs only after that job reports unavailable.
-            "fast-tier-fleet-mac": "needs.fast-tier-fleet.outputs.verdict == 'unavailable'",
             "swift-canary": "github.event_name != 'pull_request'",
             "swift-canary-fleet": "github.event_name != 'pull_request'",
             "daemon-test": "needs.path_route.outputs.tree_state == 'ready'",
@@ -700,7 +705,6 @@ class PullRequestTiers(unittest.TestCase):
             "cmux-scheme-compile": "contains(needs.path_route.outputs.labels, ',dev-build,')",
             # Push only.
             "release-compile-fast": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
-            "fast-tier-rerun-placement": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
         }
         consumers = sorted(name for name, job in jobs.items() if "macos-placement" in job.get("needs", []))
         self.assertEqual(consumers, sorted(gate), "a new macos-placement consumer: name its route in the clause")
@@ -2338,12 +2342,12 @@ class HotAwareWorkflows(unittest.TestCase):
         guards = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
         self.assertNotIn("hot-route", guards["jobs"])
         # The job's eligibility and coalescing are covered in test_ci_tooling_steps.
-        # A fork runs on hosted Linux. An internal change runs on the owned Linux pool.
+        # A fork runs on hosted Linux. An internal change runs on the owned Linux pool (or the overflow label the repository variable names).
         self.assertEqual(
             guards["jobs"]["tooling-tests"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
             "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
-            "github.repository && 'ubuntu-24.04' || 'cmux-linux' }}",
+            "github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
         )
 
     # fleet-test-compile.yml: the plan step.
