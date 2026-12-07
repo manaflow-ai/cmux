@@ -4806,7 +4806,7 @@ jobs:
           retention-days: 3
 
   # The DMG wait, on a shared runner: the VM legs start once this run's DMG is handed over, so no VM host is held while
-  # the build still signs (run 47727630581: four legs sat 1h43 in await-artifact on cmux27, cmux25 and ultra2 with no
+  # the build still signs (run 47727630581: four legs sat 1h43 in await-artifact on their VM hosts with no
   # VM running). Its name starts with "macos-matrix-nightly ", so `due` and `await-job` count it while it runs.
   macos-matrix-dmg:
     name: macos-matrix-nightly dmg wait
