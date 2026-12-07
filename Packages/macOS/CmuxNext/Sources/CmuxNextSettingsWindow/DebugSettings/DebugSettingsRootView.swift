@@ -39,6 +39,8 @@ struct DebugSettingsRootView: View {
             }
             .scrollIndicators(.automatic)
             .scrollBounceBehavior(.basedOnSize)
+            // The bottom keeps its drawn fade; the top is the system's edge under the bar.
+            .scrollEdgeFade(.bottom)
             .scrollTopBar {
                 DebugSettingsToolbar(model: model)
                     .padding(.horizontal, Metrics.space6 + Metrics.space4)
@@ -99,7 +101,7 @@ private struct DebugSettingsToolbar: View {
 
 /// A bar over a SwiftUI scroll view whose top edge is the system's own scroll edge effect: on
 /// macOS 26 the bar is the scroll view's `safeAreaBar`, so the content scrolls under it into the
-/// soft edge AppKit draws under a toolbar; nothing is masked or painted by hand (Aziz, 2026-12-05,
+/// soft edge AppKit draws under a toolbar; nothing at the top is masked or painted by hand (Aziz, 2026-12-05,
 /// scripts/cmux-next/check-native-scroll-edges.py). Before macOS 26 there is no scroll edge effect,
 /// so the bar sits above the scroll view and the content stops at its edge.
 private struct ScrollTopBar<Bar: View>: ViewModifier {
@@ -109,7 +111,7 @@ private struct ScrollTopBar<Bar: View>: ViewModifier {
         if #available(macOS 26, *) {
             content
                 .safeAreaBar(edge: .top, spacing: 0) { bar() }
-                .scrollEdgeEffectStyle(.soft, for: .vertical)
+                .scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 bar()

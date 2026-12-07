@@ -74,6 +74,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private(set) var coverView: UIView?
     /// The key row, the composer and the Jump to bottom row (tests).
     var dockView: UIView { bottomStack }
+    /// 24 pt fade above the composer card, shown only while rows are scrolled
+    /// under it, so the row the card's edge cuts reads as "more below" (R2-6).
+    private let bottomFade = GradientView()
     /// The last frame, held over the surface while a resize's mirror reset
     /// and replay are drawn, so the page never shows a black frame (R2-3).
     private var freezeView: UIView?
@@ -422,6 +425,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         overrideUserInterfaceStyle = theme.interfaceStyle
         bottomBacking.backgroundColor = base
         tuiBelowCover.backgroundColor = base
+        bottomFade.gradient.colors = [base.withAlphaComponent(0).cgColor, base.cgColor]
     }
 
     override func viewDidLoad() {
@@ -549,13 +553,18 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         bottomBacking.isUserInteractionEnabled = false
         bottomBacking.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomBacking)
+        let base = terminalBackground
+        bottomFade.gradient.colors = [base.withAlphaComponent(0).cgColor, base.cgColor]
+        bottomFade.isUserInteractionEnabled = false
+        bottomFade.alpha = 0
+        bottomFade.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bottomFade)
         view.addSubview(bottomStack)
         #if DEBUG
         // UI tests read every page's dock as it is laid out (`-cmux-dock-probe`, TerminalTabDockUITests).
         TerminalDockProbe.register(self)
         #endif
-        // The bottom soft edge follows the composer like a system toolbar: shown only while rows are
-        // scrolled under the card, so the row its edge cuts reads as "more below" (R2-6).
+        // The bottom soft edge follows the composer like a system toolbar.
         let edge = UIScrollEdgeElementContainerInteraction()
         edge.scrollView = scrollView
         edge.edge = .bottom
@@ -643,6 +652,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
             bottomBacking.topAnchor.constraint(equalTo: bottomStack.topAnchor),
+            bottomFade.bottomAnchor.constraint(equalTo: bottomStack.topAnchor),
+            bottomFade.heightAnchor.constraint(equalToConstant: 24),
+            bottomFade.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomFade.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bottomBacking.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bottomBacking.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bottomBacking.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -925,7 +938,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 settingOffset = true
                 scrollView.contentOffset.y = y
                 settingOffset = false
-                updateBottomEdge()
+                updateBottomFade()
             }
             awaitFrame(ticks: 6)
             updateViewport(visibleMinY: target)
@@ -940,7 +953,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             settingOffset = false
         }
         updateViewport(visibleMinY: scrollView.contentOffset.y)
-        updateBottomEdge()
+        updateBottomFade()
         #if DEBUG
         logPin()
         #endif
@@ -2327,11 +2340,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
     }
 
-    /// Shows the bottom scroll edge while rows are scrolled under the composer.
-    private func updateBottomEdge() {
+    /// Shows the bottom fade while rows are scrolled under the composer.
+    private func updateBottomFade() {
         // Only when rows are really under the composer (following rests on
         // the bottom, whatever the insets did mid-animation).
         let under = !model.isTUI && !following && scrollView.contentOffset.y < maxOffsetY - 1
+        let alpha: CGFloat = under ? 1 : 0
+        if bottomFade.alpha != alpha { bottomFade.alpha = alpha }
         // The soft scroll edge blurs what is under the composer. At the
         // bottom the last row rests on the card and nothing is under it: no
         // edge effect over the last row (user report 2026-10-14).
@@ -2814,7 +2829,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                         self.settingOffset = true
                         self.scrollView.contentOffset.y = y
                         self.settingOffset = false
-                        self.updateBottomEdge()
+                        self.updateBottomFade()
                     }
                 }
                 if self.followFallbackTicks % 6 == 0 {
@@ -3021,7 +3036,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let stepStart = CACurrentMediaTime()
         defer { scrollMeter.step(start: stepStart, end: CACurrentMediaTime(), active: scroll.isInteracting) }
         #endif
-        updateBottomEdge()
+        updateBottomFade()
         guard !model.isTUI else { return }
         // The letterbox note moves with the rows above it (O(1), no text built).
         positionHostGridNote()
@@ -4091,6 +4106,12 @@ final class DisplayLinkProxy: NSObject {
         guard owner != nil else { return link.invalidate() }
         action()
     }
+}
+
+/// A view whose layer is a gradient.
+final class GradientView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    var gradient: CAGradientLayer { layer as! CAGradientLayer }
 }
 
 /// Where the Mac's grid note goes (`TerminalViewController.applyHostGridNote`).

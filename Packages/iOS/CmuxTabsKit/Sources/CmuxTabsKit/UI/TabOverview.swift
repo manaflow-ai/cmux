@@ -34,16 +34,21 @@ struct ScaledContent<Content: View>: View {
 /// tells the scroll view where its edge effect goes; the grid's controls are drawn above it.
 struct EdgeBand: View {
     var height: CGFloat
+    /// The top band carries the stand-in element (`EdgeBandElement`); the bottom one stays empty, as
+    /// before (its edge is `BottomEdgeFade`, Aziz 2026-12-06: only the top edge changes).
+    var element = true
     var body: some View {
-        EdgeBandElement().frame(height: max(0, height)).allowsHitTesting(false).accessibilityHidden(true)
+        Group {
+            if element { EdgeBandElement() } else { Color.clear }
+        }
+        .frame(height: max(0, height)).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
 /// The grid's fade into the bottom bar: clear `lead` points above the bar's band, then the
 /// grid's own background, three quarters at the bar's controls and whole at the screen's edge.
-/// Drawn by hand: iOS 27.2 draws no bottom scroll edge for this band, with or without a stand-in
-/// element in it (`EdgeBandElement`; TabGridEdgesUITests measured the cards sharp under the bar,
-/// 2026-12-06), and the bar's glass controls cannot sit in it. Listed in
+/// Drawn by hand, as before (Aziz, 2026-12-06: "i only care about the scroll edge effect from the
+/// top"; iOS 27.2 also draws no bottom scroll edge for this band). Listed in
 /// `scripts/cmux-next/native-scroll-edges-baseline.tsv` with this reason.
 struct BottomEdgeFade: View {
     static let lead: CGFloat = 24
@@ -62,10 +67,9 @@ struct BottomEdgeFade: View {
 
 /// The bar's stand-in element: a label that draws nothing, spanning the band. UIKit shapes a scroll
 /// edge effect to the elements in its container ("labels, images, glass views, and controls",
-/// UIScrollEdgeElementContainerInteraction.h), and iOS 27.2 drew no bottom edge at all for a bar with
-/// none in it; the bar's own glass controls cannot sit in it (they would scale and blur with the grid).
-/// So the band carries this element and the edge is the system's (`TopBarEdgeShelf` does the same in
-/// UIKit), with no fade drawn by hand (Aziz, 2026-12-05).
+/// UIScrollEdgeElementContainerInteraction.h); the bar's own glass controls cannot sit in it (they
+/// would scale and blur with the grid). So the top band carries this element and its edge is the
+/// system's (`TopBarEdgeShelf` does the same in UIKit), with no fade drawn by hand (Aziz, 2026-12-05).
 private struct EdgeBandElement: UIViewRepresentable {
     func makeUIView(context: Context) -> UILabel {
         let label = UILabel()
@@ -313,10 +317,10 @@ struct TabOverview<Source: TabsDataSource>: View {
             // the bottom bar, and soften there instead of staying sharp to the screen's edge
             // (Aziz, 2026-12-05: "The safari grid is affected by top and bottom boundaries"; a
             // drawn band stopped at the top row and the bottom bar had none). The bars are the
-            // bands the controls sit in, holding only a stand-in element (`EdgeBand`): the controls
-            // are drawn above the grid. At the top the system's soft scroll edge does it.
+            // bands the controls sit in, the top one holding only a stand-in element (`EdgeBand`): the
+            // controls are drawn above the grid. At the top the system's soft scroll edge does it.
             .safeAreaBar(edge: .top, spacing: 0) { EdgeBand(height: edges.top) }
-            .safeAreaBar(edge: .bottom, spacing: 0) { EdgeBand(height: edges.bottom) }
+            .safeAreaBar(edge: .bottom, spacing: 0) { EdgeBand(height: edges.bottom, element: false) }
             .scrollEdgeEffectStyle(.soft, for: .vertical)
             .ignoresSafeArea()
             // At the bottom the grid fades into its own background under the controls

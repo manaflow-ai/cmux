@@ -74,7 +74,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// terminal's composer. Without it the rows showed sharp in the strip under the stack, and the
     /// stack looked like it floated over the chat (I25, 2026-12-04).
     ///
-    /// Drawn by hand: iOS 27.2 has no system bottom edge for this stack. The stack is SwiftUI in its
+    /// Drawn by hand, as before (Aziz, 2026-12-06: only the top edge is the system's); iOS 27.2 also
+    /// has no system bottom edge for this stack. The stack is SwiftUI in its
     /// own host (640 pt tall), so its glass cannot be the edge's container (an edge shaped to that
     /// host covered 722 pt of a 17 Pro), and a container here draws no edge for a stand-in element:
     /// an empty label, a clear label with text and an empty button drew none (rows stayed sharp under
