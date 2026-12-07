@@ -155,7 +155,7 @@ final class SidebarBridge {
         guard let windowState = state else { return }
         // Decorations go on after the feed: the pass names rows by stub (no title yet), and a patched row is undecorated.
         let feed = rowFeed, customization = services.sidebarCustomization, faces = faceBuffers, decor = SidebarDecorationCache()
-        feed.onChange = { [weak self] changed in
+        feed.draws(in: container.sidebarView); feed.onChange = { [weak self] changed in
             let decorations = customization.rowDecorations
             self?.rows.patch(changed.map { $0.decorated(by: decorations) })
         }

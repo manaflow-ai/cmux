@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextSignposts
 
 /// Where each workspace row sits in a window's sections, so a row content
@@ -125,7 +126,13 @@ extension SidebarListView {
         // provisional rows swap in place, as on any reload (`SidebarView.animatesReload`).
         // A changed height leaves the shown layout behind the model until that reload: no insert splices onto it. The
         // reload moves the rows below the changed ones (`spliceHeights`), laying out none (cmuxterm-hq#13493).
-        if SidebarPerfCounters.timed({ patchRowsNow(patched) }) { spliceBase = nil; showModelChange(animates: !model.sections.contains(where: \.hasProvisionalRows)) }
+        guard SidebarPerfCounters.timed({ patchRowsNow(patched) }) else { return }
+        spliceBase = nil
+        let animates = !model.sections.contains(where: \.hasProvisionalRows)
+        // A patch the list asked for while it draws (`SidebarRowDemand`) lays out after that drawing, in the same frame:
+        // a reload inside an apply or a scroll's realization would replace the layout they walk.
+        guard !rowDemand.isAsking else { return MainRunLoopBlock.perform { [weak self] in _ = self?.showModelChange(animates: animates) } }
+        showModelChange(animates: animates)
     }
 
     /// Patches each row in place; true when one row's height changed.

@@ -174,8 +174,11 @@ public final class SidebarRowFeed {
     private var staleListings: Set<WorkspaceID> = []
     private var listingCheckScheduled = false
     private let listingFlips = SidebarListingFlips()
-    private var dirty = SidebarDirtyRows()
-    private var flushScheduled = false
+    var dirty = SidebarDirtyRows()
+    var flushScheduled = false
+    /// The rows the list draws now and the rows they count (`SidebarRowFeed+Window`); whether a flush left rows waiting.
+    public var window: (@MainActor () -> [WorkspaceID])?
+    var behind = false
     private var pass: UInt64 = 0
     /// The by-value inputs of the last pass, and whether a pass since the last `fill` changed them.
     private var inputs: AnyHashable?
@@ -189,7 +192,7 @@ public final class SidebarRowFeed {
     /// the frame has one commit (a main-actor task ran them between frames, a second commit that
     /// delayed the next frame's scroll update: scroll hitches with ticking rows, perf round 2).
     public typealias Schedule = (@escaping @MainActor @Sendable () -> Void) -> Void
-    private let schedule: Schedule
+    let schedule: Schedule
     /// Whether a workspace no pass names now may list here again (the app: this window still owns it), so its row
     /// and its listing stay parked. False forgets them: a closed workspace, one moved to another window.
     private let keeps: @MainActor (WorkspaceID) -> Bool
@@ -508,11 +511,8 @@ public final class SidebarRowFeed {
         schedule { [weak self] in self?.flush() }
     }
 
-    private func flush() {
-        guard !dirty.isEmpty else { return flushScheduled = false }
-        let ids = dirty.take(Self.flushRowBudget) // the oldest rows; the rest map in the next frame's flush
-        flushScheduled = !dirty.isEmpty
-        if flushScheduled { schedule { [weak self] in self?.flush() } }
+    func flush(_ asked: [WorkspaceID]? = nil) {
+        guard let ids = takeDue(asked) else { return } // the window's rows and the oldest others; the rest wait a frame
         var changed: [SidebarWorkspace] = []
         let runsBefore = SidebarPerfCounters.count(.rowBatchRuns)
         defer { SidebarPerfCounters.raise(.flushSyncCallsMax, to: SidebarPerfCounters.count(.rowBatchRuns) - runsBefore) }

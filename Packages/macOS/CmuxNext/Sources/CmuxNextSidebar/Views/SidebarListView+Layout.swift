@@ -215,7 +215,7 @@ extension SidebarListViewComponents {
         let wasStuck = stuckHeader
         stuckHeader = findStuckHeader(in: layout)
         defer { endStuckPass(from: wasStuck) }
-        let realize = realizationRect()
+        let realize = realizationRect(); askForRows(of: layout, in: realize) // a row that waits in the feed maps before it draws
         var targets: [(SidebarRowView, NSRect)] = []
         var appearing: [(SidebarRowView, NSRect)] = []
         var keep = Set<SidebarRowKey>()
@@ -302,7 +302,7 @@ extension SidebarListViewComponents {
             listWork.laidOut(framesComputed)
         }
         for index in drawnRowIndices(of: layout, in: realize, reopened: reopened) {
-            let row = layout.rows[index]
+            let row = shownSlot(index, of: layout)
             let target = drawnFrame(for: row)
             framesComputed += 1
             if reopened.contains(row.key) { rowViews.removeValue(forKey: row.key)?.removeFromSuperview() }
@@ -496,8 +496,8 @@ extension SidebarListViewComponents {
         view.isSelected = selectedRowKey == row.key
         switch (row.key, view) {
         case let (.workspace(id), view as WorkspaceRowView):
-            guard let ws = workspaces[id] else { return }
-            view.configure(ws, row: row, badgeStyle: model.rowBadgeStyle)
+            guard let (ws, slot) = currentRow(id, row) else { return }
+            view.configure(ws, row: slot, badgeStyle: model.rowBadgeStyle)
             paintSecondaryFills(view, id)
             view.isDropTarget = external?.proposal == .intoWorkspace(id) || drag?.target == .ontoWorkspace(id) || standsForDropGroup(row)
             // A group drawn as its one row draws its header's keyboard focus ring (`SidebarGroupKeys`).
@@ -515,7 +515,7 @@ extension SidebarListViewComponents {
             if springsRows, animated { view.springShow(content, width: bounds.width) } else { view.show(content, width: bounds.width, animated: animated) }
         case let (.group(id), view as GroupHeaderRowView):
             // The model's own group when the cache (rebuilt on reload) lags it: a held drag shows the live sections.
-            guard var group = groups[id] ?? model.group(id) else { return }
+            guard var group = currentGroup(id) else { return }
             // `sidebar.showColors` off: the header draws as a group with no color; its stored color stays.
             if !model.showsColors { group.tint = .none } else if let drawn = drawnTints[id] { group.tint = drawn }
             var details = model.groupHeaderDetails
@@ -633,7 +633,7 @@ extension SidebarListViewComponents {
     /// the same with 1,000 workspaces as with 40; a new row takes a parked
     /// view of its kind instead of a new one (no animation runs here).
     func realizeVisibleRows() {
-        guard !isShiftingViewport else { return }
+        guard !isShiftingViewport else { return }; askForRows(of: displayed, in: realizationRect())
         withRowGeometry { realizeVisibleRowsNow() }
     }
     private func realizeVisibleRowsNow() {
