@@ -42,8 +42,8 @@ extension PaneContentView {
         }
     }
 
-    /// Puts `image` (still showing) over the page, which shows before the window drew it and drew its empty document (`AgentPaneView.whenPageShowsOverPicture`); under a New Tab key's picture, which stays on top (`AgentPaneNewTabFrame.cover`).
-    func raiseLaunchImage(ifShowing image: NSView) { if launchImageView === image, image.superview === contentHost { contentHost.addSubview(image, positioned: contentHost.keyCover?.superview === contentHost ? .below : .above, relativeTo: contentHost.keyCover?.superview === contentHost ? contentHost.keyCover : nil) } }
+    /// Puts `image` (still showing) over the page, which shows before the window drew it and drew its empty document (`AgentPaneView.whenPageShowsOverPicture`).
+    func raiseLaunchImage(ifShowing image: NSView) { if launchImageView === image, image.superview === contentHost { contentHost.addSubview(image, positioned: .above, relativeTo: nil) } }
 
     /// A page's delayed reveal removes only the frame it stood behind. Another tab may have
     /// installed its own frame in this pane while that page was still loading.

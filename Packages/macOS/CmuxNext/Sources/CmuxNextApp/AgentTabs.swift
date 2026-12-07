@@ -542,11 +542,11 @@ final class AgentTabStore {
     /// carried by that tab's own session daemon (``remoteHost``); nil when it cannot be (the
     /// pane then shows the "runs on" notice).
     func view(for key: String, machine: String? = nil, known: (record: AgentSessionRef, store: DaemonStore)? = nil, leaving: PaneController? = nil) -> AgentPaneView? { // known: a tab no store lists (a reserved Cmd-N page); leaving: the pane that shows the tab now, and leaves another tab for it (`idlePage`)
-        let tabKey = tabKey(key, machine: machine), asked = key
+        let tabKey = tabKey(key, machine: machine)
         if let view = views[tabKey] { return view }; if let front = frontedChats.front(of: tabKey) { return CloudFrontedChats.view(of: tabKey, front, in: self) } // a Mac tab that shows a Cloud chat draws its page (CloudFrontedChats)
         pageStampBook.mark("view_requested", "\(tabKey)", page: nil); defer { views[tabKey].map { pageStampBook.made("\(tabKey)", page: $0.model) } }
         let key = tabKey.key
-        guard let (record, store) = known ?? record(for: tabKey) ?? (asked != key ? record(for: AgentTabKey(machine: tabKey.machine, key: asked)) : nil) else { return nil } // a stand-in that the store answered before it lists the daemon's tab (that tab comes in a later event): the stand-in's record, so its page is made now under the daemon's id, not a frame later with an empty pane between
+        guard let (record, store) = known ?? record(for: tabKey) else { return nil }
         let kind = hostKind(record, listedHere: daemon(for: tabKey)?.isLocal != false)
         // A Chief subagent runs on this Mac too, in the Chief home's acpmux.
         let local = kind != .remote

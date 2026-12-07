@@ -115,8 +115,8 @@ extension ScreenshotMask.Rules {
             // PaneContentView keeps the tab strip beside the browser chrome; its titles, badges and page-derived labels can
             // carry the page's secrets, so it is its own area and no window or pane crop shows it.
             if let strip = view as? TabStripView { return strip }
-            // A chat's last frame, drawn under the pane's content until its page paints (hidden: replaced by the content), or a New Tab key's picture over the pane (it shows a page's chats).
-            guard let launch = (view as? PaneContentView)?.launchImageView ?? ((view.superview as? PaneContentAreaView)?.keyCover === view ? view : nil), !launch.isHidden else { return nil }
+            // A chat's last frame, drawn under the pane's content until its page paints (hidden: replaced by the content).
+            guard let launch = (view as? PaneContentView)?.launchImageView, !launch.isHidden else { return nil }
             return launch
         },
         isAppPage: { $0 is PageWebView },
@@ -138,8 +138,8 @@ extension ScreenshotMask {
         if view is RemoteVideoView { return "remote-screen" }
         if view is TabStripView { return "tab-strip" }
         if view is BrowserChromeView || BrowserChromeView.isPageContent(view) || view is WKWebView { return "browser" }
-        // A pane's launch image (a chat's last frame) and a New Tab key's picture are the only other areas (``Rules/app``).
-        if sequence(first: view, next: \.superview).contains(where: { ($0 as? PaneContentView)?.launchImageView === view }) || (view.superview as? PaneContentAreaView)?.keyCover === view { return "chat" }
+        // A pane's launch image is the only other area (``Rules/app``): a chat's last frame.
+        if sequence(first: view, next: \.superview).contains(where: { ($0 as? PaneContentView)?.launchImageView === view }) { return "chat" }
         return "area"
     }
 }

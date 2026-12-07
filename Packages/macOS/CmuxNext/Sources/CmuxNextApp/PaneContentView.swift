@@ -282,10 +282,10 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         // (`beginPaintHold`), not an empty pane. Not a browser whose header band the strip leaves
         // now (its header would jump while it stays). While an earlier switch waits, what shows is the content it keeps.
         let kept = paintHold.kept.flatMap { $0.superview === contentHost ? $0 : nil }
-        let shown = kept ?? hosted, overPicture = launchImageView?.superview === contentHost && (view as? AgentPaneView).map { $0.model.newTab != nil && !$0.model.hasPainted } == true && launchImageSizes.last == AgentPaneNewTabFrame.pageArea(of: contentHost, in: self, strip: stripHeight, stripOnTop: barPosition == .top).size // a New Tab page that never painted, over the pane's picture of it (`AgentTabContent.drawLastPage`) at the page's own size: the picture shows now, no hold of the tab before
+        let shown = kept ?? hosted
         if let terminal = view as? TerminalHostView { terminal.prepareTargetForHoldCheck(targetRect: paneTargetHostBounds(for: terminal, in: self), scale: targetBackingScale) }; defer { (view as? TerminalHostView)?.clearPendingRevealTarget() }
         let wasBandActive = isBandActive
-        let holds = !wasBandActive && !overPicture && PanePaintHold.holds(view, replacing: shown)
+        let holds = !wasBandActive && PanePaintHold.holds(view, replacing: shown)
         // The strip's band pins end before the browser leaves (R109).
         if hosted !== view { releaseBand() }
         if holds, kept != nil {
@@ -300,7 +300,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         (view as? any ToolbarEdgeHosting)?.toolbarPosition = toolbarPosition
         contentHost.easesGround(TabSwitchMorph.isOn) { if let view, !windowEntry.defers(view, to: contentHost) { install(view, replacing: leaving) } } // TabSwitchMorph
         content = view // before `beginPaintHold` so synchronous `whenFirstPainted` sees `outgoing !== content` and retires `outgoing`
-        if holds || (kept == nil && !wasBandActive && !overPicture && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
+        if holds || (kept == nil && !wasBandActive && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
         // A terminal's theme scope inherits this pane's workspace theme.
         view?.reparentRootedThemeScope()
         // Another pane may own `previous` now and have taken its callback.
@@ -358,8 +358,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     func detachContent(parks: Bool = false, keepsClosed: Bool = false) {
         // The strip's band pins end before the browser leaves (R109).
         releaseBand()
-        // A displaced or closed page cannot reveal this pane's saved frame anymore; a New Tab key's picture goes, and what it cleared draws again.
-        AgentPaneNewTabFrame.uncover(contentHost); clearLaunchImage()
+        // A displaced or closed page cannot reveal this pane's saved frame anymore.
+        clearLaunchImage()
         endPaintHold()
         let shown = hostsContent ? content : nil
         (shown as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
