@@ -1,5 +1,5 @@
 //! Part of `Hub`; see `hub/mod.rs`. Harness-level verification of every edit (Leo, 2026-11-24:
-//! "let's RFD AND FUCKING GOOOOO", harness magic): when a session's edit tool calls complete,
+//! "let's rfd and gooooo", harness magic): when a session's edit tool calls complete,
 //! the daemon, with no model tokens, waits for [`DEBOUNCE`] after the last edit (and for the
 //! turn's tools to be done), runs a fast, bounded, niced check chosen by the touched files'
 //! language in the session's folder, and tells the agent only about errors that are NEW.

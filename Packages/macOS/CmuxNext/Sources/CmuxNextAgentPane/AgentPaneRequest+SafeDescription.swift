@@ -37,6 +37,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .rememberNewTab: "rememberNewTab"
         case .editNewTab: "setNewTabTemplate"
         case .touched: "touched"
+        case .newTabViewShown: "newTabViewShown"
         case .newTabContext: "newTabContext"
         case .newTabCloudPick: "newTabCloudPick"
         case .newTabInputReady: "newTabInputReady"
@@ -58,6 +59,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .cloudReservation: "cloudReservation"
         case .cloudRepickChat: "cloudRepickChat"
         case .cloudAnswerStart: "cloudAnswerStart"
+        case .cloudInferenceConsent: "cloudInferenceConsent"
         case .sandboxState: "sandboxState"
         case .cloudHandoffTurn: "cloudHandoffTurn"
         case .cloudForkFirst: "cloudForkFirst"
@@ -137,9 +139,9 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .launchSettle: "launchSettle"
         case .inputEchoed: "inputEchoed"
         case .renderFailed: "renderFailed"
-        case .painted(_, _, true, _, _): "painted(copy)"
-        case .painted(let fromKeptTail, let settled, _, _, _):
-            settled ? (fromKeptTail ? "painted(settled,keptTail)" : "painted(settled)") : fromKeptTail ? "painted(keptTail)" : "painted"
+        case .painted(_, _, true, _, _, _): "painted(copy)"
+        case .painted(let fromKeptTail, let settled, _, _, _, let boot):
+            boot ? "painted(boot)" : settled ? (fromKeptTail ? "painted(settled,keptTail)" : "painted(settled)") : fromKeptTail ? "painted(keptTail)" : "painted"
         case .dictation: "dictation"
         case .dictationHandoff: "dictationHandoff"
         case .dictationSources: "dictationSources"

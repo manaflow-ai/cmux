@@ -904,6 +904,24 @@ class ReadbackTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "serves"):
             self.upload_storing(b"the built dmg", public=3)
 
+    def test_a_transient_readback_failure_is_retried(self) -> None:
+        calls = 0
+
+        def fake_run(args, *rest, **kwargs):
+            nonlocal calls
+            if "--download-to" in args:
+                calls += 1
+                if calls == 1:
+                    raise subprocess.CalledProcessError(1, args)
+                Path(args[args.index("--download-to") + 1]).write_bytes(b"the built dmg")
+            return subprocess.CompletedProcess(args, 0)
+
+        with mock.patch.object(r2.subprocess, "run", fake_run), \
+                mock.patch.object(r2, "public_length", lambda url, attempts=5: len(b"the built dmg")), \
+                mock.patch.dict(os.environ, {"CMUX_R2_VERIFICATION_RETRY_DELAY": "0"}):
+            self.assertIn("SHA-256", r2.upload_one(self.path))
+        self.assertEqual(calls, 2)
+
     def test_a_failed_readback_fails(self) -> None:
         def fake_run(args, *rest, **kwargs):
             if "--download-to" in args:
@@ -912,6 +930,74 @@ class ReadbackTests(unittest.TestCase):
 
         with mock.patch.object(r2.subprocess, "run", fake_run), self.assertRaises(subprocess.CalledProcessError):
             r2.upload_one(self.path)
+
+
+
+class GitHubBlockedSourceOrderTests(unittest.TestCase):
+    """RFD 0265 (GitHub Zero): the feed CAS orders sources from the host's git mirror.
+
+    GitHub is blocked here: a fake gh that records each call and fails, no token and a
+    dead proxy, so any fall-through to api.github.com fails the test.
+    """
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.mirror = root / "cmux.git"
+        work = root / "work"
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+        def git(*args: str, cwd: Path = work) -> str:
+            return subprocess.run(["git", *args], cwd=cwd, env=env, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        work.mkdir()
+        git("init", "-q", "-b", "main")
+        git("commit", "-q", "--allow-empty", "-m", "a")
+        self.a = git("rev-parse", "HEAD")
+        git("commit", "-q", "--allow-empty", "-m", "b")
+        self.b = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "side", self.a)
+        git("commit", "-q", "--allow-empty", "-m", "c")
+        self.c = git("rev-parse", "HEAD")
+        git("clone", "-q", "--bare", str(work), str(self.mirror), cwd=root)
+        (self.mirror / "glaeda-verified").touch()
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        self.gh_log = root / "gh-calls"
+        (bin_dir / "gh").write_text(f'#!/bin/sh\necho "$@" >> {self.gh_log}\nexit 1\n')
+        (bin_dir / "gh").chmod(0o755)
+        blocked = {k: v for k, v in os.environ.items() if k not in {"GH_TOKEN", "GITHUB_TOKEN"}}
+        blocked.update({"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                        "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                        "NIGHTLY_NEXT_SOURCE_MIRRORS": str(self.mirror),
+                        "https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9"})
+        patcher = mock.patch.dict(os.environ, blocked, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_order_comes_from_the_mirror_with_github_blocked(self) -> None:
+        self.assertTrue(r2.source_order(self.a, self.b))   # ahead
+        self.assertTrue(r2.source_order(self.b, self.b))   # identical
+        self.assertFalse(r2.source_order(self.b, self.a))  # behind
+        self.assertFalse(r2.source_order(self.b, self.c))  # diverged
+        self.assertFalse(self.gh_log.exists(), "source_order called GitHub")
+
+    def test_an_unready_mirror_is_not_trusted(self) -> None:
+        (self.mirror / "glaeda-repair-pending").touch()
+        with self.assertRaises(RuntimeError):
+            r2.source_order(self.a, self.b)
+
+    def test_a_commit_the_mirror_lacks_falls_back_to_github(self) -> None:
+        os.environ["GH_TOKEN"] = "placeholder"  # reaches the (blocked) fake gh
+        with self.assertRaises(RuntimeError):
+            r2.source_order(self.a, "d" * 40)
+        self.assertTrue(self.gh_log.exists(), "the fallback is GitHub's compare")
+
+    def test_a_non_sha_never_reaches_git(self) -> None:
+        self.assertIsNone(r2.mirror_source_order("--output=/tmp/x", self.b))
 
 
 if __name__ == "__main__":

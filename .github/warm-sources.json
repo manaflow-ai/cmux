@@ -39,6 +39,7 @@
     "ios-launch-tti-hosted.yml:measure": {"class": "ios", "warm": ["ssd-cas"]},
     "ios-link-ffi-cache-seed.yml:mac": {"class": "ios", "warm": ["actions-cache"]},
     "ios-link-ffi-linux.yml:linkage": {"class": "linux-build", "warm": ["actions-cache"]},
+    "ios-source-scanners-linux.yml:scanners": {"class": "linux-swift", "warm": [], "exempt": "compiles two dependency-free test files (the iPhone source scanners) into a fresh .build in seconds; restoring a cache would cost more than the compile"},
     "ios-review-gate.yml:seed-goldens": {"class": "linux-rust", "warm": [], "exempt": "cold: builds cmux-shotdiff to file the captured stills under their input keys"},
     "bench-baselines-nightly.yml:record-mac-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "cmux-next-ios-gestures.yml:gestures-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},

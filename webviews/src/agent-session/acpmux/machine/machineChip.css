@@ -236,3 +236,15 @@
   outline: var(--cmux-focus-ring-width) solid var(--agent-text);
   outline-offset: var(--grid-half-step);
 }
+
+/* Session Info's chooser (MachineChip.tsx MachineChoiceList): every choice keeps the check's column, checked or not,
+   so Local and Cloud start on one line; the check sits on the title line, not the middle of the two-line row. */
+.acpmux-machine-choices .ui-menu-item {
+  align-items: flex-start;
+}
+.acpmux-machine-choices .ui-menu-check {
+  flex: none;
+  width: 14px;
+  height: var(--text-control--line-height);
+  margin: 0;
+}

@@ -517,6 +517,58 @@ pub(crate) struct SmartStreamState {
     pub(crate) source_cursor: AtomicU64,
     pub(crate) applied_cursor: AtomicU64,
     pub(crate) retained: Mutex<SmartRetention>,
+    pub(crate) successor_hold: SuccessorHold,
+}
+
+/// The longest a host holds its PTY reader for a successor owner that has
+/// not subscribed yet; past it the host reads on, as before the hold.
+pub(crate) const SUCCESSOR_HOLD_MAX: Duration = Duration::from_secs(5);
+
+/// Set by a daemon's `Detach` for a successor ([`DETACH_FOR_SUCCESSOR`]):
+/// the PTY reader waits before publishing until the next owner mirror
+/// subscribes, so the bytes between the old owner's fence and the new
+/// owner's subscribe stay in the PTY and reach the new owner as output.
+#[derive(Default)]
+pub(crate) struct SuccessorHold {
+    until: Mutex<Option<Instant>>,
+    released: Condvar,
+}
+
+impl SuccessorHold {
+    pub(crate) fn hold(&self) {
+        *self.until.lock().recover_poison() = Some(Instant::now() + SUCCESSOR_HOLD_MAX);
+    }
+
+    pub(crate) fn release(&self) {
+        if self.until.lock().recover_poison().take().is_some() {
+            self.released.notify_all();
+        }
+    }
+
+    pub(crate) fn is_held(&self) -> bool {
+        let mut until = self.until.lock().recover_poison();
+        match *until {
+            Some(deadline) if Instant::now() < deadline => true,
+            Some(_) => {
+                *until = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Block until released or the bound passes.
+    pub(crate) fn wait(&self) {
+        let mut until = self.until.lock().recover_poison();
+        while let Some(deadline) = *until {
+            let now = Instant::now();
+            if now >= deadline {
+                *until = None;
+                break;
+            }
+            until = self.released.wait_timeout(until, deadline - now).recover_poison().0;
+        }
+    }
 }
 
 impl SmartStreamState {
@@ -527,6 +579,7 @@ impl SmartStreamState {
             source_cursor: AtomicU64::new(0),
             applied_cursor: AtomicU64::new(0),
             retained: Mutex::new(SmartRetention::default()),
+            successor_hold: SuccessorHold::default(),
         }
     }
 

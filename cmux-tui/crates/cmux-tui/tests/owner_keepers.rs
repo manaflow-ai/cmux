@@ -535,10 +535,17 @@ mod owner_keepers {
         })
         .to_string();
         let brains: &'static str = Box::leak(brains.into_boxed_str());
+        let tunables = files.join("debug-tunables.json");
+        fs::write(&tunables, r#"{"values":{"home.multipleChiefs":true},"version":1}"#).unwrap();
+        let tunables_path: &'static str =
+            Box::leak(tunables.to_string_lossy().into_owned().into_boxed_str());
         let owner = Owner::ensure_session(
             "cmux-chief-0b7a1e55",
             "brains",
-            vec![("CMUX_TUI_CHIEF_BRAINS", brains)],
+            vec![
+                ("CMUX_TUI_CHIEF_BRAINS", brains),
+                ("CMUX_NEXT_DEBUG_TUNABLES_FILE", tunables_path),
+            ],
         );
         let app = Client::app(&owner.socket);
         let mut cli = Client::connect(&owner.socket);

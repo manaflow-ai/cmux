@@ -356,3 +356,26 @@ fn cmux_next_move_copy_a_lane_that_cannot_connect_leaves_its_files_to_the_others
         .unwrap_or_else(|f| panic!("{}: {}", f.code, f.error));
     assert_eq!(*written.lock().unwrap(), files);
 }
+
+#[test]
+fn a_login_for_another_agent_than_the_moved_chats_stays_here() {
+    // A Codex chat moved with the person's Claude login: the target refused the whole move
+    // ("this credential does not serve this chat's agent"); now the login is not sent.
+    let claude = login::read(br#"{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"sk-ant-oat01-movedlogin"}}"#)
+        .expect("a Claude login");
+    let codex =
+        login::read(br#"{"env":{"OPENAI_API_KEY":"sk-proj-movedlogin"}}"#).expect("a Codex login");
+    let chat = |harness: &str| json!({"session": {"harness": harness}});
+    assert!(!login_serves(&claude, &chat("codex")));
+    assert!(login_serves(&codex, &chat("codex")));
+    assert!(login_serves(&claude, &chat("claude")));
+    assert!(!login_serves(&codex, &chat("claude-sr2")));
+    // The harness the chat lands on (`asHarness`) is the one that must be served.
+    assert!(login_serves(
+        &claude,
+        &json!({"session": {"harness": "codex"}, "asHarness": "claude"})
+    ));
+    // A harness this cannot name, or no harness: the target decides, as before.
+    assert!(login_serves(&claude, &chat("my-profile")));
+    assert!(login_serves(&claude, &Value::Null));
+}

@@ -35,7 +35,7 @@ public final class WindowOverlayHost {
     var fadingOut = 0
     /// Each fade-out still running, with when it began (system uptime) and what ends it: a fade whose completion never
     /// came (its animation dropped) ends at the next present instead of leaving its card on the panel for good.
-    var fades: [Int: (began: TimeInterval, end: () -> Void)] = [:]
+    var fades: [Int: (began: TimeInterval, end: () -> Void)] = [:]; var activeFadeID: [ObjectIdentifier: Int] = [:]
     var nextFadeID = 1
     /// A fade-out older than this when the next overlay shows has lost its completion (fades run well under a second).
     static let staleFadeAge: TimeInterval = 3
@@ -362,7 +362,7 @@ public final class WindowOverlayHost {
     /// AppKit's own child windows are not pages (`isAppKitChrome`).
     public nonisolated static func isPageWindow(_ child: NSWindow) -> Bool {
         if child is ContentChildPanel { return true }
-        return !(child is NSPanel) && !isAppKitChrome(child)
+        return !(child is NSPanel) && !isAppKitChrome(child) && !child.isChromiumBubbleWindow
     }
 
     /// A child window AppKit adds by itself: the full screen titlebar

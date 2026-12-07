@@ -1,6 +1,6 @@
 //! Part of `Hub`; see `hub/mod.rs`. Context surgery: a Claude chat's old tool output is masked
-//! instead of summarized by a model (harness magic, Leo 2026-11-24: "let's get fucking
-//! researched up! let's RFD AND FUCKING GOOOOO").
+//! instead of summarized by a model (harness magic, Leo 2026-11-24: "let's get
+//! researched up! let's rfd and gooooo").
 //!
 //! JetBrains' "The Complexity Trap" (2025) found that masking old tool outputs while keeping the
 //! agent's reasoning and actions halves cost at an equal or better solve rate than an LLM

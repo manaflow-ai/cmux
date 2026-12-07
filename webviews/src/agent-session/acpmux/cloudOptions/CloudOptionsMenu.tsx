@@ -3,9 +3,11 @@ import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from ".
 import { useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { environmentForStart } from "../cloudEnvironmentChoice";
+import { cloudCatalogHost } from "../cloudV2Catalog";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
+import { settingsLink } from "../links";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
@@ -34,8 +36,9 @@ function SubmenuRowLabel({ icon, label, value }: { icon: string; label: string; 
 
 /// The composer's Cloud options trigger, right beside the Cloud picker while a new chat runs on Cloud (or Auto,
 /// which may land there): a compact sliders icon that opens a cascading submenu for team, machine size, snapshot,
-/// environment variables, and MCP servers (`cloud.startChat`). Shows a compact summary beside the icon only when
-/// an option is overridden ("Acme · M").
+/// environment variables, and MCP servers (`cloud.startChat`). Icon only, in every state: no team, size or
+/// snapshot is ever drawn beside it (Austin, cmux#75258: "make sure there are never text that go alongside this
+/// icon"). An overridden option ("Acme · M") is in its accessible name and hover tooltip only.
 export function CloudOptionsMenu({
   value,
   onChange,
@@ -51,7 +54,7 @@ export function CloudOptionsMenu({
   const label = t("cloudOptions.label");
   const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
   const pickedFace = cloudOptionsFace(value, teams, snapshotName);
-  const face = pickedFace ?? label;
+  const name = pickedFace ? `${label}: ${pickedFace}` : label;
   // No Cloud plan (`plan.state` `none`; `unknown` never locks): Cloud itself is locked, so the trigger shows a lock,
   // snapshot/env/MCP submenus are read-only, the menu leads with cmux NEXT Plus's Upgrade, and Team stays pickable
   // so someone with a paid team can switch to it directly.
@@ -70,7 +73,7 @@ export function CloudOptionsMenu({
   const openSettings = (path: string) => {
     setOpen(false);
     const link = document.createElement("a");
-    link.href = `cmux://settings/${path}`;
+    link.href = settingsLink(path);
     link.click();
   };
 
@@ -79,7 +82,7 @@ export function CloudOptionsMenu({
     setMcpSettingsOpener(() => {
       setOpen(false);
       const link = document.createElement("a");
-      link.href = "cmux://settings/connections";
+      link.href = settingsLink("connections");
       link.click();
     });
     return () => setMcpSettingsOpener(undefined);
@@ -93,14 +96,15 @@ export function CloudOptionsMenu({
   return (
     <span
       className="acpmux-picker acpmux-cloud-options"
-      data-fit-title={face}
+      data-fit-title={name}
       data-fit-title-unit="cloudOptions"
       data-plan-locked={locked || undefined}
     >
       <Menu open={open} onOpenChange={setOpen}>
         <MenuButton
           className="acpmux-picker-button acpmux-cloud-options-trigger"
-          label={label}
+          label={name}
+          title={name}
           aria-haspopup="menu"
           data-menu="cloudOptions"
         >
@@ -112,7 +116,6 @@ export function CloudOptionsMenu({
           <span className="acpmux-cloud-options-icon" aria-hidden="true">
             <Icon name="site.info" size={14} row />
           </span>
-          {pickedFace && <span className="acpmux-options-text">{pickedFace}</span>}
         </MenuButton>
         <MenuPopup
           side={newTab ? "bottom" : "top"}
@@ -162,7 +165,10 @@ export function CloudOptionsMenu({
             <SnapshotSection
               {...section}
               team={value.team}
-              load={(team) => call("cloud.snapshot.list", team ? { team } : {})}
+              // The app's host unless Cloud v2 answers the list (cloudV2Catalog.ts); a caller's own `call` stays.
+              load={(team) =>
+                (call === postNative ? cloudCatalogHost : call)("cloud.snapshot.list", team ? { team } : {})
+              }
               onLoaded={setSnapshots}
               onOpenSetup={() => {
                 setOpen(false);
@@ -176,7 +182,7 @@ export function CloudOptionsMenu({
             className="acpmux-cloud-options-sub"
             data-value="cloudOptions.env"
             disabled={section.disabled}
-            onSelect={() => openSettings("cloud/cloudEnvironments")}
+            onSelect={() => openSettings("projects")}
           >
             <SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />
           </MenuItem>
