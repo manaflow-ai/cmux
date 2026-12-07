@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
-import { termCwd, resolveTermCwd } from "../apps/machine/src/term-cwd.ts";
+import { resolveTermCwd, termCwd } from "../apps/machine/src/term-cwd.ts";
 import { CloudClient } from "../packages/client/src/index.ts";
 import { start } from "../server/control/src/main.ts";
 import { removeDir, tempDir } from "./tmp.ts";
@@ -135,14 +135,14 @@ test("a terminal asked for on a link that dropped before the machine answered is
   }
 }, 120_000);
 
-test("termCwd: the first place that is a folder, home when none is", async () => {
+test("termCwd: the first place that is a folder, home when none is", () => {
   const home = join(dataDir, "home");
   mkdirSync(join(home, "chats", "c1"), { recursive: true });
-  expect(await termCwd(home, [undefined, join(home, "gone"), join(home, "chats", "c1")])).toBe(join(home, "chats", "c1"));
-  expect(await termCwd(home, ["~/chats/c1"])).toBe(join(home, "chats", "c1"));
-  expect(await termCwd(home, ["chats/c1"])).toBe(join(home, "chats", "c1"));
-  expect(await termCwd(home, [join(home, "gone"), null])).toBe(home);
-  expect(await termCwd(home, [])).toBe(home);
+  expect(termCwd(home, [undefined, join(home, "gone"), join(home, "chats", "c1")])).toBe(join(home, "chats", "c1"));
+  expect(termCwd(home, ["~/chats/c1"])).toBe(join(home, "chats", "c1"));
+  expect(termCwd(home, ["chats/c1"])).toBe(join(home, "chats", "c1"));
+  expect(termCwd(home, [join(home, "gone"), null])).toBe(home);
+  expect(termCwd(home, [])).toBe(home);
 });
 
 test("resolveTermCwd: resolves asynchronously and passes over a stalled path (dead projection) within its timeout", async () => {

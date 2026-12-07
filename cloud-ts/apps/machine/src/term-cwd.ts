@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -14,16 +15,13 @@ function candidatePath(home: string, w: string): string {
  * A chat's terminal names the places its agent works, most certain first (the live session's folder, the one
  * remembered on disk, the one the control plane knows). One that is gone (a projection not mounted again yet) is
  * passed over: a shell at home is better than no shell.
- *
- * Asked with the promise form: a chat's projected folder is served by this process (ext/projection-nfs4.ts), and a
- * synchronous stat of it waited on this process's own thread until the mount gave up (cmux#76271).
  */
-export async function termCwd(home: string, wanted: readonly (string | null | undefined)[]): Promise<string> {
+export function termCwd(home: string, wanted: readonly (string | null | undefined)[]): string {
   for (const w of wanted) {
     if (!w) continue;
     const p = candidatePath(home, w);
     try {
-      if ((await stat(p)).isDirectory()) return resolve(p);
+      if (statSync(p).isDirectory()) return resolve(p);
     } catch {
       // not there: the next one
     }

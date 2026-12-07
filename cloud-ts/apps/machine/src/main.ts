@@ -399,7 +399,7 @@ function bind(next: Identity) {
     // here, and the resume too smooth for the clock check: the socket said nothing, the control plane sends no
     // pings to show it dead, and every wake's file was passed over as "linked". The chat's machine read Awake and
     // answered no prompt for a quarter of an hour (cmux#76271).
-    if (parked) modelProxy?.woke();
+    modelProxy?.woke();
     // The host check again, as the resume path does: a clone that woke holding its source's file says nothing.
     dial(soon(next));
     return;
