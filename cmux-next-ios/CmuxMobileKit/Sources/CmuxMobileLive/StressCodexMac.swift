@@ -515,18 +515,25 @@ public final class StressCodexChannel: LinkChannel, @unchecked Sendable {
 public enum StressCodexLink {
     private static var mac: StressCodexMac?
     private static var hub: AcpmuxHub?
+    /// Builds the stress Mac at the first seed (`install`).
+    private static var makeMac: (() -> StressCodexMac)?
 
-    /// Once at launch, before any seed (DEBUG and Demo builds).
+    /// Once at launch, before any seed (DEBUG and Demo builds). The stress Mac, and the decoding of its
+    /// recorded turns (``StressCodexTurns``), wait for the first seed: decoded here, on the main thread,
+    /// they held every launch's first frames of Home 25 to 35 ms, a sign-in's included, with no
+    /// stress fleet asked for (T48's main-thread stacks).
     public static func install(fleet: StressMockFleet = .shared, environment: [String: String] = ProcessInfo.processInfo.environment) {
-        guard mac == nil else { return }
+        guard makeMac == nil else { return }
         let speed = environment["CMUX_MOBILE_STRESS_MOCK_SPEED"].flatMap(Double.init) ?? 1
-        mac = StressCodexMac.recorded(speed: speed) { tabID, activity in
-            await MainActor.run {
-                switch activity {
-                case .opened: fleet.chatDriven.insert(tabID)
-                case .working: fleet.chatStatus(tabID: tabID, status: .working)
-                case .waiting: fleet.chatStatus(tabID: tabID, status: .waiting)
-                case .idle: fleet.chatStatus(tabID: tabID, status: nil)
+        makeMac = {
+            StressCodexMac.recorded(speed: speed) { tabID, activity in
+                await MainActor.run {
+                    switch activity {
+                    case .opened: fleet.chatDriven.insert(tabID)
+                    case .working: fleet.chatStatus(tabID: tabID, status: .working)
+                    case .waiting: fleet.chatStatus(tabID: tabID, status: .waiting)
+                    case .idle: fleet.chatStatus(tabID: tabID, status: nil)
+                    }
                 }
             }
         }
@@ -534,7 +541,9 @@ public enum StressCodexLink {
     }
 
     private static func seeded(_ rows: [Workspace]) async {
-        guard let mac else { return }
+        // Nothing seeded yet and nothing to seed: no stress Mac to build.
+        guard mac != nil || !rows.isEmpty, let mac = mac ?? makeMac?() else { return }
+        self.mac = mac
         await mac.setSessions(rows)
         for row in rows {
             for tab in row.tabs { AgentSessionDirectory.shared.invalidate(id: tab.id, macID: row.macID) }
