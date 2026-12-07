@@ -308,3 +308,37 @@ fn a_report_from_after_the_loss_says_nothing_of_the_agent_before() {
         Some(AgentAtLoss { state: AgentState::Idle, since_ms: 1_000, lost_at_ms: lost })
     );
 }
+
+/// A new shell that is not at its own prompt yet (its startup files still
+/// run, slow when a whole session's shells start at once) is looked at
+/// again until it is; text the person typed, or an ended terminal, ends the
+/// wait at once. On 2026-12-07 three agents at work were never typed after
+/// one 10 s look found `shell_not_foreground` or `no_marked_prompt`.
+#[test]
+fn a_shell_not_at_its_prompt_yet_is_looked_at_again() {
+    let far = Instant::now() + Duration::from_secs(60);
+    let mut looks = Vec::new();
+    let mut answers = ["shell_not_foreground", "no_marked_prompt"].into_iter();
+    let typed = type_when_ready(far, |wait| {
+        looks.push(wait);
+        answers.next().map_or(Ok(()), Err)
+    });
+    assert_eq!(typed, Ok(()));
+    assert_eq!(looks.len(), 3, "typed on the third look");
+    assert_eq!(looks[0], PROMPT_WAIT);
+    assert!(looks[1] < PROMPT_WAIT, "later looks are short beats: {looks:?}");
+
+    for final_why in ["input_on_prompt", "terminal_ended", "write_failed"] {
+        let mut count = 0;
+        assert_eq!(type_when_ready(far, |_| { count += 1; Err(final_why) }), Err(final_why));
+        assert_eq!(count, 1, "{final_why} is final");
+    }
+
+    let mut count = 0;
+    let past = Instant::now();
+    assert_eq!(
+        type_when_ready(past, |_| { count += 1; Err("shell_not_foreground") }),
+        Err("shell_not_foreground")
+    );
+    assert_eq!(count, 1, "no look after the give-up time");
+}
