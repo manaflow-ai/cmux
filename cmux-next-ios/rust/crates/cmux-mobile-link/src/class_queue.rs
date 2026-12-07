@@ -100,6 +100,13 @@ impl Class {
             let (_, oldest) = self.items.pop_front().expect("more than one item");
             self.bytes -= oldest.datagram.len();
             self.dropped += 1;
+            if self.dropped.is_power_of_two() {
+                tracing::debug!(
+                    dropped = self.dropped,
+                    limit,
+                    "stream carrier queue full; oldest datagrams dropped"
+                );
+            }
         }
     }
 

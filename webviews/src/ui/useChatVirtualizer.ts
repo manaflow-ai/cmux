@@ -1,6 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { useVirtualizer, type ScrollToOptions, type VirtualItem } from "@tanstack/react-virtual";
+import {
+  observeElementOffset,
+  observeElementRect,
+  useVirtualizer,
+  type Rect,
+  type ScrollToOptions,
+  type VirtualItem,
+} from "@tanstack/react-virtual";
 import { writeScrollTop } from "../agent-session/acpmux/conversation/scrollController";
+import { motionMode } from "./motion/motionMode";
 
 export type ChatVirtualizerOptions = {
   count: number;
@@ -13,10 +21,14 @@ export type ChatVirtualizerOptions = {
   overscan: number;
   paddingStart: number;
   paddingEnd: number;
+  initialOffset?: number | (() => number);
+  initialRect?: Rect;
 };
 
 export type ChatVirtualizerApi = {
   measureElement: (node: Element | null) => void;
+  /** Measures a mounted row now, also while the list scrolls (`measureElement` skips that). */
+  remeasureElement: (node: Element) => void;
   getVirtualItems: () => VirtualItem[];
   getMeasurements: () => VirtualItem[];
   getOffsetForIndex: (
@@ -26,6 +38,7 @@ export type ChatVirtualizerApi = {
   scrollToOffset: (toOffset: number, options?: ScrollToOptions) => void;
   scrollToIndex: (index: number, options?: ScrollToOptions) => void;
   scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
+  syncOffset: (offset: number) => void;
   cancelScroll: () => void;
   measure: () => void;
 };
@@ -49,6 +62,11 @@ export type ChatVirtualizerHandle = {
  * tear down on every scroll frame or streamed token.
  */
 export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
+  const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
+  const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
+  useLayoutEffect(() => {
+    fallbackRectRef.current = options.initialRect;
+  });
   const virtualizer = useVirtualizer({
     count: options.count,
     getScrollElement: options.getScrollElement,
@@ -61,14 +79,35 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     overscan: options.overscan,
     paddingStart: options.paddingStart,
     paddingEnd: options.paddingEnd,
+    ...(options.initialOffset !== undefined ? { initialOffset: options.initialOffset } : {}),
+    ...(options.initialRect !== undefined ? { initialRect: options.initialRect } : {}),
+    observeElementRect: (instance, cb) =>
+      observeElementRect(instance, (rect) => {
+        if (rect.height > 0) {
+          cb(rect);
+        } else if (fallbackRectRef.current && fallbackRectRef.current.height > 0) {
+          cb(fallbackRectRef.current);
+        } else {
+          cb(rect);
+        }
+      }),
+    observeElementOffset: (instance, cb) => {
+      syncOffsetRef.current = (offset: number) => cb(offset, false);
+      const cleanup = observeElementOffset(instance, cb);
+      return () => {
+        syncOffsetRef.current = null;
+        cleanup?.();
+      };
+    },
     scrollToFn: (offset, { adjustments = 0, behavior }, instance) => {
       const el = instance.scrollElement;
       if (!el) return;
       const target = Math.max(0, offset + adjustments);
-      if (behavior === "smooth") {
+      if (behavior === "smooth" && typeof el.scrollTo === "function" && motionMode(el.ownerDocument, el) === "full") {
         el.scrollTo({ top: target, behavior: "smooth" });
       } else {
         writeScrollTop(el, target, "anchor");
+        syncOffsetRef.current?.(el.scrollTop);
       }
     },
   });
@@ -80,12 +119,25 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
 
   const [api] = useState<ChatVirtualizerApi>(() => ({
     measureElement: (node) => latestRef.current.measureElement(node),
+    remeasureElement: (node) => {
+      const instance = latestRef.current;
+      // Registers and observes the node, and resizes it unless the person is scrolling.
+      instance.measureElement(node);
+      // That skipped resize: a cleared size with a box that does not change gets no ResizeObserver
+      // entry after it, so the row kept its estimate. During a scroll command it resized already.
+      if (!instance.isScrolling || !node.isConnected) return;
+      const index = instance.indexFromElement(node);
+      if (index < 0 || index >= instance.options.count) return;
+      const size = instance.options.measureElement(node, undefined, instance);
+      if (instance.itemSizeCache.get(instance.options.getItemKey(index)) !== size) instance.resizeItem(index, size);
+    },
     getVirtualItems: () => latestRef.current.getVirtualItems(),
     getMeasurements: () => latestRef.current.measurementsCache,
     getOffsetForIndex: (index, align) => latestRef.current.getOffsetForIndex(index, align),
     scrollToOffset: (toOffset, opts) => latestRef.current.scrollToOffset(toOffset, opts),
     scrollToIndex: (index, opts) => latestRef.current.scrollToIndex(index, opts),
     scrollToEnd: (opts) => latestRef.current.scrollToEnd(opts),
+    syncOffset: (offset) => syncOffsetRef.current?.(offset),
     cancelScroll: () => latestRef.current.cancelScroll(),
     measure: () => latestRef.current.measure(),
   }));

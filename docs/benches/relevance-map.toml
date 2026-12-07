@@ -420,15 +420,15 @@ budget = "key 12 of a typed query tests at most 2% of 1.2M lines (50 agent tabs)
 name = "iOS workspace sync and live link"
 paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive"]
 situations = ["main-thread"]
-benches = ["WorkspaceSyncPerformanceTests", "LinkSmoothnessBenchTests", "CloseTabRoundTripBench", "ResumeLiveBenchTests", "ResumeMatrixBenchTests", "TerminalLoadBench", "TranscriptReadFirstR1Bench", "mobile-flows"]
-tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter 'AcpmuxHubCatchUpTests|CloseTabRoundTripBench|WorkspaceSyncKnownTests'"]
-budget = "counts, not time: a catch-up chat list applies whole (2 rows in, 2 rows held: AcpmuxHubCatchUpTests); 1 round trip per tab close, 3 before (CloseTabRoundTripBench); 0 whole-tree reads on an unchanged same-Mac redial at 1,000 workspaces: 374 list bytes, not the 232,191-byte tree (WorkspaceSyncKnownTests)"
+benches = ["WorkspaceSyncPerformanceTests", "LinkSmoothnessBenchTests", "mobile-flows"]
+tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter 'WorkspaceSyncKnownTests'"]
+budget = "counts, not time: 0 whole-tree reads on an unchanged same-Mac redial at 1,000 workspaces, five unchanged lists under 2,000 bytes (WorkspaceSyncKnownTests)"
 
 [[area]]
 name = "iOS terminal"
 paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal"]
 situations = ["main-thread"]
-benches = ["TerminalHistoryWindowBench", "TerminalScrollBenchUITests", "phone-speed"]
+benches = ["phone-speed"]
 tests = ["cargo run --release --locked --manifest-path scripts/bench/phone-speed/Cargo.toml -- check"]
 budget = "phone-speed-icount: Callgrind Ir per 10 operations within 10% of scripts/bench/phone-speed/baseline.tsv (echo-100 7,369,231; stream-100 7,863,191; rotate-100 46,123,281), and 10,000 lines of scrollback at most 1.2x 100 lines"
 
@@ -467,7 +467,7 @@ nightly = ["nightly-next-one", "build-sign-notarize-nightly", "nightly-reliabili
 name = "Settings schema and window"
 paths = ["schemas/settings", "Packages/macOS/CmuxNext/Sources/CmuxNextSettings", "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow", "cmux-tui/crates/cmux-config", "webviews/src/pages/settings"]
 situations = ["persisted-format"]
-benches = ["ChiefFaceFlushBenchTests", "webviews/bench/settings-search-visible-only.bench.ts", "webviews/bench/settings-cards-visible-only.bench.ts"]
+benches = ["ChiefFaceFlushBenchTests", "webviews/bench/settings-search-visible-only.bench.ts", "webviews/bench/settings-cards-visible-only.bench.ts", "webviews/bench/search-field-keystroke.bench.ts"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/pages/settings"]
 budget = "a 160 KB settings fileRoot never crosses the bridge per row (cmux#59531)"
 
@@ -6450,11 +6450,6 @@ tests = ["bash scripts/ci/run-webviews-tests.sh src/pages"]
 name = "web:protocol"
 paths = ["webviews/src/protocol/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/protocol"]
-
-[[unit]]
-name = "web:review-brief"
-paths = ["webviews/src/review-brief/**"]
-tests = ["bash scripts/ci/run-webviews-tests.sh src/review-brief"]
 
 [[unit]]
 name = "web:shiki-packed"

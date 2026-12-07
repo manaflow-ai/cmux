@@ -497,11 +497,6 @@
               "summary": "Unified highlight color for selections, toggles, focus rings and active controls."
             },
             {
-              "key": "appearance.liquidGlass",
-              "title": "Transparency",
-              "summary": "Use solid surfaces or translucent macOS Liquid Glass across chrome."
-            },
-            {
               "key": "appearance.themeFile",
               "title": "Theme file",
               "summary": "Edit your custom Ghostty or cmux theme file directly."
@@ -599,6 +594,7 @@
         }
       ],
       "cut": [
+        "appearance.liquidGlass",
         "appearance.selection",
         "appearance.highlightColor",
         "ui.reducedBackgrounds",
@@ -1888,8 +1884,8 @@
             },
             {
               "key": "mobile.siteDataHandoff",
-              "title": "Share browser session with iPhone",
-              "summary": "Pass cookies and site storage when handing a tab off to iPhone."
+              "title": "Share Cookies and Site Data on iPhone",
+              "summary": "Your iPhone can bring this Mac's sign-in for a page it opens, after you allow it there."
             },
             {
               "key": "mobile.phoneFolderAccess",
