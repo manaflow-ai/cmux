@@ -95912,6 +95912,7 @@
       }
     },
     "action.browser.cloudEgress": {
+      "comment": "Menu and command palette title for the Cloud browser tab's egress switch in the address bar: chooses where the tab's sites load from.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -96043,6 +96044,7 @@
       }
     },
     "argument.browser.cloudEgress.choice": {
+      "comment": "Argument title for the Cloud browser egress choice: where a Cloud browser tab's sites load from (the machine or this Mac).",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -96174,6 +96176,7 @@
       }
     },
     "argument.value.browser.cloudEgress.automatic": {
+      "comment": "Cloud browser egress choice: localhost loads from the Cloud machine, every other site from this Mac. The label names the loading route the user picks.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -96305,6 +96308,7 @@
       }
     },
     "argument.value.browser.cloudEgress.cloud": {
+      "comment": "Cloud browser egress choice: every site loads from the Cloud machine.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -96436,6 +96440,7 @@
       }
     },
     "argument.value.browser.cloudEgress.local": {
+      "comment": "Cloud browser egress choice: every site loads from this Mac, localhost too.",
       "extractionState": "manual",
       "localizations": {
         "en": {

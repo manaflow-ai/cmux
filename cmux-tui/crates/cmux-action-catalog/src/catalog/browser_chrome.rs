@@ -101,7 +101,7 @@ pub static ACTIONS: &[Action] = &[
         id: "browser.cloudEgress",
         group: GROUP,
         title: t("ActionCatalog", "action.browser.cloudEgress", "Load Sites From…"),
-        description: Some("Where a Cloud browser tab's sites load from, for every tab of its machine: --choice automatic (localhost from the machine, every other site from this Mac), cloud (every site from the machine) or local (every site from this Mac, localhost too). The omnibar's egress switch and its menu run it."),
+        description: Some("Where a Cloud browser tab's sites load from, for every tab of its machine. The choice is automatic (localhost from the machine, every other site from this Mac), cloud (every site from the machine) or local (every site from this Mac, localhost too). Only in the app: the omnibar's egress switch and its menu run it."),
         keywords: &["browser", "cloud", "machine", "egress", "proxy", "localhost", "network", "route"],
         category: "browser",
         symbol: "cloud",
