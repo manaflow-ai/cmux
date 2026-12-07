@@ -82,8 +82,8 @@ public final class ChiefSidebar {
         }
     }
 
-    /// Unfolded: the idle subagents show too. Folded (the default) still shows every working,
-    /// waiting, failed or lost one. This view state stays on this Mac.
+    /// Unfolded: the idle subagents show too. Folded (the default) still shows every working or waiting one; a
+    /// failed or lost one never shows (`AgentActivityLane.isDead`, cmux#65795). This view state stays on this Mac.
     public var showsIdleSubagents = UserDefaults.standard.bool(forKey: ChiefSidebar.showsIdleKey) {
         didSet { UserDefaults.standard.set(showsIdleSubagents, forKey: Self.showsIdleKey) }
     }
@@ -118,13 +118,15 @@ public final class ChiefSidebar {
 
     /// Every subagent row, idle ones too, in number order (the Chief pane's Subagents menu).
     public func allSubagents() -> [SidebarTransientItem] {
-        SidebarTransientItem.chiefSubagents(lanes: lanes.lanes.values, showsIdle: true)
+        SidebarTransientItem.chiefSubagents(lanes: lanes.lanes.values, showsIdle: true, showsDead: true)
     }
 
-    /// The Chief item's look with its status: an unread conversation shows a dot unless a badge counts.
+    /// The Chief item's look with its status, and a dot while its conversation is unread. The row counts no badge:
+    /// its subagents never draw under it, so a count there named rows nobody could see (cmux#65795, the "2" on the
+    /// Chief). The Chief pane's Subagents menu lists them and their state.
     public func decorate(_ info: inout SidebarItemInfo) {
-        (info.activity, info.badge) = (status.activity, status.badge)
-        info.unreadDot = status.unread && status.badge == nil
+        (info.activity, info.badge) = (status.activity, nil)
+        info.unreadDot = status.unread
     }
 
     /// Whether Home's list dots the Chief's conversation `chief`: one of `home`'s unread conversations (unread
@@ -136,7 +138,7 @@ public final class ChiefSidebar {
 
     /// The Home item's look: it is the Chief (the person, 2026-11-20: "replace home with chief"; David Beyer: the
     /// Chief is a thread like the others). The name "Chief" beside Home's house, its status
-    /// and the subagents that need the person, and the blue unread dot of a workspace row while any of the person's
+    /// (no badge, cmux#65795), and the blue unread dot of a workspace row while any of the person's
     /// `homeUnread` chats is unread, never a count (Lawrence 2026-10-23: "home unread indicator should just be blue dot").
     public func decorateHome(_ info: inout SidebarItemInfo, homeUnread: Int) {
         // The top row's own name, "Chief", beside Home's house (Lucas 2026-11-23), not the Chief's sparkles or picture:

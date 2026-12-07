@@ -113,7 +113,7 @@ impl Hub {
         proposed_scope: &str,
         reason: &str,
     ) -> Result<Value, RpcError> {
-        if session.meta().remote_origin {
+        if session.read_meta(|m| m.remote_origin) {
             return Err(RpcError::invalid_params(
                 "a chat a remote device started connects no MCP servers",
             ));
@@ -289,7 +289,8 @@ impl Hub {
         if field(card, "transport").as_str() != Some("remote") {
             return None;
         }
-        let chief = shared::chief_of_session(&session.meta().name).map(str::to_owned);
+        let chief =
+            shared::chief_of_session(&session.read_meta(|m| m.name.clone())).map(str::to_owned);
         let viewer = shared::Viewer::Agent { session: session.id.clone(), chief: chief.clone() };
         // "This Chief" from a chat no Chief runs is this chat (fail closed, never every Chief).
         let (scope, owner) = match (scope, chief) {

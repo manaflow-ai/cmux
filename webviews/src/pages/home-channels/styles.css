@@ -414,6 +414,13 @@ body,
   background: transparent;
   color: var(--page-text-2);
 }
+/* A disabled tool reads in the tertiary ink at full strength, like .hc-send: the toolbar's
+   0.6 dim on the secondary ink fell to 2.0-2.3:1, under the 2.5 disabled floor. */
+.hc-tool.ui-toolbar-button[data-disabled],
+.hc-tool[data-disabled] {
+  opacity: 1;
+  color: var(--page-text-3);
+}
 .hc-tool:hover:not([data-disabled]) {
   background: var(--page-hover);
   color: var(--page-text);

@@ -42,6 +42,16 @@ import UIKit
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: false, hasScreenText: true) == .nothing)
     }
 
+    /// A cover with no kept frame ends at the composer's top, never under the composer bar
+    /// (iOS regression row 20, Aziz 2026-11-26: "the loading terminal placeholder shouldnt leak
+    /// under the composer bar").
+    @Test func theCoverEndsAtTheComposersTop() {
+        #expect(TerminalConnectingView.coverBottom(height: 800, rowsLift: 120) == 680)
+        #expect(TerminalConnectingView.coverBottom(height: 800, rowsLift: nil) == 800)
+        #expect(TerminalConnectingView.coverBottom(height: 800, rowsLift: -5) == 800)
+        #expect(TerminalConnectingView.coverBottom(height: 100, rowsLift: 300) == 0)
+    }
+
     /// Connection changes keep the cached frame (only drawn live rows replace it).
     @Test func connectionChangesKeepTheCachedFrame() {
         let model = makeModel()
@@ -59,11 +69,12 @@ import UIKit
         quiet.ingest(.connection(.reattaching(mac: "Mac Studio")))
         #expect(quiet.connectionLine == nil, "nothing for the first 10 s")
 
-        let model = makeModel(delay: .milliseconds(60))
+        // A gate already past its bound shows at once, on this actor: no timer to race a loaded
+        // main actor (CI ran a 60 ms gate past a 5 s wait while other suites drew frames).
+        let model = makeModel(delay: .zero)
         model.ingest(.connection(.attached))
         model.ingest(.connection(.reattaching(mac: "Mac Studio")))
-        #expect(model.connectionLine == nil)
-        for _ in 0..<200 where model.connectionLine == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.quietStatus.isShown)
         #expect(model.connectionLine == "Reconnecting to Mac Studio…")
         // Retries keep the first instant; a failure after them reads plainly.
         model.ingest(.connection(.failed(message: "daemon channel closed")))

@@ -128,6 +128,7 @@ status=$?
 echo "cueval exited $status after $(( $(date +%s) - started )) s"
 cp "$work/out/results.jsonl" "$work/out/calls.jsonl" "$out/cueval/" 2>/dev/null
 touch "$out/cueval/results.jsonl" "$out/cueval/calls.jsonl"
+cp "$work/out/prewarm.json" "$out/cueval/" 2>/dev/null  # the apps launched once before the first trial
 echo "$(wc -l <"$out/cueval/results.jsonl" | tr -d ' ') results"
 finish
 exit $status

@@ -270,7 +270,40 @@ export function slashLogin(
 export type SessionAuthQuery =
   | { sessionId: string }
   | { target: { harness: string; host?: string; routeId?: string; cwd?: string } };
+
+/// The sign-in the composer's Send waits on (cmux#65995). A started chat's own, unless its next
+/// message runs on another harness: a held pick of another harness's model, which the send forks
+/// the chat onto (forkHold.ts), or a switch that waits for the next prompt (harnessSwitch.ts). Then
+/// that harness's, asked as a new chat's target on this Mac, and nothing for a chat off this Mac
+/// (the fork starts on the chat's host, which answers for its own start). A chat whose last turn
+/// failed signed out never holds the message that switches away from it: before, the source chat's
+/// "signed out" refused the very send that forked to a signed-in harness, so the chat never forked.
+/// A chat with no session yet asks about the harness its composer shows, on this Mac only.
+export function composerAuthQuery({
+  sessionId,
+  harness,
+  next,
+  cwd,
+  local,
+}: {
+  sessionId?: string;
+  /// The harness the chat runs (or, with no session, the one its composer shows).
+  harness?: string;
+  /// The harness the next message runs on when it is not the chat's own.
+  next?: string;
+  cwd?: string;
+  /// The composer's agent runs on this Mac (App.tsx `agentLocal`).
+  local: boolean;
+}): SessionAuthQuery | undefined {
+  const folder = cwd?.startsWith("/") ? { cwd } : {};
+  if (sessionId && next && next !== harness) return local ? { target: { harness: next, ...folder } } : undefined;
+  if (sessionId) return { sessionId };
+  return harness && local ? { target: { harness, ...folder } } : undefined;
+}
 export type ReadSessionAuth = (query: SessionAuthQuery, refresh?: boolean) => Promise<unknown>;
+
+/// How many chats' last sign-in answers a pane keeps (useSessionAuth `answered`).
+const ANSWERS_KEPT = 32;
 
 export function useSessionAuth(
   query: SessionAuthQuery | undefined,
@@ -290,6 +323,13 @@ export function useSessionAuth(
     refreshEpoch,
   });
   const [result, setResult] = useState<{ selection: typeof selection; auth: SessionAuth }>();
+  /// Each chat's last answer, so a chat shown again draws its sign-in state at once rather than
+  /// "Checking…": its probe still runs, and an answer that says the same thing renders nothing (a
+  /// chat switch rendered the whole pane once more for it before its first frame painted).
+  const answered = useRef<{ read: typeof read; byKey: Map<string, SessionAuth> }>({ read, byKey: new Map() });
+  if (answered.current.read !== read) answered.current = { read, byKey: new Map() };
+  const answerKey = JSON.stringify([key, epoch]);
+  const known = answered.current.byKey.get(answerKey);
   useEffect(() => {
     if (!read || !selected) return;
     let live = true;
@@ -316,7 +356,17 @@ export function useSessionAuth(
             setResult((previous) => (previous?.selection === selection ? previous : { selection, auth: UNKNOWN_AUTH }));
             return;
           }
-          setResult({ selection, auth });
+          const kept = answered.current.byKey;
+          const before = kept.get(answerKey);
+          kept.delete(answerKey);
+          kept.set(answerKey, auth);
+          if (kept.size > ANSWERS_KEPT) kept.delete(kept.keys().next().value as string);
+          // The chat drawn from its last answer, and this one says the same: nothing changes on screen.
+          setResult((previous) =>
+            previous?.selection !== selection && before && JSON.stringify(before) === JSON.stringify(auth)
+              ? previous
+              : { selection, auth },
+          );
         },
         () => {
           if (live)
@@ -329,11 +379,13 @@ export function useSessionAuth(
       live = false;
       cancel?.();
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- answerKey is key and epoch, which selection holds.
   }, [read, selected, selection, refresh, refreshEpoch, version]);
   const recheck = useCallback(() => setRefresh((n) => n + 1), []);
+  const current = result?.selection === selection ? result.auth : known;
   return {
-    auth: result?.selection === selection ? result.auth : UNKNOWN_AUTH,
-    pending: Boolean(read && selected) && result?.selection !== selection,
+    auth: current ?? UNKNOWN_AUTH,
+    pending: Boolean(read && selected) && current === undefined,
     recheck,
   };
 }

@@ -237,7 +237,7 @@ export const RELAY_REGISTERED = /relay registration on \S+: (registered|resumed 
  * Resolves with ms from `startedAt` to the read; throws, naming the last status, at the deadline.
  */
 export async function awaitPaused(
-  read: () => Promise<string>,
+  read: (timeoutMs?: number) => Promise<string>,
   startedAt: number,
   deadlineMs: number,
   now: () => number = Date.now,
@@ -246,10 +246,13 @@ export async function awaitPaused(
 ): Promise<number> {
   let last = "unread";
   for (;;) {
-    last = await read().catch((e: Error) => `unread (${e.message})`);
-    if (last === "paused") return now() - startedAt;
-    if (now() - startedAt >= deadlineMs) throw new Error(`pause did not land: the machine read ${last} ${Math.round(deadlineMs / 1000)} s after the pause call`);
-    await wait(pollMs);
+    const before = now() - startedAt;
+    if (before >= deadlineMs) throw new Error(`pause did not land: the machine read ${last} ${Math.round(deadlineMs / 1000)} s after the pause call`);
+    last = await read(Math.max(1, deadlineMs - before)).catch((e: Error) => `unread (${e.message})`);
+    const elapsed = now() - startedAt;
+    if (last === "paused" && elapsed < deadlineMs) return elapsed;
+    if (elapsed >= deadlineMs) throw new Error(`pause did not land: the machine read ${last} ${Math.round(deadlineMs / 1000)} s after the pause call`);
+    await wait(Math.min(pollMs, deadlineMs - elapsed));
   }
 }
 
@@ -485,6 +488,10 @@ export async function runResumeMatrix(deps: ResumeDeps, pauses: number[], n: num
             }
             const pausedAt = now();
             await sleep(pause_s * 1000);
+            // The account's Stack token lives about an hour (RESIGN_AFTER_MS): a 3600 s hold always outlives it, so
+            // sign in again before the hold's read and the wake, or the read 401s and the sample reads `unread`
+            // (runs 46183236460 and 46183263817: 7 of 7 long-pause samples).
+            await deps.refreshAuth?.();
             if (deps.status) {
               const st = await deps.status().catch((e: Error) => `unread (${e.message})`);
               if (st !== "paused") { s.cause = "pause"; throw new Error(`pause did not hold: the machine read ${st} after the ${pause_s} s hold`); }

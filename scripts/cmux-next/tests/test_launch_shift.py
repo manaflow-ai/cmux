@@ -225,5 +225,62 @@ class RelaunchBenchMedianTests(unittest.TestCase):
             "PERCEIVED settled_match_ms=950 shift_score=0.02 tti_ms=800 first_frame_is_final=true"))
 
 
+WHITE = "fe" * 256  # the window server's fill where a Chromium page draws (its GPU process's window is left out)
+
+
+class RecorderBlindTests(unittest.TestCase):
+    """The recorder could not see Chromium pages: a chat pane read as a plain fill after its launch image gave way to
+    the live page, and that blank became the settled frame (relaunch-shift, 2026-11-29)."""
+
+    def test_a_blind_last_frame_leaves_first_frame_is_final_unmeasured(self):
+        rec = recording([PAGE] * 5 + [WHITE] * 25)
+        rec["pagesMissing"] = [0] * 5 + [1] * 25
+        w = ls.window(rec)
+        self.assertTrue(w["recorder_blind"])
+        self.assertEqual(w["blind_frames"], 25)
+        self.assertIsNone(w["first_frame_is_final"])
+        # The change into the blind frames is not a pixel frame: the recording did not see what the screen showed.
+        self.assertEqual(w["pixel_frames"], 0)
+
+    def test_painted_pages_are_seen_and_judged(self):
+        rec = recording([PAGE] * 30)
+        rec["pagesMissing"] = [0, 1] + [0] * 28  # the first capture gave no image of the page
+        w = ls.window(rec)
+        self.assertFalse(w["recorder_blind"])
+        self.assertEqual(w["blind_frames"], 1)
+        self.assertTrue(w["first_frame_is_final"])
+
+    def test_an_old_recording_with_a_flat_hosted_page_at_the_end_is_blind(self):
+        n = 30
+        rec = recording([PAGE] * 10 + [WHITE] * 20)
+        rec["movedViews"] = [[] for _ in range(n)]
+        rec["movedViews"][10] = ["CEFHostedPageView appeared 316,4,780,696", "NSView went away 316,4,780,695"]
+        rec["moved"] = [0] * n
+        rec["moved"][10] = 2
+        w = ls.window(rec)
+        self.assertTrue(w["recorder_blind"])
+        self.assertIsNone(w["first_frame_is_final"])
+
+    def test_an_old_recording_whose_hosted_page_shows_pixels_is_not_blind(self):
+        n = 30
+        rec = recording([PAGE] * n)
+        rec["movedViews"] = [[] for _ in range(n)]
+        rec["movedViews"][3] = ["CEFHostedPageView appeared 316,4,780,696"]
+        self.assertFalse(ls.window(rec)["recorder_blind"])
+
+    def test_the_launch_verdict_is_unmeasured_when_an_open_window_is_blind(self):
+        with tempfile.TemporaryDirectory() as folder:
+            blind_rec = recording([PAGE] * 5 + [WHITE] * 25)
+            blind_rec["pagesMissing"] = [1] * 30
+            for i, rec in enumerate((recording([PAGE] * 30), blind_rec), start=1):
+                os.makedirs(os.path.join(folder, f"window-{i}"))
+                with open(os.path.join(folder, f"window-{i}", "frames.json"), "w") as f:
+                    json.dump(rec, f)
+            total = ls.summarize(folder)["total"]
+        self.assertTrue(total["recorder_blind"])
+        self.assertIsNone(total["first_frame_is_final"])
+        self.assertIn("recorder_blind=true", ls.headline(total))
+
+
 if __name__ == "__main__":
     unittest.main()

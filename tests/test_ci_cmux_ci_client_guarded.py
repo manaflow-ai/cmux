@@ -39,6 +39,14 @@ CHECK = 'if ! [[ -x "$client" ]]; then'
 MENTIONS = (".local/bin/cmux-ci", "CMUX_CI_CLIENT")
 # The steps known to call the client today; a parse that finds fewer is broken.
 KNOWN_CALLERS = 4
+# Steps that do not leave when the installed client is missing or cannot do the job: they fetch the controller's
+# client, sha256-checked against its manifest, and use that. Exact (file, step) pairs; a stale one fails.
+FALLBACK = {
+    (".github/actions/fleet-client/action.yml", "Fetch the fleet client"):
+        "fetches the controller's client first; the installed one is the fallback when the fetched one cannot start",
+    (".github/workflows/first-run-setup-check.yml", "Submit the walk to a display worker"):
+        "a client that cannot --detach (or none) is replaced by the controller's, sha256-checked (#64451)",
+}
 
 
 def check_run(run: str) -> list[str]:
@@ -95,13 +103,21 @@ def self_test() -> list[str]:
 def main() -> int:
     failures = [f"self-test case {name!r} judged wrong" for name in self_test()]
     callers = 0
+    seen_fallback: set[tuple[str, str]] = set()
     for path in SOURCES:
         document = yaml.safe_load(path.read_text())
-        for where, run in runs(document, str(path.relative_to(ROOT))):
+        rel = str(path.relative_to(ROOT))
+        for where, run in runs(document, rel):
+            step_name = where.split(" step ", 1)[1]
+            if (rel, step_name) in FALLBACK:
+                seen_fallback.add((rel, step_name))
+                callers += 1
+                continue
             problems = check_run(run)
             if any(m in run for m in MENTIONS):
                 callers += 1
             failures += [f"{where}: {problem}" for problem in problems]
+    failures += [f"FALLBACK names {f} step {n}, which no longer exists" for f, n in sorted(set(FALLBACK) - seen_fallback)]
     if callers < KNOWN_CALLERS:
         failures.append(f"found {callers} steps that call the build-fleet client, expected at least {KNOWN_CALLERS}")
     if failures:

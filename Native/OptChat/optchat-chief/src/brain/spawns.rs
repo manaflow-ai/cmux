@@ -1365,7 +1365,9 @@ impl Brain {
         // CI wait, a monitor), which wakes it again: its words reach the
         // Chief quietly, with no turn and no outcome owed (Nov 12-18: 51% of
         // Chief turns had nothing else to wake them). Its next run reports.
-        let waits = !cancelled && !background.is_empty() && crate::sub_watch::waits(&report);
+        // An end its inbox holds (`mux` `inbox`) wakes it too, at that hold's deadline.
+        let pending = !background.is_empty() || super::children::held_wake_due(&events).is_some();
+        let waits = !cancelled && pending && crate::sub_watch::waits(&report);
         if waits {
             (self.log)(&format!(
                 "subagent {id}: waits on {} background task(s), its report goes in quietly",

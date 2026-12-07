@@ -800,6 +800,7 @@ fn reconnect_policy() -> ReconnectPolicy {
         full_jitter: false,
         heartbeat_interval: Some(HEARTBEAT_INTERVAL),
         heartbeat_timeout: HEARTBEAT_TIMEOUT,
+        suspect_after: None,
         maximum_attempts: None,
         maximum_duration: None,
         attempts_per_recovery: 3,

@@ -12,6 +12,7 @@ import {
   type ReactElement,
 } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
+import { watchPress } from "../../../ui/pressRelease";
 import { KeyHint } from "../../../ui/KeyHint";
 import { contextDescription } from "../../../ui/popupDescriptors";
 import { experimentArm } from "../../../experiments/experiment";
@@ -40,14 +41,19 @@ export function SendMenu({
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // A long press opened the menu: the click that ends that press is not a send.
   const pressed = useRef(false);
+  // The press's watch (pressRelease.ts): its release, the window's blur or a release the page
+  // never heard ends the long press.
+  const stopPress = useRef<() => void>(undefined);
   const stopTimer = () => {
     clearTimeout(timer.current);
     timer.current = undefined;
+    stopPress.current?.();
+    stopPress.current = undefined;
   };
   useEffect(() => stopTimer, []);
   const items: ContextMenuItem[] = choices.map((choice) => {
     const label = t(SEND_LABELS[choice]);
-    const { glyphs } = SEND_KEYS[choice];
+    const glyphs = SEND_KEYS[choice]?.glyphs;
     return {
       id: choice,
       ariaLabel: label,
@@ -55,13 +61,14 @@ export function SendMenu({
       label: (
         <>
           <span className="ui-menu-label">{label}</span>
-          {look === "caps" ? (
-            <KeyHint keys={glyphs.join("")} className="ui-menu-shortcut acpmux-send-menu-caps" aria-hidden="true" />
-          ) : (
-            <span className="ui-menu-shortcut" aria-hidden="true">
-              <KeyHint keys={glyphs.join("")} />
-            </span>
-          )}
+          {glyphs &&
+            (look === "caps" ? (
+              <KeyHint keys={glyphs.join("")} className="ui-menu-shortcut acpmux-send-menu-caps" aria-hidden="true" />
+            ) : (
+              <span className="ui-menu-shortcut" aria-hidden="true">
+                <KeyHint keys={glyphs.join("")} />
+              </span>
+            ))}
         </>
       ),
       onSelect: () => onChoose(choice),
@@ -71,7 +78,7 @@ export function SendMenu({
     choices.map((choice) => ({
       id: choice,
       label: t(SEND_LABELS[choice]),
-      shortcut: SEND_KEYS[choice].glyphs.join(""),
+      shortcut: SEND_KEYS[choice]?.glyphs.join(""),
       ...(look === "icons" ? { icon: SEND_ICONS[choice] } : {}),
     })),
   );
@@ -81,6 +88,7 @@ export function SendMenu({
     if (event.button !== 0 || items.length === 0) return;
     const target = event.target as Element;
     const at = { clientX: event.clientX, clientY: event.clientY };
+    stopPress.current = watchPress(target.ownerDocument, { pointerId: event.pointerId, end: stopTimer });
     timer.current = setTimeout(() => {
       timer.current = undefined;
       if (!target.isConnected) return;
@@ -103,9 +111,7 @@ export function SendMenu({
     <ContextMenu asChild popupClassName="acpmux-send-menu-popup" items={items} selection="menu" native={{ model }}>
       {cloneElement(children, {
         onPointerDown,
-        onPointerUp: stopTimer,
         onPointerLeave: stopTimer,
-        onPointerCancel: stopTimer,
         onClickCapture,
       })}
     </ContextMenu>
@@ -115,8 +121,6 @@ export function SendMenu({
 /** The press handlers SendMenu puts on Send. */
 type SendPress = {
   onPointerDown?(event: PointerEvent<Element>): void;
-  onPointerUp?(): void;
   onPointerLeave?(): void;
-  onPointerCancel?(): void;
   onClickCapture?(event: ReactMouseEvent<Element>): void;
 };

@@ -54,6 +54,16 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine unreachable",
+        &[
+            (
+                "Keep a machine out of the pick after a copy to it failed",
+                "acpmux machine unreachable build-1 --why 'scp: Connection closed'",
+            ),
+            ("Let the pick use it again", "acpmux machine unreachable build-1 --clear"),
+        ],
+    ),
+    (
         "machine dedicated",
         &[
             (
@@ -164,6 +174,27 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[(
             "Ask to turn screen consent off; a shell is refused, the cmux app changes it",
             "acpmux machine consent revoke --screen",
+        )],
+    ),
+    (
+        "machine grantors",
+        &[(
+            "List the Macs that may switch Control and Screen here",
+            "acpmux machine grantors list",
+        )],
+    ),
+    (
+        "machine grantors list",
+        &[(
+            "List the Macs that may switch Control and Screen here",
+            "acpmux machine grantors list",
+        )],
+    ),
+    (
+        "machine grantors rm",
+        &[(
+            "Stop a Mac's Control and Screen grants here at once",
+            "acpmux machine grantors rm mac-0123456789abcdef",
         )],
     ),
     (
@@ -389,6 +420,29 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[
             ("List tailnet machines that could be added", "acpmux machine candidates"),
             ("Also try key-only ssh to each online machine", "acpmux machine candidates --probe"),
+        ],
+    ),
+    (
+        "machine working-set",
+        &[
+            (
+                "Measure this machine's working set (idle machines only)",
+                "acpmux machine working-set",
+            ),
+            (
+                "Measure one cgroup in smaller steps",
+                "acpmux machine working-set --cgroup user.slice --step-permille 10",
+            ),
+        ],
+    ),
+    (
+        "machine pipe",
+        &[
+            (
+                "Carry stdin and stdout to devbox's ssh port, held across restarts",
+                "acpmux machine pipe devbox",
+            ),
+            ("Carry them to another loopback port there", "acpmux machine pipe devbox --port 2222"),
         ],
     ),
     (

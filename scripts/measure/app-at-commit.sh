@@ -17,9 +17,31 @@
 # at a commit leaves Go's module cache under DIR, which Go writes read-only: a plain rm -rf failed on it, and as the
 # trap's last command its status became the step's (every --build-at bench ended exit 1, 2026-11-18). Never changes the
 # status of a step whose body failed.
-measure_remove_scratch() {
-  chmod -R u+w "$1" 2>/dev/null || true
-  rm -rf -- "$1"
+
+# A progress line while a build runs. The controller stops a measurement that prints nothing for 45 minutes
+# (CMUX_CI_MEASURE_SILENT_MAX), and callers send this function's stderr to a file (relaunch-restore.sh's
+# 2>"$out/reload-base.log"), so the cold Release builds of a base=SHA head=SHA pair printed nothing past that limit
+# and the step was stopped as hung before its first round (cmux#58024's bench, 2026-11-26). Sourcing saves the
+# step's own stdout as fd 9; measure_app_at_commit writes "still building" there every MEASURE_BUILD_PROGRESS_S
+# seconds (300 by default), whatever its caller redirected.
+exec 9>&1
+
+# measure_remove_scratch lives in remove-scratch.sh, which scripts that build no app at a commit source alone.
+. "$(dirname "${BASH_SOURCE[0]}")/remove-scratch.sh"
+
+# measure_sparse_excludes_only FILE: FILE's sparse patterns check out everything but some folders.
+measure_sparse_excludes_only() {
+  local line all=false
+  [[ -f "$1" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      '' | '#'*) ;;
+      '/*') all=true ;;
+      '!/'*/) ;;
+      *) return 1 ;;
+    esac
+  done <"$1"
+  [[ "$all" == true ]]
 }
 
 measure_app_at_commit() {
@@ -39,7 +61,13 @@ measure_app_at_commit() {
   git -C "$root" worktree add -q --detach "$tree" "$full" || return 1
   # git worktree add copies a sparse checkout's patterns into the new worktree, so a sparse harness checkout (an agent's
   # wt checkout) built a partial tree: no webviews/, and the build failed at its web bundles (air-blue, 2026-11-21).
-  if [[ "$(git -C "$tree" config --bool core.sparseCheckout 2>/dev/null)" == true ]]; then
+  # Patterns that only leave folders out ("/*" then "!/DIR/" lines) stay: a fleet step's source (since 2026-11-27) and a
+  # wt checkout leave out cmux-next-ios/verify/, design media no build reads, and their promisor remote cannot give
+  # those blobs back (a step's is its bundle file, removed once the step is checked out). Disabling them made git
+  # lazy-fetch an omitted blob from that gone bundle, so every build=SHA bench failed before building ("could not
+  # fetch 68c62ae4 from promisor remote", cmux23, 2026-11-29).
+  if [[ "$(git -C "$tree" config --bool core.sparseCheckout 2>/dev/null)" == true ]] \
+    && ! measure_sparse_excludes_only "$(git -C "$tree" rev-parse --path-format=absolute --git-path info/sparse-checkout)"; then
     git -C "$tree" sparse-checkout disable >&2 || return 1
   fi
   echo "app-at-commit: building $full ($(git -C "$root" log -1 --format=%s "$full" | cut -c1-80))" >&2
@@ -57,13 +85,35 @@ measure_app_at_commit() {
     (cd "$tree" && ./scripts/download-prebuilt-ghosttykit.sh) >&2 || return 1
   fi
   mkdir -p "$root/.build/DerivedData"
-  (cd "$tree" && CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" \
-    --derived-data "$root/.build/DerivedData/cmux-measure-at" "$@") 2>&1 | tee "$tree.reload.log" >&2 || status=$?
-  [[ "$status" == 0 ]] || return "$status"
+  : >"$tree.reload.log"
+  # The progress loop's stdout and stderr are /dev/null and its sleep closes fd 9, so a sleep it leaves behind holds
+  # no pipe: a caller that sourced this file inside a $(...) (fd 9 is then that pipe) would otherwise wait for it.
+  local every="${MEASURE_BUILD_PROGRESS_S:-300}" started progress
+  started="$(date +%s)"
+  (
+    while sleep "$every" 9>&-; do
+      echo "app-at-commit: still building $tag at ${full:0:12}, $(( $(date +%s) - started ))s: $(tail -n 1 "$tree.reload.log" 2>/dev/null | cut -c1-120)" >&9
+    done
+  ) >/dev/null 2>&1 &
+  progress=$!
+  # CMUX_STRINGS_BEST_EFFORT=1: a bench measures speed, so a translation the commit lacks warns instead of failing
+  # the strict gen-strings in its webviews build (a bench of #58024 died there on a branch-wide l10n red, 2026-11-27).
+  (cd "$tree" && CMUX_DEV_BACKEND_MODE=local CMUX_STRINGS_BEST_EFFORT=1 ./scripts/reload.sh --tag "$tag" \
+    --derived-data "$root/.build/DerivedData/cmux-measure-at" "$@") 2>&1 | tee "$tree.reload.log" >&2 \
+    && status="${PIPESTATUS[0]}" || status="${PIPESTATUS[0]}" # reload.sh's status, not tee's (no pipefail here)
+  kill "$progress" 2>/dev/null || true
+  wait "$progress" 2>/dev/null || true
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$tree.reload.log" | tail -n 1)"
-  if [[ -z "$app" || ! -d "$app" ]]; then
-    echo "app-at-commit: the tagged reload at $full printed no app path" >&2
-    grep -E "error:|BUILD FAILED" "$tree.reload.log" | head -n 60 >&2 || true
+  if [[ "$status" != 0 || -z "$app" || ! -d "$app" ]]; then
+    # Say why: the error lines, or the log's last lines when none says error (a step that exits non-zero quietly).
+    if [[ "$status" != 0 ]]; then
+      echo "app-at-commit: the tagged reload at $full failed (status $status)" >&2
+    else
+      echo "app-at-commit: the tagged reload at $full printed no app path" >&2
+    fi
+    grep -E "error:|BUILD FAILED" "$tree.reload.log" | head -n 60 >&2 \
+      || { echo "app-at-commit: no error line; the reload log's last lines:" >&2; tail -n 30 "$tree.reload.log" >&2; }
+    [[ "$status" != 0 ]] && return "$status"
     return 1
   fi
   echo "app-at-commit: app of $full: $app" >&2

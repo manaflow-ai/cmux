@@ -134,7 +134,7 @@ jobs:
           echo "delete=$([ -n "$DELETE_SNAPSHOT" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -330,7 +330,7 @@ jobs:
           unset FREESTYLE_KEY_SECRET
           tip="$RUNNER_TEMP/branch-tip"
           rm -rf "$tip" && mkdir -p "$tip/images/cmux-vm/channels" "$tip/backend/apps/api"
-          git -C .. fetch --quiet --no-tags --depth=1 origin refs/heads/feat-cmux-next
+          git -C .. fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin refs/heads/feat-cmux-next
           git -C .. show FETCH_HEAD:backend/apps/api/wrangler.jsonc > "$tip/backend/apps/api/wrangler.jsonc"
           # The entries of the channels tree itself (cleanup.ts reads its top-level *.json, as here).
           # NUL-delimited: git quotes a name with unusual characters in line output, and that name would be skipped.

@@ -2,7 +2,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test"
 import { env } from "cloudflare:workers"
 import { describe, expect, it } from "vitest"
 import { FRESH_MS, GONE_MS, userHubName, type TeamHub } from "../src/team-hub.ts"
-import { call, connect, register, token } from "./helpers.ts"
+import { call, connect, register, token, waitDeadline } from "./helpers.ts"
 
 // Mac freshness (PROTOCOL.md "Mac freshness"): every Mac listing says how long ago the hub last heard an online
 // Mac, so a phone can tell an awake Mac from one whose socket is only half open (asleep), and from its own stale
@@ -94,7 +94,7 @@ describe("Mac freshness", () => {
 
     // It wakes and pings (answered by the runtime, the hub keeps its time): fresh again.
     m.ws.send("ping")
-    const deadline = Date.now() + 3000
+    const deadline = waitDeadline()
     let quiet = Infinity
     while (Date.now() < deadline) {
       quiet = (await call("GET", `/v1/teams/${team}/macs`, t)).json.macs.find((x: any) => x.deviceId === mac).quietMs

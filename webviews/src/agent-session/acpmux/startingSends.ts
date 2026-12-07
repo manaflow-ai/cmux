@@ -6,7 +6,7 @@
 // the order they were sent, each once acpmux took the one before. A refused one comes back to the
 // composer with every prompt behind it, so nothing is lost and nothing goes out of order.
 import type { ComposerAttachment } from "./attachments";
-import { attachedImages, sentPromptShape } from "./direct";
+import { attachedImages, sentRowContent } from "./direct";
 import type { SendGesture } from "./heldPrompt";
 import { carryInline, inlinePlainText } from "./inlinePrompt";
 import type { AcpmuxRow, AcpmuxSnapshot, QueuedPrompt } from "./model";
@@ -18,6 +18,10 @@ export type StartingSend = {
   attachments: ComposerAttachment[];
   at: number;
   sentIn: StartingPlace;
+  /// Drawn as a sent row of the transcript from the send, not as a queued row: a prompt sent to a
+  /// chat whose agent is idle that waits only for acpmux to connect (Leo, 2026-11-17: "make it look
+  /// like it's sent or just send it").
+  asSent?: boolean;
 };
 /// Where the pane is: the chat it shows (none: a new chat not started yet) and its visit, the
 /// client's `selectionToken`, which moves on every selection.
@@ -62,7 +66,14 @@ export class StartingSends {
 
   /** The prompts waiting or going, oldest first. */
   get rows(): readonly StartingSend[] {
-    return this.items.map(({ id, text, attachments, at, sentIn }) => ({ id, text, attachments, at, sentIn }));
+    return this.items.map(({ id, text, attachments, at, sentIn, asSent }) => ({
+      id,
+      text,
+      attachments,
+      at,
+      sentIn,
+      ...(asSent ? { asSent } : {}),
+    }));
   }
   /** Some prompt has not been taken yet: a prompt sent now waits behind it. */
   get busy(): boolean {
@@ -91,7 +102,15 @@ export class StartingSends {
    */
   /// `id`: the prompt id its send goes with, so the chat's own row for it keeps the row drawn here
   /// (`withStartingPrompt`).
-  add(text: string, attachments: ComposerAttachment[], go: Go, gesture?: SendGesture, id?: string) {
+  /// `asSent`: whether its row is the transcript's (`StartingSend`).
+  add(
+    text: string,
+    attachments: ComposerAttachment[],
+    go: Go,
+    gesture?: SendGesture,
+    id?: string,
+    { asSent }: { asSent?: boolean } = {},
+  ) {
     const item: Item = {
       id: id ?? `starting-${crypto.randomUUID()}`,
       text,
@@ -100,6 +119,7 @@ export class StartingSends {
       sentIn: this.place(),
       going: false,
       ...(gesture ? { gesture } : {}),
+      ...(asSent ? { asSent: true } : {}),
     };
     this.items.push(item);
     this.emit();
@@ -135,8 +155,8 @@ export class StartingSends {
   private async run(item: Item, go: Go) {
     // Removed, or given back with a refused prompt before it.
     if (!this.items.includes(item)) return;
-    item.going = true;
     try {
+      item.going = true;
       await go(item.text, item.attachments, item.gesture);
     } catch (error) {
       // This prompt and every one behind it come back; the composer puts each before what it
@@ -160,20 +180,14 @@ export class StartingSends {
 /// The row a starting prompt draws as: the one the chat's client draws for it once it went
 /// (direct.ts `sendNow`, `local-<promptId>`), so it stays the same row, and pending, so the
 /// Thinking line draws under it in its start look (conversation/turns.ts `waiting`).
-/// Its text, pastes and inline parts are the ones that row draws (direct.ts `sentPromptShape`).
+/// Its text, pastes, inline parts and images are the ones that row draws (direct/queue.ts `sentRowContent`).
 function startingRow(send: StartingSend): AcpmuxRow {
-  const { inline, text, pasted } = sentPromptShape(send.text, send.attachments, { dropped: () => false });
   return {
     id: `local-${send.id}`,
     version: 0,
     at: send.at,
     kind: "user",
-    text,
-    ...(pasted.length ? { pasted } : {}),
-    ...(inline ? { inlineParts: inline.parts } : {}),
-    ...(send.attachments.length
-      ? { images: attachedImages(send.attachments), retryAttachments: send.attachments }
-      : {}),
+    ...sentRowContent(send.text, send.attachments),
     pending: true,
     queued: send.id,
   };
@@ -189,8 +203,46 @@ function startingRow(send: StartingSend): AcpmuxRow {
  */
 export function withStartingPrompt(raw: AcpmuxSnapshot, starting: readonly StartingSend[]): AcpmuxSnapshot {
   const first = starting[0];
-  if (!first || raw.rows.some((row) => row.kind === "user")) return raw;
+  if (!first) return raw;
+  // A prompt sent to an idle chat that waits for acpmux to connect (`asSent`) is its sent row from
+  // the send, as is each sent the same way right behind it, until the client draws each.
+  if (first.asSent) {
+    const drawn = new Set(raw.rows.map((row) => row.id));
+    const sent: AcpmuxRow[] = [];
+    for (const send of starting) {
+      if (!send.asSent) break;
+      if (!drawn.has(`local-${send.id}`)) sent.push(startingRow(send));
+    }
+    return sent.length ? { ...raw, rows: [...raw.rows, ...sent] } : raw;
+  }
+  if (raw.rows.some((row) => row.kind === "user")) return raw;
   return { ...raw, rows: [...raw.rows, startingRow(first)] };
+}
+
+/**
+ * Prompts sent while the chat's Cloud machine wakes (cloudWake.ts, held by trustHeld.ts `waking`) are
+ * the transcript's rows from the send, pending, as a sent prompt is: never a box stacked on the
+ * composer while the machine resumes (cmux#57136). Each is drawn under the id the chat's client gives
+ * it once it goes (`local-<promptId>`: the held send keeps its prompt id), so it stays the same row,
+ * and once the client draws that row it is the client's.
+ */
+export function withWakingPrompts(raw: AcpmuxSnapshot, waking: readonly StartingSend[]): AcpmuxSnapshot {
+  if (!waking.length) return raw;
+  const drawn = new Set(raw.rows.map((row) => row.id));
+  const added = waking
+    .filter((send) => !drawn.has(`local-${send.id}`))
+    .map((send) => ({
+      ...startingRow(send),
+      // Its own small status, at once: the machine wakes for it (PromptDelivery.tsx `pendingLabel`).
+      delivery: {
+        state: "sending" as const,
+        promptId: send.id,
+        sessionId: send.sentIn.chat ?? "",
+        sentAt: send.at,
+        waitingForMachine: true,
+      },
+    }));
+  return added.length ? { ...raw, rows: [...raw.rows, ...added] } : raw;
 }
 
 /**

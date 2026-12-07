@@ -83,7 +83,7 @@ pub(crate) fn registry_agent_vm(name: &str, url: &str) -> bool {
 }
 
 /// The fleet registry as read now, for a caller that asks about many peers at once.
-pub(crate) fn registry_now() -> Option<Value> {
+pub(crate) fn registry_now() -> Option<std::sync::Arc<Value>> {
     let (source, set) = super::admission::registry_source();
     if source.as_os_str().is_empty() {
         return None;
@@ -205,7 +205,7 @@ mod group_tests {
             one_parent_refusal("vm-1", "agent", true, [root.clone()]).is_none(),
             "a sub-session start"
         );
-        assert!(one_parent_refusal("big-red", "own", false, [root]).is_none(), "own machines");
+        assert!(one_parent_refusal("my-vm", "own", false, [root]).is_none(), "own machines");
         assert!(one_parent_refusal("vm-1", "agent", false, []).is_none(), "the first parent");
     }
 

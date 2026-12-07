@@ -6,7 +6,7 @@
   --abg-ink: var(--cmux-text, CanvasText);
   --abg-ink-2: var(--cmux-text-secondary, color-mix(in srgb, var(--abg-ink) 62%, transparent));
   --abg-ink-3: var(--cmux-text-tertiary, color-mix(in srgb, var(--abg-ink) 42%, transparent));
-  --abg-yellow: var(--acpmux-needs-you-mark, var(--cmux-app-warning, #e5a50a));
+  --abg-yellow: var(--acpmux-attention-mark, var(--cmux-app-warning, #e5a50a));
   --abg-blue: var(--cmux-status-unread, var(--abg-blue-fallback));
   --abg-green: var(--cmux-app-success, #34a853);
   --abg-row: var(--grid-row, 28px);

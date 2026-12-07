@@ -15,12 +15,12 @@ use super::client::{
 };
 use super::contract::{
     Failure, Phase, PhaseTimes, PhasesOf, StdinLine, Step, Vmk, answer_line, connected_line,
-    detail_code, failure_line, parse_deadline, phases_line, route_line, served_line, serving_line,
-    stdin_line,
+    detail_code, failure_line, parse_deadline, phases_line, phases_line_on, route_line,
+    served_line, serving_line, stdin_line,
 };
 use super::{
     DialArgs, DialService, ServeArgs, open_failure, parse, parse_key, parse_serve, public_key_line,
-    with_team_env,
+    source, with_team_env,
 };
 
 fn words(text: &str) -> Vec<String> {
@@ -151,6 +151,27 @@ fn detail_codes_are_short_tokens_and_never_the_text() {
         ("could not start ssh: No such file or directory", "ssh_spawn"),
         ("link transport failed: link closed during handshake", "handshake_closed"),
         ("link is closed", "link_closed"),
+        ("link transport failed: the daemon closed the link before its welcome", "no_welcome"),
+        ("link transport failed: the daemon closed the link before link-ready", "no_link_ready"),
+        ("link transport failed: the ssh link ended (ssh exit 255)", "exit_255"),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Error: wireguard hub /h: socks reply \
+             0x04 (host unreachable): no WireGuard handshake with the VM (CONNECT to \
+             [fd00::7]:22) Connection closed by UNKNOWN port 65535'",
+            "wg_no_handshake",
+        ),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Error: wireguard hub /h: socks reply \
+             0x06 (TTL expired): TCP connect timed out after the WireGuard handshake (CONNECT \
+             to [fd00::7]:22)'",
+            "wg_connect_timeout",
+        ),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Connection timed out during banner \
+             exchange'",
+            "exit_255",
+        ),
+        ("link transport failed: the ssh link ended (ssh signal 9)", "signal_9"),
         ("opening lane interactive on ssh://h did not finish within 15000 ms", "open_timeout"),
         ("network changed", "network_changed"),
         ("link protocol failed: bad frame", "link_protocol"),
@@ -199,19 +220,33 @@ fn the_phases_line_is_pinned_and_never_a_route_line() {
         mux: ms(30),
         lanes: 3,
     };
-    let line = phases_line(VM, PhasesOf::Attempt(Phase::Connect), None, times, ms(760));
+    let line = phases_line_on(
+        VM,
+        PhasesOf::Attempt(Phase::Connect),
+        None,
+        times,
+        ms(760),
+        "wifi",
+        Some("relay.cmux.example"),
+    );
     assert_eq!(
         line,
         format!(
-            "carrier.phases machine={VM} phase=connect carrier=relay:0 outcome=ok ticket_ms=310 relay_ms=42 parked_ms=120 handshake_ms=250 mux_ms=30 lanes=3 ms=760\n"
+            "carrier.phases machine={VM} phase=connect carrier=relay:0 outcome=ok ticket_ms=310 relay_ms=42 parked_ms=120 handshake_ms=250 mux_ms=30 lanes=3 ms=760 net=wifi region=relay.cmux.example\n"
         )
     );
+    // No relay host (a stream on a held session) or one a reader could not split: unknown.
+    let bare = phases_line(VM, PhasesOf::Attempt(Phase::Connect), None, times, ms(760), None);
+    assert!(bare.contains(" region=unknown\n") && bare.contains(" net="), "{bare}");
+    let odd = phases_line_on(VM, PhasesOf::Stream, None, times, ms(1), "unknown", Some("a b"));
+    assert!(odd.ends_with(" net=unknown region=unknown\n"), "{odd}");
     let stream = phases_line(
         VM,
         PhasesOf::Stream,
         None,
         PhaseTimes { mux: ms(4), ..PhaseTimes::default() },
         ms(4),
+        None,
     );
     assert!(stream.contains(" phase=stream "), "{stream}");
     let failed = phases_line(
@@ -220,11 +255,12 @@ fn the_phases_line_is_pinned_and_never_a_route_line() {
         Some(Step::Parked),
         PhaseTimes::default(),
         ms(9),
+        None,
     );
     assert!(failed.contains(" phase=reconnect ") && failed.contains(" outcome=parked_timeout "));
     // cmuxterm-hq's start matrix fails a row on any cloud.connect line that
     // is not exactly a route line.
-    for line in [line, stream, failed] {
+    for line in [line, bare, stream, failed] {
         assert!(!line.contains("cloud.connect"), "{line}");
     }
 }
@@ -655,15 +691,25 @@ fn the_team_comes_from_the_flag_else_the_environment_and_is_checked() {
 }
 
 #[test]
-fn the_connect_log_is_only_appended_and_stops_at_its_cap() {
+fn the_connect_log_is_appended_and_a_full_one_moves_aside_for_the_next_line() {
+    use super::route_log::{MAX_BYTES, append, previous};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("carrier").join("connect.log");
-    super::route_log::append(&path, "a\n");
-    super::route_log::append(&path, "b\n");
+    append(&path, "a\n");
+    append(&path, "b\n");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\nb\n");
-    std::fs::write(&path, vec![b'x'; super::route_log::MAX_BYTES as usize - 1]).unwrap();
-    super::route_log::append(&path, "c\n");
-    assert_eq!(std::fs::metadata(&path).unwrap().len(), super::route_log::MAX_BYTES - 1);
+    std::fs::write(&path, vec![b'x'; MAX_BYTES as usize - 1]).unwrap();
+    append(&path, "c\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "c\n", "a full log still takes lines");
+    assert_eq!(std::fs::metadata(previous(&path)).unwrap().len(), MAX_BYTES - 1);
+    std::fs::write(&path, vec![b'y'; MAX_BYTES as usize]).unwrap();
+    append(&path, "d\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "d\n");
+    assert_eq!(
+        std::fs::read(previous(&path)).unwrap()[0],
+        b'y',
+        "only the newest full log is kept"
+    );
 }
 
 #[test]
@@ -866,4 +912,61 @@ async fn a_park_allocated_before_any_key_asks_once_more_and_pins_only_a_key() {
     let (_, keyless) = asks(vec![Ok(None)]);
     let failure = park_for_key(allocated(), keyless, every).await.unwrap_err();
     assert_eq!(failure, Failure::fatal(Step::Ticket, "the machine has no daemon key"));
+}
+
+/// The cmux API the person names with `--cloud-api` passes the egress gate in enforce
+/// mode; a host nobody named is still refused.
+#[test]
+fn the_named_cloud_api_passes_the_gate() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let host = "cloud-api-carrier-test.org";
+    assert!(cmux_egress::check(host, "test").is_err());
+    let args = parse(&words(&format!(
+        "dial --machine {VM} --cloud-api https://{host} --cloud-token-file /t"
+    )))
+    .unwrap();
+    let _ = source(&args);
+    assert!(cmux_egress::check(host, "test").is_ok());
+    assert!(cmux_egress::check("unrelated-cloud-api-carrier-test.org", "test").is_err());
+}
+
+/// A `--cloud-api` the origin check refuses (plain http to a remote host) names nothing:
+/// its host stays refused by the egress gate.
+#[test]
+fn a_refused_cloud_api_names_nothing() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let host = "refused-cloud-api-carrier-test.org";
+    let args = parse(&words(&format!(
+        "dial --machine {VM} --cloud-api http://{host} --cloud-token-file /t"
+    )))
+    .unwrap();
+    assert!(source(&args).is_err());
+    assert!(cmux_egress::check(host, "test").is_err());
+}
+
+#[test]
+fn ticket_split_reads_the_platforms_server_timing_into_the_phases_line() {
+    use super::answer::ticket_split;
+    use super::contract::with_ticket_split;
+    assert_eq!(
+        ticket_split("auth;dur=3, resume;dur=0, scope;dur=1400, sign;dur=5").as_deref(),
+        Some("auth:3,resume:0,scope:1400,sign:5")
+    );
+    // Fractions keep their whole ms; a desc-only, oddly named or unparsable entry is left out.
+    assert_eq!(
+        ticket_split(
+            r#"auth;dur=2.7, calls;desc="3", Bad;dur=1, x y;dur=1, scope;dur=-1, sign;dur=4"#
+        )
+        .as_deref(),
+        Some("auth:2,sign:4")
+    );
+    assert_eq!(ticket_split(""), None);
+    assert_eq!(ticket_split("calls;desc=\"1\""), None);
+    let line =
+        "carrier.phases machine=vm_x phase=connect outcome=ok ticket_ms=1 ms=2 net=wifi region=r\n";
+    assert_eq!(
+        with_ticket_split(line.to_owned(), Some("auth:3,scope:1400")),
+        "carrier.phases machine=vm_x phase=connect outcome=ok ticket_ms=1 ms=2 net=wifi region=r ticket_split=auth:3,scope:1400\n"
+    );
+    assert_eq!(with_ticket_split(line.to_owned(), None), line);
 }

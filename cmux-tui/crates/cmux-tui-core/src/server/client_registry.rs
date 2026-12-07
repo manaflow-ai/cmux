@@ -65,8 +65,9 @@ use std::time::Instant;
 
 /// First-attach announcement payload: (transport, name, kind).
 pub(super) type ClientAnnouncement = (String, Option<String>, Option<String>);
-/// Size-report update payload: (changed, name, kind, previous size).
-pub(crate) type ClientSizeUpdate = (bool, Option<String>, Option<String>, Option<(u16, u16)>);
+// The size-report payload lives with the sizing state below `server`, so `Mux` names no server
+// type for it.
+pub(crate) use crate::mux::ClientSizeUpdate;
 pub(super) const RETIRED_VIEW_LEASE_CAPACITY: usize = 1024;
 
 #[derive(Clone, Copy)]
@@ -321,6 +322,8 @@ pub(crate) struct ClientRegistry {
     /// owner (owner_keepers.rs).
     pub(super) frontend_seen: AtomicBool,
     pub(super) url_opens: url_open::URLRequests,
+    /// Who typed into each terminal last (`offer-link-to-phone`, phone_link.rs).
+    pub(super) last_inputs: super::phone_link::LastInputs,
     pub(crate) clipboard_reads: clipboard_read::ClipboardReads,
     /// Connection-scoped loopback streams (`loopback-forward-v1`).
     pub(super) loopback: loopback_forward::LoopbackForwarder,
@@ -333,7 +336,7 @@ pub(crate) struct ClientRegistry {
     #[cfg(unix)]
     pub(super) agent_sessions: agent_session_attach::AgentSessions,
     pub(crate) snapshot_viewers: terminal_snapshot::SnapshotViewers,
-    pub(super) apps: crate::apps::AppsSlot,
+    pub(crate) apps: crate::apps::AppsSlot,
     /// The local Tasks owner link of the routed `tasks` namespace (tasks_link.rs).
     pub(crate) tasks: crate::tasks_link::TasksLink,
     /// Script sessions by connection (`script-*`, crate::scripts).
@@ -410,6 +413,7 @@ impl ClientRegistry {
             frontend_seen: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
             url_opens: url_open::URLRequests::default(),
+            last_inputs: Default::default(),
             clipboard_reads: Default::default(),
             loopback: loopback_forward::LoopbackForwarder::default(),
             #[cfg(unix)]
@@ -475,6 +479,7 @@ impl ClientRegistry {
             ClientRecord {
                 transport,
                 native_vm_kind: None,
+                owner_phone: None,
                 connected_at: Instant::now(),
                 name: None,
                 kind: None,
@@ -778,6 +783,8 @@ impl ClientRegistry {
                     // `restart` on the daemon-shutdown notice (disconnect.rs).
                     || capability == super::DAEMON_SHUTDOWN_RESTART_CAPABILITY
                     || capability == "cloud-mobile-chat-v1"
+                    // A phone opens a link a program asks for (server/phone_link.rs).
+                    || capability == super::phone_link::CAPABILITY
             }));
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
         }
@@ -1185,6 +1192,10 @@ impl ClientRegistry {
                 .clients
                 .iter()
                 .map(|(client, record)| {
+                    // What it declared in `set-client-info` and the daemon kept, sorted:
+                    // e.g. whether a phone opted into `agent-cli-hybrid-v1`/`-v2`.
+                    let mut capabilities = record.capabilities.iter().collect::<Vec<_>>();
+                    capabilities.sort();
                     json!({
                         "client": client,
                         "transport": record.transport.as_str(),
@@ -1212,6 +1223,7 @@ impl ClientRegistry {
                             })
                         }).collect::<Vec<_>>(),
                         "self": *client == requesting_client,
+                        "capabilities": capabilities,
                     })
                 })
                 .collect::<Vec<_>>()

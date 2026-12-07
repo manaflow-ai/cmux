@@ -125,6 +125,12 @@
     background-color var(--motion-hover);
 }
 
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): More read its muted ink on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .sidebar-more {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
+
 .sidebar-more:hover,
 .sidebar-more[aria-expanded="true"] {
   color: var(--text);
@@ -277,7 +283,11 @@
   border-radius: 0;
 }
 
-.rows > .row:last-child {
+/* Shared Links' and Library's rows sit in a `.card-busy` fieldset (cardWindow.ts cardBusy), which
+   has no box but is still their parent: the list's first and last rows are the fieldset's first and
+   last when it is the list's first or last child. `:where()` keeps each rule's weight. */
+.rows > .row:last-child,
+.rows > :where(.card-busy:last-child) > .row:last-child {
   box-shadow: none;
 }
 
@@ -321,12 +331,14 @@
   justify-content: flex-start;
 }
 
-.rows > .row:first-child {
+.rows > .row:first-child,
+.rows > :where(.card-busy:first-child) > .row:first-child {
   border-top-left-radius: var(--card-radius);
   border-top-right-radius: var(--card-radius);
 }
 
-.rows > .row:last-child {
+.rows > .row:last-child,
+.rows > :where(.card-busy:last-child) > .row:last-child {
   border-bottom-left-radius: var(--card-radius);
   border-bottom-right-radius: var(--card-radius);
 }
@@ -436,7 +448,6 @@
   border: 0;
   padding: 0;
   font: inherit;
-  cursor: pointer;
 }
 
 .channel-prs {
@@ -1273,27 +1284,6 @@
   box-shadow: inset var(--cmux-row-focus-bar, 0px) 0 0 var(--cmux-accent, currentColor);
 }
 
-/* Six pages (one settings area, findings G6): the pages sit at the list's own rhythm, and the shown
-   page's other categories open under its link, indented past its icon. */
-.sidebar-section.sidebar-page + .sidebar-section.sidebar-page {
-  margin-top: 0;
-}
-
-.sidebar-page-children .section-link {
-  padding-inline-start: var(--ds-space-5);
-}
-
-.sidebar-page-link[data-open] .section-name {
-  font-weight: var(--weight-emphasis);
-}
-
-@media (max-width: 600px) {
-  /* In the narrow pane's strip the shown page's categories follow its chip in the row. */
-  .sidebar-page-children .section-link {
-    padding-inline-start: 0;
-  }
-}
-
 /* A result's crumb: its page, muted, then its category (findings G6). */
 .result-section-page,
 .result-section-crumb {
@@ -1310,7 +1300,7 @@
   padding: 0 var(--page-size-6);
   border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--ds-color-accent);
+  color: var(--ds-color-accent-text);
   font-size: var(--text-caption);
   font-weight: var(--weight-emphasis);
   line-height: var(--page-size-18);
@@ -1358,6 +1348,18 @@
   font-size: var(--text-caption);
   color: var(--muted-text);
   font-variant-numeric: tabular-nums;
+}
+
+/* The head's trailing end: Turn All Off (while any opt-in switch is on), then the count. */
+.checklist-head-trailing {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ds-space-2);
+}
+
+.link-button.checklist-turn-off {
+  min-height: 0;
+  font-size: var(--text-caption);
 }
 
 .checklist-toggle-all {

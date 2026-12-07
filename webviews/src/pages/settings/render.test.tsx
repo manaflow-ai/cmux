@@ -24,6 +24,16 @@ const allowedFills = new Set([
   "var(--row-focus)",
   // A floating bar over the content (Appearance's Undo, Redo and Reset) is a popup surface.
   "var(--surface-popup)",
+  // The design system's names for the same roles (shared/desktop.css), which --accent, --input-bg and
+  // --accent-soft now resolve through: the theme accent marks an on state or a preview's accent glyph
+  // (the Sidebar row layout editor, #52536); the focus colour is the drag caret, an interaction state;
+  // the opaque surface is a chip or preview drawn on a row's fill (row layout chips #52536, API token
+  // chips #56806). The containers check below still keeps every container transparent.
+  "var(--cmux-accent, var(--ds-color-accent))",
+  "var(--ds-color-focus)",
+  "var(--ds-color-surface)",
+  // A connection's monogram tile is its identity mark, a swatch (Connections, #56238).
+  "color-mix(in srgb, var(--muted-text) 18%, transparent)",
 ]);
 const containerTags = new Set([
   "HTML",

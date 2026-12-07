@@ -48,7 +48,6 @@
 //! secret values up to 64 KiB.
 
 use crate::panic_free::JsonFields;
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -70,35 +69,9 @@ const MAX_NAME_BYTES: usize = 128;
 /// The largest secret value a person can share.
 const MAX_SECRET_BYTES: usize = 64 * 1024;
 
-/// The requests this daemon keeps.
-#[derive(Default)]
-pub(crate) struct AccessRequests {
-    requests: Mutex<BTreeMap<String, Request>>,
-}
-
-struct Request {
-    kind: &'static str,
-    /// A file request's path on the Mac.
-    path: Option<String>,
-    /// A secret request's name.
-    name: Option<String>,
-    session: Option<String>,
-    reason: Option<String>,
-    /// The asker's capability to read a secret's value: answered to the
-    /// `access-request` call only, never listed.
-    read_token: Zeroizing<String>,
-    made: Instant,
-    /// When it was answered, and how.
-    answer: Option<(Instant, Answer)>,
-}
-
-enum Answer {
-    Delivered(String),
-    /// A secret the person shared, until its first status read takes it
-    /// (then None). Wiped from memory when taken or forgotten.
-    Secret(Option<Zeroizing<String>>),
-    Denied(Option<String>),
-}
+// The store lives below `server` (crate::access_request_store), so `Mux` names no server
+// type for it; the verbs that read and answer it stay here.
+use crate::access_request_store::{AccessRequests, Answer, Request};
 
 #[derive(Clone, Copy)]
 enum Refusal {

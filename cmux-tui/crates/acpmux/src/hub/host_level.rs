@@ -55,6 +55,26 @@ pub(super) fn start_for_creator(person: bool) -> u8 {
     if person { FOR_A_PERSON } else { FOR_NO_PERSON }
 }
 
+/// Whether a pooled Claude Code (or Codex app-server bridge), started with the person's prompt
+/// suggestion setting, may serve this create: [`made_for_a_person`], or a script's create that
+/// asked for the interactive class at create (`NewRequest::priority`). On a Cloud machine every
+/// start the person makes (the app, `cmux cloud start-chat`, the phone) arrives from the cmux
+/// daemon over the unix socket, which proves no person, tagged `interactive`
+/// (cmux-tui-core `person_priority_tags`); it was `not_person` and started cold, about 2.5 s
+/// before Claude's first byte. The tag already sets the gateway class with this same trust.
+/// An agent's create (`acpmux new` from another agent) never counts here, so agent-made chats
+/// still start cold and keep their prompt suggestions off.
+pub(super) fn pool_serves_person(
+    created_by: Option<&crate::store::CreatedBy>,
+    person: bool,
+    priority: Option<&str>,
+) -> bool {
+    made_for_a_person(created_by, person)
+        // fleet-only-ok: every Cloud chat user's start sends this tag (not fleet tooling).
+        || (priority == Some(crate::subrouter_priority::INTERACTIVE)
+            && created_by.is_none_or(|c| c.kind == crate::store::CreatorKind::Script))
+}
+
 /// Whether a chat created by `created_by` (`person`: `NewRequest::person`) is the person's at
 /// creation: the person made it, or it records no creator and the person asked for it. A pooled
 /// Claude Code is taken only by such a chat (`lifecycle.rs` `shaped`): the pool started it for
@@ -118,6 +138,13 @@ impl Hub {
                 .as_ref()
                 .is_none_or(|c| c.kind == crate::store::CreatorKind::Person),
         }
+    }
+
+    /// Whether a Codex bridge started now for `session` keeps prompt suggestions on: only a
+    /// person's start, and only when the daemon's global suggestion setting is on. An agent's
+    /// Codex lane starts with them off.
+    pub(super) fn codex_suggests(&self, session: &Session) -> bool {
+        self.for_a_person(session) && crate::claude_stdio::prompt_suggestions::enabled_in_settings()
     }
 
     /// The `initialize` params of a start of `session`'s agent. One that is no person's asks
@@ -232,3 +259,7 @@ impl Hub {
             .insert(session.id.clone());
     }
 }
+
+#[cfg(test)]
+#[path = "creation_priority_tests.rs"]
+mod creation_priority_tests;

@@ -52,6 +52,8 @@
 #      cmux-ci run --class exclusive --label measure --script scripts/measure/tab-switch.sh --ref <sha> [--arg=--rounds=12]
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
+. scripts/measure/remove-scratch.sh
 
 # A build here (build=SHA, build=head, or the --flag mode) fetches pinned assets whose last source is the private
 # cmux-cef R2 bucket, read with the CMUX_CEF_R2_* read credentials (cmux-remote-dev.pin.json in a Release build that
@@ -335,7 +337,7 @@ frames_main() {
   # Every exit (a failed build, a missing tool, a TERM) removes this folder and the worktree in it: the build
   # holds 13 to 18 GB, and leaked ones filled a bench Mac's disk. By its own path, never by name or glob.
   TSW_ROOT="$root" TSW_TMP="$tmp"
-  trap 'git -C "$TSW_ROOT" worktree remove --force "$TSW_TMP/src" >/dev/null 2>&1 || true; rm -rf -- "$TSW_TMP"' EXIT
+  trap 'git -C "$TSW_ROOT" worktree remove --force "$TSW_TMP/src" >/dev/null 2>&1 || true; measure_remove_scratch "$TSW_TMP"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   chmod 0755 "$tmp" # the harness runs as the console user (console-session.sh): it reads the tools and the DMG here
@@ -383,7 +385,7 @@ frames_main() {
   [[ -d "$tmp/src" ]] && git worktree remove --force "$tmp/src" >/dev/null 2>&1
   rm -f "$tmp/in.dmg"
   tar -czf "$tmp/report.tgz" -C "$out" . 2>/dev/null && mv "$tmp/report.tgz" "$out/report.tgz"
-  rm -rf "$tmp"
+  measure_remove_scratch "$tmp"
   exit "$rc"
 }
 

@@ -95,7 +95,7 @@
   margin-top: 0;
 }
 .acpmux-steer-row[data-reason="ask"] .acpmux-steer-mark {
-  border-color: var(--acpmux-needs-you-mark);
+  border-color: var(--acpmux-attention-mark);
 }
 .acpmux-steer-row[data-reason="failed"] .acpmux-steer-mark {
   border-color: var(--agent-status-failure);

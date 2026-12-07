@@ -19,6 +19,7 @@ import {
 import { L } from "./strings";
 import { WidthField } from "./WidthField";
 import { intl } from "../../ui/intl";
+import { rangeDrag } from "../../ui/rangeRelease";
 
 /** What the popover changes: one option's value, or null to reset every option. */
 export interface ReadingSettingsActions {
@@ -169,6 +170,8 @@ function Slider({
         aria-label={label}
         className="md-reading-slider"
         type="range"
+        // Ends a drag whose release the page never hears (rangeRelease.ts).
+        {...rangeDrag()}
         min={range.min}
         max={range.max}
         step={range.step}

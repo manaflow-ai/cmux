@@ -277,3 +277,83 @@ async fn a_dropped_probe_ends_its_agent() {
     }
     assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the dropped probe's agent still runs");
 }
+
+#[tokio::test]
+async fn background_probes_run_two_at_a_time_and_a_waited_one_takes_no_slot() {
+    static GATE: tokio::sync::Semaphore =
+        tokio::sync::Semaphore::const_new(super::BACKGROUND_PROBE_SLOTS);
+    let a = super::background_probe_slot(&GATE, false).await;
+    let b = super::background_probe_slot(&GATE, false).await;
+    assert!(a.is_some() && b.is_some());
+    // A third waits for one of the two to end.
+    let third = tokio::spawn(super::background_probe_slot(&GATE, false));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(!third.is_finished());
+    // A refresh the person waits on is never queued behind them.
+    let waited = tokio::time::timeout(
+        std::time::Duration::from_millis(50),
+        super::background_probe_slot(&GATE, true),
+    )
+    .await;
+    assert!(matches!(waited, Ok(None)));
+    drop(a);
+    let third = tokio::time::timeout(std::time::Duration::from_secs(5), third).await;
+    assert!(matches!(third, Ok(Ok(Some(_)))));
+}
+
+/// A fresh Cloud VM's daemon re-probed every list it served from disk in its first 25 s: two
+/// `opencode acp` at 75 to 88% of a core while the machine's first commands ran. A kept list's
+/// background probe now waits for the first read of the lists, or `KEPT_LIST_PROBE_DEFER`.
+#[tokio::test]
+async fn a_kept_lists_background_probe_waits_for_the_first_read() {
+    let short = std::time::Duration::from_millis(50);
+    let dir = tempfile::tempdir().unwrap();
+    assert!(probed(&hub(&["acme-acp"]), dir.path(), &["m-one"]).await);
+
+    let next = hub(&["acme-acp"]);
+    next.begin_startup(false);
+    // No list yet: its probe starts at once.
+    assert_eq!(next.model_lists.acp_freshness("acme"), Freshness::Missing);
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_ok());
+
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    assert_eq!(next.model_lists.acp_freshness("acme"), Freshness::Stale);
+    // Served from disk: the background probe waits; a probe someone waits on (Refresh) does not.
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_err());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", true)).await.is_ok());
+
+    // The picker reads the lists (served from disk at once): the probe may start now.
+    let waiting = {
+        let hub = next.clone();
+        tokio::spawn(async move { hub.wait_kept_list_probe("acme", false).await })
+    };
+    assert_eq!(model_ids(&next).await, vec!["m-one".to_owned()]);
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.is_ok());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_ok());
+}
+
+/// Nobody reads the lists: the kept list's probe starts `KEPT_LIST_PROBE_DEFER` after startup.
+#[tokio::test(start_paused = true)]
+async fn a_kept_lists_probe_starts_after_the_startup_bound_unread() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(probed(&hub(&["acme-acp"]), dir.path(), &["m-one"]).await);
+    let next = hub(&["acme-acp"]);
+    next.begin_startup(false);
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);
+    let early = KEPT_LIST_PROBE_DEFER - std::time::Duration::from_secs(1);
+    assert!(tokio::time::timeout(early, next.wait_kept_list_probe("acme", false)).await.is_err());
+    let rest = std::time::Duration::from_secs(2);
+    assert!(tokio::time::timeout(rest, next.wait_kept_list_probe("acme", false)).await.is_ok());
+}
+
+/// Outside a daemon start (a test hub, a library caller) nothing waits.
+#[tokio::test]
+async fn without_a_daemon_start_a_kept_lists_probe_never_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(probed(&hub(&["acme-acp"]), dir.path(), &["m-one"]).await);
+    let next = hub(&["acme-acp"]);
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    let short = std::time::Duration::from_millis(50);
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_ok());
+}

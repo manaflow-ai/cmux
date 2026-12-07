@@ -19,7 +19,7 @@ import { intl } from "../../../ui/intl";
 /// A turn's "started working" line. What it says is decided before it draws (runningTray.ts
 /// `startedLineModel`): the first `row.startedNamed` subagents by name, the rest as one "+N more"
 /// whose hover card lists them, on one line that never runs past its width
-/// (SubagentStartedLine.css).
+/// (SubagentStartedLine.css). Beside a closed turn whose subagents all ended, it reads "finished".
 export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
   const t = useT();
   const language = usePaneLanguage();
@@ -30,6 +30,8 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
   const [crowdArm] = useState(() => experimentArm(startedLineCrowd));
   const agents = row.subagents ?? [];
   if (!agents.length) return null;
+  // Beside its turn's closed fold, once every one ended, the line says so (turns.ts `outside`).
+  const lineKey = row.startedEndedLine ? "subagents.finishedLine" : "subagents.startedLine";
   const shownCount = Math.max(1, Math.min(agents.length, row.startedNamed ?? agents.length));
   const shown = agents.slice(0, shownCount);
   const rest = agents.slice(shownCount);
@@ -39,22 +41,32 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
   const restNames = allNames.slice(shown.length);
   const more = rest.length ? t("tools.more", { n: rest.length }) : undefined;
   const list = intl.ListFormat(language, { type: "conjunction" });
-  const [before, after] = t("subagents.startedLine", { name: "\u0000" }).split("\u0000");
+  const [before, after] = t(lineKey, { name: "\u0000" }).split("\u0000");
   const identity = (index: number) => (
     <AgentIdentity
       harness={foreignHarness(agents[index]!.harness, harness, badge)}
       tone={agentTone(agents[index]!.id)}
-      size={14}
+      size={16}
       fallback={SUBAGENT_FALLBACK}
     />
   );
   // Three or more at once (startedLineCrowd.experiment.ts; Leo, 2026-11-22: "this is so fucking
   // awkward as ui"): seven chips on one line were a letter or two each, so the crowd reads as a count.
   if (agents.length >= STARTED_CROWD_FROM && crowdArm !== "chips") {
-    const sentence = t("subagents.startedLine", { name: list.format(allNames) });
-    // Each icon names its subagent under the pointer and opens it, as the chips did.
+    const sentence = t(lineKey, { name: list.format(allNames) });
+    // Each icon names its subagent under the pointer and, while they work, opens it, as the chips did.
+    // Once they all finished it opens nothing: the line is a record, and its icons only name them.
     const face = (index: number) => {
       const agent = agents[index]!;
+      if (row.startedEndedLine)
+        return (
+          <SubagentChipPreview key={agent.id} agent={agent} name={allNames[index]}>
+            {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex, jsx-a11y/prefer-tag-over-role -- a mark drawn from two glyphs, named as one image; focusable for its card, with no action */}
+            <span className="cv-subagent-started__face" role="img" aria-label={allNames[index]} tabIndex={0}>
+              {identity(index)}
+            </span>
+          </SubagentChipPreview>
+        );
       return (
         <SubagentChipPreview key={agent.id} agent={agent} name={allNames[index]}>
           <button
@@ -69,15 +81,15 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
         </SubagentChipPreview>
       );
     };
-    const counted = t("subagents.startedLine", { name: t("subagents.count", { n: agents.length }) });
+    const counted = t(lineKey, { name: t("subagents.count", { n: agents.length }) });
     const [crowdBefore, crowdAfter] =
-      crowdArm === "first" ? t("subagents.startedLine", { name: "\u0000" }).split("\u0000") : [counted, undefined];
+      crowdArm === "first" ? t(lineKey, { name: "\u0000" }).split("\u0000") : [counted, undefined];
     return (
       <div className="cv-tools">
         <TranscriptActivityRow
           icon={face(0)}
           className="cv-subagent-started"
-          attributes={{ "data-crowd": crowdArm }}
+          attributes={{ "data-crowd": crowdArm, ...(row.startedEndedLine && { "data-ended": "" }) }}
           ariaLabel={sentence}
           chevron={false}
           before={
@@ -147,7 +159,8 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
               at === 0 && !before ? "cv-subagent-started__name cv-subagent-started__lead" : "cv-subagent-started__name"
             }
             ariaLabel={t("subagents.open", { name: part.value })}
-            attributes={{ "data-at": String(at) }}
+            // Its name again for the chip's width floor (SubagentStartedLine.css `data-name`).
+            attributes={{ "data-at": String(at), "data-name": part.value }}
             onClick={open && (() => open(agent.id))}
           />
         </SubagentChipPreview>
@@ -159,7 +172,11 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
       <TranscriptActivityRow
         icon={identity(0)}
         className="cv-subagent-started"
-        ariaLabel={t("subagents.startedLine", { name: list.format([...names, ...restNames]) })}
+        attributes={{
+          ...(row.startedEndedLine && { "data-ended": "" }),
+          ...(!after && !more && { "data-name-ends": "" }),
+        }}
+        ariaLabel={t(lineKey, { name: list.format([...names, ...restNames]) })}
         chevron={false}
         before={
           <>

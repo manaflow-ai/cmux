@@ -918,9 +918,7 @@ pub struct HarnessProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Profile to move a session onto when this one's account reports a
-    /// usage or rate limit mid-turn. Discovery sets `claude-cr` for
-    /// `claude` only when a CodeRouter route is configured
-    /// (`coderouterClaudeRoute`); never the subrouter pool.
+    /// usage or rate limit mid-turn. Discovery never sets one; the user names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback: Option<String>,
     /// Model family this profile belongs to (`claude`, `codex`, `opencode`,
@@ -1291,7 +1289,8 @@ pub struct TitlesConfig {
     /// then keeps its first-prompt title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
-    /// `model`: the Claude model of the default command. Default `haiku`.
+    /// `model`: the Claude model of the default command. Unset: the cmux setting
+    /// `agents.titles.model` (`model_settings.rs`), else `haiku`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
@@ -1340,6 +1339,26 @@ pub struct SessionResourceConfig {
 }
 
 impl SessionResourceConfig {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// `remotePipe`: loopback services beside `remoteDaemon` that this person's other machines may
+/// reach over the hub carrier (`_acpmux/remote.pipe`, `cmux_tui_service.rs`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemotePipeConfig {
+    /// `remotePipe.ssh`: a circuit may also reach this machine's sshd on loopback port 22, so
+    /// ssh rides the carrier as a ProxyCommand (leo-workspace `tools/carrier-pipe`) with no
+    /// inbound port. `remoteDaemon` keeps its own port. Off by default; sshd still checks every
+    /// login, and a joined machine still needs its "control" consent. Set with
+    /// `acpmux config --set remote_pipe.ssh=true`.
+    #[serde(default)]
+    pub ssh: bool,
+}
+
+impl RemotePipeConfig {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
     }
@@ -1772,6 +1791,10 @@ pub struct Config {
     /// (`cmux_tui_service.rs`). Set with `acpmux config --set remote_daemon=127.0.0.1:PORT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_daemon: Option<String>,
+    /// `remotePipe`: what else a circuit may reach beside `remoteDaemon`
+    /// (`cmux_tui_service.rs`). Off unless set.
+    #[serde(default, skip_serializing_if = "RemotePipeConfig::is_default")]
+    pub remote_pipe: RemotePipeConfig,
     /// `laneGhBroker`: the lane-gh broker's unix socket on this machine (its `socket`, e.g.
     /// `~/.cache/lane-gh-broker/broker.sock`), which the person's other machines reach as a
     /// carrier service, each its own `client-<machine>.sock` beside it (RFD 0127 cut 2,
@@ -1800,19 +1823,27 @@ pub struct Config {
     /// Set with `acpmux config --set direct_port=PORT`; the carrier takes it at its start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_port: Option<u16>,
-    /// `coderouterClaudeRoute`: the CodeRouter CLI subcommand that runs
-    /// Claude Code through a CodeRouter route. When it is set (env
-    /// `ACPMUX_CODEROUTER_CLAUDE_ROUTE` wins) and `coderouter` or `cr` is on
-    /// PATH, discovery adds the `claude-cr` profile and `-m claude` prefers
-    /// it. Unset (the default): no CodeRouter profile, and `claude` is the
-    /// user's own login. The binary names no route.
+    /// `irohDirect`: the hub carrier's iroh path (`hub_carrier_iroh.rs`), for two machines with
+    /// no private network between them. On, the carrier binds one iroh endpoint (both ends dial
+    /// out over QUIC, hole punched where the NATs let it), and a machine's dials upgrade to it
+    /// once its kept circuit there is open, with the relay as the first dial's path and the
+    /// fallback. The same Noise XX and node keys as a relay circuit admit it. Unset: on where
+    /// `directPort` names a port (a machine that already opted into direct links, as every
+    /// lane VM has), else off; `false` turns it off there too ([`Self::iroh_on`]). Set with
+    /// `acpmux config --set iroh_direct=true|false|none`; the carrier takes it at its start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coderouter_claude_route: Option<String>,
+    pub iroh_direct: Option<bool>,
     /// `sendRelay`: `{"argv": [...]}`, the command `acpmux send` hands a message to when its
     /// target names no session here and no peer lists it (`cli/send_relay.rs`). Unset (the
     /// default): such a send is refused as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_relay: Option<SendRelay>,
+    /// `sendHop`: `true` lets a paired peer daemon hand this daemon a send for a host this
+    /// daemon peers and that peer does not (one hop, `server/send_hop.rs`); the far chat names
+    /// the true sender (`fromRelay`). Unset (the default): such a hop is refused, and a peer
+    /// never selects another peer through this daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_hop: Option<bool>,
     /// `newRelay`: `{"argv": [...]}`, the command `acpmux new --machine HOST` hands the start to
     /// when this daemon refuses it because HOST names no peer (`cli/new_relay.rs`). Unset (the
     /// default): such a start is refused as before.
@@ -1846,8 +1877,8 @@ pub struct Config {
     /// No config.json was there at load (`hub/policy_source.rs`: absence proves nothing).
     #[serde(skip)]
     pub file_missing: bool,
-    /// This machine is a cmux Cloud VM (`cloud_host.rs`), read at load: a chat here never fails
-    /// over onto the local CodeRouter, and a sign-in failure says only how to sign it in.
+    /// This machine is a cmux Cloud VM (`cloud_host.rs`), read at load: a sign-in failure here
+    /// says only how to sign it in.
     #[serde(skip)]
     pub cloud_host: bool,
     /// The `defaults.claude.prefer` list discovery filled in, not the user.
@@ -2085,7 +2116,8 @@ pub(crate) use nested_env::inherited_caller_scoped_keys;
 pub(crate) use nested_env::nested_claude_keys;
 pub use nested_env::{
     CHIEF_CREDENTIAL_ENV, LAUNCH_CREDENTIAL_ENV, scrub_nested_claude_env,
-    scrub_nested_claude_env_for, scrub_nested_claude_env_tokio, scrub_nested_claude_env_tokio_for,
+    scrub_nested_claude_env_for, scrub_nested_claude_env_process, scrub_nested_claude_env_tokio,
+    scrub_nested_claude_env_tokio_for,
 };
 pub use nested_env::{is_caller_scoped_key, is_nested_claude_key};
 mod launchers;
@@ -2095,10 +2127,8 @@ mod codex_adapter;
 mod discover;
 pub use codex_adapter::{CODEX_ACP_PACKAGE, adapter_package_launch, resolve_adapter_package_bin};
 pub use discover::{
-    CHIEF_FAMILY, CHIEF_PROFILE, CMUX_ROUTER_MODEL_SETTING, CMUX_ROUTER_PROFILE,
-    CODEROUTER_CLAUDE_PROFILE, CODEROUTER_CLAUDE_ROUTE_ENV, UNIICHAT_PROFILE, add_chief,
-    add_cmux_router, add_cmux_router_with, add_coderouter_route, cmux_router_model_setting,
-    coderouter_claude_route, discover_harnesses, discover_harnesses_from, discoverable,
+    CHIEF_FAMILY, CHIEF_PROFILE, UNIICHAT_PROFILE, add_chief, discover_harnesses,
+    discover_harnesses_from, discoverable,
 };
 mod peer;
 pub use peer::PeerConfig;
@@ -2107,7 +2137,7 @@ mod start_check;
 mod store_config;
 pub use store_config::{StoreConfig, StoreMode};
 mod pool;
-pub use pool::{PoolConfig, spare_personal_enabled};
+pub use pool::{PoolConfig, spare_personal_enabled, spare_warm_enabled};
 mod btw;
 pub use btw::BtwConfig;
 mod auto_evacuate;
@@ -2189,17 +2219,5 @@ pub fn web_url_for_session(url: &str, session: &str) -> String {
 }
 
 #[cfg(test)]
-mod web_url_tests {
-    use super::web_url_for_session;
-
-    #[test]
-    fn a_session_link_puts_the_session_in_the_query_and_keeps_the_fragment() {
-        let url = web_url_for_session("http://127.0.0.1:1/#token=t", "s1");
-        assert_eq!(url, "http://127.0.0.1:1/?session=s1#token=t");
-        assert_eq!(web_url_for_session("http://h/", "s1"), "http://h/?session=s1");
-        assert_eq!(
-            web_url_for_session("http://h/?a=1#token=t", "s"),
-            "http://h/?a=1&session=s#token=t"
-        );
-    }
-}
+#[path = "config_web_url_tests.rs"]
+mod web_url_tests;

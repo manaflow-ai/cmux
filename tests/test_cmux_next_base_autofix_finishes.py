@@ -34,6 +34,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
+from cmux_next_step_text import inline_steps  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-autofix.yml").read_text())
@@ -416,7 +417,7 @@ class BaseAutofixFinishes(unittest.TestCase):
         self.assertIn("timeout-minutes", step)
         self.assertEqual(job["outputs"]["actions_made_at"], "${{ steps.actions.outputs.made_at }}")
         push = next(s for s in DOC["jobs"]["autofix"]["steps"] if "base-autofix-land.sh" in s.get("run", ""))
-        self.assertEqual(push["env"]["ACTIONS_MADE_AT"], "${{ needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.made_at || needs.action-exports.outputs.actions_made_at }}")
+        self.assertEqual(push["env"]["ACTIONS_MADE_AT"], "${{ needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.made_at || needs.action-exports-linux.outputs.actions_made_at || needs.action-exports.outputs.actions_made_at }}")
         self.assertIn('"$SETTINGS_MADE_AT" "$ACTIONS_MADE_AT"', push["run"])
         self.assertIn("scripts/cmux-next/base-autofix-action-exports.sh", DOC[True]["push"]["paths"])
         self.assertGreaterEqual(job["timeout-minutes"], step["timeout-minutes"] + 40)
@@ -439,7 +440,7 @@ class BaseAutofixFinishes(unittest.TestCase):
 
     def test_the_push_judges_the_settings_exports_from_where_they_were_made(self):
         step = next(step for step in DOC["jobs"]["autofix"]["steps"] if step.get("name") == "Push the repairs")
-        self.assertEqual(step["env"]["SETTINGS_MADE_AT"], "${{ needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.made_at || needs.action-exports.outputs.settings_made_at }}")
+        self.assertEqual(step["env"]["SETTINGS_MADE_AT"], "${{ needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.made_at || needs.settings-exports-linux.outputs.settings_made_at || needs.action-exports.outputs.settings_made_at }}")
         self.assertIn('"$HEAD_SHA" "$SETTINGS_MADE_AT"', step["run"])
 
     def test_the_push_script_knows_every_settings_export(self):
@@ -458,7 +459,8 @@ class BaseAutofixFinishes(unittest.TestCase):
         # held. The graph is made on Linux from the manifest alone, so its own job needs only the batch
         # window (one Linux read, cmux#49308), never the Mac exports.
         job = DOC["jobs"]["target-graph"]
-        self.assertIn(job.get("needs", "window"), ("window", ["window"]))
+        # The push preflight is one API read on a JIT Linux runner (2026-11-27), never the Mac job.
+        self.assertIn(job.get("needs", "window"), ("window", ["window"], ["window", "push-preflight"]))
         cells = workflow_jobs.runs_on_cells(job)
         self.assertIsNotNone(cells, "target-graph runs-on reads a matrix value nothing resolves")
         self.assertTrue(cells)
@@ -573,7 +575,7 @@ sys.exit(subprocess.run(["jq", "-r", jq], input=json.dumps(body), text=True).ret
 
     def since(self, runs: list[tuple[int, str, bool]], fail: str = "", markers: list[int] | None = None
               ) -> tuple[str, list[str]]:
-        """Runs base-autofix-since.sh with a gh stand-in. `runs` lists successful push runs, newest first, as (id,
+        """Runs base-autofix-since.sh with a gh stand-in. `runs` lists completed push runs, newest first, as (id,
         head sha, whether its autofix job uploaded the own-exports marker); `markers` overrides the marker listing;
         `fail` names a listing ("runs", "artifacts" or "all") that fails. Returns its output and the calls made."""
         work = Path(tempfile.mkdtemp())
@@ -599,7 +601,8 @@ if "/artifacts?" in path:
 elif "/workflows/cmux-next-base-autofix.yml/runs?" in path:
     if fail in ("runs", "all"):
         sys.exit(1)
-    assert "status=success" in path and "event=push" in path, path
+    # Any completed run (#66777): the own-exports marker, not the run's conclusion, is the proof.
+    assert "status=completed" in path and "event=push" in path, path
     for i, sha, _ in data["runs"]:
         print(i, sha)
 else:
@@ -629,7 +632,7 @@ else:
         self.assertEqual((out, len(calls)), ("f" * 40 + "\n", 2), calls)
 
     def test_since_ignores_a_marker_of_a_run_that_did_not_succeed(self):
-        # The marker is uploaded before the run ends: a run that failed after it is not in the success listing.
+        # A run that failed after (or despite) uploading a marker is not in the success listing.
         self.assertEqual(self.since([(9, "c" * 40, False), (7, "a" * 40, True)], markers=[11, 10, 7])[0],
                          "a" * 40 + "\n")
 
@@ -654,10 +657,35 @@ else:
         self.assertIn("window", autofix["needs"])
         self.assertIn("needs.window.outputs.run == 'true'", re.sub(r"\s+", " ", str(autofix["if"])))
 
+    def test_a_run_that_left_held_files_to_the_next_run_is_green_but_uploads_no_marker(self):
+        # base-autofix-land.sh ends green when the only held files are ones a newer push moved the inputs of
+        # (that push started the run that makes them), and writes them to CMUX_BASE_AUTOFIX_LEFT. Failing
+        # for them made every run of 2026-11-28 red (46176330727). The marker steps come after the push and
+        # skip on its left output, so the next run's "since" still covers those files; the settings check
+        # after landing skips too, since the held exports are stale on the tip by design.
+        steps = DOC["jobs"]["autofix"]["steps"]
+        names = [str(s.get("name", "")) for s in steps]
+        push = names.index("Push the repairs")
+        self.assertEqual(steps[push].get("id"), "push")
+        self.assertIn("CMUX_BASE_AUTOFIX_LEFT", steps[push]["run"])
+        self.assertIn("left=true", steps[push]["run"])
+        markers = [i for i, n in enumerate(names) if "own-exports marker" in n]
+        self.assertEqual(len(markers), 2, names)
+        for i in markers:
+            self.assertGreater(i, push, names)
+            self.assertIn("steps.push.outputs.left != 'true'", str(steps[i].get("if")))
+        landed = steps[names.index("Settings exports current after landing")]
+        self.assertIn("steps.push.outputs.left != 'true'", str(landed.get("if")))
+
     def test_ci_runs_this_test(self):
-        steps = DOC_NEXT["jobs"]
-        runs = "\n".join(step.get("run", "") for job in steps.values() for step in job.get("steps", []))
-        self.assertIn("tests/test_cmux_next_base_autofix_finishes.py", runs)
+        steps = DOC_NEXT["jobs"]["checks"]["steps"]
+        (pool,) = [step for step in steps if step.get("name") == "Start the slow checks in the background"]
+        run = pool["run"]
+        manifest = "scripts/ci/cmux-next-slow-checks.txt"
+        self.assertIn("scripts/ci/run-checks-concurrently.sh --start", run)
+        self.assertIn("< " + manifest, run)
+        self.assertIn("python3 tests/test_cmux_next_base_autofix_finishes.py",
+                      (ROOT / manifest).read_text().splitlines())
 
 
 
@@ -789,7 +817,7 @@ class BotPushesStartWorkflows(unittest.TestCase):
                 self.assertTrue(message.startswith(SELF_COMMIT_PREFIXES), message)
 
 
-DOC_NEXT = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())
+DOC_NEXT = yaml.safe_load(inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text()))
 
 if __name__ == "__main__":
     unittest.main()
