@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "build": "4785172041801",
+  "notes": "notes/4785172041801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": null,
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76656,
+      "title": "Frames and row maps drain what they autorelease",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76615,
+      "title": "Observation: a tracking replaced or orphaned is cancelled, not left in every registrar it read",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76151,
+      "title": "nightly golden compile: write the verdict as the cmux-bot App, github.token as the fallback",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76628,
+      "title": "Sidebar conformance: unequal rows are never read as no diff (boxed rows), false diffs removed, the feed's leak measured",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76644,
+      "title": "Screen Sharing: offer it only in the command palette",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76641,
+      "title": "sidebar layout: a lone root is spliced in and out under the session tree (step 1, Rust)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76636,
+      "title": "ci: the NIGHTLY's jobs on nightly-next take cmux-need-secret-nightly, not plain cmux-linux",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
