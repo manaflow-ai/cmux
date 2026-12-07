@@ -72,28 +72,30 @@ final class WorkspacePushToolbarMorphUITests: XCTestCase {
             XCTAssertLessThanOrEqual(kitBacks.count, 1, "\(step): a second Back under the bar's")
             attach(app, "\(step)-3-page")
 
-            // The strip under the bar still takes a touch: its New Tab chip, tapped by its point on
-            // screen (a raw touch, which the navigation bar over it would swallow), takes the tap: it
-            // becomes the strip's chip or opens its menu. The readings go in the frame's name (the
-            // run keeps attachments, not the test's prints).
+            // The strip under the bar still takes a touch: its active chip, in the middle of the bar's
+            // row, tapped by its point on screen (a raw touch, which the navigation bar over it would
+            // swallow), opens the tab's drawer. The readings go in the frame's name (the run keeps
+            // attachments, not the test's prints).
             let marker = app.descendants(matching: .any)["workspace.navPassThrough"]
-            let plus = app.descendants(matching: .any)["tabs.strip.new"]
-            XCTAssertTrue(plus.waitForExistence(timeout: 5), "\(step): no New Tab chip in the strip\n\(app.debugDescription)")
-            if plus.exists {
-                let frame = plus.frame
+            let active = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
+                .first { $0.isSelected }
+            XCTAssertNotNil(active, "\(step): no active strip chip\n\(app.debugDescription)")
+            if let active {
+                let frame = active.frame
                 let before = marker.exists ? (marker.value as? String ?? "?") : "no-marker"
                 app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
-                let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
-                let selected = NSPredicate(format: "isSelected == true")
-                let reached = menu.waitForExistence(timeout: 4)
-                    || XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: selected, object: plus)], timeout: 2) == .completed
+                let drawer = app.descendants(matching: .any)["tabs.tabDrawer"]
+                let reached = drawer.waitForExistence(timeout: 5)
                 let after = marker.exists ? (marker.value as? String ?? "?") : "no-marker"
                 let reading = "\(reached ? "REACHED" : "SWALLOWED") at \(Int(frame.midX)),\(Int(frame.midY)) before[\(before)] after[\(after)]"
                 attach(app, "\(step)-4-strip-tap \(reading)")
                 XCTAssertTrue(reached, "\(step): a tap on the strip under the bar did not reach it: \(reading)")
-                // Back to the tab it was on: the menu closes with a tap away from it.
-                if menu.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap() }
-                _ = menu.waitForNonExistence(timeout: 4)
+                if reached {
+                    let close = app.descendants(matching: .any)["tabs.tabDrawer.close"]
+                    if close.exists { close.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap() }
+                    _ = drawer.waitForNonExistence(timeout: 5)
+                }
             }
 
             // Tabs opens the grid; the bar keeps Back, with the workspace as its title.
@@ -105,7 +107,9 @@ final class WorkspacePushToolbarMorphUITests: XCTestCase {
             XCTAssertTrue(systemBack(app).exists, "\(step): the grid lost Back")
 
             // Back from the grid leaves the workspace (as the old grid header's Back did).
-            systemBack(app).tap()
+            // The bar's Back; on a build whose page draws its own (the base, for a before recording),
+            // that one, so the same walk records both.
+            if systemBack(app).exists { systemBack(app).tap() } else { app.buttons["Workspaces"].firstMatch.tap() }
             attach(app, "\(step)-6-pop")
             let home = app.buttons["workspace.row.\(workspace)"].waitForExistence(timeout: 10)
             print("CMUX_PUSH_MORPH \(step) back: \(home ? "workspaces" : "STILL IN WORKSPACE")")
