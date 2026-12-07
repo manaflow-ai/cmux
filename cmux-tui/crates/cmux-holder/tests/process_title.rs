@@ -70,7 +70,7 @@ impl Drop for Holder {
     }
 }
 
-fn start(dir: &PathBuf) -> (Holder, PathBuf) {
+fn start(dir: &Path) -> (Holder, PathBuf) {
     let socket = dir.join("h.sock");
     let holder = launch_with(holder_binary(), &socket, &TOKEN, |command| {
         command.arg(cmux_holder::STATUS_FLAG).arg(cmux_holder::reserved_status());
