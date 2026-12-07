@@ -205,13 +205,20 @@ async function notifySlack(
   }
 }
 
+const ALLOWED_ANALYTICS_SOURCES = new Set(["enterprise_page"]);
+
 /**
  * What PostHog receives about an enterprise lead: only that one was sent and
- * from which form. Every other field is free text at this route (the form's
- * lists are translated), so none of them goes to the analytics tool.
+ * from which known form. Untrusted `source` values map to `"other"` so a
+ * direct caller cannot smuggle an email or name into analytics. Every other
+ * field is free text at this route (the form's lists are translated), so none
+ * of them goes to the analytics tool.
  */
 function enterpriseAnalyticsProperties(lead: EnterpriseLead) {
-  return { source: lead.source, $process_person_profile: false };
+  const source = ALLOWED_ANALYTICS_SOURCES.has(lead.source)
+    ? lead.source
+    : "other";
+  return { source, $process_person_profile: false };
 }
 
 async function capturePostHog(

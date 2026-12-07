@@ -199,12 +199,19 @@ async function notifySlack(
   }
 }
 
+const ALLOWED_ANALYTICS_SOURCES = new Set(["support_page"]);
+
 /**
  * What PostHog receives about a support request: only that one was sent and
- * from which form. The topic is free text, so it stays out too.
+ * from which known form. Untrusted `source` values map to `"other"` so a
+ * direct caller cannot smuggle an email or name into analytics. The topic is
+ * free text, so it stays out too.
  */
 function supportAnalyticsProperties(ticket: SupportRequest) {
-  return { source: ticket.source, $process_person_profile: false };
+  const source = ALLOWED_ANALYTICS_SOURCES.has(ticket.source)
+    ? ticket.source
+    : "other";
+  return { source, $process_person_profile: false };
 }
 
 async function capturePostHog(

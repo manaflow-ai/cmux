@@ -140,6 +140,21 @@ describe("support contact route", () => {
     expect(posthogBody.properties).not.toHaveProperty("topic");
   });
 
+  test("maps untrusted source values to other and uses fresh distinct IDs", async () => {
+    await POST(request(validRequest({ source: "ada@good.test" })));
+    await POST(request(validRequest({ source: "support_page" })));
+
+    const fetchCalls = (fetchMock as unknown as {
+      mock: { calls: Array<[string | URL | Request, RequestInit?]> };
+    }).mock.calls;
+    const first = JSON.parse((fetchCalls[1]?.[1] as RequestInit).body as string);
+    const second = JSON.parse((fetchCalls[3]?.[1] as RequestInit).body as string);
+    expect(first.properties.source).toBe("other");
+    expect(JSON.stringify(first)).not.toContain("ada@good.test");
+    expect(second.properties.source).toBe("support_page");
+    expect(first.distinct_id).not.toBe(second.distinct_id);
+  });
+
   test("does not ask the user to retry after a post-email Slack failure", async () => {
     let fetchCount = 0;
     mockImplementation(fetchMock, async () => {

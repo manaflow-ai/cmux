@@ -7,6 +7,7 @@
 import { sql } from "drizzle-orm";
 
 import { cloudDb } from "../../db/client";
+import { runWithCloudDbQuerySignal } from "../../db/queryScope";
 import { waitlistSignups } from "../../db/schema";
 
 const storeTimeoutMs = 5_000;
@@ -19,14 +20,16 @@ export type WaitlistSignupRow = {
 
 /** The stored row's id, or null when it could not be stored in time. */
 export async function storeWaitlistSignup(row: WaitlistSignupRow): Promise<string | null> {
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
+      controller.abort();
       console.error("waitlist.store.timeout");
       resolve(null);
     }, storeTimeoutMs);
   });
-  const insert = (async () => {
+  const insert = runWithCloudDbQuerySignal(controller.signal, async () => {
     try {
       const [stored] = await cloudDb()
         .insert(waitlistSignups)
@@ -40,6 +43,7 @@ export async function storeWaitlistSignup(row: WaitlistSignupRow): Promise<strin
         .returning({ id: waitlistSignups.id });
       return stored?.id ?? null;
     } catch (error) {
+      if (controller.signal.aborted) return null;
       const code = (error as { code?: unknown } | null)?.code;
       console.error("waitlist.store.failed", {
         name: error instanceof Error ? error.name : "unknown",
@@ -47,7 +51,7 @@ export async function storeWaitlistSignup(row: WaitlistSignupRow): Promise<strin
       });
       return null;
     }
-  })();
+  });
   try {
     return await Promise.race([insert, timeout]);
   } finally {

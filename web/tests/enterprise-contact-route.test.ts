@@ -148,6 +148,21 @@ describe("enterprise contact route", () => {
     }
   });
 
+  test("maps untrusted source values to other and uses fresh distinct IDs", async () => {
+    await POST(request(validLead({ source: "ada@good.test" })));
+    await POST(request(validLead({ source: "enterprise_page" })));
+
+    const fetchCalls = (fetchMock as unknown as {
+      mock: { calls: Array<[string | URL | Request, RequestInit?]> };
+    }).mock.calls;
+    const first = JSON.parse((fetchCalls[1]?.[1] as RequestInit).body as string);
+    const second = JSON.parse((fetchCalls[3]?.[1] as RequestInit).body as string);
+    expect(first.properties.source).toBe("other");
+    expect(JSON.stringify(first)).not.toContain("ada@good.test");
+    expect(second.properties.source).toBe("enterprise_page");
+    expect(first.distinct_id).not.toBe(second.distinct_id);
+  });
+
   test("returns success with failed Slack status after the lead email is sent", async () => {
     let fetchCount = 0;
     mockImplementation(fetchMock, async () => {
