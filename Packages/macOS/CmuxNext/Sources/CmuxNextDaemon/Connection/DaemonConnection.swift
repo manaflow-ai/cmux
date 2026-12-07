@@ -81,9 +81,8 @@ public actor DaemonConnection {
     var handoffHoldTimer: DemandTimer?, handoffHoldOpen = false
     /// Shows a request refused because it names a pane still opening (``PaneNotReady``); see ``observePaneNotReady(_:)``.
     private var paneNotReadyObserver: (@Sendable (PaneNotReady) -> Void)?
-    /// The launch's first snapshot, fetched right after the handshake (``prefetchSnapshot()``).
-    var prefetchedSnapshot: (serial: UInt64, fetch: Task<(tree: DaemonTree, barrier: UInt64), any Error>)?
-    var keptTabs = KeptTabsOfFirstTree() // its first tree's kept tabs, and its whole-tree requests (DaemonConnection+KeptLayout.swift)
+    /// The launch's first snapshot, fetched right after the handshake (``prefetchSnapshot()``); and the first tree's kept tabs (``KeptTabsOfFirstTree``).
+    var prefetchedSnapshot: (serial: UInt64, fetch: Task<(tree: DaemonTree, barrier: UInt64), any Error>)?, keptTabs = KeptTabsOfFirstTree()
 
     public init(
         configuration: Configuration = Configuration(),

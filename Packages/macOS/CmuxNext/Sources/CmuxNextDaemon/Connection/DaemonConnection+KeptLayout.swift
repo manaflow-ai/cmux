@@ -102,6 +102,12 @@ extension DaemonConnection {
         }
     }
 
+    /// The whole tree, as one reply that grows with the session: for a caller that needs every workspace.
+    public func listWorkspaces() async throws -> DaemonTree {
+        noteTreeRequest()
+        return try await request(ListWorkspacesRequest())
+    }
+
     /// Whole-tree requests (`list-workspaces`) sent since creation: a connect costs one (tests count it).
     public var treeRequests: Int { keptTabs.treeRequests }
     func noteTreeRequest() { keptTabs.treeRequests += 1 }
