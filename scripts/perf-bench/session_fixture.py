@@ -205,7 +205,10 @@ class Conn(sr.Conn):
     def resource(self, operation, params, key=None):
         rid = f"fx-{self.next_id}"
         self.next_id += 1
-        request = {"protocol": "cmux.protocol/2", "type": "request", "id": rid, "operation": operation, "params": params}
+        # Every resource names its machine and session; the daemon refuses one without them ("required selector is
+        # missing", the first fixture build on a Mac: no sidebar group and no archive was made).
+        request = {"protocol": "cmux.protocol/2", "type": "request", "id": rid, "operation": operation,
+                   "params": {"machine": "current", "session": "current", **(params or {})}}
         if key:
             request["idempotency_key"] = key
         self.sock.sendall((json.dumps(request) + "\n").encode())
