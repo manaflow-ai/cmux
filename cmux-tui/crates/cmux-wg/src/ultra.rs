@@ -871,6 +871,7 @@ impl UltraUnderlay {
         counters: Arc<UltraCounters>,
     ) -> Self {
         let mode = mode.normalized();
+        let reorders = inner.reorders();
         Self {
             inner,
             decoding: matches!(mode, UltraMode::Fec { .. } | UltraMode::Rs { .. }),
@@ -878,7 +879,7 @@ impl UltraUnderlay {
             configured: mode,
             metered: false,
             floor: false,
-            meter: LossMeter::default(),
+            meter: LossMeter::on_carrier(reorders),
             window: LossWindow::default(),
             unread: LossSample::default(),
             group: None,
@@ -903,6 +904,7 @@ impl UltraUnderlay {
     /// Carry on over a new carrier after a network change; the mode stays.
     pub(crate) fn replace(&mut self, inner: Box<dyn Underlay>) {
         self.close_group();
+        self.meter.set_reorders(inner.reorders());
         self.inner = inner;
         self.rebuilt.clear();
         self.pending.clear();
@@ -1382,6 +1384,14 @@ impl Underlay for UltraUnderlay {
 
     fn take_path_change(&mut self) -> bool {
         self.inner.take_path_change()
+    }
+
+    fn moved_to_new_route(&self) -> bool {
+        self.inner.moved_to_new_route()
+    }
+
+    fn reorders(&self) -> bool {
+        self.inner.reorders()
     }
 
     fn peer_hint(&self) -> Option<SocketAddr> {

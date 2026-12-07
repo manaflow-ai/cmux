@@ -1,6 +1,6 @@
 // AcpmuxPane's composer tree (RFD 0046 step 2.2): bottom-stack notices, hat and composer, or a subagent pane's
 // composer. A plain render function called inline, so no component boundary; hooks stay in AcpmuxPane, no state here.
-import { cloudInference } from "../cloudV2Inference";
+import { cloudInference, INCLUDED_MARK, includedOffer, useCloudInference } from "../cloudV2Inference";
 import { IncludedZdrHint } from "../IncludedZdrHint";
 import { includedZdrHint } from "../includedZdrHintModel";
 import { CloudLimitActions } from "../CloudLimitActions";
@@ -56,6 +56,7 @@ import { repickCloudChat, type RepickMachine } from "../cloudRepick";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { HarnessHealthNotice } from "../HarnessHealthNotice";
 import { Notice } from "../NoticeSlot";
+import { Button } from "../../../ui/Button";
 import { AutoResumeNotice } from "../AutoResumeNotice";
 import { AutoSizeDock } from "../place/PlaceMounts";
 import { liveAutoResume, type TurnPhase } from "../turnPhase";
@@ -704,6 +705,9 @@ export function drawPaneComposer({
     !quick &&
     !readOnlySubagent &&
     (snapshot.summary ? chatOnThisMac(snapshot.summary, snapshot.peerKinds, chatPlace(snapshot)) : !onOtherMachine);
+  // The hint's mark: the provider of the plan's included models (the row is about them), as the picker draws it.
+  const includedProvider = includedOffer(useCloudInference())?.provider;
+  const includedZdrMark = includedProvider ? INCLUDED_MARK : undefined;
   const shownComputerUseAsk = computerUseAsked === computerUsePlace ? computerUseAsk : undefined;
   return (
     (readOnlySubagent || !reviewing) && (
@@ -755,6 +759,7 @@ export function drawPaneComposer({
             <Notice id="included-zdr-hint" tier="hint" when={includedZdrTimes !== undefined}>
               <IncludedZdrHint
                 times={includedZdrTimes ?? 0}
+                mark={includedZdrMark}
                 onSeeHow={() => void cloudInference.askConsent()}
                 onClose={includedZdrHint.close}
               />
@@ -964,7 +969,8 @@ export function drawPaneComposer({
                   </a>
                 )}{" "}
                 {cloudV2TurnNotice?.consent && (
-                  <button
+                  <Button
+                    bare
                     type="button"
                     className="acpmux-folder-choice-button"
                     data-action="review-consent"
@@ -972,7 +978,7 @@ export function drawPaneComposer({
                     onClick={() => void cloudInference.askConsent({ onAgreed: dismissCloudV2TurnNotice })}
                   >
                     {t("cloudIncluded.review")}
-                  </button>
+                  </Button>
                 )}{" "}
                 {/* A plan limit: the share used, then Upgrade, Buy credits, the data-tier switch, own login (the
                   start card's own row), with its Not now as the dismiss. */}
@@ -983,14 +989,15 @@ export function drawPaneComposer({
                     onDismiss={dismissCloudV2TurnNotice}
                   />
                 ) : (
-                  <button
+                  <Button
+                    bare
                     type="button"
                     className="acpmux-folder-choice-button"
                     data-action="dismiss"
                     onClick={dismissCloudV2TurnNotice}
                   >
                     {t("sideQuestion.dismiss")}
-                  </button>
+                  </Button>
                 )}
               </output>
             </Notice>
