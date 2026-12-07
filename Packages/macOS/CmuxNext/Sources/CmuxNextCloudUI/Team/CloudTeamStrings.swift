@@ -1,4 +1,4 @@
-import CmuxNextActions
+public import CmuxNextActions
 import Foundation
 
 /// What the Team section and the `cloud team-*` actions say. Keys live in
