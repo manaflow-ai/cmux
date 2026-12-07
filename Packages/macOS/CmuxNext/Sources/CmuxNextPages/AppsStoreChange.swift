@@ -72,15 +72,30 @@ public nonisolated struct AppsStoreChange: Sendable, Hashable {
     /// - Returns: How the change ended.
     @MainActor
     public func send(through provider: any PageProvider) async -> Outcome {
+        await Self.send(op, params: params, through: provider, reportsUnknownApp: true)
+    }
+
+    /// Sends the native Store's Update request with the app id as supplied.
+    @MainActor
+    package static func update(_ app: String, through provider: any PageProvider) async -> Outcome {
+        let params: JSONValue = ["app": .string(app), "idempotency_key": .string("apps-store-change.\(UUID().uuidString)")]
+        return await send("cmux.apps.update", params: params, through: provider, reportsUnknownApp: false)
+    }
+
+    @MainActor
+    private static func send(_ op: String, params: JSONValue, through provider: any PageProvider,
+                             reportsUnknownApp: Bool) async -> Outcome {
         do {
             _ = try await provider.call(op, params: params, context: PageCallContext(page: PageDescriptor.apps.id))
             return .done
         } catch let error as PageError where error == .cancelled {
             return .declined
-        } catch let error as PageError where error.code == "apps.unknown" || error.details?["code"]?.stringValue == "apps.unknown" {
-            return .unknownApp
         } catch let error as PageError {
-            return .refused(code: error.details?["code"]?.stringValue ?? error.code, message: error.message)
+            let reason = error.details?["code"]?.stringValue
+            if reportsUnknownApp, error.code == "apps.unknown" || reason == "apps.unknown" {
+                return .unknownApp
+            }
+            return .refused(code: reason ?? error.code, message: error.message)
         } catch {
             return .refused(code: "error", message: String(describing: error))
         }
