@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { openCloudEnvironment } from "../cloudEnvironment";
@@ -22,6 +22,15 @@ import type { CloudOptionsPick, CloudOptionsState } from "./types";
 import "./cloudOptionsLock.css";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+/// The Settings pages the app opens for the page by name (AgentPaneModel `settingsSections`), each with the
+/// `<scheme>://settings/<path>` the menu falls back to with no app.
+const SETTINGS_PATHS = {
+  cloud: "cloud",
+  projects: "projects",
+  connections: "connections",
+  machineSize: "machines/cloud.defaultMachineSize",
+} as const;
+type SettingsSection = keyof typeof SETTINGS_PATHS;
 
 function SubmenuRowLabel({ icon, label, value }: { icon: string; label: string; value?: string }) {
   return (
@@ -73,21 +82,25 @@ export function CloudOptionsMenu({
   const defaultSize = useDefaultCloudSize();
   const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
 
-  const openSettings = (path: string) => {
+  // The app's own Open Settings on the named page (`action.run` openSettings, on the person's click in the pane: a
+  // pick in the popup panel counts too, AgentPaneView+Popup). A script-made `<scheme>://settings/…` link is only the
+  // fallback for a page with no app (the gallery, the mock).
+  const openSettings = (section: SettingsSection) => {
     setOpen(false);
-    const link = document.createElement("a");
-    link.href = settingsLink(path);
-    link.click();
-  };
-
-  // The MCP section's "Manage" row: Settings > Integrations > Connections, through the host's cmux link path.
-  useEffect(() => {
-    setMcpSettingsOpener(() => {
-      setOpen(false);
+    call("action.run", { id: "openSettings", section }).catch(() => {
       const link = document.createElement("a");
-      link.href = settingsLink("connections");
+      link.href = settingsLink(SETTINGS_PATHS[section]);
       link.click();
     });
+  };
+  const openSettingsRef = useRef(openSettings);
+  useEffect(() => {
+    openSettingsRef.current = openSettings;
+  });
+
+  // The MCP section's "Manage" row: Settings > Integrations > Connections.
+  useEffect(() => {
+    setMcpSettingsOpener(() => openSettingsRef.current("connections"));
     return () => setMcpSettingsOpener(undefined);
   }, []);
 
@@ -168,7 +181,7 @@ export function CloudOptionsMenu({
               disabled={disabled}
               plan={plan}
               onUpgrade={upgrade}
-              onChangeDefault={() => openSettings("machines/cloud.defaultMachineSize")}
+              onChangeDefault={() => openSettings("machineSize")}
             />
           </Submenu>
           <MenuSeparator />
