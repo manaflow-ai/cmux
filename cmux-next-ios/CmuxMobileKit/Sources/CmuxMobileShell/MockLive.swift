@@ -15,10 +15,11 @@ import Foundation
 /// that outside slow, silent or failing, so the real coordinator and screens say what they say.
 ///
 /// - `live=on`: launch from a kept snapshot (the Mac Studio and its rows); `live=fresh`: a first launch.
+/// - `link=failhang`: each Mac's first dial is refused and every redial hangs.
 /// - `link=hang|fail|drop|flap|slow:N`: the dial never answers / is refused / connects then drops
 ///   and every redial hangs / connects, drops, fails for a while and comes back / takes N seconds.
 /// - `svc=hang|fail|delete-fail`: the cmux service never answers / answers 503 (to everything, or to removals).
-/// - `chief=fail`: the Mac's Home list channel does not open.
+/// - `chief=fail`: the Mac's Chief answers the coordinator's probe, then Home's list channel does not open.
 /// - `folders=garbage`: the Mac's folder answers are not its JSON.
 /// - `macs=offline|asleep|quit|teammate|none|two`: the Mac Studio is offline (with that reason), is a
 ///   teammate's, the team has no Macs, or the MacBook Pro is online too.
@@ -26,6 +27,7 @@ import Foundation
 /// - `link=unauthorized`: the service refuses the phone's token for the Mac (signed out).
 /// - `pair=pending|reset|denied|timeout|busy|rate_limited|unavailable`: the Mac asks its person
 ///   (and the phone's keys were reset), refuses this iPhone, or fails the pairing with that code.
+/// - `seed=mbp-empty`: the kept snapshot holds the MacBook Pro's list too, with no rows (`live=on`).
 /// - `net=offline` (CmuxMobileTransport): the phone reports no usable network.
 @MainActor
 enum MockLive {
@@ -42,6 +44,13 @@ enum MockLive {
         guard let mode = MockFaults.mode("live") else { return nil }
         // The account's data comes from the live path alone, as a live account's does.
         store.teams = []
+        // The Mac this phone picked: the Mac Studio, from the kept launch (each scene starts the same;
+        // a filter in an earlier launch does not carry over); none on a first launch.
+        if mode == "fresh" {
+            UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(teamID)")
+        } else {
+            UserDefaults.standard.set(studio, forKey: "cmuxMobile.live.mac.\(teamID)")
+        }
         store.activeTeamID = ""
         store.workspaces = []
         // `chief=fail`: Home's rows kept from an earlier read (its cache), so the failed read shows over them.
@@ -54,7 +63,9 @@ enum MockLive {
                 teamID: teamID, teamName: "Manaflow",
                 macs: macs().map { MacDevice(id: $0.deviceId, name: $0.name, isOnline: true, ownerUserID: $0.ownerUserId) },
                 linkedMacID: studio,
-                workspaces: [studio: .init(workspaces: MockLiveDaemon.cached(), savedAt: saved)]
+                workspaces: MockFaults.mode("seed") == "mbp-empty"
+                    ? [studio: .init(workspaces: MockLiveDaemon.cached(), savedAt: saved), mbp: .init(workspaces: [], savedAt: saved)]
+                    : [studio: .init(workspaces: MockLiveDaemon.cached(), savedAt: saved)]
             ), accountID: userID)
             snapshots.flush()
         }
@@ -159,6 +170,7 @@ final class MockLiveSecrets: DeviceSecretStore, @unchecked Sendable {
 final class MockLiveDialer: MacLinkDialer, @unchecked Sendable {
     private let lock = NSLock()
     private var dials = 0
+    private var dialsPerMac: [String: Int] = [:]
     private var droppedAt: Date?
 
     func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
@@ -177,6 +189,18 @@ final class MockLiveDialer: MacLinkDialer, @unchecked Sendable {
             throw LinkError(code: LinkError.unauthorized, message: "the service refused the access token")
         case "fail":
             try await Task.sleep(for: .milliseconds(400))
+            throw unreachable
+        case "failhang":
+            // Each Mac's first dial is refused; every redial never answers.
+            let first = lock.withLock { () -> Bool in
+                dialsPerMac[endpoint.macDeviceID, default: 0] += 1
+                return dialsPerMac[endpoint.macDeviceID] == 1
+            }
+            if first {
+                try await Task.sleep(for: .milliseconds(400))
+                throw unreachable
+            }
+            try await Task.sleep(for: .seconds(3_600))
             throw unreachable
         case "drop" where n > 1:
             try await Task.sleep(for: .seconds(3_600))
@@ -214,6 +238,7 @@ final class MockLiveLink: MacLink, @unchecked Sendable {
     private var dead = false
     private var channels: [MockLiveChannel] = []
     private var nextID: UInt32 = 1
+    private var chiefOpens = 0
 
     init(transport: CmuxMobileTransport.TransportKind) {
         self.transport = transport
@@ -247,8 +272,14 @@ final class MockLiveLink: MacLink, @unchecked Sendable {
             channel.push(Data("<<not json>>".utf8))
             channel.end(nil)
         case "chief" where MockFaults.mode("chief") == "fail":
-            // The Mac's Home list does not open (`chief=fail`).
-            throw LinkError(code: "closed", message: "The Mac closed the channel")
+            // The coordinator's probe (`conversation-list`) is answered; the next channel, Home's
+            // list, does not open.
+            let first = lock.withLock { () -> Bool in
+                chiefOpens += 1
+                return chiefOpens == 1
+            }
+            guard first else { throw LinkError(code: "closed", message: "The Mac closed the channel") }
+            channel = MockLiveChannel(id: id, respond: MockLiveDaemon.respond)
         default:
             channel = MockLiveChannel(id: id) { _ in [] }
         }
