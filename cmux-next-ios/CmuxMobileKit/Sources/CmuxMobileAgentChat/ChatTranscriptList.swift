@@ -776,8 +776,19 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Steady: the waiting turns next to the list, above and below it (`steadyCommit`).
     private var steadyNextAbove: String?
     private var steadyNextBelow: String?
-    /// Rows of the newest turns kept while the list ends before them (`newestKeptRows`), at the last trim.
+    /// Rows of the newest turns kept while the list ends before them (`newestKept`), at the last trim.
     private var keptNewestCount = 0
+    /// Steady: screens of rows the list holds above the reader at most. Turns above them wait, with
+    /// their heights known, until the reader is within half of it (`readAheadIfNear`). Without a
+    /// bound every turn in memory went in as its heights landed, wherever the reader was, and a
+    /// reload's cost is the rows in the list (0.9 ms at 500 rows, 5 ms at 2,000 on a phone).
+    static let steadyAboveScreens: CGFloat = 12
+    /// Steady: turns above the list are whole and wait only for the reader to come nearer.
+    private var steadyBoundedAbove = false
+    /// Steady: Jump to top is on its way: every turn that is whole goes in, so the list's top is the chat's.
+    private var steadyUnboundedAbove = false
+    /// Steady: turns weighed at the last reload, in the list or waiting.
+    private var steadyStagedCount = 0
 
     /// Everything a reload reads that is not the text of the running answer. Cheap to make: counts
     /// and counters, no row is compared.
@@ -1055,6 +1066,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             let screensBelow = collectionView.pagedScreensToEdge(.down)
             if screensBelow.isFinite, screensBelow < AgentChatStore.readAheadScreens { store.loadNewer() }
         }
+        // The reader nears the top of the rows in the list while whole turns wait above it (`steadyAboveScreens`).
+        if steadyBoundedAbove, loaded, !reloading, !surface.holdsTranscript {
+            let screensAbove = collectionView.pagedScreensToEdge(.up)
+            if screensAbove.isFinite, screensAbove < Self.steadyAboveScreens / 2 {
+                ChatPerfSignal.count("chat.reloadBy.above")
+                reload()
+            }
+            return
+        }
         guard readsAhead, source.pagesHistory, loaded, !surface.holdsTranscript, store.hasEarlierHistory, !store.isLoadingEarlier else { return }
         // Steady: the page that landed goes in first; the next is asked for from where the reader is then.
         guard steadyWaitingTurns == 0 else { return }
@@ -1064,7 +1084,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         store.readAhead(screensAbove: screensAbove)
     }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { scrollDelegate?.scrollViewWillBeginDragging?(scrollView) }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        steadyUnboundedAbove = false
+        scrollDelegate?.scrollViewWillBeginDragging?(scrollView)
+    }
 
     /// A tap on the status bar: the transcript controller goes to the top its own way (`scrollTranscript`).
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
@@ -1127,6 +1150,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     /// The rows at the top get their layouts now, so a jump there meets rows already drawn.
     func prepareTop() {
+        // Jump to top by scrolling: the turns in memory that wait above the bound go in first.
+        if Self.mergesReloads, steady != nil, steadyBoundedAbove {
+            steadyUnboundedAbove = true
+            reload()
+        }
         for id in shownIDs.prefix(Self.steadyPrimeRows) {
             guard let row = rows[id], lookup.eligible(row) else { continue }
             lookup.layouts.makeNow(row, revision: revisions[id] ?? 0, expanded: lookup.expanded(id))
@@ -1146,23 +1174,23 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// `spillOlder`); scrolling toward them reads them back a page at a time. At rest `factor`
     /// is 1; while the list moves it is 2, so a long fling stays bounded without a reload per page.
     private func spillAroundReader(factor: Int = 1, keeping: Int? = nil) {
-        // Turns that wait on one side keep that side as it is: a spill there would take them. The
-        // other side, the one the reader leaves, is still trimmed: under a long fling a page always
-        // waited, nothing was ever trimmed, and the rows in memory grew to 2,425 (each reload's cost).
-        let waitsAbove = steadyWaitingTurns > 0, waitsBelow = steadyWaitingBelow > 0
+        // Turns waiting to go in no longer stop the trim: it takes turns far from the reader only
+        // (`newerKeep`, `windowKeep` turns away), and while a turn in memory waited (under a long
+        // fling one always does, and older turns far above always do) nothing was ever trimmed: the
+        // whole chat stayed in memory and its rows in the list (4,120 of them on a phone).
         guard steady != nil, source.pagesHistory, loaded, !surface.following, !surface.holdsTranscript,
-              Self.mergesReloads ? !(waitsAbove && waitsBelow) : !(waitsAbove || waitsBelow),
+              Self.mergesReloads || (steadyWaitingTurns == 0 && steadyWaitingBelow == 0),
               let seen = turnsOnScreen() else { return }
         let began = CACurrentMediaTime()
         defer { ChatPerfSignal.count("chat.spillMs", (CACurrentMediaTime() - began) * 1000) }
         let shown = store.shownTurns
         guard let first = shown.firstIndex(where: { $0.id == seen.first }),
               let last = shown.lastIndex(where: { $0.id == seen.last }) else { return }
-        if !waitsBelow, keeping != nil || shown.endIndex - 1 - last > AgentChatStore.newerTrigger * factor {
+        if keeping != nil || shown.endIndex - 1 - last > AgentChatStore.newerTrigger * factor {
             store.spillNewer(below: seen.last, keeping: keeping ?? AgentChatStore.newerKeep)
         }
         let keepAbove = keeping ?? AgentChatStore.windowKeep
-        if !waitsAbove, keeping != nil || first - shown.startIndex > AgentChatStore.windowTrigger * factor, first - keepAbove > shown.startIndex {
+        if keeping != nil || first - shown.startIndex > AgentChatStore.windowTrigger * factor, first - keepAbove > shown.startIndex {
             store.spillOlder(keeping: 0, protecting: shown[first - keepAbove].id)
         }
     }
@@ -1217,7 +1245,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // The rows that landed are weighed by the reload that does run.
         if Self.mergesReloads, steady != nil, !steadyForcesWaiting,
            !ids.contains(where: { id in rows[id].map { committedTurns.contains($0.turnID) } ?? false }),
-           !steadyTurnReady(steadyNextAbove), !steadyTurnReady(steadyNextBelow) {
+           steadyBoundedAbove || !steadyTurnReady(steadyNextAbove), !steadyTurnReady(steadyNextBelow) {
             ChatPerfSignal.count("chat.reloadsHeld")
             return
         }
@@ -1456,10 +1484,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // flag set to the value it had): the rows, their heights and the layout stay as they are.
         // Every turn is in the list as it was last built, and nothing waits to be weighed.
         if Self.mergesReloads, steady != nil, loaded, primed, reweigh.isEmpty, reweighTurns.isEmpty, forced.isEmpty,
-           !steadyForcesWaiting, topJump == nil, steadyWaitingTurns == 0, steadyWaitingBelow == 0, streamUnmeasured == nil,
-           built.count == committedTurns.count,
+           !steadyForcesWaiting, topJump == nil, steadyWaitingBelow == 0, streamUnmeasured == nil,
+           steadyWaitingTurns == 0 || (steadyBoundedAbove && !steadyUnboundedAbove),
+           built.count == steadyStagedCount,
            layout.trailingGap == CGFloat(ChatTranscriptBuilder.trailingGap(after: built.last?.rows.last)),
-           built.allSatisfy({ shownTurns[$0.turnID]?.generation == $0.generation && committedTurns.contains($0.turnID) }) {
+           built.allSatisfy({ shownTurns[$0.turnID]?.generation == $0.generation }) {
             ChatPerfSignal.count("chat.reloadsSame")
             applies += 1
             lastReconfigured = 0
@@ -1960,12 +1989,18 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // above: the reader is on their way to them. The chat's own newest turn is live and goes
         // in at once, as does everything for a reader following the newest row.
         var end = staged.count
+        // A wait that ran out puts in the one turn next to the list as it is, each side: it used
+        // to put in every waiting turn (153 rows at their estimates at once, 86 pt of them resized
+        // on screen), for one row that could not be measured.
+        var forcesBelow = Self.mergesReloads ? 1 : Int.max
+        var forcesAbove = Self.mergesReloads ? 1 : Int.max
         if let lastCommitted = staged.lastIndex(where: { committedTurns.contains($0) }), !surface.following {
             end = lastCommitted + 1
             while end < staged.count {
                 if let turn = shownTurns[staged[end]] {
                     let live = end == staged.count - 1 && !endsBeforeNewest
-                    guard turn.unready.isEmpty || steadyForcesWaiting || live else { break }
+                    guard turn.unready.isEmpty || (steadyForcesWaiting && forcesBelow > 0) || live else { break }
+                    if !turn.unready.isEmpty, !live { forcesBelow -= 1 }
                 }
                 end += 1
             }
@@ -1990,12 +2025,23 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         var rowsIn = 0
         var heightIn: CGFloat = 0
+        let aboveNow = max(0, collectionView.contentOffset.y + collectionView.adjustedContentInset.top)
+        var aboveAdded: CGFloat = 0
+        var boundedAbove = false
         for index in (0..<end).reversed() where !(opens && topJump != nil) {
             guard let turn = shownTurns[staged[index]] else { continue }
             let shownBefore = firstCommitted.map { index >= $0 } ?? false
             if !shownBefore {
                 let primes = opens && (rowsIn < Self.steadyPrimeRows || heightIn < screen * 2)
-                guard primes || turn.unready.isEmpty || steadyForcesWaiting else { break }
+                guard primes || turn.unready.isEmpty || (steadyForcesWaiting && forcesAbove > 0) else { break }
+                if !primes, !turn.unready.isEmpty { forcesAbove -= 1 }
+                if Self.mergesReloads, !opens, !steadyUnboundedAbove, loaded {
+                    guard aboveNow + aboveAdded < screen * Self.steadyAboveScreens else {
+                        boundedAbove = true
+                        break
+                    }
+                    aboveAdded += turn.items.reduce(0) { $0 + $1.estimate + $1.gap }
+                }
             }
             boundary = index
             if opens {
@@ -2109,12 +2155,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             items += turn.items
         }
         committedTurns = Set(staged[boundary..<end])
+        steadyBoundedAbove = boundedAbove
+        steadyStagedCount = staged.count
         steadyNextAbove = boundary > 0 ? staged[boundary - 1] : nil
         steadyNextBelow = end < staged.count ? staged[end] : nil
         steadyWaitingTurns = boundary
         steadyWaitingBelow = staged.count - end
         steadyForcesWaiting = false
-        let waiting = boundary + staged.count - end
+        // Turns held back by the bound wait for the reader, not for a height.
+        let waiting = (boundedAbove ? 0 : boundary) + staged.count - end
         if waiting == 0 {
             steadyWaitCheck?.cancel()
             steadyWaitCheck = nil
@@ -2124,7 +2173,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 try? await Task.sleep(for: .seconds(Self.steadyWaitSeconds))
                 guard !Task.isCancelled, let self else { return }
                 self.steadyWaitCheck = nil
-                let waitingNow = self.steadyWaitingTurns + self.steadyWaitingBelow
+                let waitingNow = (self.steadyBoundedAbove ? 0 : self.steadyWaitingTurns) + self.steadyWaitingBelow
                 guard waitingNow > 0 else { return }
                 ChatPerfSignal.count("chat.reloadBy.wait")
                 // Nothing went in for the whole wait: put the waiting turns in as they are.
