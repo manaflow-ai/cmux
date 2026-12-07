@@ -46,6 +46,7 @@ const { default: NextNightlyPage, generateMetadata: nextMetadata } = await impor
   "../app/[locale]/(landing)/next/page"
 );
 const { sitemapEntries } = await import("../app/sitemap");
+const { withNextEditionName } = await import("../app/lib/next-edition");
 
 function render(page: () => React.ReactElement, locale: Locale): string {
   currentLocale = locale;
@@ -127,6 +128,20 @@ describe("nightly download pages", () => {
     expect(html).toContain('href="/next/docs"');
     expect(html).toContain('href="/next/docs/layout"');
     expect(html).toContain('"@type":"FAQPage"');
+  });
+
+  test("/next leads with the live cmux NEXT window, with the hero capture for no-JS visitors", () => {
+    const html = render(NextNightlyPage, "en");
+    const label = withNextEditionName(enMessages.next.landing.heroAlt);
+    // One labelled image for assistive tech; the animated window inside is hidden from it.
+    expect(html).toContain(`class="cmux-demo" data-ui="system" role="img" aria-label="${label}"`);
+    expect(html).toContain('class="stage" aria-hidden="true"');
+    // The first frame is the hero capture's window: its workspaces and the git tab.
+    for (const text of ["web app", "api server", "release notes", "Launch", "Product"]) {
+      expect(html).toContain(`>${text}<`);
+    }
+    // Without JavaScript the real capture shows instead.
+    expect(html).toMatch(/<noscript>.*hero-dark\.webp.*<\/noscript>/s);
   });
 
   test("/next only shows captures that ship with the site", () => {
