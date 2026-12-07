@@ -35,31 +35,26 @@ test('attachments show in the tray by default, and "both" reads as the tray', ()
   expect(readComposerSettings({ attachmentView: "inline" }).attachmentView).toBe("inline");
 });
 
-test("the right-click offers Attachments Inline and Attachments at Top, checked by the view", () => {
+test("attachmentViewMenu is empty because Attachment View lives in Settings > Chats", () => {
   const items = (view: AttachmentView) => attachmentViewMenu(view, translate);
-  expect(items("strip").map((item) => [item.label, item.checked])).toEqual([
-    ["Attachments Inline", false],
-    ["Attachments at Top", true],
-  ]);
-  expect(items("inline").map((item) => item.checked)).toEqual([true, false]);
-  expect(items("inline")[0]!.separatorBefore).toBe(true);
+  expect(items("strip")).toEqual([]);
+  expect(items("inline")).toEqual([]);
 });
 
-test("picking an item sets the attachment view", () => {
+test("setAttachmentView still updates the attachment view setting for Settings > Chats", () => {
   expect(composerSettingsSnapshot().attachmentView).toBe("strip");
-  attachmentViewMenu("strip", translate)[0]!.onSelect();
-  expect(composerSettingsSnapshot().attachmentView).toBe("inline");
-  attachmentViewMenu("inline", translate)[1]!.onSelect();
-  expect(composerSettingsSnapshot().attachmentView).toBe("strip");
-  // The same path the host persists through (pane.setAttachmentView).
   setAttachmentView("inline");
   expect(composerSettingsSnapshot().attachmentView).toBe("inline");
+  setAttachmentView("strip");
+  expect(composerSettingsSnapshot().attachmentView).toBe("strip");
 });
 
-test("the composer's right-click menu holds the attachment view items", () => {
+test("the composer's right-click menu keeps Scroll to bottom on send and omits attachmentViewMenu", () => {
   const composer = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/Composer.tsx"), "utf8");
   const menu = composer.slice(composer.indexOf("const fieldMenu: ContextMenuItem[] = ["));
-  expect(menu.slice(0, menu.indexOf("];"))).toContain("...attachmentViewMenu(attachmentView, t)");
+  const block = menu.slice(0, menu.indexOf("];"));
+  expect(block).toContain('id: "scrollToBottomOnSend"');
+  expect(block).not.toContain("attachmentViewMenu");
 });
 
 /// The body of `name(` in `source`, through its matching brace.
