@@ -30,6 +30,10 @@ path = "tests/test_advisory_job_names.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_agent_bridge_contract_ops.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_agent_scan_guard.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Guards that agent hooks refuse find/rg/du walks of ~, / and the worktree farm (cmux#74402). Run it yourself: python3 tests/test_agent_scan_guard.py"
@@ -217,6 +221,10 @@ lane = "manual"
 reason = "Shell-script unit test (no app, no network): run it with python3 -I before a change to merge-cef-universal.sh, build-cef-shim.sh or embed-cef.sh; no CI job runs it (kept manual under the 2026-10-23 no-new-CI rule, since lifted)."
 
 [[test]]
+path = "tests/test_cef_sandbox_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_checks_pr_gate.py"
 lane = "linux-guard"
 
@@ -371,6 +379,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_fast_gates_sparse_covers_check_inputs.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_fast_tier_cargo_replay.py"
+lane = "manual"
+reason = "No workflow step runs this focused receipt regression test. Run python3 tests/test_fast_tier_cargo_replay.py after changing the cargo replay helper or its reuse steps."
 
 [[test]]
 path = "tests/test_feat_ci_guard_group.py"
