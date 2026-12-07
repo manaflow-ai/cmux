@@ -136,6 +136,7 @@ class Lane:
         found = self.marks.wait(token, mark, after=began, timeout=timeout)
         if found is not None and mark == CONTENT_MARK:
             self.marks.wait(token, "load", after=began, timeout=1.0)
+            self.marks.wait(token, "fcp", after=began, timeout=0.5)  # the paint entry is delivered after its frame
         return self.marks.since(token, began)
 
     def created_tab(self, reply: dict):

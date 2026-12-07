@@ -142,6 +142,11 @@ class Chrome:
             for name, text in EXTENSION.items():
                 with open(os.path.join(self.extension, name), "w") as handle:
                     handle.write(text)
+        state = os.path.join(self.profile, "Local State")
+        if not os.path.exists(state):
+            # chrome://discards is one of Chrome's internal debugging pages, which a fresh profile keeps off.
+            with open(state, "w") as handle:
+                json.dump({"internal_only_uis_enabled": True}, handle)
         port_file = os.path.join(self.profile, "DevToolsActivePort")
         if os.path.exists(port_file):
             os.remove(port_file)
@@ -245,20 +250,33 @@ class Chrome:
             if target:
                 self.close_tab(target)
 
+    # Chrome's own discards page: the row of the tab whose address carries the token, its [Urgent Discard] link.
     DISCARD_JS = """(async (token) => {
-      const m = await import('chrome://discards/discards.mojom-webui.js');
-      const provider = m.DetailsProvider.getRemote();
-      const reply = await provider.getTabDiscardsInfo();
-      const info = (reply.infos || []).find((i) => String((i.tabUrl && i.tabUrl.url) || i.tabUrl || '').includes('n=' + token));
-      if (!info) return 'no tab';
-      await provider.discardById(info.id, 0);
-      const after = ((await provider.getTabDiscardsInfo()).infos || []).find((i) => String((i.tabUrl && i.tabUrl.url) || i.tabUrl || '').includes('n=' + token));
-      return after && (after.state === 2 || after.discardCount > info.discardCount) ? 'discarded' : 'asked';
+      let tab = null;
+      for (let i = 0; i < 80 && !(tab && tab.shadowRoot && tab.shadowRoot.querySelector('tr')); i++) {
+        const main = document.querySelector('discards-main');
+        tab = main && main.shadowRoot && main.shadowRoot.querySelector('discards-tab');
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      if (!(tab && tab.shadowRoot)) return 'chrome://discards did not load its table';
+      const rowOf = () => Array.from(tab.shadowRoot.querySelectorAll('tr')).find((r) => r.innerText.includes('n=' + token));
+      const row = rowOf();
+      if (!row) return 'no tab';
+      const link = Array.from(row.querySelectorAll('div')).find((d) => d.textContent.trim() === '[Urgent Discard]');
+      if (!link) return 'no discard link';
+      link.click();
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        const now = rowOf();
+        if (now && /\\bdiscarded\\b/.test(now.innerText)) return 'discarded';
+      }
+      const now = rowOf();
+      return 'asked: ' + (now ? now.innerText.replace(/\\s+/g, ' ').slice(0, 160) : 'row gone');
     })(%s)"""
 
     def discard(self, token: str) -> str:
         """Discards the background tab of `token`: `chrome.tabs.discard` through the extension when this Chrome loaded
-        it, else the same request Chrome's own chrome://discards page makes (its `discardById`, reason external)."""
+        it, else the [Urgent Discard] link of the tab's row on Chrome's own chrome://discards page."""
         if self.helper_session():
             return self.tabs("benchDiscard", token)
         if not getattr(self, "discards", None):
