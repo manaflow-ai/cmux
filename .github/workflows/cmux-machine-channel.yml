@@ -124,7 +124,7 @@ jobs:
     needs: [postmerge-batch]
     # !cancelled(): a skipped postmerge-batch (the flag off, a pull request) still runs the plan.
     if: ${{ !cancelled() && needs.postmerge-batch.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && (inputs.build || '') == '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # A merge waits here for its head's build still running (PR_HEAD_FAST_LANE, at most 25 min).
     timeout-minutes: 30
     # A push's stage group (see the header); a pull request's run is already one group of its own.
@@ -383,7 +383,7 @@ jobs:
     # note-206). Run 46098698250 (139abf15, 2026-11-28): on fsr-1795834231-bc4fc1 this job took 7 min of the merge's 25,
     # checkout 103 s (77,525 files) and the 315 MB artifact 202 s (about 1.5 MB/s); point-linux on cmux-runner-pool-e4a-0261-2
     # checked out in 13 s and downloaded both 315 MB and 321 MB artifacts in 7 s.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && fromJSON('["cmux-need-secret-nightly","cmux-has-netem"]') || fromJSON('["cmux-linux","cmux-has-netem"]') }} # owned-only: needs cmux-has-netem, an owned-only label
     timeout-minutes: 10
     outputs:
       # The commit it pointed (TWIN_NO_WAITER: maybe a newer twin of this one); request-image-roll rolls it.
@@ -485,7 +485,7 @@ jobs:
     needs: [plan, build-x86_64, build-aarch64, point-x86_64]
     # No group per ref (NO_RUN_CANCEL, see point-x86_64): the point script's compare-and-swap keeps writers apart.
     if: ${{ !cancelled() && github.event_name == 'push' && ((needs.build-x86_64.result == 'success' && needs.build-aarch64.result == 'success') || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_linux_from != '') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}  # a pool runner, as point-x86_64
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && fromJSON('["cmux-need-secret-nightly","cmux-has-netem"]') || fromJSON('["cmux-linux","cmux-has-netem"]') }}  # a pool runner, as point-x86_64 # owned-only: needs cmux-has-netem, an owned-only label
     timeout-minutes: 10
     outputs:
       # The commit it pointed (TWIN_NO_WAITER: maybe a newer twin of this one); the image roll rolls it.
@@ -591,7 +591,7 @@ jobs:
     name: request the Cloud VM image roll for this machine build
     needs: [point-x86_64]
     if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.point-x86_64.result == 'success' }}
-    runs-on: cmux-linux
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # 65: the dispatch waits for the hourly reset only when every pool below has refused it (an hour at most).
     timeout-minutes: 65
     # No actions: write here: pr-router.yml calls this workflow with actions: read, and GitHub rejects a callee

@@ -74,6 +74,30 @@ rbh_extract() {
   done
 }
 
+# rbh_tree_ids DIR PATH...: "<path> <git object id>" for each PATH as it is on disk under DIR, hashed from its bytes
+# into a throwaway object store (the ids git gives the same content at a commit), so a kept extract can be checked
+# against the ids its commit had when it was written, not trusted for being there.
+rbh_tree_ids() {
+  local dir="$1" tmp root p; shift
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/rbh-verify.XXXXXX")" || return 1
+  if git init --quiet --bare "$tmp/g" &&
+     GIT_INDEX_FILE="$tmp/index" git --git-dir="$tmp/g" --work-tree="$dir" -c core.autocrlf=false add -A -f -- "$@" &&
+     root="$(GIT_INDEX_FILE="$tmp/index" git --git-dir="$tmp/g" write-tree)"; then
+    for p in "$@"; do
+      printf '%s %s\n' "$p" "$(git --git-dir="$tmp/g" rev-parse --verify --quiet "$root:$p")"
+    done
+  fi
+  rm -rf "$tmp"
+}
+
+# rbh_commit_ids GITDIR PATH...: the same lines for FETCH_HEAD's PATHs, written beside an extract as its key.
+rbh_commit_ids() {
+  local dir="$1" p; shift
+  for p in "$@"; do
+    printf '%s %s\n' "$p" "$(git -C "$dir" rev-parse --verify --quiet "FETCH_HEAD:$p")"
+  done
+}
+
 rbh_fetch_source() {
   local root="$1" dir="$2" rev="$3" remote="$4"
   rm -rf "$dir" && git init --quiet "$dir"
