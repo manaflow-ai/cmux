@@ -36,6 +36,16 @@ export function loadsMediaWithoutClick(src: string, policy: ReplyPolicy): boolea
   return sources.some((prefix) => typeof prefix === "string" && prefix.startsWith("https://") && src.startsWith(prefix));
 }
 
+/// Whether web media at `src` loads without a click under `click`: it starts with one of the
+/// prefixes the host named (`clickFreeMediaSources`). The host makes its own, stricter test on the
+/// same string (AgentPaneSafeFetch.clickFreeMediaHops) and declines a load it does not pass, which
+/// the page then shows as Load, never as a failure.
+export function loadsMediaWithoutClick(src: string, policy: ReplyPolicy): boolean {
+  const sources = policy.clickFreeMediaSources;
+  if (policy.remoteImages !== "click" || !Array.isArray(sources)) return false;
+  return sources.some((prefix) => typeof prefix === "string" && prefix.startsWith("https://") && src.startsWith(prefix));
+}
+
 /// The host request that opens `source` in a tab, as a link to it would open: a web video
 /// (https only) in a cmux browser tab (`browser.openIn` with `cmux`), a file through the path
 /// chip's `link.openPath` (cmux's file pages, which play video and run nothing). The host checks
@@ -105,7 +115,7 @@ export const webGranted = new Map<string, string>();
 /// How long a player may wait for data with nothing to show before it counts as failed: the native
 /// player's spinner never turns forever over a file that never streams (a granted URL whose ranges
 /// never come, a codec it reads the header of and then stalls on; Leo, 2026-11-22: two tiles that
-/// only spun under "WHAT THE FUCK IS THIS SITUATION MAN WITH THESE ATTACHMENTS!?").
+/// only spun under "What is this situation man with these attachments!?").
 export const PLAYBACK_STALL_MS = 15_000;
 
 /// Watches `video`, asked to play, for a wait that never ends: from now, and from every `waiting` or

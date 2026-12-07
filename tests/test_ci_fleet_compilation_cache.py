@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import sys
 import shutil
 import socket
@@ -146,7 +148,11 @@ class FleetCacheTests(unittest.TestCase):
     def _nightly_release_command(self):
         workflow = nightly_expand((ROOT / ".github/workflows/nightly.yml").read_text())
         step = workflow.split("      - name: Build nightly app (Release)\n", 1)[1].split("      - name:", 1)[0]
-        command = step[step.index("          fleet_cache_settings=()") :]
+        start = step.index("          fleet_cache_settings=()")
+        # The slice calls the fail-fast helpers the step defines above it (nightly_fail_fast, the hedge marker);
+        # carry those definitions in. Both are no-ops outside the nightly-next-one / hedge jobs.
+        prelude = step[step.index("          nightly_fail_fast() {") : step.index("          if [[ \"${GITHUB_JOB:-}\" == nightly-next-hedge")]
+        command = prelude + step[start:]
         command = "\n".join(line[10:] for line in command.splitlines() if line.startswith("          "))
         return warm_cache(step, command)
 
@@ -336,6 +342,30 @@ class FleetCacheTests(unittest.TestCase):
         admission = ci_macos.split("          compile_once() {\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("cmux_next_runtime_cas_failed \"$compile_log\"", admission)
         self.assertIn("export CMUX_CI_FLEET_CACHE_OFF=1", admission)
+
+    def test_every_fleet_cache_caller_maps_its_derived_data(self):
+        """Each caller hands the fleet script its own -derivedDataPath, so paths under DerivedData (generated
+        sources, module maps) map to /^dd and a moved or slotted DerivedData still hits. Runs each caller's own
+        call of fleet-compilation-cache.sh and reads the /^dd map it emits."""
+        callers = ("scripts/ci/compile-app-host-test-product.sh", "scripts/ci/cmux-next-ios-sim.sh",
+                   "cmux-next-ios/scripts/testflight-build.sh")
+        call = re.compile(r'(CMUX_FLEET_CAS_DERIVED_DATA=("[^"]+") bash "?[^"\s)]*fleet-compilation-cache\.sh"?)')
+        scope = self.root / "caller"
+        variables = {"derived_data": scope / "dd", "dd_root": scope, "work": scope, "repo": ROOT,
+                     "SCRIPT_DIR": ROOT / "scripts/ci"}
+        prelude = "".join(f"{name}={shlex.quote(str(value))}\n" for name, value in variables.items())
+        for path in callers:
+            text = (ROOT / path).read_text()
+            calls = call.findall(text)
+            self.assertEqual(len(calls), 1, path)
+            command, derived = calls[0]
+            self.assertIn(f"-derivedDataPath {derived}", text, path)
+            script = f'{prelude}printf "%s\\n" {derived}\n{command}\n'
+            out = subprocess.check_output(["bash", "-c", script], env=self.env, cwd=ROOT, text=True).splitlines()
+            maps = [line.split("=", 1)[1].split() for line in out[1:]
+                    if line.startswith("SWIFT_OTHER_PREFIX_MAPPINGS=")]
+            self.assertEqual(len(maps), 1, path)
+            self.assertIn(f"{out[0]}=/^dd", maps[0], path)
 
     def test_admission_retries_when_the_fleet_socket_dies_during_the_compile(self):
         """Review F1 on #39233: admission reads the first compile's cache before it runs, so a fleet socket that

@@ -5,9 +5,9 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// Settings → Transport → Connection: for each connected Mac, the path its link rides (Direct LAN,
-/// Tailnet, TURN relay, …), the round trip and the keystroke-to-echo latency. The page that holds it
-/// reads the reports once a second while it shows (``AppStore/followLinkReports(every:)``).
+/// Settings → Connection → Status, the page's last section: for each connected Mac, the path its link
+/// rides (Direct LAN, Tailnet, TURN relay, …), the round trip and the keystroke-to-echo latency. The page
+/// that holds it reads the reports once a second while it shows (``AppStore/followLinkReports(every:)``).
 ///
 /// With no Mac linked the section is absent, never a "not connected" line: a link state the person
 /// can do nothing about stays quiet (cmuxterm-hq docs/handbook/connection-state-with-no-action-or-bound.md).
@@ -26,7 +26,8 @@ struct LinkReportSection: View {
                     }
                 }
             } header: {
-                Text(String(localized: "mobile.link.section", defaultValue: "Connection", bundle: .module))
+                // "Status": the page itself is Connection (TransportPage.title).
+                Text(String(localized: "mobile.link.section", defaultValue: "Status", bundle: .module))
             } footer: {
                 Text(String(localized: "mobile.link.footer", defaultValue: "A direct path reaches your Mac without a relay. A relay sends each keystroke through a server, which adds delay.", bundle: .module))
             }
