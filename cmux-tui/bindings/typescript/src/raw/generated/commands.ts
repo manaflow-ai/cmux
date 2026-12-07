@@ -2868,6 +2868,7 @@ export interface ShutdownDaemonRequest extends CmuxRequestBase {
   "end_terminals"?: boolean;
   "force"?: boolean;
   "generation": string;
+  "hand_listener_to"?: (string) | null;
   "if_idle"?: boolean;
   "keep_layout"?: boolean;
   "pid": number;
