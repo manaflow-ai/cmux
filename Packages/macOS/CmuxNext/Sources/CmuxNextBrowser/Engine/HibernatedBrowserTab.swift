@@ -39,7 +39,8 @@ public final class HibernatedBrowserTab: BrowserTab {
     @ObservationIgnored public var contentView: NSView { snapshotView }
 
     public init(id: BrowserTabID, engine: BrowserEngineKind, profile: BrowserProfileID, state: BrowserTabState,
-                favicon: NSImage?, restoreState: BrowserRestoreState, snapshot: @escaping @MainActor () -> CGImage?) {
+                favicon: NSImage?, restoreState: BrowserRestoreState, snapshotPointSize: CGSize? = nil,
+                snapshot: @escaping @MainActor () -> CGImage?) {
         self.id = id
         self.engineKind = engine
         self.profileID = profile
@@ -56,7 +57,7 @@ public final class HibernatedBrowserTab: BrowserTab {
         self.favicon = favicon
         self.restoreState = restoreState
         self.snapshotSource = snapshot
-        snapshotView = HibernatedSnapshotView(source: snapshot)
+        snapshotView = HibernatedSnapshotView(capturePointSize: snapshotPointSize, source: snapshot)
     }
 
     public func load(_ url: URL) { onWake?(.load(url)) }
@@ -91,15 +92,16 @@ public final class HibernatedBrowserTab: BrowserTab {
 @MainActor
 private final class HibernatedSnapshotView: NSView {
     private let imageView = NSImageView()
+    private let capturePointSize: CGSize?
     private let source: @MainActor () -> CGImage?
     private var attachedToWindow = false
 
-    init(source: @escaping @MainActor () -> CGImage?) {
+    init(capturePointSize: CGSize?, source: @escaping @MainActor () -> CGImage?) {
+        self.capturePointSize = capturePointSize.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }
         self.source = source
         super.init(frame: .zero)
         wantsLayer = true
         clipsToBounds = true
-        imageView.autoresizingMask = [.width, .height]
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.imageAlignment = .alignTopLeft
         imageView.clipsToBounds = true
@@ -133,12 +135,30 @@ private final class HibernatedSnapshotView: NSView {
         }
     }
 
+    override func layout() {
+        super.layout()
+        layoutImageView()
+    }
+
+    private func layoutImageView() {
+        if let pointSize = capturePointSize {
+            // Pin the captured logical viewport size to top-left and clip overflow via `self.clipsToBounds`
+            // so downscaled `leavePicture` thumbnails fill the viewport while pane resizes never stretch them.
+            let y = isFlipped ? 0 : bounds.height - pointSize.height
+            imageView.frame = NSRect(x: 0, y: y, width: pointSize.width, height: pointSize.height)
+            imageView.imageScaling = .scaleProportionallyUpOrDown
+        } else {
+            imageView.frame = bounds
+            imageView.imageScaling = .scaleProportionallyUpOrDown
+        }
+    }
+
     func refresh() {
         guard !isHiddenOrHasHiddenAncestor, let image = source() else {
             clear()
             return
         }
-        imageView.frame = bounds
+        layoutImageView()
         imageView.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
         imageView.isHidden = false
     }

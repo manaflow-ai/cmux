@@ -178,6 +178,15 @@ fn the_allowlist_is_what_the_page_sends() {
         "the page sends _acpmux/host_overload again: drop this line"
     );
     sent.insert("_acpmux/host_overload".to_owned());
+    // The prompt coach card is gone (cmux#74913), but a page from an older build still asks for a
+    // coach offer's rewrite in an old log; the relay keeps allowing `_acpmux/prompt_coach` so those
+    // pages get the daemon's method not found instead of a relay refusal (protocol_skew_check.py
+    // rule 3).
+    assert!(
+        !sent.contains("_acpmux/prompt_coach"),
+        "the page sends _acpmux/prompt_coach again: drop this line"
+    );
+    sent.insert("_acpmux/prompt_coach".to_owned());
     for method in refused_today() {
         assert!(
             sent.remove(&method),

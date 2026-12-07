@@ -117,10 +117,11 @@ import UIKit
         func update() { list.update(items: store.visibleItems, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0)) }
         func quiet() async {
             var calm = 0
-            for _ in 0..<600 where calm < 6 {
+            var deadline = AwakeDeadline(.seconds(60))
+            while calm < 6, deadline.hasTimeLeft() {
                 update()
                 window.layoutIfNeeded()
-                try? await Task.sleep(for: .milliseconds(16))
+                try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the list to lay out
                 calm = list.hasPendingWork ? 0 : calm + 1
             }
         }
