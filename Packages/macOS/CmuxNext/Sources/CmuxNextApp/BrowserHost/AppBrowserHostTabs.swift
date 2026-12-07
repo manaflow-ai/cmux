@@ -74,7 +74,7 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
 
     /// Tab `targetID` as the list will hold it, from the store's index for that one tab now (exact in the turn of
     /// a create or a close; no session walk): a browser tab of a local workspace, not incognito.
-    private func announceable(_ targetID: String) -> (model: TabModel, workspace: String)? {
+    func announceable(_ targetID: String) -> (model: TabModel, workspace: String)? {
         guard let services, let found = services.daemon.store.tab(id: targetID, of: .browser), !Self.hidesFromAgents(found.workspace, services.windows) else { return nil }
         return (found.tab, found.workspace.id)
     }
