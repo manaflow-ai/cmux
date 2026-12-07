@@ -1585,8 +1585,8 @@ class Backlog(unittest.TestCase):
         self.assertIn(rescue.BACKLOG_WORKFLOW, str(path))
 
 
-PR_CONTROL_JIT = "cmux-gcp-pr-control-jit-x64"
-GATE_JIT = "cmux-gcp-gate-jit-x64"
+PR_CONTROL_JIT = "cmux-need-gate-control"
+GATE_JIT = "cmux-need-gate"
 
 
 class BacklogMovedJit(unittest.TestCase):
@@ -1626,7 +1626,7 @@ class BacklogMovedJit(unittest.TestCase):
     def test_a_jit_job_beside_another_label_or_under_thirty_minutes_is_not_stalled(self):
         self.assertFalse(rescue.backlog_stalled(job("x", labels=(PR_CONTROL_JIT, "cmux-has-docker"), waited=6000), NOW))
         self.assertFalse(rescue.backlog_stalled(job("x", labels=(PR_CONTROL_JIT,), waited=600), NOW))
-        self.assertFalse(rescue.backlog_stalled(job("x", labels=("cmux-gcp-nightly-jit-x64",), waited=6000), NOW))
+        self.assertFalse(rescue.backlog_stalled(job("x", labels=("cmux-need-secret-nightly",), waited=6000), NOW))
         self.assertTrue(rescue.backlog_stalled(job("x", labels=(GATE_JIT,), waited=6000), NOW))
 
     def test_push_and_nightly_runs_on_the_label_are_never_touched(self):

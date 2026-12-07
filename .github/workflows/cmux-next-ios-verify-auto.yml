@@ -67,7 +67,7 @@ jobs:
     if: ${{ github.event_name == 'check_run' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && startsWith(github.event.check_run.name, 'cmux ios verify step') && github.event.check_run.pull_requests[0] != null }}
     # It holds the cmux bot App key, so it runs on the one-job secret JIT label, which no variable moves (fork runner
     # routing), as cmux-next-pair-e2e-reconnect-nightly.yml.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     # Room for the API wait's 120 s cap and the job's own steps (tests/test_scheduled_workflow_gh_retry.py).
     timeout-minutes: 10
     permissions:

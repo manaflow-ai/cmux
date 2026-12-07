@@ -7,7 +7,7 @@ overflow provider through the CI_TRUSTED_RUNNER selector, the same pools as ever
 required CLA policy guard jobs 136180710145 and 136182264409 sat queued with no runner from 08:41Z, and GitHub
 refused the merge on base-branch policy.
 
-So every job behind a required check leads with a label no other job asks for, `cmux-gcp-gate-jit-x64`. The
+So every job behind a required check leads with a label no other job asks for, `cmux-need-gate`. The
 fleet reconciler serves it with one-job VMs only (no cloud identity, deleted after the job), ahead of every PR
 label, under its own cap sized to the gates' volume and with runners kept warm, so a required check starts
 however deep the PR backlog is. The label is written out as a literal: the `vars.CI_GATE_SKIP_FLEET` switch and
@@ -25,6 +25,7 @@ listed job reports, or any other job on the label, fails.
 """
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -36,7 +37,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from required_status_checks import REQUIRED_CHECKS  # noqa: E402
 
-GATE_LABEL = "cmux-gcp-gate-jit-x64"
+GATE_LABEL = "cmux-need-gate"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 GATE_OPERAND = "vars.CI_GATE_SKIP_FLEET != '1' && '" + GATE_LABEL + "' || "
 GATE_VALUE = FORK_BRANCH + "'" + GATE_LABEL + "' }}"
@@ -163,7 +164,9 @@ class RequiredGateLabelTest(unittest.TestCase):
 
     def test_only_gate_jobs_ask_for_the_gate_label(self) -> None:
         # The label stays reserved: a PR or build job on it would put the backlog back in front of the gates.
-        found = {(name, job_id) for name, job_id, job in all_jobs() if GATE_LABEL in runs_on(job)}
+        # The exact label, not a prefix: cmux-need-gate-control and -queue are their own classes.
+        found = {(name, job_id) for name, job_id, job in all_jobs()
+                 if re.search(r"(?<![\w-])" + re.escape(GATE_LABEL) + r"(?![\w-])", runs_on(job))}
         self.assertEqual(found, set(GATE_JOBS) - set(STAGED) - POOL_JOBS)
 
     def test_no_gate_job_reads_a_variable_for_its_runner(self) -> None:

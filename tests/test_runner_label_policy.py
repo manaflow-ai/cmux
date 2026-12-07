@@ -522,7 +522,7 @@ class NightlySlotVariable(unittest.TestCase):
             reads = [line for line in text.splitlines()
                      if "runs-on:" in line and "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER" in line]
             # Only the Mac job (the canary, the smoke) reads it: pick and the Linux tail jobs take the one-job
-            # cmux-gcp-nightly-jit-x64 VM on a schedule, off the nightly minis.
+            # cmux-need-secret-nightly VM on a schedule, off the nightly minis.
             self.assertEqual(len(reads), 1, workflow)
             for line in reads:
                 self.assertEqual(line.count("vars.CI_NIGHTLY_NEXT_BUILD_RUNNER"), 2, line)

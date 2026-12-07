@@ -174,7 +174,7 @@ jobs:
     # runner route. Unset (the default) is the runner route everywhere.
     # The flag and the trusted pool reach runs-on through decide's step_pool,
     # not a variable (tests/test_ci_linux_runs_on_no_variable.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.decide.outputs.step_pool != '' && matrix.pool == needs.decide.outputs.step_pool && 'cmux-gcp-secret-jit-x64' || matrix.pool || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.decide.outputs.step_pool != '' && matrix.pool == needs.decide.outputs.step_pool && 'cmux-need-secret' || matrix.pool || 'cmux-need-secret' }}
     # Two lanes per pool, one seed at a time in each, and never
     # cancel-in-progress. main takes several merges an hour and a cold seed
     # takes 15-20 minutes on Blacksmith (about an hour on the trusted pool), so

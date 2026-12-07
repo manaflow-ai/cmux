@@ -54,7 +54,7 @@ jobs:
       vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'workflow_run' ||
       (github.event.workflow_run.event == 'pull_request_target' &&
       (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.run_attempt > 1)))
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-queue-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate-queue' }}
     timeout-minutes: 62
     # One pass at a time; a pass waiting for the reset is never cancelled. Passes
     # that arrive meanwhile collapse into one pending pass. Job level, so the many

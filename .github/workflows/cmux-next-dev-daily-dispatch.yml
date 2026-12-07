@@ -32,7 +32,7 @@ jobs:
     # environment cmux-next.yml mints the same App's token under
     # (test_supplychain_security.py).
     environment: ci-routing-agent
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     permissions:
       actions: write
       contents: read

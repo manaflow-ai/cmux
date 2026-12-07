@@ -25,7 +25,7 @@ env:
 jobs:
   tick:
     if: github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-repair-jit-x64' }} # ephemeral-required: holds the bot App key (#55829); the one-job repair VM, reads no variable
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-repair' }} # ephemeral-required: holds the bot App key (#55829); the one-job repair VM, reads no variable
     permissions:
       actions: write
       contents: read

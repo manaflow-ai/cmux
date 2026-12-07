@@ -84,7 +84,7 @@ jobs:
     if: ${{ needs.check.outputs.changed == 'true' }}
     # Reads PR_MEDIA_PRIVATE_TERMS, so it runs on a one-job ephemeral Linux VM (the trusted selector), never the
     # persistent pool (tests/test_ci_fork_runner_routing.py secret-runner rule).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 20
     permissions:
       contents: write

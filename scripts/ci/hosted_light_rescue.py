@@ -1055,18 +1055,18 @@ def reads_left(client: Any) -> float:
 
 
 # One-job JIT labels a route moved off, and the workflows whose re-run (attempt 2) takes the job somewhere else. On
-# 2026-11-21 cmux#49216 moved cmux-next.yml's Linux control hops from cmux-gcp-pr-control-jit-x64 (one fresh VM per
+# 2026-11-21 cmux#49216 moved cmux-next.yml's Linux control hops from cmux-need-gate-control (one fresh VM per
 # job, created at most about 60 a minute) to cmux-linux, the persistent pool; at 18:20Z 1,420 jobs were still queued on
-# the JIT label, the oldest from 15:24Z, and 30 on cmux-gcp-gate-jit-x64, since GitHub never re-routes a queued job.
+# the JIT label, the oldest from 15:24Z, and 30 on cmux-need-gate, since GitHub never re-routes a queued job.
 # A job queued alone on one of these labels for BACKLOG_STALL counts as stalled. A superseded run is cancelled for good
 # whatever its workflow. A run at its pull request's head is cancelled and re-run only when its workflow's re-run
-# leaves the label: cmux-next.yml names cmux-gcp-pr-control-jit-x64 on `github.run_attempt == 1` only, so attempt 2
+# leaves the label: cmux-next.yml names cmux-need-gate-control on `github.run_attempt == 1` only, so attempt 2
 # falls through to RUNNER_POOLS. The other workflows on these labels (main's pull_request_target control workflows,
 # backend-migrations.yml on the gate label) name it on every attempt; a re-run there would only rejoin the queue at
 # its tail, so such a run stays queued at its head.
 MOVED_JIT_LABELS: Mapping[str, frozenset[str]] = {
-    "cmux-gcp-pr-control-jit-x64": frozenset({"cmux-next.yml"}),
-    "cmux-gcp-gate-jit-x64": frozenset(),
+    "cmux-need-gate-control": frozenset({"cmux-next.yml"}),
+    "cmux-need-gate": frozenset(),
 }
 
 

@@ -61,7 +61,7 @@ env:
 jobs:
   guard:
     name: classic-deploy-guard
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 20 # the check, then the ensure step (its own 6 min)
     permissions:
       actions: read # the last green push run: the baseline every later commit is judged from

@@ -922,7 +922,7 @@ def github_context(event_name, ref="refs/heads/main", **variables):
 # Each pool's own runner, except the trusted pool under the flagged step route
 # (CI_SEED_DERIVED_DATA_STEP=1), whose job is a thin Linux waiter.
 SEED_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.decide.outputs.step_pool != ''"
-                " && matrix.pool == needs.decide.outputs.step_pool && 'cmux-gcp-secret-jit-x64' || matrix.pool || 'cmux-gcp-secret-jit-x64' }}")
+                " && matrix.pool == needs.decide.outputs.step_pool && 'cmux-need-secret' || matrix.pool || 'cmux-need-secret' }}")
 SEED_STEP_POOL = "${{ vars.CI_SEED_DERIVED_DATA_STEP == '1' && vars.CI_SEED_TRUSTED_POOL || '' }}"
 
 SEED_SAVE_KEY = ("${{ steps.fleet.outputs.save == 'true' && steps.fleet.outputs.key"

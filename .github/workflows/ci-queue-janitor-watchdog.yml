@@ -1,7 +1,7 @@
 name: CI queue janitor watchdog
 
 # The queue janitor's sweep (ci-queue-janitor.yml) runs on a one-job repair VM
-# (cmux-gcp-repair-jit-x64) and is what files "Runner label starved: <label>"
+# (cmux-need-secret-repair) and is what files "Runner label starved: <label>"
 # issues. When its label starts no runner the sweep cannot run, so it can never
 # report its own label. This watchdog watches that label (LABEL) and runs on the
 # fleet label, never on
@@ -60,7 +60,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       # The scheduled sweep's label: ci-queue-janitor.yml's runs-on when on_fleet is not set.
-      LABEL: cmux-gcp-repair-jit-x64
+      LABEL: cmux-need-secret-repair
       STALE_SECONDS: "1800"
       # An unread roster files only past this age: a GitHub outage that hides the roster also delays the sweep.
       UNREAD_ROSTER_SECONDS: "3600"
@@ -167,7 +167,7 @@ jobs:
             why="The live roster could not be read, so whether the label is starved or saturated is unknown ($detail)."
           fi
           if [ "$LABEL" = "cmux-fleet-linux-x64" ]; then
-            move="The sweep runs on \`$LABEL\` (a dispatch with \`on_fleet\`), so that label is likely booting no runners. Dispatch ci-queue-janitor.yml without \`on_fleet\` to run the sweep on its one-job repair VM \`cmux-gcp-repair-jit-x64\`"
+            move="The sweep runs on \`$LABEL\` (a dispatch with \`on_fleet\`), so that label is likely booting no runners. Dispatch ci-queue-janitor.yml without \`on_fleet\` to run the sweep on its one-job repair VM \`cmux-need-secret-repair\`"
           else
             # Recover first, then tell: one real sweep on the fleet label, in its own concurrency group.
             if gh workflow run ci-queue-janitor.yml --ref main -f on_fleet=true -f dry_run=false; then
