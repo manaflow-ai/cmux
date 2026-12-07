@@ -902,6 +902,16 @@ class Arm:
             time.sleep(0.1)
         return {"error": f"goToWorkspace {ref} ran, and the window shows {self.focused().get('workspace')}"}
 
+    def survived(self, phase):
+        """After `phase`: the bench workspace it worked in is still in the session. One that is gone is a failure of
+        that phase by name (`targets_lost`), found here and not by whatever runs next."""
+        ref = getattr(self, "bench_ws", None)
+        ok = bool(ref) and ref in self.workspace_ids()
+        self.report.setdefault("bench_workspace_after", {})[phase] = ok
+        if ref and not ok:
+            self.lost(f"after {phase}: the bench workspace {ref} was gone")
+        return ok
+
     def lost(self, text):
         self.report.setdefault("targets_lost", []).append(text)
         self.say(f"TARGET LOST: {text}")
@@ -1057,9 +1067,9 @@ class Arm:
         def close_workspace(index):
             if index >= len(new):
                 return {"error": "no workspace to close"}
-            went = self.act("goToWorkspace", workspace=new[index])
-            # Never a focused close after a switch that was refused: it would close another workspace.
-            return went if refusal(went) else self.act("closeWorkspace", confirm=True)
+            # By the workspace's own id: a go-then-close of "the focused workspace" closes whatever the window shows
+            # when the switch does not land, and that was the bench workspace.
+            return self.close_workspace(new[index])
 
         def switch(index):
             # The bare action, as the key sends it; where the window ended up is read after the row.
@@ -1116,6 +1126,18 @@ class Arm:
         self.report["scroll"] = {"frames": frames.get("frames"), "frames_missed": frames.get("missed"),
                                  "frame_p95_ms": frames.get("p95_ms"), "main_p95_ms": frames.get("main_p95_ms")}
         self.note_agents("actions")
+
+    def close_workspace(self, ref) -> dict:
+        """Closes the workspace `ref` and no other: by its id as the action's target, without focus. Where the app
+        refuses a target for this action, the window is first shown `ref` (checked) and only then sent the focused
+        close; a switch that did not land closes nothing."""
+        reply = self.act("closeWorkspace", target=f"workspace:{ref}", focus=False, confirm=True)
+        if not refusal(reply):
+            return reply
+        if ref not in self.workspace_ids():
+            return reply
+        went = self.go(ref)
+        return went if went.get("error") else self.act("closeWorkspace", confirm=True)
 
     def close_tab(self, tab) -> dict:
         """Closes the tab `tab` by target, without focus: never the focused tab in its place."""
@@ -1336,8 +1358,7 @@ class Arm:
                                                bench_panes, -1)
             extra = sorted(self.workspace_ids() - held) if held else []
             if extra:
-                closing = lambda i: (lambda went: went if went.get("error") else self.act("closeWorkspace", confirm=True))(self.go(extra[i]))  # noqa: E731
-                closed = self.one_action(f"structure {name} close", closing, len(extra), workspaces, -1)
+                closed = self.one_action(f"structure {name} close", lambda i: self.close_workspace(extra[i]), len(extra), workspaces, -1)
                 if not close:
                     row["close"] = closed
             self.ensure_targets(f"the check after structure {name}")
@@ -1420,8 +1441,7 @@ class Arm:
         def close_ws():
             if not made:
                 return {"error": "no workspace was made"}
-            went = go(made[0])
-            return went if refusal(went) else self.act("closeWorkspace", confirm=True)
+            return self.close_workspace(made[0])
 
         owed = {"tab": 0, "pane": 0}  # what the combos made and have not closed yet
 
@@ -1764,13 +1784,18 @@ class Arm:
             self.say(f"idle: {json.dumps({k: self.report['idle'].get(k) for k in ('app_cpu_pct', 'daemon_cpu_pct', 'disk_write_bytes_per_s', 'stall_ms_per_min', 'processes')})}")
             self.note_agents("idle")
             self.actions()
+            self.survived("actions")
             self.chat_tab_load()
+            self.survived("chat tabs under load")
             if getattr(self, "bench_ws", None) and not self.opts.no_kinds:
                 self.kinds()
+                self.survived("kinds")
             self.bursts()
+            self.survived("bursts")
             if self.opts.lanes != "none":
                 self.ensure_targets("lanes")
                 self.lanes()
+                self.survived("lanes")
             self.ensure_targets("churn")
             self.churn()
             if not self.opts.no_relaunch:
