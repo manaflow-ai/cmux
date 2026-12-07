@@ -53,7 +53,8 @@ final class TabBarPressHideUITests: XCTestCase {
             XCTFail("no resting Workspaces item"); return
         }
         let workspaces = app.tabBars.buttons["Workspaces"]
-        workspaces.press(forDuration: 1.0, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+        workspaces.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 1.0, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
         settle(1.5)
         XCTAssertTrue(page(app).exists, "the page that opened under the press is up")
         checkNoBarOnAPage(app, "slide-after-lift")
