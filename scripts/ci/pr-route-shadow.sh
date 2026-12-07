@@ -32,7 +32,16 @@ if [[ -z "$remote" ]]; then
   remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
   [[ "$remote" == */cmux || "$remote" == */cmux.git ]] || remote="${remote%/}/manaflow-ai/cmux.git"
 fi
-fetch() { git fetch --no-recurse-submodules --quiet --no-tags "$@" "$remote" || true; }
+# A depth flag only in a checkout that is already shallow: in a full clone it would truncate every worktree's history
+# (tests/test_ci_no_shallow_dev_fetch.py).
+fetch() {
+  if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" != true ]]; then
+    local kept=() a
+    for a in "$@"; do [[ "$a" == --depth=* || "$a" == --deepen=* ]] || kept+=("$a"); done
+    set -- "${kept[@]}"
+  fi
+  git fetch --no-recurse-submodules --quiet --no-tags "$@" "$remote" || true
+}
 have() { git cat-file -e "$1^{commit}" 2>/dev/null; }
 have "$base" || fetch --depth=200 "$base"
 have "$base" || fetch --depth=1000 refs/heads/feat-cmux-next
