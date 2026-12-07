@@ -380,6 +380,51 @@ jobs:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
+      # A green leg of the same commit, workflow, inputs, matrix leg and runner kind already built these exact
+      # bytes: scripts/ci/build_result.py keys it, checks every stored file's sha256 against the stored manifest,
+      # and puts them back. Every build step below is skipped on a hit; the upload steps publish the restored
+      # bytes. Any miss, unreadable or mismatched entry builds as before.
+      - name: Key the stored build result
+        id: stored-key
+        continue-on-error: true
+        env:
+          BUILD_RESULT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          BUILD_RESULT_INPUTS: ${{ toJSON(inputs) }}
+          BUILD_RESULT_MATRIX: ${{ toJSON(matrix) }}
+          BUILD_RESULT_VARS: ${{ vars.CMUX_SERVER_RELEASE_KEYS }}
+        shell: bash
+        run: |
+          BUILD_RESULT_COMMIT="$(git rev-parse HEAD)" python3 scripts/ci/build_result.py key >> "$GITHUB_OUTPUT"
+
+      - name: Restore the stored build result
+        id: stored-restore
+        if: ${{ steps.stored-key.outputs.key != '' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: ${{ runner.temp }}/build-result
+          key: cmux-tui-build-result-v1-${{ steps.stored-key.outputs.key }}
+
+      - name: Check the stored build result
+        id: stored
+        if: ${{ steps.stored-restore.outputs.cache-hit == 'true' }}
+        continue-on-error: true
+        env:
+          RESULT_DIR: ${{ runner.temp }}/build-result
+          RESULT_KEY: ${{ steps.stored-key.outputs.key }}
+        shell: bash
+        run: python3 scripts/ci/build_result.py unpack --dir "$RESULT_DIR" --key "$RESULT_KEY" --root .
+
+      # Runs only on a verified hit, so its success is the hit count (the reuse hit rate counts this step by name).
+      - name: Reuse the stored build result
+        if: ${{ steps.stored.outputs.hit == 'true' }}
+        shell: bash
+        run: ls -la dist
+
       # A persistent self-hosted runner (the owned GCP build lanes) reuses the workspace. After an
       # earlier job's sparse checkout, actions/checkout's `sparse-checkout disable` leaves stale index
       # stat data and its `checkout --force` stops at "not uptodate; will not remove from working
@@ -1650,6 +1695,40 @@ jobs:
           backend: r2
           path: ${{ steps.r2-cargo-key.outputs.registry }}
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
+
+      # A green leg on feat-cmux-next stores what it uploaded, keyed as above, for the next leg with the same key.
+      - name: Pack the build result for the store
+        id: stored-pack
+        if: ${{ success() && steps.stored-key.outputs.key != '' && steps.stored.outputs.hit != 'true' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
+        continue-on-error: true
+        env:
+          RESULT_DIR: ${{ runner.temp }}/build-result
+          RESULT_KEY: ${{ steps.stored-key.outputs.key }}
+          STORE_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_RESULT_COMMIT="$(git rev-parse HEAD)"
+          export BUILD_RESULT_COMMIT
+          paths=(dist)
+          shopt -s nullglob
+          for dsym in "cmux-tui/target/$STORE_TARGET/release/"*.dSYM; do paths+=("$dsym"); done
+          python3 scripts/ci/build_result.py pack --dir "$RESULT_DIR" --key "$RESULT_KEY" "${paths[@]}"
+
+      - name: Save the build result to the store
+        if: ${{ success() && steps.stored-pack.outcome == 'success' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        uses: ./.github/actions/cache-save
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        with:
+          backend: r2
+          path: ${{ runner.temp }}/build-result
+          key: cmux-tui-build-result-v1-${{ steps.stored-key.outputs.key }}
 
       # Last in the job: a pool host short of disk drops the darwin leg's pool tree only after every
       # step that reads cmux-tui/target through its link (the workspace delta's pack, the strip, the
