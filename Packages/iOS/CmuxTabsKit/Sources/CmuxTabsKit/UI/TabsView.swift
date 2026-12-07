@@ -17,6 +17,8 @@ public struct TabsView<Source: TabsDataSource>: View {
     @Environment(\.tabsKitTheme) private var theme
     /// UIKit's room for the window's top-leading corner (`onLeadingCornerRoomChange`); nil until read.
     @State private var cornerRoom: CGFloat?
+    /// The window's own top inset, read for a host bar (`TabsKitTheme.Metrics.hostBar`); nil until read.
+    @State private var windowTop: CGFloat?
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -36,7 +38,11 @@ public struct TabsView<Source: TabsDataSource>: View {
                     let kb = withKeyboard.safeAreaInsets.bottom
                     // Each side's inset is read on its own (iPhone Duo's vertical bar sits on one
                     // side only); the page, the bar and the grid keep their controls between them.
-                    TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
+                    // Under a host bar the safe area's top is the bar's bottom; the kit's row is in
+                    // the bar's row, so it lays out against the window's own top (the status bar).
+                    let hostBarTop = theme.metrics.hostBar && theme.metrics.barEdge == .top ? windowTop : nil
+                    TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size,
+                               safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
                                safeBottom: outer.safeAreaInsets.bottom,
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
@@ -46,6 +52,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                         .environment(\.tabsKitLeadingCorner,
                                      theme.metrics.cornerToClear(full.containerCornerInsets.topLeading, room: cornerRoom))
                         .onLeadingCornerRoomChange { cornerRoom = $0 }
+                        .onWindowTopInsetChange { top in if theme.metrics.hostBar { windowTop = top } }
                 }
                 .ignoresSafeArea()
             }

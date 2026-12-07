@@ -218,6 +218,9 @@ struct TabsToolbar: View {
     static let defaultPlaceholder = "Search or enter website"
 
     private var showsStrip: Bool { strip != nil && !chrome.editing && theme.metrics.barEdge == .top }
+    /// Back and Tabs are the host bar's items (`TabsKitTheme.Metrics.hostBar`): the kit draws neither
+    /// (editing keeps its Cancel, which closes the field).
+    private var hostOwnsSides: Bool { theme.metrics.hostBar && theme.metrics.barEdge == .top }
     private var collapsed: Bool { chrome.bar == .collapsed && !chrome.editing }
     /// Over the active page's top color the bar takes its light or dark, as the status bar does:
     /// a black terminal in light mode reads white chip titles, not black ones. The kit draws no
@@ -296,22 +299,26 @@ struct TabsToolbar: View {
                     .opacity(chrome.menuDim)
                     .position(x: frame.midX, y: frame.midY)
             }
-            backSlot(layout.back)
-                .scaleEffect(collapsed ? 0.8 : 1)
-                .opacity(features.contains(.history) ? sideOpacity : 0)
-                .position(x: layout.back.midX, y: layout.back.midY)
-                .allowsHitTesting(historyState.visible)
-                .accessibilityHidden(!historyState.visible)
+            if !hostOwnsSides {
+                backSlot(layout.back)
+                    .scaleEffect(collapsed ? 0.8 : 1)
+                    .opacity(features.contains(.history) ? sideOpacity : 0)
+                    .position(x: layout.back.midX, y: layout.back.midY)
+                    .allowsHitTesting(historyState.visible)
+                    .accessibilityHidden(!historyState.visible)
+            }
             if !showsStrip {
                 capsule(layout.capsule)
                     .position(x: layout.capsule.midX, y: layout.capsule.midY)
             }
-            rightButton(layout.right)
-                .scaleEffect(collapsed ? 0.8 : 1)
-                .opacity(chrome.editing ? 1 : sideOpacity)
-                .position(x: layout.right.midX, y: layout.right.midY)
-                .allowsHitTesting(chrome.editing || sideOpacity > 0)
-                .accessibilityHidden(!chrome.editing && sideOpacity == 0)
+            if !hostOwnsSides || chrome.editing {
+                rightButton(layout.right)
+                    .scaleEffect(collapsed ? 0.8 : 1)
+                    .opacity(chrome.editing ? 1 : sideOpacity)
+                    .position(x: layout.right.midX, y: layout.right.midY)
+                    .allowsHitTesting(chrome.editing || sideOpacity > 0)
+                    .accessibilityHidden(!chrome.editing && sideOpacity == 0)
+            }
             if pageControls.dock {
                 dock()
                     .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: theme.metrics.controlsAtTop ? .topLeading : .bottomLeading)))

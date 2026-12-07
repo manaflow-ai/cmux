@@ -133,15 +133,21 @@ public struct WorkspaceScreen: View {
         }
         // A swipe on the page pages between tabs, never from the back swipe's strip (`WorkspaceBackSwipe`).
         theme.metrics.pageSwipeEdge = EdgeBackSwipe.stripWidth
+        theme.metrics.hostBar = hostBar
         return theme
     }
+
+    /// A pushed page's Back and Tabs are the navigation bar's own items (`TabsKitTheme.Metrics.hostBar`),
+    /// so a push or pop morphs the list's bar into the page's and back, as Mail's and Conductor's do
+    /// (Aziz, 2026-12-06). A split view's detail keeps the kit's own row: its Back is the sidebar toggle.
+    private var hostBar: Bool { splitDetail == nil }
 
     public var body: some View {
         TabsView(source: source, isShowingOverview: $showsGrid)
             .tabsKitTheme(tabsTheme)
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
-                if showsGrid, !source.isSelectingTabs {
+                if showsGrid, !source.isSelectingTabs, !hostBar {
                     WorkspaceGridHeader(source: source, splitDetail: splitDetail)
                         .transition(.opacity.animation(.easeOut(duration: 0.2).unlessReduceMotion))
                 }
@@ -163,7 +169,8 @@ public struct WorkspaceScreen: View {
                 if showsGrid { showsGrid = false }
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
-            .navigationBarOwned(.hidden)
+            .navigationBarOwned(hostBar ? .visible : .hidden)
+            .modifier(WorkspaceHostBar(source: source, shown: hostBar, showsGrid: $showsGrid))
             // The back swipe: from the leading edge only, ahead of the page's own drags there.
             .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
@@ -411,6 +418,42 @@ public final class WorkspaceDemoDirector {
 }
 #endif
 
+/// A pushed workspace's navigation bar (`WorkspaceScreen.hostBar`): the system Back, which UIKit
+/// morphs out of the Workspaces list's leading item and back into it, and Tabs on the trailing side,
+/// out of the list's filter and New Workspace. On the page the kit's strip sits between them in the
+/// bar's row, so the bar shows no title; in the grid the bar's title is the workspace and its subtitle
+/// the Mac and tab count (the old grid header's two lines), and Select Tabs' Close | More take Back's place.
+struct WorkspaceHostBar: ViewModifier {
+    let source: WorkspaceTabsSource
+    let shown: Bool
+    @Binding var showsGrid: Bool
+
+    func body(content: Content) -> some View {
+        if shown {
+            content
+                .navigationTitle(source.workspace?.title ?? "")
+                .navigationSubtitle(showsGrid ? WorkspaceGridHeader.macLine(source) : "")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(removing: showsGrid ? nil : .title)
+                .navigationBarBackButtonHidden(showsGrid && source.isSelectingTabs)
+                .toolbar {
+                    if !showsGrid {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button {
+                                showsGrid = true
+                            } label: {
+                                Label("Tabs", systemImage: "square.on.square")
+                            }
+                            .accessibilityIdentifier("workspace.tabs")
+                        }
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
 /// Keeps a screen's source across updates of the view that makes it. Plain
 /// (not observable): building the source here is never a change to observe.
 @MainActor
@@ -491,7 +534,10 @@ struct WorkspaceGridHeader: View {
         }
     }
 
-    private var macLine: String {
+    private var macLine: String { Self.macLine(source) }
+
+    /// "MacBook Pro · 3 tabs": the grid's second line (and a host bar's subtitle).
+    static func macLine(_ source: WorkspaceTabsSource) -> String {
         guard let workspace = source.workspace else { return "" }
         let mac = source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
         let count = workspace.tabs.count
