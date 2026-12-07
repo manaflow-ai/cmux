@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 
 /// One internal drag reorder in the workspace list (`SidebarListView.Drag`):
 /// the lifted rows, the card, and the slot or row the drop would take.
@@ -109,6 +110,11 @@ final class SidebarListDrag {
     var landingThen: (@MainActor () -> Void)?
     /// Where the landing card was when its flight began (or a retarget's began), so its whole path counts as under it.
     var flightStart: NSRect?
+    /// A Pin or Unpin flight (`SidebarListView+PinFlight`): the workspace it carries, whether it goes into Pinned, and
+    /// the card's pictures.
+    var pinFlight: SidebarPinFlight?
+    /// The trackpad tick each time the drop's slot moves (`SidebarDragSlot`, fed by every drag look).
+    var haptics = DragReorderHaptics<SidebarDragSlot>(pattern: SidebarDragSlot.pattern)
     init(payload: DragPayload, grabbedKey: SidebarRowKey, hiddenKeys: Set<SidebarRowKey>, grabOffsetY: CGFloat, gapHeight: CGFloat, lift: DragLiftView, head: CGFloat? = nil,
          target: DropTarget?) {
         self.payload = payload

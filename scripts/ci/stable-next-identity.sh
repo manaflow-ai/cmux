@@ -91,6 +91,8 @@ pb() { /usr/libexec/PlistBuddy -c "$1" "$info"; }
 pb "Set :CFBundleName $STABLE_NAME"
 pb "Set :CFBundleDisplayName $STABLE_NAME"
 pb "Set :CFBundleIdentifier $STABLE_ID"
+pb "Set :CrProductDirName $STABLE_ID/Chromium" >/dev/null 2>&1 \
+  || pb "Add :CrProductDirName string $STABLE_ID/Chromium"
 url_type_name="$(pb "Print :CFBundleURLTypes:1:CFBundleURLName")"
 [[ "$url_type_name" == *.auth ]] || { echo "CFBundleURLTypes[1] is not the auth URL type: $url_type_name" >&2; exit 1; }
 pb "Set :CFBundleURLTypes:1:CFBundleURLName $STABLE_ID.auth"
@@ -135,7 +137,7 @@ env ${timestamp[@]+"${timestamp[@]}"} CMUX_SIGN_MODE=all \
 signed_entitlements="$(codesign -d --entitlements :- "$app" 2>/dev/null)"
 for restricted in com.apple.application-identifier com.apple.developer.team-identifier keychain-access-groups \
   com.apple.developer.web-browser.public-key-credential; do
-  if grep -q "<key>$restricted</key>" <<<"$signed_entitlements"; then
+  if grep -q "<key>$restricted</key>" < <(printf '%s\n' "$signed_entitlements"); then
     echo "signed app claims $restricted, which needs the NIGHTLY profile" >&2
     exit 1
   fi

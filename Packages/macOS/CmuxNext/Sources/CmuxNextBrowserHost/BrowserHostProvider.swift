@@ -78,15 +78,20 @@ public final class BrowserHostProvider {
     @ObservationIgnored var currentCredentials: ProviderCredentials?
     @ObservationIgnored var started = false
 
-    // Tab and access state sent on the current connection (`+Tabs`).
-    @ObservationIgnored var latestTabs: [ProviderTab] = []
-    /// Where each tab of `latestTabs` is, by id (`readTabs(_:)` reads one tab with no walk of the list).
-    @ObservationIgnored var latestIndex: [String: Int] = [:]
+    // Tab and access state of the current connection (`+Tabs`), kept while the source is followed (a host linked).
+    /// The listed tabs by id, as the source reported them last.
+    @ObservationIgnored var latest: [String: ProviderTab] = [:]
+    /// Each listed tab's place in list order: `readTabs(_:)` sends in it and hello lists in it.
+    @ObservationIgnored var latestOrder: [String: Int] = [:]
+    @ObservationIgnored var nextOrder = 0
     @ObservationIgnored var latestAccess: [String: ProviderTabAccess] = [:]
+    /// The source reports its tab changes to this provider (`followTabs()`): from a link's start to its drop.
+    @ObservationIgnored var following = false
     @ObservationIgnored var announced: [String: ProviderTab] = [:]
     @ObservationIgnored var accessSent: [String: AccessKey] = [:]
     /// Popups reported before the child's announce left, in report order (`reportTabCreated`).
     @ObservationIgnored var createdWaiting: [(child: String, opener: String)] = []
+    /// Passes over the whole tab list (a new link, `refreshTabs()`): tests count them.
     @ObservationIgnored var observation = 0
     @ObservationIgnored var calledTargets: Set<String> = []
     // CDP relays of the current connection (`+Relay`).
@@ -136,7 +141,7 @@ public final class BrowserHostProvider {
         connection?.close()
     }
 
-    /// Starts watching tabs and driver events and connects when credentials exist.
+    /// Starts watching driver events and connects when credentials exist. The tabs are followed from a link's start.
     public func start() {
         guard !started else { return }
         started = true
@@ -146,7 +151,6 @@ public final class BrowserHostProvider {
                 for await event in events { self?.send(.event(name: event.name, payload: event.payload)) }
             }
         }
-        observeTabs()
         connect()
     }
 
@@ -181,7 +185,7 @@ public final class BrowserHostProvider {
     }
 
     /// Re-reads the whole tab list: for a change that names no tab. A change that names its tabs uses `refreshTabs(_:)`.
-    public func refreshTabs() { observeTabs() }
+    public func refreshTabs() { readAllTabs() }
 
     /// Re-reads the listed tabs `targetIDs` only (their state that is not observable: shown or hidden, the page
     /// under the tab, an agent's extension grant). O(changed tabs): the push of every tab show and hide.
@@ -253,6 +257,7 @@ public final class BrowserHostProvider {
         currentCredentials = credentials
         connection = link
         link.start()
+        followTabs()
         sendHello(link, secret: credentials.secret)
         status = .connected
         var frames = link.frames.makeAsyncIterator()
@@ -290,6 +295,7 @@ public final class BrowserHostProvider {
         guard let link = connection else { return }
         connection = nil
         link.close(reason: reason)
+        stopFollowingTabs()
         for targetID in Array(relays.keys) { endRelay(targetID) }
         announced = [:]
         accessSent = [:]
@@ -298,6 +304,8 @@ public final class BrowserHostProvider {
         let ended = leases.keys
         leases = [:]
         for targetID in ended { notifyLease(targetID, nil) }
+        // The host's sessions ended with its link: their own incognito stores go too.
+        if let opener = opener { Task { await opener.endIncognitoSessions() } }
     }
 
     /// Queues a frame on the current link; dropped when there is none. Encoded on the link's

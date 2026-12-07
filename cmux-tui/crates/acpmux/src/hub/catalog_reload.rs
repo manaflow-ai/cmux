@@ -56,10 +56,6 @@ impl Hub {
             // changed/removed profiles (`model_lists`): their ACP list, read under another
             // profile, is dropped, and their live list turns stale until its probe answers.
             // Listeners, peers, store and policy stay put.
-            self.known_efforts
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .retain(|name, _| current.harnesses.get(name) == next.harnesses.get(name));
             for name in current.harnesses.keys() {
                 if current.harnesses.get(name) != next.harnesses.get(name) {
                     self.model_lists.profile_changed(name);
@@ -137,8 +133,9 @@ impl Hub {
                 // The bound listener, its port and token stay; the hosts and origins it admits
                 // follow the file at once (`server::configured_policy`, `acpmux web --tailnet`).
                 websocket,
-                transport: _,  // WireGuard and the hub carrier start with the daemon
-                mesh_relay: _, // started at start, then owned by join and leave
+                transport: _,   // WireGuard and the hub carrier start with the daemon
+                mesh_relay: _,  // started at start, then owned by join and leave
+                hub_by_name: _, // each peer's hub slot takes it when the daemon starts
                 // The daemon's default policy is its own setter's (`_acpmux/start_mode`), not
                 // the file's: an agent can write the file.
                 permission_policy: _,

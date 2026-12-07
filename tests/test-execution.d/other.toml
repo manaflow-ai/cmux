@@ -18,6 +18,11 @@ path = "tests/test_acpmux_soak.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_action_stages.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_action_stages.py"
+
+[[test]]
 path = "tests/test_actions_artifact_prune.py"
 lane = "linux-guard"
 
@@ -27,6 +32,24 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_advisory_job_names.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_agent_bridge_contract_ops.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_agent_bridge_contract_ops.py"
+
+[[test]]
+path = "tests/test_agent_instructions.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_agent_scan_guard.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23). Guards that agent hooks refuse find/rg/du walks of ~, / and the worktree farm (cmux#74402). Run it yourself: python3 tests/test_agent_scan_guard.py"
+
+[[test]]
+path = "tests/test_algo_stays_private.py"
 lane = "linux-guard"
 
 [[test]]
@@ -59,6 +82,11 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_asc_subscription_records.py"
 
 [[test]]
+path = "tests/test_ask_golden_tree.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ask_golden_tree.py"
+
+[[test]]
 path = "tests/test_attachment_caps_guard.py"
 lane = "linux-guard"
 
@@ -88,6 +116,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_base_coalesce_record_dir.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_base_coalesce_until_done.py"
 lane = "linux-guard"
 
 [[test]]
@@ -149,11 +181,6 @@ path = "tests/test_car_guards.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cargo_groups_lead_is_critical_path.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cargo_groups_lead_is_critical_path.py"
-
-[[test]]
 path = "tests/test_cargo_lock_local_versions.py"
 lane = "linux-guard"
 
@@ -205,6 +232,11 @@ lane = "manual"
 reason = "Shell-script unit test (no app, no network): run it with python3 -I before a change to merge-cef-universal.sh, build-cef-shim.sh or embed-cef.sh; no CI job runs it (kept manual under the 2026-10-23 no-new-CI rule, since lifted)."
 
 [[test]]
+path = "tests/test_cef_sandbox_guard.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cef_sandbox_guard.py"
+
+[[test]]
 path = "tests/test_checks_pr_gate.py"
 lane = "linux-guard"
 
@@ -227,17 +259,13 @@ path = "tests/test_classic_cloud_routes.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_classic_frozen_guard.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cleanup_stale_runs.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_cli_swap.py"
 lane = "manual"
 reason = "Run by the lane that changes cli-swap.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_cli_swap.py; needs only python3."
+
+[[test]]
+path = "tests/test_clippy_base_seed_due.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_compile_string_catalogs.py"
@@ -361,6 +389,11 @@ path = "tests/test_fast_gates_sparse_covers_check_inputs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_fast_tier_cargo_replay.py"
+lane = "manual"
+reason = "No workflow step runs this focused receipt regression test. Run python3 tests/test_fast_tier_cargo_replay.py after changing the cargo replay helper or its reuse steps."
+
+[[test]]
 path = "tests/test_feat_ci_guard_group.py"
 lane = "linux-guard"
 
@@ -384,6 +417,10 @@ lane = "linux-guard"
 path = "tests/test_files_host_dev_only.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Proves cmux Files (dev) never reaches a shipped build (docs/cmux-files-host.md, Production): runs the real embed-files-host-dev.sh for every Release configuration and shipped bundle id against a stub asset, and checks FilesHost's #if DEBUG gate. Run python3 tests/test_files_host_dev_only.py on a fleet Mac after changing the embed phase, FilesHost or the pin (seconds; macOS ditto and codesign, no build)."
+
+[[test]]
+path = "tests/test_fleet_down_verdict_infra.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_fleet_fallback.py"
@@ -483,8 +520,7 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_head_compile.py"
-lane = "manual"
-reason = "No workflow step runs it. Unit tests of the feat-cmux-next head compile helper; run python3 tests/test_head_compile.py after changing it (seconds, no build)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_head_tier.py"
@@ -573,6 +609,10 @@ path = "tests/test_job_reuse.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_kit_sessions_patient_liveness.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_known_red.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_known_red.py"
@@ -584,6 +624,16 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_language_boundaries.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_large_session_bench.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_bench.py"
+
+[[test]]
+path = "tests/test_large_session_summary.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_summary.py"
 
 [[test]]
 path = "tests/test_launch_tti_check.py"
@@ -762,6 +812,10 @@ path = "tests/test_merged_before_compile.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_merged_compile_gate.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_migrate_journey_key.py"
 lane = "linux-guard"
 
@@ -787,7 +841,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_move_inline_tests.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_move_inline_tests.py"
 
 [[test]]
 path = "tests/test_needs_verdict.py"
@@ -823,6 +878,15 @@ path = "tests/test_next_line.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_no_new_fixed_tmp_cmux_paths.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_no_new_fixed_tmp_cmux_paths.py"
+
+[[test]]
+path = "tests/test_no_phone_only_refusals.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_no_playwright_on_macs.py"
 lane = "manual"
 reason = "Kept manual under Lawrence's 2026-10-23 no-new-CI rule, since lifted: the author runs it, python3 -m unittest tests/test_no_playwright_on_macs.py; it needs only bash and a fake uname."
@@ -834,6 +898,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_normalize_pbxproj.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_notary_log_retry.py"
+lane = "manual"
+reason = "Drives notary_log_retry in scripts/ci/lib/notary-wait-recover.sh with a fake xcrun; run python3 tests/test_notary_log_retry.py yourself after changing it (under 1 s, no Mac)."
 
 [[test]]
 path = "tests/test_notary_submit_retry.py"
@@ -852,6 +921,11 @@ lane = "macos-cli-no-socket"
 [[test]]
 path = "tests/test_nushell_shim_path_refront.py"
 lane = "macos-cli-no-socket"
+
+[[test]]
+path = "tests/test_one_agent_cursor.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23). Guards that browser use, Computer Use and the Cloud desktop viewer draw the one shared AgentCursorKite (no second cursor comes back). Run it yourself: python3 tests/test_one_agent_cursor.py"
 
 [[test]]
 path = "tests/test_outbound_hosts.py"
@@ -1003,6 +1077,14 @@ lane = "linux-guard"
 path = "tests/test_python_guard_logs_survive_closed_pipe.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Checks that a Python script's line right before it stops a process never skips the kill on a closed stdout (BrokenPipeError): behaviour rows on three cmux-next cleanups and an AST scan of scripts/; run python3 -I tests/test_python_guard_logs_survive_closed_pipe.py yourself after adding or changing a script that prints right before it stops a process (about 20 s; python3 and ps)."
+
+[[test]]
+path = "tests/test_python_http_server_no_lookup.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_python_reads_base_narrowing.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_python_tests_reading_changes.py"
@@ -1183,6 +1265,10 @@ lane = "manual"
 reason = "Kept manual under the 2026-10-23 no-new-CI rule, since lifted: run python3 tests/test_script_module_loads.py after a test loads a scripts/ module by path or imports a new one by name (static scan plus two subprocess import orders; needs pytest for the route pair)."
 
 [[test]]
+path = "tests/test_scripts_ci_moved_to_cmux_infra.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_scroll_measurement_metrics.py"
 lane = "manual"
 reason = "Run through cmux-ci after changing native scroll receipt validation; isolated Python checks launch no app. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."
@@ -1242,6 +1328,11 @@ reason = "Run by the lane that changes side-instance.sh (kept manual under the 2
 path = "tests/test_side_instance_stale_default.py"
 lane = "manual"
 reason = "Run by the lane that changes side-instance.sh (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_side_instance_stale_default.py; needs only bash and python3."
+
+[[test]]
+path = "tests/test_sidebar_conformance.py"
+lane = "manual"
+reason = "No workflow step runs it. The pure parts of scripts/cmux-next/sidebar_conformance.py (a lane result's summary, the A/B pass lines); run python3 tests/test_sidebar_conformance.py yourself after changing them (under 1 s, no app, no build)."
 
 [[test]]
 path = "tests/test_sidebar_row_oracle.py"
@@ -1316,6 +1407,11 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins that each tool measuring a branch's own change from where HEAD meets origin/feat-cmux-next (affected tests, the Rust panic ratchet, build_class, gate-plan, the test-determinism scan, codebase-health, a manual arch-ratchet run) fetches that base first; run python3 -I tests/test_stale_base_readers.py yourself after changing one (a few seconds, no build)."
 
 [[test]]
+path = "tests/test_static_analysis_daily_findings.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23). Fixtures for scripts/static-analysis/daily_findings.py (finding keys, baseline, issue dedupe, deny.toml baseline); run python3 -m unittest tests/test_static_analysis_daily_findings.py yourself after changing it (under 1 s, no network)."
+
+[[test]]
 path = "tests/test_static_analysis_ratchet.py"
 lane = "linux-guard"
 
@@ -1323,11 +1419,6 @@ lane = "linux-guard"
 path = "tests/test_stress_bench_starve.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_stress_bench_starve.py"
-
-[[test]]
-path = "tests/test_static_analysis_daily_findings.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). Fixtures for scripts/static-analysis/daily_findings.py (finding keys, baseline, issue dedupe, deny.toml baseline); run python3 -m unittest tests/test_static_analysis_daily_findings.py yourself after changing it (under 1 s, no network)."
 
 [[test]]
 path = "tests/test_stress_cli_socket_api.py"
@@ -1350,6 +1441,10 @@ path = "tests/test_submodule_forward_only.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_superseded_paths.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_supplychain_security.py"
 lane = "linux-guard"
 
@@ -1360,6 +1455,15 @@ reason = "No new CI tests (Lawrence 2026-10-23). Run it yourself: python3 tests/
 
 [[test]]
 path = "tests/test_swiftpm_test_product.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_tab_content_lane.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_tab_content_lane.py"
+
+[[test]]
+path = "tests/test_tab_popup_shown.py"
 lane = "linux-guard"
 
 [[test]]

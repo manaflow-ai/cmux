@@ -145,7 +145,6 @@ public final class ComputerUsePreviewRouter {
             guard card != nil else { return }
             view = TerminalComputerUsePreview()
             view.onClose = { [weak self] session in self?.hide(session) }
-            view.onShow = { [weak self] session in self?.unhide(session) }
             view.onMove = { [weak self] session, move in
                 self?.place(session, Self.update(.init(x: move.x, y: move.y, size: move.size.flatMap { .init(rawValue: $0.rawValue) })))
             }

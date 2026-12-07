@@ -2,6 +2,7 @@
 import CmuxMobileDesign
 import CmuxMobileRealtime
 import CmuxSpinner
+import CmuxTelemetryUplink
 import SwiftUI
 
 /// Voice mode's strings beyond the call screen's (Resources/Localizable.xcstrings).
@@ -28,7 +29,9 @@ public struct AgentVoiceBar: View {
         self.session = session
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         HStack(alignment: .center, spacing: 12) {
             indicator
             VStack(alignment: .leading, spacing: 2) {
@@ -50,7 +53,7 @@ public struct AgentVoiceBar: View {
         .padding(.leading, 14)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
-        .cmuxMobileFloatingGlass(in: .rect(cornerRadius: 22, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
         .padding(.horizontal, 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("voiceMode.bar")
@@ -59,7 +62,7 @@ public struct AgentVoiceBar: View {
     @ViewBuilder private var indicator: some View {
         Group {
             if case .connecting = session.phase {
-                CmuxSpinner().controlSize(.small)
+                CmuxSpinner(role: .connecting).controlSize(.small)
             } else if let failure = session.failure {
                 Image(systemName: failure.symbol).foregroundStyle(.red)
             } else if session.isMuted {
@@ -125,7 +128,7 @@ public struct AgentVoiceBar: View {
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: 36, height: 36)
-                .cmuxMobilePressBackground(CmuxMobileTheme.standard.colors.danger.color, in: .circle)
+                .cmuxMobilePressBackground(Color.red, in: .circle)
         }
         .buttonStyle(.cmuxPressFillInLabel)
         .accessibilityLabel(AgentVoiceText.end)

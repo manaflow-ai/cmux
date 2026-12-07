@@ -7,6 +7,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("fgsc", ROOT / "scripts/ci/fast_gate_static_checks.py")
@@ -17,18 +24,30 @@ SPEC.loader.exec_module(mod)
 class Test(unittest.TestCase):
     def test_every_guard_script_exists(self):
         for name, argv, _ in mod.GUARDS:
-            script = next(a for a in argv if a.startswith("scripts/"))
+            script = next(a for a in argv if a.startswith(("scripts/", "tests/")))
             self.assertTrue((ROOT / script).is_file(), (name, script))
 
     def test_routing(self):
         names = lambda ch: [g[0] for g in mod.selected(ch)]
         self.assertEqual(names(["README.md", "docs/x.md"]), [])
         self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
-        swift = names(["Packages/macOS/CmuxNext/Sources/A.swift"])
-        self.assertEqual(sorted(swift), sorted(n for n, _, _ in mod.GUARDS
-                                               if n not in ("XCStrings structure", "Localization parity")))
+        swift = "Packages/macOS/CmuxNext/Sources/A.swift"
+        app_guards = [g for g in mod.GUARDS if any(swift.startswith(p) for p in g[2])]
+        self.assertEqual(len(names([swift])), len(app_guards))
+        self.assertNotIn("Every runtime-added app capability is skipped by the static check", names([swift]))
         self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
         self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
+
+    def test_70486_capability_declarations_route_the_runtime_only_check(self):
+        # #70486 changed these and no pull request check ran the runtime-only test; three nightlies failed on it.
+        guard = "Every runtime-added app capability is skipped by the static check"
+        names = lambda ch: [g[0] for g in mod.selected(ch)]
+        for path in ["cmux-tui/crates/cmux-tui-core/src/server/capabilities.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/server/agent_session_attach.rs",
+                     "plans/cmux-next/daemon-capabilities.json",
+                     "scripts/cmux-next/daemon_capability_needs.py"]:
+            self.assertIn(guard, names([path]), path)
+        self.assertNotIn(guard, names(["webviews/src/x.tsx"]))
 
     def test_catalog_checks_route_on_any_catalog(self):
         # cmux#55708 (2026-11-27) dropped a catalog's "version" key under webviews/ and no pull request check saw it.
@@ -38,6 +57,17 @@ class Test(unittest.TestCase):
         self.assertIn("Workspace Swift package groups",
                       [g[0] for g in mod.selected(["cmux.xcworkspace/contents.xcworkspacedata"])])
         self.assertNotIn("XCStrings structure", [g[0] for g in mod.selected(["webviews/src/x.tsx"])])
+
+    def test_route_output_uses_the_same_guard_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / "paths"
+            for path, expected in (("docs/readme.md", "false"), ("Resources/example.xcstrings", "true")):
+                with self.subTest(path=path):
+                    changed.write_text(path + "\n")
+                    out = subprocess.check_output(
+                        ["python3", "-I", str(ROOT / "scripts/ci/fast_gate_static_checks.py"),
+                         "--route", "--changed", str(changed)], text=True)
+                    self.assertEqual(out.strip(), expected)
 
     def test_only_a_new_red_fails(self):
         merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
@@ -72,8 +102,18 @@ class Test(unittest.TestCase):
         merge_out = ("x.xcstrings: key missing de\n4678 tables, 14672 keys, 21 languages: 160 errors\n"
                      "needs_review (machine translated): ar=8265\n")
         self.assertEqual(mod.added_findings(merge_out, base_out), [])
+        self.assertEqual(mod.added_findings("4676 catalogs, 9 locales: 64517 parity errors, over the debt baseline\n",
+                                            "4675 catalogs, 9 locales: 64517 parity errors, over the debt baseline\n"), [])
         self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
                          ["y.xcstrings: key missing fr"])
+
+    def test_strings_awaiting_review_are_no_finding(self):
+        # cmux#73193: three new keys with machine translations failed on localization_catalog.py's review note, a
+        # count it reports and never fails; raising its baseline instead turns the base's debt ratchet red.
+        note = "note: more strings await review than the baseline records: {} needs_review 1169 -> {}\n"
+        self.assertEqual(mod.added_findings(note.format("A.xcstrings:", 1242), note.format("A.xcstrings:", 1218)), [])
+        self.assertEqual(mod.added_findings("A.xcstrings: identical 25 -> 51\n", "A.xcstrings: identical 25 -> 50\n"),
+                         ["A.xcstrings: identical 25 -> 51"])
 
     def test_info_matches_the_prepush_gates(self):
         spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")

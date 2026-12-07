@@ -59,10 +59,11 @@ The published path spends one artifact-list call, one page of this workflow's ru
 (its job list, rerun, marker deletion): 2+3N when candidates are on that page. A candidate missing from the page gets one
 bounded run-by-id read, so the fallback is still fixed per candidate and never walks the repository's run history.
 
-usage: cmux_tui_tree_handoff.py --repo OWNER/NAME --run-id ID --key KEY [--published]
+usage: cmux_tui_tree_handoff.py --repo OWNER/NAME --run-id ID --key KEY --fault-result RESULT [--published]
 Needs GH_TOKEN with actions: write (job logs are read with actions access).
 GH_TOKEN_SPARE, optional: a second token with actions: write and its own rate limit.
-A call refused by the API limit that resets within HANDOFF_WAIT_MAX_S is waited out once (QUOTA_WAIT_RETRY).
+A call refused by the API limit that resets within HANDOFF_WAIT_MAX_S, and before the job's deadline
+(JOB_END_EPOCH, scripts/ci/job_deadline.py), is waited out once (QUOTA_WAIT_RETRY).
 """
 from __future__ import annotations
 
@@ -74,10 +75,25 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gh_pages  # noqa: E402
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse checkout without the sibling (cmux-next-base-tier-kick.yml lists this file): inline
+    class job_deadline:  # noqa: N801
+        @staticmethod
+        def room() -> float | None:
+            ends = []
+            for name in ("JOB_END_EPOCH", "GH_HTTP_DEADLINE_AT"):
+                try:
+                    ends.append(float(os.environ.get(name) or 0))
+                except ValueError:
+                    pass
+            ends = [end for end in ends if end > 0]
+            return min(ends) - 90 - time.time() if ends else None
 
 # A deferred run's last attempt the hand-off may start: two re-runs at most.
 MAX_ATTEMPT = 3
@@ -98,6 +114,7 @@ ADOPT_JOB_NAME = "write the commit manifest from the published tree"
 ADOPT_JOB_RAN = frozenset({"success", "failure"})
 # Jobs that only follow a failure: they never make an owner's failure their own.
 REPORTING_JOBS = frozenset({"report an unpublished cmux-tui tree to cmux-next"})
+FAULT_RESULTS = frozenset({"success", "failure", "cancelled", "skipped"})
 # QUOTA_WAIT_RETRY (cmux#51086): a hand-off refused by the installation's API limit waits in its job for the reset,
 # when the reset is this close, and tries once more. On 2026-11-22 run 45060021944's hand-off was refused with
 # "no attempt before 21:27Z", printed an error, and nothing ever retried it. A reset further away keeps today's
@@ -454,6 +471,13 @@ def handoff(repo: str, run_id: int, key: str) -> None:
     print(f"::warning::no run that deferred tree {key} to this one could be re-run")
 
 
+def validate_fault_result(value: str | None) -> str:
+    """Accept only GitHub's known upstream job results before making API calls."""
+    if value not in FAULT_RESULTS:
+        raise ValueError("invalid publish-tree result")
+    return value
+
+
 def quota_wait_seconds(retry_before: str, now: datetime) -> float | None:
     """Seconds from NOW until RETRY_BEFORE (an HH:MMZ boundary, the next such minute) plus the slack, or None when
     that is unreadable or past HANDOFF_WAIT_MAX_S."""
@@ -468,16 +492,34 @@ def quota_wait_seconds(retry_before: str, now: datetime) -> float | None:
     return wait if wait <= HANDOFF_WAIT_MAX_S else None
 
 
+def fits_before_the_job_ends(wait: float, sleep: Callable[[float], None]) -> bool:
+    """Whether a WAIT-second sleep ends job_deadline.LEAVE_S before this job's deadline (JOB_END_EPOCH; in the
+    artifacts jobs GH_HTTP_DEADLINE_AT, from their GH_HTTP_DEADLINE_S), or no deadline is known. Only a real sleep can
+    run into the runner's kill, so a stubbed SLEEP (a test's) always fits, as in job_deadline.sleep."""
+    if sleep is not time.sleep:
+        return True
+    room = job_deadline.room()
+    return room is None or wait <= room
+
+
 def with_quota_wait(call: Callable[[], None], what: str, sleep: Callable[[float], None],
                     now: Callable[[], datetime]) -> None:
-    """Run CALL; on a QuotaRefused whose reset is within HANDOFF_WAIT_MAX_S, wait it out and run CALL once more.
-    A refusal past that bound, or a second refusal, is raised."""
+    """Run CALL; on a QuotaRefused whose reset is within HANDOFF_WAIT_MAX_S and before the job's deadline
+    (fits_before_the_job_ends), wait it out and run CALL once more. A refusal past either bound, or a second refusal,
+    is raised."""
     try:
         call()
         return
     except QuotaRefused as error:
         wait = quota_wait_seconds(error.retry_before, now())
         if wait is None:
+            raise
+        if not fits_before_the_job_ends(wait, sleep):
+            # The runner would cancel the job mid-sleep, with no verdict. The refusal stands instead, and main names
+            # it in its one error line (base_red_excuse's tree_handoff_quota_only reads exactly one), so this is no
+            # annotation.
+            print(f"{what}: the API limit resets before {error.retry_before}, {int(wait)}s away, past this job's "
+                  f"deadline (JOB_END_EPOCH); not waiting")
             raise
         print(f"::notice title={what} waits for the API limit::the repo installation's API limit refused a call; "
               f"it resets before {error.retry_before}, so this job waits {int(wait)}s and tries once more")
@@ -487,16 +529,27 @@ def with_quota_wait(call: Callable[[], None], what: str, sleep: Callable[[float]
 
 def main(argv: list[str], sleep: Callable[[float], None] | None = None,
          now: Callable[[], datetime] | None = None) -> int:
-    import time
     sleep = sleep or time.sleep
     now = now or (lambda: datetime.now(timezone.utc))
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", required=True, type=int)
     parser.add_argument("--key", required=True)
+    parser.add_argument("--fault-result", required=False,
+                        help="the exact needs.publish-tree.result value")
     parser.add_argument("--published", action="store_true",
                         help="the key is published: re-run every run that deferred to it, for its commit manifest")
     args = parser.parse_args(argv)
+    try:
+        fault_result = validate_fault_result(args.fault_result) if args.fault_result is not None else None
+        if not args.published:
+            fault_result = validate_fault_result(fault_result)
+    except ValueError as error:
+        print(f"::error title=tree hand-off refused::{error}; no API calls made", file=sys.stderr)
+        return 2
+    if not args.published and fault_result == "success":
+        print("publish-tree succeeded; no tree hand-off is needed")
+        return 0
     if not os.environ.get("GH_TOKEN"):
         print("::warning::tree hand-off needs GH_TOKEN; nothing was handed off", file=sys.stderr)
         return 2

@@ -1,5 +1,5 @@
 // Leo, 2026-11-22, on a sent message whose pasted image drew as "image.png 0 byte" and whose
-// screen recording drew as its tile and again as a "179.9 MB" file chip: "WHAT THE FUCK IS THIS
+// screen recording drew as its tile and again as a "179.9 MB" file chip: "WHAT IS THIS
 // SITUATION MAN WITH THESE ATTACHMENTS!?". The rows here are his prompt as acpmux recorded it
 // (session 01a18a35, seq 5359294), trimmed to its attachments.
 import { afterEach, expect, jest, test } from "bun:test";
@@ -107,7 +107,7 @@ const recorded = [
     mimeType: "image/jpeg",
     name: `${VIDEO} frame at 0:00.0`,
   },
-  { kind: "text", text: "FUCKING" },
+  { kind: "text", text: "SERIOUSLY" },
   {
     kind: "file",
     mimeType: "video/quicktime",

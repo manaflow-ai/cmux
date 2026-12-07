@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, useRef } from "react";
 import { experimentArm } from "../../experiments/experiment";
+import { Button } from "../../ui/Button";
 import { usePageNow } from "../../ui/pageClock";
 import { cloudStartLook, cloudStartQuietLook } from "./cloudStart.experiment";
 import { CloudStartAsk } from "./CloudStartAsk";
@@ -24,6 +25,7 @@ import { CloudSetupCard } from "./conversation/CloudSetupCard";
 import { CloudSetupSteps } from "./conversation/CloudSetupSteps";
 import { cloudSetupStep, type CloudSetupStepsLook } from "./conversation/cloudSetupStep";
 import type { CloudSetupAction } from "./cloudSetup";
+import { cloudInference } from "./cloudV2Inference";
 import { usePaneLanguage, useT, type Translate } from "./i18n";
 import { cloudPlanRecoveryLabels } from "./cloudPlanRecoveryLabels";
 import type { CloudPlanTeam, CloudPlanTeamRefusal } from "./cloudPlanTeams";
@@ -37,7 +39,17 @@ import {
   type CloudSizeLocked,
 } from "./cloudPlans";
 import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlanSubscribe";
+import { CloudLimitActions } from "./CloudLimitActions";
+import type { CloudLimitHandlers } from "./cloudLimitHandlers";
 import { useGitHubPicker, type GitHubPickerStore, gitHubPickerStore, githubFullName } from "./githubRepos";
+import { GitHubCloudSetupCard } from "./GitHubCloudSetupCard";
+import {
+  applyGitHubCloudSetupChoice,
+  githubCloudSetupStateFromStatus,
+  shouldShowGitHubCloudSetup,
+  type GitHubCloudSetupChoice,
+  type GitHubCloudSetupState,
+} from "./githubCloudSetup";
 import "./cloudStart.css";
 import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "./cloudStartViewModel";
 import { CLOUD_SIGN_IN_ANSWERS } from "./cloudSignIn";
@@ -433,6 +445,10 @@ const POLICY_REFUSALS: ReadonlySet<string> = new Set([
   "cloud_folder_too_big",
   "cloud_setup_required",
   "cloud_size_locked",
+  "cloud_machine_limit",
+  "cloud_saved_limit",
+  "cloud_hours_exhausted",
+  "cloud_inference_limit",
 ]);
 
 /// A folder too big to copy (cloudStartProgress `tooBig`): each repository inside it starts the chat there, then
@@ -518,14 +534,24 @@ function ConnectGitHubAction({
   store,
   repository,
   onConnected,
+  githubSetup,
+  onGitHubSetupChoice,
 }: {
   store?: GitHubPickerStore;
   repository?: string;
   onConnected?: () => void;
+  githubSetup?: GitHubCloudSetupState;
+  onGitHubSetupChoice?: (choice: GitHubCloudSetupChoice) => void;
 }) {
   const t = useT();
   const picker = store ?? gitHubPickerStore();
   const github = useGitHubPicker(picker);
+  const [localSetup, setLocalSetup] = useState<GitHubCloudSetupState | undefined>(githubSetup);
+  const [prevPropSetup, setPrevPropSetup] = useState<GitHubCloudSetupState | undefined>(githubSetup);
+  if (githubSetup !== prevPropSetup) {
+    setPrevPropSetup(githubSetup);
+    setLocalSetup(githubSetup);
+  }
   const waiting = useRef<(() => void) | undefined>(undefined);
   const retry = useRef(onConnected);
   useEffect(() => {
@@ -552,6 +578,32 @@ function ConnectGitHubAction({
         });
     });
   };
+  const setupState = localSetup ?? githubCloudSetupStateFromStatus(github.state.status);
+  if (shouldShowGitHubCloudSetup(setupState)) {
+    const choose = (choice: GitHubCloudSetupChoice) => {
+      if (localSetup) setLocalSetup(applyGitHubCloudSetupChoice(localSetup, choice));
+      onGitHubSetupChoice?.(choice);
+      if (choice === "app") {
+        void picker.setAuthMode("app", undefined, { triggerConnect: false });
+        connect();
+      } else if (choice === "local") {
+        void picker.setAuthMode("local").then(() => {
+          if (mounted.current) retry.current?.();
+        });
+      } else {
+        void picker.setAuthMode("none");
+      }
+    };
+    return (
+      <GitHubCloudSetupCard
+        {...(setupState.localAccount ? { localAccount: setupState.localAccount } : {})}
+        {...(github.state.connectError ? { error: github.state.connectError } : {})}
+        onChooseApp={() => choose("app")}
+        onChooseLocal={() => choose("local")}
+        onSkip={() => choose("none")}
+      />
+    );
+  }
   return (
     <>
       <button
@@ -654,7 +706,11 @@ export function CloudStartView({
   onSetUpDismiss,
   onOpenNewCloudChat,
   githubStore,
+  githubSetup,
+  onGitHubSetupChoice,
   planStore,
+  limitHandlers,
+  onReviewConsent = () => cloudInference.reviewForStart(),
   planTeamLook = "notice",
   setupStepsLook = "rail",
 }: {
@@ -690,8 +746,17 @@ export function CloudStartView({
   onOpenNewCloudChat?: () => void;
   /// The GitHub connection Connect GitHub uses (`seed.needs_github`); the page's own when absent (galleries and tests pass theirs).
   githubStore?: GitHubPickerStore;
+  /// Optional first-time Cloud GitHub setup state override (tests and galleries; defaults to `githubStore` status).
+  githubSetup?: GitHubCloudSetupState;
+  /// Optional callback notified when the user picks an option on the first-time Cloud GitHub setup card.
+  onGitHubSetupChoice?: (choice: GitHubCloudSetupChoice) => void;
   /// The pricing card's Subscribe and its wait for the plan (cloudPlanSubscribe.ts); the page's own when absent.
   planStore?: CloudPlanSubscribeStore;
+  /// A plan limit's Buy credits, Manage billing and Use my own login (CloudLimitActions.tsx); the app's own actions
+  /// when absent (galleries and tests pass theirs).
+  limitHandlers?: CloudLimitHandlers;
+  /// Opens the shared-data consent sheet for a start that needs the agreement; the page's own when absent.
+  onReviewConsent?: () => unknown;
   /// The plan-in-a-team look (galleries compare them); the pane draws `notice`.
   planTeamLook?: CloudPlanTeamLook;
   /// The first-send setup strip's look (galleries compare them); the pane draws `rail`.
@@ -725,7 +790,7 @@ export function CloudStartView({
   const rows = startupChecklist(start, t, now, language);
   const known = facts(start, t);
   const look = quietLook ?? experimentArm(cloudStartQuietLook);
-  const stage = look === "thinking" ? undefined : quietStage(start, rows, t);
+  const stage = look === "thinking" ? undefined : quietStage(start, rows, t, now);
   const openEnvironment = () => {
     const options = {
       ...((start.environmentId ?? start.environment)
@@ -1067,7 +1132,21 @@ export function CloudStartView({
       )}
       {/* The team's spending cap or the member's budget refused the machine (cloudStartProgress `spendRefusal`):
           the card says an admin can raise it; This Mac runs the same prompt now, Not now leaves the draft. */}
+      {/* A plan limit (cloudLimit.ts): how much is used and when it resets, then the upgrade, credits, the person's
+          own login, Retry and This Mac. */}
+      {failed && start.limit && (
+        <CloudLimitActions
+          limit={start.limit}
+          runHereLabel={planLabels.runHere}
+          {...(planStore ? { planStore } : {})}
+          {...(limitHandlers ? { handlers: limitHandlers } : {})}
+          {...(onRunHere ? { onRunHere } : {})}
+          {...(onRetry ? { onRetry } : {})}
+          {...(onDismiss ? { onDismiss } : {})}
+        />
+      )}
       {failed &&
+        !start.limit &&
         (start.code === "cloud_spend_cap" || start.code === "cloud_member_budget") &&
         (onRunHere || onDismiss) && (
           <span className="acpmux-cloud-ask__actions">
@@ -1088,6 +1167,22 @@ export function CloudStartView({
             )}
           </span>
         )}
+      {/* The backend asks for the shared-data agreement first (cloudV2StartRefused.ts): the sheet opened by itself
+          when its facts were known; this button opens it on the person's press when they were not. */}
+      {failed && start.code === "cloud_inference_consent_needed" && (
+        <span className="acpmux-cloud-ask__actions" data-cloud-consent="">
+          <Button
+            bare
+            type="button"
+            className="acpmux-cloud-ask__button"
+            data-action="review-consent"
+            data-role="default"
+            onClick={() => void onReviewConsent()}
+          >
+            {t("cloudIncluded.review")}
+          </Button>
+        </span>
+      )}
       {failed && start.code === "cloud_folder_too_big" && start.tooBig && (
         <TooBigActions
           tooBig={start.tooBig}
@@ -1111,11 +1206,13 @@ export function CloudStartView({
           }}
         />
       )}
-      {failed && !planTeamRefusal && !sizeLocked && ((start.retryable && onRetry) || needsGitHub) && (
+      {failed && !planTeamRefusal && !sizeLocked && !start.limit && ((start.retryable && onRetry) || needsGitHub) && (
         <span className="acpmux-cloud-ask__actions">
           {needsGitHub && (
             <ConnectGitHubAction
               {...(githubStore ? { store: githubStore } : {})}
+              {...(githubSetup ? { githubSetup } : {})}
+              {...(onGitHubSetupChoice ? { onGitHubSetupChoice } : {})}
               {...(start.repository ? { repository: start.repository } : {})}
               {...(start.retryable && onRetry ? { onConnected: onRetry } : {})}
             />

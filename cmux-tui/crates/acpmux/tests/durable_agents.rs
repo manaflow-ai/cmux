@@ -6,6 +6,8 @@
 
 #[path = "durable_agents/adopted_overload.rs"]
 mod adopted_overload;
+#[path = "durable_agents/adopted_shell_reads.rs"]
+mod adopted_shell_reads;
 #[path = "durable_agents/adoption_unlogged_tail.rs"]
 mod adoption_unlogged_tail;
 #[path = "durable_agents/ancestor_answer.rs"]
@@ -14,6 +16,8 @@ mod ancestor_answer;
 mod answer_link_down;
 #[path = "durable_agents/bg_caller_restart.rs"]
 mod bg_caller_restart;
+#[path = "durable_agents/bg_cli_stop.rs"]
+mod bg_cli_stop;
 #[cfg(target_os = "linux")]
 #[path = "durable_agents/bg_replaced_binary.rs"]
 mod bg_replaced_binary;
@@ -36,6 +40,9 @@ mod credential_restart;
 mod credential_withdrawal;
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
+#[cfg(target_os = "linux")]
+#[path = "durable_agents/daemon_turn_scope.rs"]
+mod daemon_turn_scope;
 #[path = "durable_agents/grant_cleared.rs"]
 mod grant_cleared;
 #[path = "durable_agents/handoff_gap.rs"]
@@ -105,6 +112,7 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     "ACPMUX_IDLE_SUBS",
     "ACPMUX_IDLE_SUBS_WINDOW_S",
     "ACPMUX_IDLE_SUBS_OUT",
+    "ACPMUX_HANDOFF_GAP_OUT",
 ]);
 
 use serde_json::{Value, json};

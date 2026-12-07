@@ -343,7 +343,7 @@ if [[ "$sims" -gt 0 ]]; then
   default_booted() { xcrun simctl list devices booted -j 2>/dev/null | python3 -I -c 'import json, sys; print(sum(len(v) for v in json.load(sys.stdin).get("devices", {}).values()))' 2>/dev/null; }
   echo "{\"stage\": \"sim-default-set\", \"when\": \"before\", \"booted\": \"$(default_booted)\"}" >>"$out/sims.jsonl"
   if choice=$(xcrun simctl list -j runtimes devicetypes 2>"$out/sims/list.err" | python3 -I "$root/scripts/ci/ios_sim_runtime.py" 2>"$out/sims/choice.err"); then
-    read -r sim_runtime sim_type <<<"$choice"
+    read -r sim_runtime sim_type < <(printf '%s\n' "$choice")
     sim_udids=""
     for i in $(seq 1 "$sims"); do
       t0=$(python3 -c 'import time; print(time.time())')

@@ -51,6 +51,12 @@ env:
   # gitlink the key names. An empty value overrides any runner-level
   # CMUX_GHOSTTY_SRC (ghostty-vt-sys build.rs treats it as unset).
   CMUX_GHOSTTY_SRC: ""
+  # CMUX_GHOSTTY_VT_ZIG_CPU=baseline: libghostty-vt for any x86-64 CPU. The headless
+  # binary is cached and restored on other pool VMs, whose CPU models differ; a
+  # native-CPU build died with SIGILL there (every live-creation-exit-restart case
+  # "live server exited -4", cmux run 44864831392 on cmux-runner-pool-e1d-0007).
+  # v3 in the key drops the v2 binaries built for a native CPU.
+  CMUX_GHOSTTY_VT_ZIG_CPU: baseline
 
 jobs:
   build:
@@ -59,7 +65,7 @@ jobs:
     # deployment branches are feat-cmux-next only (tests/test_ci_pull_request_caches_are_read_only.py).
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     if: github.repository_owner == 'manaflow-ai'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 30
     env:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next

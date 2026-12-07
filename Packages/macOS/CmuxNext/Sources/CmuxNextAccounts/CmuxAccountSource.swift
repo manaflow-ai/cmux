@@ -6,6 +6,7 @@ public protocol CmuxAccountSource: AnyObject {
     var isSignedIn: Bool { get }
     var accountEmail: String? { get }
     var accountName: String? { get }
+    var accountProfileImageURL: String? { get }
     var isSigningIn: Bool { get }
     var signInWaitsInBrowser: Bool { get }
     var signInFailed: Bool { get }
@@ -14,17 +15,33 @@ public protocol CmuxAccountSource: AnyObject {
     func continueSignInInBrowser() -> Bool
 }
 
+public extension CmuxAccountSource {
+    var accountProfileImageURL: String? { nil }
+}
+
 extension CmuxAccountState {
-    /// The row's state from `source`: a masked label when signed in, where
-    /// a sign-in in progress stands (Switch Account runs while signed in),
-    /// and whether the last one failed. `backend` is a dev build's Cloud backend line
+    /// The row's state from `source`: the signed-in account's display name, full email, and loaded
+    /// profile picture (shared with the sidebar's profile control through ``AccountAvatarImages``),
+    /// where a sign-in in progress stands (Switch Account runs while signed in), and whether the last
+    /// one failed. `backend` is a dev build's Cloud backend line
     /// (`CloudRuntimeSelection.developerBackendLabel`: its tag's backend.json, a launch override or the picker's).
     @MainActor
-    public init(_ source: some CmuxAccountSource, backend: String? = nil, signInBackend: String? = nil) {
+    public init(_ source: some CmuxAccountSource, avatars: AccountAvatarImages = .shared,
+                backend: String? = nil, signInBackend: String? = nil) {
+        let name = source.isSignedIn ? Self.trimmed(source.accountName) : nil
+        let email = source.isSignedIn ? Self.trimmed(source.accountEmail) : nil
+        let avatar = source.isSignedIn ? avatars.dataURL(for: source.accountProfileImageURL) : nil
         self.init(signedIn: source.isSignedIn,
-                  label: source.isSignedIn ? Self.mask(source.accountEmail) ?? source.accountName : nil,
+                  name: name,
+                  label: email ?? name,
+                  avatar: avatar,
                   signingIn: source.isSigningIn, waitingForBrowser: source.signInWaitsInBrowser,
                   failed: source.signInFailed, backend: backend, signInBackend: signInBackend)
+    }
+
+    private static func trimmed(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
     }
 }
 

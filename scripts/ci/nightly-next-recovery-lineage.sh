@@ -21,7 +21,7 @@ if [[ ! "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || -z "$tag" || ! "$sha" =~
   echo "error usage: $0 <owner/repo> <release tag> <commit sha>"
   exit 1
 fi
-read -ra required <<<"${REQUIRED:-}"
+read -ra required < <(printf '%s\n' "${REQUIRED:-}")
 if [ "${#required[@]}" -eq 0 ]; then
   echo "refuse NIGHTLY_LEGACY_REQUIRED_COMMITS is unset or empty"
   exit 3
@@ -36,7 +36,7 @@ if ! body="$(gh api "repos/$repo/releases/tags/$tag" --jq .body 2>&1)"; then
   echo "error could not read release $tag (${body//$'\n'/ })"
   exit 1
 fi
-served="$(python3 -I "$(dirname "$0")/nightly-publication-marker.py" <<<"$body")"
+served="$(python3 -I "$(dirname "$0")/nightly-publication-marker.py" < <(printf '%s\n' "$body"))"
 if [[ ! "$served" =~ ^[0-9a-f]{40}$ ]]; then
   echo "refuse release $tag records no cmux-published-sha, so the served commit is unknown"
   exit 3

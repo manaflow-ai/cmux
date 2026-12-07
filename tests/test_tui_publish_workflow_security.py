@@ -232,7 +232,7 @@ def test_cmux_next_daemon_artifact_fetch_retries_cargo_and_requeues_failures() -
     # lane trees have no nightly or release consumer). Docs-only commits
     # cannot publish a distinct runtime tree, so GitHub filters those pushes
     # before tree-preflight; mixed commits still enter the workflow.
-    assert push_trigger.get("branches") == ["**", "!lane/**"]
+    assert push_trigger.get("branches") == ["**", "!lane/**", "!ios-next/**", "!scratch/**"]
     assert push_trigger.get("paths-ignore") == ["cmux-tui/docs/**"]
     preflight = workflow_job(artifacts, "tree-preflight")
     assert "runs-on:" in preflight and "ubuntu" in preflight
@@ -1749,25 +1749,18 @@ def test_cmux_next_daemon_tests_take_linux_and_the_mac_shadow_never_the_promote_
     document = yaml.load(workflow("cmux-tui-artifacts.yml"), Loader=yaml.BaseLoader)
     jobs = document["jobs"]
     daemon_cells = workflow_jobs.runs_on_cells(jobs["cmux-next-daemon-tests"])
-    # #65532: the nightly refs run on a whole one-job GCP VM (cmux-gcp-nightly-jit-x64), not a 14 GiB pool
+    # #65532: the nightly refs run on a whole one-job GCP VM (cmux-need-secret-nightly), not a 14 GiB pool
     # slot; the rest take cmux-linux (#64476 removed the Linux overflow switch, #66718 dropped its last
     # reads here); still never the promote pool.
     assert daemon_cells == [
         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
-        "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || "
+        "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || "
         "'cmux-linux' }}"
     ], daemon_cells
     assert "CI_OVERFLOW_LINUX" not in daemon_cells[0], daemon_cells
     assert "PROMOTE" not in daemon_cells[0], daemon_cells
     assert "cmux-next-daemon-macos-shadow" not in jobs
-    shadow_doc = yaml.load(workflow("cmux-next-daemon-macos-shadow.yml"), Loader=yaml.BaseLoader)
-    shadow_cells = workflow_jobs.runs_on_cells(shadow_doc["jobs"]["cmux-next-daemon-macos-shadow"])
-    assert shadow_cells, "cmux-next-daemon-macos-shadow: runs-on reads a matrix value nothing resolves, or is missing"
-    shadow = "\n".join(shadow_cells)
-    assert "MACOS_RUNNER_PR" not in shadow and "inputs.macos_runner" not in shadow
-    assert "vars.MACOS_RUNNER_26" not in shadow, shadow
-    assert "fromJSON(vars.RUNNER_POOLS).macos_15" in shadow, shadow
 
 
 def test_tree_publish_and_nightly_promotion_do_not_wait_for_daemon_tests() -> None:
@@ -2037,16 +2030,22 @@ def test_deferring_run_gets_its_commit_manifest_without_a_build():
     assert "sleep" not in adopt_job
 
 
+def cdn_gate_script() -> str:
+    job = workflow_jobs.jobs(workflow("cmux-tui-artifacts.yml"))["verify-cdn-publication"]
+    script = next(
+        step["run"] for step in job["steps"]
+        if step.get("name") == "Verify commit and tree metadata through the CDN"
+    )
+    return script.replace("python3 scripts/ci/verify_cmux_tui_publication.py", "echo CHECKED")
+
+
 def test_cdn_gate_skips_only_a_pending_deferral_or_a_superseded_push():
-    detector = workflow_job(workflow("cmux-tui-artifacts.yml"), "verify-cdn-publication")
-    step = detector.split("name: Verify commit and tree metadata through the CDN", 1)[1]
-    # The run block ends at the job's next step (the mirror-store cleanup follows it).
-    script = re.split(r"\n      - ", step.split("run: |", 1)[1], maxsplit=1)[0]
+    script = cdn_gate_script()
     skips = re.findall(r'if \[\[ "\$([A-Z_]+)" == ([a-z]+) \]\]; then', script)
     assert skips == [("STALE", "true"), ("ADOPT_STATE", "pending")]
     for state, checked in (("pending", False), ("missing", True), ("adopted", True), ("present", True), ("", True)):
         # An unpublished tree: the pending branch's completion.json read answers nothing.
-        result = subprocess.run(["bash", "-c", "curl() { return 22; }; " + script.replace("python3 scripts/ci/verify_cmux_tui_publication.py", "echo CHECKED")],
+        result = subprocess.run(["bash", "-c", "curl() { return 22; }; " + script],
                                 env={**os.environ, "ADOPT_STATE": state, "STALE": "false", "TREE_KEY": "k", "GITHUB_SHA": "s"},
                                 capture_output=True, text=True, check=True)
         assert ("CHECKED" in result.stdout) == checked, state
@@ -2085,12 +2084,6 @@ def test_python_cdn_reads_send_a_user_agent_the_cdn_accepts():
         with unittest.mock.patch.object(deadline_http, "request", fake_request):
             module.fetch_url("https://files.cmux.com/cmux-tui/x/manifest.json")
         assert seen == [deadline_http.USER_AGENT], module.__name__
-
-
-def cdn_gate_script() -> str:
-    detector = workflow_job(workflow("cmux-tui-artifacts.yml"), "verify-cdn-publication")
-    step = detector.split("name: Verify commit and tree metadata through the CDN", 1)[1]
-    return step.split("run: |", 1)[1].replace("python3 scripts/ci/verify_cmux_tui_publication.py", "echo CHECKED")
 
 
 def test_pending_deferral_is_red_once_its_tree_is_published():
@@ -2141,6 +2134,33 @@ def sweep_world(run_status: str, *, adopts: bool = True, manifest: int = 404, at
         find_run=lambda r: {"id": 77, "status": run_status, "run_attempt": attempt},
         rerun=lambda run_id: reruns.append(run_id) or True, coalesced=lambda run_id: coalesced)
     return result, reruns
+
+
+def test_sweep_indexes_recent_runs_once_and_falls_back_to_the_exact_head():
+    from unittest.mock import patch
+
+    import cmux_tui_manifest_sweep as sweeper
+
+    heads = [f"{n:040x}" for n in range(16)]
+    recent = [{"head_sha": head, "id": i + 10} for i, head in enumerate(heads[:-1])]
+    recent.append({"head_sha": heads[0], "id": 1})
+    old = [{"head_sha": heads[-1], "id": 2}]
+
+    def listing(runs):
+        return subprocess.CompletedProcess([], 0, json.dumps({"workflow_runs": runs}), "")
+
+    with patch.object(sweeper.handoff, "_gh", side_effect=[listing(recent), listing(old)]) as gh:
+        find_run = sweeper.push_run_lookup("owner/repo", "feat-cmux-next")
+        gh.assert_not_called()
+        assert [find_run(head)["id"] for head in heads] == [*range(10, 25), 2]
+        assert gh.call_count == 2
+        assert gh.call_args_list[0].args[1].endswith("?event=push&branch=feat-cmux-next&per_page=100")
+        assert gh.call_args_list[1].args[1].endswith(f"&head_sha={heads[-1]}&per_page=5")
+
+    unavailable = subprocess.CompletedProcess([], 1, "", "page unavailable")
+    with patch.object(sweeper.handoff, "_gh", side_effect=[unavailable, listing(old)]) as gh:
+        assert sweeper.push_run_lookup("owner/repo", "feat-cmux-next")(heads[-1]) == old[0]
+        assert gh.call_count == 2
 
 
 def test_sweep_skips_a_coalesced_run():

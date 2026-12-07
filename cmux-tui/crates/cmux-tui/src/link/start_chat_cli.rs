@@ -823,7 +823,7 @@ fn reservation_destination(
 ) -> Value {
     let cold = || {
         json!({"ok": true, "machine": null,
-        "new_name": pick::new_machine_name(request.machines.iter().map(|machine| machine.title.as_str()))})
+        "new_name": pick::new_machine_name(request.machines.iter().map(|m| m.title.as_str()), request.local.as_deref())})
     };
     let Some(compose_key) = &request.reservation_key else { return cold() };
     if credential.is_empty() {

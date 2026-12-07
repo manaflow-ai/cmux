@@ -219,4 +219,14 @@ nonisolated struct AgentPaneReplyPaths {
         guard Self.isVideoPath(text) else { return nil }
         return resolve(text, inside: roots + imageRoots)
     }
+
+    /// Resolves a path a reply names the way the pane shows it: an image with ``resolveImage(_:)``, a
+    /// video with ``resolveVideo(_:)`` (it plays from there), anything else inside the roots. One
+    /// answer for `link.inspect`'s place, Open, Reveal and a drag, so a chip the page draws as
+    /// inside never opens as outside.
+    func resolveShown(_ text: String) -> Resolved? {
+        if Self.isImagePath(text) { return resolveImage(text) }
+        if Self.isVideoPath(text) { return resolveVideo(text) }
+        return resolve(text)
+    }
 }
