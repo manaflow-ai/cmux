@@ -59,7 +59,6 @@ public actor DaemonConnection {
     /// The initial endpoint/handshake attempt, retained so teardown can join it too.
     private var connectTask: Task<DaemonIdentity, any Error>?
     private var pacer: RetryPacer
-    /// Spaces the subscribes after repeated `overflow`s (``ResubscribePolicy``).
     var resubscribePacer: ResubscribePacer
     private let wake: RetryWake
     private let healthy: DemandTimer
@@ -146,13 +145,6 @@ public actor DaemonConnection {
         phase = .closed
         releaseHandoffHold()
         continuation.finish()
-    }
-
-    /// Drops the current socket only (app health's restart of a connection that stopped answering): the
-    /// close reaches ``transportClosed(serial:reason:)``, which reconnects. Unlike ``close()``, it never
-    /// stops the reconnect or finishes `events`.
-    public func dropTransport() {
-        if case .ready(let ready) = phase { ready.transport.close() }
     }
 
     /// Also waits for an in-flight endpoint/reconnect attempt to finish before its owner is reaped.
@@ -343,20 +335,7 @@ public actor DaemonConnection {
                         // task-owner: hop onto the actor; a stale serial is ignored there
                         Task { await self?.sessionStreamEvent(item, serial: serial) }
                     }
-                    if case .overflow(let reason) = envelope.event, gate.hold() {
-                        // The daemon ended this subscription (the app fell behind) and keeps the socket: subscribe
-                        // again before the store hears of it, so the resync it asks for comes after the new
-                        // stream started and no event falls between the two. Later lines wait in the gate (replies
-                        // do not: they go to their requests). A failed subscribe drops the socket instead: the
-                        // reconnect subscribes in its handshake and the store resyncs on it.
-                        // task-owner: one paced subscribe request with the request deadline; a stale or failed one
-                        // leaves this gate to its dropped transport
-                        Task {
-                            guard await self?.resubscribe(serial: serial, reason: reason) == true else { return }
-                            gate.open(first: envelope) { continuation.yield($0) }
-                        }
-                        return
-                    }
+                    if Self.resubscribes(after: envelope, serial: serial, gate: gate, on: self, { continuation.yield($0) }) { return }
                     gate.deliver(envelope) { continuation.yield($0) }
                 },
                 onClose: { [weak self] reason in
