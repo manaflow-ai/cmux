@@ -22,6 +22,10 @@ export type ChatVirtualizerOptions = {
   items?: readonly unknown[];
   getItemKey: (index: number) => VirtualKey;
   estimateSize: (index: number) => number;
+  /** Optional index lookup by durable row/message id for atomic jumpToRow(id). */
+  getIndexById?: (id: string) => number;
+  /** Optional predicate distinguishing durable content rows from ephemeral boundary dividers (e.g. date headers). */
+  isStableAnchorIndex?: (index: number) => boolean;
   overscan?: number;
   paddingStart?: number;
   paddingEnd?: number;
@@ -56,6 +60,10 @@ export type ChatVirtualizerHandle = Readonly<{
   scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
   scrollToIndex: (index: number, options?: ScrollToIndexOptions) => void;
   scrollToOffset: (offset: number, options?: ScrollToOptions) => void;
+  /** Jump to a durable row id positioned `topOffset` px below the viewport top; defers atomically until loaded if absent. */
+  jumpToRow: (rowId: string, topOffset?: number) => boolean;
+  /** Cancel any deferred row jump awaiting history load. */
+  clearPendingJump: () => void;
   /** Explicitly leave follow mode without moving scrollTop (e.g. Find selected a visible match). */
   park: () => void;
   /** Returns true when item `index` is already fully inside the current viewport. */

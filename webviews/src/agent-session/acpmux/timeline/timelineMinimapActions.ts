@@ -1,55 +1,49 @@
-// Pure action, style, and view-derivation helpers for TimelineMinimap (kept in .ts for Fast Refresh cleanliness).
+// Pure action, style, and view-derivation helpers for TimelineMinimap (zero useEffect/useLayoutEffect).
 import type React from "react";
-import { useCallback, useLayoutEffect, useRef } from "react";
 import type { ChatVirtualizerHandle } from "../../../ui/chat/useChatVirtualizer";
-import { ROW_PITCH, replyPreview, type MinimapTurn, type ReplyBlock } from "../threadMinimap/model";
+import { LANDING_OFFSET, ROW_PITCH, replyPreview, type MinimapTurn, type ReplyBlock } from "../threadMinimap/model";
 import type { RailShow } from "../threadMinimap/railShow";
 import { railEdge, type RailSide } from "../threadMinimap/railSide";
 import { reducedMotion } from "../threadMinimap/scrollMotion";
 import {
-  MinimapController,
-  isRelatedTargetInside,
   jumpToVirtualTurn,
   resolveCardReply,
-  rowIndexAtClientY,
+  slotIndexForTurn,
   turnSeqFromId,
   type MinimapModelResult,
-  type MinimapUiAction,
-  type MinimapUiState,
+  type MinimapPhase,
   type readMinimapExperiments,
 } from "./timelineMinimapHelpers";
 
-export function ensureMinimapController(ref: React.MutableRefObject<MinimapController | null>): MinimapController {
-  if (ref.current === null) ref.current = new MinimapController();
-  return ref.current;
-}
-
-export function jumpToMinimapEntry(args: {
-  index: number;
+export function commitMinimapJump(args: {
+  turnIndex: number;
   entries: MinimapModelResult["entries"];
-  controller: MinimapController;
   virtualizer: ChatVirtualizerHandle;
-  sessionId: string;
   topInset: number;
   warmIndexOnce: () => void;
   loadThrough?: (seq: number) => Promise<unknown>;
+  allowRemoteLoad: boolean;
+  lastJumpedIdRef?: { current: string | null };
 }): void {
-  const { index, entries, controller, virtualizer, sessionId, topInset, warmIndexOnce, loadThrough } = args;
-  const turn = entries.at(index);
+  const { turnIndex, entries, virtualizer, topInset, warmIndexOnce, loadThrough, allowRemoteLoad, lastJumpedIdRef } =
+    args;
+  const turn = entries.at(turnIndex);
   if (!turn) return;
   if (turn.index >= 0) {
-    controller.clearPendingJump();
+    if (lastJumpedIdRef && lastJumpedIdRef.current === turn.id && !allowRemoteLoad) return;
+    if (lastJumpedIdRef) lastJumpedIdRef.current = turn.id;
     jumpToVirtualTurn({ virtualizer, turn, topInset });
     return;
   }
+  if (!allowRemoteLoad) return;
+  if (lastJumpedIdRef) lastJumpedIdRef.current = turn.id;
   if (turn.pending) {
-    controller.setPendingJump(sessionId, turn.id);
     warmIndexOnce();
     return;
   }
   const seq = turnSeqFromId(turn.id);
   if (seq !== undefined && loadThrough) {
-    controller.setPendingJump(sessionId, turn.id);
+    virtualizer.jumpToRow(turn.id, topInset + LANDING_OFFSET);
     void loadThrough(seq);
   }
 }
@@ -88,16 +82,11 @@ export function buildMinimapRailStyle(args: {
   } as React.CSSProperties;
 }
 
-export function buildMinimapNavDataAttrs(args: {
-  side: RailSide;
-  hovered: number | undefined;
-  scrubbing: boolean;
-  show: RailShow;
-}) {
+export function buildMinimapNavDataAttrs(args: { side: RailSide; phase: MinimapPhase; show: RailShow }) {
   return {
     "data-side": args.side,
-    "data-hovering": args.hovered !== undefined || undefined,
-    "data-scrubbing": args.scrubbing || undefined,
+    "data-hovering": args.phase.kind === "hover" || args.phase.kind === "scrub" || undefined,
+    "data-scrubbing": args.phase.kind === "scrub" || undefined,
     "data-reduce": reducedMotion() || undefined,
     "data-show": args.show === "prompts" ? undefined : args.show,
   };
@@ -105,23 +94,35 @@ export function buildMinimapNavDataAttrs(args: {
 
 export function deriveMinimapCardState(args: {
   entries: MinimapModelResult["entries"];
-  ui: MinimapUiState;
+  phase: MinimapPhase;
+  slotCount: number;
   previews: Readonly<Record<string, readonly ReplyBlock[]>>;
   boxTop: number;
   foot: number;
   viewportHeight: number;
 }) {
-  const activeIndex = args.ui.hovered ?? args.ui.focused;
-  const activeTurn = activeIndex !== undefined ? args.entries.at(activeIndex) : undefined;
-  const cardCenter =
-    activeIndex !== undefined ? args.boxTop + (activeIndex + 0.5) * ROW_PITCH - args.ui.listScrollTop : args.boxTop;
+  const count = args.entries.length;
+  const activeTurnIndex =
+    args.phase.kind === "idle" || count <= 0 ? undefined : Math.max(0, Math.min(count - 1, args.phase.turnIndex));
+  const activeSlotIndex =
+    activeTurnIndex !== undefined ? slotIndexForTurn(activeTurnIndex, args.slotCount, count) : undefined;
+  const activeTurn = activeTurnIndex !== undefined ? args.entries.at(activeTurnIndex) : undefined;
+  const cardCenter = activeSlotIndex !== undefined ? args.boxTop + (activeSlotIndex + 0.5) * ROW_PITCH : args.boxTop;
   const cardReply = resolveCardReply(activeTurn, args.previews);
+  const positionLabel =
+    activeTurnIndex !== undefined && count > 1
+      ? `${(activeTurnIndex + 1).toLocaleString()} / ${count.toLocaleString()}`
+      : undefined;
   const visibleCard =
-    activeTurn && activeIndex !== undefined && !args.ui.scrubbing ? { activeTurn, activeIndex } : null;
+    activeTurn && activeTurnIndex !== undefined && activeSlotIndex !== undefined
+      ? { activeTurn, activeTurnIndex, activeSlotIndex, scrubbing: args.phase.kind === "scrub" }
+      : null;
   return {
-    activeIndex,
+    activeTurnIndex,
+    activeSlotIndex,
     cardCenter,
     cardReply,
+    positionLabel,
     cardViewportHeight: args.foot || args.viewportHeight,
     visibleCard,
   };
@@ -130,91 +131,10 @@ export function deriveMinimapCardState(args: {
 export function requestPromptIndexOnce(
   loadPromptIndex: (() => Promise<boolean>) | undefined,
   pendingCount: number,
-  controller: MinimapController,
+  askedSessionRef: { current: string | undefined },
   sessionId: string,
 ): void {
-  if (!loadPromptIndex || pendingCount <= 0 || !controller.shouldAskIndex(sessionId)) return;
+  if (!loadPromptIndex || pendingCount <= 0 || askedSessionRef.current === sessionId) return;
+  askedSessionRef.current = sessionId;
   void loadPromptIndex();
-}
-
-export function useMinimapPointerHandlers(args: {
-  count: number;
-  entries: MinimapModelResult["entries"];
-  scrubbing: boolean;
-  railRef: React.MutableRefObject<HTMLElement | null>;
-  listRef: React.MutableRefObject<HTMLOListElement | null>;
-  cardRef: React.MutableRefObject<HTMLDivElement | null>;
-  controllerRef: React.MutableRefObject<MinimapController | null>;
-  dispatch: (action: MinimapUiAction) => void;
-  warmIndexOnce: () => void;
-  jumpToTick: (index: number) => void;
-  maybeLoadPreview: (turn: MinimapTurn) => void;
-}) {
-  const liveRef = useRef(args);
-  useLayoutEffect(() => {
-    liveRef.current = args;
-  });
-
-  const endScrub = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    const cur = liveRef.current;
-    if (!cur.scrubbing) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    cur.dispatch({ type: "scrubEnd" });
-  }, []);
-
-  const onPointerEnter = useCallback(() => {
-    liveRef.current.warmIndexOnce();
-  }, []);
-
-  const onPointerMove = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    const cur = liveRef.current;
-    const idx = rowIndexAtClientY(cur.listRef.current, cur.count, event.clientY);
-    if (idx === undefined) return;
-    cur.dispatch({ type: "hover", index: idx });
-    const turn = cur.entries.at(idx);
-    if (turn) cur.maybeLoadPreview(turn);
-    if (cur.scrubbing) cur.jumpToTick(idx);
-    else
-      ensureMinimapController(cur.controllerRef).aimWave(
-        () => cur.railRef.current,
-        () => cur.listRef.current,
-        () => cur.count,
-        event.clientY,
-      );
-  }, []);
-
-  const onPointerDown = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
-    const cur = liveRef.current;
-    const idx = rowIndexAtClientY(cur.listRef.current, cur.count, event.clientY);
-    if (idx === undefined) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    cur.dispatch({ type: "scrubStart", index: idx });
-    ensureMinimapController(cur.controllerRef).leaveWave();
-    cur.jumpToTick(idx);
-  }, []);
-
-  const onLostPointerCapture = useCallback(() => {
-    const cur = liveRef.current;
-    if (cur.scrubbing) cur.dispatch({ type: "scrubEnd" });
-  }, []);
-
-  const onPointerLeave = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    const cur = liveRef.current;
-    if (cur.scrubbing || isRelatedTargetInside(cur.cardRef.current, event.relatedTarget)) return;
-    ensureMinimapController(cur.controllerRef).releaseWave();
-    cur.dispatch({ type: "hover", index: undefined });
-  }, []);
-
-  return {
-    onPointerEnter,
-    onPointerMove,
-    onPointerDown,
-    onPointerUp: endScrub,
-    onPointerCancel: endScrub,
-    onLostPointerCapture,
-    onPointerLeave,
-  };
 }

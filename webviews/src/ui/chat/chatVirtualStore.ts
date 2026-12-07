@@ -58,6 +58,7 @@ export class ChatVirtualStore {
   private lastObservedTotalSize = 0;
   private notifyVirtualOffset: ((offset: number, isScrolling: boolean) => void) | null = null;
   private parkedAnchor: ParkedAnchor | null = null;
+  private pendingRowJump: { rowId: string; topOffset: number } | null = null;
   private latestOptions: ChatVirtualizerOptions;
   private readonly virtualizer: Virtualizer<HTMLDivElement, HTMLElement>;
   private readonly host: StoreLifecycleHost;
@@ -98,6 +99,9 @@ export class ChatVirtualStore {
       reconcileMountedMeasurements: () => this.reconcileMountedMeasurements(),
       getItemStart: (index) => this.getItemStart(index),
       scrollToEnd: () => this.scrollToEnd(),
+      clearPendingJump: () => {
+        this.pendingRowJump = null;
+      },
     };
   }
 
@@ -202,7 +206,7 @@ export class ChatVirtualStore {
   }
 
   private captureParkedAnchor(): void {
-    const next = captureViewportAnchor(this.scrollElement, this.virtualizer);
+    const next = captureViewportAnchor(this.scrollElement, this.virtualizer, this.latestOptions.isStableAnchorIndex);
     if (next) this.parkedAnchor = next;
   }
 
@@ -221,6 +225,7 @@ export class ChatVirtualStore {
   }
 
   private reconcileParkedAnchorAfterResize(): void {
+    const prevTop = this.lastKnownScrollTop;
     const next = reconcileParkedAnchorState({
       el: this.scrollElement,
       anchor: this.parkedAnchor,
@@ -228,9 +233,11 @@ export class ChatVirtualStore {
       virtualizer: this.virtualizer,
       lastKnownScrollTop: this.lastKnownScrollTop,
       allowUnappliedDelta: !this.suppressUnappliedDelta,
+      isStableAnchorIndex: this.latestOptions.isStableAnchorIndex,
     });
     this.parkedAnchor = next.anchor;
     this.lastKnownScrollTop = next.lastKnownScrollTop;
+    if (Math.abs(next.lastKnownScrollTop - prevTop) > 0.5) this.refreshSnapshot(true);
   }
 
   private writeScrollDirect(target: number): void {
@@ -328,6 +335,7 @@ export class ChatVirtualStore {
     });
     if (this.mounted) this.syncFloor(this.pendingInitialDone);
     this.applyInitialPosition(opts.count);
+    this.resolvePendingRowJump();
     this.refreshSnapshot(true);
   }
 
@@ -340,6 +348,12 @@ export class ChatVirtualStore {
   syncScrollAfterCommit(committedTotalSize: number): void {
     const totalChanged = committedTotalSize !== this.lastObservedTotalSize;
     this.lastObservedTotalSize = committedTotalSize;
+    if (this.pendingRowJump && this.resolvePendingRowJump()) {
+      this.suppressUnappliedDelta = false;
+      this.refreshSnapshot(true);
+      return;
+    }
+    if (Math.abs(committedTotalSize - this.snapshot.totalSize) > 0.5) return;
     syncStoreScrollAfterCommit(this.host, committedTotalSize, totalChanged);
     this.suppressUnappliedDelta = false;
   }
@@ -365,6 +379,7 @@ export class ChatVirtualStore {
     isVirtualIndexVisible(this.scrollElement, this.virtualizer, index);
 
   readonly scrollToEnd = (options?: { behavior?: ScrollBehavior }): void => {
+    this.pendingRowJump = null;
     this.momentum.armOnJumpToEnd(performance.now());
     this.sawDownwardInput = false;
     this.suppressUnappliedDelta = false;
@@ -378,6 +393,7 @@ export class ChatVirtualStore {
   };
 
   readonly scrollToIndex = (index: number, options?: ScrollToIndexOptions): void => {
+    this.pendingRowJump = null;
     this.suppressUnappliedDelta = false;
     this.parkedExplicitly = true;
     this.setFollowing(false);
@@ -387,9 +403,61 @@ export class ChatVirtualStore {
   };
 
   readonly scrollToOffset = (offset: number, options?: ScrollToOptions): void => {
-    this.virtualizer.scrollToOffset(offset, options);
+    this.pendingRowJump = null;
+    this.suppressUnappliedDelta = false;
+    this.parkedExplicitly = true;
+    this.setFollowing(false);
+    if (options?.behavior === "smooth") this.virtualizer.scrollToOffset(offset, options);
+    else this.writeScrollDirect(offset);
     this.captureParkedAnchor();
     this.refreshSnapshot(true);
+  };
+
+  private resolvePendingRowJump(): boolean {
+    const pending = this.pendingRowJump;
+    if (!pending) return false;
+    const idx = this.latestOptions.getIndexById?.(pending.rowId) ?? -1;
+    if (idx < 0 || idx >= this.virtualizer.options.count) return false;
+    const start = this.getItemStart(idx);
+    if (start === undefined) return false;
+    const el = this.scrollElement;
+    const desired = Math.max(0, start - pending.topOffset);
+    this.suppressUnappliedDelta = false;
+    this.parkedExplicitly = true;
+    this.setFollowing(false);
+    if (el) {
+      this.writeScrollDirect(desired);
+      const maxTotal = Math.max(0, this.virtualizer.getTotalSize() - el.clientHeight);
+      const clampedDesired = Math.min(desired, maxTotal);
+      this.parkedAnchor = {
+        key: this.readItemKey(idx),
+        index: idx,
+        start,
+        offsetInViewport: start - clampedDesired,
+      };
+      // Keep armed until the DOM spacer grows enough to reach clampedDesired (resolved in syncScrollAfterCommit).
+      if (Math.abs(el.scrollTop - clampedDesired) <= 1 || el.scrollHeight >= this.virtualizer.getTotalSize() - 1) {
+        this.pendingRowJump = null;
+      }
+      return true;
+    }
+    this.virtualizer.scrollToIndex(idx, { align: "start" });
+    this.pendingRowJump = null;
+    return true;
+  }
+
+  readonly jumpToRow = (rowId: string, topOffset = 0): boolean => {
+    this.pendingRowJump = { rowId, topOffset };
+    this.suppressUnappliedDelta = false;
+    this.parkedExplicitly = true;
+    this.setFollowing(false);
+    const landed = this.resolvePendingRowJump();
+    this.refreshSnapshot(true);
+    return landed;
+  };
+
+  readonly clearPendingJump = (): void => {
+    this.pendingRowJump = null;
   };
 
   readonly getScrollElement = (): HTMLDivElement | null => this.scrollElement;

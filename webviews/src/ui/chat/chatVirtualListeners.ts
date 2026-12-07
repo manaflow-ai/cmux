@@ -42,7 +42,9 @@ export function attachViewportListeners(node: HTMLDivElement, callbacks: Viewpor
     }
   };
 
-  const onPointerDown = () => {
+  const onPointerDown = (event: PointerEvent) => {
+    // Interactions on the timeline scrubber overlay must not arm the transcript's pointer-hold freeze.
+    if (event.target instanceof Element && event.target.closest(".acpmux-minimap")) return;
     clearPointerHoldTimer();
     pointerDown = true;
     if (!pointerHoldActive) {

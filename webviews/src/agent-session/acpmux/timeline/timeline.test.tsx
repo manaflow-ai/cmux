@@ -1,12 +1,25 @@
 // Tests for the clean, pretext-free chat timeline primitives, data stores, spacing, and keyboard navigation.
 import { describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
+import { ChatVirtualStore } from "../../../ui/chat/chatVirtualStore";
 import type { AcpmuxRow } from "../model";
+import { PromptHeads } from "../promptHeads";
 import { LiveTailStore } from "./liveTailStore";
 import { buildPageIndex, chatHistoryQueryKey, commitSettledRowsToCache } from "./useChatHistory";
 import { EMPTY_ROW_SELECTION, selectedRowsCopyText, stepRowSelection } from "./rowNavigation";
 import { estimateRowHeight, isScrollAnchorRow, rowGapKind } from "./rowSpacing";
-import { buildMinimapModel, buildMinimapSlots, jumpToVirtualTurn } from "./timelineMinimapHelpers";
+import {
+  INITIAL_MINIMAP_PHASE,
+  buildMinimapModel,
+  buildMinimapSlots,
+  computeRailSlotCount,
+  jumpToVirtualTurn,
+  minimapPhaseReducer,
+  slotIndexForTurn,
+  turnIndexForSlot,
+  visibleSlotBand,
+} from "./timelineMinimapHelpers";
+import { commitMinimapJump, deriveMinimapCardState } from "./timelineMinimapActions";
 import { createMockChatTransport, type RowPage } from "./transport";
 import { createLocalAcpmuxTransport } from "./localAcpmuxTransport";
 
@@ -197,7 +210,7 @@ describe("ChatSessionTransport implementations", () => {
 });
 
 describe("TimelineMinimap pretext-free helpers", () => {
-  test("builds entries, windowed slots, and virtualizer jumps from rows without pretext", () => {
+  test("builds 1:1 slots for short chats, proportional 0%..100% slots for 1,161-turn chats, and keeps card visible during scrub", () => {
     const rows = [
       row("user-1", "user", "First prompt"),
       row("asst-2", "assistant", "First answer"),
@@ -208,25 +221,276 @@ describe("TimelineMinimap pretext-free helpers", () => {
     expect(model.entries.length).toBe(2);
     const slots = buildMinimapSlots({
       entries: model.entries,
-      ranges: [[0, 2]],
-      band: { first: 0, last: 1, lit: 1, end: 1 },
-      activeIndex: 0,
+      slotCount: 2,
+      band: { firstSlot: 1, lastSlot: 1 },
+      activeSlotIndex: 0,
     });
     expect(slots.length).toBe(2);
-    expect(slots[0]?.kind === "tick" && slots[0].tone).toBe("active");
-    expect(slots[1]?.kind === "tick" && slots[1].tone).toBe("current");
+    expect(slots[0]?.tone).toBe("active");
+    expect(slots[0]?.scaleX).toBe(1);
+    expect(slots[1]?.tone).toBe("current");
 
-    const jumpedOffsets: number[] = [];
+    // Proportional full-thread mapping on a 1,161-turn conversation fits strictly inside 48 slots:
+    // slot 0 == Turn 1 (0%), slot 47 == Turn 1,161 (100%), with monotonic inverse mapping.
+    const slotCount = computeRailSlotCount(1161, 480);
+    expect(slotCount).toBe(48);
+    expect(turnIndexForSlot(0, slotCount, 1161)).toBe(0);
+    expect(turnIndexForSlot(slotCount - 1, slotCount, 1161)).toBe(1160);
+    expect(slotIndexForTurn(0, slotCount, 1161)).toBe(0);
+    expect(slotIndexForTurn(580, slotCount, 1161)).toBe(24);
+    expect(slotIndexForTurn(1160, slotCount, 1161)).toBe(47);
+
+    // Phase state machine keeps the card and active tick synchronized through hover -> scrub -> release.
+    let phase = INITIAL_MINIMAP_PHASE;
+    phase = minimapPhaseReducer(phase, { type: "hover", turnIndex: 0 });
+    expect(phase).toEqual({ kind: "hover", turnIndex: 0 });
+    phase = minimapPhaseReducer(phase, { type: "scrubStart", turnIndex: 1 });
+    expect(phase).toEqual({ kind: "scrub", turnIndex: 1 });
+    // Browser focus fired on tick button during pointerdown must never knock the scrubber out of scrub phase.
+    expect(minimapPhaseReducer(phase, { type: "focus", turnIndex: 1 })).toEqual({ kind: "scrub", turnIndex: 1 });
+    const scrubCard = deriveMinimapCardState({
+      entries: model.entries,
+      phase,
+      slotCount: 2,
+      previews: {},
+      boxTop: 200,
+      foot: 700,
+      viewportHeight: 800,
+    });
+    expect(scrubCard.visibleCard?.scrubbing).toBe(true);
+    expect(scrubCard.activeSlotIndex).toBe(1);
+    expect(scrubCard.cardCenter).toBe(215);
+    expect(scrubCard.positionLabel).toBe("2 / 2");
+
+    // Releasing outside the rail returns cleanly to idle; releasing inside transitions smoothly to hover.
+    expect(minimapPhaseReducer(phase, { type: "scrubEnd", insideRail: false, turnIndex: 1 })).toEqual({ kind: "idle" });
+    expect(minimapPhaseReducer(phase, { type: "scrubEnd", insideRail: true, turnIndex: 1 })).toEqual({
+      kind: "hover",
+      turnIndex: 1,
+    });
+
+    // Visible slot band operates directly in virtualizer scroll coordinates (including paddingStart).
+    const band = visibleSlotBand({
+      entries: model.entries,
+      virtualizer: {
+        getItemStart: (idx) => (idx === 0 ? 60 : idx === 2 ? 420 : 0),
+        getItemEnd: (idx) => (idx === 0 ? 120 : idx === 2 ? 480 : 10),
+      } as never,
+      rowCount: rows.length,
+      scrollOffset: 300,
+      viewportHeight: 300,
+      topInset: 0,
+      foot: 300,
+      slotCount: 2,
+    });
+    expect(band).toEqual({ firstSlot: 1, lastSlot: 1 });
+
+    // Immediate jump routes through virtualizer.jumpToRow with topInset + LANDING_OFFSET.
+    const jumpedRows: Array<{ id: string; topOffset: number | undefined }> = [];
+    const loadedSeqs: number[] = [];
     jumpToVirtualTurn({
       virtualizer: {
-        getItemStart: (idx) => (idx === 2 ? 420 : undefined),
-        scrollToOffset: (offset) => jumpedOffsets.push(offset),
+        jumpToRow: (id, topOffset) => {
+          jumpedRows.push({ id, topOffset });
+          return true;
+        },
+        getItemStart: () => 420,
+        scrollToOffset: () => {},
         scrollToIndex: () => {},
       } as never,
       turn: model.entries.at(1)!,
       topInset: 20,
     });
-    expect(jumpedOffsets.length).toBe(1);
-    expect(jumpedOffsets[0]).toBeLessThan(420);
+    expect(jumpedRows).toEqual([{ id: "user-3", topOffset: 55 }]);
+
+    // Unloaded jumps defer remote loadThrough until allowRemoteLoad (pointerup / click), never mid-drag.
+    const unloaded = buildMinimapModel({
+      rows: [row("user-50", "user", "Latest")],
+      sessionId: "s-unloaded",
+      show: "prompts",
+      earlier: PromptHeads.of([{ seq: 10, at: 1000, text: "Earlier turn", reply: "Earlier reply" }]),
+    });
+    commitMinimapJump({
+      turnIndex: 0,
+      entries: unloaded.entries,
+      virtualizer: {
+        jumpToRow: (id, topOffset) => {
+          jumpedRows.push({ id, topOffset });
+          return false;
+        },
+      } as never,
+      topInset: 0,
+      warmIndexOnce: () => {},
+      loadThrough: async (seq) => {
+        loadedSeqs.push(seq);
+        return true;
+      },
+      allowRemoteLoad: false,
+    });
+    expect(loadedSeqs).toEqual([]);
+    commitMinimapJump({
+      turnIndex: 0,
+      entries: unloaded.entries,
+      virtualizer: {
+        jumpToRow: (id, topOffset) => {
+          jumpedRows.push({ id, topOffset });
+          return false;
+        },
+      } as never,
+      topInset: 0,
+      warmIndexOnce: () => {},
+      loadThrough: async (seq) => {
+        loadedSeqs.push(seq);
+        return true;
+      },
+      allowRemoteLoad: true,
+    });
+    expect(loadedSeqs).toEqual([10]);
+  });
+
+  test("ChatVirtualStore.jumpToRow unfollows, lands immediately on loaded rows, and resolves deferred jumps atomically after loadThrough", () => {
+    let rows = [row("user-100", "user", "Latest prompt"), row("asst-101", "assistant", "Latest reply")];
+    let scrollTop = 0;
+    const fakeEl = {
+      get scrollTop() {
+        return scrollTop;
+      },
+      set scrollTop(v: number) {
+        scrollTop = Math.max(0, Math.min(v, fakeEl.scrollHeight - fakeEl.clientHeight));
+      },
+      clientHeight: 400,
+      clientWidth: 800,
+      scrollHeight: 400,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getBoundingClientRect: () => ({ width: 800, height: 400, top: 0, left: 0, right: 800, bottom: 400 }),
+      ownerDocument: {
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        defaultView: undefined,
+      },
+    } as unknown as HTMLDivElement;
+
+    const makeOpts = (list: AcpmuxRow[]) => ({
+      count: list.length,
+      items: list,
+      getItemKey: (i: number) => list[i]?.id ?? i,
+      estimateSize: () => 200,
+      getIndexById: (id: string) => list.findIndex((r) => r.id === id),
+      paddingStart: 16,
+      paddingEnd: 16,
+    });
+
+    const store = new ChatVirtualStore(makeOpts(rows));
+    const detach = store.attach(fakeEl);
+    expect(store.getSnapshot().isFollowing).toBe(true);
+
+    // Jump to an unloaded row (simulating click on Turn 1 of a 1,161-turn thread before loadThrough resolves).
+    expect(store.jumpToRow("user-1", 55)).toBe(false);
+    expect(store.getSnapshot().isFollowing).toBe(false);
+
+    // Simulate loadThrough replacing/prepending older rows and React committing the expanded spacer height.
+    rows = [
+      row("user-0", "user", "Turn 0"),
+      row("user-1", "user", "Turn 1"),
+      row("asst-1", "assistant", "Reply 1"),
+      row("user-2", "user", "Turn 2"),
+      row("asst-2", "assistant", "Reply 2"),
+      row("user-100", "user", "Latest prompt"),
+      row("asst-101", "assistant", "Latest reply"),
+    ];
+    store.updateOptions(makeOpts(rows));
+    (fakeEl as { scrollHeight: number }).scrollHeight = store.getSnapshot().totalSize;
+    store.syncScrollAfterCommit(store.getSnapshot().totalSize);
+
+    // user-1 is at index 1 => start = 16 + 200 = 216; desired = 216 - 55 = 161.
+    expect(store.getSnapshot().isFollowing).toBe(false);
+    expect(scrollTop).toBe(161);
+
+    // Explicit scrollToOffset also leaves follow mode and never snaps back to bottom on subsequent commit.
+    store.scrollToEnd();
+    expect(store.getSnapshot().isFollowing).toBe(true);
+    store.scrollToOffset(100);
+    expect(store.getSnapshot().isFollowing).toBe(false);
+    store.syncScrollAfterCommit(store.getSnapshot().totalSize);
+    expect(scrollTop).toBe(100);
+
+    if (typeof detach === "function") detach();
+  });
+
+  test("ChatVirtualStore keeps jumped turn pixel-locked when same-day loadOlder removes its leading date divider", () => {
+    let rows: AcpmuxRow[] = [row("user-999", "user", "Tail prompt"), row("asst-1000", "assistant", "Tail reply")];
+    let scrollTop = 0;
+    const listeners = new Map<string, Set<() => void>>();
+    const fakeEl = {
+      get scrollTop() {
+        return scrollTop;
+      },
+      set scrollTop(v: number) {
+        scrollTop = Math.max(0, Math.min(v, Math.max(0, fakeEl.scrollHeight - fakeEl.clientHeight)));
+      },
+      clientHeight: 400,
+      clientWidth: 800,
+      scrollHeight: 432,
+      addEventListener: (type: string, fn: () => void) => {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(fn);
+      },
+      removeEventListener: (type: string, fn: () => void) => listeners.get(type)?.delete(fn),
+      getBoundingClientRect: () => ({ width: 800, height: 400, top: 0, left: 0, right: 800, bottom: 400 }),
+      ownerDocument: {
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        defaultView: undefined,
+      },
+    } as unknown as HTMLDivElement;
+
+    const makeOpts = (list: AcpmuxRow[]) => ({
+      count: list.length,
+      items: list,
+      getItemKey: (i: number) => list[i]?.id ?? i,
+      estimateSize: (i: number) => (list[i]?.kind === "date" ? 60 : 200),
+      getIndexById: (id: string) => list.findIndex((r) => r.id === id),
+      isStableAnchorIndex: (i: number) => list[i]?.kind !== "date",
+      paddingStart: 16,
+      paddingEnd: 16,
+    });
+
+    const store = new ChatVirtualStore(makeOpts(rows));
+    const detach = store.attach(fakeEl);
+
+    // Jump to unloaded turn user-626; jumpWindow replaces rows with leading ephemeral date-user-626 divider.
+    expect(store.jumpToRow("user-626", 55)).toBe(false);
+    rows = [
+      row("date-user-626", "date", "Saturday"),
+      row("user-626", "user", "Turn 626"),
+      row("asst-626", "assistant", "Answer 626"),
+      row("user-627", "user", "Turn 627"),
+      row("asst-627", "assistant", "Answer 627"),
+    ];
+    store.updateOptions(makeOpts(rows));
+    (fakeEl as { scrollHeight: number }).scrollHeight = store.getSnapshot().totalSize;
+    store.syncScrollAfterCommit(store.getSnapshot().totalSize);
+    // date-user-626 is [16..76], user-626 starts at 76 => desired = 76 - 55 = 21.
+    expect(scrollTop).toBe(21);
+
+    // Async browser scroll event fires at scrollTop=21 (inside date-user-626); must NOT overwrite stable user-626 anchor.
+    for (const fn of listeners.get("scroll") ?? []) fn();
+
+    // Same-day loadOlder prepends 20 older rows above user-626 and replaces date-user-626 with date-user-606!
+    const older: AcpmuxRow[] = [row("date-user-606", "date", "Saturday")];
+    for (let i = 606; i < 626; i += 1) older.push(row(`user-${i}`, "user", `Turn ${i}`));
+    rows = [...older, ...rows.slice(1)];
+    store.updateOptions(makeOpts(rows));
+    (fakeEl as { scrollHeight: number }).scrollHeight = store.getSnapshot().totalSize;
+    store.syncScrollAfterCommit(store.getSnapshot().totalSize);
+
+    // user-626 shifted by +20 * 200 = +4000px (start = 76 + 4000 = 4076); scrollTop must stay locked at 4076 - 55 = 4021!
+    expect(scrollTop).toBe(4021);
+    if (typeof detach === "function") detach();
   });
 });

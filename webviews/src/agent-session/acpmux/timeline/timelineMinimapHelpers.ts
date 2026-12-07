@@ -1,5 +1,7 @@
-// Pure geometry, turn-index, and placement helpers for the pretext-free TimelineMinimap rail.
-// Reads row offsets directly from @tanstack/virtual-core — zero pretext, zero PlacedLayout.
+// Pure geometry, full-thread proportional slot mapping, and phase reducer for TimelineMinimap.
+// Single source of truth: every tick's tone, fisheye scale, and card position derive from one
+// MinimapPhase enum and live @tanstack/virtual-core scroll coordinates — zero pretext, zero
+// nested scroll container, zero listOrigin WeakMap, zero ZipperWave imperative DOM overrides.
 import { experimentArm } from "../../../experiments/experiment";
 import type { ChatVirtualizerHandle } from "../../../ui/chat/useChatVirtualizer";
 import type { ChatDisplay } from "../chatDisplay";
@@ -23,14 +25,13 @@ import {
   type MinimapTurn,
   type MinimapTurns,
   type ReplyBlock,
-  type RowTops,
-  type TurnBand,
 } from "../threadMinimap/model";
 import { seededPromptCount } from "../threadMinimap/railCountSeed";
 import { RailRows, turnRows } from "../threadMinimap/railRows";
 import type { RailShow } from "../threadMinimap/railShow";
 import type { RailSide } from "../threadMinimap/railSide";
-import { ZipperWave } from "../threadMinimap/hoverWave";
+
+export const MAX_RAIL_SLOTS = 48;
 
 export type MinimapModelResult = {
   snapshot: MinimapTurns;
@@ -38,9 +39,6 @@ export type MinimapModelResult = {
   loadedTurns: readonly MinimapTurn[];
   loadedTicks: MinimapTurns["ticks"];
 };
-
-const PREVIOUS_SNAPSHOT_LIMIT = 8;
-const previousBySession = new Map<string, MinimapTurns>();
 
 export function buildMinimapModel(args: {
   rows: readonly AcpmuxRow[];
@@ -51,24 +49,16 @@ export function buildMinimapModel(args: {
   show: RailShow;
 }): MinimapModelResult {
   const { rows, sessionId, earlier, later, promptCount, show } = args;
-  const cacheKey = sessionId || "__default__";
-  const previous = previousBySession.get(cacheKey);
   const seeded = seededPromptCount(sessionId || undefined, promptCount);
   const snapshot = minimapTurns(
     rows,
     sessionId,
-    previous,
+    undefined,
     undefined,
     earlier ?? PromptHeads.EMPTY,
     seeded ?? 0,
     later ?? PromptHeads.EMPTY,
   );
-  previousBySession.delete(cacheKey);
-  previousBySession.set(cacheKey, snapshot);
-  if (previousBySession.size > PREVIOUS_SNAPSHOT_LIMIT) {
-    const oldest = previousBySession.keys().next().value;
-    if (oldest !== undefined) previousBySession.delete(oldest);
-  }
   const keepHistory = keepsIndexed(show);
   const personsEarlier = PromptHeads.persons(snapshot.earlier ?? PromptHeads.EMPTY);
   const personsLater = PromptHeads.persons(snapshot.later ?? PromptHeads.EMPTY);
@@ -76,25 +66,24 @@ export function buildMinimapModel(args: {
   const keptEarlier = keepHistory ? personsEarlier : PromptHeads.EMPTY;
   const keptLater = keepHistory ? personsLater : PromptHeads.EMPTY;
   const pendingCount = show === "prompts" ? (snapshot.pendingCount ?? 0) : 0;
-  // Fall back to all loaded turns when a chat has only non-user/agent prompts so automated/Chief threads remain scrubbable.
+  // Fall back consistently to all turns when loaded turns contain only non-person/agent prompts
+  // so automated or Chief threads stay scrubbable without flipping when the prompt index resolves.
   const hasPersonEntries =
-    filtered.turns.length > 0 || keptEarlier.length > 0 || keptLater.length > 0 || pendingCount > 0;
+    filtered.turns.length > 0 ||
+    keptEarlier.length > 0 ||
+    keptLater.length > 0 ||
+    (snapshot.turns.length === 0 && pendingCount > 0);
   const activeTurns = hasPersonEntries || show !== "prompts" ? filtered.turns : snapshot.turns;
   const activeEarlier = hasPersonEntries || show !== "prompts" ? keptEarlier : (snapshot.earlier ?? PromptHeads.EMPTY);
   const activeLater = hasPersonEntries || show !== "prompts" ? keptLater : (snapshot.later ?? PromptHeads.EMPTY);
-  const entries = turnRows(activeTurns, pendingCount, sessionId, activeEarlier, activeLater);
+  const activePending = hasPersonEntries || show !== "prompts" ? pendingCount : Math.max(0, pendingCount);
+  const entries = turnRows(activeTurns, activePending, sessionId, activeEarlier, activeLater);
   return {
     snapshot,
     entries,
     loadedTurns: snapshot.turns,
     loadedTicks: snapshot.ticks,
   };
-}
-
-export function buildVirtualRowTops(virtualizer: ChatVirtualizerHandle, count: number): RowTops {
-  const tops: RowTops = (index) => (index >= 0 && index < count ? virtualizer.getItemStart(index) : undefined);
-  tops.end = (index) => (index >= 0 && index < count ? virtualizer.getItemEnd(index) : undefined);
-  return tops;
 }
 
 export function resolveMinimapPlacement(args: {
@@ -115,145 +104,200 @@ export function turnSeqFromId(id: string): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
-export function rowIndexAtClientY(listNode: HTMLElement | null, count: number, clientY: number): number | undefined {
-  if (!listNode || count <= 0) return undefined;
-  const rect = listNode.getBoundingClientRect();
-  const raw = Math.floor((clientY - rect.top + listNode.scrollTop) / ROW_PITCH);
-  return Math.max(0, Math.min(count - 1, raw));
+/** Number of visual tick slots rendered on screen (1:1 up to 48 turns, proportional 0%..100% beyond). */
+export function computeRailSlotCount(count: number, maxHeight: number): number {
+  if (count <= 0 || maxHeight < ROW_PITCH) return 0;
+  const maxSlots = Math.max(1, Math.min(MAX_RAIL_SLOTS, Math.floor(maxHeight / ROW_PITCH)));
+  return Math.min(count, maxSlots);
+}
+
+/** Representative turn index [0 .. count-1] for visual slot [0 .. slotCount-1]. */
+export function turnIndexForSlot(slot: number, slotCount: number, count: number): number {
+  if (count <= 1 || slotCount <= 1) return 0;
+  const clamped = Math.max(0, Math.min(slotCount - 1, slot));
+  if (count <= slotCount) return clamped;
+  return Math.round((clamped / (slotCount - 1)) * (count - 1));
+}
+
+/** Visual slot [0 .. slotCount-1] corresponding to any turn index [0 .. count-1]. */
+export function slotIndexForTurn(turnIndex: number, slotCount: number, count: number): number {
+  if (count <= 1 || slotCount <= 1) return 0;
+  const clamped = Math.max(0, Math.min(count - 1, turnIndex));
+  if (count <= slotCount) return clamped;
+  return Math.round((clamped / (count - 1)) * (slotCount - 1));
+}
+
+/** Maps a pointer's clientY against the rail's live DOMRect to a turn index across the full thread. */
+export function turnIndexAtClientY(railNode: HTMLElement | null, count: number, clientY: number): number | undefined {
+  if (!railNode || count <= 0) return undefined;
+  const rect = railNode.getBoundingClientRect();
+  if (rect.height <= 0) return undefined;
+  if (count === 1) return 0;
+  const y = Math.max(0, Math.min(rect.height, clientY - rect.top));
+  if (Math.abs(rect.height - count * ROW_PITCH) < 1) {
+    return Math.max(0, Math.min(count - 1, Math.floor(y / ROW_PITCH)));
+  }
+  const ratio = Math.max(0, Math.min(1, y / rect.height));
+  return Math.round(ratio * (count - 1));
 }
 
 export function isRelatedTargetInside(container: HTMLElement | null, relatedTarget: EventTarget | null): boolean {
   return container !== null && relatedTarget instanceof Node && container.contains(relatedTarget);
 }
 
-export class MinimapController {
-  private indexAskedSession: string | undefined;
-  private pendingJump: { sessionId: string; id: string } | undefined;
-  private wave: ZipperWave | undefined;
-
-  shouldAskIndex(sessionId: string): boolean {
-    if (this.indexAskedSession === sessionId) return false;
-    this.indexAskedSession = sessionId;
-    return true;
-  }
-
-  setPendingJump(sessionId: string, id: string): void {
-    this.pendingJump = { sessionId, id };
-  }
-
-  clearPendingJump(): void {
-    this.pendingJump = undefined;
-  }
-
-  getPendingJump(sessionId: string): string | undefined {
-    return this.pendingJump?.sessionId === sessionId ? this.pendingJump.id : undefined;
-  }
-
-  aimWave(rail: () => HTMLElement | null, list: () => HTMLElement | null, rows: () => number, clientY: number): void {
-    this.wave ??= new ZipperWave(rail, list, rows, ROW_PITCH);
-    this.wave.aim(clientY);
-  }
-
-  releaseWave(): void {
-    this.wave?.release();
-  }
-
-  leaveWave(): void {
-    this.wave?.leave();
-  }
-
-  dispose(): void {
-    this.wave?.leave();
-    this.wave = undefined;
-  }
+export function isPointInsideElement(node: HTMLElement | null, clientX: number, clientY: number): boolean {
+  if (!node) return false;
+  const rect = node.getBoundingClientRect();
+  return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
 }
 
-export type MinimapSlot =
-  | { readonly kind: "gap"; readonly key: string; readonly height: number }
-  | {
-      readonly kind: "tick";
-      readonly key: string;
-      readonly index: number;
-      readonly turn: MinimapTurn;
-      readonly tone: "active" | "current" | "rest";
-      readonly scaleX: number;
-      readonly lengthPx: number;
-    };
+export type SlotBand = Readonly<{
+  firstSlot: number;
+  lastSlot: number;
+}>;
+
+/** Computes which rail slots correspond to currently visible turns directly in virtualizer scroll coordinates. */
+export function visibleSlotBand(args: {
+  entries: RailRows<MinimapTurn>;
+  virtualizer: ChatVirtualizerHandle;
+  rowCount: number;
+  scrollOffset: number;
+  viewportHeight: number;
+  topInset: number;
+  foot: number;
+  slotCount: number;
+}): SlotBand {
+  const { entries, virtualizer, rowCount, scrollOffset, viewportHeight, topInset, foot, slotCount } = args;
+  const count = entries.length;
+  if (count <= 0 || slotCount <= 0 || viewportHeight <= 0 || entries.heldStart >= count) {
+    return { firstSlot: 0, lastSlot: -1 };
+  }
+  const viewTop = scrollOffset + topInset;
+  const viewBottom = scrollOffset + Math.max(topInset, foot || viewportHeight);
+  let firstVisibleTurn = -1;
+  let lastVisibleTurn = -1;
+  let activeTurnAbove = -1;
+  for (let i = entries.heldStart; i < entries.laterStart; i += 1) {
+    const turn = entries.at(i);
+    if (!turn || turn.index < 0 || turn.index >= rowCount) continue;
+    const start = virtualizer.getItemStart(turn.index);
+    if (start === undefined) continue;
+    const end = virtualizer.getItemEnd(turn.index) ?? start + 1;
+    if (start <= viewTop + LANDING_OFFSET) activeTurnAbove = i;
+    if (end > viewTop && start < viewBottom) {
+      if (firstVisibleTurn < 0) firstVisibleTurn = i;
+      lastVisibleTurn = i;
+    }
+  }
+  if (firstVisibleTurn < 0) {
+    const fallback = activeTurnAbove >= 0 ? activeTurnAbove : entries.heldStart;
+    const slot = slotIndexForTurn(fallback, slotCount, count);
+    return { firstSlot: slot, lastSlot: slot };
+  }
+  return {
+    firstSlot: slotIndexForTurn(firstVisibleTurn, slotCount, count),
+    lastSlot: slotIndexForTurn(lastVisibleTurn, slotCount, count),
+  };
+}
+
+export type MinimapSlot = Readonly<{
+  key: string;
+  slotIndex: number;
+  turnIndex: number;
+  turn: MinimapTurn;
+  tone: "active" | "current" | "rest";
+  scaleX: number;
+  lengthPx: number;
+  bookmarked: boolean;
+}>;
 
 export function buildMinimapSlots(args: {
   entries: RailRows<MinimapTurn>;
-  ranges: ReadonlyArray<readonly [number, number]>;
-  band: TurnBand;
-  activeIndex: number | undefined;
+  slotCount: number;
+  band: SlotBand;
+  activeSlotIndex: number | undefined;
+  isBookmarked?: (turn: MinimapTurn) => boolean;
 }): readonly MinimapSlot[] {
-  const { entries, ranges, band, activeIndex } = args;
+  const { entries, slotCount, band, activeSlotIndex, isBookmarked } = args;
   const count = entries.length;
+  if (count <= 0 || slotCount <= 0) return [];
   const slots: MinimapSlot[] = [];
-  let cursor = 0;
-  for (const [start, end] of ranges) {
-    if (start > cursor) {
-      slots.push({ kind: "gap", key: `sp-${cursor}`, height: (start - cursor) * ROW_PITCH });
+  for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
+    const turnIndex = turnIndexForSlot(slotIndex, slotCount, count);
+    const turn = entries.at(turnIndex);
+    if (!turn) continue;
+    const isCurrent = slotIndex >= band.firstSlot && slotIndex <= band.lastSlot;
+    const tone = slotIndex === activeSlotIndex ? "active" : isCurrent ? "current" : "rest";
+    const distance = activeSlotIndex !== undefined ? Math.abs(slotIndex - activeSlotIndex) : undefined;
+    const lengthPx = tickLength(tickProgress(distance));
+    let bookmarked = Boolean(isBookmarked?.(turn));
+    if (!bookmarked && isBookmarked && count > slotCount) {
+      const rangeStart = Math.floor((slotIndex / slotCount) * count);
+      const rangeEnd = Math.min(count, Math.ceil(((slotIndex + 1) / slotCount) * count));
+      for (let t = rangeStart; t < rangeEnd; t += 1) {
+        const candidate = entries.at(t);
+        if (candidate && isBookmarked(candidate)) {
+          bookmarked = true;
+          break;
+        }
+      }
     }
-    for (let idx = start; idx < end; idx += 1) {
-      const turn = entries.at(idx);
-      if (!turn) continue;
-      const isLit = idx >= band.lit && idx <= band.end;
-      const tone = idx === activeIndex ? "active" : isLit ? "current" : "rest";
-      const lengthPx = tickLength(tickProgress(activeIndex !== undefined ? Math.abs(idx - activeIndex) : undefined));
-      slots.push({
-        kind: "tick",
-        key: turn.key,
-        index: idx,
-        turn,
-        tone,
-        scaleX: lengthPx / TICK_BOX,
-        lengthPx,
-      });
-    }
-    cursor = end;
-  }
-  if (cursor < count) {
-    slots.push({ kind: "gap", key: `sp-tail-${cursor}`, height: (count - cursor) * ROW_PITCH });
+    slots.push({
+      key: count <= slotCount ? turn.key : `slot-${slotIndex}`,
+      slotIndex,
+      turnIndex,
+      turn,
+      tone,
+      scaleX: lengthPx / TICK_BOX,
+      lengthPx,
+      bookmarked,
+    });
   }
   return slots;
 }
 
-export type MinimapUiState = Readonly<{
-  hovered: number | undefined;
-  focused: number | undefined;
-  scrubbing: boolean;
-  listScrollTop: number;
-}>;
+export type MinimapPhase =
+  | { readonly kind: "idle" }
+  | { readonly kind: "hover"; readonly turnIndex: number }
+  | { readonly kind: "focus"; readonly turnIndex: number }
+  | { readonly kind: "scrub"; readonly turnIndex: number };
 
 export type MinimapUiAction =
-  | { type: "hover"; index: number | undefined }
-  | { type: "focus"; index: number }
-  | { type: "blur"; index: number }
-  | { type: "scrubStart"; index: number }
-  | { type: "scrubEnd" }
-  | { type: "scroll"; top: number };
+  | { readonly type: "hover"; readonly turnIndex: number }
+  | { readonly type: "leave" }
+  | { readonly type: "focus"; readonly turnIndex: number }
+  | { readonly type: "blur" }
+  | { readonly type: "scrubStart"; readonly turnIndex: number }
+  | { readonly type: "scrubMove"; readonly turnIndex: number }
+  | { readonly type: "scrubEnd"; readonly insideRail: boolean; readonly turnIndex: number };
 
-export const INITIAL_MINIMAP_UI: MinimapUiState = Object.freeze({
-  hovered: undefined,
-  focused: undefined,
-  scrubbing: false,
-  listScrollTop: 0,
-});
+export const INITIAL_MINIMAP_PHASE: MinimapPhase = Object.freeze({ kind: "idle" });
 
-export function minimapUiReducer(state: MinimapUiState, action: MinimapUiAction): MinimapUiState {
+export function minimapPhaseReducer(state: MinimapPhase, action: MinimapUiAction): MinimapPhase {
   switch (action.type) {
     case "hover":
-      return state.hovered === action.index ? state : { ...state, hovered: action.index };
+      if (state.kind === "scrub") return state;
+      return state.kind === "hover" && state.turnIndex === action.turnIndex
+        ? state
+        : { kind: "hover", turnIndex: action.turnIndex };
+    case "leave":
+      if (state.kind === "scrub" || state.kind === "idle") return state;
+      return INITIAL_MINIMAP_PHASE;
     case "focus":
-      return state.focused === action.index ? state : { ...state, focused: action.index };
+      if (state.kind === "scrub") return state;
+      return state.kind === "focus" && state.turnIndex === action.turnIndex
+        ? state
+        : { kind: "focus", turnIndex: action.turnIndex };
     case "blur":
-      return state.focused === action.index ? { ...state, focused: undefined } : state;
+      return state.kind === "focus" ? INITIAL_MINIMAP_PHASE : state;
     case "scrubStart":
-      return { ...state, scrubbing: true, hovered: action.index };
+      return { kind: "scrub", turnIndex: action.turnIndex };
+    case "scrubMove":
+      if (state.kind !== "scrub") return state;
+      return state.turnIndex === action.turnIndex ? state : { kind: "scrub", turnIndex: action.turnIndex };
     case "scrubEnd":
-      return state.scrubbing ? { ...state, scrubbing: false } : state;
-    case "scroll":
-      return state.listScrollTop === action.top ? state : { ...state, listScrollTop: action.top };
+      if (state.kind !== "scrub") return state;
+      return action.insideRail ? { kind: "hover", turnIndex: action.turnIndex } : INITIAL_MINIMAP_PHASE;
   }
 }
 
@@ -270,15 +314,19 @@ export function jumpToVirtualTurn(args: {
   virtualizer: ChatVirtualizerHandle;
   turn: MinimapTurn;
   topInset: number;
-}): void {
+}): boolean {
   const { virtualizer, turn, topInset } = args;
-  if (turn.index < 0) return;
+  if (turn.index < 0) return false;
+  if (typeof virtualizer.jumpToRow === "function") {
+    return virtualizer.jumpToRow(turn.id, topInset + LANDING_OFFSET);
+  }
   const start = virtualizer.getItemStart(turn.index);
   if (start !== undefined) {
     virtualizer.scrollToOffset(Math.max(0, start - topInset - LANDING_OFFSET));
-    return;
+    return true;
   }
   virtualizer.scrollToIndex(turn.index, { align: "start" });
+  return true;
 }
 
 export function shouldHideMinimap(args: {

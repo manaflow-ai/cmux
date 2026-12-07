@@ -30,11 +30,25 @@ export {
 export function captureViewportAnchor(
   el: HTMLDivElement | null,
   virtualizer: Virtualizer<HTMLDivElement, HTMLElement>,
+  isStableAnchorIndex?: (index: number) => boolean,
 ): ParkedAnchor | null {
   if (!el || el.clientHeight <= 0) return null;
   const scrollTop = el.scrollTop;
-  const item = virtualizer.getVirtualItemForOffset(scrollTop);
-  if (!item) return null;
+  const first = virtualizer.getVirtualItemForOffset(scrollTop);
+  if (!first) return null;
+  let item = first;
+  if (isStableAnchorIndex && !isStableAnchorIndex(first.index)) {
+    const viewBottom = scrollTop + el.clientHeight;
+    const cache = virtualizer.measurementsCache;
+    for (let i = first.index + 1; i < cache.length; i += 1) {
+      const candidate = cache[i]!;
+      if (candidate.start >= viewBottom) break;
+      if (isStableAnchorIndex(candidate.index)) {
+        item = candidate;
+        break;
+      }
+    }
+  }
   return {
     key: item.key,
     index: item.index,
@@ -128,13 +142,17 @@ export function reconcileParkedAnchorState(args: {
   virtualizer: Virtualizer<HTMLDivElement, HTMLElement>;
   lastKnownScrollTop: number;
   allowUnappliedDelta: boolean;
+  isStableAnchorIndex?: (index: number) => boolean;
 }): { anchor: ParkedAnchor | null; lastKnownScrollTop: number } {
-  const { el, anchor, isFollowing, virtualizer, lastKnownScrollTop, allowUnappliedDelta } = args;
+  const { el, anchor, isFollowing, virtualizer, lastKnownScrollTop, allowUnappliedDelta, isStableAnchorIndex } = args;
   if (!el || !anchor || isFollowing || el.clientHeight <= 0) return { anchor, lastKnownScrollTop };
   const resolved = resolveAnchoredScroll(el, anchor, virtualizer, lastKnownScrollTop, allowUnappliedDelta);
   if (!resolved) {
     const missing = !virtualizer.measurementsCache.some((item) => item.key === anchor.key);
-    return { anchor: missing ? captureViewportAnchor(el, virtualizer) : anchor, lastKnownScrollTop };
+    return {
+      anchor: missing ? captureViewportAnchor(el, virtualizer, isStableAnchorIndex) : anchor,
+      lastKnownScrollTop,
+    };
   }
   const { current, desired } = resolved;
   if (Math.abs(el.scrollTop - desired) > 0.5 || Math.abs((virtualizer.scrollOffset ?? 0) - desired) > 0.5) {
@@ -217,13 +235,14 @@ export function scrollChatElement(args: {
     const unappliedUserDelta = el.scrollTop - clampedLastKnown;
     target = Math.max(0, Math.min(maxScroll, offset + unappliedUserDelta + adj));
   }
-  if (writer && options.behavior !== "smooth") {
-    writer(el, target);
+  if (options.behavior !== "smooth") {
+    if (writer) writer(el, target);
+    else el.scrollTop = target;
     onSettled(el.scrollTop, true);
     return;
   }
   elementScroll(target, { behavior: options.behavior }, instance);
-  onSettled(el.scrollTop, options.behavior !== "smooth");
+  onSettled(el.scrollTop, false);
 }
 
 export function computeDomFollowTransition(args: {

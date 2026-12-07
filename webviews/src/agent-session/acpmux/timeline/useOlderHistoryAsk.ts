@@ -198,6 +198,7 @@ export function useOlderHistoryAsk({
     }
     const node = virtualizer.getScrollElement();
     if (!node || node.clientHeight <= 0 || rows.length === 0) return;
+    if (Math.abs(virtualizer.getSnapshot().totalSize - totalSize) > 0.5) return;
     const clientHeight = node.clientHeight;
     const contentHeight = Math.max(totalSize, node.scrollHeight);
     const fill = contentHeight <= clientHeight;

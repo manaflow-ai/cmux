@@ -3,16 +3,7 @@
 // MessageScrollerContent -> MessageScrollerItem + MessageScrollerButton),
 // backed solely by TanStack Virtual (@tanstack/virtual-core) so exactly ONE scroll writer
 // owns scrollTop, prepend anchoring, follow-on-append, and row measurement.
-import {
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  type CSSProperties,
-  type HTMLAttributes,
-  type ReactNode,
-  type Ref,
-} from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import { cx } from "../cx";
 import { MessageScrollerContext, useMessageScroller } from "./messageScrollerContext";
@@ -33,6 +24,8 @@ export type MessageScrollerProviderProps = {
   estimateSize: (index: number) => number;
   /** Optional index lookup by durable messageId for scrollToMessage(id). */
   getIndexById?: (messageId: string) => number;
+  /** Optional predicate distinguishing durable content rows from ephemeral boundary dividers. */
+  isStableAnchorIndex?: (index: number) => boolean;
   overscan?: number;
   paddingStart?: number;
   paddingEnd?: number;
@@ -56,12 +49,18 @@ function MessageScrollerOptionsSync({ store, options }: { store: ChatVirtualStor
   return null;
 }
 
+function MessageScrollerCommitSync({ store, totalSize }: { store: ChatVirtualStore; totalSize: number }) {
+  useChatVirtualCommitSync(store, totalSize);
+  return null;
+}
+
 export function MessageScrollerProvider({
   count,
   items,
   getItemKey,
   estimateSize,
   getIndexById,
+  isStableAnchorIndex,
   overscan,
   paddingStart,
   paddingEnd,
@@ -84,6 +83,8 @@ export function MessageScrollerProvider({
     items,
     getItemKey,
     estimateSize,
+    getIndexById,
+    isStableAnchorIndex,
     overscan,
     paddingStart,
     paddingEnd,
@@ -101,27 +102,25 @@ export function MessageScrollerProvider({
     initialOffsetInItem,
   };
   const { store, virtualizer } = useChatVirtualStore(storeOptions);
-  useChatVirtualCommitSync(store, virtualizer.snapshot.totalSize);
 
-  const contextValue = useMemo(() => {
-    const scrollToMessage = (messageId: string, options?: ScrollToIndexOptions): boolean => {
-      const idx = getIndexById ? getIndexById(messageId) : -1;
-      if (idx < 0) return false;
-      virtualizer.scrollToIndex(idx, { align: "center", ...options });
-      return true;
-    };
-    return {
-      virtualizer,
-      scrollToMessage,
-      scrollToEnd: virtualizer.scrollToEnd,
-      isAtEnd: virtualizer.snapshot.isAtEnd,
-      distanceFromEnd: virtualizer.snapshot.distanceFromEnd,
-    };
-  }, [virtualizer, getIndexById]);
+  const scrollToMessage = (messageId: string, options?: ScrollToIndexOptions): boolean => {
+    const idx = getIndexById ? getIndexById(messageId) : -1;
+    if (idx < 0) return false;
+    virtualizer.scrollToIndex(idx, { align: "center", ...options });
+    return true;
+  };
+  const contextValue = {
+    virtualizer,
+    scrollToMessage,
+    scrollToEnd: virtualizer.scrollToEnd,
+    isAtEnd: virtualizer.snapshot.isAtEnd,
+    distanceFromEnd: virtualizer.snapshot.distanceFromEnd,
+  };
 
   return (
     <MessageScrollerContext.Provider value={contextValue}>
       <MessageScrollerOptionsSync store={store} options={storeOptions} />
+      <MessageScrollerCommitSync store={store} totalSize={virtualizer.snapshot.totalSize} />
       {children}
     </MessageScrollerContext.Provider>
   );
@@ -225,18 +224,15 @@ export function MessageScrollerItem({
   const { measureElement, remeasureElement } = virtualizer;
   const itemNodeRef = useRef<HTMLElement | null>(null);
   const prevMeasureRef = useRef<{ key: string | number | undefined; index: number } | null>(null);
-  const attachItem = useCallback(
-    (node: HTMLElement | null) => {
-      itemNodeRef.current = node;
-      const cleanup = measureElement(node);
-      if (!node) return;
-      return () => {
-        if (itemNodeRef.current === node) itemNodeRef.current = null;
-        cleanup?.();
-      };
-    },
-    [measureElement],
-  );
+  const attachItem = (node: HTMLElement | null) => {
+    itemNodeRef.current = node;
+    const cleanup = measureElement(node);
+    if (!node) return;
+    return () => {
+      if (itemNodeRef.current === node) itemNodeRef.current = null;
+      cleanup?.();
+    };
+  };
 
   // Re-measure already-mounted rows synchronously before paint only when structural measureKey/index changes.
   // Streaming text growth is reported asynchronously by ResizeObserver with zero commit layout reads.

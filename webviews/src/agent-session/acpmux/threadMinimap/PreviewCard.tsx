@@ -144,6 +144,10 @@ export const PreviewCard = React.forwardRef<
     /// edge and the card opens to its left, so card.right == rail.left.
     side?: "left" | "right";
     bookmark?: PreviewBookmark;
+    /** Optional compact thread position label (e.g. "412 / 1,161") shown in the metadata row. */
+    positionLabel?: string;
+    /** True while the user is actively dragging/scrubbing the rail: keeps the card non-interactive and synchronously aligned. */
+    scrubbing?: boolean;
     onPointerEnter?(): void;
     onPointerLeave(event: React.PointerEvent<HTMLDivElement>): void;
     onFocus?(): void;
@@ -166,6 +170,8 @@ export const PreviewCard = React.forwardRef<
     railLeft = 0,
     side = "left",
     bookmark,
+    positionLabel,
+    scrubbing = false,
     onPointerEnter,
     onPointerLeave,
     onFocus,
@@ -335,7 +341,17 @@ export const PreviewCard = React.forwardRef<
     if (!node) return;
     // The reply by its words, not its array: the rail rebuilds its turns (every reply array) with
     // each page the transcript loads. It is the arm's few clamped lines, cheap to compare.
-    const now = [metadata?.failure, metadata?.failed, prompt, from, JSON.stringify(reply), row];
+    const now = [
+      metadata?.failure,
+      metadata?.failed,
+      prompt,
+      from,
+      JSON.stringify(reply),
+      row,
+      center,
+      x,
+      positionLabel,
+    ];
     const opening = placedFor.current.length === 0;
     if (!opening && now.every((value, index) => Object.is(value, placedFor.current[index]))) {
       placeSoon(false);
@@ -344,7 +360,7 @@ export const PreviewCard = React.forwardRef<
     // Another turn centers again on its row.
     placedFor.current = now;
     openTop.current = undefined;
-    if (!opening) {
+    if (!opening && !scrubbing) {
       placeSoon(true);
       return;
     }
@@ -463,7 +479,8 @@ export const PreviewCard = React.forwardRef<
       data-incoming={from !== undefined || undefined}
       data-pending={pending || undefined}
       data-arrived={arrived || undefined}
-      data-open={(open && canOpen) || undefined}
+      data-open={(open && canOpen && !scrubbing) || undefined}
+      data-scrubbing={scrubbing || undefined}
       aria-busy={pending || undefined}
       // Its transform is `place`'s, written before paint; on the right with no layer it is pinned to
       // the right edge (left: auto; right: 0) and `place` counts `x` in from there.
@@ -524,29 +541,36 @@ export const PreviewCard = React.forwardRef<
           )}
         </div>
       )}
-      {metadata && (
+      {(metadata || positionLabel) && (
         <div className="acpmux-minimap__metadata" aria-label={t("minimap.label")}>
-          <span className="acpmux-minimap__meta-token" data-meta="time">
-            {timeLabel(metadata.at)}
-          </span>
-          {metadata.durationMs !== undefined && (
+          {positionLabel && (
+            <span className="acpmux-minimap__meta-token" data-meta="position">
+              {positionLabel}
+            </span>
+          )}
+          {metadata && (
+            <span className="acpmux-minimap__meta-token" data-meta="time">
+              {timeLabel(metadata.at)}
+            </span>
+          )}
+          {metadata?.durationMs !== undefined && (
             <span className="acpmux-minimap__meta-token" data-meta="duration">
               {t("duration.s", { n: Math.max(0, Math.round(metadata.durationMs / 1000)) })}
             </span>
           )}
-          {metadata.toolCount !== undefined && metadata.toolCount > 0 && (
+          {metadata?.toolCount !== undefined && metadata.toolCount > 0 && (
             <span className="acpmux-minimap__meta-token" data-meta="tools">
               {metadata.toolCount === 1 ? t("toolRun.used.one") : t("toolRun.used.other", { n: metadata.toolCount })}
             </span>
           )}
-          {metadata.fileCount !== undefined && (
+          {metadata?.fileCount !== undefined && (
             <span className="acpmux-minimap__meta-token" data-meta="files">
               {metadata.fileCount === 1
                 ? t("toolRun.edited.one")
                 : t("toolRun.edited.other", { n: metadata.fileCount })}
             </span>
           )}
-          {metadata.links.map((href) => (
+          {metadata?.links.map((href) => (
             <a
               key={href}
               className="acpmux-minimap__meta-link"

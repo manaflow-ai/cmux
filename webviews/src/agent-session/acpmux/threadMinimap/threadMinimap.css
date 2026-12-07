@@ -403,6 +403,9 @@
   -webkit-font-smoothing: antialiased;
   cursor: default;
 }
+.acpmux-minimap__card[data-scrubbing] {
+  pointer-events: none;
+}
 /* The sender of another session's message, above its words: secondary text, one line. */
 .acpmux-minimap__from {
   overflow: hidden;

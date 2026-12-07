@@ -36,6 +36,7 @@ export type StoreLifecycleHost = {
   reconcileMountedMeasurements(): void;
   getItemStart(index: number): number | undefined;
   scrollToEnd(): void;
+  clearPendingJump(): void;
 };
 
 export function handleStoreViewportResize(
@@ -85,10 +86,11 @@ export function reconcileStoreDomScroll(host: StoreLifecycleHost): void {
     host.refreshSnapshot(true);
     return;
   }
+  const prevScrollTop = host.getLastKnownScrollTop();
   const scrollTop = el.scrollTop;
   const transition = computeDomFollowTransition({
     scrollTop,
-    lastKnownScrollTop: host.getLastKnownScrollTop(),
+    lastKnownScrollTop: prevScrollTop,
     totalSize: host.virtualizer.getTotalSize(),
     scrollHeight: el.scrollHeight,
     viewportHeight: el.clientHeight,
@@ -105,7 +107,7 @@ export function reconcileStoreDomScroll(host: StoreLifecycleHost): void {
   } else if (transition === "follow") {
     host.setDownwardInput(false);
     host.setFollowing(true);
-  } else if (!host.isFollowing()) {
+  } else if (!host.isFollowing() && (Math.abs(scrollTop - prevScrollTop) > 0.5 || !host.hasParkedAnchor())) {
     host.captureParkedAnchor();
   }
   host.refreshSnapshot(true);
@@ -125,9 +127,9 @@ export function syncStoreScrollAfterCommit(
       host.writeScrollDirect(latest);
       host.refreshSnapshot(true);
     }
-  } else if (totalChanged && !host.isFollowing()) {
+  } else if (!host.isFollowing()) {
     host.reconcileParkedAnchorAfterResize();
-    host.refreshSnapshot(true);
+    if (totalChanged) host.refreshSnapshot(true);
   }
 }
 
@@ -278,6 +280,7 @@ export function attachStoreViewportInput(host: StoreLifecycleHost, node: HTMLDiv
         }
         return;
       }
+      host.clearPendingJump();
       host.setDownwardInput(false);
       const opts = host.getOptions();
       opts.onUserInput?.();
@@ -289,6 +292,7 @@ export function attachStoreViewportInput(host: StoreLifecycleHost, node: HTMLDiv
       host.refreshSnapshot(true);
     },
     onWheelDown: () => {
+      host.clearPendingJump();
       host.momentum.clear();
       host.setDownwardInput(true);
       host.getOptions().onUserInput?.();

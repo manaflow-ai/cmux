@@ -18,7 +18,7 @@ import { retryTargetIn } from "../conversation/turns";
 import { useRowRepositories } from "../conversation/useRowRepositories";
 import { useStreamAppendDeclaration } from "../devMotionAudit";
 import { useT } from "../i18n";
-import { finalFooterId, REST_GAP, rowFrameKey, type AcpmuxRow } from "../model";
+import { finalFooterId, REST_GAP, rowFrameKey, SINCE_DIVIDER, type AcpmuxRow } from "../model";
 import { acpmuxPerf } from "../perf";
 import { useCountedRender } from "../perfRender";
 import { defaultRegistry, readOnlyRegistry } from "../rows/registry";
@@ -343,6 +343,7 @@ export function ChatTimeline(props: ChatTimelineProps) {
   };
   const estimateSize = (index: number) => estimateRowHeight(rows[index]);
   const getIndexById = (id: string) => rowIndexById.get(id) ?? -1;
+  const isStableAnchorIndex = (index: number) => rows[index]?.kind !== "date" && rows[index]?.kind !== SINCE_DIVIDER;
   const noteUserInput = () => {
     userInputSeqRef.current += 1;
     noteReaderScroll();
@@ -363,6 +364,7 @@ export function ChatTimeline(props: ChatTimelineProps) {
       getItemKey={getItemKey}
       estimateSize={estimateSize}
       getIndexById={getIndexById}
+      isStableAnchorIndex={isStableAnchorIndex}
       overscan={8}
       paddingStart={(props.topInset ?? 0) + THREAD_TOP_PADDING + olderTopReserve}
       paddingEnd={dockSpace + REST_GAP}
