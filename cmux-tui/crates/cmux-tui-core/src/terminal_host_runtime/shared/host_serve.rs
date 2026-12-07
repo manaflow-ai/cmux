@@ -386,9 +386,12 @@ pub(crate) fn serve_client_with_snapshot_timeout(
                 Ok(boundary) => (boundary, None),
                 Err(gap) => (host.smart.applied_cursor.load(Ordering::Acquire), Some(gap)),
             };
-            // The next owner's mirror now receives every published byte:
-            // let a reader held for it publish again.
-            if tap.room.is_some() {
+            // The next owner's mirror (the owner token's smart admin
+            // connection with clipboard reads) now receives every published
+            // byte: let a reader held for it publish again.
+            if hello.role == ClientRole::Admin
+                && granted_rights.contains(CapabilityRights::CLIPBOARD_READ)
+            {
                 host.smart.successor_hold.release();
             }
             subscribed
