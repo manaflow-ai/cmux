@@ -3,7 +3,7 @@ import CmuxNextActions
 
 extension CloudTeamFeature {
     /// A Team row's right-click menu: Follow or Unfollow, Reassign To (the team's other members),
-    /// Copy Link and Archive or Restore. Every row is the registry's row of its `cloud.team.*`
+    /// Copy Chat Link or Copy Workspace Link (by the row's kind) and Archive or Restore. Every row is the registry's row of its `cloud.team.*`
     /// action on that session, so the menu, the palette and `cmux cloud …` run the same handler.
     func makeRowMenu(_ row: CloudTeamSession, members: [CloudTeamMember]) -> NSMenu? {
         guard let registry else { return nil }
@@ -32,7 +32,7 @@ extension CloudTeamFeature {
             menu.addItem(reassign)
         }
         // No default shortcut: Cmd-Shift-C is the browser's Copy URL.
-        if let copy = item("cloud.team.copyLink", CloudTeamStrings.copyLink) { menu.addItem(copy) }
+        if let copy = item("cloud.team.copyLink", CloudTeamStrings.copyLink(row.kind)) { menu.addItem(copy) }
         if row.canArchive, let archive = item("cloud.team.archive", row.archived ? CloudTeamStrings.restore : CloudTeamStrings.archive,
                                               ["archived": .bool(!row.archived)]) {
             menu.addItem(.separator())
