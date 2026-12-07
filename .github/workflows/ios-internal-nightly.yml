@@ -351,7 +351,9 @@ jobs:
         id: stamp
         run: python3 scripts/ci/ios_internal_builder.py stamp --project-yml cmux-next-ios/project.yml
 
-      - name: Archive
+      # The name carries the receipt CI timing reads (warm, seeded or cold):
+      # seeded when Xcode's compilation cache is on (CMUX_MOBILE_COMPILATION_CACHE below), cold when it is off.
+      - name: Archive (${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && 'cold, no compilation cache' || 'seeded from the Xcode compilation cache' }})
         working-directory: ${{ steps.kept.outputs.directory || steps.source.outputs.remote }}
         # 6-8 min on Blacksmith (runs 45871646299, 45866160671); fleet Macs sat 66-70+ min here and held every
         # later dispatch. testflight-build.sh bounds its xcframework build at 20 min; this bounds the rest

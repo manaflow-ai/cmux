@@ -3,25 +3,17 @@ import Testing
 @testable import CmuxNextAgentPane
 
 @MainActor @Suite struct AgentForkMenuTests {
-    @Test func rightClickForksImmediatelyAndOffersAllDestinationsSeparately() throws {
+    @Test func rightClickForksImmediatelyWithoutForkToSubmenu() throws {
         var forked: [Int] = []
-        var placed: [[String: String]] = []
         let menu = NSMenu()
-        AgentPaneContextMenu.rebuild(menu, target: .init(text: "Hello", forkSeq: 42), devTools: false,
-            actions: .init(copy: { _ in }, fork: { forked.append($0) }, page: { name, params in
-                #expect(name == "chat.fork")
-                placed.append(params)
-            }))
+        AgentPaneContextMenu.rebuild(menu, target: .init(text: "Hello", forkSeq: 42, sideChat: true), devTools: false,
+            actions: .init(copy: { _ in }, fork: { forked.append($0) }, page: { _, _ in }))
         let primary = try #require(menu.items.first { $0.title == AgentPaneMenuStrings.forkFromHere })
         #expect(primary.submenu == nil)
         _ = (primary.target as? NSObject)?.perform(primary.action)
         #expect(forked == [42])
-        let destinations = try #require(menu.items.first { $0.title == AgentForkMenu.title }?.submenu)
-        let rows = destinations.items.filter { !$0.isSeparatorItem }
-        #expect(rows.count == AgentForkDestination.allCases.count)
-        for item in rows { _ = (item.target as? NSObject)?.perform(item.action) }
-        #expect(placed.compactMap { $0["placement"] } == AgentForkDestination.allCases.map(\.rawValue))
-        #expect(placed.allSatisfy { $0["throughSeq"] == "42" })
+        #expect(menu.items.contains { $0.title == AgentPaneMenuStrings.openInSideChat })
+        #expect(!menu.items.contains { $0.title == AgentForkMenu.title }, "10-way Fork to… submenu is removed from message right-click")
     }
 
     /// u18673: Fork to… offers a new column on either side and a new row, and keeps the ten rows

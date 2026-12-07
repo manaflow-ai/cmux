@@ -1029,15 +1029,58 @@ jobs:
               echo "::notice title=Static checks::no controller verdict ($word); running on Actions fallback" ;;
           esac
 
+      - name: Key the fallback concurrency comparison
+        id: concurrency-key
+        if: ${{ steps.controller.outputs.verdict != 'pass' && github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then
+            key="$(python3 -I scripts/ci/fast_gate_static_checks.py --base HEAD^1 --head HEAD --concurrency-key)"
+            echo "key=$key" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Reuse the fallback concurrency comparison
+        id: concurrency-result
+        if: ${{ steps.concurrency-key.outcome == 'success' && steps.concurrency-key.outputs.key != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/tree-result
+        with:
+          mode: restore
+          job: fast-static-concurrency
+          key: ${{ steps.concurrency-key.outputs.key }}
+
       - name: Run the checks job's guards the change reaches
+        id: static-guards
         if: ${{ steps.controller.outputs.verdict != 'pass' }}
         timeout-minutes: 12
+        env:
+          CONCURRENCY_HIT: ${{ steps.concurrency-result.outcome == 'success' && steps.concurrency-result.outputs.hit == 'true' }}
+          CONCURRENCY_KEY: ${{ steps.concurrency-key.outputs.key }}
         run: |
           set -euo pipefail
           if ! git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then
             echo "no merge commit (the head conflicts with its base): nothing to judge"; exit 0
           fi
-          python3 -I scripts/ci/fast_gate_static_checks.py --repo "$GITHUB_WORKSPACE" --base HEAD^1 --head HEAD --summary "$GITHUB_STEP_SUMMARY"
+          reuse=()
+          if [[ "$CONCURRENCY_HIT" == true ]]; then
+            reuse=(--concurrency-hit)
+          elif [[ -n "$CONCURRENCY_KEY" ]]; then
+            reuse=(--concurrency-receipt "$GITHUB_OUTPUT")
+          fi
+          python3 -I scripts/ci/fast_gate_static_checks.py --repo "$GITHUB_WORKSPACE" --base HEAD^1 --head HEAD --summary "$GITHUB_STEP_SUMMARY" "${reuse[@]}"
+
+      - name: Save the green fallback concurrency comparison
+        if: ${{ success() && steps.static-guards.outputs.concurrency_pass == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/tree-result
+        with:
+          mode: save
+          job: fast-static-concurrency
+          key: ${{ steps.concurrency-key.outputs.key }}
 
   # The build fleet's Debug compile of the app at the pull request's head (fleet_compile_result.py --phase app-debug,
   # the swift-canary step's record; naming the pull request submits it, so this read starts it at the push, not when
@@ -1834,6 +1877,7 @@ jobs:
       # ios-reliability-matrix's protocol job saves this on each feat-cmux-next push (cargo test --locked --workspace);
       # `cargo test --no-run` below builds the same artifacts, so a warm entry leaves only the change to compile.
       - name: Restore the cargo build cache
+        id: ios-rust-cache
         if: ${{ steps.merge.outputs.reach == 'true' }}
         timeout-minutes: 6
         continue-on-error: true
@@ -1846,7 +1890,21 @@ jobs:
           key: ios-reliability-matrix-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
-      - name: Compile the cmux-next-ios/rust workspace at the merge
+      # The compile step's name carries the receipt CI timing reads: the restore step runs under the 10 s that timing records keep, so its own name never reaches them.
+      # warm: the exact key; seeded: an older entry left a target dir; cold: nothing restored.
+      - name: Read the cargo cache state
+        id: ios-rust-state
+        if: ${{ steps.merge.outputs.reach == 'true' }}
+        timeout-minutes: 1
+        env:
+          HIT: ${{ steps.ios-rust-cache.outputs.cache-hit }}
+        run: |
+          if [[ "$HIT" == true ]]; then state=warm
+          elif [[ -d cmux-next-ios/rust/target ]]; then state=seeded
+          else state=cold; fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
+      - name: Compile the cmux-next-ios/rust workspace at the merge (${{ steps.ios-rust-state.outputs.state || 'cold' }} cargo cache)
         if: ${{ steps.merge.outputs.reach == 'true' }}
         timeout-minutes: 20
         working-directory: cmux-next-ios/rust
