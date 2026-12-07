@@ -86,6 +86,7 @@
 //! The unix socket keeps today's behavior. The owner's phone with Full access on is held to the
 //! app's rules, not the Web's, and names what the unix socket names (`owner_phone_app.rs`, T45).
 
+use super::mux_meta;
 use crate::no_panic::JsonExt;
 use crate::rpc::{RpcError, method};
 use serde_json::Value;
@@ -653,7 +654,7 @@ async fn check_inner(
     let app_peer_start = m == method::SESSION_NEW
         && origin == super::Origin::LocalApp
         && auth == super::ConnAuth::LocalApp
-        && super::requests::new_peer(params).is_some();
+        && session_new_peer(params).is_some();
     if app_peer_start {
         check_peer_start_folders(params)?;
     }
@@ -1381,6 +1382,11 @@ fn non_empty(v: Option<&Value>) -> bool {
         Some(Value::Object(o)) => !o.is_empty(),
         Some(_) => true,
     }
+}
+
+/// A nonempty peer selector routes a new session to another daemon.
+pub(super) fn session_new_peer(params: &Value) -> Option<&str> {
+    mux_meta(params).and_then(|m| m.get("peer")).and_then(Value::as_str).filter(|p| !p.is_empty())
 }
 
 fn check_peer_start_folders(params: &Value) -> Result<(), RpcError> {
