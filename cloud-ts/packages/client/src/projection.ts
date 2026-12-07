@@ -135,6 +135,35 @@ const GIT_OWN_HIDDEN = new Set(["commondir", "gitdir"]);
 /** The repository's record of its worktrees: the machine has the one, as its `.git`. */
 const GIT_COMMON_HIDDEN = new Set(["worktrees"]);
 
+/** A repository's `config` bigger than this is served as it is. */
+const GIT_CONFIG_MAX = 4 * 1024 * 1024;
+/**
+ * A repository's `config` as a machine is shown it: without what names a program only this computer has. A remote's
+ * `vcs` names a remote helper (`git-remote-<vcs>`, a gate installed here): on the machine, which has no such program,
+ * every fetch and push of that remote failed ("'remote-ghgate' is not a git command"), where git without it talks to
+ * the remote's URL itself. Null when nothing is left out.
+ */
+export function machineGitConfig(text: string): string | null {
+  let remote = false;
+  let changed = false;
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    const head = /^\s*\[\s*([^\]\s"]+)/.exec(line);
+    if (head) remote = head[1]!.toLowerCase() === "remote";
+    else if (remote && /^\s*vcs\s*=/i.test(line)) {
+      changed = true;
+      continue;
+    }
+    out.push(line);
+  }
+  return changed ? out.join("\n") : null;
+}
+/** Whether `rel` is a repository's own `config` (`.git/config`, in the folder or below it). */
+const isGitConfig = (rel: string) => {
+  const at = gitSplit(rel);
+  return at !== null && at.inner.length === 1 && at.inner[0] === "config";
+};
+
 const badPart = (p: string) => !p || p === "." || p === ".." || p.includes("\0") || p.includes("/");
 /** Where `.git` is in `rel`: the directory that holds it, and the names below it; null when no part of `rel` is `.git`. */
 function gitSplit(rel: string): { base: string; inner: string[] } | null {
@@ -226,6 +255,36 @@ export class ProjectionSource {
 
   /** One directory's entries by its path from the folder. */
   private async listAt(rel: string): Promise<ProjectedEntry[]> {
+    const entries = await this.listAtRaw(rel);
+    if (gitSplit(rel)?.inner.length !== 0) return entries;
+    // A repository's own directory: its `config` has the size it is served with.
+    return entries.map((e) => {
+      if (e.n !== "config" || e.t !== "f") return e;
+      const shown = this.shownConfig(`${rel}/config`);
+      return shown ? { ...e, s: shown.length } : e;
+    });
+  }
+
+  /** The bytes of a repository's `config` as the machine is shown them; null when that is the file as it is. */
+  private shownConfig(rel: string): Buffer | null {
+    try {
+      const at = this.locate(rel);
+      const st = lstatSync(at.full);
+      if (!st.isFile() || st.size > GIT_CONFIG_MAX) return null;
+      const key = `${at.full}:${st.size}:${st.mtimeMs}`;
+      if (this.configs.key !== key) {
+        const text = machineGitConfig(readFileSync(at.full, "utf8"));
+        this.configs = { key, bytes: text === null ? null : Buffer.from(text) };
+      }
+      return this.configs.bytes;
+    } catch {
+      return null;
+    }
+  }
+  /** The last `config` looked at: git reads one repository's again and again. */
+  private configs: { key: string; bytes: Buffer | null } = { key: "", bytes: null };
+
+  private async listAtRaw(rel: string): Promise<ProjectedEntry[]> {
     const layers = this.gitDirs(rel);
     if (!layers) {
       const entries = await this.listOne(rel ? join(this.root, ...rel.split("/")) : this.root);
@@ -723,6 +782,13 @@ export class ProjectionSource {
     if (!Number.isSafeInteger(off) || off < 0 || !Number.isSafeInteger(len) || len < 0) throw new ProjectionError("EIO");
     const at = this.locate(path);
     if (!at.name) throw new ProjectionError("EISDIR");
+    const shown = isGitConfig(path) ? this.shownConfig(path) : null;
+    if (shown) {
+      const part = shown.subarray(Math.min(off, shown.length), Math.min(shown.length, off + Math.min(len, PROJECTION_READ_BYTES)));
+      this.stats.reads++;
+      this.stats.bytes += part.length;
+      return new Uint8Array(part);
+    }
     let fd: number;
     try {
       fd = openSync(at.full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
