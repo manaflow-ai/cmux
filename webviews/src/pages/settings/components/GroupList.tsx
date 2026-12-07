@@ -15,6 +15,7 @@ import type { CategoryGroup } from "../categories";
 import { locale, text } from "../strings";
 import { PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
+import { CloudGitHubAppRow, SHARE_GITHUB_LOGIN_KEY } from "./CloudGitHubAppRow";
 import { SettingRow } from "./SettingRow";
 import { MoreOptions } from "./MoreOptions";
 import type { ArrangedGroup } from "../rowLevels";
@@ -138,6 +139,8 @@ export function GroupList({
                       <SettingRow row={entry.row} focused={entry.row.key === focus} />
                       {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                       {entry.row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
+                      {/* Settings > Cloud: the cmux GitHub App under Share GitHub login (cmux#76200). */}
+                      {entry.row.key === SHARE_GITHUB_LOGIN_KEY && <CloudGitHubAppRow />}
                     </Fragment>
                   ),
                 )
@@ -147,6 +150,8 @@ export function GroupList({
                     <SettingRow row={row} focused={row.key === focus} />
                     {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                     {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
+                    {/* Settings > Cloud: the cmux GitHub App under Share GitHub login (cmux#76200). */}
+                    {row.key === SHARE_GITHUB_LOGIN_KEY && <CloudGitHubAppRow />}
                   </Fragment>
                 ))}
             {/* The card's More Options row and the rows it opens (rowLevels.ts). */}
