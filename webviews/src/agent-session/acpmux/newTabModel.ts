@@ -2,6 +2,7 @@ import { seedLastPicks } from "./lastPick";
 import { readStartAs, type ChatStartPick } from "./chatStartPick";
 import { seedCloudLastPick } from "./cloudLastPick";
 import { seedNewChatModes } from "./newChatMode";
+import { seedAddedRepos } from "./addedRepos";
 import type { AcpmuxSnapshot } from "./model";
 import { MAX_NEW_TAB_ENTRIES, omnibarContext, type OmnibarContext, type OmnibarRow } from "./omnibar";
 import {
@@ -116,6 +117,8 @@ export type NewTabHost = {
   start?: NewTabStart;
   /// The chat a split left (Cmd+D, Cmd+Shift+D; AgentPaneNewTab `startAs`, chatStartPick.ts): the page starts on its agent, model and place.
   startAs?: ChatStartPick;
+  /// True when opened in a split pane (`NewTabPage.split`), which shows quick surface pills under the composer.
+  isSplit?: boolean;
 };
 
 /// A new chat's start: its folder, or none with Choose Folder… offered.
@@ -148,6 +151,8 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
   seedCloudLastPick((object.lastPicks as { cloud?: unknown } | undefined)?.cloud);
   // The permission modes last picked for new chats ride there too (AgentPaneLastPicks `newChatModes`).
   seedNewChatModes((object.lastPicks as { newChatModes?: unknown } | undefined)?.newChatModes);
+  // And the GitHub repositories added as projects, for the folder menu (AgentPaneLastPicks `addedRepos`).
+  seedAddedRepos((object.lastPicks as { addedRepos?: unknown } | undefined)?.addedRepos);
   // Chats a page of this Mac listed last: the Chats list's first frame (newtab/warmSnapshot.ts).
   seedWarmNewTab(object.warm);
   const keys = (typeof object.hotkeys === "object" && object.hotkeys !== null ? object.hotkeys : {}) as Record<
@@ -201,6 +206,7 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
     ...(order ? { suggestionOrder: order } : {}),
     ...(start ? { start } : {}),
     ...(startAs ? { startAs } : {}),
+    ...(object.isSplit === true ? { isSplit: true } : {}),
   };
 }
 

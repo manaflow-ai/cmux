@@ -171,6 +171,9 @@ final class MessageActionOverlay: UIView {
     private let tailDot = makeGlassView(cornerRadius: Metrics.tailDot / 2)
     private let menuStack = UIStackView()
     private let detailCard: UIVisualEffectView?
+    /// The reactor card's widest at creation (the screen less the screen
+    /// inset each side); a side safe-area inset narrows it at layout.
+    private var detailCardMaxWidth: CGFloat = 0
     private let isOutgoing: Bool
     private var finalBarFrame: CGRect = .zero
     private var finalPreviewCenter: CGPoint = .zero
@@ -350,7 +353,8 @@ final class MessageActionOverlay: UIView {
             addSubview(detailCard)
             let content = UIScrollView()
             content.showsHorizontalScrollIndicator = false
-            let cardWidth = ReactionDetailCardGeometry.card(reactorCount: reactors.count, maxWidth: bounds.width - screenInset * 2, width: bounds.width, safeTop: 0).width
+            detailCardMaxWidth = bounds.width - screenInset * 2
+            let cardWidth = ReactionDetailCardGeometry.card(reactorCount: reactors.count, maxWidth: detailCardMaxWidth, width: bounds.width, safeTop: 0).width
             for (index, reactor) in reactors.enumerated() {
                 let column = ReactionDetailCardGeometry.column(index: index, reactorCount: reactors.count, cardWidth: cardWidth)
                 for frame in [column.bubble, column.mediumDot, column.smallDot] {
@@ -424,6 +428,14 @@ final class MessageActionOverlay: UIView {
         window?.rootViewController?.systemMinimumLayoutMargins.leading ?? CGFloat(MessageMenuGeometry.defaultScreenInset)
     }
 
+    /// This overlay's own side safe-area insets, read where it lays out: a
+    /// Duo's vertical system bar sits on one side only (0 on a regular
+    /// iPhone in portrait). Everything the menu clamps to the screen stays
+    /// that much further in on that side.
+    private var sideSafeInsets: ConversationSideInsets {
+        ConversationSideInsets(left: safeAreaInsets.left, right: safeAreaInsets.right)
+    }
+
     private var barContentWidth: CGFloat {
         CGFloat(reactionButtons.count) * Metrics.barCell + Metrics.barPadding * 2
     }
@@ -432,9 +444,9 @@ final class MessageActionOverlay: UIView {
     /// the screen inset the way Messages keeps a lifted bubble on screen.
     private func liftedFrame(for rest: CGRect) -> (center: CGPoint, frame: CGRect) {
         let size = CGSize(width: rest.width * previewScale, height: rest.height * previewScale)
-        let lo = screenInset + size.width / 2
-        let hi = bounds.width - screenInset - size.width / 2
-        let x = lo <= hi ? min(max(rest.midX, lo), hi) : rest.midX
+        let safe = sideSafeInsets
+        let x = MessageMenuGeometry.liftedCenterX(restMidX: rest.midX, liftedWidth: size.width, width: bounds.width,
+                                                  leftInset: screenInset + safe.left, rightInset: screenInset + safe.right)
         let center = CGPoint(x: x, y: rest.midY)
         return (center, CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height))
     }
@@ -464,10 +476,11 @@ final class MessageActionOverlay: UIView {
 
         // The capsule ends at the bubble's outer edge and runs toward the
         // screen's far side, capped by the margin (its content scrolls).
-        let width = min(barContentWidth, bounds.width - Metrics.barMargin * 2)
-        let barX = isOutgoing
-            ? max(Metrics.barMargin, preview.maxX - width)
-            : min(bounds.width - Metrics.barMargin - width, preview.minX)
+        let sides = sideSafeInsets
+        let barLeft = Metrics.barMargin + sides.left, barRight = Metrics.barMargin + sides.right
+        let width = min(barContentWidth, bounds.width - barLeft - barRight)
+        let barX = MessageMenuGeometry.tapbackBarX(previewMinX: preview.minX, previewMaxX: preview.maxX, isOutgoing: isOutgoing,
+                                                   width: bounds.width, barWidth: width, leftMargin: barLeft, rightMargin: barRight)
         finalBarFrame = CGRect(x: barX, y: preview.minY - Metrics.barGap - Metrics.barHeight, width: width, height: Metrics.barHeight)
         reactionBar.frame = finalBarFrame
         reactionScroll.frame = reactionBar.bounds
@@ -497,16 +510,25 @@ final class MessageActionOverlay: UIView {
         layoutEmojiFace()
 
         if let detailCard {
-            // Centered over the header, like Messages' reactor strip.
+            // Narrower than the safe band allows: it scrolls instead (more
+            // columns than fit never centre, so they keep their places).
+            let maxCard = detailCardMaxWidth - sides.left - sides.right
+            if detailCard.bounds.width > maxCard, maxCard > 0 {
+                detailCard.bounds.size.width = maxCard
+                for case let content as UIScrollView in detailCard.contentView.subviews { content.frame = detailCard.bounds }
+            }
+            // Centered over the header, like Messages' reactor strip (on the
+            // safe band: the screen's centre with no side inset).
             detailCard.frame = CGRect(
-                x: (bounds.width - detailCard.bounds.width) / 2,
+                x: sides.left + (bounds.width - sides.left - sides.right - detailCard.bounds.width) / 2,
                 y: safe.top + ReactionDetailCardGeometry.topOffset,
                 width: detailCard.bounds.width,
                 height: detailCard.bounds.height
             )
         }
         let menuY = min(preview.maxY + Metrics.menuGap, bounds.height - safe.bottom - menuSize.height - 8)
-        let menuX = MessageMenuGeometry.menuX(previewMinX: preview.minX, previewMaxX: preview.maxX, isOutgoing: isOutgoing, width: bounds.width, menuWidth: menuSize.width, inset: screenInset)
+        let menuX = MessageMenuGeometry.menuX(previewMinX: preview.minX, previewMaxX: preview.maxX, isOutgoing: isOutgoing, width: bounds.width, menuWidth: menuSize.width,
+                                              leftInset: screenInset + sides.left, rightInset: screenInset + sides.right)
         menu.frame = CGRect(x: menuX, y: menuY, width: menuSize.width, height: menuSize.height)
         menuStack.frame = menu.bounds.insetBy(dx: 0, dy: Metrics.menuVerticalInset)
     }
@@ -763,8 +785,11 @@ final class MessageActionOverlay: UIView {
         }
         var circle = square(10, -42.4, Metrics.thoughtBubble)
         var close = square(42.7, -69.8, Metrics.thoughtClose)
-        // Keep the close button on screen beside a bubble at the screen edge.
-        let shift = max(0, Metrics.barMargin - min(circle.minX, close.minX)) - max(0, max(circle.maxX, close.maxX) - (bounds.width - Metrics.barMargin))
+        // Keep the close button on screen beside a bubble at the screen edge
+        // (inside each side's safe-area inset).
+        let sides = sideSafeInsets
+        let shift = max(0, Metrics.barMargin + sides.left - min(circle.minX, close.minX))
+            - max(0, max(circle.maxX, close.maxX) - (bounds.width - Metrics.barMargin - sides.right))
         circle.origin.x += shift
         close.origin.x += shift
         return (circle, close, square(-7.7, -7.5, Metrics.thoughtMidDot), square(-16, 6.6, Metrics.thoughtSmallDot))

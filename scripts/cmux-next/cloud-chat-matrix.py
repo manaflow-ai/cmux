@@ -795,7 +795,8 @@ class Matrix:
         if args.app and args.model_stub and "codex" in args.agents.split(","):
             # A Codex chat starts only on a Cloud-serving Codex connection (cloud-chat-proof.py does the same).
             self.codex_import = codex_chatgpt_import.Import()
-            imported = self.codex_import.prepare(Path(args.app).resolve(), self.codex_login)
+            # Its route beside the app's own cmux.json, where the app's daemon lists it (codex_chatgpt_import.py).
+            imported = self.codex_import.prepare(Path(args.app).resolve(), self.codex_login, self.config)
             if imported.get("error"):
                 return f"import codex chatgpt connection: {imported.get('error_code')}: {clean(imported['error'], 300)}"
             self.env["ACPMUX_HOME"] = imported["home"]

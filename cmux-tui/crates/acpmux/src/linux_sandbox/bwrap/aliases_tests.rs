@@ -527,9 +527,13 @@ fn writable_nonlocal_filesystems_are_refused() {
 /// turn was refused as "non-local filesystem fuse.cmux" (2026-12-05, move-latency-38752).
 #[test]
 fn a_cmux_projection_is_a_writable_tree() {
-    for source in ["cmux-projection", "cmux-projection:/Users/p/code/rt1", r"cmux-projection:/Users/p/a\040b"] {
+    for source in
+        ["cmux-projection", "cmux-projection:/Users/p/code/rt1", r"cmux-projection:/Users/p/a\040b"]
+    {
         for point in ["/work", "/work/mnt"] {
-            let info = format!("{ROOT}2 1 0:42 / {point} rw,nosuid,nodev - fuse.cmux {source} rw,user_id=1000\n");
+            let info = format!(
+                "{ROOT}2 1 0:42 / {point} rw,nosuid,nodev - fuse.cmux {source} rw,user_id=1000\n"
+            );
             let id = if point == "/work/mnt" { 1 } else { 2 };
             assert_eq!(
                 guarded_aliases(&[(Path::new("/work"), id, true)], &info),
