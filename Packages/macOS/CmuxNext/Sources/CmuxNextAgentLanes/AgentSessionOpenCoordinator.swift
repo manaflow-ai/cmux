@@ -10,7 +10,7 @@ import Foundation
 @MainActor
 public final class AgentSessionOpenCoordinator {
     public static let maxInFlight = 16
-    public static let busyMessage = "agent open is busy; retry after an existing open finishes"
+    public static let busyMessage = "agent open capacity is full (16 opens in flight)"
 
     public struct Key: Hashable {
         let session: String
