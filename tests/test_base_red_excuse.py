@@ -19261,6 +19261,9 @@ SCANNERS = {
                                               excuse.step_owners(f.job, f.flood, **UNKNOWN)),
     "failed_steps_log._live_red": lambda f: excuse._live_red(f.lines, 0, len(f.lines), opened=True),
     "failed_steps_log._lead": lambda f: excuse.steps_log._lead(f.lines, f.raw, len(f.lines) - 1, 0),
+    # A step header with masked secrets (#76089): each `***` a walk over the workflow header's text, here the log.
+    "failed_steps_log._header_fits": lambda f: (excuse.steps_log._header_fits("***".join(f.raw), f.log, True),
+                                               excuse.steps_log._header_fits(f.log + "***", f.log, True)),
     "failed_steps_log._one_to_one_starts": lambda f: excuse._one_to_one_starts(
         [s for s in f.job["steps"]], f.raw, f.lines, f.windows, excuse.STEP_NAMES_UNKNOWN),
     "failed_steps_log.failed_steps_log": lambda f: excuse.failed_steps_log(f.job, f.log, **UNKNOWN),
