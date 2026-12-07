@@ -750,6 +750,14 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
           APP_PLIST="build-universal/Build/Products/Release/cmux.app/Contents/Info.plist"
+          # NEXT owns update downloads in CmuxUpdater; prevent Sparkle's silent driver
+          # from bypassing the app-owned policy when this bundle starts.
+          /usr/libexec/PlistBuddy -c "Set :SUAllowsAutomaticUpdates false" "$APP_PLIST" >/dev/null 2>&1 \
+            || /usr/libexec/PlistBuddy -c "Add :SUAllowsAutomaticUpdates bool false" "$APP_PLIST"
+          if [ "$(/usr/libexec/PlistBuddy -c "Print :SUAllowsAutomaticUpdates" "$APP_PLIST")" != false ]; then
+            echo "NEXT release bundle must disable Sparkle automatic downloads" >&2
+            exit 1
+          fi
           /usr/libexec/PlistBuddy -c "Delete :SUPublicEDKey" "$APP_PLIST" >/dev/null 2>&1 || true
           /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP_PLIST" >/dev/null 2>&1 || true
           echo "Adding SUPublicEDKey to Info.plist..."
@@ -830,6 +838,10 @@ jobs:
       - name: Verify bundled Mach-O load commands
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: ./scripts/verify-bundle-load-commands.sh "build-universal/Build/Products/Release/cmux.app"
+
+      - name: Verify version surfaces
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        run: ./scripts/cmux-next/check-version-surfaces.sh "build-universal/Build/Products/Release/cmux.app"
 
       - name: Verify signed app SSH daemon contract
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -974,6 +986,7 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
           STABLE_DELTA_BASES: ${{ vars.STABLE_DELTA_BASES || '3' }}
+          SPARKLE_PHASED_ROLLOUT_INTERVAL: ${{ vars.STABLE_PHASED_ROLLOUT_INTERVAL }}
         run: |
           if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
             echo "Missing SPARKLE_PRIVATE_KEY secret" >&2

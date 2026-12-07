@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "acpmux-client"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux-list-types",
  "serde",
@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-list-types"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -520,7 +520,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-egress"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "reqwest",
  "rustls",

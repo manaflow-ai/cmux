@@ -951,7 +951,7 @@ jobs:
       - &x4
         name: Build the cmux-next source archive
         id: source_archive
-        if: &shared-if-14 inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
+        if: &shared-if-14 inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
         env:
           CMUX_NEXT_SOURCE_ARCHIVE_TARBALL: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' && '1' || '0' }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
@@ -980,7 +980,7 @@ jobs:
 
       - &x7
         name: Upload the cmux-next source archive (retry)
-        if: "!cancelled() && steps.upload-the-cmux-next-source-archive.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT)"
+        if: "!cancelled() && steps.upload-the-cmux-next-source-archive.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT)"
         uses: *a-upload
         with:
           name: cmux-next-source-archive
@@ -993,7 +993,7 @@ jobs:
       - name: Upload cmux-next license trees
         id: upload-cmux-next-license-trees
         continue-on-error: true
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true')
+        if: inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true')
         uses: *a-upload
         with:
           name: cmux-next-license-trees
@@ -1006,7 +1006,7 @@ jobs:
           overwrite: true
 
       - name: Upload cmux-next license trees (retry)
-        if: "!cancelled() && steps.upload-cmux-next-license-trees.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true'))"
+        if: "!cancelled() && steps.upload-cmux-next-license-trees.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true'))"
         uses: *a-upload
         with:
           name: cmux-next-license-trees
@@ -1019,7 +1019,7 @@ jobs:
   build-nightly-inputs:
     name: build nightly inputs
     needs: [decide, resolve-nightly-cmux-tui-client]
-    if: needs.decide.outputs.should_build == 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.continue_only != 'true' && inputs.nightly_next_unsigned_run == '' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.one_job != 'true'
+    if: needs.decide.outputs.should_build == 'true' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.continue_only != 'true' && inputs.nightly_next_unsigned_run == '' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.one_job != 'true'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
     permissions:
       contents: read
@@ -1684,7 +1684,7 @@ jobs:
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-4.md
       - name: Restore the acpmux and OptChat Chief dependency builds (cmux-next)
-        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next') && runner.environment != 'self-hosted') && steps.nightly-product.outputs.hit != 'true'
+        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && runner.environment != 'self-hosted') && steps.nightly-product.outputs.hit != 'true'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
@@ -1699,7 +1699,7 @@ jobs:
 
       - &x18
         name: Fetch the resolved cmux-tui tree companions
-        if: (inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
+        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
         env:
           CMUX_TUI_TREE_KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
           CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
@@ -1736,7 +1736,7 @@ jobs:
       - &x22
         name: Prepare the OptChat Chief cache key
         id: chief-cache-key
-        if: &shared-if-7 (inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: &shared-if-7 (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         env:
           SOURCE_KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.chief_key }}
           ARCHS: ${{ env.NIGHTLY_COMPILE_ARCHS }}
@@ -1757,7 +1757,7 @@ jobs:
       - &x24
         name: Build the OptChat Chief (cmux-next)
         id: chief-build
-        if: &shared-if-2 (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: &shared-if-2 (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/chief-build.sh
 
       - &x25
@@ -1878,7 +1878,7 @@ jobs:
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-download-the-web-bundles-built-beside-the-.md
       - name: Download the web bundles built beside the app (cmux-next)
-        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next')) && steps.nightly-product.outputs.hit != 'true'
+        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true'
         continue-on-error: true
         uses: *a-download
         with:
@@ -1954,7 +1954,7 @@ jobs:
         run: python3 scripts/ci/nightly_build_state.py mark-built
 
       - name: Download the third-party notices generated beside the app (cmux-next)
-        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next')) && steps.nightly-product.outputs.hit != 'true'
+        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true'
         continue-on-error: true
         uses: *a-download
         with:
@@ -2539,7 +2539,7 @@ jobs:
           retention-days: 3  # retention-class: report
       - name: Compute portable OptChat Chief input key
         id: chief-key
-        if: needs.decide.outputs.track == 'nightly-next' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.one_job != 'true'  # only build-nightly-app reads it
+        if: (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.one_job != 'true'  # only build-nightly-app reads it
         continue-on-error: true
         env:
           BUILD_SHA: ${{ steps.build.outputs.build_sha }}
@@ -2891,7 +2891,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-reuse-a-successful-primary-p-4.md
       - &download-nightly-ghostty-license-trees
         name: Download the Ghostty dependency license trees (cmux-next)
-        if: ${{ (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') }}
+        if: ${{ (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') }}
         id: ghostty_licenses
         uses: *a-download
         with:
@@ -2919,7 +2919,7 @@ jobs:
 
       - &inject-nightly-ghostty-licenses
         name: Inject the Ghostty dependency licenses (cmux-next)
-        if: ${{ ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true')) && !env.LEFT_SLOT }}
+        if: ${{ ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true')) && !env.LEFT_SLOT }}
         run: bash scripts/ci/nightly-steps/prepare-inject-ghostty-licenses.sh
 
 
@@ -3445,7 +3445,7 @@ jobs:
 
       - name: Start the signed-app checks (they run during notarization)
         env:
-          CHECK_MINOS: ${{ env.TRACK == 'nightly-next' }}
+          CHECK_MINOS: ${{ env.TRACK == 'nightly-next' || env.TRACK == 'rc' }}
           PACKAGE_HANDOFF: ${{ needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true' }}
           PACKAGE_UNNOTARIZED_ZIP: ${{ needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true' }}
           VARIANT: ${{ matrix.variant }}
@@ -3826,7 +3826,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-verify-signed-nightly-download-signed-app.md
       - &x74
         name: Verify version surfaces
-        if: env.TRACK == 'nightly-next' && !env.LEFT_SLOT
+        if: (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && !env.LEFT_SLOT
         run: ./scripts/cmux-next/check-version-surfaces.sh "$CHANNEL_APP_PATH"
 
       - &older-tree-step-scripts-plain
@@ -3835,7 +3835,7 @@ jobs:
         run: *copy-new-nightly-step-scripts
       - &x75
         name: Verify bundled CLI commands run from the bundle alone
-        if: env.TRACK == 'nightly-next' && hashFiles('scripts/cmux-next/check-bundled-cli-commands.sh') != '' && !env.LEFT_SLOT
+        if: (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && hashFiles('scripts/cmux-next/check-bundled-cli-commands.sh') != '' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/verify-signed-bundled-cli-commands.sh
 
 
@@ -3940,12 +3940,12 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-verify-final-dmg-nightly-2.md
       - name: Launch smoke from a fresh home
         id: own-smoke
-        if: &shared-if-8 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
+        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && matrix.variant == 'arm64'
         timeout-minutes: 12
         run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
 
       - name: Hand the final DMG to the macOS matrix job
-        if: *shared-if-8
+        if: &shared-if-8 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
         uses: *a-upload
         with:
           name: macos-matrix-dmg-${{ github.run_attempt }}
@@ -5294,8 +5294,8 @@ jobs:
         id: publish_metadata
         if: *shared-if-4
         env:
-          GH_TOKEN: ${{ needs.decide.outputs.track == 'nightly-next' && steps.release-tag-token.outputs.token || github.token }}
-          GH_APP_TOKEN: ${{ needs.decide.outputs.track != 'nightly-next' && steps.gh-app-token.outputs.token || '' }} # App first, GH_TOKEN as fallback
+          GH_TOKEN: ${{ (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && steps.release-tag-token.outputs.token || github.token }}
+          GH_APP_TOKEN: ${{ needs.decide.outputs.track != 'nightly-next' && needs.decide.outputs.track != 'rc' && steps.gh-app-token.outputs.token || '' }} # App first, GH_TOKEN as fallback
           RELEASE_ID: ${{ steps.publish_assets.outputs.release_id }}
           UPLOADED_ASSETS: ${{ steps.publish_assets.outputs.asset_names }}
           RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
@@ -5453,8 +5453,8 @@ jobs:
       - name: Record verified nightly publication
         if: *shared-if-4
         env:
-          GH_TOKEN: ${{ needs.decide.outputs.track == 'nightly-next' && steps.release-tag-token.outputs.token || github.token }}
-          GH_APP_TOKEN: ${{ needs.decide.outputs.track != 'nightly-next' && steps.gh-app-token.outputs.token || '' }} # App first, GH_TOKEN as fallback
+          GH_TOKEN: ${{ (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && steps.release-tag-token.outputs.token || github.token }}
+          GH_APP_TOKEN: ${{ needs.decide.outputs.track != 'nightly-next' && needs.decide.outputs.track != 'rc' && steps.gh-app-token.outputs.token || '' }} # App first, GH_TOKEN as fallback
           RELEASE_ID: ${{ steps.publish_assets.outputs.release_id }}
           UPLOADED_ASSETS: ${{ steps.publish_assets.outputs.asset_names }}
           RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}

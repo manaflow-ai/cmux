@@ -354,6 +354,32 @@ fi
 floor_tool="$(dirname "$0")/ci/appcast_minimum_system_version.py"
 python3 "$floor_tool" enforce "$generated_appcast_path" \
   --archive "$(basename "$DMG_PATH")" --minimum "$SPARKLE_MINIMUM_SYSTEM_VERSION"
+
+# Optional: phased rollout for stable releases (Sparkle sparkle:phasedRolloutInterval,
+# seconds per group across 7 groups; e.g. 86400 rolls out ~1/7 of background updaters per day
+# while manual "Check for Updates" still offers the update immediately).
+if [[ -n "${SPARKLE_PHASED_ROLLOUT_INTERVAL:-}" ]]; then
+  python3 - "$generated_appcast_path" "$(basename "$DMG_PATH")" "$SPARKLE_PHASED_ROLLOUT_INTERVAL" <<'EOF'
+import re, sys, urllib.parse
+path, dmg_name, interval = sys.argv[1:4]
+if not re.fullmatch(r"[1-9][0-9]*", interval):
+    sys.exit(f"invalid SPARKLE_PHASED_ROLLOUT_INTERVAL {interval!r} (expected positive integer seconds)")
+xml = open(path, encoding="utf-8").read()
+names = {dmg_name, urllib.parse.quote(dmg_name)}
+tag = f"<sparkle:phasedRolloutInterval>{interval}</sparkle:phasedRolloutInterval>"
+items = list(re.finditer(r"<item>.*?</item>", xml, re.S))
+matched = [m for m in items if any(re.search(r'<enclosure[^>]*url="[^"]*/' + re.escape(n) + '"', m.group(0)) for n in names)]
+if len(matched) != 1:
+    sys.exit(f"ERROR: expected one item for {dmg_name} to tag phased rollout, found {len(matched)}")
+item = re.sub(r"\s*<sparkle:phasedRolloutInterval>[^<]*</sparkle:phasedRolloutInterval>", "", matched[0].group(0))
+item, count = re.subn(r"(<item>)", rf"\1\n            {tag}", item, count=1)
+if count != 1:
+    sys.exit("ERROR: failed to inject sparkle:phasedRolloutInterval")
+xml = xml[:matched[0].start()] + item + xml[matched[0].end():]
+open(path, "w", encoding="utf-8").write(xml)
+print(f"Set sparkle:phasedRolloutInterval={interval} on {dmg_name}")
+EOF
+fi
 # Optional: the last build below the floor (the final legacy release), so
 # older macOS keeps being offered it instead of nothing. See
 # skills/cmux-release/references/cmux-next-update-floor.md.
