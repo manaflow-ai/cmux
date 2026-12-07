@@ -44,6 +44,9 @@ public final class ControlTabTitleCache {
     private(set) var workspaceBuilds = 0
     /// Individual tab-id insertions, updates and evictions applied incrementally to ``merged`` (tests).
     private(set) var incrementalKeyUpdates = 0
+    /// Workspaces looked at in a workspace list since creation, every listed one each time a list is read (tests verify
+    /// that a call after one workspace's change reads no list).
+    private(set) var workspacesListed = 0
 
     /// `onStale` runs synchronously inside the mutation that made a kept workspace's titles stale (the publisher's
     /// tracking does not re-read them): it schedules the publish, coalesced with every other stale mark of the batch
@@ -63,6 +66,7 @@ public final class ControlTabTitleCache {
             defer { set.removeAll() }
             return set
         }
+        workspacesListed += workspaces.count
         let orderChanged = order.count != workspaces.count
             || !order.elementsEqual(workspaces.lazy.map(ObjectIdentifier.init))
         if !orderChanged {
