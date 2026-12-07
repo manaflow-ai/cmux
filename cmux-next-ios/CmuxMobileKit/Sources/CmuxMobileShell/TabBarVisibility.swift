@@ -25,7 +25,9 @@ struct TabBarVisibility: ViewModifier {
         let shows = shell.showsTabBar(on: tab, layout: layoutClass)
         content
             .toolbar(shows ? .visible : .hidden, for: .tabBar)
-            .background(TabBarVisibilityEnforcer(hidden: !shows))
+            .background(TabBarVisibilityEnforcer(hidden: !shows, pressed: { [shell] in
+                if shell.tabBarPressed != $0 { shell.tabBarPressed = $0 }
+            }))
     }
 }
 
@@ -35,16 +37,21 @@ struct TabBarVisibility: ViewModifier {
 /// again).
 struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
     let hidden: Bool
+    /// A finger went down on the bar (true), or the last one lifted or was cancelled (false):
+    /// ``TabBarTouchWatch``, for ``ShellModel/tabBarPressed``.
+    let pressed: @MainActor (Bool) -> Void
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.hidden = hidden
+        controller.pressed = pressed
         controller.applyAfterUpdate(animated: !context.transaction.disablesAnimations)
     }
 
     final class Controller: UIViewController {
         var hidden = false
+        var pressed: (@MainActor (Bool) -> Void)?
         /// A change from an update waits for the update to end (`applyAfterUpdate`).
         private var pendingAnimated: Bool?
         /// `apply` is moving the bar. Moving it lays the tab container out at once, and a tab
@@ -104,11 +111,19 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
             guard !applying else { return }
             applying = true
             defer { applying = false }
-            guard let tabs = tabBarController, let selected = tabs.selectedViewController,
-                  isDescendant(of: selected) else { return }
+            guard let tabs = tabBarController else { return }
             let bar = tabs.tabBar
+            let watch = TabBarTouchWatch.on(bar)
+            watch.follow(self)
+            guard let selected = tabs.selectedViewController, isDescendant(of: selected) else { return }
             guard tabs.isTabBarHidden != hidden || bar.accessibilityElementsHidden != hidden
                 || bar.isUserInteractionEnabled == hidden else { return }
+            // Never under a finger (``ShellModel/tabBarPressed``): the hide waits for the lift,
+            // which applies again (``TabBarTouchWatch``).
+            if hidden, watch.isPressed {
+                tabBarLog.info("tab bar hide waits for the finger on it to lift")
+                return
+            }
             tabBarLog.info("tab bar \(self.hidden ? "hidden" : "shown", privacy: .public) by the shell")
             if tabs.isTabBarHidden != hidden { tabs.setTabBarHidden(hidden, animated: animated && view.window != nil) }
             bar.accessibilityElementsHidden = hidden
@@ -123,6 +138,80 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
             }
             return false
         }
+    }
+}
+
+/// Watches the root tab bar's touches without taking, delaying or cancelling any: a finger
+/// down on the bar, and the last one lifting or being cancelled (the system took the screen).
+///
+/// iOS 26 draws a pressed tab item larger (its glass lens). Hiding the bar under that press
+/// (`setTabBarHidden`, as the shell does when a tab's stack is pushed on) left the selected
+/// item drawn 1.16x its size, clipped by its pill, once the bar showed again, until another tab
+/// was picked (Aziz, 2026-12-06). So the bar waits for the lift: the watch reports the press to
+/// the shell (``ShellModel/tabBarPressed``, which keeps the bar), and on the lift each
+/// ``TabBarVisibilityEnforcer`` on the bar applies its value again.
+final class TabBarTouchWatch: UIGestureRecognizer {
+    /// A finger is down on the bar.
+    private(set) var isPressed = false
+    /// How the last press ended, `ended` or `cancelled` (the DEBUG tab bar probe shows it).
+    private(set) var lastEnd = "none"
+    private let enforcers = NSHashTable<TabBarVisibilityEnforcer.Controller>.weakObjects()
+
+    /// The bar's watch, added the first time it is asked for.
+    static func on(_ bar: UITabBar) -> TabBarTouchWatch {
+        if let watch = bar.gestureRecognizers?.lazy.compactMap({ $0 as? TabBarTouchWatch }).first { return watch }
+        let watch = TabBarTouchWatch(target: nil, action: nil)
+        bar.addGestureRecognizer(watch)
+        return watch
+    }
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    /// An enforcer on this bar: told when a press starts and applies again when it ends.
+    func follow(_ enforcer: TabBarVisibilityEnforcer.Controller) {
+        if !enforcers.contains(enforcer) { enforcers.add(enforcer) }
+    }
+
+    // Beside every other recognizer: it never recognizes, prevents one, or waits for one.
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func shouldRequireFailure(of otherGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func shouldBeRequiredToFail(by otherGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard !isPressed else { return }
+        isPressed = true
+        report(true)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches, event, how: "ended") }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches, event, how: "cancelled") }
+
+    /// The last finger on the bar is up: fail, so UIKit resets the watch (``reset()``).
+    private func lift(_ touches: Set<UITouch>, _ event: UIEvent, how: String) {
+        let stillDown = (event.touches(for: self) ?? []).contains { touch in
+            !touches.contains(touch) && touch.phase != .ended && touch.phase != .cancelled
+        }
+        guard !stillDown else { return }
+        lastEnd = how
+        state = .failed
+    }
+
+    override func reset() {
+        super.reset()
+        guard isPressed else { return }
+        isPressed = false
+        report(false)
+        for enforcer in enforcers.allObjects { enforcer.applyAfterUpdate(animated: true) }
+    }
+
+    private func report(_ pressed: Bool) {
+        for enforcer in enforcers.allObjects { enforcer.pressed?(pressed) }
     }
 }
 #endif

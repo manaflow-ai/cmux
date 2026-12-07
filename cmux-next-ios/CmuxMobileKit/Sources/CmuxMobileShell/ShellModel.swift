@@ -906,9 +906,18 @@ final class ShellModel {
     /// `layout` is the layout the Workspaces tab picks its container from (`WorkspacesScreen`),
     /// read in the same update, so the container and the bar change together. ``workspacesSplit``
     /// follows the layout an update later.
+    ///
+    /// A finger down on the bar keeps it (``tabBarPressed``) until it lifts.
     func showsTabBar(on tab: RootTab, layout: CmuxMobileLayoutClass) -> Bool {
-        tab == .settings || depth(of: tab, split: layout == .wide) == 0
+        tabBarPressed || tab == .settings || depth(of: tab, split: layout == .wide) == 0
     }
+
+    /// A finger is down on the root tab bar (``TabBarTouchWatch``), so the bar stays until it lifts
+    /// or the system cancels it. iOS 26 draws a pressed tab item larger, and hiding the bar under
+    /// the press left the selected item drawn 1.16x its size, clipped by its pill, once the bar
+    /// came back, until another tab was picked (Aziz, 2026-12-06: Workspaces, after a page opened
+    /// while his finger was on the bar).
+    var tabBarPressed = false
 
     /// A workspace page in the phone layout's stack came on screen (UIKit's appearance,
     /// ``StackPageAppearance``): once it is the top page, the stack has settled after a fold.

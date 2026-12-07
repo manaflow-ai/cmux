@@ -63,7 +63,8 @@ struct TabBarProbe: View {
             return nil
         }
 
-        /// "drawn tbh=0 ax=1 touch=1 frame=(x,y,w,h)" or "gone …".
+        /// "drawn tbh=0 ax=1 touch=1 frame=(x,y,w,h) press=0 lift=ended" or "gone …": `press`, a
+        /// finger is down on the bar; `lift`, how the last press ended (``TabBarTouchWatch``).
         private var state: String {
             guard let tabs, let window else { return "no-tab-bar" }
             let bar = tabs.tabBar
@@ -76,9 +77,11 @@ struct TabBarProbe: View {
                 view = current.superview
             }
             let drawn = chainShown && !tabs.isTabBarHidden
+            let watch = bar.gestureRecognizers?.lazy.compactMap { $0 as? TabBarTouchWatch }.first
             return "\(drawn ? "drawn" : "gone") tbh=\(tabs.isTabBarHidden ? 1 : 0) chain=\(chainShown ? 1 : 0) "
                 + "ax=\(bar.accessibilityElementsHidden ? 0 : 1) touch=\(bar.isUserInteractionEnabled ? 1 : 0) "
-                + "frame=(\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height)))"
+                + "frame=(\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))) "
+                + "press=\(watch?.isPressed == true ? 1 : 0) lift=\(watch?.lastEnd ?? "-")"
         }
     }
 }
