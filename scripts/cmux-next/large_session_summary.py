@@ -83,6 +83,16 @@ def flatten(report: dict) -> dict:
                 put(f"{arm}.{window}.{key}", row.get(key))
         for key in ("first_window_frame_ms", "main_ms", "model_loaded_s", "ready_s"):
             put(f"{arm}.relaunch.{key}", (body.get("relaunch") or {}).get(key))
+        lanes = body.get("competitors") or {}
+        conform = (lanes.get("sidebar") or {}).get("summary") or {}
+        if conform:
+            put(f"{arm}.sidebar.diff_total", conform.get("diff_total"))
+            put(f"{arm}.sidebar.scenarios_with_diffs", len(conform.get("scenarios_with_diffs") or {}))
+            put(f"{arm}.sidebar.expect_failed", len(conform.get("expect_failed") or {}))
+            put(f"{arm}.sidebar.fuzz_failed_steps", conform.get("fuzz_failed_steps"))
+        back = lanes.get("sidebar_relaunch") or {}
+        for key in ("wrong_values_shown", "settled_diffs", "lost"):
+            put(f"{arm}.sidebar_relaunch.{key}", back.get(key))
         put(f"{arm}.seed.s_per_workspace", (body.get("seed") or {}).get("s_per_workspace"))
         put(f"{arm}.scroll.frame_p95_ms", (body.get("scroll") or {}).get("frame_p95_ms"))
     return out
@@ -156,6 +166,66 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
     reproduced = [r["reproduced"] for r in rows if r["side"] == "base" or len(ran) == 1]
     out["repro"] = {"runs": len(reproduced), "reproduced": sum(1 for r in reproduced if r is True),
                     "not_measured": sum(1 for r in reproduced if r is None)}
+    return out
+
+
+HIGHER_IS_BETTER = ("steps_per_s", "turns_per_s")
+
+
+def worse(metric: str, base: dict, head: dict) -> bool:
+    """Whether head is worse than base on one metric by more than the noise floor (pure): over CHANGE_PCT of base
+    and over STABLE_ABS, in the direction that is worse for this metric, with head's whole range past base's."""
+    if not base.get("n") or not head.get("n"):
+        return False
+    up = not any(word in metric for word in HIGHER_IS_BETTER)
+    delta = (head["median"] - base["median"]) if up else (base["median"] - head["median"])
+    apart = (head["min"] > base["max"]) if up else (head["max"] < base["min"])
+    return bool(apart and delta > STABLE_ABS and delta > abs(base["median"]) * CHANGE_PCT / 100)
+
+
+def verify(summary: dict, stable: list | None, target: str | None, pr: str | None) -> dict:
+    """One pull request's verdict from a base-against-head run (pure). It passes only when the app launched and
+    stayed up on both sides, the head's state was correct and no agent died, no metric known to hold still is worse on
+    head, and its target metric (when the author named one) moved by more than the noise. `stable`: the metric names
+    a three-run noise measurement found stable; without it only counts are judged, and the page says so."""
+    metrics, runs = summary["metrics"], summary["runs"]
+    judged = [m for m in metrics if (m in set(stable) if stable else metrics[m]["kind"] == "count")]
+    bad = sorted((m for m in judged if worse(m, metrics[m].get("base") or {}, metrics[m].get("head") or {})),
+                 key=lambda m: -abs(metrics[m].get("delta_pct") or 0))
+    lines = {}
+    for name in ("state correct after bursts", "no agent died"):
+        seen = [p["pass"] for r in runs if r["side"] == "head" for p in r["perfect"] if p["name"] == name]
+        lines[name] = None if not seen or None in seen else all(seen)
+    pair = lambda m: {s: (metrics.get(m, {}).get(s) or {}).get("median") for s in ("base", "head")}  # noqa: E731
+    over = {s: sum((e.get(s) or {}).get("median") or 0 for m, e in metrics.items() if m.startswith("large.") and m.endswith(".over_100ms"))
+            for s in ("base", "head")}
+    out = {"pr": pr, "launch_ok": (summary.get("launch") or {}).get("launch_ok"), "crash_reports": (summary.get("launch") or {}).get("crash_reports"),
+           "state_correct": lines["state correct after bursts"], "no_agent_died": lines["no agent died"],
+           "stalls_over_100ms_large": over, "churn_stall_ms_per_min_large": pair("large.churn.stall_ms_per_min"),
+           "conformance_diffs": {arm: pair(f"{arm}.sidebar.diff_total") for arm in ("small", "large")},
+           "judged_metrics": len(judged), "judged_by": "the stable list of a three-run noise measurement" if stable else "counts only (no stable list given)",
+           "worse": [{"metric": m, "base": metrics[m]["base"]["median"], "head": metrics[m]["head"]["median"], "delta_pct": metrics[m].get("delta_pct")}
+                     for m in bad[:40]], "worse_total": len(bad)}
+    if target:
+        entry = metrics.get(target) or {}
+        moved = bool(entry) and worse(target, entry.get("head") or {}, entry.get("base") or {})  # base worse than head = improved
+        out["target"] = {"metric": target, "base": (entry.get("base") or {}).get("median"), "head": (entry.get("head") or {}).get("median"),
+                         "delta_pct": entry.get("delta_pct"), "moved_as_claimed": moved, "found": bool(entry)}
+    reasons = []
+    if out["launch_ok"] is not True:
+        reasons.append("the app did not launch and stay up on every arm, or macOS wrote a crash report")
+    for key, text in (("state_correct", "state was not correct after the bursts on head"), ("no_agent_died", "an agent died on head")):
+        if out[key] is False:
+            reasons.append(text)
+        elif out[key] is None:
+            reasons.append(text.split(" on head")[0].replace("was not", "was not measured:").replace("an agent died", "agent deaths were not measured"))
+    if bad:
+        reasons.append(f"{len(bad)} metrics worse than base beyond the noise, the largest {bad[0]}")
+    if target and not out["target"]["moved_as_claimed"]:
+        reasons.append(f"the target row {target} did not move by more than the noise" if out["target"]["found"] else f"no metric named {target}")
+    out["verdict"] = "pass" if not reasons else "fail"
+    out["reasons"] = reasons
+    out["kind"] = "target moved, nothing worse" if target else "no target named: a correctness change with no regression"
     return out
 
 
@@ -237,6 +307,21 @@ def page(summary: dict) -> str:
     parts = ["<h1>Large-session check</h1>",
              f"<p>Host {fmt(meta.get('host'))}. Base <code>{fmt(meta.get('base'))}</code>, head <code>{fmt(meta.get('head'))}</code>, "
              f"harness <code>{fmt(meta.get('harness'))}</code>. {len(runs)} runs. Folder <code>{fmt(meta.get('run'))}</code>.</p>"]
+    check = summary.get("verify")
+    if check:
+        rows = [["launched and stayed up", fmt(check["launch_ok"]) + f" (crash reports: {len(check.get('crash_reports') or [])})"],
+                ["state correct", word[check["state_correct"]]], ["no agent died", word[check["no_agent_died"]]],
+                ["stalls over 100 ms, large arm (base, head)", f"{fmt(check['stalls_over_100ms_large']['base'])}, {fmt(check['stalls_over_100ms_large']['head'])}"],
+                ["churn stall ms per minute, large arm (base, head)", f"{fmt(check['churn_stall_ms_per_min_large']['base'])}, {fmt(check['churn_stall_ms_per_min_large']['head'])}"],
+                ["sidebar conformance diffs (base, head)", "; ".join(f"{arm} {fmt(v['base'])}, {fmt(v['head'])}" for arm, v in check["conformance_diffs"].items())],
+                ["worse than base beyond the noise", f"{check['worse_total']} of {check['judged_metrics']} judged ({fmt(check['judged_by'])})"]]
+        if check.get("target"):
+            t = check["target"]
+            rows.append([f"target row {fmt(t['metric'])}", f"{fmt(t['base'])} then {fmt(t['head'])} ({fmt(t['delta_pct'])}%): moved as claimed: {fmt(t['moved_as_claimed'])}"])
+        parts.append(f"<h2>Verify{' #' + fmt(check['pr']) if check.get('pr') else ''}: <b class='{check['verdict']}'>{check['verdict'].upper()}</b></h2>"
+                     f"<p>{fmt(check['kind'])}." + "".join(f"<br>{fmt(r)}" for r in check["reasons"]) + "</p>" + table(["check", "result"], rows)
+                     + (table(["worse on head", "base", "head", "change"], [[fmt(w["metric"]), fmt(w["base"]), fmt(w["head"]), f"{fmt(w['delta_pct'])}%"]
+                                                                            for w in check["worse"]]) if check["worse"] else ""))
     launch = summary.get("launch") or {}
     if launch:
         parts.append(f"<p><b class='{'pass' if launch.get('launch_ok') else 'fail'}'>launch_ok: {fmt(launch.get('launch_ok'))}</b>: "
@@ -304,6 +389,9 @@ def main(argv=None) -> int:
     ap.add_argument("--run", required=True)
     for name in ("base", "head", "harness", "host"):
         ap.add_argument(f"--{name}")
+    ap.add_argument("--verify", help="a pull request number: adds its one-page verdict (head against base)")
+    ap.add_argument("--target", help="the metric the pull request claims to move (a name from `metrics`)")
+    ap.add_argument("--stable", help="a summary.json of a three-run noise measurement: its `noise.stable` list is what is judged")
     opts = ap.parse_args(argv)
     runs = []
     for folder in sorted(glob.glob(os.path.join(opts.run, "*-*"))):
@@ -323,6 +411,17 @@ def main(argv=None) -> int:
     print(f"large-session-summary: launch_ok: {str(one['launch_ok']).lower()} ({one['launched']} of {one['arms']} arm launches came up, "
           f"{one['alive_at_end']} ended alive); crash_reports: {len(one['crash_reports'])}"
           + (": " + ", ".join(one["crash_reports"][:6]) if one["crash_reports"] else ""), flush=True)
+    if opts.verify or opts.target:
+        stable = None
+        try:
+            with open(opts.stable) as handle:
+                stable = (json.load(handle).get("noise") or {}).get("stable")
+        except (OSError, ValueError, TypeError):
+            pass
+        check = summary["verify"] = verify(summary, stable, opts.target, opts.verify)
+        print(f"large-session-verify: {check['verdict'].upper()}" + (f" #{opts.verify}" if opts.verify else "") + f": {check['kind']}; "
+              f"worse {check['worse_total']} of {check['judged_metrics']} judged; target {json.dumps(check.get('target'))}"
+              + ("; " + "; ".join(check["reasons"]) if check["reasons"] else ""), flush=True)
     with open(os.path.join(opts.run, "summary.json"), "w") as handle:
         json.dump(summary, handle, indent=1)
     with open(os.path.join(opts.run, "summary.html"), "w") as handle:

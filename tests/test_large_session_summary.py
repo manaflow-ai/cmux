@@ -90,6 +90,35 @@ class Launch(unittest.TestCase):
         self.assertFalse(summary.launch_check([], [])["launch_ok"])  # nothing launched is not a pass
 
 
+class Verify(unittest.TestCase):
+    def pair(self, head_rows=3.0, head_call=200.0, head_stalled=20.0):
+        runs = [{"side": "base", "n": 1, "report": report()},
+                {"side": "head", "n": 1, "report": report(rows_made=head_rows, call=head_call, stalled=head_stalled, verdict="pass", reproduced=False)}]
+        out = summary.summarize(runs)
+        out["launch"] = {"launch_ok": True, "crash_reports": []}
+        return out
+
+    def test_a_fix_passes_when_its_target_moved_and_nothing_is_worse(self):
+        check = summary.verify(self.pair(), None, "large.new_chat_tab.counts.rows_made", "76339")
+        self.assertEqual((check["verdict"], check["target"]["moved_as_claimed"], check["worse_total"]), ("pass", True, 0))
+
+    def test_a_target_that_did_not_move_fails(self):
+        check = summary.verify(self.pair(head_rows=1501.0), None, "large.new_chat_tab.counts.rows_made", "1")
+        self.assertEqual(check["verdict"], "fail")
+        self.assertIn("did not move", " ".join(check["reasons"]))
+
+    def test_a_worse_stable_metric_fails_and_an_unlisted_one_is_not_judged(self):
+        slower = self.pair(head_call=400.0)
+        self.assertEqual(summary.verify(slower, None, None, "1")["verdict"], "pass")  # counts only: a time is not judged
+        check = summary.verify(slower, ["large.new_chat_tab.call_ms_p95"], None, "1")
+        self.assertEqual((check["verdict"], check["worse"][0]["metric"]), ("fail", "large.new_chat_tab.call_ms_p95"))
+
+    def test_a_crash_report_fails_whatever_the_numbers(self):
+        out = self.pair()
+        out["launch"] = {"launch_ok": False, "crash_reports": ["cmux-2026-12-07-150200.ips"]}
+        self.assertEqual(summary.verify(out, None, "large.new_chat_tab.counts.rows_made", "1")["verdict"], "fail")
+
+
 class Summarize(unittest.TestCase):
     def runs(self):
         return ([{"side": "base", "n": n, "report": report(stalled=700 + 20 * n)} for n in (1, 2, 3)]

@@ -5,6 +5,7 @@
 #                             [--harness REF] [--who NAME] [--wait] [--detach] [--allow-small-host] [--build-only]
 #                             [--loaded-ok] [--tag TAG] [--fixture 1500,15000] [--head-app APP] [--base-app APP]
 #                             [-- BENCH ARGUMENTS...]
+#   large-session-run-here.sh --verify PR [--target METRIC] [--who NAME] [--runs N] [--arms A,B] [--head-app APP] ...
 #   large-session-run-here.sh --status | --attach | --stop
 #
 # BASE and HEAD are commits or branches of manaflow-ai/cmux (the same one twice: that commit alone, N times, for a
@@ -28,6 +29,13 @@
 # DerivedData folder; pass --who. A built app stays at ~/large-session/builds/<full sha>/ (a link into the cache; the six apps
 # used last are kept), so another task on the Mac that needs the bench app of the same commit takes it from there
 # instead of building it; --build-only builds (or finds) the two commits' apps, prints the paths and measures nothing.
+#
+# --verify PR is the merge check of one pull request: feat-cmux-next against GitHub's merge of the pull request into it
+# (refs/pull/PR/merge), small and large arm, one run, every lane, and a verdict page first in summary.html: launched and
+# stayed up, state correct, no agent died, stalls over 100 ms, churn, conformance diffs, the row the author names
+# (--target METRIC, a name from summary.json `metrics`) before and after, and every metric worse than base among those
+# a noise measurement found stable (~/large-session/stable-metrics.json, a three-run summary.json; without it only
+# counts are judged). A pull request that changes cmux-tui or acpmux needs its app built by hand and --head-app.
 #
 # --head-app and --base-app take a built `cmux DEV <tag>.app` for that side instead of building it (a commit this Mac
 # cannot build, such as a side branch with no published cmux-tui); HEAD or BASE still names the commit in the report.
@@ -325,7 +333,7 @@ job() {
   shift
   local base_ref="$1" head_ref="$2"
   shift 2
-  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0 fixture_sizes="" given_head_app="" given_base_app=""
+  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0 fixture_sizes="" given_head_app="" given_base_app="" verify_pr="" verify_target=""
   while (( $# )); do
     case "$1" in
       --runs) runs="$2"; shift 2 ;;
@@ -336,6 +344,8 @@ job() {
       --tag) FIXED_TAG="$2"; shift 2 ;;
       --fixture) fixture_sizes="$2"; shift 2 ;;
       --head-app) given_head_app="$2"; shift 2 ;;
+      --verify-pr) verify_pr="$2"; shift 2 ;;
+      --target) verify_target="$2"; shift 2 ;;
       --base-app) given_base_app="$2"; shift 2 ;;
       --arms|--lanes|--only-lanes) bench_args+=("$1" "$2"); shift 2 ;;
       --) shift; bench_args+=("$@"); break ;;
@@ -499,8 +509,12 @@ job() {
   find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name 'cmux*.ips' -newer "$RUN/started" 2>/dev/null | sort > "$RUN/crash-reports.txt" || true
   mkdir -p "$RUN/crash-reports"
   while read -r ips; do [[ -n "$ips" ]] && cp "$ips" "$RUN/crash-reports/" 2>/dev/null || true; done < "$RUN/crash-reports.txt"
+  local verify_args=()
+  [[ -n "$verify_pr" ]] && verify_args+=(--verify "$verify_pr")
+  [[ -n "$verify_target" ]] && verify_args+=(--target "$verify_target")
+  if (( ${#verify_args[@]} )); then verify_args+=(--stable "$ROOT/stable-metrics.json"); fi
   python3 "$harness/scripts/cmux-next/large_session_summary.py" --run "$RUN" --base "$base" --head "$head" \
-    --harness "$harness_sha" --host "$(hostname -s)" || code=$?
+    --harness "$harness_sha" --host "$(hostname -s)" ${verify_args[@]+"${verify_args[@]}"} || code=$?
   say "reports: $(hostname -s):$RUN (summary.html, summary.json, <side>-<n>/report.json)"
   printf 'LARGE-SESSION-RUN {"host": "%s", "run": "%s", "summary": "%s/summary.json", "html": "%s/summary.html", "base": "%s", "head": "%s", "harness": "%s", "exit": %d}\n' \
     "$(hostname -s)" "$RUN" "$RUN" "$RUN" "$base" "$head" "$harness_sha" "$code"
@@ -514,7 +528,7 @@ if [[ "${1:-}" == "--job" ]]; then
   job "$@"
 fi
 case "${1:-}" in
-  ""|-h|--help) sed -n '2,56p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|-h|--help) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   --status) status; exit $? ;;
   --attach)
     job_running || die "nothing is running here" 1
@@ -525,6 +539,14 @@ case "${1:-}" in
     launchctl bootout "$DOMAIN/$LABEL" || true  # SIGTERM to the job: its trap ends the bench and the tagged app
     exit 0 ;;
 esac
+# --verify PR: one pull request against the tip it would merge into. BASE is feat-cmux-next, HEAD is GitHub's merge of the
+# pull request into it (refs/pull/PR/merge), both arms, one run, every lane; the summary gets the verdict page.
+if [[ "${1:-}" == "--verify" ]]; then
+  [[ "${2:-}" =~ ^[0-9]+$ ]] || die "usage: $(basename "$0") --verify PR [--target METRIC] [--who NAME] [--runs N] [--arms A,B] [--head-app APP] [...]" 2
+  pr="$2"
+  shift 2
+  set -- feat-cmux-next "refs/pull/$pr/merge" --verify-pr "$pr" "$@"
+fi
 (( $# >= 2 )) || die "usage: $(basename "$0") BASE HEAD [--runs N] [--arms A,B] [--lanes L] [--only-lanes L] [--harness REF] [--who NAME] [--wait] [--detach] [-- BENCH ARGUMENTS]" 2
 
 tag_who="" who="${SSH_CLIENT:-local}" wait_for_lock=0 detach=0 small_host_ok=0 passed=() arms="small,large" large_size=1500
