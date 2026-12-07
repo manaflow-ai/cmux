@@ -251,9 +251,20 @@ test("before the app answers whether the person is signed in, a Cloud pick signs
     root.render(<Unknown />);
   });
   await open(container);
+  // Nothing says the person is signed out yet, so the row reads Cloud, never Sign in for Cloud (cmux#75337).
+  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
+  expect(row.querySelector(".acpmux-menu-description")).toBeNull();
   await choose('[data-mode="cloud"]');
   expect(modes).toEqual([]);
   expect(connects).toEqual(["cloudSignIn"]);
+});
+
+test("signed in, the Cloud row never says Sign in for Cloud", async () => {
+  const { container } = await render("persistent", true);
+  await open(container);
+  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
 });
 
 test("an unread plan never locks the Cloud row", async () => {
@@ -766,6 +777,51 @@ test("AutoCloud keeps its own row and agent machines sit behind Other devices, n
 // A new chat's Other devices lists the person's Cloud machines inline (cloudDevices); only agent machines sit behind
 // Agent machines. Probe run 46610764642 (2026-12-01): a kept Cloud machine was only in the side list, so a cold start
 // with the Cloud API down showed it two clicks deep.
+// Cloud chats' machines are not the person's devices (Austin, 2026-12-07: "these are not my other devices these are
+// all the cloud machines ... prioritize the other devices that the user has first ... these are also NOT
+// environments"): own devices lead under Your devices, Cloud machines follow under their own heading with no
+// "Cloud" line on each row, and the search names devices.
+test("Other devices puts the person's devices first and Cloud machines in their own section", async () => {
+  const clouds = [
+    "74413-clippy",
+    "cloud-chats-2",
+    "cloud-chats-5",
+    "cloud-chats-7",
+    "cloud-chats-9",
+    "cloud-chats-11",
+  ].map((name) => ({ id: name, label: name, kind: "cloud" as const, connected: true }));
+  const { container } = await renderDevices([...clouds, ...DEVICES], {
+    ...autoCloudChat(false, []),
+    cloudDevices: true,
+  });
+  await open(container);
+  // The row's count is the person's own devices, not every Cloud machine.
+  const devicesRow = document
+    .querySelector('.acpmux-env-popover [data-action="otherDevices"]')!
+    .closest(".acpmux-menu-item")!;
+  // studio, gpu-box and laptop (still dialing, which draws as ready); never the seven Cloud machines.
+  expect(devicesRow.querySelector(".acpmux-env-count")?.textContent).toBe("3");
+  await choose('[data-action="otherDevices"]');
+  const labels = optionRows().map(rowLabel);
+  const firstCloud = labels.indexOf("74413-clippy");
+  for (const device of ["studio", "laptop", "gpu-box"]) expect(labels.indexOf(device), device).toBeLessThan(firstCloud);
+  expect(labels.indexOf("vm-1")).toBeGreaterThan(firstCloud);
+  const sections = [...document.querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")].map(
+    (row) => [row.querySelector(".acpmux-menu-label")?.textContent, row.getAttribute("data-section")],
+  );
+  expect(sections).toEqual([
+    [labels[0], translate("composer.yourDevices")],
+    ["74413-clippy", translate("composer.cloudMachines")],
+  ]);
+  const cloudRow = optionRows().find((row) => rowLabel(row) === "cloud-chats-2")!;
+  expect(cloudRow.querySelector(".acpmux-menu-description")).toBeNull();
+  const deviceRow = optionRows().find((row) => rowLabel(row) === "gpu-box")!;
+  expect(deviceRow.querySelector(".acpmux-menu-description")?.textContent).toBe(translate("composer.envSSH"));
+  expect(document.querySelector(".acpmux-env-popover.acpmux-env-devices input")?.getAttribute("placeholder")).toBe(
+    translate("composer.deviceSearch"),
+  );
+});
+
 test("Other devices lists Cloud machines inline, agent machines behind their row", async () => {
   // A kept (last seen) Cloud machine row, as cloudMachineRows builds it: not connected, carrying its machine.
   const cloud = {

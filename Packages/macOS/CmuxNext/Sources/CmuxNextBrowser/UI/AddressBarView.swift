@@ -42,7 +42,7 @@ public final class AddressBarView: NSView {
     let field = AddressField()
     private let machineBadgeView = MachineBadgeView()
     let starButton = BookmarkStarButton()
-    let annotateButton = AnnotatePageButton()
+    let annotateButton = AnnotatePageButton(), egressButton = CloudEgressButton() // the egress switch: a Cloud browser's
     /// Whether the page on screen can be annotated (`setAnnotatePage`).
     var annotatePageAvailable = false
     /// The trailing badges (browser focus mode, machine, bookmark star); hidden ones take no room. The tab's
@@ -53,7 +53,7 @@ public final class AddressBarView: NSView {
     /// Whether a narrow bar folds, instead of ``OmnibarNarrowFit/setting`` (tests).
     var foldsWhenNarrowOverride: Bool?
     private var foldsWhenNarrow: Bool { foldsWhenNarrowOverride ?? OmnibarNarrowFit.setting.value }
-    lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, annotateButton, starButton])
+    lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, egressButton, annotateButton, starButton])
     // Built on first use in init (no IUO).
     private lazy var fieldToEdge = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -OmnibarStyle.trailingPadding)
     private lazy var fieldToBadge = field.trailingAnchor.constraint(equalTo: badges.leadingAnchor, constant: -OmnibarStyle.fieldTrailingGap)
@@ -206,10 +206,7 @@ public final class AddressBarView: NSView {
         addSubview(pill)
         addSubview(chip)
         addSubview(field)
-        machineBadgeView.isHidden = true
-        focusModeBadgeView.isHidden = true
-        starButton.isHidden = true
-        annotateButton.isHidden = true
+        for view in [machineBadgeView, focusModeBadgeView, starButton, annotateButton, egressButton] as [NSView] { view.isHidden = true }
         badges.orientation = .horizontal
         badges.spacing = 4
         badges.translatesAutoresizingMaskIntoConstraints = false
@@ -333,7 +330,7 @@ public final class AddressBarView: NSView {
 
     func updateBadgeSpace() {
         let wanted = !machineBadgeView.isHidden || !starButton.isHidden || !focusModeBadgeView.isHidden
-            || !annotateButton.isHidden
+            || !annotateButton.isHidden || !egressButton.isHidden
         applyNarrowFit()
         let visible = wanted && !badges.isHidden
         guard fieldToBadge.isActive != visible else { return }
@@ -352,7 +349,7 @@ public final class AddressBarView: NSView {
         }
         benchProbe?("badges.measure") // the chip's label and each badge measured (tests count it)
         let shown = badges.arrangedSubviews.filter { !$0.isHidden }
-        let badgesWidth = shown.isEmpty ? 0 : shown.reduce(0) { $0 + $1.fittingSize.width } + badges.spacing * CGFloat(shown.count - 1)
+        let badgesWidth = shown.isEmpty ? 0 : shown.reduce(0) { $0 + $1.fittingSize.width } + shown.dropLast().reduce(0) { $0 + AnnotatePageButton.spacing(after: $1, in: badges) }
         let widths = OmnibarNarrowFit.Widths(chipLeading: OmnibarStyle.chipLeading, chipIcon: OmnibarStyle.chipSize, chipLabeled: chip.labeledWidth,
                                              textLeading: OmnibarStyle.textLeading, badges: badgesWidth, badgesInset: OmnibarStyle.badgesTrailingInset,
                                              fieldTrailingGap: OmnibarStyle.fieldTrailingGap, trailingPadding: OmnibarStyle.trailingPadding)

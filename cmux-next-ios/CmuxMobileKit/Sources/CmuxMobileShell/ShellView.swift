@@ -100,7 +100,7 @@ struct ShellView: View {
                 LinkOverlayHost.applyLaunchDemo(demo, to: store)
             }
             #endif
-            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
+            if let tab = options.initialTab.flatMap(RootTab.init(launchName:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
                 shell.tab = .settings
                 shell.settingsPath = [page]
@@ -163,6 +163,15 @@ struct ShellView: View {
             shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "\(followed.macName) is in \(followed.teamName). Switched to it.")
         }
         .modifier(LinkSettingsObserver(shell: shell))
+        // A chat pushed outside Workspaces (Home, Feed) whose tab closed went back: its screen
+        // says what closed in the app's top toast, once (Workspaces shows it in its own slot).
+        .onChange(of: shell.store.closeNotice?.id) { _, _ in
+            guard shell.tab != .workspaces, let notice = shell.store.closeNotice else { return }
+            shell.store.closeNotice = nil
+            shell.toast = CmuxMobileToast(symbol: notice.symbol, text: notice.text, detail: notice.detail,
+                                          action: notice.actionTitle.map { title in CmuxMobileToast.Action(title) { notice.copyDraft() } },
+                                          staysUntilDismissed: notice.lifetime == nil, shownFor: notice.lifetime)
+        }
         // Notification taps: open now, or once the Mac's tree places the tab.
         .onChange(of: NotificationRouter.shared.pending, initial: true) { _, route in
             guard let route else { return }
@@ -222,9 +231,16 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            // Settings > Developer > Switches > Caret Trace: the composer's caret to a rolling file.
+            CaretTrace.attach()
+            // Before the demo: WorkspacesLaunchStatesUITests reads every frame of its first load.
+            LaunchBandMeter.startIfRequested()
             MainStallWatchdog.startPingLogIfRequested()
+            PerfStallSampler.startLogIfRequested()
             NewTabLiveProbe.attach(shell)
             PhoneNavRig.attach(shell)
+            // Settings > Developer > Performance: the monitor, its dashboard and the stress bench.
+            PerfHub.attach(shell)
             // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
             MockStripMac.start(shell.store)
             #endif
@@ -239,6 +255,8 @@ struct ShellView: View {
             StressCodexLink.install()
             // `CMUX_MOBILE_STRESS_MOCK=N`: N workspaces of Codex chats, kept busy (Settings > Developer > Stress).
             StressMockFleet.shared.seedFromEnvironment(into: shell.store)
+            // `CMUX_MOBILE_CHAT_BENCH=1`: the first stress chat opens by itself (the chat scroll bench runs in it).
+            ChatBenchLaunch.openIfRequested(shell)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }

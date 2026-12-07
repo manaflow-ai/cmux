@@ -101,7 +101,6 @@ import { currentLanguage, translatorFor } from "../i18n";
 import { writeCall } from "./writeLabelModel";
 import { oneRowPerCall } from "./oneRowPerCall.experiment";
 import { MEMORY_OFFER } from "./memoryInbox";
-import { PROMPT_COACH } from "./promptCoach";
 import { PRESET_APPROVAL } from "./presetApproval";
 import { githubConnectNeed } from "./githubConnect";
 
@@ -1591,7 +1590,8 @@ function shapedTurn(
     // up and under your current running tool call or whatever").
     const runs = messaged;
     // The person's in-flight steer draws in place in the body (`sentHere`); its stretch's footer arrives in the frame it is drawn, as for a recorded one.
-    const body = sinceAboveWorked(supersededFooters(runs, turn, endedByPerson, user.at, live, stacked));
+    const footed = supersededFooters(runs, turn, endedByPerson, user.at, live, stacked);
+    const body = sinceAboveWorked(footed, source.at(-1)?.kind === SINCE_DIVIDER);
     // A running turn's line drawn below stays its last row, under held prompts (a waiting steer, a failed send).
     // Not a compaction's line over prompts waiting for its end: its note takes its place, so they never
     // move down under it (Leo, 2026-11-29: "when you press enter, the stuff should just start playing").
@@ -1737,13 +1737,17 @@ export function sameShape(a: unknown, b: unknown, depth: number): boolean {
 /// place falls (before the work, inside it, at its end, between their steers and replies): a line
 /// before or after it, whichever is fewer rows away (earlier on a tie). Leo, 2026-11-29: "ok i just saw "8 new messages" settle in between two of my
 /// steered messages instead of going on the closest worked for. new or old, doesn't matter".
-/// With no "Worked for" the divider stays put.
-function sinceAboveWorked(body: AcpmuxRow[]): AcpmuxRow[] {
+/// With no "Worked for" the divider stays put. `readWhole`: the line follows every row of the turn (the
+/// person read all of it), and a reply in sight above it keeps it there: riding up over that reply drew
+/// the turn they had read as new, one turn early on each such return (4f74ed0459f0 dropped this stop of
+/// 4bbb9ed9d074's along with the steers'; cmux-next, 2026-12-06).
+function sinceAboveWorked(body: AcpmuxRow[], readWhole: boolean): AcpmuxRow[] {
   const at = body.findIndex((row) => row.kind === SINCE_DIVIDER);
   if (at < 0) return body;
   let before = at - 1;
   // ends: `before` falls by one each pass, stopping at a Worked line or below 0.
-  while (before >= 0 && body[before]!.kind !== WORKED) before -= 1;
+  for (; before >= 0 && body[before]!.kind !== WORKED; before -= 1)
+    if (readWhole && isReply(body[before]!) && !body[before]!.foldedReply) return body;
   let after = at + 1;
   // ends: `after` rises by one each pass, stopping at a Worked line or the body's end.
   while (after < body.length && body[after]!.kind !== WORKED) after += 1;
@@ -3537,8 +3541,6 @@ const staysOut = (row: AcpmuxRow) =>
   row.kind === SINCE_DIVIDER ||
   // A memory offer awaits Accept or Dismiss (MemoryOfferCard.tsx).
   row.kind === MEMORY_OFFER ||
-  // A prompt coach card is about the chat's first prompt (PromptCoachCard.tsx).
-  row.kind === PROMPT_COACH ||
   // A preset approval awaits Approve or Not now (PresetApprovalCard.tsx).
   row.kind === PRESET_APPROVAL ||
   // A policy the harness cannot keep: the agent runs without the asks the person chose.

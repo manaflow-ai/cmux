@@ -579,14 +579,12 @@ def warm_lane(index: str = "") -> str:
     runs-on reads the JSON array itself; CMUX_PRODUCT_RUNNER (index "[0]")
     names its first label, the root label.
     """
-    placed = "needs.admission-placement.outputs.runner"
     # An overflow run's compile may take the free 12vcpu slot the picker names, on attempt 1 only.
     borrowed = ("(github.run_attempt == 1 && !contains(inputs.pr_owned_jobs, ' admission ') && "
                 f"inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner){index} || inputs.pr_retry_runner)")
     return root_lane("' admission '").replace(
         "&& inputs.pr_retry_runner || inputs.pr_root_runner",
-        f"&& {borrowed} || needs.admission-placement.outputs.attempt == github.run_attempt && {placed} "
-        f"&& fromJSON({placed}){index} || github.run_attempt == 1 && inputs.pr_admission_runner "
+        f"&& {borrowed} || github.run_attempt == 1 && inputs.pr_admission_runner "
         f"&& fromJSON(inputs.pr_admission_runner){index} || inputs.pr_root_runner")
 
 
@@ -2605,9 +2603,7 @@ class Wiring(unittest.TestCase):
 
     def test_a_rerun_of_failed_jobs_leaves_the_owned_pool_only_past_attempt_two(self):
         cli = self.workflow("ci-macos.yml")["jobs"]["cli-product-tests"]
-        self.assertEqual(runs_on_of(cli), "${{ needs.late-placement.outputs.attempt == github.run_attempt && fromJSON(needs.late-placement.outputs.runners || '{}')"
-                                         "['cli-product'] "
-                                         "|| (github.run_attempt > 2 && (contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, "
+        self.assertEqual(runs_on_of(cli), "${{ (github.run_attempt > 2 && (contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, "
                                          "' cli-product ')) && inputs.pr_retry_runner "
                                          "|| inputs.pr_gui_runner || needs.macos-compile-admission.outputs.runner }}")
         # The Claude wrapper lane went with the wrapper; ci.yml runs no Mac job of its own.
@@ -2694,15 +2690,15 @@ class Wiring(unittest.TestCase):
         admission = self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]
         # The picker's warm pin on attempt 1 only; admission-placement's only in the attempt that made it
         # (a re-run of failed jobs keeps the earlier attempt's outputs, whose pin may name the failed mini).
-        self.assertIn("needs.admission-placement.outputs.attempt == github.run_attempt && "
-                      "needs.admission-placement.outputs.runner && fromJSON(needs.admission-placement.outputs.runner) "
-                      "|| github.run_attempt == 1 && inputs.pr_admission_runner && "
+        self.assertIn("github.run_attempt == 1 && inputs.pr_admission_runner && "
                       "fromJSON(inputs.pr_admission_runner) ||", runs_on_of(admission))
+        self.assertNotIn("admission-placement", runs_on_of(admission))
         # Only admission reads it (warm pin and overflow borrow, in runs-on and
         # CMUX_PRODUCT_RUNNER); its consumers follow its root label.
         text = (WORKFLOWS / "ci-macos.yml").read_text()
         self.assertEqual(text.count("fromJSON(inputs.pr_admission_runner)"), 4)
-        self.assertEqual(text.count("fromJSON(needs.admission-placement.outputs.runner)"), 2)
+        self.assertNotIn("admission-placement", text)
+        self.assertNotIn("late-placement", text)
 
     def test_admission_uploads_its_warm_keys(self):
         steps = self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]["steps"]
@@ -5044,16 +5040,6 @@ class SharedRunnerStateTests(unittest.TestCase):
             "labels": [{"name": "cmux-fleet-linux-x64"}]}]
         return doc
 
-    def test_fast_checks_picker_selects_linux_from_document_without_live_read(self):
-        import fast_checks_runner as picker
-        doc = self.linux_document()
-        env = {"ROUTE_TOKEN": "synthetic-token", "GITHUB_REPOSITORY": "manaflow-ai/cmux"}
-        with unittest.mock.patch.dict(pool.os.environ, {"CI_RUNNER_STATE": self.encode(doc)}), \
-                unittest.mock.patch.object(pool.GitHub, "get_api", side_effect=AssertionError("live read")):
-            rows = picker.read_live(env)
-            self.assertIsNotNone(rows)
-            self.assertEqual(picker.idle_runner(rows), picker.FLEET)
-
     def test_document_groups_cannot_expand_the_existing_trusted_groups(self):
         clock = dt.datetime(2026, 11, 2, 5, 1, tzinfo=dt.timezone.utc)
         doc = self.document()
@@ -5086,8 +5072,7 @@ class SharedRunnerStateTests(unittest.TestCase):
     def test_all_requested_picker_workflows_receive_repository_context(self):
         expected = {
             "cmux-next.yml": ("side_lane_placement.py", "dev_landing_place.py"),
-            "ci-macos.yml": ("admission_placement.py", "late_placement.py"),
-            "ios-internal-nightly.yml": ("ios_internal_runner.py",),
+            "ios-internal-nightly.yml": (),
             "cmux-next-guards.yml": (),
             "cmux-tui-artifacts.yml": (),
             "nightly.yml": ("nightly_build_runner.py", "signing_runner.py", "nightly_runner_preflight.py",
@@ -5139,8 +5124,8 @@ class SharedRunnerStateTests(unittest.TestCase):
             "simple_pool_picker.py", "side_lane_placement.py",
             "e2e_runner_pool.py", "ios_runner_pool.py", "owned_pool_rescue.py",
             "signing_runner.py", "nightly_build_runner.py", "nightly_sign_runner.py",
-            "cmux_next_media_runner.py", "admission_placement.py", "late_placement.py",
-            "dev_landing_place.py", "ios_internal_runner.py",
+            "cmux_next_media_runner.py",
+            "dev_landing_place.py",
             # Reads the census to fail a nightly whose routing label has no online runner (#40992).
             "nightly_runner_preflight.py",
             # Picks the signer Mac for nightly-next-one, one build per Mac (#49139).

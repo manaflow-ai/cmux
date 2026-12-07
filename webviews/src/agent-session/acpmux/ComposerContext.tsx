@@ -434,7 +434,7 @@ export function ComposerContext({
   // (an older chat's menu otherwise keeps offering it).
   const readsCloudAccount = !cloudMachines && (newChat || onConnect !== undefined);
   // The app is asked once at mount, not on menu open, so the first frame already has this page's answer
-  // (cloudMachines.ts keeps only the signed-in flag across pages; machines are this page's own reply).
+  // (cloudMachines.ts starts unknown; account state and machines come from this page's own reply).
   const accountAsked = useRef(false);
   useEffect(() => {
     if (!readsCloudAccount || accountAsked.current) return;
@@ -1479,7 +1479,10 @@ export function ComposerContext({
           )}
           {started && placeControl}
           {!started && newTabPlaceControl}
-          {cloudOptionsShown && runMode?.cloudOptions && cloudSignedIn === true && (
+          {/* Whenever Cloud is picked: never waiting on the account read (cloudSignedIn is unknown until the app's list
+              answers, and again after a team change or a refused read, which hid this button at random:
+              https://github.com/manaflow-ai/cmux/issues/76080). A send signs in first when it must. */}
+          {cloudOptionsShown && runMode?.cloudOptions && (
             // This Mac's folder going to Cloud: the variables section reads its .env names.
             <CloudOptionsMenu {...runMode.cloudOptions} cwd={localOnCloud ? pickedFolder : undefined} />
           )}
