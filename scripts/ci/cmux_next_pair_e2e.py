@@ -807,6 +807,8 @@ def main():
             settings["agents"] = {"chats": {"roots": [upload_root]}}
         with open(config, "w") as f:
             json.dump(settings, f)
+        if read_on_phone:
+            install_test_agent_harness()
         # With a session, the explicit file names no account: the app signs in from no file (not even the
         # account home's ambient ones) and restores the session put in its token store below.
         with os.fdopen(os.open(creds, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
@@ -1071,6 +1073,8 @@ def main():
             collect(support, a.out, note)
             teardown.end()
             shutil.rmtree(rig, ignore_errors=True)  # the settings and credential files
+            if read_on_phone:
+                remove_test_agent_harness()
         finally:  # the account's keychains are put back even when a step above fails
             # cmux-next-ios-sim.sh's EXIT runs it again for a rig cut short. With the keychain and tag read at the
             # start: a pair rebuild replaces the app bundle under a running hold, the Info.plist read again here was
@@ -1826,6 +1830,36 @@ def _page_eval(rpc, expr):
     return None
 
 
+# The read-on-phone leg's agent: the repo's acpmux test agent (cmux-tui/crates/acpmux/tests/fake_agent.py), as a
+# harness profile in the run's own config folder (`$XDG_CONFIG_HOME`, else `$HOME/.config`, cmux-next/harnesses:
+# acpmux config/profiles.rs reads it below a DEV build's own folder). Written before the Mac app starts, removed
+# with the rig.
+TEST_AGENT_HARNESS = "pair-e2e-test-agent"
+
+
+def _test_agent_harness_file(environ=None):
+    environ = os.environ if environ is None else environ
+    base = environ.get("XDG_CONFIG_HOME") or os.path.join(environ.get("HOME") or os.path.expanduser("~"), ".config")
+    return os.path.join(base, "cmux-next", "harnesses", f"{TEST_AGENT_HARNESS}.toml")
+
+
+def install_test_agent_harness(environ=None):
+    path = _test_agent_harness_file(environ)
+    agent = os.path.join(ROOT, "cmux-tui", "crates", "acpmux", "tests", "fake_agent.py")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(f'schema = 1\nid = "{TEST_AGENT_HARNESS}"\nname = "Pair e2e test agent"\nprotocol = "acp"\n'
+                f'command = "/usr/bin/python3"\nargs = [{json.dumps(agent)}]\n')
+    return path
+
+
+def remove_test_agent_harness(environ=None):
+    try:
+        os.remove(_test_agent_harness_file(environ))
+    except OSError:
+        pass
+
+
 def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, phone_shot, note):
     """A reply the Mac never showed is read on the phone; then the Mac comes back to the chat. The phone tells
     the Mac's acpmux it saw it (`_acpmux/seen`), so the Mac's `_acpmux/view` answer on return names no turns
@@ -1857,7 +1891,9 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
         return False
     chat_pane, tab = found
     pane_id, link_id = chat_pane.get("id"), _tab_link_id(tab)
-    pane("new_chat", pane=pane_id, harness="claude")
+    # The repo's acpmux test agent, not Claude: a fleet Mac has no Claude sign-in, so a real reply never came
+    # (step 8e401ccc: "first reply not at rest in 120 s"). Its "ticking:N:MS" turn streams N words and ends.
+    made = pane("new_chat", pane=pane_id, harness=TEST_AGENT_HARNESS)
 
     def chat():
         r = pane("chat_state", pane=pane_id)
@@ -1869,16 +1905,19 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
             and not (st.get("lastAssistant") or {}).get("streaming")
 
     wait_for(lambda: chat().get("connection"), 60, every=1)
-    pane("send_prompt", pane=pane_id, text="Reply with the single word ready.")
+    sent = pane("send_prompt", pane=pane_id, text="ticking:3:50")
     rest = wait_for(lambda: (lambda st: st if at_rest(st) else None)(chat()), 120, every=1)
     session = (rest or {}).get("sessionId")
     if not rest or not link_id:
-        note(f"- read-on-phone: first reply not at rest in 120 s (link id {'yes' if link_id else 'NO'}) -> FAIL")
+        st = chat()
+        note(f"- read-on-phone: first reply not at rest in 120 s (link id {'yes' if link_id else 'NO'}; "
+             f"new_chat {redact(json.dumps(made))[:200]}; send {redact(json.dumps(sent))[:200]}; "
+             f"state {redact(json.dumps({k: st.get(k) for k in ('connection', 'isWorking', 'sessionId', 'error', 'lastAssistant')}))[:300]}) -> FAIL")
         return False
     # The Mac's person goes to another workspace; the next reply arrives while the Mac does not show the chat.
-    pane("send_prompt", pane=pane_id, text="Reply with three short lines about tea.")
+    pane("send_prompt", pane=pane_id, text="ticking:20:150")
     rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
-    if not wait_for(lambda: at_rest(chat()) and "tea" in str((chat().get("lastAssistant") or {}).get("text", "")).lower(),
+    if not wait_for(lambda: at_rest(chat()) and "tick19" in str((chat().get("lastAssistant") or {}).get("text", "")),
                     120, every=1):
         note("- read-on-phone: the second reply did not finish in 120 s -> FAIL")
         return False
