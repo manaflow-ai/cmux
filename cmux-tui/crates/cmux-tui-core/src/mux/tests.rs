@@ -114,6 +114,8 @@ mod view_close_replay;
 mod viewport_columns;
 mod window_record_put_cost;
 #[cfg(unix)]
+mod window_record_put_subjects;
+#[cfg(unix)]
 pub(crate) mod workspace_close_cost;
 #[cfg(unix)]
 mod workspace_close_time;

@@ -42,7 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
-# The one sanctioned runs-on variable: the Linux overflow switch tail (`|| [vars.CI_OVERFLOW_LINUX_NS ||]
+# The one sanctioned runs-on variable: the Linux overflow switch tail (`|| [vars.CI_GATE_LINUX ||]
 # vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`, cmux#75392, cmux#75445). It names a hosted overflow label, never a mini.
 from test_ci_linux_runs_on_no_variable import OVERFLOW_SWITCH as LINUX_OVERFLOW_SWITCH  # noqa: E402
 from runs_on_labels import unwrap_fork_pool_reads  # noqa: E402
@@ -1778,7 +1778,7 @@ def can_run_on_owned_runner(job: dict) -> bool:
         # The fork pull request arm (scripts/ci/one_linux_label.py) names a hosted or Blacksmith label, never a mini.
         runs_on = runs_on.replace("'ubuntu-24.04'", "")
         runs_on = OVERFLOW_FAILOVER.sub("", runs_on)
-        # The repair switch picks the ephemeral GCP repair JIT (cmux-gcp-repair-jit-x64) or the Linux pool, never a mini.
+        # The repair switch picks the ephemeral GCP repair JIT (cmux-need-secret-repair) or the Linux pool, never a mini.
         runs_on = runs_on.replace("vars.CI_REPAIR_SKIP_FLEET != '1'", "")
         runs_on = re.sub(r"fromJSON\(vars\.RUNNER_POOLS\)\.[A-Za-z0-9_]+", "", runs_on)
         # The Linux overflow switch picks a hosted overflow label (Blacksmith, Namespace) or cmux-linux, never a mini.

@@ -94,6 +94,35 @@ def host_order(raw: str | None) -> tuple[str, ...]:
 
 
 HOSTS = host_order(os.environ.get("NIGHTLY_NEXT_SIGNER_ORDER"))
+# NIGHTLY_NEXT_SIGNER_EXCLUDE (comma-separated hosts): hosts that never sign or hedge. The fleet's reserved hosts
+# (machines/fleet/reservations.json) are published here through the same repository-variable path as
+# NIGHTLY_NEXT_SIGNER_ORDER; a reserved Mac's runner may still carry the signer label, and a build pinned to it waits
+# for a host we may not use (run 47693082357: the hedge queued 25+ min on a reserved Mac's runner). Malformed names are dropped.
+def host_set(raw: str | None) -> frozenset[str]:
+    return frozenset(n for n in (s.strip() for s in (raw or "").split(",")) if HOST_NAME.fullmatch(n))
+
+
+EXCLUDED = host_set(os.environ.get("NIGHTLY_NEXT_SIGNER_EXCLUDE"))
+# NIGHTLY_NEXT_SIGNER_LOAD (Leo, 2026-12-07, asking that the pick avoid a host whose load is over its core
+# count): JSON {"generated_at": ISO-8601, "hosts": {"<host>": {"load1": float, "cores": int}}}. A signer whose
+# 1-minute load is over its cores comes after every other one, at each step of the pick, the same way a host whose last
+# build failed does (an overloaded signer took 2-3x as long to build on 2026-12-07, at load ~105 on 30 cores). A
+# reading older than LOAD_MAX_AGE_SECONDS, or a malformed one, demotes nothing.
+LOAD_MAX_AGE_SECONDS = 30 * 60
+
+
+def overloaded_hosts(raw: str | None, now: dt.datetime | None = None) -> frozenset[str]:
+    try:
+        document = json.loads(raw or "")
+        generated = dt.datetime.fromisoformat(str(document["generated_at"]).replace("Z", "+00:00"))
+        now = now or dt.datetime.now(dt.timezone.utc)
+        if not 0 <= (now - generated).total_seconds() <= LOAD_MAX_AGE_SECONDS:
+            return frozenset()
+        return frozenset(host for host, reading in dict(document["hosts"]).items()
+                         if HOST_NAME.fullmatch(str(host))
+                         and float(reading["load1"]) > float(reading["cores"]) > 0)
+    except Exception:  # noqa: BLE001 - no reading demotes nothing
+        return frozenset()
 FALLBACK_HOST = "cmux15"
 FALLBACK_PIN = json.dumps([SIGNER_LABEL], separators=(",", ":"))
 ONE_JOB = "nightly-next-one"
@@ -169,12 +198,12 @@ def labels_of(runner: Mapping[str, Any]) -> set[str]:
 def signers(runners: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
     """Every signer host -> its runners carrying the signer label and their own runner label: HOSTS first (in that
     order, even with no runner listed), then any other census host with a signer runner, by name."""
-    out: dict[str, list[Mapping[str, Any]]] = {host: [] for host in HOSTS}
+    out: dict[str, list[Mapping[str, Any]]] = {host: [] for host in HOSTS if host not in EXCLUDED}
     extra: dict[str, list[Mapping[str, Any]]] = {}
     for runner in runners:
         name = str(runner.get("name") or "")
         host = member(name)
-        if HOST_NAME.fullmatch(host) and SIGNER_LABEL in labels_of(runner) \
+        if HOST_NAME.fullmatch(host) and host not in EXCLUDED and SIGNER_LABEL in labels_of(runner) \
                 and pool.runner_label(name) in labels_of(runner):
             (out if host in out else extra).setdefault(host, []).append(runner)
     return {**out, **dict(sorted(extra.items()))}
@@ -408,7 +437,11 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
                 done.extend(get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"])
         except Exception as error:  # noqa: BLE001
             print(f"::warning title=nightly-next signer pick::last-outcome read failed ({type(error).__name__})")
-        chosen = pick(runners, holders, failed_last(done, [str(r.get("name") or "") for r in runners]), pending)
+        sick = failed_last(done, [str(r.get("name") or "") for r in runners])
+        overloaded = overloaded_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
+        if overloaded:
+            print(f"nightly-next signer pick: load over cores, picked last: {', '.join(sorted(overloaded))}")
+        chosen = pick(runners, holders, set(sick) | set(overloaded), pending)
         if chosen[1] == FALLBACK_PIN:
             return chosen, ("", "", "no hedge: the pick fell back to the signer label alone")
         return chosen, hedge(runners, holders, chosen[0])

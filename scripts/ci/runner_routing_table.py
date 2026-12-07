@@ -86,7 +86,7 @@ MACOS_HINT = re.compile(
     r"|early_(?!(?:linux|mini)_runner)[a-z_]+_runner",
     re.IGNORECASE,
 )
-NON_MAC_HINT = re.compile(r"ubuntu|linux|windows|cmux-gcp-", re.IGNORECASE)  # cmux-gcp-*-x64: GCP Linux VMs
+NON_MAC_HINT = re.compile(r"ubuntu|linux|windows|cmux-need-|cmux-need-secret-", re.IGNORECASE)  # cmux-need-*: GCP Linux VMs; cmux-need-secret-*: the owned scaler's Linux labels
 
 NEEDS = ("macos", "linux", "any")
 

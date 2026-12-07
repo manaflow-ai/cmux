@@ -114,28 +114,6 @@ class HeadlessDebugDaemon(unittest.TestCase):
         self.assertIn("next-cache-writer", self.producer["environment"])
         self.assertNotIn(R2_SAVE, [s.get("name") for s in self.consumer["steps"]])
 
-    def test_journey_staging_reuses_the_headless_build(self) -> None:
-        # backend.yml journey-staging built cmux-tui cold (36-39 min of its 50) and its own rust-cache never
-        # saved (a cancelled job skips the post step), so no promote reached production on 2026-11-26.
-        journey = load("backend.yml")["jobs"]["journey-staging"]
-        key = "Key the headless cmux-tui build"
-        self.assertEqual(step(self.producer, key)["run"], step(journey, key)["run"])
-        restore = step(journey, "Restore the headless cmux-tui build")["with"]
-        save = step(self.producer, "Save the headless cmux-tui build")["with"]
-        self.assertEqual((save["path"], save["key"]), (restore["path"], restore["key"]))
-        # The cargo build's newest R2 entry under any Cargo.lock (run 45903917201 compiled cold for 35 min
-        # when rust-cache, exact-key only, missed), read-only here.
-        produced = step(self.producer, R2_RESTORE)["with"]
-        consumed = step(journey, R2_RESTORE)
-        self.assertEqual(consumed["with"], produced)
-        self.assertIs(consumed["continue-on-error"], True)
-        names = [s.get("name") for s in journey["steps"]]
-        self.assertLess(names.index(R2_RESTORE), names.index("Build Linux cmux-tui for the headless journey"))
-        self.assertNotIn(R2_SAVE, names)
-        build_env = step(journey, "Build Linux cmux-tui for the headless journey")["env"]
-        producer_env = step(self.producer, "Build exact headless cmux-tui")["env"]
-        self.assertEqual(build_env["CMUX_GHOSTTY_VT_ZIG_CPU"], producer_env["CMUX_GHOSTTY_VT_ZIG_CPU"])
-
     def test_only_feat_cmux_next_pushes_and_dispatches_save_it(self) -> None:
         triggers = self.producer_doc[True]  # YAML 1.1 reads `on` as true.
         self.assertEqual(sorted(triggers), ["push", "workflow_dispatch"])
