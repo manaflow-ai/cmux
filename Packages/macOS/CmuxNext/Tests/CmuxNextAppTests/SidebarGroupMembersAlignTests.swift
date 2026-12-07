@@ -108,7 +108,8 @@ import Testing
                     let member = try Self.row(sidebar, id)
                     #expect(member.frame.minX == header.frame.minX && member.frame.maxX == header.frame.maxX,
                             "\(label): \(id.rawValue)'s pill spans \(member.frame.minX)...\(member.frame.maxX), its header's \(header.frame.minX)...\(header.frame.maxX)")
-                    let title = list.convert(member.title.frame, from: member).minX
+                    // Both in the label's frame (a workspace title's marquee draws `labelInset` in from it, as a header's name does).
+                    let title = list.convert(member.titleFrame, from: member).minX
                     #expect(title == name, "\(label): \(id.rawValue)'s title starts at \(title), its header's name at \(name)")
                 }
             }
