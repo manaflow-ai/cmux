@@ -46,3 +46,37 @@
   gap: var(--ds-space-fixed-2);
   margin-block-start: var(--ds-space-fixed-4);
 }
+
+/* A Cloud plan limit's sheet (CloudLimitActions.tsx): the same sheet, with the usage under its text and the ways
+   on as one column of full-width buttons, the recommended one filled and first. */
+.acpmux-cloud-limit-sheet__usage {
+  margin-block-start: var(--ds-space-fixed-3);
+}
+.acpmux-cloud-limit-sheet__usage meter {
+  display: block;
+  width: 100%;
+  height: var(--ds-space-fixed-1);
+}
+.acpmux-cloud-limit-sheet__numbers {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ds-space-fixed-3);
+}
+.acpmux-cloud-limit-sheet__options {
+  display: grid;
+  gap: var(--ds-space-fixed-2);
+  margin-block-start: var(--ds-space-fixed-4);
+}
+.acpmux-cloud-limit-sheet__options .ui-button {
+  justify-content: center;
+  width: 100%;
+}
+.acpmux-cloud-limit-sheet output {
+  display: block;
+  margin-block-start: var(--ds-space-fixed-2);
+  color: var(--agent-muted, var(--ds-color-muted));
+  font-size: var(--text-detail);
+}
+.acpmux-cloud-limit-sheet output[data-limit-error] {
+  color: var(--agent-status-failure, var(--ds-color-danger));
+}

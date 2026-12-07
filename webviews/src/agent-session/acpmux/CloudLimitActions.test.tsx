@@ -7,6 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { CloudStartView } from "./CloudStartView";
+import { resetCloudLimitSheetsForTest } from "./CloudLimitActions";
 import type { CloudLimitHandlers } from "./cloudLimitHandlers";
 import { setCloudPlanForTest } from "./cloudMachines";
 import type { CloudPlanView } from "./cloudPlans";
@@ -20,22 +21,33 @@ const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();
 
 function installDom(): HTMLElement {
-  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
-  for (const key of ["window", "document", "navigator", "Node", "HTMLElement", "Element", "IS_REACT_ACT_ENVIRONMENT"])
-    saved.set(key, scope[key]);
-  Object.assign(scope, {
+  // The limit's sheet is a dialog: it needs a visual page (animation frames, computed styles).
+  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  const w = dom.window as unknown as Record<string, unknown>;
+  const next = {
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
     Node: dom.window.Node,
     HTMLElement: dom.window.HTMLElement,
     Element: dom.window.Element,
+    KeyboardEvent: dom.window.KeyboardEvent,
+    MutationObserver: dom.window.MutationObserver,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: w.requestAnimationFrame,
+    cancelAnimationFrame: w.cancelAnimationFrame,
     IS_REACT_ACT_ENVIRONMENT: true,
-  });
+  };
+  for (const key of Object.keys(next)) if (!saved.has(key)) saved.set(key, scope[key]);
+  Object.assign(scope, next);
   return dom.window.document.getElementById("root")!;
 }
 
 afterEach(async () => {
+  resetCloudLimitSheetsForTest();
   if (root) await act(async () => root!.unmount());
   root = undefined;
   await settleReact();
@@ -77,11 +89,16 @@ async function draw(start: CloudStartProgress, props: Partial<Parameters<typeof 
   const host = installDom();
   root = createRoot(host);
   await act(async () => root!.render(<CloudStartView start={start} {...props} />));
+  // The sheet is drawn over the page (a portal), not inside the card: read from the document.
+  const doc = dom!.window.document;
   const actions = () =>
-    [...host.querySelectorAll("[data-cloud-limit-actions] [data-action]")].map((b) => b.getAttribute("data-action"));
+    [...doc.querySelectorAll("[data-cloud-limit-actions] [data-action]")].map((b) => b.getAttribute("data-action"));
   const button = (action: string) =>
-    host.querySelector<HTMLButtonElement>(`[data-cloud-limit-actions] [data-action="${action}"]`);
-  return { host, actions, button };
+    doc.querySelector<HTMLButtonElement>(`[data-cloud-limit-actions] [data-action="${action}"]`);
+  /** The chat's own line under the sheet: "See options" and, where the card can be closed, Dismiss. */
+  const line = () =>
+    [...host.querySelectorAll("[data-cloud-limit-line] [data-action]")].map((b) => b.getAttribute("data-action"));
+  return { host: doc.body, card: host, actions, button, line };
 }
 
 test("each limit code ends the start with its limit, and offers no second way on", () => {
@@ -107,7 +124,7 @@ test("each limit code ends the start with its limit, and offers no second way on
 
 test("machines at once on Plus: Upgrade to Pro leads, then Retry, This Mac and Not now, with no credits", async () => {
   setCloudPlanForTest(PLUS);
-  const { actions, button, host } = await draw(
+  const { actions, button, host, line } = await draw(
     refused("cloud_machine_limit", undefined, "All 8 machines are running."),
     {
       onRetry: () => undefined,
@@ -115,7 +132,8 @@ test("machines at once on Plus: Upgrade to Pro leads, then Retry, This Mac and N
       onDismiss: () => undefined,
     },
   );
-  expect(actions()).toEqual(["upgrade", "retry", "run-here", "dismiss"]);
+  expect(actions()).toEqual(["upgrade", "retry", "run-here"]);
+  expect(line()).toEqual(["options", "dismiss"]);
   expect(button("upgrade")?.getAttribute("data-plan")).toBe("next_pro");
   expect(button("upgrade")?.getAttribute("data-role")).toBe("default");
   expect(button("upgrade")?.textContent).toContain("cmux NEXT Pro");
@@ -219,7 +237,7 @@ test("a spend cap: Manage billing leads; an app that ran nothing says so under t
       onDismiss: () => undefined,
     },
   );
-  expect(actions()).toEqual(["manage-billing", "retry", "run-here", "dismiss"]);
+  expect(actions()).toEqual(["manage-billing", "retry", "run-here"]);
   expect(button("manage-billing")?.getAttribute("data-role")).toBe("default");
   await act(async () => button("manage-billing")!.click());
   await act(async () => undefined);
@@ -292,4 +310,34 @@ test("no multiple from the server: the switch names none", async () => {
   const limit = { kind: "inference_zdr", plan: "next_plus", unit: "usd", switch_to: "retained" };
   const { button } = await draw(refused("cloud_inference_limit", { limit }, "Used."));
   expect(button("switch-retained")?.textContent).not.toMatch(/\d/);
+});
+
+test("the limit is a sheet over the chat: it opens by itself once, Dismiss leaves the chat's line, and See options brings it back", async () => {
+  setCloudPlanForTest(PLUS);
+  const start = refused("cloud_inference_limit", {
+    limit: { kind: "inference_zdr", plan: "next_plus", used: 8, limit: 8, window_hours: 5 },
+  });
+  const { host, card, actions } = await draw(start, { onDismiss: () => undefined });
+  const sheet = () => host.querySelector(".acpmux-cloud-limit-sheet");
+  // The shared-data ask's own sheet: its title is the card's headline.
+  expect(sheet()?.classList.contains("acpmux-inference-consent")).toBe(true);
+  expect(sheet()?.querySelector("h2")?.textContent).toBe("You've used up your included model usage for now.");
+  expect(actions()[0]).toBe("upgrade");
+  // The chat's line says the same under it.
+  expect(card.querySelector("[data-cloud-limit-title]")?.textContent).toBe(
+    "You've used up your included model usage for now.",
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('.acpmux-cloud-limit-sheet [data-action="close"]')!.click(),
+  );
+  await settleReact();
+  expect(actions()).toEqual([]);
+  expect(card.querySelector("[data-cloud-limit-title]")).not.toBeNull();
+  // Coming back to the chat draws the card again: the sheet the person closed stays closed.
+  await act(async () => root!.render(<CloudStartView key="again" start={start} onDismiss={() => undefined} />));
+  expect(actions()).toEqual([]);
+  await act(async () =>
+    card.querySelector<HTMLButtonElement>('[data-cloud-limit-line] [data-action="options"]')!.click(),
+  );
+  expect(actions()[0]).toBe("upgrade");
 });
