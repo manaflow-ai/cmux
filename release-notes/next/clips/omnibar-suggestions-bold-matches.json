@@ -1,0 +1,15 @@
+{
+  "caption": "Type in the address bar: the first row names its search engine, and each suggestion shows in bold what it adds.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {"title": "A browser workspace, shown and focused", "rpc": {"method": "action.run", "params": {"action": "newBrowserWorkspace", "focus": true}}, "wait": 4},
+    {"title": "A visited page", "rpc": {"method": "debug.omnibar_type", "params": {"text": "https://example.com/", "commit": true}}, "wait": 4},
+    {"title": "Type a word", "rpc": {"method": "debug.omnibar_type", "params": {"text": "meaning", "commit": false}}, "wait": 2.5, "clip": true},
+    {"title": "Escape", "rpc": {"method": "debug.key", "params": {"key": "escape"}}, "wait": 0.5, "clip": true},
+    {"title": "Type part of the visited page's name", "rpc": {"method": "debug.omnibar_type", "params": {"text": "exam", "commit": false}}, "wait": 2.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.19, 0, 0.62, 0.42]
+}
