@@ -106,6 +106,10 @@ export class CloudClient {
   cancel(id: string) {
     return this.call("POST", `/v1/threads/${id}/cancel`);
   }
+  /** The person is writing this chat's next prompt: a sleeping machine is woken now. Answers at once. */
+  wake(id: string) {
+    return this.call<{ machineId?: string; asked: boolean }>("POST", `/v1/threads/${id}/wake`);
+  }
   /** Removes a chat and its log for good (its machine stays). Refused while it starts or runs. */
   deleteThread(id: string) {
     return this.call("DELETE", `/v1/threads/${id}`);

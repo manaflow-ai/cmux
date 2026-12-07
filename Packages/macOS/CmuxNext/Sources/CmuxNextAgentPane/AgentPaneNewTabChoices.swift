@@ -41,6 +41,15 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// line shows on the screen or as the tab's name, and the tab ends with the machine's shell. Nil when the page
     /// names none (an older bridge): `text` is typed, as before.
     public var cloudProgram: [String]?
+    /// Split surface pill id (`"files"`, `"diff"`, `"history"`, `"bookmarks"`, `"tasks"`) that replaces this New Tab in place.
+    public var surface: String?
+
+    /// Validates an optional `tab.open` `surface` param; `.some(nil)` means absent, `nil` means invalid.
+    static func decodeSurface(_ raw: Any?) -> String?? {
+        guard let raw else { return .some(nil) }
+        guard let value = raw as? String, ["files", "diff", "history", "bookmarks", "tasks"].contains(value) else { return nil }
+        return .some(value)
+    }
 
     public init(kind: AgentPaneTabKind, text: String, cwd: String? = nil, search: Bool = false, run: Bool = true, keep: Bool = false,
                 profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false, picked: Bool = false, beside: Bool = false) {
@@ -61,4 +70,10 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// (Lawrence 2026-11-11: "we should instead just open it as replacement of current page, so a
     /// navigation"). `newTab.picksFollowLinks` still sends terminals and chats where links go.
     public var navigatesInPlace: Bool { kind == .browser && !beside && !keep }
+
+    /// Whether this pick, on a page beside a lone chat, docks the chat left so the pick's pane is the column on its
+    /// right (main pane layout): a terminal, or a browser asked for in a new tab. A navigation docks nothing: the
+    /// address loads in the page's tab beside the chat's, as a lone chat's New Browser Tab stays a tab in its pane
+    /// (#49625; Lucas 2026-12-05: "it opens as a split to my 1st tab"). Nor do the create buttons or a setup action.
+    public var docksLoneChat: Bool { !keep && !inPlace && !navigatesInPlace }
 }

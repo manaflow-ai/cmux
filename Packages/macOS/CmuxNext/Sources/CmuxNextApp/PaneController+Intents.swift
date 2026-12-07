@@ -273,9 +273,8 @@ extension PaneController {
     /// and then calls its `finish`.
     func prepareClose(_ ids: [StripTabID]) -> PreparedTabClose? {
         guard !ids.isEmpty else { return nil }
-        var commands: [DaemonService.CloseRun] = []
-        var surfaces: [SurfaceID] = []
-        var keys: [String] = []
+        var commands: [DaemonService.CloseRun] = [], surfaces: [SurfaceID] = [], keys: [String] = []
+        let closeSizing = LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: workspace?.layoutModel)
         for id in ids {
             // A mirror's close takes the mirror out; the tab and its page stay in their own pane.
             if isMirror(id) {
@@ -308,7 +307,7 @@ extension PaneController {
             surfaces.append(tab.surface)
             keys.append(tab.id)
             // Built from the records before the intent takes the tabs out of them.
-            let command = daemon.closeCommand(for: tab)
+            let command = daemon.closeCommand(for: tab, closeSizing: closeSizing)
             commands.append((command.label, command.run))
             // Its terminal's only view closes: that session may end it.
             if tab.kind == .remoteTerminal { services.remoteTerminals.viewClosed(tab) }
@@ -345,7 +344,7 @@ extension PaneController {
     /// when another tab/pane already exists in that workspace): waits for its daemon pane via `daemonTarget` and closes
     /// the confirmed daemon surface, never sending a stand-in surface to `close-surface` (`PaneNotReady`).
     private func closeStandInTabWhenCreated(id: String, paneHandle: CmuxNextDaemon.PaneID, daemon: DaemonService) {
-        let store = daemon.store, coordinator = services.machines.reopenCoordinator
+        let store = daemon.store, coordinator = services.machines.reopenCoordinator, closeSizing = LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: workspace?.layoutModel)
         let closeToken = coordinator.beginClose(on: daemon)
         services.registry.track(Task { [weak self] in
             guard let targetPane = try? await store.daemonTarget(paneHandle),
@@ -355,7 +354,7 @@ extension PaneController {
                 await coordinator.endClose(closeToken, on: daemon, succeeded: false)
                 return nil
             }
-            let ok = await daemon.run("close-surface tab_kind=stand_in entrypoint=deferred_close") { try await $0.closeTab(surface) }
+            let ok = await daemon.run("close-surface tab_kind=stand_in entrypoint=deferred_close") { try await $0.closeTab(surface, closeSizing: closeSizing) }
             self?.services.cache.release(id)
             await coordinator.endClose(closeToken, on: daemon, succeeded: ok)
             return nil
@@ -467,7 +466,7 @@ extension PaneController {
                                             entries: TabGroupPinMenu.entries(saved: saved, registry: registry), customize: true).themeRows(in: view.themeScope.fullStrength)
         case .emptyStrip: // The tab bar's menu, the strip's or the vertical list's (makeTabStripMenu), with the address bar's layout row.
             let menu = registry.makeTabStripMenu(target: ActionTargetRef(kind: .pane, id: paneKey), machineID: daemon.machineID)
-            return AddressBarLayoutMenuRow.add(to: menu, settings: services.settings).themeRows(in: view.themeScope.fullStrength)
+            return SearchBarLayoutMenuRow.add(to: menu, settings: services.settings).themeRows(in: view.themeScope.fullStrength)
         case .newTabButton:
             // The engine menu predicts a Chromium tab (ChromiumWarmup).
             services.chromiumWarmup.chromiumLikely(.newTabMenu)

@@ -22,11 +22,21 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
-LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}"
+# The owned Linux pool, overflowing through the switch when it is full (#75392, tests/test_ci_linux_overflow_switch_read.py).
+LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 
 GATEWAY_MAC = frozenset({
+    "stable-next.yml#perf-budgets",  # on the gateway label by vars.CI_EVAL_STEP_GATEWAY (cmux#54437)
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
+    # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
+    # vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'); each submits one ledger-admitted fleet Mac step and waits.
+    "cmux-next.yml#daemon-test-fleet",
+    "cmux-next.yml#dev-release-fleet",
+    "cmux-next.yml#swift-test-fleet",
+    # #68742: the CEF shim compile on the pull request that changes it, one fleet step; its client is the
+    # controller's, sha256-checked (tests/test_ci_cmux_ci_client_guarded.py FALLBACK).
+    "cmux-next-cef-shim-compile.yml#shim-compile-fleet",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
     "cmux-next-iphone-clips.yml#record",
@@ -44,6 +54,8 @@ GATEWAY_MAC = frozenset({
     "bench-baselines-nightly.yml#record-mac-fleet",
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
     "cloud-mvp-nightly-readback.yml#readback-fleet",  # #65798, as chat-move
+    # #74952: a signed-in Cloud move matrix, one fleet step and a wait, the same shape as readback-fleet.
+    "cloud-move-matrix.yml#matrix-fleet",
     "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
@@ -91,7 +103,7 @@ MOVED = {
 GATEWAY_VAR = re.compile(r"vars\.\w*GATEWAY\b")
 # Known: ci-macos.yml (called from ci.yml) takes vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY on pull requests when
 # that opt-in variable is set (hq#794); its id has about 70 references, so its rename is its own change.
-REUSABLE_GATEWAY_KNOWN = frozenset({"ci-macos.yml#swift-package-tests"})
+REUSABLE_GATEWAY_KNOWN: frozenset[str] = frozenset()
 
 
 # The gateway runner's job-started hook (glaeda-cmux-runner-hook) names the jobs it takes, as "FILE JOB", and takes
@@ -118,6 +130,7 @@ HOOK_NAMED = frozenset({
 # Gateway jobs the hook's list does not name and whose id does not end in -fleet, from before this check. Each still
 # runs or is skipped by its own condition; renaming one to -fleet takes it off this list.
 HOOK_UNNAMED_KNOWN = frozenset({
+    "stable-next.yml#perf-budgets",
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
     "ios-base-bisect.yml#bisect",
@@ -236,7 +249,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
         self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
-                         "&& 'mac-gateway' || 'cmux-linux' }}")
+                         "&& 'mac-gateway' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:

@@ -153,7 +153,7 @@ extension NewTabPage {
         // A page beside a lone chat, the main pane: the pick takes the page's place, then the chat docks left and the
         // pick's pane is the column on its right, as for a link (Leo 2026-10-30: "not to open it up in the
         // main pane").
-        let docksChat = !keep && !request.inPlace && Self.docksChat(pane) // the create buttons dock nothing either
+        let docksChat = !keep && request.docksLoneChat && Self.docksChat(pane) // not a navigation, nor the create buttons
         let close: @MainActor (SurfaceID) -> Void = { [weak pane] surface in
             guard !keep else { return }
             closeFrame.scheduleFrame { BenchSpans.measure("newTab.closePage") { pane?.close([StripTabID(key)]) } }
@@ -166,12 +166,36 @@ extension NewTabPage {
         // A page in the chat dock, the main pane: the pick opens in the strip beside it, whatever else the dock
         // holds (Leo 2026-10-30: "not to open it up in the main pane"). A setup action's `keep`
         // (Log In, Update, Open in Terminal) goes there too and leaves the page or chat in place.
-        if ChatColumnPlacement.pagePick(from: pane) != nil,
+        if request.surface == nil, ChatColumnPlacement.pagePick(from: pane) != nil,
            case .beside(let closesPage) = ChatColumnPlacement.DockPick.resolve(hasStrip: true, keep: keep) {
             return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: closesPage)
         }
         if !keep, !request.inPlace, !request.navigatesInPlace, Self.opensBeside(key, in: pane, kind: request.kind) { return Self.openBeside(key, with: request, cwd: cwd, from: pane) }
         let closePage = keep ? close : NewTabSlot.placing(replacing: key, onMachine: pane.daemon.machineID, services: services, then: close) ?? close // the page's slot
+        if let surface = request.surface {
+            guard services.agentTabs.isNewTabPage(key, machine: pane.daemon.machineID) else { return }
+            let folderPath = cwd ?? ViewerService.folder(of: pane) ?? (pane.daemon.isLocal ? NSHomeDirectory() : nil)
+            switch surface {
+            case "files":
+                guard let folderPath else { return services.viewers.showRefusal(FileTreeStrings.noFolder) }
+                services.viewers.fileTrees.openInPane(folder: URL(fileURLWithPath: folderPath, isDirectory: true), in: pane, link: services.agentGit.link(for: pane.daemon), machine: pane.daemon.isLocal ? nil : pane.daemon, created: closePage, fallbackClose: keep ? nil : closingPage(key, in: pane))
+            case "diff":
+                guard let folderPath else { return services.viewers.showRefusal(FileTreeStrings.noFolder) }
+                // main-hop-allow: user clicked split diff surface pill; single bounded openDiff call
+                Task { @MainActor [weak services, weak pane] in
+                    guard let services, let pane else { return }
+                    do { try await services.viewers.openDiff(folderPath, turn: nil, showTurn: false, in: pane, focus: true, onPaneMachine: true, created: closePage, failed: { [weak services] err in if let err { services?.viewers.showRefusal(ViewerService.reason(err)) } }) }
+                    catch { if !Task.isCancelled { services.viewers.showRefusal(ViewerService.reason(error)) } }
+                }
+            case "history", "bookmarks", "tasks":
+                let pageID: InternalPageID = surface == "history" ? .history : surface == "bookmarks" ? .bookmarks : .tasks
+                if let window = services.windowController(showing: pane), services.pages.openStoreTab(pageID, in: pane, window: window, focus: true, created: closePage) != nil { return }
+                services.pages.open(pageID, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue, window: services.windowController(showing: pane))
+                pane.apply(pane.snapshot()); if !keep { closingPage(key, in: pane)() }
+            default: break
+            }
+            return
+        }
         switch request.kind {
         case .terminal where !request.run:
             // `!` on the screen: type, never run; keys typed while the
@@ -359,7 +383,7 @@ extension NewTabPage {
         }
         guard let request = NewTabSubmit.nativeRequest(text: trimmed, kind: kind, search: search, cwd: cwd,
                                                        resolver: page.services.cache.suggestionEngine.resolver) else { return false }
-        let besidePage = ChatColumnPlacement.keepsNewTabPage(in: page) || Self.docksChat(page) || (!request.navigatesInPlace && key.map { Self.opensBeside($0, in: page, kind: request.kind) } == true)
+        let besidePage = ChatColumnPlacement.keepsNewTabPage(in: page) || (request.docksLoneChat && Self.docksChat(page)) || (!request.navigatesInPlace && key.map { Self.opensBeside($0, in: page, kind: request.kind) } == true)
         if request.kind.opensBesideChat && besidePage { return servicesOpenNativeTool(request, from: page) }
         switch (request.kind, request.text.isEmpty) {
         case (.terminal, _): page.newTerminalTab(cwd: cwd, typing: nativeTerminalTyping(request))

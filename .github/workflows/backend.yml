@@ -111,7 +111,9 @@ permissions:
 # successor waited for them. Not while the preview broker is on: its jobs write the shared development branch and
 # the PR's preview, and a cancel must not cut one short. Pushes keep the shared `-push` group above (never cancelled).
 concurrency:
-  group: backend-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'pull_request' && (github.event.action == 'closed' && 'closed' || 'run') || github.event.action || 'run' }}${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && '-push' || '' }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: backend-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'pull_request' && (github.event.action == 'closed' && 'closed' || 'run') || github.event.action || 'run' }}${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && '-push' || '' }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event_name == 'workflow_dispatch' && inputs.target != 'staging' && format('-{0}-{1}', inputs.target, github.run_id) || '' }}
+  # A production dispatch (promote, rollback, chief-off, production) gets its own group: a newer staging dispatch replaced
+  # a pending promote in the shared dispatch group (2026-12-06); the production jobs still queue on cmux-next-deploy-production.
   # A pull request's newer push supersedes its running tests (CI cut 2026-11-24: 12 api-workerd shards kept running for
   # every superseded head); pushes to the base branches each finish. A label that runs nothing gets its own group.
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && vars.CMUX_NEXT_PREVIEW_BROKER_ENABLED != '1' }}
@@ -373,6 +375,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
+          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/verify/
       - name: Select, then compare with the full run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -556,7 +562,19 @@ jobs:
         run: bun run test:node
       - name: Self-hosted chat server (cloud owners on the local runtime, Tailscale admission)
         working-directory: backend/apps/home-server
-        run: bun run test
+        # Why: every test here writes its data dir (SQLite files, the attachment bucket, 32 MiB uploads) under
+        # TMPDIR. On a pool VM whose disk other jobs are flushing, those writes and fsyncs wait on writeback, and
+        # the disk-bound tests ran 6 to 27 times slower than usual and timed out at Bun's 5 s (run 47332794014).
+        # A RAM-backed TMPDIR takes the shared disk out of the tests; without /dev/shm room, the default stays.
+        run: |
+          free_kb=$(df -Pk /dev/shm 2>/dev/null | awk 'NR==2 {print $4}')
+          if [ -w /dev/shm ] && [ "${free_kb:-0}" -gt 1048576 ]; then
+            TMPDIR=$(mktemp -d /dev/shm/home-server-test.XXXXXX)
+            export TMPDIR
+            trap 'rm -rf "$TMPDIR"' EXIT
+            echo "TMPDIR=$TMPDIR (RAM-backed, $((free_kb / 1024)) MiB free)"
+          fi
+          bun run test
       - name: Dashboard build
         working-directory: backend/apps/dashboard
         run: bun run build

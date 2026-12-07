@@ -38,7 +38,7 @@ async function jwt(claims: Record<string, unknown>) {
 
 // The cmux platform's model router, as far as this route uses it: Messages as the signed-in person
 // (`pay: included`), the plan's read, and a 402 once the month's credits are used.
-type Seen = { path: string; auth: string | null; body: Record<string, unknown> };
+type Seen = { path: string; auth: string | null; body: Record<string, unknown>; effort: string | null };
 const seen: Seen[] = [];
 const plan = { used: 0, monthly: 1_000, byDefault: undefined as string | undefined };
 const included = (): IncludedModels => ({
@@ -72,7 +72,7 @@ const router = Bun.serve({
     if (url.pathname === "/v1/inference/included" && req.method === "GET") return Response.json(included());
     if (url.pathname === "/v1/inference/v1/messages" && req.method === "POST") {
       const body = (await req.json()) as Record<string, unknown>;
-      seen.push({ path: url.pathname, auth, body });
+      seen.push({ path: url.pathname, auth, body, effort: req.headers.get("x-cmux-effort") });
       if (plan.used >= plan.monthly)
         return Response.json(
           { error: { code: "inference.included.reached", message: "this team used the model usage included with Pro for this month", type: "insufficient_quota" } },
@@ -192,6 +192,9 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     expect(seen.map((s) => s.body.model)).toEqual(["anthropic/claude-opus-5.5", "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "particle-ai/particle-1"]);
     // As the person: their own cmux token, at the router's Messages path.
     expect(seen.every((s) => s.auth === `Bearer ${token}` && s.path === "/v1/inference/v1/messages")).toBe(true);
+    // Each call names the chat's reasoning level, which the router lets win over the request's own: none picked is
+    // the model's default, and a level picked mid-chat is on the next call.
+    expect(seen.every((s) => s.effort === "default")).toBe(true);
 
     // Each call is the thread's usage, paid by the plan.
     const usage = (await (await fetch(`${app.url}/v1/model-route/usage?threadId=${thread!.id}&rows=10`, { headers: as(token) })).json()) as ModelUsageResponse;
@@ -201,6 +204,12 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     // The plan's read: credits used so far, as the router answers them.
     const read = (await (await fetch(`${app.url}/v1/model-route/included`, { headers: as(token) })).json()) as IncludedModels;
     expect(read).toMatchObject({ state: "included", plan: "next_pro", plan_label: "Pro", monthly_credits: 1_000, used_credits: 68 });
+
+    // A level picked mid-chat is on the next call.
+    const picked = await fetch(`${app.url}/v1/threads/${thread!.id}/config`, { method: "POST", headers: { ...as(token), "content-type": "application/json" }, body: JSON.stringify({ effort: "high" }) });
+    expect(picked.status).toBe(200);
+    await fromMachine(thread!, "particle-ai/particle-1");
+    expect(seen.at(-1)?.effort).toBe("high");
 
     // The router says Particle-1 serves on zero data retention: a chat with no model login now starts on it (the
     // status read says so, and Claude Code's default name is routed to it), with nothing to agree to.
