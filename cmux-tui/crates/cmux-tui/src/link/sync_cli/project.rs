@@ -612,17 +612,13 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
         return head::serve_head(&socket, &machine, &name, &at, &folder, started);
     }
 
+    let carry = projection_carry(&folder);
     let want_base = !super::base::kept(&folder, &at);
-    let (built, carry, cached) = cache::load_or_build(&folder, &[], want_base, None)?;
-    if cached {
-        eprintln!(
-            "cmux link project: cache hit {}",
-            json!({
-                "entries": built.entries,
-                "manifest_bytes": built.snapshot.len(),
-            })
-        );
-    }
+    // `--whole-folder` is used by Move to Cloud's frozen re-projection (`--since-last`) and legacy
+    // daemons: always scan fresh so last-second edits in deep subdirectories are never masked by a
+    // pre-freeze cache generation.
+    cache::invalidate(&folder);
+    let built = build::build(&folder, false, &[], carry.as_ref(), want_base)?;
     let listed_ms = elapsed_ms(started);
     let encoded_ms = listed_ms;
     let (stream, mut answer) =

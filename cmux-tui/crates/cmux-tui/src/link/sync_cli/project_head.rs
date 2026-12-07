@@ -28,13 +28,15 @@ pub(super) fn list_head(folder: &Path) -> anyhow::Result<BuiltProjection> {
 
 /// The whole folder as the copy lists it, the carry files too, and the head's folders, so it holds
 /// every entry the head mounted (`projection.extend_not_superset`). Reuses the shared per-folder
-/// projection cache (single-flight locked) when fresh.
+/// projection cache (single-flight locked) when fresh, and defers any cache write until after
+/// `extend`, Bring Back base commit, and listing registration finish.
 pub(super) fn list_full(
     folder: &Path,
     dirs: &[String],
     want_base: bool,
-) -> anyhow::Result<(BuiltProjection, Option<CarryFiles>)> {
-    let (built, carry, cached) = cache::load_or_build(folder, dirs, want_base, None)?;
+) -> anyhow::Result<(BuiltProjection, Option<CarryFiles>, Option<cache::PendingPersist>)> {
+    let (built, carry, cached, pending) =
+        cache::load_or_build(folder, dirs, want_base, None, false)?;
     if cached {
         eprintln!(
             "cmux link project: cache hit {}",
@@ -44,7 +46,7 @@ pub(super) fn list_full(
             })
         );
     }
-    Ok((built, carry))
+    Ok((built, carry, pending))
 }
 
 /// The start has already consumed the server's one stdout reply.
@@ -104,7 +106,7 @@ pub(super) fn serve_head(
         scope.spawn(|| serve_reads(reader, &head_catalog, packed));
         let result = (|| -> anyhow::Result<_> {
             let want_base = !base::kept(folder, at);
-            let (mut full, carry) = list_full(folder, &head_dirs, want_base)?;
+            let (mut full, carry, pending_cache) = list_full(folder, &head_dirs, want_base)?;
             let stream = extend(socket, name, at, &full.snapshot)?;
             eprintln!(
                 "cmux link project: whole folder {}",
@@ -120,6 +122,9 @@ pub(super) fn serve_head(
                 eprintln!("cmux link project: no base for Bring Back: {error:#}");
             }
             record_listing(Some(machine), name, at, folder, &full.snapshot);
+            if let Some(pending) = pending_cache {
+                pending.commit(&full, carry.as_ref().map(|c| c.folder.as_path()));
+            }
             Ok((full, carry, stream))
         })();
         let _ = close_head.shutdown(Shutdown::Both);
