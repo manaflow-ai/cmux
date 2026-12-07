@@ -1,5 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { observeElementOffset, useVirtualizer, type ScrollToOptions, type VirtualItem } from "@tanstack/react-virtual";
+import {
+  observeElementOffset,
+  observeElementRect,
+  useVirtualizer,
+  type Rect,
+  type ScrollToOptions,
+  type VirtualItem,
+} from "@tanstack/react-virtual";
 import { writeScrollTop } from "../agent-session/acpmux/conversation/scrollController";
 import { motionMode } from "./motion/motionMode";
 
@@ -15,6 +22,7 @@ export type ChatVirtualizerOptions = {
   paddingStart: number;
   paddingEnd: number;
   initialOffset?: number | (() => number);
+  initialRect?: Rect;
 };
 
 export type ChatVirtualizerApi = {
@@ -53,6 +61,10 @@ export type ChatVirtualizerHandle = {
  */
 export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
+  const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
+  useLayoutEffect(() => {
+    fallbackRectRef.current = options.initialRect;
+  });
   const virtualizer = useVirtualizer({
     count: options.count,
     getScrollElement: options.getScrollElement,
@@ -66,6 +78,17 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     paddingStart: options.paddingStart,
     paddingEnd: options.paddingEnd,
     ...(options.initialOffset !== undefined ? { initialOffset: options.initialOffset } : {}),
+    ...(options.initialRect !== undefined ? { initialRect: options.initialRect } : {}),
+    observeElementRect: (instance, cb) =>
+      observeElementRect(instance, (rect) => {
+        if (rect.height > 0) {
+          cb(rect);
+        } else if (fallbackRectRef.current && fallbackRectRef.current.height > 0) {
+          cb(fallbackRectRef.current);
+        } else {
+          cb(rect);
+        }
+      }),
     observeElementOffset: (instance, cb) => {
       syncOffsetRef.current = (offset: number) => cb(offset, false);
       const cleanup = observeElementOffset(instance, cb);
