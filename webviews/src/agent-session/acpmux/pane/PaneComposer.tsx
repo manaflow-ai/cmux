@@ -1,5 +1,9 @@
 // AcpmuxPane's composer tree (RFD 0046 step 2.2): bottom-stack notices, hat and composer, or a subagent pane's
 // composer. A plain render function called inline, so no component boundary; hooks stay in AcpmuxPane, no state here.
+import { cloudInference, INCLUDED_MARK, includedOffer, useCloudInference } from "../cloudV2Inference";
+import { IncludedZdrHint } from "../IncludedZdrHint";
+import { includedZdrHint } from "../includedZdrHintModel";
+import { CloudLimitActions } from "../CloudLimitActions";
 import type React from "react";
 import type { HarnessCatalog } from "../catalog";
 import type { useTrustHeldPrompts } from "../trustHeld";
@@ -21,6 +25,7 @@ import { heldPick } from "../newtab/draftFolder";
 import { startThenSend } from "./firstSend";
 import { cloudSendAgent } from "../cloudModePick";
 import { rememberStartedProject, rememberCloudPick } from "../newtab/startedProject";
+import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import { writePersistedDraft } from "../composerDraft";
 import { Composer, type ComposerHandle, type ComposerRelay, type ComposerWake } from "../Composer";
 import type { BrowseRequest } from "../browseProject";
@@ -45,10 +50,13 @@ import { ImageViewerContext } from "../conversation/imageViewerContext";
 import { HarnessStatusCard } from "../HarnessStatusCard";
 import { cloudStartFolder, cloudPickExtras } from "../cloudRun";
 import { cloneRepository } from "../startFolderModel";
+import { settingsLink } from "../links";
+import type { CloudV2TurnRefusal } from "../cloudV2StartRefused";
 import { repickCloudChat, type RepickMachine } from "../cloudRepick";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { HarnessHealthNotice } from "../HarnessHealthNotice";
 import { Notice } from "../NoticeSlot";
+import { Button } from "../../../ui/Button";
 import { AutoResumeNotice } from "../AutoResumeNotice";
 import { AutoSizeDock } from "../place/PlaceMounts";
 import { liveAutoResume, type TurnPhase } from "../turnPhase";
@@ -151,6 +159,8 @@ export type PaneComposerDeps = {
   snapshot: AcpmuxSnapshot;
   dictation: Dictation;
   cloudHintShown: boolean;
+  /// The zero data retention hint (includedZdrHintModel.ts): its multiplier while it shows, else undefined.
+  includedZdrTimes: number | undefined;
   showNewTab: boolean;
   composerModeRows: {
     onMode: (mode: RunMode) => void;
@@ -236,6 +246,8 @@ export type PaneComposerDeps = {
   startInWorktree: (cwd: string, github?: { repo: string; candidates: string[] }) => void;
   setWorktreeError: React.Dispatch<React.SetStateAction<WorktreeError | undefined>>;
   btwFailure: { sessionId: string; reason: string } | undefined;
+  cloudV2TurnNotice: CloudV2TurnRefusal | undefined;
+  dismissCloudV2TurnNotice: () => void;
   setBtwFailure: React.Dispatch<React.SetStateAction<{ sessionId: string; reason: string } | undefined>>;
   sandboxUncheckedNotice: boolean;
   sandboxUnchecked: React.JSX.Element;
@@ -297,7 +309,7 @@ export type PaneComposerDeps = {
   onNewChatDraft: (text: string) => Promise<unknown>;
   onCloudTyping: (text: string, sessionId?: string) => void;
   onCloudMachinePicked: (machine: CloudMachine | undefined) => void;
-  wakeOnTyping: () => void;
+  wakeOnTyping: (text: string) => void;
   handleCmuxCommand: (
     command: CmuxCommand,
     typedArgs?: string,
@@ -450,6 +462,7 @@ export function drawPaneComposer({
   snapshot,
   dictation,
   cloudHintShown,
+  includedZdrTimes,
   showNewTab,
   composerModeRows,
   autoArrival,
@@ -508,6 +521,8 @@ export function drawPaneComposer({
   startInWorktree,
   setWorktreeError,
   btwFailure,
+  cloudV2TurnNotice,
+  dismissCloudV2TurnNotice,
   setBtwFailure,
   sandboxUncheckedNotice,
   sandboxUnchecked,
@@ -690,6 +705,9 @@ export function drawPaneComposer({
     !quick &&
     !readOnlySubagent &&
     (snapshot.summary ? chatOnThisMac(snapshot.summary, snapshot.peerKinds, chatPlace(snapshot)) : !onOtherMachine);
+  // The hint's mark: the provider of the plan's included models (the row is about them), as the picker draws it.
+  const includedProvider = includedOffer(useCloudInference())?.provider;
+  const includedZdrMark = includedProvider ? INCLUDED_MARK : undefined;
   const shownComputerUseAsk = computerUseAsked === computerUsePlace ? computerUseAsk : undefined;
   return (
     (readOnlySubagent || !reviewing) && (
@@ -735,6 +753,16 @@ export function drawPaneComposer({
             </Notice>
             <Notice id="cloud-hint" tier="hint" when={cloudHintShown && !showNewTab}>
               <CloudChatHint onUse={() => composerModeRows.onMode("cloud")} onClose={cloudHint.close} />
+            </Notice>
+            {/* A Cloud chat on the plan's included model, in zero data retention: shared-data mode gives more
+              included usage, and See how opens the sheet that explains it. Closed for good by its X. */}
+            <Notice id="included-zdr-hint" tier="hint" when={includedZdrTimes !== undefined}>
+              <IncludedZdrHint
+                times={includedZdrTimes ?? 0}
+                mark={includedZdrMark}
+                onSeeHow={() => void cloudInference.askConsent()}
+                onClose={includedZdrHint.close}
+              />
             </Notice>
             <Notice id="machine-harness" tier="error" when={machineCheck.notice && machinePeer !== undefined}>
               <p className="acpmux-composer-remote-note" role="alert">
@@ -853,7 +881,10 @@ export function drawPaneComposer({
                       const client = directClient.current;
                       if (!client) throw new Error(t("error.nativeUnavailable"));
                       const sessionId = await client.resume(adopt);
-                      if (sessionId) await callNative("chat.persistSession", { sessionId });
+                      if (sessionId) {
+                        markDocumentBecameChat();
+                        await callNative("chat.persistSession", { sessionId });
+                      }
                     },
                   ).then(
                     (result) => {
@@ -926,6 +957,49 @@ export function drawPaneComposer({
                 onRetry={() => worktreeError && startInWorktree(worktreeError.cwd, worktreeError.github)}
                 onDismiss={() => setWorktreeError(undefined)}
               />
+            </Notice>
+            {/* A Cloud v2 chat's later turn refused by a rule: Cloud's words, with Set up Cloud when a model login
+              is what it needs (Settings > Cloud) and Dismiss. */}
+            <Notice id="cloud-v2-turn-refused" tier="error" when={cloudV2TurnNotice}>
+              <output className="acpmux-switch-notice acpmux-folder-choice" data-cloud-v2-refusal="">
+                <span role="alert">{cloudV2TurnNotice?.message}</span>{" "}
+                {cloudV2TurnNotice?.setUp && (
+                  <a className="acpmux-folder-choice-button" data-action="set-up-cloud" href={settingsLink("cloud")}>
+                    {t("cloudSetup.title")}
+                  </a>
+                )}{" "}
+                {cloudV2TurnNotice?.consent && (
+                  <Button
+                    bare
+                    type="button"
+                    className="acpmux-folder-choice-button"
+                    data-action="review-consent"
+                    // Agreed: the line goes; the person sends the message again.
+                    onClick={() => void cloudInference.askConsent({ onAgreed: dismissCloudV2TurnNotice })}
+                  >
+                    {t("cloudIncluded.review")}
+                  </Button>
+                )}{" "}
+                {/* A plan limit: the share used, then Upgrade, Buy credits, the data-tier switch, own login (the
+                  start card's own row), with its Not now as the dismiss. */}
+                {cloudV2TurnNotice?.limit ? (
+                  <CloudLimitActions
+                    limit={cloudV2TurnNotice.limit}
+                    runHereLabel=""
+                    onDismiss={dismissCloudV2TurnNotice}
+                  />
+                ) : (
+                  <Button
+                    bare
+                    type="button"
+                    className="acpmux-folder-choice-button"
+                    data-action="dismiss"
+                    onClick={dismissCloudV2TurnNotice}
+                  >
+                    {t("sideQuestion.dismiss")}
+                  </Button>
+                )}
+              </output>
             </Notice>
             <Notice id="btw-failure" tier="error" when={btwFailure}>
               <output className="acpmux-switch-notice acpmux-folder-choice">

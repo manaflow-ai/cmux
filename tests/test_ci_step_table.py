@@ -72,6 +72,34 @@ class WebTestsLandGateTest(unittest.TestCase):
         self.assertFalse([n for n in routed if n.startswith("web-tests-")])
 
 
+class ControllerLandGatesTest(unittest.TestCase):
+    """controller_land_gates is what feat-parity-check.sh land-gates runs at every landing head, label or not.
+    cmux#75070 and #73232 changed cmux-next.yml without its structure test and landed on three controller checks that
+    never ran it; 17 reds sat on the base until #75260."""
+
+    def test_workflow_change_runs_its_structure_test(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.controller_land_gates(t, [".github/workflows/cmux-next.yml"])
+        self.assertIn("next-checks-structure", routed)
+        for name in routed:
+            step = t.steps[name]
+            self.assertTrue(step.land_gate, name)
+            self.assertNotEqual(step.tier, "push", name)
+            self.assertFalse(step.remote, name)
+
+    def test_tool_download_and_remote_steps_stay_with_the_linux_job(self) -> None:
+        t = ci_steps.load()
+        paths = ["web/app/page.tsx", "Sources/App.swift"]
+        all_routed = set(ci_steps.nightly_gate_steps(t, paths, ("linux",)))
+        routed = set(ci_steps.controller_land_gates(t, paths))
+        held = {n for n in all_routed if t.steps[n].land_gate and (t.steps[n].tier == "push" or t.steps[n].remote)}
+        self.assertTrue(held, "fixture must route a push or remote land gate")
+        self.assertFalse(routed & held)
+
+    def test_docs_change_routes_nothing(self) -> None:
+        self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
+
+
 class LandGateStepsInThePrTierTest(unittest.TestCase):
     """A land_gate step runs whenever pr-pipeline's linux job runs a pull request's route, whatever its tier.
 
@@ -2459,9 +2487,11 @@ class PipelineTest(unittest.TestCase):
                     found += 1
                     for table_step in steps:
                         with self.subTest(workflow=wf_path.name, job=job_name, step=table_step.name):
-                            self.assertIn(table_step.inputs_from, sparse,
-                                          f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
-                                          f"but not {table_step.inputs_from}, so ci_steps.load raises there")
+                            # A directory pattern (`ci/steps.d/`, non-cone) holds every file under it.
+                            held = table_step.inputs_from in sparse or any(
+                                entry.endswith("/") and table_step.inputs_from.startswith(entry) for entry in sparse)
+                            self.assertTrue(held, f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
+                                                  f"but not {table_step.inputs_from}, so ci_steps.load raises there")
         self.assertGreaterEqual(found, 5)
 
     def test_an_unreadable_table_runs_the_whole_gate_route(self) -> None:
@@ -2911,8 +2941,12 @@ class MacJobTest(unittest.TestCase):
         # The CmuxNext CI target graph's --check needs swift package dump-package: routed by the manifest, the graph,
         # the test sources and its script, and it asks for no Swift tier (no build, only the dump).
         own_inputs = {"ci-target-graph"}
+        # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
+        # catalogs (globs), and it asks for no Swift tier (no build).
+        own_catalog = {"ios-stable-assets-car"}
         self.assertEqual(sorted(s.name for s in steps),
-                         ["ci-target-graph", "head-compile-verdicts-macos", "lifecycle-accounts-walk", "mac-fast-tier"])
+                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car",
+                          "lifecycle-accounts-walk", "mac-fast-tier"])
         for step in [s for s in steps if s.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
@@ -2931,7 +2965,14 @@ class MacJobTest(unittest.TestCase):
                     if "*" not in path:
                         self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        steps = [s for s in steps if s.name not in named_only | own_files | own_inputs]
+        for step in [s for s in steps if s.name in own_catalog]:
+            with self.subTest(step=step.name):
+                self.assertTrue(step.inputs and step.blocks)
+                for path in step.inputs:
+                    if "*" not in path:
+                        self.assertTrue((ROOT / path).is_file(), path)
+                self.assertNotIn("mac_tiers.py", step.run)
+        steps = [s for s in steps if s.name not in named_only | own_files | own_inputs | own_catalog]
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
@@ -3549,9 +3590,10 @@ class IosJobTest(unittest.TestCase):
                 self.assertIn("git diff --exit-code -- cmux-next-ios/", step.run)
                 # The run text names no event variable, so a pass is still reused.
                 self.assertFalse([v for v in ci_steps.EVENT_VARS if v in step.run])
-        # The same inputs (bar the simulator leg's own helper and the pool phone's script), so the macOS leg routes exactly when the simulator leg does; ios-kit also reads the
-        # macOS leg's verdict through the helper.
-        self.assertEqual(set(kit.inputs) - set(macos.inputs), {"scripts/ci/ios_macos_leg.py", "scripts/ci/ios-sim-linux-test.sh"})
+        # The same inputs (bar the simulator leg's own helpers and the pool phone's script), so the macOS leg routes exactly when the simulator leg does; ios-kit also reads the
+        # macOS leg's verdict through the helper, and runs its measured tests alone after the rest (T43).
+        self.assertEqual(set(kit.inputs) - set(macos.inputs), {"scripts/ci/ios_macos_leg.py", "scripts/ci/ios-sim-linux-test.sh",
+                                                               "scripts/ci/ios_kit_measured_alone.py"})
         self.assertEqual(set(macos.inputs) - set(kit.inputs), set())
         self.assertEqual(kit.ignore, macos.ignore)
         # The ordering rule both legs had in one step: a red macOS leg skips the simulator and fails ios-kit.
@@ -4051,6 +4093,44 @@ class StepFilesTest(unittest.TestCase):
                     with self.subTest(workflow=workflow.name, line=index + 1):
                         self.assertIn("ci/steps.d/", block, "a checkout of ci/steps.toml checks out ci/steps.d/ too")
 
+
+
+class BaseLinuxShards(unittest.TestCase):
+    """cmux-next-base-linux.yml runs the linux job as shard legs (2026-12-06). One leg ran the 23 `alone` steps one at
+    a time: run 47712777649 spent 40 of its 72.5 min there and 5 runs took 1 to 3.5 h. Leo: "the highest priority is
+    just finishing up ci". Each leg's alone steps' bounds stay under ALONE_LEG_CAP_S, every shard runs once, and each
+    leg records its own tip and marker; base_red_excuse.py joins the legs back into 'base linux' (joined_legs)."""
+
+    ALONE_LEG_CAP_S = 4 * 3600  # one leg held 653 min of alone-step bounds before the split
+
+    def legs(self) -> list[dict]:
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        return [leg for leg in wf["jobs"]["linux"]["strategy"]["matrix"]["include"] if leg["job"] == "linux"]
+
+    def test_no_base_linux_leg_runs_more_alone_bounds_than_the_cap(self) -> None:
+        legs = self.legs()
+        shards = [ci_steps.parse_shard(leg.get("shard")) for leg in legs]
+        count = len(legs)
+        self.assertGreater(count, 1)
+        self.assertEqual(sorted(shards), [(i, count) for i in range(1, count + 1)])
+        tab = ci_steps.load()
+        owner = ci_steps.shard_of(tab, "linux", count)
+        alone = [s for s in tab.steps.values() if s.job == "linux" and s.alone and not s.remote]
+        load = [sum(s.timeout for s in alone if owner[s.name] == i) for i in range(1, count + 1)]
+        self.assertLessEqual(max(load), self.ALONE_LEG_CAP_S, load)
+        # every step of the job is on exactly one leg
+        self.assertEqual(set(owner), {s.name for s in tab.steps.values() if s.job == "linux"})
+
+    def test_each_leg_records_its_own_tip_and_names_its_shard(self) -> None:
+        legs = self.legs()
+        self.assertEqual(len({leg["key"] for leg in legs}), len(legs))
+        for leg in legs:
+            self.assertEqual(leg["name"], f"base linux ({leg['shard']})")
+        wf = (ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text()
+        self.assertIn("CI_RUN_SHARD: ${{ matrix.shard }}", wf)
+        self.assertIn('green-tip-$TIP_KEY"', wf)
+        self.assertIn("name: base-green-${{ matrix.key }}", wf)
+        self.assertIn('"base-$TIP_KEY-tip" "base-$TABLE_JOB-tip"', wf)
 
 if __name__ == "__main__":
     unittest.main()

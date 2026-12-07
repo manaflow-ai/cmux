@@ -34,6 +34,8 @@ pub(crate) struct TabSplit {
     pub(crate) around: Option<SplitId>,
     /// Daemon-internal reopen chain plan applied atomically with the split.
     pub(crate) reopen_chain: Option<Box<crate::state::closed_pane_chain::ReopenChainPlan>>,
+    /// `split-sizing-policy-v1`: atomic split sizing policy (`even` | `halve`).
+    pub(crate) sizing: Option<crate::SplitSizingPolicy>,
 }
 
 /// Fields that only a terminal pane can use.
@@ -188,7 +190,8 @@ impl Mux {
         mut fields: Map<String, Value>,
         size: Option<(u16, u16)>,
     ) -> anyhow::Result<Arc<Surface>> {
-        let TabSplit { pane, direction, pane_id, split_id, ratio, around, reopen_chain } = split;
+        let TabSplit { pane, direction, pane_id, split_id, ratio, around, reopen_chain, sizing } =
+            split;
         fields.insert(PANE_BROWSER_URL_FIELD.into(), Value::String(url));
         if let Some(around) = around {
             fields.insert(AROUND_SPLIT_FIELD.into(), Value::from(around));
@@ -198,6 +201,9 @@ impl Mux {
         }
         if let Some(plan) = reopen_chain {
             plan.insert_field(&mut fields);
+        }
+        if let Some(sizing) = sizing {
+            sizing.insert_field(&mut fields);
         }
         // A Reopen Closed creation takes the closed tab's own id here too.
         tab_strip::reopen_identity::insert_field(&mut fields);

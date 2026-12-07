@@ -87,6 +87,8 @@ nightly-next-one, Read whether the kept Zig package cache is complete / Install 
 
 The Mac keeps ~/.cache/zig between jobs. "Cache Zig packages" restored 647 MB over it in 69-81 s on every run (runs 43390156751, 43395323737), so the one job skips the restore once a source archive of the same key completed with that cache: "Build the cmux-next source archive" runs `zig build --fetch=all` for Ghostty and ghostty-next into it, and "Mark the kept Zig package cache complete" then writes the key (scripts/ci/nightly-steps/zig-cache-kept.sh). Skipping a restore removes no package; a package missing since then is seeded from our mirror by zig-fetch-all.sh, as on any cache miss. The one job's "Install compilation dependencies" (scripts/ci/nightly-steps/one-job-compile-deps.sh) installs ghostty-next's Zig only when "Install Zig" has not already published CMUX_VT_ZIG (20 s per run).
 
+The restore is restore-only (actions/cache/restore). Its post-job save ran on every run whose Mac had no marker for the key: 169 MB at about 2 MB/s, 15-74 s after publication on the signer Mac (runs 47521795528, 47542281950, 47549413613), into the repository's 10 GB Actions cache (9.3 GB in use on 2026-12-05). The entry saved at 18:07Z was gone two hours later, and every restore in those runs missed both the key and the `zig-packages-` prefix, so no run read what the save wrote. A miss costs nothing: the source archive's zig-fetch-all.sh seeds the packages from our mirror (it seeded 0 of 0 there, all 82 already on the Mac).
+
 ## note-16
 
 resolve-nightly-cmux-tui-client, Leave the build slot to a newer nightly-next push:
