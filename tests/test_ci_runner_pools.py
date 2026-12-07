@@ -91,7 +91,8 @@ class Declared(unittest.TestCase):
         # could use Freestyle": a full GCP pool overflows to Freestyle, and Blacksmith only after it.
         self.assertEqual(runner_pools.load_pools()["linux"]["members"],
                          ["cmux-fleet-linux-x64", "cmux-freestyle-linux-x64", "blacksmith-4vcpu-ubuntu-2404",
-                          "blacksmith-16vcpu-ubuntu-2404"])
+                          "blacksmith-16vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-4x16",
+                          "nscloud-ubuntu-24.04-amd64-16x64"])
 
     def test_a_dead_macos_15_label_moves_its_pool_to_macos_26(self) -> None:
         # 2026-11-28 ~12:50-14:35Z blacksmith-6vcpu-macos-15 started nothing for 104+ min (9-10 queued, oldest 99 min)
@@ -360,9 +361,11 @@ class Evidence(unittest.TestCase):
     def test_it_reads_the_variable_the_switch_writes(self) -> None:
         import cloud_overflow_switch as switch
         self.assertEqual(runner_pools.HEALTH_VARIABLE, switch.HEALTH_VARIABLE)
-        # The switch probes every member of the linux pool, so each one has health of its own.
+        # The switch probes every Blacksmith member of the linux pool, so each one has health of its own; its
+        # Namespace members are health-only (HEALTH_LABELS) and never decide Blacksmith overflow.
         self.assertEqual(set(switch.PROBE_LABELS),
-                         {m for m in runner_pools.load_pools()["linux"]["members"] if not runner_pools.owned_lead(m)})
+                         {m for m in runner_pools.load_pools()["linux"]["members"]
+                          if not runner_pools.owned_lead(m) and not runner_pools.namespace(m)})
 
     def test_every_x64_linux_label_a_pool_can_name_is_probed(self) -> None:
         # 2026-11-18: linux_16 and linux_32 sat on blacksmith-32vcpu-ubuntu-2404 while it started nothing
@@ -1174,11 +1177,12 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                            now=now), 0)
         value = json.loads(switch.writes[0][1])
         self.assertEqual(value["linux_16"], "blacksmith-8vcpu-ubuntu-2404")
-        # linux_32 is [32, 16] vCPU, both stalled: it keeps 32 vCPU rather than leave its members.
-        self.assertEqual(value["linux_32"], "blacksmith-32vcpu-ubuntu-2404")
+        # linux_32's Blacksmith sizes [32, 16] both stalled: it overflows to its Namespace member (Leo, 2026-12-06:
+        # "we're sponsored now AND by blacksmith so we need to use more of them").
+        self.assertEqual(value["linux_32"], "nscloud-ubuntu-24.04-amd64-16x64")
         self.assertIn("blacksmith-32vcpu-ubuntu-2404", value["_dead"])
-        # linux is [4, 16] vCPU, both stalled: it keeps its first member, never 2 vCPU outside its members.
-        self.assertEqual(value["linux"], "blacksmith-4vcpu-ubuntu-2404")
+        # linux's Blacksmith sizes [4, 16] both stalled: it overflows to Namespace, never 2 vCPU outside its members.
+        self.assertEqual(value["linux"], "nscloud-ubuntu-24.04-amd64-4x16")
         # The next pass keeps it. It rewrites the variable only to refresh the dead marks' times.
         again = self.Switch(switch.variables)
         self.assertEqual(runner_pools.main([], {"RUNNER_POOLS": switch.writes[0][1]},
@@ -1186,7 +1190,7 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                            switch=again, now=now + dt.timedelta(minutes=1)), 0)
         kept = json.loads(dict(again.writes).get("RUNNER_POOLS", switch.writes[0][1]))
         self.assertEqual((kept["linux_16"], kept["linux_32"]),
-                         ("blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404"))
+                         ("blacksmith-8vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-16x64"))
         self.assertEqual(runner_pools.main(["--check"], {"RUNNER_POOLS": switch.writes[0][1],
                                                          "LINUX_RUNNER": value["linux"]}), 0)
 
