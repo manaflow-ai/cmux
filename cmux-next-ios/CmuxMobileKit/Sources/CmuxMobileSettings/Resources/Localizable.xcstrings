@@ -368,15 +368,15 @@
     "mobile.transport.tailscale.footerUp": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Tailscale must also be running on each Mac. With Fall back to built-in on, Macs off your tailnet use the built-in connection."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Tailscale muss auch auf jedem Mac laufen. Ist „Auf integrierte Verbindung ausweichen“ an, wird ein Mac, der nicht in deinem Tailnet ist, stattdessen über die integrierte Verbindung erreicht."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Tailscale doit aussi être ouvert sur chaque Mac. Avec « Revenir à la connexion intégrée » activé, un Mac qui n’est pas sur votre tailnet est joint par la connexion intégrée."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يجب أن يعمل Tailscale أيضًا على كل جهاز Mac. عند تشغيل «الرجوع إلى الاتصال المدمج»، يتم الوصول إلى جهاز Mac غير الموجود على tailnet الخاصة بك عبر الاتصال المدمج بدلاً من ذلك."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Tailscale también debe estar en marcha en cada Mac. Con «Recurrir a la conexión integrada» activado, a un Mac que no está en tu tailnet se llega por la conexión integrada."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "每部 Mac 上也必須執行 Tailscale。開啟「退回使用內建連線」後，不在你 tailnet 上的 Mac 會改用內建連線。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每台 Mac 上也必须运行 Tailscale。打开“回退到内置连接”后，不在你 tailnet 上的 Mac 会改用内置连接。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "각 Mac에서도 Tailscale이 실행 중이어야 합니다. ‘기본 제공 연결로 대체’를 켜면 tailnet에 없는 Mac에는 기본 제공 연결로 연결됩니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "各 Mac でも Tailscale が動作している必要があります。「ビルトインの接続にフォールバック」をオンにすると、tailnet 上にない Mac にはビルトインの接続で接続します。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to built-in on, a Mac that isn't on your tailnet is reached the built-in way instead."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Deine Macs werden über ihre Tailnet-Adressen erreicht. Tailscale muss auch auf jedem Mac laufen. Ist „Auf integrierte Verbindung ausweichen“ an, wird ein Mac, der nicht in deinem Tailnet ist, stattdessen über die integrierte Verbindung erreicht."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vos Mac sont joints à leurs adresses tailnet. Tailscale doit aussi être ouvert sur chaque Mac. Avec « Revenir à la connexion intégrée » activé, un Mac qui n’est pas sur votre tailnet est joint par la connexion intégrée."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يتم الوصول إلى أجهزة Mac الخاصة بك عبر عناوين tailnet الخاصة بها. يجب أن يعمل Tailscale أيضًا على كل جهاز Mac. عند تشغيل «الرجوع إلى الاتصال المدمج»، يتم الوصول إلى جهاز Mac غير الموجود على tailnet الخاصة بك عبر الاتصال المدمج بدلاً من ذلك."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Se llega a tus Mac por sus direcciones de tailnet. Tailscale también debe estar en marcha en cada Mac. Con «Recurrir a la conexión integrada» activado, a un Mac que no está en tu tailnet se llega por la conexión integrada."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "透過 tailnet 位址連線到你的 Mac。每部 Mac 上也必須執行 Tailscale。開啟「退回使用內建連線」後，不在你 tailnet 上的 Mac 會改用內建連線。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "通过 tailnet 地址连接到你的 Mac。每台 Mac 上也必须运行 Tailscale。打开“回退到内置连接”后，不在你 tailnet 上的 Mac 会改用内置连接。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac에는 tailnet 주소로 연결됩니다. 각 Mac에서도 Tailscale이 실행 중이어야 합니다. ‘기본 제공 연결로 대체’를 켜면 tailnet에 없는 Mac에는 기본 제공 연결로 연결됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac には tailnet アドレスで接続します。各 Mac でも Tailscale が動作している必要があります。「ビルトインの接続にフォールバック」をオンにすると、tailnet 上にない Mac にはビルトインの接続で接続します。"}}
       }
     },
     "mobile.transport.tailscale.footerDown": {
