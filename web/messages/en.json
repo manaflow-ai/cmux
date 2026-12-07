@@ -5386,6 +5386,18 @@
           "caption": "A Chromium tab beside a terminal, with the extensions button in its toolbar.",
           "alt": "A Ghostty terminal column beside a Chromium browser column showing the Ghostty docs, with the extensions button and profile badge in the browser toolbar"
         },
+        "agentsSide": {
+          "caption": "A chat beside Claude Code and Codex, each in its own Ghostty terminal.",
+          "alt": "A cmux window with an agent chat on the left, and Claude Code and Codex running in two terminal panes on the right"
+        },
+        "diff": {
+          "caption": "An agent's chat beside the diff it is making.",
+          "alt": "A cmux window with an agent chat on the left and a Swift diff with added and removed lines on the right"
+        },
+        "newTab": {
+          "caption": "New Tab: one box for a question, a command or a URL.",
+          "alt": "A cmux window showing New Tab over a Starry Night wallpaper: one box to type a question, a command or a URL, with project and machine pickers above it"
+        },
         "screens": {
           "caption": "Several screens in one workspace, in the screen bar.",
           "alt": "A workspace with three screens shown as tabs in the screen bar"

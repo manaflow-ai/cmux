@@ -3649,6 +3649,18 @@
           "caption": "Chromium kartica pored terminala, s dugmetom za ekstenzije u alatnoj traci.",
           "alt": "Kolona s Ghostty terminalom pored kolone s Chromium preglednikom koji prikazuje Ghostty dokumentaciju, s dugmetom za ekstenzije i značkom profila u alatnoj traci preglednika"
         },
+        "agentsSide": {
+          "caption": "Čet pored Claude Code i Codex, svaki u vlastitom Ghostty terminalu.",
+          "alt": "cmux prozor s četom agenta lijevo te Claude Codeom i Codexom pokrenutim u dva terminalska okna desno"
+        },
+        "diff": {
+          "caption": "Čet agenta pored razlike koju pravi.",
+          "alt": "cmux prozor s četom agenta lijevo i Swift razlikom s dodanim i uklonjenim redovima desno"
+        },
+        "newTab": {
+          "caption": "Nova kartica: jedno polje za pitanje, naredbu ili URL.",
+          "alt": "cmux prozor koji prikazuje Novu karticu preko pozadine Starry Night, s jednim poljem za unos pitanja, naredbe ili URL-a te biračima projekta i mašine iznad"
+        },
         "screens": {
           "caption": "Više ekrana u jednom radnom prostoru, u traci ekrana.",
           "alt": "Radni prostor s tri ekrana prikazana kao kartice u traci ekrana"

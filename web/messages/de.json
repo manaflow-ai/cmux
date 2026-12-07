@@ -3649,6 +3649,18 @@
           "caption": "Ein Chromium-Tab neben einem Terminal, mit der Erweiterungen-Schaltfläche in der Symbolleiste.",
           "alt": "Eine Spalte mit einem Ghostty-Terminal neben einer Spalte mit einem Chromium-Browser, der die Ghostty-Dokumentation zeigt, mit der Erweiterungen-Schaltfläche und dem Profil-Badge in der Symbolleiste des Browsers"
         },
+        "agentsSide": {
+          "caption": "Ein Chat neben Claude Code und Codex, jeweils in einem eigenen Ghostty-Terminal.",
+          "alt": "Ein cmux-Fenster mit einem Agenten-Chat links sowie Claude Code und Codex in zwei Terminal-Panes rechts"
+        },
+        "diff": {
+          "caption": "Der Chat eines Agenten neben dem von ihm erstellten Diff.",
+          "alt": "Ein cmux-Fenster mit einem Agenten-Chat links und einem Swift-Diff mit hinzugefügten und entfernten Zeilen rechts"
+        },
+        "newTab": {
+          "caption": "Neuer Tab: ein Feld für eine Frage, einen Befehl oder eine URL.",
+          "alt": "Ein cmux-Fenster mit „Neuer Tab“ vor einem Starry-Night-Hintergrund, mit einem Feld zum Eingeben einer Frage, eines Befehls oder einer URL sowie Projekt- und Rechnerauswahl darüber"
+        },
         "screens": {
           "caption": "Mehrere Screens in einem Workspace, in der Screen-Leiste.",
           "alt": "Ein Workspace mit drei Screens, die als Tabs in der Screen-Leiste erscheinen"

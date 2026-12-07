@@ -3651,6 +3651,18 @@
           "caption": "Un onglet Chromium à côté d'un terminal, avec le bouton des extensions dans sa barre d'outils.",
           "alt": "Une colonne de terminal Ghostty à côté d'une colonne de navigateur Chromium affichant la documentation de Ghostty, avec le bouton des extensions et le badge de profil dans la barre d'outils du navigateur"
         },
+        "agentsSide": {
+          "caption": "Un chat à côté de Claude Code et Codex, chacun dans son propre terminal Ghostty.",
+          "alt": "Une fenêtre cmux avec un chat d’agent à gauche, et Claude Code et Codex exécutés dans deux panneaux de terminal à droite"
+        },
+        "diff": {
+          "caption": "Le chat d’un agent à côté du diff qu’il crée.",
+          "alt": "Une fenêtre cmux avec un chat d’agent à gauche et un diff Swift avec des lignes ajoutées et supprimées à droite"
+        },
+        "newTab": {
+          "caption": "Nouvel onglet : un champ pour une question, une commande ou une URL.",
+          "alt": "Une fenêtre cmux affichant Nouvel onglet sur un fond Starry Night, avec un champ pour saisir une question, une commande ou une URL et des sélecteurs de projet et de machine au-dessus"
+        },
         "screens": {
           "caption": "Plusieurs écrans dans un espace de travail, dans la barre d'écrans.",
           "alt": "Un espace de travail avec trois écrans affichés comme onglets dans la barre d'écrans"

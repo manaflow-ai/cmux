@@ -136,6 +136,10 @@ describe("nightly download pages", () => {
     // The browser capture: a real Chromium tab beside a terminal.
     expect(files).toContain("/next/browser-dark.webp");
     expect(files).toContain("/next/browser-light.webp");
+    // Real-use captures from the team's screenshots.
+    for (const shot of ["agents-side", "diff", "newtab"]) {
+      expect(files).toContain(`/next/${shot}-dark.webp`);
+    }
     for (const file of files) {
       expect(existsSync(new URL(`../public${file}`, import.meta.url))).toBe(true);
     }

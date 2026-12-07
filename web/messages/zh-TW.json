@@ -3648,6 +3648,18 @@
           "caption": "Chromium 分頁與終端機並排，工具列上有擴充功能按鈕。",
           "alt": "Ghostty 終端機欄與 Chromium 瀏覽器欄並排，瀏覽器欄顯示 Ghostty 文件，瀏覽器工具列上有擴充功能按鈕和設定檔徽章"
         },
+        "agentsSide": {
+          "caption": "Claude Code 與 Codex 旁的聊天，兩者各自在自己的 Ghostty 終端機中執行。",
+          "alt": "cmux 視窗左側是代理程式聊天，右側兩個終端機窗格中執行著 Claude Code 與 Codex"
+        },
+        "diff": {
+          "caption": "代理程式聊天旁邊是它正在建立的差異。",
+          "alt": "cmux 視窗左側是代理程式聊天，右側是包含新增與刪除行的 Swift 差異"
+        },
+        "newTab": {
+          "caption": "新分頁：一個輸入框，用來輸入問題、指令或 URL。",
+          "alt": "cmux 視窗在 Starry Night 桌布上顯示新分頁：一個用來輸入問題、指令或 URL 的輸入框，上方有專案與機器選擇器"
+        },
         "screens": {
           "caption": "一個工作區中的多個畫面，顯示在畫面列。",
           "alt": "一個工作區的三個畫面以分頁形式顯示在畫面列"

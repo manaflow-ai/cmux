@@ -97,6 +97,11 @@ const MORE = [
 // fleet capture rig; `shot` is the file stem under /public/next.
 const DEMOS = [
   { key: "browser", shot: "browser" },
+  // Real use, from the team's own screenshots: agents beside their terminals,
+  // a chat beside the diff it makes, and the New Tab box.
+  { key: "agentsSide", shot: "agents-side" },
+  { key: "diff", shot: "diff" },
+  { key: "newTab", shot: "newtab" },
   { key: "screens", shot: "screens" },
   { key: "groups", shot: "groups" },
   { key: "spaces", shot: "spaces" },
