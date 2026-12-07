@@ -45,7 +45,7 @@ extension DaemonStore {
     /// The overlay moved a workspace or changed its group: one sidebar
     /// flattening once the visible state is complete.
     private func recomputeSidebarIfNeeded() {
-        guard sidebarNeedsRecompute else { return }
+        guard sidebarNeedsRecompute else { return publishSidebarSplices() }
         sidebarNeedsRecompute = false
         recomputeSidebar()
     }
@@ -231,6 +231,7 @@ extension DaemonStore {
         sequenceWaits = [:]
         snapshotBarrier = 0
         if appliedSequence != 0 { appliedSequence = 0 }
+        appliedWaits.connectionReplaced()
         intentLog.connectionReplaced()
     }
 

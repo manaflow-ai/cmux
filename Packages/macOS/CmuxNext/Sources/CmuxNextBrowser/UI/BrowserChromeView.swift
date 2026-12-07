@@ -430,8 +430,8 @@ public final class BrowserChromeView: NSView {
 
     private func render() {
         let state = tab.state
-        backButton.isEnabled = state.canGoBack
-        forwardButton.isEnabled = state.canGoForward
+        backButton.isEnabled = state.canGoBack; forwardButton.isEnabled = state.canGoForward
+        reloadButton.isEnabled = !hosted.rowField.isNewTabRow
 
         let loading = state.showsLoad
         if loading != showsStop {

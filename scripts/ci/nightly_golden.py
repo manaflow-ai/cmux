@@ -80,8 +80,40 @@ def has_compile_error(text: str) -> bool:
     return bool(error_line(text))
 
 
+# GitHub's transient failures: a 5xx (12-07 13:39Z: the verdict read of refs/golden/compile came back HTTP 504 and
+# the green compile 187da4bc never recorded), a gateway "couldn't respond in time", a TLS or i/o timeout, or gh
+# itself hanging past its bound. Every `gh api` call here goes through gh_run, which retries those with backoff.
+_TRANSIENT = re.compile(r"HTTP 5\d\d|couldn't respond to your request in time|TLS handshake timeout|i/o timeout|"
+                        r"connection reset|unexpected EOF|timed out", re.IGNORECASE)
+# Seconds before the 2nd, 3rd and 4th try: four tries over about 45 s at most.
+TRANSIENT_WAITS = (5, 15, 25)
+
+
+def transient(stderr: str) -> bool:
+    return bool(_TRANSIENT.search(stderr))
+
+
+def gh_run(args: list[str], stdin: str | None = None, timeout: int = 60) -> subprocess.CompletedProcess:
+    """`gh api ARGS`, tried up to len(TRANSIENT_WAITS) + 1 times while GitHub answers with a transient failure.
+
+    A gh that hangs past timeout is a transient failure (returncode 124), never an uncaught exception.
+    """
+    for attempt in range(len(TRANSIENT_WAITS) + 1):
+        if attempt:
+            time.sleep(TRANSIENT_WAITS[attempt - 1])
+        try:
+            out = subprocess.run(["gh", "api", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            out = subprocess.CompletedProcess(["gh", "api", *args], 124, "", f"gh api {args[0]} timed out after {timeout}s")
+        if out.returncode == 0 or not transient(out.stderr) or attempt == len(TRANSIENT_WAITS):
+            return out
+        print(f"nightly_golden: gh api {args[0]} transient failure (try {attempt + 1}): {out.stderr.strip()[:200]}",
+              file=sys.stderr)
+    return out  # unreachable
+
+
 def gh_json(*args: str):
-    out = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
+    out = gh_run(list(args))
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip()[:300] or f"gh api {args[0]} failed")
     return json.loads(out.stdout) if out.stdout.strip() else None
@@ -95,8 +127,7 @@ def rate_limited(stderr: str) -> bool:
 def rate_reset_in() -> int:
     """Seconds to the core limit's reset (the rate_limit endpoint costs nothing); 60 when unknown."""
     try:
-        out = subprocess.run(["gh", "api", "rate_limit", "--jq", ".resources.core.reset"], capture_output=True,
-                             text=True, timeout=30)
+        out = gh_run(["rate_limit", "--jq", ".resources.core.reset"], timeout=30)
         return max(5, int(out.stdout.strip()) - int(time.time()) + 5)
     except Exception:  # noqa: BLE001
         return 60
@@ -107,7 +138,7 @@ def gh_call(*args: str, stdin: str | None = None, wait_s: int | None = None) -> 
     budget = int(os.environ.get("NIGHTLY_GOLDEN_RATE_WAIT_SECONDS", "1200")) if wait_s is None else wait_s
     deadline = time.monotonic() + budget
     while True:
-        out = subprocess.run(["gh", "api", *args], input=stdin, capture_output=True, text=True, timeout=60)
+        out = gh_run(list(args), stdin=stdin)
         if out.returncode == 0:
             return True
         print(f"nightly_golden: gh api {args[0]} failed: {out.stderr.strip()[:200]}", file=sys.stderr)
@@ -201,28 +232,89 @@ def record(repo: str, sha: str, result: str, log_text: str, run_url: str) -> int
         print(f"::error title=nightly golden verdict lost::{STATUS_CONTEXT}={state} on {sha} could not be "
               "written; the promote cannot see this compile. Re-run this step or post the status.")
     if state == "success":
-        move_golden(repo, sha)
-        return 0 if posted else 1
+        moved = move_golden(repo, sha)
+        return 0 if posted and moved else 1
     if not posted:
         return 1
     return alert(repo, sha, log_text, "golden compile", run_url) if state == "failure" else 0
 
 
-def move_golden(repo: str, sha: str) -> None:
-    """refs/golden/compile only ever moves forward: a late compile of an older commit leaves it alone."""
-    current = last_golden(repo)
-    ref = GOLDEN_REF.removeprefix("refs/")
-    if not current:
-        gh_call(f"repos/{repo}/git/refs", "-f", f"ref={GOLDEN_REF}", "-f", f"sha={sha}")
-        return
-    if current == sha:
-        return
+def read_golden(repo: str) -> tuple[str, str]:
+    """(state, sha): state is "ok", "missing" (404, no ref yet) or "error" (unreadable: say nothing about the ref)."""
+    out = gh_run([f"repos/{repo}/git/ref/{GOLDEN_REF.removeprefix('refs/')}"])
+    if out.returncode == 0:
+        try:
+            return "ok", json.loads(out.stdout)["object"]["sha"]
+        except (ValueError, KeyError, TypeError):
+            return "error", ""
+    if "404" in out.stderr or "Not Found" in out.stderr:
+        return "missing", ""
+    print(f"nightly_golden: reading {GOLDEN_REF} failed: {out.stderr.strip()[:200]}", file=sys.stderr)
+    return "error", ""
+
+
+def _golden_at_or_past(repo: str, sha: str) -> bool:
+    """True when the ref (re-read, not trusted from the write's reply) is sha or a descendant of it."""
+    state, now = read_golden(repo)
+    if state != "ok":
+        return False
+    if now == sha:
+        return True
     try:
-        cmp = gh_json(f"repos/{repo}/compare/{current}...{sha}")
+        return (gh_json(f"repos/{repo}/compare/{sha}...{now}") or {}).get("status") in ("ahead", "identical")
     except Exception:  # noqa: BLE001
-        return
-    if cmp.get("status") in ("ahead",):
-        gh_call(f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=false")
+        return False
+
+
+# Seconds between the ref writes: five writes over 130 s.
+MOVE_WAITS = (10, 20, 40, 60)
+
+
+def move_golden(repo: str, sha: str) -> bool:
+    """refs/golden/compile only ever moves forward: a late compile of an older commit leaves it alone.
+
+    True when the ref is at sha (or already past it) once this returns; False when it is not, with an ::error
+    annotation, so the caller fails the step and the recovery path runs. A write's HTTP error (a 504 on 12-06 left
+    the ref behind for hours while the step stayed green) is never dropped: the ref is re-read after the write,
+    and a further write is tried only when the re-read shows it did not move. GitHub's 5xx comes in bursts
+    (12-07 05:10Z: a 502, then a 504 13 s later, and 517fad3d's green compile never moved the ref, so the tick
+    saw no golden commit above nightly-next and promoted nothing), so the writes are spread over about two
+    minutes (MOVE_WAITS) before the step fails.
+    """
+    ref = GOLDEN_REF.removeprefix("refs/")
+    for attempt in range(1, len(MOVE_WAITS) + 2):
+        if attempt > 1:
+            time.sleep(MOVE_WAITS[attempt - 2])
+        state, current = read_golden(repo)
+        if state == "error":
+            wrote = False
+        elif current == sha:
+            return True
+        elif state == "missing":
+            wrote = gh_call(f"repos/{repo}/git/refs", "-f", f"ref={GOLDEN_REF}", "-f", f"sha={sha}")
+        else:
+            try:
+                status = (gh_json(f"repos/{repo}/compare/{current}...{sha}") or {}).get("status")
+            except Exception as exc:  # noqa: BLE001
+                print(f"nightly_golden: compare {current[:12]}...{sha[:12]} failed: {exc}", file=sys.stderr)
+                status = None
+            if status in ("behind", "diverged", "identical"):
+                return True  # a late compile of an older commit: the ref stays
+            # force=true: the compare above already proved sha is ahead of the ref, and the workflow's concurrency
+            # group serializes the writers. With force=false GitHub re-walks the ancestry itself, and on this repo
+            # that walk outran its 10 s limit: every PATCH from 12-07 05:00Z to 13:00Z came back HTTP 504 (runs
+            # 47772783021, 47776475994, 47815836578, 47819207046) and the ref sat at 517fad3d for eight hours.
+            wrote = status == "ahead" and gh_call(
+                f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=true")
+        # The write's own answer is not trusted either way: the ref is read back.
+        if _golden_at_or_past(repo, sha):
+            return True
+        print(f"nightly_golden: attempt {attempt}: {GOLDEN_REF} did not move to {sha[:12]} (write ok: {wrote})",
+              file=sys.stderr)
+    print(f"::error title=nightly golden ref not moved::{GOLDEN_REF} did not move to {sha} after "
+          f"{len(MOVE_WAITS) + 1} writes over {sum(MOVE_WAITS)} s; the promote still sees the older golden commit. "
+          "Re-run this step.")
+    return False
 
 
 def watch_primary(repo: str, run_id: str, attempt: str) -> int:

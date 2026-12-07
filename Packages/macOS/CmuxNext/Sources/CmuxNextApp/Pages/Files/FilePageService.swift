@@ -96,7 +96,11 @@ final class FilePageService: InternalPageProvider {
     var symbol: String { kind.symbol }
     var icon: IconName? { kind.icon }
 
-    func title(for key: String) -> String { tabs[key]?.file?.lastPathComponent ?? title }
+    private var titles: PageTabDocumentTitles { services.pages.documentTitles }
+    /// A Markdown file of this Mac is named for its title, any other file for its name; never the page's kind.
+    func title(for key: String) -> String { tabs[key]?.file.map { titles.name(of: $0.path, heading: kind == .markdown && tabs[key]?.files.isLocal != false) } ?? title }
+    func title(forRoute route: String, local: Bool) -> String? { route.hasPrefix("/") ? titles.name(of: route, heading: kind == .markdown && local) : nil }
+    fileprivate func read(_ text: String, of url: URL, in key: String) { if kind == .markdown, tabs[key]?.files.isLocal ?? true { titles.read(text, of: url.path) } }
 
     /// The file the tab opened on (page-tab-route-v1); a later open inside the page keeps the first.
     func route(for key: String) -> String? { tabs[key]?.file?.path }
@@ -416,12 +420,14 @@ final class FilePageService: InternalPageProvider {
         provider.reveal = tab.reveal
         tab.reveal = nil
         let native = AppPageNativeProvider(services: services, page: kind.descriptor)
-        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)] + annotationRoutes(provider, key: key)
+        let annotations = annotationRoutes(provider, key: key)
+        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)] + annotations.routes
         guard let page = PageWebView(descriptor: kind.descriptor, routes: routes, options: Self.engineOptions, surface: kind.surface,
                                      dynamicResources: kind == .markdown ? provider : nil) else {
             return NSView()
         }
         native.anchor = { [weak page] in page }
+        annotations.send?.window = { [weak page] in page?.window }
         provider.onCommentsChanged = { [weak page] value in
             _ = page?.send(command: MarkdownPageCommand.comments, arguments: ["text": .string(value.compactText)])
         }
@@ -501,6 +507,7 @@ final class FilePageService: InternalPageProvider {
         let file = tab.provider?.file ?? tab.file
         tab.stopFlush?()
         tabs[key] = nil
+        if let file, !tabs.values.contains(where: { ($0.provider?.file ?? $0.file) == file }) { titles.forget(file.path) }
         guard let page = tab.page, let file else {
             tab.page?.close()
             tab.provider?.close()
@@ -572,6 +579,7 @@ final class FilePageTabHost: FilePageHosting {
         service?.edited(url, text: text, baseHash: baseHash, writable: writable, from: key) ?? .kept
     }
     func saved(_ url: URL, hash: String) { service?.saved(url, hash: hash) }
+    func read(_ text: String, of url: URL) { service?.read(text, of: url, in: key) }
     func run(_ run: RunbookRun, cwd: String) -> Bool { service?.run(run, cwd: cwd, from: key) ?? false }
     var showsOmnibar: Bool { service?.showsOmnibar(key) ?? false }
     func historyChanged(canBack: Bool, canForward: Bool) { service?.historyChanged(canBack: canBack, canForward: canForward, in: key) }
