@@ -175,6 +175,16 @@ public nonisolated struct CloudStartCore: Sendable {
         public init(code: String?, message: String, retryable: Bool) { (self.code, self.message, self.retryable) = (code, message, retryable) }
     }
 
+    /// What a failed start tells the card. A retry helps a failure a move marks so, or a Cloud call that timed out, went
+    /// unreached or met a 502-504 or an owner timeout (`CloudAPIError.isRetryable`, error.rs `retryable`); the pane
+    /// reruns it within its bounds first. A call that found the person signed out gets the sign-in card; a plan
+    /// refusal keeps its own code and the teams.
+    public func startFailure(plan: Bool, message: String, move: (code: String?, retryable: Bool)?, api: CloudAPIError?) -> PaneFailure {
+        let retryable = move?.retryable ?? api?.isRetryable ?? false
+        let code = plan ? "cloud_plan_required" : move.map { $0.code ?? "cloud_start_failed" } ?? (api?.code == "not_signed_in" ? "not_signed_in" : "cloud_start_failed")
+        return PaneFailure(code: code, message: message, retryable: retryable)
+    }
+
     /// Runs `once` (one start, which sets its failure) again, as the card's Retry would, while `paneRecovery` says
     /// rerun; the table bounds the reruns and the time, and cancelling the task ends it. Returns the last answer.
     public func paneRecovering<Answer>(_ once: (inout PaneFailure?) async -> Answer) async -> Answer {
