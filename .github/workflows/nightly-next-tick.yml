@@ -166,8 +166,8 @@ jobs:
               exit 0
             fi
           fi
-          gh workflow run nightly.yml --repo "$repo" --ref main -f promote_nightly_next_sha="$sha"
-          echo "asked main's nightly.yml to move nightly-next to $sha"
+          gh workflow run nightly.yml --repo "$repo" --ref main -f promote_nightly_next_sha="tick:$sha"
+          echo "asked main's nightly.yml to move nightly-next to $sha (tick request)"
           # The promote run's result is observable without spending the shared REST budget: it writes
           # nightly-next, so read that ref over authenticated git until it reaches the requested commit.
           # A failed or refused promotion leaves the ref unchanged and fails this tick at the bound.
