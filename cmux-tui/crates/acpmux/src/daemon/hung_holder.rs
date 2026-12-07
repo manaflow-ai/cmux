@@ -164,6 +164,7 @@ pub(crate) fn current_stretch() -> f64 {
 
 /// `base` stretched by [`load_stretch`] at `load` over `cores`: a bound on work a loaded host only
 /// slows (a `ps`, a config read), never one that ends a hung holder.
+#[cfg(test)]
 pub(crate) fn stretched(base: Duration, load: Option<f64>, cores: usize) -> Duration {
     base.mul_f64(load_stretch(load, cores))
 }
