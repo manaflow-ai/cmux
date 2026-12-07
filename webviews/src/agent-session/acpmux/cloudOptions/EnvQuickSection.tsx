@@ -7,6 +7,7 @@ import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/en
 import { parseDotenv } from "../../../pages/shared/dotenv";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
+import { useScrollEdges } from "../../../ui/scrollEdges";
 import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -88,6 +89,7 @@ export function EnvQuickSection({
   onOpenSetup,
 }: EnvQuickSectionProps) {
   const t = useT();
+  const scrollEdges = useScrollEdges();
   const useCache = call === postNative;
   const [listing, setListing] = useState<Listing>(() =>
     useCache && cachedNativeEnvironments
@@ -347,286 +349,293 @@ export function EnvQuickSection({
       data-envq-environment={environment?.id}
       data-envq-directory={directory || "/"}
     >
-      <div className="cloud-options-envq-header">
-        <div className="cloud-options-envq-head">
-          <div className="cloud-options-envq-title-group">
-            <span className="cloud-options-envq-title">{t("cloudOptions.env.title")}</span>
-            {scopeLabel && (
-              <span className="cloud-options-envq-scope" title={scopeLabel}>
-                <span className="cloud-options-envq-scope-icon" aria-hidden="true">
-                  <Icon name={scopeIcon} size={11} />
+      <div className="cloud-options-envq-top">
+        <div className="cloud-options-envq-header">
+          <div className="cloud-options-envq-head">
+            <div className="cloud-options-envq-title-group">
+              <span className="cloud-options-envq-title">{t("cloudOptions.env.title")}</span>
+              {scopeLabel && (
+                <span className="cloud-options-envq-scope" title={scopeLabel}>
+                  <span className="cloud-options-envq-scope-icon" aria-hidden="true">
+                    <Icon name={scopeIcon} size={11} />
+                  </span>
+                  <span className="cloud-options-envq-name">{scopeLabel}</span>
                 </span>
-                <span className="cloud-options-envq-name">{scopeLabel}</span>
-              </span>
-            )}
+              )}
+            </div>
+            <div className="cloud-options-envq-head-actions">
+              <FooterStatus status={status} />
+              {onOpenSetup && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon
+                  className="cloud-options-envq-settings"
+                  aria-label={t("cloudOptions.envQuick.openSetup")}
+                  title={t("cloudOptions.envQuick.openSetup")}
+                  data-envq-open-setup=""
+                  onClick={() => onOpenSetup(environment?.id)}
+                >
+                  <Icon name="settings" size={14} />
+                </Button>
+              )}
+            </div>
           </div>
-          <div className="cloud-options-envq-head-actions">
-            <FooterStatus status={status} />
-            {onOpenSetup && (
+          {(listing.state === "loading" || environment) && (
+            <p className="cloud-options-envq-vault-note" data-envq-vault-note="">
+              <Icon name="security.lock" size={11} />
+              <span>{t("cloudOptions.envQuick.vaultPasteHint")}</span>
+            </p>
+          )}
+        </div>
+
+        {listing.state === "failed" && (
+          <p className="cloud-options-envq-note" data-envq-failed="">
+            {t("cloudOptions.envQuick.unavailable")}
+          </p>
+        )}
+        {listing.state === "ready" && !environment && (
+          <p className="cloud-options-envq-note" data-envq-none="">
+            {t("cloudOptions.envQuick.noEnvironment")}
+          </p>
+        )}
+
+        {(listing.state === "loading" || environment) && (
+          <>
+            <div className="cloud-options-envq-dir-rail" data-envq-directories="">
+              <div
+                className="cloud-options-envq-dir-tabs"
+                role="tablist"
+                aria-label={t("cloudOptions.envQuick.directory")}
+              >
+                {directories.map((dir) => {
+                  const active = dir === directory;
+                  const isRoot = dir === ROOT_DIRECTORY;
+                  return (
+                    <span
+                      key={dir || "/"}
+                      className="cloud-options-envq-dir-tab-wrap"
+                      data-active={active ? "" : undefined}
+                      ref={
+                        active
+                          ? (node) => {
+                              node?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+                            }
+                          : undefined
+                      }
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        className="cloud-options-envq-dir-tab"
+                        aria-selected={active}
+                        title={dir || "/"}
+                        data-envq-dir={dir || "/"}
+                        onClick={() => switchDirectory(dir)}
+                      >
+                        <Icon name="folder" size={11} />
+                        <span className="cloud-options-envq-dir-tab-label">{dir || "/"}</span>
+                      </button>
+                      {!isRoot && !readOnly && (
+                        <button
+                          type="button"
+                          className="cloud-options-envq-dir-close"
+                          aria-label={t("cloudOptions.envQuick.remove", { name: dir })}
+                          data-envq-dir-remove={dir}
+                          onClick={() => dirRemove(dir)}
+                        >
+                          <Icon name="action.close" size={10} />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+              {!readOnly &&
+                (addingDir ? (
+                  <Input
+                    variant="filled"
+                    size="sm"
+                    className="cloud-options-envq-dir-input"
+                    type="text"
+                    ref={(node) => {
+                      if (node && node.ownerDocument.activeElement !== node) node.focus();
+                    }}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    aria-label={t("cloudOptions.envQuick.addDirectory")}
+                    placeholder={t("cloudOptions.envQuick.directoryPlaceholder")}
+                    data-envq-dir-input=""
+                    value={dirInput}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setAddingDir(false);
+                        setDirInput("");
+                        return;
+                      }
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        confirmAddDirectory();
+                        return;
+                      }
+                      if (!PASSES.has(event.key)) event.stopPropagation();
+                    }}
+                    onBlur={() => {
+                      if (dirInput.trim()) confirmAddDirectory();
+                      else setAddingDir(false);
+                    }}
+                    onChange={(event) => setDirInput(event.target.value)}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="cloud-options-envq-dir-add"
+                    aria-label={t("cloudOptions.envQuick.addDirectory")}
+                    title={t("cloudOptions.envQuick.addDirectory")}
+                    data-envq-dir-add=""
+                    onClick={() => setAddingDir(true)}
+                  >
+                    <Icon name="action.add" size={11} />
+                    {directories.length === 1 && <span>{t("cloudOptions.envQuick.addDirectory")}</span>}
+                  </button>
+                ))}
+            </div>
+
+            <div className="cloud-options-envq-cols">
+              <span aria-hidden="true">{t("cloudOptions.envQuick.key")}</span>
+              <span aria-hidden="true">{t("cloudOptions.envQuick.value")}</span>
               <Button
                 variant="ghost"
                 size="sm"
                 icon
-                className="cloud-options-envq-settings"
-                aria-label={t("cloudOptions.envQuick.openSetup")}
-                title={t("cloudOptions.envQuick.openSetup")}
-                data-envq-open-setup=""
-                onClick={() => onOpenSetup(environment?.id)}
+                className="cloud-options-envq-eye"
+                disabled={!environment}
+                aria-label={t(revealAll ? "cloudOptions.envQuick.hideAll" : "cloudOptions.envQuick.showAll")}
+                title={t(revealAll ? "cloudOptions.envQuick.hideAll" : "cloudOptions.envQuick.showAll")}
+                aria-pressed={revealAll}
+                data-envq-toggle-all=""
+                onClick={() => setRevealAll((now) => !now)}
               >
-                <Icon name="settings" size={14} />
+                <Icon name={revealAll ? "action.hide" : "action.show"} size={13} />
               </Button>
-            )}
-          </div>
-        </div>
-        {(listing.state === "loading" || environment) && (
-          <p className="cloud-options-envq-vault-note" data-envq-vault-note="">
-            <Icon name="security.lock" size={11} />
-            <span>{t("cloudOptions.envQuick.vaultPasteHint")}</span>
-          </p>
+            </div>
+          </>
         )}
       </div>
 
-      {listing.state === "failed" && (
-        <p className="cloud-options-envq-note" data-envq-failed="">
-          {t("cloudOptions.envQuick.unavailable")}
-        </p>
-      )}
-      {listing.state === "ready" && !environment && (
-        <p className="cloud-options-envq-note" data-envq-none="">
-          {t("cloudOptions.envQuick.noEnvironment")}
-        </p>
-      )}
-
-      {(listing.state === "loading" || environment) && (
-        <>
-          <div className="cloud-options-envq-dir-rail" data-envq-directories="">
-            <div
-              className="cloud-options-envq-dir-tabs"
-              role="tablist"
-              aria-label={t("cloudOptions.envQuick.directory")}
-            >
-              {directories.map((dir) => {
-                const active = dir === directory;
-                const isRoot = dir === ROOT_DIRECTORY;
-                return (
-                  <span
-                    key={dir || "/"}
-                    className="cloud-options-envq-dir-tab-wrap"
-                    data-active={active ? "" : undefined}
-                    ref={
-                      active
-                        ? (node) => {
-                            node?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-                          }
-                        : undefined
-                    }
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      className="cloud-options-envq-dir-tab"
-                      aria-selected={active}
-                      title={dir || "/"}
-                      data-envq-dir={dir || "/"}
-                      onClick={() => switchDirectory(dir)}
-                    >
-                      <Icon name="folder" size={11} />
-                      <span className="cloud-options-envq-dir-tab-label">{dir || "/"}</span>
-                    </button>
-                    {!isRoot && !readOnly && (
-                      <button
-                        type="button"
-                        className="cloud-options-envq-dir-close"
-                        aria-label={t("cloudOptions.envQuick.remove", { name: dir })}
-                        data-envq-dir-remove={dir}
-                        onClick={() => dirRemove(dir)}
-                      >
-                        <Icon name="action.close" size={10} />
-                      </button>
-                    )}
-                  </span>
-                );
-              })}
+      {(listing.state === "loading" || environment) &&
+        (listing.state === "loading" ? (
+          <div className="cloud-options-envq-rows" data-envq-loading="">
+            <div className="cloud-options-envq-row">
+              <div className="cloud-options-envq-skeleton" />
+              <div className="cloud-options-envq-skeleton" />
+              <span className="cloud-options-envq-spacer" aria-hidden="true" />
             </div>
-            {!readOnly &&
-              (addingDir ? (
-                <Input
-                  variant="filled"
-                  size="sm"
-                  className="cloud-options-envq-dir-input"
-                  type="text"
-                  ref={(node) => {
-                    if (node && node.ownerDocument.activeElement !== node) node.focus();
-                  }}
-                  autoComplete="off"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  aria-label={t("cloudOptions.envQuick.addDirectory")}
-                  placeholder={t("cloudOptions.envQuick.directoryPlaceholder")}
-                  data-envq-dir-input=""
-                  value={dirInput}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      setAddingDir(false);
-                      setDirInput("");
-                      return;
-                    }
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      confirmAddDirectory();
-                      return;
-                    }
-                    if (!PASSES.has(event.key)) event.stopPropagation();
-                  }}
-                  onBlur={() => {
-                    if (dirInput.trim()) confirmAddDirectory();
-                    else setAddingDir(false);
-                  }}
-                  onChange={(event) => setDirInput(event.target.value)}
-                />
-              ) : (
-                <button
-                  type="button"
-                  className="cloud-options-envq-dir-add"
-                  aria-label={t("cloudOptions.envQuick.addDirectory")}
-                  title={t("cloudOptions.envQuick.addDirectory")}
-                  data-envq-dir-add=""
-                  onClick={() => setAddingDir(true)}
+          </div>
+        ) : (
+          <ul
+            ref={scrollEdges}
+            className="cloud-options-envq-rows ui-scroll-edge-fade"
+            aria-label={t("cloudOptions.env.title")}
+          >
+            {renderedRows.map((row, index) => {
+              const isBlank =
+                !readOnly &&
+                index === renderedRows.length - 1 &&
+                row.name === "" &&
+                row.value === "" &&
+                !row.storedSecret;
+              const isSecret = row.storedSecret === true;
+              return (
+                <li
+                  className="cloud-options-envq-row"
+                  key={row.id}
+                  data-envq-row={!isBlank && !isSecret ? row.name : undefined}
+                  data-envq-secret={isSecret ? row.name : undefined}
+                  data-envq-blank={isBlank ? "" : undefined}
                 >
-                  <Icon name="action.add" size={11} />
-                  {directories.length === 1 && <span>{t("cloudOptions.envQuick.addDirectory")}</span>}
-                </button>
-              ))}
-          </div>
-
-          <div className="cloud-options-envq-cols">
-            <span aria-hidden="true">{t("cloudOptions.envQuick.key")}</span>
-            <span aria-hidden="true">{t("cloudOptions.envQuick.value")}</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon
-              className="cloud-options-envq-eye"
-              disabled={!environment}
-              aria-label={t(revealAll ? "cloudOptions.envQuick.hideAll" : "cloudOptions.envQuick.showAll")}
-              title={t(revealAll ? "cloudOptions.envQuick.hideAll" : "cloudOptions.envQuick.showAll")}
-              aria-pressed={revealAll}
-              data-envq-toggle-all=""
-              onClick={() => setRevealAll((now) => !now)}
-            >
-              <Icon name={revealAll ? "action.hide" : "action.show"} size={13} />
-            </Button>
-          </div>
-
-          {listing.state === "loading" ? (
-            <div className="cloud-options-envq-rows" data-envq-loading="">
-              <div className="cloud-options-envq-row">
-                <div className="cloud-options-envq-skeleton" />
-                <div className="cloud-options-envq-skeleton" />
-                <span className="cloud-options-envq-spacer" aria-hidden="true" />
-              </div>
-            </div>
-          ) : (
-            <ul className="cloud-options-envq-rows" aria-label={t("cloudOptions.env.title")}>
-              {renderedRows.map((row, index) => {
-                const isBlank =
-                  !readOnly &&
-                  index === renderedRows.length - 1 &&
-                  row.name === "" &&
-                  row.value === "" &&
-                  !row.storedSecret;
-                const isSecret = row.storedSecret === true;
-                return (
-                  <li
-                    className="cloud-options-envq-row"
-                    key={row.id}
-                    data-envq-row={!isBlank && !isSecret ? row.name : undefined}
-                    data-envq-secret={isSecret ? row.name : undefined}
-                    data-envq-blank={isBlank ? "" : undefined}
-                  >
-                    <Input
-                      variant="filled"
-                      size="md"
-                      className="cloud-options-envq-input cloud-options-envq-input-key"
-                      type="text"
-                      autoComplete="off"
-                      autoCapitalize="off"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      readOnly={readOnly || isSecret}
-                      placeholder={t("cloudOptions.envQuick.key")}
-                      aria-label={t("cloudOptions.envQuick.key")}
-                      data-envq-key={isBlank ? "blank" : row.name}
-                      value={row.name}
-                      onKeyDown={handleKeyDown}
-                      onBlur={handleBlur}
-                      onPaste={(event) => {
-                        if (readOnly) return;
-                        const text = event.clipboardData.getData("text/plain");
-                        if (pasteInto(index, text, true)) event.preventDefault();
-                      }}
-                      onChange={(event) => updateRow(row.id, { name: event.target.value })}
-                    />
-                    <Input
-                      variant="filled"
-                      size="md"
-                      className="cloud-options-envq-input cloud-options-envq-input-value"
-                      type={revealAll ? "text" : "password"}
-                      autoComplete="off"
-                      autoCapitalize="off"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      readOnly={readOnly}
-                      placeholder={isSecret ? MASKED_VALUE : t("cloudOptions.envQuick.value")}
-                      aria-label={t("cloudOptions.envQuick.value")}
-                      data-envq-value={isBlank ? "blank" : row.name}
-                      value={row.value}
-                      onKeyDown={handleKeyDown}
-                      onBlur={handleBlur}
-                      onPaste={(event) => {
-                        if (readOnly) return;
-                        const text = event.clipboardData.getData("text/plain");
-                        // Multi-line .env paste or paste into a blank row's value fills rows; single-line values with `=` stay intact.
-                        if ((/\r?\n/.test(text.trim()) || (isBlank && !row.name)) && pasteInto(index, text, isBlank)) {
-                          event.preventDefault();
-                        }
-                      }}
-                      onChange={(event) => updateRow(row.id, { value: event.target.value })}
-                    />
-                    {!readOnly && !isBlank ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon
-                        className="cloud-options-envq-action"
-                        aria-label={t("cloudOptions.envQuick.remove", {
-                          name: row.name || t("cloudOptions.envQuick.key"),
-                        })}
-                        data-envq-remove={isSecret ? undefined : row.name}
-                        data-envq-remove-secret={isSecret ? row.name : undefined}
-                        onClick={() => removeRow(row.id)}
-                      >
-                        <Icon name="action.close" size={12} />
-                      </Button>
-                    ) : (
-                      <span className="cloud-options-envq-spacer" aria-hidden="true" />
-                    )}
-                  </li>
-                );
-              })}
-              {readOnly && rows.length === 0 && (
-                <li className="cloud-options-envq-note" data-envq-empty="">
-                  {t("cloudOptions.envQuick.empty")}
+                  <Input
+                    variant="filled"
+                    size="md"
+                    className="cloud-options-envq-input cloud-options-envq-input-key"
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    readOnly={readOnly || isSecret}
+                    placeholder={t("cloudOptions.envQuick.key")}
+                    aria-label={t("cloudOptions.envQuick.key")}
+                    data-envq-key={isBlank ? "blank" : row.name}
+                    value={row.name}
+                    onKeyDown={handleKeyDown}
+                    onBlur={handleBlur}
+                    onPaste={(event) => {
+                      if (readOnly) return;
+                      const text = event.clipboardData.getData("text/plain");
+                      if (pasteInto(index, text, true)) event.preventDefault();
+                    }}
+                    onChange={(event) => updateRow(row.id, { name: event.target.value })}
+                  />
+                  <Input
+                    variant="filled"
+                    size="md"
+                    className="cloud-options-envq-input cloud-options-envq-input-value"
+                    type={revealAll ? "text" : "password"}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    readOnly={readOnly}
+                    placeholder={isSecret ? MASKED_VALUE : t("cloudOptions.envQuick.value")}
+                    aria-label={t("cloudOptions.envQuick.value")}
+                    data-envq-value={isBlank ? "blank" : row.name}
+                    value={row.value}
+                    onKeyDown={handleKeyDown}
+                    onBlur={handleBlur}
+                    onPaste={(event) => {
+                      if (readOnly) return;
+                      const text = event.clipboardData.getData("text/plain");
+                      // Multi-line .env paste or paste into a blank row's value fills rows; single-line values with `=` stay intact.
+                      if ((/\r?\n/.test(text.trim()) || (isBlank && !row.name)) && pasteInto(index, text, isBlank)) {
+                        event.preventDefault();
+                      }
+                    }}
+                    onChange={(event) => updateRow(row.id, { value: event.target.value })}
+                  />
+                  {!readOnly && !isBlank ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon
+                      className="cloud-options-envq-action"
+                      aria-label={t("cloudOptions.envQuick.remove", {
+                        name: row.name || t("cloudOptions.envQuick.key"),
+                      })}
+                      data-envq-remove={isSecret ? undefined : row.name}
+                      data-envq-remove-secret={isSecret ? row.name : undefined}
+                      onClick={() => removeRow(row.id)}
+                    >
+                      <Icon name="action.close" size={12} />
+                    </Button>
+                  ) : (
+                    <span className="cloud-options-envq-spacer" aria-hidden="true" />
+                  )}
                 </li>
-              )}
-            </ul>
-          )}
-        </>
-      )}
+              );
+            })}
+            {readOnly && rows.length === 0 && (
+              <li className="cloud-options-envq-note" data-envq-empty="">
+                {t("cloudOptions.envQuick.empty")}
+              </li>
+            )}
+          </ul>
+        ))}
 
       {(held.secret.length > 0 || held.invalid.length > 0) && <HeldLine held={held} />}
     </section>

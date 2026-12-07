@@ -7,24 +7,39 @@
   padding: 0;
   width: min(clamp(380px, 38vw, 520px), calc(100vw - 32px));
   height: min(clamp(260px, 48vh, 520px), calc(100vh - 32px));
+  overflow: hidden;
 }
 
+/* Keep the outer popup non-scrolling so only the full-bleed rows list scrolls beneath the pinned top chrome. */
 .ui-popup.ui-menu.acpmux-cloud-options-env-submenu > .ui-popup-scroll {
+  display: flex;
+  flex-direction: column;
   flex: 1 1 auto;
   height: 100%;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  min-height: 0;
+  overflow: hidden;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 .cloud-options-envq {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  flex: 1 1 auto;
   width: 100%;
-  min-height: 100%;
-  padding: 10px 12px 10px;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
   box-sizing: border-box;
   color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-top {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 6px;
 }
 
 .cloud-options-envq-header {
@@ -255,10 +270,15 @@
 
 .cloud-options-envq-rows {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 5px;
+  min-height: 0;
   margin: 0;
-  padding: 0;
+  padding: 2px 12px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   list-style: none;
 }
 
@@ -353,9 +373,10 @@
 
 .cloud-options-envq-status {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 2px;
-  padding-inline: 2px;
+  padding: 0 12px 8px;
 }
 
 .cloud-options-envq-note {
