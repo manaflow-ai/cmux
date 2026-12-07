@@ -162,7 +162,7 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
     let mut meters = Vec::new();
 
     // Machine hours: `pool` (cloud.plan.get) and `plan` (cloud.usage.current) report awake
-    // vCPU-minutes (90,000 / 225,000 / 900,000), converted to standard-machine hours (4 vCPU = 240
+    // vCPU-minutes (9,000 / 225,000 / 900,000), converted to standard-machine hours (4 vCPU = 240
     // vCPU-minutes/hr, matching PoolPanel.tsx); else plan.get's own hours.
     let pool_num = |key: &str| number(pool.and_then(|pool| pool.get(key)));
     let minute = |key: &str| number(minutes.and_then(|plan| plan.get(key)));
