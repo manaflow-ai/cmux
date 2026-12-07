@@ -1331,3 +1331,77 @@ fn a_notification_ring_is_one_tab_delta_and_never_a_tree_change() {
     };
     assert_eq!(ring_events(3), ring_events(40), "a notification's events grew with the session");
 }
+
+/// The frequent actions of a session with working agents name what they changed and never
+/// send `tree-changed`, which makes a delta client read the whole tree again (a reply that
+/// grows with the session). 100 rounds of: a notification, the ack that clears its ring, a
+/// notification and the scoped clear of its terminal, a tab rename, a workspace rename, a tab
+/// move inside its pane and a workspace move. Counted in a session of 40 workspaces and of
+/// 1,500: 0 whole-tree events in both, and as many events in all.
+#[test]
+fn a_hundred_notifications_renames_and_moves_send_no_tree_change_in_any_session_size() {
+    let run = |workspaces: usize| {
+        let mux = unique_test_mux("no-tree-change");
+        let first = mux.new_workspace(None, None).unwrap();
+        let (surface, terminal) = (first.id, first.terminal_public_id().cloned().unwrap());
+        let second = mux.new_tab(None, None, None).unwrap().id;
+        for _ in 1..workspaces {
+            mux.new_workspace(None, None).unwrap();
+        }
+        let (workspace, pane) = mux.with_state(|state| {
+            let pane = state.pane_of(surface).unwrap();
+            let (wi, _) = state.screen_of(pane).unwrap();
+            (state.workspaces[wi].id, pane)
+        });
+        let events = mux.subscribe();
+        let (mut tree_changes, mut all) = (Vec::new(), 0usize);
+        // Drained after each action: the mailbox merges a `tree-changed` next to an unread one.
+        let mut count = |action: &str, events: &MuxEventReceiver| {
+            for event in events.try_iter() {
+                all += 1;
+                if matches!(event, MuxEvent::TreeChanged) {
+                    tree_changes.push(action.to_string());
+                }
+            }
+        };
+        for round in 0..100 {
+            mux.post_notification("done".into(), "".into(), NotificationLevel::Info, Some(surface))
+                .unwrap();
+            count("notification", &events);
+            mux.acknowledge_tab_notifications(surface).unwrap();
+            count("ack", &events);
+            mux.post_notification(
+                "again".into(),
+                "".into(),
+                NotificationLevel::Info,
+                Some(surface),
+            )
+            .unwrap();
+            count("notification", &events);
+            mux.clear_notifications(
+                &WorkspaceMutation::daemon_local(&format!("clear-{round}")),
+                None,
+                Some(&terminal),
+            )
+            .unwrap();
+            count("notification.clear", &events);
+            assert!(mux.rename_surface(surface, format!("tab {round}")));
+            count("rename tab", &events);
+            assert!(mux.rename_workspace(workspace, format!("workspace {round}")));
+            count("rename workspace", &events);
+            assert!(mux.move_tab(second, pane, round % 2));
+            count("move tab", &events);
+            assert!(mux.move_workspace(workspace, (round + 1) % 2));
+            count("move workspace", &events);
+        }
+        tree_changes.sort();
+        tree_changes.dedup();
+        assert!(
+            tree_changes.is_empty(),
+            "with {workspaces} workspaces these actions sent tree-changed: {tree_changes:?}"
+        );
+        stop_test_daemon(mux);
+        all
+    };
+    assert_eq!(run(40), run(1_500), "the events of the same actions grew with the session");
+}
