@@ -348,6 +348,7 @@ struct StreamPageFill: View {
     var body: some View {
         Rectangle()
             .fill(Self.color(color))
+            // motion: allow a 0.25 s color cross-fade in place (nothing moves): the dissolve Reduce Motion itself uses.
             .animation(.easeInOut(duration: Self.crossFade), value: color)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -445,6 +446,7 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
         didSet {
             guard pageColor != oldValue else { return }
             let color = UIColor(cgColor: pageColor ?? StreamPageFill.black)
+            // motion: allow the same color cross-fade as `StreamPageFill` (nothing moves).
             UIView.animate(withDuration: StreamPageFill.crossFade) { self.backgroundColor = color }
             held.backgroundColor = color.cgColor
         }
