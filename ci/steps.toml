@@ -710,6 +710,10 @@ inputs = [
   "skills/cmux-customization/templates/**",
   "workers/device-hub/src/**",
   "docs/privacy.md",
+  # docs/privacy.md's connects table is generated from hosts.txt: an edit to either side must run the check
+  # (#75214 edited the table by hand and left feat-cmux-next red; a hosts.txt-only edit ran nothing).
+  "cmux-tui/crates/cmux-egress/hosts.txt",
+  "scripts/privacy_hosts_from_gate.py",
   "docs/network-requirements.md",
   "config/network/allowlist.json",
   "config/iroh/managed-relay-catalog.json",

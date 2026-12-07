@@ -549,10 +549,10 @@ linear.app
 # when: only when an agent uses that integration in your signed-in browser
 # off: don't give an agent the integration, or sign out of the site in cmux's browser
 mail.google.com
-# the iPhone pairing API (production)
-# sends: iPhone pairing requests with your account token
-# when: when you pair an iPhone
-# off: don't pair an iPhone
+# the iPhone pairing API (production), and the iPhone's diagnostic and usage records (see Telemetry)
+# sends: iPhone pairing requests with your account token; diagnostic and usage records of numbers, flags and fixed codes, with no content, sent with your account token when you are signed in
+# when: when you pair an iPhone; diagnostic records: always for cmux team accounts and TestFlight builds, in the App Store build only when Share diagnostics is on
+# off: don't pair an iPhone; turn Share diagnostics off (cmux team accounts and TestFlight builds: not a setting)
 mobile-api.cmux.dev
 # the public model list the daemon's live model catalog reads (new models in the model picker)
 # sends: a plain download request, no account data
