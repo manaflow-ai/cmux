@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// A workspace row's pull requests in the session tree (`sidebar.sessionTree`, Claude desktop's
 /// Code tab): how many, and the one color that says where they stand.
