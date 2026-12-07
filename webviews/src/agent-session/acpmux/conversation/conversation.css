@@ -1052,6 +1052,10 @@ img.cv-user__image {
     --acpmux-artifact-push: 0px;
   }
 }
+/* Focused only so its keys work when it covers the pane: no ring around the whole panel. */
+.acpmux-artifact:focus {
+  outline: none;
+}
 .acpmux-artifact-bar {
   flex: 0 0 44px;
   display: flex;

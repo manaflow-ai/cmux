@@ -26,6 +26,7 @@ import {
   artifactNeedsRun,
   galleryArtifactDocument,
 } from "./artifactSandbox";
+import { ARTIFACT_COVERS_PANE } from "./artifactPanelModel";
 import { renderFrameCSS } from "./renderBase";
 import { copyText } from "./clipboard";
 import { CodeBlock } from "./CodeBlock";
@@ -119,10 +120,15 @@ export function ArtifactPanel({
   // Opening the panel narrows the chat and its composer beside it, and closing it widens them again: a
   // split's resize (schemas/layout-motion/contract.json `resize`), one move of each box.
   useSplitOpenResize("side panel");
+  // Covering a narrow pane, the panel hides the chat under it (conversation.css), and the Open button
+  // that had focus with it: focus moves into the panel, so Escape and Tab reach it rather than the page.
+  // Beside a wide chat the opener stays in view and keeps focus.
+  const panel = useRef<HTMLElement>(null);
   // Closing hands focus back to what opened the panel (an Open button in the transcript): the panel
   // unmounts with focus inside it, which would otherwise drop to the page.
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (globalThis.matchMedia?.(ARTIFACT_COVERS_PANE).matches) panel.current?.focus({ preventScroll: true });
     return () => {
       const focused = document.activeElement;
       if (opener?.isConnected && (!focused || focused === document.body)) opener.focus({ preventScroll: true });
@@ -136,6 +142,9 @@ export function ArtifactPanel({
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the panel from its tabs, buttons or a focused frame's edge.
     <aside
+      ref={panel}
+      // Takes focus when it covers the pane (above); never a Tab stop of its own.
+      tabIndex={-1}
       className="acpmux-artifact"
       // Slides in from the pane's right edge (ui/presence.ts).
       data-enter="right"

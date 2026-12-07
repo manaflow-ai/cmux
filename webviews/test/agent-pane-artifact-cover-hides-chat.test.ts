@@ -108,6 +108,8 @@ await requireBrowserLane("agent-pane-artifact-cover-hides-chat.test.ts", async (
         // The panel names what it shows, and its own table opens nothing again.
         expect(await page.locator(".acpmux-artifact-title").textContent()).toBe("Table");
         expect(await page.locator(".acpmux-artifact .cv-table-tools button[aria-label='Open table']").count()).toBe(0);
+        // The Open button it hid had focus: focus is in the panel now, so its keys work.
+        expect(await page.evaluate(() => !!document.activeElement?.closest(".acpmux-artifact"))).toBe(true);
         // Closed, the chat is back.
         await page.keyboard.press("Escape");
         await page.locator(".acpmux-artifact").waitFor({ state: "detached" });
