@@ -1884,29 +1884,46 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
         r = rpc("debug.window_snapshot", {"path": path}, timeout=60)
         return f"screens/{name}.png" if isinstance(r, dict) and not r.get("error") else f"no Mac snapshot ({r})"
 
-    before = {t.get("id") for _, t in _conversation_tabs(rpc("snapshot.get"))}
+    def workspace_ids():
+        top = rpc("snapshot.get")
+        return [w.get("id") for w in ((top.get("topology") or top).get("workspaces") or [])]
+
+    def new_tab_in(workspace):
+        top = rpc("snapshot.get")
+        for ws in (top.get("topology") or top).get("workspaces") or []:
+            if ws.get("id") != workspace:
+                continue
+            for p, t in _conversation_tabs({"workspaces": [ws]}):
+                if _tab_link_id(t):
+                    return p, t
+        return None
+
+    had = set(workspace_ids())
     rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
-    rpc("action.run", {"action": "palette.newAgentChat", "args": {}, "focus": True, "origin": "script"})
-    found = wait_for(lambda: next(((p, t) for p, t in _conversation_tabs(rpc("snapshot.get"))
-                                   if t.get("id") not in before), None), 30, every=1)
+    workspace = wait_for(lambda: next((w for w in workspace_ids() if w and w not in had), None), 30, every=1)
+    # The chat as a person starts one in this workspace, with the repo's acpmux test agent picked, not Claude: a fleet
+    # Mac has no Claude sign-in, so a real reply never came (step 8e401ccc). New Agent Chat aimed at the workspace,
+    # never `debug.agent_pane new_chat`: that opened a second chat over the tab's that no workspace held, so its
+    # start had no folder (path.no_start_folder, "no workspace holds the chat"; step ccc20d04) and each send was
+    # refused ("This folder is outside the folders this pane may use"). The workspace's own agent-home folder fills it.
+    made = rpc("action.run", {"action": "palette.newAgentChat", "target": f"workspace:{workspace}",
+                              "args": {"harness": TEST_AGENT_HARNESS}, "focus": True, "origin": "script"}) if workspace else {}
+    found = wait_for(lambda: new_tab_in(workspace), 30, every=1) if workspace else None
     if not found:
-        note("- read-on-phone: no new agent chat on the Mac in 30 s -> FAIL")
+        note(f"- read-on-phone: no new agent chat with a link id in the new workspace in 30 s "
+             f"(workspace {workspace}; {redact(json.dumps(made))[:200]}) -> FAIL")
         return False
     chat_pane, tab = found
     link_id = _tab_link_id(tab)
-    # `debug.agent_pane` finds a pane by its layout key, not the topology's public `pane_` id (DebugAgentPane
-    # `paneController(key:)`): with the public id every call answered "pane ... shows no agent tab" (steps
-    # 919862ac, bc63187f). Untargeted, it takes the focused pane's agent tab, which the new chat is now, and
-    # answers that pane's key; every later call names it, so it still reaches the chat from another workspace.
-    keyed = wait_for(lambda: (lambda r: r.get("pane") if isinstance(r, dict) and not r.get("error") else None)(
-        pane("chat_state")), 30, every=1)
-    if not keyed:
-        note(f"- read-on-phone: the new chat's pane answered no layout key in 30 s ({redact(json.dumps(pane('chat_state')))[:200]}) -> FAIL")
+    # The topology's pane id is the layout key `debug.agent_pane` looks a pane up by (WorkspaceContentController
+    # `panes[LayoutPaneID(pane.id)]`); it answers once the pane's page is up.
+    pane_id = chat_pane.get("id")
+    ready = wait_for(lambda: (lambda r: r if isinstance(r, dict) and not r.get("error") else None)(
+        pane("chat_state", pane=pane_id)), 60, every=1)
+    if not ready:
+        note(f"- read-on-phone: the new chat's pane {pane_id} answered no chat state in 60 s "
+             f"({redact(json.dumps(pane('chat_state', pane=pane_id)))[:200]}) -> FAIL")
         return False
-    pane_id = keyed
-    # The repo's acpmux test agent, not Claude: a fleet Mac has no Claude sign-in, so a real reply never came
-    # (step 8e401ccc: "first reply not at rest in 120 s"). Its "ticking:N:MS" turn streams N words and ends.
-    made = pane("new_chat", pane=pane_id, harness=TEST_AGENT_HARNESS)
 
     def chat():
         r = pane("chat_state", pane=pane_id)
@@ -1924,7 +1941,7 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
     if not rest or not link_id:
         st = chat()
         note(f"- read-on-phone: first reply not at rest in 120 s (link id {'yes' if link_id else 'NO'}; "
-             f"new_chat {redact(json.dumps(made))[:200]}; send {redact(json.dumps(sent))[:200]}; "
+             f"new chat {redact(json.dumps(made))[:200]}; send {redact(json.dumps(sent))[:200]}; "
              f"state {redact(json.dumps({k: st.get(k) for k in ('connection', 'isWorking', 'sessionId', 'error', 'lastAssistant')}))[:300]}; "
              f"acpmux daemon.log: {acpmux_daemon_tail()[:1500]}) -> FAIL")
         return False
