@@ -58,6 +58,7 @@ export type EnvironmentDraft = {
   script: string | null;
   variables: VariableDraft[];
   secrets: SecretDraft[];
+  files?: EnvironmentFile[];
   network: CloudEnvironment["network"];
 };
 export const SETUP_SCRIPT_BYTES = 64 * 1024;
@@ -189,6 +190,14 @@ export function environmentDraft(environment: CloudEnvironment): EnvironmentDraf
       ...(hosts?.length ? { hosts: hosts.join(", ") } : {}),
       ...(hosts?.length && header ? { header: { name: header.name, format: header.format } } : {}),
     })),
+    ...(environment.files
+      ? {
+          files: environment.files.map((file) => ({
+            path: file.path,
+            ...(file.content !== undefined ? { content: file.content } : {}),
+          })),
+        }
+      : {}),
     network: { ...environment.network, domains: [...environment.network.domains] },
   };
 }
@@ -225,6 +234,17 @@ export function environmentPatch(original: CloudEnvironment, draft: EnvironmentD
   // Rows' ids are the editor's own: never compared, never sent.
   const variables = draft.variables.map(({ name, value }) => ({ name, value }));
   if (JSON.stringify(variables) !== JSON.stringify(original.env_vars)) patch.env_vars = variables;
+  if (draft.files !== undefined) {
+    const nextFiles = draft.files.map((file) => ({
+      path: file.path,
+      ...(file.content !== undefined ? { content: file.content } : {}),
+    }));
+    const prevFiles = (original.files ?? []).map((file) => ({
+      path: file.path,
+      ...(file.content !== undefined ? { content: file.content } : {}),
+    }));
+    if (JSON.stringify(nextFiles) !== JSON.stringify(prevFiles)) patch.files = nextFiles;
+  }
   const network = {
     ...draft.network,
     domains: [...new Set(draft.network.domains.map((domain) => domain.trim()).filter(Boolean))],

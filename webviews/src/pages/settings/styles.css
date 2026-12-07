@@ -3228,11 +3228,12 @@ button.menu-disclosure {
   flex: none;
 }
 
-/* The Cloud environments picker and skinny setup editor (components/EnvironmentsSetup.tsx), using
-   Settings' native `.rows`, `.row`, `editors/Select`, and `.button` primitives. */
-.project-setup-part .row-label {
-  display: flex;
-  flex-direction: column;
+/* The Cloud environments picker and flat, auto-saving setup sections (components/EnvironmentsSetup.tsx),
+   using Settings' native `.rows`, `.row`, `editors/Select`, and `.group-title` with zero nested containers. */
+.project-setup-save-status {
+  color: var(--cmux-text-secondary, var(--muted));
+  font-size: var(--text-caption);
+  margin-inline-end: var(--ds-space-1);
 }
 
 .project-setup-new-name {
@@ -3240,29 +3241,29 @@ button.menu-disclosure {
 }
 
 .project-setup-editor {
-  margin-top: var(--ds-space-3);
+  margin-top: var(--ds-space-4);
 }
 
 .project-setup-parts {
   display: flex;
   flex-direction: column;
+  gap: var(--ds-space-4);
+  min-width: 0;
+}
+
+.project-setup-section {
+  display: flex;
+  flex-direction: column;
   gap: var(--ds-space-2);
   min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
 
-.project-setup-part-head {
-  padding-block: var(--ds-space-1);
-}
-
-.project-setup-part-body {
+.project-setup-section-body {
   min-width: 0;
 }
 
-/* The editor's own fields drawn as Settings' fields. */
-.project-setup-part-body :is(input:not([type="radio"], [type="checkbox"], [type="file"]), textarea) {
+/* The editor's own fields drawn as Settings' fields (flat, no outer card wrapper). */
+.project-setup-section-body :is(input:not([type="radio"], [type="checkbox"], [type="file"]), textarea) {
   box-sizing: border-box;
   inline-size: 100%;
   min-width: 0;
@@ -3275,11 +3276,11 @@ button.menu-disclosure {
   font: inherit;
 }
 
-.project-setup-part-body .env-value-row input {
+.project-setup-section-body .env-value-row input {
   font-family: var(--font-mono, ui-monospace, monospace);
 }
 
-.project-setup-part-body .env-code textarea {
+.project-setup-section-body .env-code textarea {
   min-height: 0;
   border: 0;
   border-radius: 0;
@@ -3287,14 +3288,79 @@ button.menu-disclosure {
   font-family: var(--font-mono, ui-monospace, monospace);
 }
 
-/* The part's title row already names Network access. */
-.project-setup-part-body .env-modes > legend {
+/* The section's heading already names Network access. */
+.project-setup-section-body .env-modes > legend {
   position: absolute;
   width: var(--page-size-1);
   height: var(--page-size-1);
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+.project-setup-dir-env {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+}
+
+.project-setup-dir-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.project-setup-dir-tab-wrap {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  border-radius: var(--ds-radius-md);
+  background: var(--input-bg, color-mix(in srgb, currentColor 5%, transparent));
+  color: var(--cmux-text-secondary, var(--muted));
+}
+
+.project-setup-dir-tab-wrap[data-active] {
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  color: inherit;
+}
+
+.project-setup-dir-tab,
+.project-setup-dir-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.project-setup-dir-tab {
+  padding: 0 8px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-caption);
+}
+
+.project-setup-dir-close {
+  width: 20px;
+  margin-inline-start: -4px;
+  padding: 0;
+  opacity: 0.5;
+}
+
+.project-setup-dir-close:hover {
+  opacity: 1;
+}
+
+.project-setup-dir-input {
+  inline-size: 132px !important;
+  min-height: 24px !important;
+  height: 24px;
+  padding: 0 8px !important;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-caption);
 }
 
 .settings [data-card="cloudEnvironments"] .row-help {

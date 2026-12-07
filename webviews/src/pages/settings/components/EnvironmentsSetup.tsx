@@ -12,9 +12,24 @@
 //
 // Every request goes through `cmux.settings.cloud_environment` to the platform's `/v1/cloud-environments`, as the
 // composer's do (#47676). The list is read when it mounts, on Refresh and after each save; it does not poll.
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  nestedEnvDirectoriesFromFiles,
+  normalizeDirectory,
+  readDirectoryEnvVars,
+  ROOT_DIRECTORY,
+  writeDirectoryEnvVars,
+} from "../../cloud/environmentDirectories";
 import { EnvironmentNetwork, EnvironmentScript, EnvironmentValues } from "../../cloud/EnvironmentFields";
-import { environmentPatch, type CloudEnvironment, type EnvironmentClient } from "../../cloud/environmentModel";
+import {
+  environmentPatch,
+  rowId,
+  type CloudEnvironment,
+  type EnvironmentClient,
+  type EnvironmentDraft,
+  type VariableDraft,
+} from "../../cloud/environmentModel";
+import { parseDotenv } from "../../shared/dotenv";
 import { EnvironmentStore } from "../../cloud/environmentStore";
 import { environmentErrorKeys, useEnvironmentReads } from "../../cloud/environmentView";
 import { L } from "../../cloud/strings";
@@ -144,8 +159,10 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const [busy, setBusy] = useState(false);
   const [createFailed, setCreateFailed] = useState(false);
   const [addingName, setAddingName] = useState<string | null>(null);
+  const [justSaved, setJustSaved] = useState(false);
   // Only the newest read lands: Refresh during the read a save starts must not let the older reply overwrite it.
   const generation = useRef(0);
+  const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const refresh = useCallback(async () => {
     const mine = ++generation.current;
     let next: Listing;
@@ -163,6 +180,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     // Leaving (or signing out) closes the editor: typed secret values are never kept, and a list read still in
     // flight lands nowhere.
     return () => {
+      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
       ++reads.current;
       editor.close();
     };
@@ -170,18 +188,53 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const environments = listing.kind === "listed" ? listing.environments : [];
   const shown = selectedEnvironment(environments, picked);
   const shownId = shown?.id;
-  // The editor always shows the picked environment. A save or Discard closes the store (it is the sheet's model):
-  // the list is read again, so names and setup summaries follow, and the same environment opens again.
   const openId = useRef<string | undefined>(undefined);
   const editorState = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
   useEffect(() => {
-    if (!shownId) return;
+    if (!shownId || editorState.saving) return;
     if (openId.current === shownId && editorState.open) return;
-    const reopened = openId.current === shownId;
     openId.current = shownId;
-    if (reopened) void refresh();
+    setJustSaved(false);
     void editor.open({ environmentId: shownId });
-  }, [editor, editorState.open, refresh, shownId]);
+  }, [editor, editorState.open, editorState.saving, shownId]);
+
+  const { draft, original } = editorState;
+  const patchKeys = draft && original ? Object.keys(environmentPatch(original, draft)) : [];
+  const changed = patchKeys.length > 0;
+  const renamedPending = patchKeys.includes("name");
+
+  const flushAutoSave = useCallback(
+    async (silentInvalid = true) => {
+      if (autoSaveTimer.current) {
+        clearTimeout(autoSaveTimer.current);
+        autoSaveTimer.current = undefined;
+      }
+      const hadRename = renamedPending;
+      const saved = await editor.save({ stayOpen: true, silentInvalid });
+      if (saved) {
+        setJustSaved(true);
+        if (hadRename) void refresh();
+      }
+    },
+    [editor, refresh, renamedPending],
+  );
+
+  // Auto-save edits after a short pause while typing so there is no Save / Cancel button clutter.
+  useEffect(() => {
+    if (!changed || editorState.saving) return;
+    setJustSaved(false);
+    autoSaveTimer.current = setTimeout(() => {
+      autoSaveTimer.current = undefined;
+      void flushAutoSave(true);
+    }, 500);
+    return () => {
+      if (autoSaveTimer.current) {
+        clearTimeout(autoSaveTimer.current);
+        autoSaveTimer.current = undefined;
+      }
+    };
+  }, [changed, draft, editorState.saving, flushAutoSave]);
+
   const run = async (gesture: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -214,49 +267,37 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     }
   };
   const refreshLabel = t("settingsPage.cloudEnvironments.refresh");
-  const locked = busy || editorState.saving;
-  const scopeLabel = (row: CloudEnvironment) =>
-    row.team_name ||
-    t(
-      row.scope === "team"
-        ? "settingsPage.cloudEnvironments.scopeTeam"
-        : "settingsPage.cloudEnvironments.scopePersonal",
-    );
   const optionLabel = (row: CloudEnvironment) => {
-    const parts = [row.name];
-    if (row.is_default && row.name.trim().toLowerCase() !== "default") {
-      parts.push(t("settingsPage.cloudEnvironments.default"));
+    if (row.scope === "team") {
+      const team = row.team_name || t("settingsPage.cloudEnvironments.scopeTeam");
+      return `${row.name} · ${team}`;
     }
-    parts.push(scopeLabel(row));
-    return parts.join(" · ");
+    return row.name;
   };
-  const { draft, original } = editorState;
-  const changed = !!draft && !!original && Object.keys(environmentPatch(original, draft)).length > 0;
   return (
     <section>
       <GroupHeader title={title}>
-        {draft && (
-          <>
-            <Button
-              type="button"
-              className="button"
-              data-environments="discard"
-              disabled={editorState.saving || !changed}
-              onClick={editor.close}
-            >
-              {t(L.cancel)}
-            </Button>
-            <Button
-              type="button"
-              className="button"
-              variant="solid"
-              data-environments="save"
-              disabled={editorState.saving || !changed}
-              onClick={() => void editor.save()}
-            >
-              {t(editorState.saving ? L.envSaving : L.envSave)}
-            </Button>
-          </>
+        {editorState.saving && (
+          <output className="project-setup-save-status" data-environments="saving">
+            {t(L.envSaving)}
+          </output>
+        )}
+        {!editorState.saving && justSaved && !changed && !editorState.error && (
+          <output className="project-setup-save-status" data-environments="saved">
+            {t("settingsPage.cloudEnvironments.status.ready")}
+          </output>
+        )}
+        {listing.kind !== "unavailable" && addingName === null && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="button"
+            data-environments="add"
+            disabled={busy}
+            onClick={() => setAddingName("")}
+          >
+            {t("settingsPage.cloudEnvironments.add")}
+          </Button>
         )}
         <Button
           icon
@@ -283,115 +324,129 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             {t("settingsPage.cloudEnvironments.loadFailed")}
           </div>
         )}
-        {listing.kind === "listed" && environments.length === 0 && (
+        {listing.kind === "listed" && environments.length === 0 && addingName === null && (
           <div className="row" data-environments-empty="">
             <span className="row-help">{t("settingsPage.cloudEnvironments.empty")}</span>
           </div>
         )}
-        {listing.kind !== "unavailable" &&
-          (addingName === null ? (
-            <div className="row">
-              <div className="row-main">
-                <div className="row-label">
-                  <div className="row-title" id={pickerLabelId}>
-                    {t("settingsPage.cloudEnvironments.name")}
-                  </div>
-                  {shown && (
-                    <div className="row-help" data-environment-details="">
-                      {scopeLabel(shown)}
-                    </div>
-                  )}
-                </div>
-                <div className="row-control">
-                  {environments.length > 0 && (
-                    <Select value={shownId ?? ""} disabled={locked} labelId={pickerLabelId} onChange={setPicked}>
-                      {environments.map((row) => (
-                        <option key={row.id} value={row.id}>
-                          {optionLabel(row)}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                  <Button
-                    type="button"
-                    className="button"
-                    data-environments="add"
-                    disabled={locked}
-                    onClick={() => setAddingName("")}
-                  >
-                    {t("settingsPage.cloudEnvironments.add")}
-                  </Button>
-                </div>
+        {addingName !== null && (
+          <form
+            className="row"
+            data-environments-form="new"
+            data-cmux-sensitive=""
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitNew();
+            }}
+          >
+            <div className="row-main">
+              <Input
+                className="field project-setup-new-name"
+                data-environment-field="name"
+                aria-label={t("settingsPage.cloudEnvironments.name")}
+                placeholder={t("settingsPage.cloudEnvironments.name")}
+                maxLength={80}
+                value={addingName}
+                onChange={(e) => setAddingName(e.target.value)}
+              />
+              <div className="row-control">
+                <Button
+                  type="button"
+                  className="button"
+                  data-environments="cancel"
+                  disabled={busy}
+                  onClick={() => setAddingName(null)}
+                >
+                  {t("settingsPage.cancel")}
+                </Button>
+                <Button
+                  type="submit"
+                  className="button"
+                  variant="solid"
+                  data-environments="create"
+                  disabled={busy || !addingName.trim()}
+                >
+                  {t("settingsPage.cloudEnvironments.create")}
+                </Button>
               </div>
             </div>
-          ) : (
-            <form
-              className="row"
-              data-environments-form="new"
-              data-cmux-sensitive=""
-              onSubmit={(event) => {
-                event.preventDefault();
-                void submitNew();
-              }}
-            >
-              <div className="row-main">
-                <Input
-                  className="field project-setup-new-name"
-                  data-environment-field="name"
-                  aria-label={t("settingsPage.cloudEnvironments.name")}
-                  placeholder={t("settingsPage.cloudEnvironments.name")}
-                  maxLength={80}
-                  value={addingName}
-                  onChange={(e) => setAddingName(e.target.value)}
-                />
-                <div className="row-control">
-                  <Button
-                    type="button"
-                    className="button"
-                    data-environments="cancel"
-                    disabled={locked}
-                    onClick={() => setAddingName(null)}
-                  >
-                    {t("settingsPage.cancel")}
-                  </Button>
-                  <Button
-                    type="submit"
-                    className="button"
-                    variant="solid"
-                    data-environments="create"
-                    disabled={locked || !addingName.trim()}
-                  >
-                    {t("settingsPage.cloudEnvironments.create")}
-                  </Button>
-                </div>
-              </div>
-            </form>
-          ))}
+          </form>
+        )}
         {createFailed && (
           <div className="row row-error" data-environments-create-error="">
             {t("settingsPage.cloudEnvironments.saveFailed")}
           </div>
         )}
+        {listing.kind === "listed" && environments.length > 0 && (
+          <div className="row">
+            <div className="row-main">
+              <div className="row-label">
+                <div className="row-title" id={pickerLabelId}>
+                  {t("settingsPage.vault.title")}
+                </div>
+              </div>
+              <div className="row-control">
+                <Select
+                  value={shownId ?? ""}
+                  disabled={busy}
+                  labelId={pickerLabelId}
+                  onChange={(nextId) => {
+                    if (nextId === shownId) return;
+                    if (changed) void flushAutoSave(true);
+                    openId.current = undefined;
+                    setPicked(nextId);
+                  }}
+                >
+                  {environments.map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {optionLabel(row)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+          </div>
+        )}
+        {draft && original && (
+          <div className="row" data-project-setup-part="overview">
+            <div className="row-main">
+              <div className="row-label">
+                <div className="row-title">{t(L.envName)}</div>
+                {original.is_default && <div className="row-help">{t(L.envDefaultLocked)}</div>}
+              </div>
+              <div className="row-control">
+                <Input
+                  className="field"
+                  aria-label={t(L.envName)}
+                  value={draft.name}
+                  readOnly={original.is_default}
+                  onBlur={() => {
+                    if (changed) void flushAutoSave(false);
+                  }}
+                  onChange={(event) => editor.edit({ name: event.target.value })}
+                />
+              </div>
+            </div>
+          </div>
+        )}
       </div>
-      {shown && <EnvironmentEditor editor={editor} />}
+      {shown && <EnvironmentEditor key={shown.id} editor={editor} onCommit={() => void flushAutoSave(false)} />}
     </section>
   );
 }
 
-/** One part of the picked environment: its own hairline list, as wide as every other, titled inside. */
+/** Flat, container-free setup section directly beneath its Settings heading. */
 function Part({ name, title, children }: { name: string; title: string; children: ReactNode }) {
   return (
-    <div className="rows models-rows project-setup-part" data-project-setup-part={name}>
-      <div className="row project-setup-part-head">
-        <div className="row-title">{title}</div>
-      </div>
-      <div className="row project-setup-part-body">{children}</div>
+    <div className="project-setup-section" data-project-setup-part={name}>
+      <h3 className="group-title">{title}</h3>
+      <div className="project-setup-section-body">{children}</div>
     </div>
   );
 }
 
-/** The picked environment's setup fields, directly below the picker with no duplicate heading. */
-function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
+/** The picked environment's setup fields, auto-saving with zero nested containers. */
+function EnvironmentEditor({ editor, onCommit }: { editor: EnvironmentStore; onCommit: () => void }) {
   const state = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
   const { readAgain, readStillTrying, deriveStillTrying } = useEnvironmentReads(editor, state);
   const { draft, original } = state;
@@ -401,17 +456,16 @@ function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
       <form
         // Variable and secret values never go into a web swap's hand-off (swapHandoff.ts).
         data-cmux-sensitive=""
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onCommit();
+        }}
         onSubmit={(event) => {
           event.preventDefault();
-          void editor.save();
+          onCommit();
         }}
       >
-        <fieldset className="project-setup-parts" disabled={state.saving}>
-          {state.loading && !readAgain && (
-            <div className="rows models-rows">
-              <output className="row row-help">{t(L.loading)}</output>
-            </div>
-          )}
+        <div className="project-setup-parts">
+          {state.loading && !readAgain && <output className="row-help">{t(L.loading)}</output>}
           {readStillTrying && <p className="row-help env-still-trying">{t(L.envStillLoading)}</p>}
           {state.error && !readAgain && (
             <p role="alert" className="row-error">
@@ -420,25 +474,6 @@ function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
           )}
           {draft && original && (
             <>
-              <div className="rows models-rows project-setup-part" data-project-setup-part="overview">
-                <div className="row">
-                  <span className="row-main">
-                    <div className="row-label">
-                      <div className="row-title">{t(L.envName)}</div>
-                      {original.is_default && <div className="row-help">{t(L.envDefaultLocked)}</div>}
-                    </div>
-                    <span className="row-control">
-                      <Input
-                        className="field"
-                        aria-label={t(L.envName)}
-                        value={draft.name}
-                        readOnly={original.is_default}
-                        onChange={(event) => editor.edit({ name: event.target.value })}
-                      />
-                    </span>
-                  </span>
-                </div>
-              </div>
               <Part name="script" title={t(L.envScript)}>
                 <EnvironmentScript
                   state={state}
@@ -448,7 +483,13 @@ function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
                 />
               </Part>
               <Part name="variables" title={t(L.envVariables)}>
-                <EnvironmentValues draft={draft} store={editor} strings={strings} secrets={false} />
+                <DirectoryEnvironmentValues
+                  key={original.id}
+                  draft={draft}
+                  store={editor}
+                  strings={strings}
+                  onCommit={onCommit}
+                />
               </Part>
               <Part name="secrets" title={t(L.envSecrets)}>
                 <EnvironmentValues draft={draft} store={editor} strings={strings} secrets />
@@ -458,8 +499,214 @@ function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
               </Part>
             </>
           )}
-        </fieldset>
+        </div>
       </form>
+    </div>
+  );
+}
+/** Root (`/`) + nested directory tabs (`apps/web`, `packages/api`, ...) for Environment variables in Settings. */
+function DirectoryEnvironmentValues({
+  draft,
+  store,
+  strings,
+  onCommit,
+}: {
+  draft: EnvironmentDraft;
+  store: EnvironmentStore;
+  strings: Strings;
+  onCommit: () => void;
+}) {
+  const [directory, setDirectory] = useState<string>(ROOT_DIRECTORY);
+  const [addedDirs, setAddedDirs] = useState<string[]>([]);
+  const [addingDir, setAddingDir] = useState(false);
+  const [dirInput, setDirInput] = useState("");
+  const [nestedRows, setNestedRows] = useState<VariableDraft[]>([]);
+
+  const directories = useMemo(() => {
+    const stored = nestedEnvDirectoriesFromFiles(draft.files);
+    return [...new Set<string>([ROOT_DIRECTORY, ...stored, ...addedDirs])];
+  }, [draft.files, addedDirs]);
+
+  const selectDirectory = (nextDir: string) => {
+    if (nextDir === directory) return;
+    setDirectory(nextDir);
+    if (nextDir !== ROOT_DIRECTORY) {
+      const vars = readDirectoryEnvVars(draft.files, nextDir);
+      setNestedRows([
+        ...vars.map((v) => ({ id: rowId(), name: v.name, value: v.value })),
+        { id: rowId(), name: "", value: "" },
+      ]);
+    }
+  };
+
+  const confirmAddDirectory = () => {
+    const normalized = normalizeDirectory(dirInput);
+    if (normalized === null) return;
+    setAddingDir(false);
+    setDirInput("");
+    if (normalized !== ROOT_DIRECTORY && !directories.includes(normalized)) {
+      setAddedDirs((now) => [...now, normalized]);
+    }
+    selectDirectory(normalized);
+  };
+
+  const removeDirectory = (dir: string) => {
+    if (dir === ROOT_DIRECTORY) return;
+    setAddedDirs((now) => now.filter((item) => item !== dir));
+    store.edit({ files: writeDirectoryEnvVars(draft.files, dir, []) });
+    if (directory === dir) setDirectory(ROOT_DIRECTORY);
+  };
+
+  const commitNestedRows = (nextList: VariableDraft[]) => {
+    const last = nextList.at(-1);
+    const withBlank =
+      last && last.name === "" && last.value === "" ? nextList : [...nextList, { id: rowId(), name: "", value: "" }];
+    setNestedRows(withBlank);
+    const pairs = withBlank
+      .filter((row) => row.name.trim() !== "")
+      .map((row) => ({ name: row.name.trim(), value: row.value }));
+    store.edit({ files: writeDirectoryEnvVars(draft.files, directory, pairs) });
+  };
+
+  const updateNestedRow = (id: string | undefined, patch: Partial<Pick<VariableDraft, "name" | "value">>) => {
+    commitNestedRows(nestedRows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  };
+
+  const removeNestedRow = (id: string | undefined) => {
+    commitNestedRows(nestedRows.filter((row) => row.id !== id));
+    onCommit();
+  };
+
+  const pasteNested = (index: number, text: string): boolean => {
+    const pairs = parseDotenv(text);
+    if (!pairs) return false;
+    const before = nestedRows.slice(0, index);
+    const after = nestedRows.slice(index + 1).filter((row) => row.name !== "" || row.value !== "");
+    const inserted = pairs.map((pair): VariableDraft => ({ id: rowId(), name: pair.name, value: pair.value }));
+    commitNestedRows([...before, ...inserted, ...after]);
+    onCommit();
+    return true;
+  };
+
+  return (
+    <div className="project-setup-dir-env" data-project-setup-directory={directory || "/"}>
+      <div className="project-setup-dir-bar" role="tablist" aria-label={t(L.envVariables)}>
+        {directories.map((dir) => {
+          const active = dir === directory;
+          const isRoot = dir === ROOT_DIRECTORY;
+          return (
+            <span key={dir || "/"} className="project-setup-dir-tab-wrap" data-active={active ? "" : undefined}>
+              <button
+                type="button"
+                role="tab"
+                className="project-setup-dir-tab"
+                aria-selected={active}
+                data-project-setup-dir={dir || "/"}
+                onClick={() => selectDirectory(dir)}
+              >
+                {dir || "/"}
+              </button>
+              {!isRoot && (
+                <button
+                  type="button"
+                  className="project-setup-dir-close"
+                  aria-label={`${t(L.envRemove)} ${dir}`}
+                  data-project-setup-dir-remove={dir}
+                  onClick={() => removeDirectory(dir)}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          );
+        })}
+        {addingDir ? (
+          <Input
+            className="field project-setup-dir-input"
+            type="text"
+            ref={(node) => {
+              if (node && node.ownerDocument.activeElement !== node) node.focus();
+            }}
+            placeholder="apps/web"
+            aria-label="apps/web"
+            data-project-setup-dir-input=""
+            value={dirInput}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setAddingDir(false);
+                setDirInput("");
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                confirmAddDirectory();
+              }
+            }}
+            onBlur={() => {
+              if (dirInput.trim()) confirmAddDirectory();
+              else setAddingDir(false);
+            }}
+            onChange={(event) => setDirInput(event.target.value)}
+          />
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            icon
+            className="project-setup-dir-add"
+            aria-label={t(L.envAdd)}
+            data-project-setup-dir-add=""
+            onClick={() => setAddingDir(true)}
+          >
+            <Icon name="plus" />
+          </Button>
+        )}
+      </div>
+      {directory === ROOT_DIRECTORY ? (
+        <EnvironmentValues draft={draft} store={store} strings={strings} secrets={false} />
+      ) : (
+        <div className="env-fields" data-project-setup-nested-rows="">
+          <div className="env-value-rows">
+            {nestedRows.map((row, index) => {
+              const isBlank = index === nestedRows.length - 1 && row.name === "" && row.value === "";
+              return (
+                <div className="env-value-row" key={row.id}>
+                  <input
+                    type="text"
+                    placeholder={t(L.envKey)}
+                    aria-label={t(L.envKey)}
+                    data-project-setup-nested-key={isBlank ? "blank" : row.name}
+                    value={row.name}
+                    onPaste={(event) => {
+                      if (pasteNested(index, event.clipboardData.getData("text/plain"))) event.preventDefault();
+                    }}
+                    onChange={(event) => updateNestedRow(row.id, { name: event.target.value })}
+                  />
+                  <input
+                    type="text"
+                    placeholder={t(L.envValue)}
+                    aria-label={t(L.envValue)}
+                    data-project-setup-nested-value={isBlank ? "blank" : row.name}
+                    value={row.value}
+                    onChange={(event) => updateNestedRow(row.id, { value: event.target.value })}
+                  />
+                  {!isBlank && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="env-remove"
+                      onClick={() => removeNestedRow(row.id)}
+                    >
+                      {t(L.envRemove)}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

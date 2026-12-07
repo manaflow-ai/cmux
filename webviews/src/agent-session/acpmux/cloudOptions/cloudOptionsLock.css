@@ -11,6 +11,16 @@
   min-width: min(200px, calc(100vw - 24px));
 }
 
+/* Evenly center the radio checkmark in its leading gutter (9px left of ✓, 12px ✓, 9px right of ✓ = 30px). */
+.ui-popup.ui-menu.acpmux-access-menu.acpmux-cloud-options-submenu:has(.ui-menu-check) .ui-menu-item {
+  padding-inline-start: calc(30px - var(--ui-menu-inset, 4px));
+}
+
+.ui-popup.ui-menu.acpmux-access-menu.acpmux-cloud-options-submenu:has(.ui-menu-check) .ui-menu-item .ui-menu-check {
+  width: 12px;
+  inset-inline-start: calc(9px - var(--ui-menu-inset, 4px));
+}
+
 .acpmux-cloud-options-submenu-panel {
   min-width: min(280px, calc(100vw - 24px));
 }
@@ -65,7 +75,8 @@
   min-width: 0;
 }
 
-.acpmux-cloud-size-badge {
+.acpmux-cloud-size-badge,
+.acpmux-cloud-size-default {
   display: inline-flex;
   flex: none;
   align-items: center;

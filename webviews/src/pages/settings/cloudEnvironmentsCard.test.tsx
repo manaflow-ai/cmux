@@ -16,9 +16,7 @@ const { mockCmuxAccount } = await import("./mockProvider");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="cloudEnvironments"]')!;
 const methods = (provider: MockSettingsProvider) => provider.cloudEnvironments.calls.map((call) => call.method);
-// The editor's footer: Discard and Save.
-const editorSave = () => document.querySelector<HTMLButtonElement>('[data-environments="save"]')!;
-const editorDiscard = () => document.querySelector<HTMLButtonElement>('[data-environments="discard"]')!;
+// The editor auto-saves on blur or after a short pause; no Save / Cancel buttons.
 const nameField = () => document.querySelector<HTMLInputElement>('[data-project-setup-part="overview"] input')!;
 const pickerButton = (container: HTMLElement) =>
   card(container).querySelector<HTMLButtonElement>(".select .ui-select-button")!;
@@ -37,15 +35,15 @@ async function open(setup?: (provider: MockSettingsProvider) => void) {
   return page;
 }
 
-test("the page picks the Default first in the dropdown with team/personal scope and opens it with every part on one page", async () => {
+test("the page picks the Default first in the dropdown (team scope only) and opens it flat with auto-save", async () => {
   const page = await open();
   expect(methods(page.provider)).toEqual(["cloud.environment.list", "cloud.environment.get"]);
-  expect(pickerButton(page.container).textContent).toContain("Default");
-  expect(pickerButton(page.container).textContent).toContain("Personal");
+  expect(pickerButton(page.container).textContent).toBe("Default");
+  expect(pickerButton(page.container).textContent).not.toContain("Personal");
   expect(pickerButton(page.container).textContent).not.toContain("Setup worked out per repository");
   const nativeOptions = Array.from(pickerNative(page.container).options);
   expect(nativeOptions.map((option) => option.value)).toEqual([mockDefaultEnvironment.id, mockTeamEnvironment.id]);
-  expect(nativeOptions[0]!.textContent).toBe("Default · Personal");
+  expect(nativeOptions[0]!.textContent).toBe("Default");
   expect(nativeOptions[1]!.textContent).toBe("web · Team");
   const items = await openPicker(page.container);
   expect(items).toHaveLength(2);
@@ -67,27 +65,29 @@ test("the page picks the Default first in the dropdown with team/personal scope 
   expect(card(page.container).querySelector(".project-setup-editor form")!.hasAttribute("data-cmux-sensitive")).toBe(
     true,
   );
-  // Nothing changed yet: Discard and Save wait for an edit.
-  expect(editorSave().disabled).toBe(true);
-  expect(editorDiscard().disabled).toBe(true);
+  // Auto-save: no Save / Cancel buttons.
+  expect(document.querySelector('[data-environments="save"]')).toBeNull();
+  expect(document.querySelector('[data-environments="discard"]')).toBeNull();
   page.unmount();
 });
 
-test("Save sends only the changed setup script, then the list follows and the editor stays open", async () => {
+test("editing the setup script auto-saves only the changed field and keeps the editor open", async () => {
   const page = await open();
-  await changeValue(document.querySelector<HTMLTextAreaElement>(".env-code textarea")!, "pnpm install\n");
-  await click(editorSave());
+  const textarea = document.querySelector<HTMLTextAreaElement>(".env-code textarea")!;
+  await changeValue(textarea, "pnpm install\n");
+  await act(async () => {
+    textarea.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+  });
   await settle();
   expect(page.provider.cloudEnvironments.calls).toContainEqual({
     method: "cloud.environment.update",
     params: { id: mockDefaultEnvironment.id, patch: { setup_script: "pnpm install\n" } },
   });
-  expect(methods(page.provider).slice(-2).sort()).toEqual(["cloud.environment.get", "cloud.environment.list"]);
   expect(document.querySelector<HTMLTextAreaElement>(".env-code textarea")!.value).toBe("pnpm install\n");
   page.unmount();
 });
 
-test("picking another environment from the dropdown opens it; Discard reads it again", async () => {
+test("picking another environment from the dropdown switches all fields to it, and nested directory env vars auto-save", async () => {
   const page = await open();
   const items = await openPicker(page.container);
   await click(items[1]!);
@@ -96,13 +96,37 @@ test("picking another environment from the dropdown opens it; Discard reads it a
     method: "cloud.environment.get",
     params: { id: mockTeamEnvironment.id },
   });
-  expect(pickerButton(page.container).textContent).toContain(mockTeamEnvironment.name);
+  expect(pickerButton(page.container).textContent).toBe("web · Team");
   expect(nameField().readOnly).toBe(false);
-  await changeValue(nameField(), "renamed");
-  await click(editorDiscard());
-  await settle();
-  expect(methods(page.provider)).not.toContain("cloud.environment.update");
   expect(nameField().value).toBe(mockTeamEnvironment.name);
+  expect(document.querySelector<HTMLTextAreaElement>(".env-code textarea")!.value).toBe(
+    mockTeamEnvironment.setup_script ?? "",
+  );
+
+  // Add a nested directory tab (`apps/web`) and enter a scoped variable.
+  await click(document.querySelector<HTMLButtonElement>("[data-project-setup-dir-add]")!);
+  const dirInput = document.querySelector<HTMLInputElement>("[data-project-setup-dir-input]")!;
+  await changeValue(dirInput, "apps/web");
+  await act(async () => {
+    dirInput.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(document.querySelector('[data-project-setup-dir="apps/web"]')?.getAttribute("aria-selected")).toBe("true");
+  const nestedKey = document.querySelector<HTMLInputElement>('[data-project-setup-nested-key="blank"]')!;
+  await changeValue(nestedKey, "PUBLIC_URL");
+  const nestedVal = document.querySelector<HTMLInputElement>('[data-project-setup-nested-value="PUBLIC_URL"]')!;
+  await changeValue(nestedVal, "https://web.local");
+  await act(async () => {
+    nestedVal.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+  });
+  await settle();
+  expect(page.provider.cloudEnvironments.calls).toContainEqual({
+    method: "cloud.environment.update",
+    params: {
+      id: mockTeamEnvironment.id,
+      patch: { files: [{ path: "apps/web/.env", content: "PUBLIC_URL=https://web.local\n" }] },
+    },
+  });
   page.unmount();
 });
 
@@ -192,7 +216,10 @@ test("a failed read says so, and Refresh reads again", async () => {
 
 test("an older list reply that lands after a newer one does not overwrite it", async () => {
   const page = await open();
-  // The read Discard starts stalls and answers a stale, empty list; Refresh's answers at once.
+  // First select the team environment, rename it so auto-save triggers a list refresh that stalls; then click Refresh.
+  const items = await openPicker(page.container);
+  await click(items[1]!);
+  await settle();
   let answerStale: (rows: unknown) => void = () => {};
   let reads = 0;
   const fresh = page.provider.cloudEnvironments.run.bind(page.provider.cloudEnvironments);
@@ -203,18 +230,20 @@ test("an older list reply that lands after a newer one does not overwrite it", a
       });
     return fresh(call);
   };
-  await changeValue(document.querySelector<HTMLTextAreaElement>(".env-code textarea")!, "make\n");
-  await click(editorDiscard());
+  await changeValue(nameField(), "web-renamed");
+  await act(async () => {
+    nameField().dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+  });
   await settle();
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!);
   await settle();
   expect(reads).toBe(2);
-  expect(pickerButton(page.container).textContent).toContain("Default");
+  expect(pickerButton(page.container).textContent).toContain("web-renamed");
   await act(async () => {
     answerStale([]);
   });
   await settle();
   expect(card(page.container).querySelector("[data-environments-empty]")).toBeNull();
-  expect(pickerButton(page.container).textContent).toContain("Default");
+  expect(pickerButton(page.container).textContent).toContain("web-renamed");
   page.unmount();
 });
