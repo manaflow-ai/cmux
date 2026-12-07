@@ -3,6 +3,7 @@ import { type AcpmuxSnapshot } from "../model";
 import { newTabChipSnapshot } from "../newtab/chipDefaults";
 import { useHarnessesPage } from "../harnesses/harnessesPage";
 import { holdCloudModePick } from "../cloudModePick";
+import { cloudV2Agent, isCloudV2Chat } from "../cloudV2";
 import { rememberNewChatMode } from "../newChatMode";
 import { modeBucket } from "./modeBucket";
 import {
@@ -164,7 +165,11 @@ function PickerChips({
     const bucket = modeBucket(snapshot);
     const pendingHarness =
       summarySession || summaryHarness === pickedHarness.current ? undefined : pickedHarness.current;
-    if (bucket) rememberNewChatMode(bucket, pendingHarness ?? shown.summary?.harness ?? faceHarness, modeId);
+    const rawModeHarness = pendingHarness ?? shown.summary?.harness ?? faceHarness;
+    const modeHarness = isCloudV2Chat({ harness: rawModeHarness })
+      ? cloudV2Agent(shown.summary?.model)
+      : rawModeHarness;
+    if (bucket && modeHarness) rememberNewChatMode(bucket, modeHarness, modeId);
     if (!startsChat || window.cmuxAcpmuxActions?.["chat.mode"] !== undefined) return pickMode(modeId, faceHarness);
     return holdModePick(modeId, (held) => pickMode(held, faceHarness));
   };

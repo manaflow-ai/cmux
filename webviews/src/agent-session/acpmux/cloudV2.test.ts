@@ -13,6 +13,7 @@ import {
   cloudV2RepositoryWords,
   cloudV2Start,
   cloudV2StartMode,
+  cloudV2InheritedForkMode,
   type CloudV2Browser,
   type CloudV2Port,
   cloudV2ModelUnnamed,
@@ -464,7 +465,8 @@ test("a v2 chat's Cloud terminal tab is named after its project, as a local term
   expect(open("/Users/me/manaflow/cmuxterm-hq")).toBe("cmuxterm-hq");
   expect(open("/home/cmux/manaflow/cmuxterm-hq/")).toBe("cmuxterm-hq");
   // No project of its own: the machine's name, as before.
-  for (const cwd of [undefined, "", "/home/cmux", "/root", "/Users/me", "/home/cmux/chats/th_1"]) expect(open(cwd)).toBe("Cloud");
+  for (const cwd of [undefined, "", "/home/cmux", "/root", "/Users/me", "/home/cmux/chats/th_1"])
+    expect(open(cwd)).toBe("Cloud");
   expect(cloudV2TerminalName("/home/cmux/chats/folders/s_1/site")).toBe("site");
 });
 
@@ -553,4 +555,17 @@ test("on: a start with no model login is never refused here; the included model 
   expect(readFileSync(join(import.meta.dir, "ComposerPickers.tsx"), "utf8")).toMatch(
     /const legacyCloud = onCloud && !cloudServed && !v2;/,
   );
+});
+
+test("cloudV2InheritedForkMode mirrors bridge forkModeForAgent without escalating asking modes", () => {
+  expect(cloudV2InheritedForkMode("auto", "codex")).toEqual({ modeId: "agent" });
+  expect(cloudV2InheritedForkMode("default", "codex")).toEqual({ modeId: "agent" });
+  expect(cloudV2InheritedForkMode("bypassPermissions", "codex")).toEqual({ modeId: "agent-full-access" });
+  expect(cloudV2InheritedForkMode("agent-full-access", "claude")).toEqual({ modeId: "bypassPermissions" });
+  expect(cloudV2InheritedForkMode("full-access", "claude")).toEqual({ modeId: "bypassPermissions" });
+  expect(cloudV2InheritedForkMode("workspace-write", "claude")).toEqual({ modeId: "acceptEdits" });
+  expect(cloudV2InheritedForkMode("agent", "claude")).toEqual({ modeId: "default" });
+  expect(cloudV2InheritedForkMode("read-only", "claude")).toEqual({ modeId: "default" });
+  expect(cloudV2InheritedForkMode(undefined, "codex")).toEqual({ modeId: "agent" });
+  expect(cloudV2InheritedForkMode("default", "unknown")).toBeUndefined();
 });

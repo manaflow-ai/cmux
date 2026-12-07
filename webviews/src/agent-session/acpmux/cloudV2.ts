@@ -204,6 +204,28 @@ export function cloudV2StartMode(model: string | undefined, cwd?: string): strin
   return agent ? cloudStartMode(agent, agent, cachedStartMode(agent, cwd))?.id : undefined;
 }
 
+/// The mode a cross-agent Cloud v2 fork inherits from its parent chat when the person has not explicitly
+/// picked one on the Mode chip, mapped to `targetAgent`'s own mode ids to match `bridge.ts` `forkModeForAgent`
+/// (never escalating an asking parent to full access, and never contradicting what the bridge starts).
+export function cloudV2InheritedForkMode(
+  parentMode: string | undefined,
+  targetAgent: string,
+): { modeId: string } | undefined {
+  const fullAccess =
+    parentMode === "bypassPermissions" ||
+    parentMode === "agent-full-access" ||
+    parentMode === "full-access" ||
+    parentMode === "yolo";
+  const acceptEdits = parentMode === "acceptEdits" || parentMode === "workspace-write" || parentMode === "autoEdit";
+  if (targetAgent === "claude") {
+    return { modeId: fullAccess ? "bypassPermissions" : acceptEdits ? "acceptEdits" : "default" };
+  }
+  if (targetAgent === "codex") {
+    return { modeId: fullAccess ? "agent-full-access" : "agent" };
+  }
+  return undefined;
+}
+
 // ---- A Cloud v2 chat on the page ----
 // acpmux runs a v2 chat as a session of the bridge harness on this computer, so its summary says `local` and its
 // harness `cloud-v2`. The person picked Cloud and an agent: the page draws that (the Cloud machine chip, the

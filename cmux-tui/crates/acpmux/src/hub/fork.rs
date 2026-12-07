@@ -436,8 +436,13 @@ impl Hub {
             through.is_some() || before.is_some(),
         );
         // A mode of the chat's own harness is checked before anything is made; another
-        // harness's once it is up (`apply_fork_start`).
+        // harness's — or a `cloud-v2` fork whose model switches agents — once it is up
+        // (`apply_fork_start`).
+        let cloud_v2_model_switch = own_model.is_some()
+            && (parent_meta.harness == crate::config::CLOUD_V2_PROFILE
+                || parent_meta.family.as_deref() == Some(crate::config::CLOUD_V2_PROFILE));
         if target.is_none()
+            && !cloud_v2_model_switch
             && let Some(mode) = &start.mode
         {
             super::fork_subagent::check_mode(&parent_meta, mode)?;

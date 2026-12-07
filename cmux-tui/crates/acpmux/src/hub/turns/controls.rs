@@ -126,8 +126,15 @@ impl Hub {
             method::SESSION_SET_MODE => {
                 // The mode first, then the mark, under the lock, only while the chat runs it:
                 // a write that moves the mode takes the mark (`write_mode_state`).
-                let reported = res.get("currentModeId").or(res.get("modeId")).cloned();
+                let reported = res
+                    .get("currentModeId")
+                    .or(res.get("modeId"))
+                    .or_else(|| res.get("modes").and_then(|m| m.get("currentModeId")))
+                    .cloned();
                 let mut writes = Vec::new();
+                if let Some(modes) = res.get("modes").filter(|v| v.is_object()) {
+                    writes.push(ModeWrite::Modes(modes.clone()));
+                }
                 // Claude Code answers with its options too, the `mode` option now at the new
                 // mode: kept with it, so the option never shows the mode the chat started in.
                 if let Some(opts) = res.get("configOptions").filter(|o| o.is_array()) {
@@ -175,6 +182,19 @@ impl Hub {
             method::SESSION_SET_MODEL => {
                 if let Some(models) = res.get("models") {
                     session.meta.lock().unwrap().models = Some(models.clone());
+                }
+                // A multi-agent bridge (`cloud-v2`) returns the target agent/model's own modes
+                // and config options (e.g. efforts) on `session/set_model`: keep them in sync so
+                // subsequent option updates and restarts do not replay the parent agent's state.
+                let mut writes = Vec::new();
+                if let Some(modes) = res.get("modes").filter(|v| v.is_object()) {
+                    writes.push(ModeWrite::Modes(modes.clone()));
+                }
+                if let Some(opts) = res.get("configOptions").filter(|v| v.is_array()) {
+                    writes.push(ModeWrite::ConfigOptions(opts.clone()));
+                }
+                if !writes.is_empty() {
+                    self.write_mode_state(session, writes);
                 }
             }
             _ => {}

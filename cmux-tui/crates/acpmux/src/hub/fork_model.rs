@@ -185,9 +185,12 @@ impl Hub {
         match listed_model(requested, heads, &listed, claude) {
             Some(model) => Ok(OwnModel { model, spawn, listed: true, heads: owned(heads) }),
             // Set over ACP after the fork exists: the fork decides (`start_on_model`).
-            None if !spawn => {
-                Ok(OwnModel { model: requested.to_owned(), spawn, listed: false, heads: owned(heads) })
-            }
+            None if !spawn => Ok(OwnModel {
+                model: requested.to_owned(),
+                spawn,
+                listed: false,
+                heads: owned(heads),
+            }),
             None => Err(not_listed(requested, agent, &listed)),
         }
     }
@@ -221,11 +224,12 @@ impl Hub {
     /// A fork on its own harness with a model change ([`OwnModel`], not at spawn): its agent up
     /// and on that model before the reply, through `set_model` as a person's pick, so the fork's
     /// meta and its agent agree; or the error, and the caller closes the fork. A model the
-    /// chat's list did not name (`OwnModel::listed`) is refused as before unless the fork's
-    /// `session/fork` answer listed models the chat's did not ([`fork_widens`]): then it runs as
-    /// that list spells it, or, named in no spelling, the agent's `set_model` decides. The Cloud
-    /// bridge's machines list Claude Code's aliases (`claude/opus`) and the bridge runs any
-    /// `<agent>/<model>` (`claude/claude-fable-5-2`, `claude/default`).
+    /// chat's list did not name (`OwnModel::listed`) is refused as before unless the harness is
+    /// the Cloud v2 bridge (`CLOUD_V2_PROFILE`) or the fork's `session/fork` answer listed models
+    /// the chat's did not ([`fork_widens`]): then it runs as that list spells it, or, named in no
+    /// spelling, the agent's `set_model` decides. The Cloud bridge's machines list Claude Code's
+    /// aliases (`claude/opus`) and may only have one agent cached, while the bridge runs any
+    /// `<agent>/<model>` (`claude/claude-fable-5-2`, `claude/default`, `codex/gpt-5.6`).
     pub(super) async fn start_on_model(
         self: &Arc<Self>,
         fork: &Arc<Session>,
@@ -238,18 +242,20 @@ impl Hub {
         } else {
             let meta = fork.meta();
             let agent = meta.harness.as_str();
-            let (listed, claude) = {
+            let (listed, claude, cloud_v2) = {
                 let cfg = self.config.read().await;
-                let claude = cfg
-                    .harnesses
-                    .get(agent)
-                    .is_some_and(|p| p.kind == crate::config::HarnessKind::ClaudeStdio);
-                (self.listed_models(&cfg, agent, Some(&meta)), claude)
+                let profile = cfg.harnesses.get(agent);
+                let claude =
+                    profile.is_some_and(|p| p.kind == crate::config::HarnessKind::ClaudeStdio);
+                let cloud_v2 = agent == crate::config::CLOUD_V2_PROFILE
+                    || profile.and_then(|p| p.family.as_deref())
+                        == Some(crate::config::CLOUD_V2_PROFILE);
+                (self.listed_models(&cfg, agent, Some(&meta)), claude, cloud_v2)
             };
             let heads: Vec<&str> = own.heads.iter().map(String::as_str).collect();
             match listed_model(&own.model, &heads, &listed, claude) {
                 Some(m) => m,
-                None if fork_widens(chat, &meta) => own.model.clone(),
+                None if cloud_v2 || fork_widens(chat, &meta) => own.model.clone(),
                 None => return Err(not_listed(&own.model, agent, &listed)),
             }
         };

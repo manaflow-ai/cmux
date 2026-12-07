@@ -577,7 +577,7 @@ export class Bridge {
     const id = `cv2_${crypto.randomUUID().replaceAll("-", "")}`;
     const rec: SessionRecord = {
       agent: thread.agent,
-      model: parent.model,
+      model: parent.model ?? thread.model ?? undefined,
       effort: parent.effort,
       mode: parent.mode,
       size: parent.size,
@@ -868,24 +868,47 @@ export class Bridge {
     if (key === "size" && s.threadId) throw new RpcError(-32602, "the chat's machine size is fixed once it has started");
     const before = { agent: s.agent, model: s.model, effort: s.effort, mode: s.mode, size: s.size, config: s.config };
     let sent = value;
-    if (key === "mode") s.mode = value as PermissionMode;
-    else if (key === "model") {
+    if (key === "mode") {
+      s.mode = normalizeModeForAgent(value, s.agent);
+      sent = s.mode;
+    } else if (key === "model") {
       // `<agent>/<model>` picks the agent too; `<agent>/default` is the agent's own default model.
       const [agent, model] = splitModel(value);
       if (agent && agent !== s.agent) {
         if (s.threadId) throw new RpcError(-32602, `this chat runs ${s.agent}; start a new chat for ${agent}`);
         s.agent = agent;
-        // Another harness has its own efforts, modes and settings: its defaults until picked again.
+        // Another harness has its own efforts, modes and settings: carry only a canonical permission level
+        // without escalating, and drop stale effort/settings so the new agent starts with its own defaults.
+        s.mode = forkModeForAgent(s.mode, agent);
+        s.effort = undefined;
         s.config = undefined;
       }
       s.model = model;
+      // A fork moving to another model on the same agent drops the parent model's effort (e.g. an included
+      // model's `none` or Opus's `max` fails a model that does not offer it); an explicit pick follows.
+      if (!s.threadId && s.forkOf && before.model !== s.model) s.effort = undefined;
       sent = model ?? "";
     } else if (key === "effort") s.effort = value as Effort;
-    else if (key === "config") s.config = { ...s.config, [configId]: value };
-    else s.size = value as MachineSize;
+    else if (key === "config") {
+      if (!s.threadId) {
+        const o = (await this.harnesses(s.agent)).find((h) => h.id === s.agent)?.options;
+        // Reject synthetic composer-held ids (`fast-mode`) and settings the harness does not offer before
+        // `createThread` sends them to the machine and fails the thread start.
+        const offered = o ? extraSettings(o).some((c) => c.id === configId) : configId !== "fast-mode";
+        if (!offered) throw new RpcError(-32602, `${s.agent}: this harness has no such setting (${configId})`);
+      }
+      s.config = { ...s.config, [configId]: value };
+    } else s.size = value as MachineSize;
     // The pick the chat has already (cmux says the mode again whenever it opens a chat): nothing to
     // send, and no reason to wake a paused machine or to wait on one that is gone.
-    const same = key === "config" ? before.config?.[configId] === value : key !== "size" && key !== "model" ? before[key] === value : key === "model" && before.agent === s.agent && before.model === s.model;
+    const same =
+      key === "config"
+        ? before.config?.[configId] === value
+        : key === "mode"
+          ? before.mode === s.mode
+          : key !== "size" && key !== "model"
+            ? before[key] === value
+            : key === "model" && before.agent === s.agent && before.model === s.model;
     if (s.threadId && sent && key !== "size" && !same) {
       // A running thread's pick changes on the machine. What the harness refuses is said, and
       // the picker stays where it was.
@@ -1611,6 +1634,41 @@ export function splitModel(id: string): [AgentKind | undefined, string | undefin
   if (!(AGENTS as string[]).includes(head)) return [undefined, id];
   const model = id.slice(slash + 1);
   return [head as AgentKind, model && model !== "default" ? model : undefined];
+}
+
+/**
+ * Maps composer/harness-specific mode ids (`agent`, `agent-full-access`, `auto-review`, `ask`,
+ * `workspace-write`, `full-access`, `yolo`, `autoEdit`) to the canonical permission mode every
+ * Cloud machine adapter resolves (`options.ts` `resolveMode`), while preserving modes native to
+ * `agent` (Claude Code's `auto`, Codex's `read-only`).
+ */
+export function normalizeModeForAgent(mode: string, agent: AgentKind): PermissionMode {
+  if (mode === "auto" && agent === "claude") return "auto";
+  if (mode === "read-only" && agent === "codex") return "read-only" as PermissionMode;
+  if (mode === "default" || mode === "acceptEdits" || mode === "plan" || mode === "bypassPermissions") return mode;
+  if (mode === "agent-full-access" || mode === "full-access" || mode === "yolo") return "bypassPermissions";
+  if (mode === "workspace-write" || mode === "autoEdit") return "acceptEdits";
+  if (mode === "agent" || mode === "auto-review" || mode === "ask") return "default";
+  return mode as PermissionMode;
+}
+
+/**
+ * The permission mode a fork carries when switching to another agent: maps harness-specific mode ids back to
+ * the canonical mode the target agent understands, never escalating an asking mode to full access.
+ */
+export function forkModeForAgent(mode: PermissionMode, agent: AgentKind): PermissionMode {
+  const canonical: PermissionMode =
+    mode === "bypassPermissions" || mode === "agent-full-access" || mode === "full-access" || mode === "yolo"
+      ? "bypassPermissions"
+      : mode === "plan"
+        ? "plan"
+        : mode === "acceptEdits" || mode === "workspace-write" || mode === "autoEdit"
+          ? "acceptEdits"
+          : "default";
+  if (agent === "claude" || agent === "codex") return canonical;
+  if (agent === "gemini") return canonical === "acceptEdits" || canonical === "bypassPermissions" ? canonical : "default";
+  if (agent === "opencode") return canonical === "plan" ? "plan" : "default";
+  return "default";
 }
 
 /** cmux names a GitHub repository to clone as the folder `github:owner/name[@ref]`. */

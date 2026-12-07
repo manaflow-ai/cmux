@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import {
   CloudInferenceStore,
   cloudInferenceOf,
+  cloudV2ForkTarget,
   includedFirst,
   includedNeedsConsent,
   includedNoteKey,
@@ -576,4 +577,39 @@ test("a started chat's own entry: every included model on an included chat, none
   const login = withCloudSwitchEntries(own, [], offers, "claude", "opus");
   expect(ids(login)).toEqual([[CLOUD_V2_HARNESS, ["claude/opus"]]]);
   expect(login[0]!.name).toBe("Claude Code");
+});
+
+test("cloudV2ForkTarget maps included entries, agents, families, and defaults to the bridge; unsupported agents return undefined", () => {
+  const offers = includedOffers(four());
+  const family = (id: string) => (id === "claude-sr" ? "claude" : undefined);
+  expect(cloudV2ForkTarget(offers, "claude", "claude-fable-5-2", family)).toEqual({
+    harness: CLOUD_V2_HARNESS,
+    model: "claude/claude-fable-5-2",
+  });
+  expect(cloudV2ForkTarget(offers, "claude", undefined, family)).toEqual({
+    harness: CLOUD_V2_HARNESS,
+    model: "claude/default",
+  });
+  expect(cloudV2ForkTarget(offers, "claude-sr", "opus", family)).toEqual({
+    harness: CLOUD_V2_HARNESS,
+    model: "claude/opus",
+  });
+  expect(cloudV2ForkTarget(offers, "codex", "gpt-5.6", family)).toEqual({
+    harness: CLOUD_V2_HARNESS,
+    model: "codex/gpt-5.6",
+  });
+  expect(cloudV2ForkTarget(offers, "codex", undefined, family)).toEqual({
+    harness: CLOUD_V2_HARNESS,
+    model: "codex/default",
+  });
+  expect(cloudV2ForkTarget(offers, "particle", "deepseek-ai/deepseek-v41-flash-1017", family)).toEqual({
+    harness: CLOUD_V2_HARNESS,
+    model: "claude/deepseek-ai/deepseek-v41-flash-1017",
+  });
+  expect(cloudV2ForkTarget(offers, "particle", undefined, family)).toEqual({
+    harness: CLOUD_V2_HARNESS,
+    model: "claude/particle-ai/particle-1",
+  });
+  expect(cloudV2ForkTarget(offers, "opencode", "big-pickle", family)).toBeUndefined();
+  expect(cloudV2ForkTarget(offers, "pi", undefined, family)).toBeUndefined();
 });

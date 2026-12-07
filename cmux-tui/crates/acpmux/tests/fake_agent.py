@@ -2767,7 +2767,30 @@ def main():
             elif m == "session/set_model" and params.get("modelId") == os.environ.get("FAKE_REFUSE_ID"):
                 send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "model not available"}})
             elif m == "session/set_model":
-                send({"jsonrpc": "2.0", "id": rid, "result": {}})
+                reply = {}
+                if os.environ.get("FAKE_SET_MODEL_STATE") == "1":
+                    picked_id = params.get("modelId") or ""
+                    if picked_id.startswith("codex/"):
+                        reply = {
+                            "modes": {
+                                "currentModeId": "default",
+                                "availableModes": [
+                                    {"id": "default", "name": "Ask"},
+                                    {"id": "bypassPermissions", "name": "Full access"},
+                                ],
+                            },
+                            "configOptions": [
+                                {
+                                    "id": "effort",
+                                    "name": "Reasoning",
+                                    "category": "thought_level",
+                                    "type": "select",
+                                    "currentValue": "medium",
+                                    "options": [{"value": v, "name": v} for v in ("low", "medium", "high", "xhigh")],
+                                }
+                            ],
+                        }
+                send({"jsonrpc": "2.0", "id": rid, "result": reply})
                 if claude_like:
                     update(sid, {"sessionUpdate": "config_option_update", "configOptions": options})
             elif params.get("configId") == "model" and claude_like:
