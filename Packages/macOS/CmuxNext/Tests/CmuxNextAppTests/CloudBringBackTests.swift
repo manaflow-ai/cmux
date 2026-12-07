@@ -388,7 +388,7 @@ struct CloudBringBackTests {
             #expect(trip.services.registry.perform(CloudBringBack.action, invocation: update))
             try await trip.waitUntil { trip.localChat() != nil && trip.machineChat() == nil }
             let calls = Array(trip.calls().dropFirst(before))
-            #expect(calls.first == ["link", "machine", "update", "--socket", trip.vmSocket], "\(calls)")
+            #expect(calls.first == ["link", "machine", "update", "--socket", trip.vmSocket, "--to-bundled", "--if-older"], "\(calls)")
             #expect(calls.dropFirst().map { Array($0.prefix(3)) } == [["link", "seed", "pull"], ["link", "agent", "move"]], "\(calls)")
             #expect(trip.localChat()?.agentSession?.session == "chat-live")
         }
