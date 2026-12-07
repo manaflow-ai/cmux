@@ -40,9 +40,8 @@ struct SidebarAccountMenuTests {
         #expect(ActionRegistry.menuRun(of: person)?.id == "accounts.show")
 
         let teamRow = try #require(menu.items.first { $0.identifier?.rawValue == "profileMenu.teamMenu" })
-        #expect(teamRow.title == "cmux")
-        if #available(macOS 14.4, *) { #expect(teamRow.subtitle == "Team · Team plan") }
-        let submenu = try #require(teamRow.submenu, "active team opens no submenu")
+        #expect(teamRow.title == "Switch Team")
+        let submenu = try #require(teamRow.submenu, "Switch Team opens no submenu")
         #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.team" }, "individual team switcher rows stay inside the Team submenu")
 
         let teams = submenu.items.filter { $0.identifier?.rawValue == "profileMenu.team" }
