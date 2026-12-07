@@ -217,6 +217,7 @@ class RatchetTests(Repo):
 
     def test_a_moved_file_keeps_its_rows(self):
         self.add_debt()
+        (self.repo / KIT / "Moved").mkdir()
         self.git("mv", f"{KIT}/Fronts.swift", f"{KIT}/Moved/Fronts.swift")
         self.commit("move")
         code, text = self.check(self.base)
