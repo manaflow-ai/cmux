@@ -2269,7 +2269,7 @@ export function paneSnapshotEffect({
           }
           // Posted before the pick's own, with no wait: a later pick still persists last.
           leaving?.leave();
-          await persistSession(selected);
+          void persistSession(selected);
           return selected;
         },
         "chat.select": async ({ sessionId }) => {
@@ -2286,7 +2286,7 @@ export function paneSnapshotEffect({
           }
           // Posted before the pick's own, with no wait: a later pick still persists last.
           leaving?.leave();
-          await persistSession(selected);
+          void persistSession(selected);
           return selected;
         },
         // A pick of another harness is a switch: drawn now, started behind it.
@@ -2519,9 +2519,6 @@ export function paneSnapshotEffect({
           );
         },
         "chat.recap.dismiss": async ({ rowId, key }) => client.dismissRecap(String(rowId), String(key)),
-        // The prompt coach card's × (conversation/PromptCoachCard.tsx).
-        "chat.coach.dismiss": async ({ rowId, sessionId }) =>
-          client.dismissPromptCoach(String(rowId), String(sessionId)),
         // Accept or Dismiss on a memory offer's facts (conversation/MemoryOfferCard.tsx).
         "chat.memory.resolve": async ({ offerId, accept, dismiss }) =>
           client.resolveMemory(

@@ -229,7 +229,10 @@ pub fn auth_kind(message: &str) -> Option<&'static str> {
     }
     if crate::claude_auth::is_expired_credential(message) {
         Some(kind::AUTH_EXPIRED)
-    } else if crate::claude_auth::is_sign_in_failure(message) || says_missing_openai_key(message) {
+    } else if crate::claude_auth::is_sign_in_failure(message)
+        || says_missing_openai_key(message)
+        || says_codex_unauthorized(message)
+    {
         Some(kind::AUTH_SIGNED_OUT)
     } else {
         None
@@ -253,6 +256,15 @@ pub fn says_api_key(message: &str) -> bool {
 /// no placeholder) is signed out ([`auth_kind`]), and the chat shows Codex's Sign in card.
 pub fn says_missing_openai_key(message: &str) -> bool {
     message.to_lowercase().contains("missing environment variable: `openai_api_key`")
+}
+
+/// Whether `message` is codex's "unexpected status 401 Unauthorized: …": its model provider
+/// refused the request's credential. On a Cloud machine in team mode that is the Cloud model
+/// route with no ChatGPT account or model plane for this person (Leo's ask-45f594fffc, a
+/// NIGHTLY 2026-12-03: a 401 from the machine's CodeRouter), so Codex is
+/// signed out ([`auth_kind`]) and the chat shows Codex's Sign in card, not a bare failure.
+pub fn says_codex_unauthorized(message: &str) -> bool {
+    message.to_lowercase().contains("unexpected status 401")
 }
 
 /// The refusal of a spawn once the shutdown has begun (`recovery.rs` types it).
