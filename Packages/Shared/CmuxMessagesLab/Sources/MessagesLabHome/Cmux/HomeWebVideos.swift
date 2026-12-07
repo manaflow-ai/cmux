@@ -79,8 +79,8 @@ final class HomeWebVideos: Sendable {
     /// The first atom of a QuickTime movie that does not begin with `ftyp` (an older or camera `.mov`), which
     /// AVFoundation reads; ``describe(_:key:bytes:ext:poster:)`` then decides whether it has a picture.
     static func leadingMovieAtom(_ head: Data) -> Bool {
-        let bytes = [UInt8](head.prefix(8))
-        guard bytes.count == 8, let atom = String(bytes: bytes[4 ..< 8], encoding: .ascii) else { return false }
+        let first = head.prefix(8)
+        guard first.count == 8, let atom = String(bytes: first.suffix(4), encoding: .ascii) else { return false }
         return ["moov", "mdat", "wide", "free", "skip", "pnot"].contains(atom)
     }
 
