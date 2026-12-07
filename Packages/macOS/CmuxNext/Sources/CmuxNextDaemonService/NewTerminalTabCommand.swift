@@ -60,10 +60,15 @@ public struct NewTerminalTabCommand: Sendable {
         // flight (a split's, Cmd-N's first pane) waits for it and names the daemon's pane that took it over, never the
         // stand-in (``DaemonStore/daemonTarget(_:)``). P0 STATUS 2080: refused there before, no terminal.
         let target: @MainActor @Sendable () async throws -> PaneID = { try await daemon.store.daemonTarget(pane) }
+        // A pane the daemon already has is its own target (`daemonTarget` answers it as it is), known now: the request
+        // then needs no turn of the main actor and leaves while the key's turn still builds the stand-in (the shell
+        // starts that much sooner: `request_sent` was 32 to 54 ms after the action on a quiet 30-workspace session).
+        let known: PaneID? = ProvisionalPane.isStandIn(pane) ? nil : pane
         let send = daemon.intendNowReporting("new-tab", intent, transaction: transaction) { connection in
             var sent = sent
             if let cwd, let start = await cwd.value { sent.cwd = start }
-            return try await connection.newTab(in: try await target(), options: sent)
+            let pane = if let known { known } else { try await target() }
+            return try await connection.newTab(in: pane, options: sent)
         }
         return Pending(tab: provisional.id, surface: provisional.surface) {
             // A failure is the real one (the stand-in is gone then): the daemon's own answer, a lost connection, a pane

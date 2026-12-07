@@ -212,7 +212,7 @@ extension PaneController {
         // After the workspace's create before it (a Ctrl-` on a split still in flight names that split's pane once the
         // daemon made it), as Cmd-D, New Column and New Row go (`WorkspaceContentController.pendingCreate`).
         let previous = self.workspace?.pendingCreate
-        let work: ActionWork = Task { [services, daemon] in
+        let land: @MainActor () async -> ActionWorkFailure? = { [self, services, daemon] in
             var made: SurfaceID?
             defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: made != nil, in: window, madeTab: { [made] in made.flatMap { daemon.store.locatedTab(surface: $0)?.tab.id } }, madeSurface: made?.rawValue) } // a read that hears the tab list: the hold's wake-up
             await previous?.value
@@ -233,6 +233,9 @@ extension PaneController {
                 return .create("new-tab", error)
             }
         }
+        // The request leaves in this turn (the task runs here to its first wait, which is the daemon's reply), not after
+        // the turn that shows the stand-in: the daemon starts the shell while the pane is still being drawn.
+        let work: ActionWork = if #available(macOS 26, *) { Task.immediate { await land() } } else { Task { await land() } } // task-owner: one new-tab request, tracked as the workspace's pending create
         self.workspace?.pendingCreate = work
         // A refusal never vanishes: the stand-in rolls back and the refusal shows where refusals show (rule a).
         services.registry.trackRollingBack("newSurface", work)
