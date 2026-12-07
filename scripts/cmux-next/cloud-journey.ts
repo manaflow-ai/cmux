@@ -859,6 +859,16 @@ export async function teamAccessToken(apiOrigin: string, install: { id: string; 
   return tok.body.access_token as string;
 }
 
+/** The challenge fields for an install token. A team is part of the challenge, not only the API header. */
+export function installChallengeParams(user: string, install: string, team?: string): Record<string, string> {
+  return { user, install, ...(team ? { team } : {}) };
+}
+
+/** Keep the shared-team install token and its expiry when the scoped mint succeeds. */
+export function activeInstallToken<T extends { token: string; expiresAt: number; team?: string }>(install: T, scoped?: { token: string; expiresAt: number; team: string }): T {
+  return scoped ? { ...install, ...scoped } : install;
+}
+
 export class Api {
   bearer = "";
   /** An install token lives ACCESS_TOKEN_TTL_SECONDS (600 s, backend/apps/api/src/auth.ts): a journey that holds one
@@ -7621,11 +7631,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     );
     const scopedTeam = found.team;
     const via = team ? "--team" : "user.teams.list (which heals the team before the mint)";
+    let scopedInstall: { token: string; expiresAt: number; team: string } | undefined;
     if (!scopedTeam && !found.why) J.skip("team-scoped install token", "the account has no shared team (pass --team to name one)");
     else if (!scopedTeam) await J.step("team-scoped install token", async () => { throw new Error(found.why); }).catch(() => undefined);
     else await J.step("team-scoped install token", async () => {
       const userId = user.id ?? user.user?.id;
-      const ch = await http("POST", `${backend.api}/v1/auth/challenge`, { user: userId, install: install.id, team: scopedTeam }, {});
+      const ch = await http("POST", `${backend.api}/v1/auth/challenge`, installChallengeParams(userId, install.id, scopedTeam), {});
       if (ch.status !== 200) throw new Error(`challenge HTTP ${ch.status} ${short(ch.body)}`);
       const t0 = Date.now();
       // 25 s: the app's own limit on this request.
@@ -7634,13 +7645,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       if (tok.status !== 200 || typeof tok.body.access_token !== "string") throw new Error(`token HTTP ${tok.status} after ${ms} ms ${short(tok.body.error ?? tok.body)}`);
       J.secrets.push(tok.body.access_token);
       if (tok.body.team !== scopedTeam) throw new Error(`token names team ${tok.body.team}, asked for ${scopedTeam}`);
+      scopedInstall = { token: tok.body.access_token as string, expiresAt: expiresAtMs(Number(tok.body.expires_at)), team: scopedTeam };
       return { value: null, detail: `team ${scopedTeam} via ${via}, minted in ${ms} ms` };
     }).catch(() => undefined);
-    const installApi = new Api(backend.api, team);
-    installApi.bearer = install.token;
-    installApi.expiresAt = expiresAtMs(install.expiresAt);
+    const activeInstall = activeInstallToken(install, scopedInstall);
+    const installApi = new Api(backend.api, activeInstall.team ?? team);
+    installApi.bearer = activeInstall.token;
+    installApi.expiresAt = expiresAtMs(activeInstall.expiresAt);
     installApi.remint = async () => {
-      const ch = await http("POST", `${backend.api}/v1/auth/challenge`, { user: install.user, install: install.id }, {});
+      const ch = await http("POST", `${backend.api}/v1/auth/challenge`, installChallengeParams(install.user, install.id, installApi.team), {});
       if (ch.status !== 200) throw new Error(`install token re-mint: challenge HTTP ${ch.status} ${short(ch.body)}`);
       const tok = await http("POST", `${backend.api}/v1/auth/token`, { user: install.user, install: install.id, nonce: ch.body.nonce, signature: await sign(install.key, `${ch.body.message_prefix}${ch.body.nonce}`) }, {});
       if (tok.status !== 200 || typeof tok.body.access_token !== "string") throw new Error(`install token re-mint: token HTTP ${tok.status} ${short(tok.body)}`);
@@ -7729,7 +7742,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (!Number.isInteger(n) || n < 1 || n > 10) throw new Error("--start-bench must be 1..10");
         if (!cmux) throw new Error("--start-bench needs --cmux PATH for the warm the app sends (the spare path)");
         return await J.step("start bench", async () => {
-          const samples = await runStartBench({ api, journey: J, backend: backend.name, tag, n, cmux, install, account, accountTeam, stack, login: claudeLogin, outDir, privateRowsPath: process.env.PRECLAIM_PRIVATE_ROWS });
+          const samples = await runStartBench({ api, journey: J, backend: backend.name, tag, n, cmux, install: activeInstall, account, accountTeam, stack, login: claudeLogin, outDir, privateRowsPath: process.env.PRECLAIM_PRIVATE_ROWS });
           const failed = samples.filter((s) => !s.ok).length;
           return { value: 0, detail: `${samples.length} starts, ${failed} failed; table in start-bench.md` };
         });
@@ -7749,7 +7762,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           backend,
           api,
           cmux: cmux!,
-          install,
+          install: activeInstall,
           account,
           login: claudeLogin,
           claims: preclaimClaims,
@@ -7849,9 +7862,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           preclaimStateDir = mkdtempSync(path.join(tmpdir(), "cmux-preclaim-login-"));
           const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
           const account = `${String(user?.id ?? user?.user?.id ?? "")}/${team ?? String(user?.personal_team ?? user?.team ?? "")}`;
-          const wireTeam = team ?? install.team ?? (String(user?.personal_team ?? user?.team ?? "") || api.team);
+          const wireTeam = team ?? activeInstall.team ?? (String(user?.personal_team ?? user?.team ?? "") || api.team);
           const { prepared: got, wait } = await waitForReadySpare(() => warmSpareOnly({
-            api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token, request: { platform, account }, wireTeam, readyBudgetMs: 120_000,
+            api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: activeInstall.token, request: { platform, account }, wireTeam, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}${wait.misses ? `; misses: ${wait.misses}` : ""}` : "";
           J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : `warm-spare named no spare${got.warmMiss ? ` (${got.warmMiss})` : ""}`) + waited + preclaimPhasesText(got.phases) });
@@ -7864,19 +7877,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         try {
           if (!validLogin(provider, login)) throw new Error(provider === "codex" ? "the Codex login is not a ChatGPT sign-in (auth.json with tokens)" : "CLAUDE_CODE_OAUTH_TOKEN is not a `claude setup-token` login");
           preclaimStateDir = mkdtempSync(path.join(tmpdir(), "cmux-preclaim-login-"));
-          const scopeTeam = team ?? install.team ?? String(user?.personal_team ?? user?.team ?? "");
+          const scopeTeam = team ?? activeInstall.team ?? String(user?.personal_team ?? user?.team ?? "");
           // The platform the app sends a warm to: client-config's platform_origin, as the burst does. The API host
           // forwards no /v1/machines/reservations and answers an empty 404, so every production run from 11-18 to 11-20
           // skipped this step and measured a cold create.
           const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
-          const scope = { platform, team: scopeTeam, install: install.id, credential: createHash("sha256").update(login).digest("hex") };
+          const scope = { platform, team: scopeTeam, install: activeInstall.id, credential: createHash("sha256").update(login).digest("hex") };
           const account = `${String(user?.id ?? user?.user?.id ?? "")}/${team ?? String(user?.personal_team ?? user?.team ?? "")}`;
           // --spare-wait: the app warms when it opens, long before a person's first chat; one warm 2 s before create
           // finds an empty pool every time (11-22 06:50Z: "warm-spare named no spare"). So warm and wait, bounded, before
           // create, outside the create -> first text window, as the burst does.
           const wireTeam = scopeTeam || api.team;
           const { prepared: got, wait } = await waitForReadySpare(() => prepareSpareLogin({
-            api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token,
+            api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: activeInstall.token,
             request: { platform, account, scope, currentScope: scope }, wireTeam,
             programs: loginPrograms(readFileSync(INSTALLER_SWIFT, "utf8"), provider, Boolean(team)), login, provider,
             ownerScope: team ? "owner or team" : "owner", index: 0, journey: J, readyBudgetMs: 120_000,
@@ -7941,9 +7954,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       await J.step(MEMORY_PUSH_STEP, async () => {
         const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
         const { home, record } = memoryDeviceHome(memoryCodeword);
-        const f = await memoryFollow(platform, install.token);
+        const f = await memoryFollow(platform, activeInstall.token);
         if (!f.ok) throw new Error(scrub(f.detail, J.secrets));
-        const r = memoryPush(cmux!, platform, install.token, home, record);
+        const r = memoryPush(cmux!, platform, activeInstall.token, home, record);
         if (!r.ok) throw new Error(scrub(r.detail, J.secrets));
         return { value: null, detail: `${f.detail}; ${r.detail} at ${platform} (user CLAUDE.md, codeword ${memoryCodeword})` };
       }).catch(() => undefined);
@@ -8257,9 +8270,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         await J.step(FIRST_RUN_FORK_STEP, async () => {
           // The team the machine was made in (the create's own), not the account's shared team: a token for another
           // team answers the fork 404 machine.not_found (staging, 2026-11-29).
-          const forkTeam = api.team ?? install.team;
+          const forkTeam = api.team ?? activeInstall.team;
           const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
-          const token = await teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
+          const token = await teamAccessToken(backend.api, activeInstall, activeInstall.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
           // The parent must hold logins for the fork's reading to mean anything: today's agent VM has none of its own
           // (G1), so placeholder login files go on it first and its own machine-auth must name them.
           const parentExec = directExec(api, created.id, J);
@@ -8425,8 +8438,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           // personal team), not the account's shared team: run 46623829893 forked in the shared team (scopedTeam) while
           // the machine lived in the personal team, so every case got 404 machine.not_found and cmux-platform's
           // adopt-on-miss logged why=missing (log read run 46648064116).
-          const forkTeam = api.team ?? install.team ?? (String(user?.personal_team ?? user?.team ?? "") || undefined);
-          const forkToken = () => teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
+          const forkTeam = api.team ?? activeInstall.team ?? (String(user?.personal_team ?? user?.team ?? "") || undefined);
+          const forkToken = () => teamAccessToken(backend.api, activeInstall, activeInstall.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
           const rows: ReturnType<typeof parseRows> = [];
           for (const name of cases) {
             // A token fresh for each case (it lives 600 s; the fork backend reads it once per run).
@@ -8733,7 +8746,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       await J.step("cmux inference setup (gateway machine)", async () => {
         const dir = mkdtempSync(path.join(tmpdir(), "cmux-gw-"));
         const tokenFile = path.join(dir, "token");
-        writeFileSync(tokenFile, install.token, { mode: 0o600 });
+        writeFileSync(tokenFile, activeInstall.token, { mode: 0o600 });
         try {
           const args = ["inference", "setup", "--machine", created.id, "--gateway-machine", g.id, "--upstream", upstream, "--path", "gateway", "--api", backend.api, "--token-file", tokenFile];
           if (team) args.push("--team", team);
@@ -8753,7 +8766,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const dir = mkdtempSync(path.join(tmpdir(), "cmux-gw-local-"));
         localGatewayDir = dir;
         const tokenFile = path.join(dir, "token");
-        writeFileSync(tokenFile, install.token, { mode: 0o600 });
+        writeFileSync(tokenFile, activeInstall.token, { mode: 0o600 });
         const log = path.join(dir, "gateway.log");
         const args = ["inference", "gateway", "--api", backend.api, "--upstream", gatewayUpstream, "--token-file", tokenFile];
         if (team) args.push("--team", team);
@@ -8773,7 +8786,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       await J.step("cmux inference setup (this computer's gateway)", async () => {
         const dir = mkdtempSync(path.join(tmpdir(), "cmux-gw-"));
         const tokenFile = path.join(dir, "token");
-        writeFileSync(tokenFile, install.token, { mode: 0o600 });
+        writeFileSync(tokenFile, activeInstall.token, { mode: 0o600 });
         try {
           const args = ["inference", "setup", "--machine", created.id, "--path", "gateway", "--api", backend.api, "--token-file", tokenFile];
           if (team) args.push("--team", team);
@@ -8838,7 +8851,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       J.skip(loginStep, !provider ? `agent ${agent}` : "--skip");
     } else if (!login) {
       J.skip(loginStep, stubNoLogin ? "--stub-login none: no login of the person's; the agent takes the machine's own route (team mode)" : provider === "codex" ? "no CODEX_AUTH_JSON: the reply needs the person's Codex login on the machine" : claudeTeam ? "team mode: every login slot is spent, so none is copied; the agent takes the team's model route" : "no CLAUDE_CODE_OAUTH_TOKEN: the reply needs the person's Claude login on the machine");
-    } else if (loginPathAfterClaim({ receipt: Boolean(prepared?.spare === created.id && preclaimLoginCmux && preclaimStateDir && await spareLoginReceipt(preclaimLoginCmux, api, preclaimStateDir, install.token, prepared!, created.id)), launchCredential, launchOnMiss }) === "receipt") {
+    } else if (loginPathAfterClaim({ receipt: Boolean(prepared?.spare === created.id && preclaimLoginCmux && preclaimStateDir && await spareLoginReceipt(preclaimLoginCmux, api, preclaimStateDir, activeInstall.token, prepared!, created.id)), launchCredential, launchOnMiss }) === "receipt") {
       // The claim handed out the spare whose login was copied on spare.ready, and its receipt says installed. The app
       // reads that receipt from its own ledger (spare_warm.rs login_receipt, no machine call) and starts the agent;
       // it runs no launcher check on the machine. So the journey's check that the launcher sees the login (one
@@ -9699,9 +9712,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const routeToken = async () => {
           if (routeMinted && Date.now() - routeMinted.at < 5 * 60_000) return routeMinted.token;
           const userId = user.id ?? user.user?.id;
-          const ch = await http("POST", `${backend.api}/v1/auth/challenge`, { user: userId, install: install.id, ...(api.team ? { team: api.team } : {}) }, {});
+          const ch = await http("POST", `${backend.api}/v1/auth/challenge`, installChallengeParams(userId, activeInstall.id, api.team), {});
           if (ch.status !== 200) throw new Error(`resume route token: challenge HTTP ${ch.status} ${short(ch.body)}`);
-          const tok = await http("POST", `${backend.api}/v1/auth/token`, { user: userId, install: install.id, nonce: ch.body.nonce, signature: await sign(install.key, `${ch.body.message_prefix}${ch.body.nonce}`) }, {}, 25_000);
+          const tok = await http("POST", `${backend.api}/v1/auth/token`, { user: userId, install: activeInstall.id, nonce: ch.body.nonce, signature: await sign(activeInstall.key, `${ch.body.message_prefix}${ch.body.nonce}`) }, {}, 25_000);
           if (tok.status !== 200 || typeof tok.body.access_token !== "string") throw new Error(`resume route token: HTTP ${tok.status} ${short(tok.body.error ?? tok.body)}`);
           J.secrets.push(tok.body.access_token);
           routeMinted = { token: tok.body.access_token, at: Date.now() };

@@ -270,6 +270,29 @@ def _one_to_one_starts(steps: list[dict], lines: list[str], texts: list[str], wi
 ALIGN_MAX_STARTS = 20_000
 
 
+def _header_fits(head: str, text: str, exact: bool) -> bool:
+    """Whether the log's step header HEAD is the workflow's header TEXT (EXACT) or starts with it. The runner prints
+    a header with every secret's value masked as `***`, and a value can be a run of the script's own text:
+    cmux-infra#966's 'tests' (job 146258575090) printed `Run url=$(curl -fsSL -H "Authorization: ***" ...` for the
+    workflow's `"Authorization: Bearer $GH_TOKEN"`, no header fit, and its base reds were refused ("does not map one
+    to one onto its steps"). Each `***` of HEAD stands for one or more characters of TEXT, in order; a plain string
+    walk, no regex."""
+    if head == text or (not exact and head.startswith(text)):
+        return True
+    if not exact or "***" not in head:
+        return False
+    parts = head.split("***")
+    if not text.startswith(parts[0]):
+        return False
+    at = len(parts[0])
+    for part in parts[1:-1]:
+        found = text.find(part, at + 1)
+        if found < 0:
+            return False
+        at = found + len(part)
+    return len(text) - len(parts[-1]) > at and text.endswith(parts[-1])
+
+
 def _aligned_starts(steps: list[dict], lines: list[str], texts: list[str], windows: list, step_names
                     ) -> list[int] | None:
     """step_owners' second reading, for a log whose STEP_START lines are not one per step (a composite action's
@@ -325,7 +348,7 @@ def _aligned_starts(steps: list[dict], lines: list[str], texts: list[str], windo
 
     def fitting(i: int) -> list[bool]:
         text, exact, _ = expected[i]
-        return [head == text for head in heads] if exact else [head.startswith(text) for head in heads]
+        return [_header_fits(head, text, exact) for head in heads]
 
     def reach(i: int) -> list[int]:
         """For each segment s, the first segment u >= s outside step I's times (COUNT when none): step I's own
