@@ -11,7 +11,7 @@ import { agentName } from "./agents";
 import { isDefaultChoice } from "./defaultChoice";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
 import { lastModel } from "./lastPick";
-import { harnessFamilyMenu } from "./harnessModes";
+import { harnessModeRows } from "./harnessAccess";
 import { heldOptionPick, isEffortOption } from "./heldOptions";
 import { isTrustRefusal } from "./trustRefusal";
 // Outside render: the store reads the pane language when building a string.
@@ -436,6 +436,9 @@ export class HarnessSwitch {
       /// The new chat's mode, held like `pickMode`'s but with its gesture ticket taken before the start goes out:
       /// a ticket asked for after `session/new` found the gesture already spent, and the mode was refused.
       mode?: string;
+      /// The mode last picked for `harness` in this bucket (newChatMode.ts): restored when switching from
+      /// another harness if this pane has no mode recorded for `harness` yet; ignored on a same-harness new chat.
+      rememberedMode?: string;
     } = {},
   ): Promise<string | undefined> {
     const previous = this.intent;
@@ -478,7 +481,7 @@ export class HarnessSwitch {
     if (leftHarness && leftMode) this.modes.set(leftHarness, leftMode);
     // Only a switch back from another harness restores a mode: a new chat on the shown harness
     // starts on acpmux's start mode (agent-pane-start-mode-chip).
-    const back = leftHarness === harness ? undefined : this.modes.get(harness);
+    const back = leftHarness === harness ? undefined : (this.modes.get(harness) ?? options.rememberedMode);
     const intent: Intent = {
       id: ++this.generation,
       harness,
@@ -1359,11 +1362,20 @@ export function applySwitch(
     });
   const entry = catalog.find((candidate) => candidate.id === intent.harness);
   // A held mode with no modes to name it (first chat on this page, session not attached) is named
-  // from the harness family's menu, so the access chip survives into the chat's first frames.
-  const familyMenu = !modes && config.mode ? harnessFamilyMenu(entry?.family, intent.harness) : undefined;
-  const heldModes = familyMenu && {
-    availableModes: familyMenu.rows.map(({ id, name, description }) => ({ id, name, description })),
-  };
+  // from the harness's own mode rows (harnessAccess.ts: reported modes or family menu), so the
+  // access chip survives into the chat's first frames for every harness, not only Claude and Codex.
+  const heldRows =
+    !modes && config.mode ? harnessModeRows(intent.harness, catalog, profiles, [config.mode]).listed : [];
+  const heldModes =
+    heldRows.length > 0
+      ? {
+          availableModes: heldRows.map(({ id, name, description }) => ({
+            id,
+            name: name || id,
+            ...(description ? { description } : {}),
+          })),
+        }
+      : undefined;
   const reported = live?.configOptions ?? profile?.configOptions;
   // A held effort with no effort option is drawn on one built from the picked model's catalog
   // levels, so the chip keeps the picked level, not acpmux's start level.

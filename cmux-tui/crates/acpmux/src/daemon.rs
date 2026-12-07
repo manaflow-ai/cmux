@@ -1816,6 +1816,12 @@ pub(crate) fn is_shared_home(home: &std::path::Path) -> bool {
     dirs::home_dir().map(|h| h.join(".acpmux")).as_deref() == Some(home)
 }
 
+mod account_home;
+#[cfg(debug_assertions)]
+#[allow(unused_imports)]
+pub(crate) use account_home::TEST_ACCOUNT_HOME_ENV;
+pub(crate) use account_home::home_is_accounts;
+
 #[path = "daemon/v2_handle.rs"]
 mod v2_handle;
 pub(crate) use v2_handle::v2_handle;
