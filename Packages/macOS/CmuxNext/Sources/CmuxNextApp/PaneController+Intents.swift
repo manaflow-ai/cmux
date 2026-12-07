@@ -233,10 +233,7 @@ extension PaneController {
                 return .create("new-tab", error)
             }
         }
-        // The request leaves in this turn (the task runs here to its first wait, which is the daemon's reply), not after
-        // the turn that shows the stand-in: the daemon starts the shell while the pane is still being drawn.
-        let work: ActionWork = if #available(macOS 26, *) { Task.immediate { await land() } } else { Task { await land() } } // task-owner: one new-tab request, tracked as the workspace's pending create
-        self.workspace?.pendingCreate = work
+        let work: ActionWork = if #available(macOS 26, *) { Task.immediate { await land() } } else { Task { await land() } }; self.workspace?.pendingCreate = work // task-owner: one new-tab request, the workspace's pending create; it runs here to its first wait (the daemon's reply), so the request leaves in this turn, not after the turn that shows the stand-in
         // A refusal never vanishes: the stand-in rolls back and the refusal shows where refusals show (rule a).
         services.registry.trackRollingBack("newSurface", work)
     }
