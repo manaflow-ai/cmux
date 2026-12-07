@@ -391,7 +391,7 @@ test("window resize preserves visible row anchor when scrolled up and stays pinn
     act(async () => {
       viewportWidth = width;
       viewportHeight = height;
-      for (const cb of [...resizeCallbacks]) cb();
+      for (const cb of resizeCallbacks.slice()) cb();
     });
   const rowScreenTop = (id: string) => {
     const node = scroller().querySelector<HTMLElement>(`.acpmux-row[data-row-id="${id}"]`);
@@ -454,7 +454,7 @@ test("window resize preserves visible row anchor when scrolled up and stays pinn
     });
     expect(scroller().scrollTop).toBe(320);
     await act(async () => {
-      for (const cb of [...resizeCallbacks]) cb();
+      for (const cb of resizeCallbacks.slice()) cb();
     });
     expect(scroller().scrollTop).toBe(320);
   } finally {
@@ -499,13 +499,13 @@ test("pre-ResizeObserver native clamp during tall resize does not overwrite the 
       scroller().dispatchEvent(new dom.window.Event("scroll"));
     });
     await act(async () => {
-      for (const cb of [...resizeCallbacks]) cb();
+      for (const cb of resizeCallbacks.slice()) cb();
     });
 
     // Shrinking back to 600 restores the original parked scroll position instead of staying clamped.
     await act(async () => {
       viewportHeight = 600;
-      for (const cb of [...resizeCallbacks]) cb();
+      for (const cb of resizeCallbacks.slice()) cb();
     });
     expect(following).toBe(false);
     expect(Math.abs(scroller().scrollTop - parked)).toBeLessThanOrEqual(4);
@@ -593,6 +593,44 @@ test("useChatVirtualizer keeps streaming tokens O(1) and evicts shed itemSizeCac
   }
 });
 
+test("in-place mid-list row ID replacement updates virtualizer keys and measurements", async () => {
+  const base = turnsOf(12);
+  let rows = turnView(base, new Set());
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  const render = () =>
+    act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="mid-list-id-swap"
+          rows={rows}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+  try {
+    await render();
+    // Scroll to the middle of the chat so row index 4 is mounted and > 2 rows remain after it.
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -300, bubbles: true }));
+      scroller().scrollTop = 250;
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    const swapped = rows.slice();
+    const targetIdx = 4;
+    const oldId = swapped[targetIdx]!.id;
+    swapped[targetIdx] = { ...swapped[targetIdx]!, id: `${oldId}-replaced`, text: "Replaced mid-list row" };
+    rows = swapped;
+    await render();
+    expect(scroller().querySelector(`.acpmux-row[data-row-id="${oldId}-replaced"]`)).not.toBeNull();
+    expect(scroller().querySelector(`.acpmux-row[data-row-id="${oldId}"]`)).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 test("multi-line composer shrink clamp on Enter never scrolls up or drops follow", async () => {
   const base = turnsOf(16);
   let rows = turnView(base, new Set());
@@ -639,7 +677,7 @@ test("multi-line composer shrink clamp on Enter never scrolls up or drops follow
         bottom: viewportHeight,
       }) as DOMRect;
     await act(async () => {
-      for (const cb of [...resizeCallbacks]) cb();
+      for (const cb of resizeCallbacks.slice()) cb();
     });
     expect(following).toBe(true);
     const beforeSendTop = scroller().scrollTop;
@@ -654,7 +692,7 @@ test("multi-line composer shrink clamp on Enter never scrolls up or drops follow
       new Set(),
     );
     await act(async () => {
-      for (const cb of [...resizeCallbacks]) cb();
+      for (const cb of resizeCallbacks.slice()) cb();
       scroller().dispatchEvent(new dom.window.Event("scroll"));
     });
     await render();

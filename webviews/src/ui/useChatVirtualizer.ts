@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   observeElementOffset,
   observeElementRect,
@@ -6,6 +6,7 @@ import {
   type Rect,
   type ScrollToOptions,
   type VirtualItem,
+  type Virtualizer,
 } from "@tanstack/react-virtual";
 import { writeScrollTop } from "../agent-session/acpmux/conversation/scrollController";
 import { motionMode } from "./motion/motionMode";
@@ -60,6 +61,67 @@ export type ChatVirtualizerHandle = {
   api: ChatVirtualizerApi;
 };
 
+/// Refreshes and returns `measurementsCache` using only public Virtualizer methods.
+function freshMeasurements(instance: Virtualizer<HTMLDivElement, Element>): VirtualItem[] {
+  // `getVirtualItemForOffset(0)` internally runs `getMeasurements()` first (even when `count === 0`)
+  // and performs only a read-only binary search, keeping `measurementsCache` up to date.
+  instance.getVirtualItemForOffset(0);
+  return instance.measurementsCache;
+}
+
+/// Clears `itemSizeCache` and synchronously re-measures `nodes` with scroll adjustments and sync
+/// `flushSync` notifications suppressed (safe to invoke from `useLayoutEffect`, including on WebKit).
+function remeasureMountedInInstance(instance: Virtualizer<HTMLDivElement, Element>, nodes: Iterable<Element>): void {
+  const prevThreshold = instance.options.scrollEndThreshold;
+  const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
+  const prevOnChange = instance.options.onChange;
+  instance.options.scrollEndThreshold = -1;
+  instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+  if (prevOnChange) {
+    instance.options.onChange = (inst, _sync) => prevOnChange(inst, false);
+  }
+  try {
+    instance.measure();
+    for (const node of nodes) {
+      if (!node.isConnected) continue;
+      const index = instance.indexFromElement(node);
+      if (index < 0 || index >= instance.options.count) continue;
+      const size = instance.options.measureElement(node, undefined, instance);
+      instance.resizeItem(index, size);
+    }
+    freshMeasurements(instance);
+  } finally {
+    instance.options.scrollEndThreshold = prevThreshold;
+    instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
+    instance.options.onChange = prevOnChange;
+  }
+}
+
+class StableKeyHolder {
+  private version: string | number | undefined;
+  private fn: (index: number) => string | number;
+  private read: (index: number) => string | number;
+
+  constructor(initialRead: (index: number) => string | number, initialVersion: string | number | undefined) {
+    this.read = initialRead;
+    this.version = initialVersion;
+    this.fn = (index: number) => this.read(index);
+  }
+
+  resolve(
+    read: (index: number) => string | number,
+    version: string | number | undefined,
+  ): (index: number) => string | number {
+    this.read = read;
+    if (version === undefined) return read;
+    if (this.version !== version) {
+      this.version = version;
+      this.fn = (index: number) => this.read(index);
+    }
+    return this.fn;
+  }
+}
+
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
  * Lives under `src/ui/` alongside `VirtualList.tsx` so React Compiler can optimize transcript
@@ -72,18 +134,12 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
-  const getItemKeyRef = useRef(options.getItemKey);
-  getItemKeyRef.current = options.getItemKey;
   useLayoutEffect(() => {
     fallbackRectRef.current = options.initialRect;
     onProgrammaticWriteRef.current = options.onProgrammaticWrite;
   });
-  const stableGetItemKey = useMemo(
-    () => (index: number) => getItemKeyRef.current(index),
-    // Rebuild identity only when the caller's structural key version changes (not on tail-only token streams).
-    [options.itemKeyVersion],
-  );
-  const getItemKey = options.itemKeyVersion !== undefined ? stableGetItemKey : options.getItemKey;
+  const [keyHolder] = useState(() => new StableKeyHolder(options.getItemKey, options.itemKeyVersion));
+  const getItemKey = keyHolder.resolve(options.getItemKey, options.itemKeyVersion);
   const virtualizer = useVirtualizer({
     count: options.count,
     getScrollElement: options.getScrollElement,
@@ -135,14 +191,14 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     const cache = virtualizer.itemSizeCache;
     const limit = Math.max(options.count * 2, 1024);
     if (cache.size <= limit) return;
-    const live = new Set<string | number>();
+    const live = new Set<VirtualItem["key"]>();
     for (let i = 0; i < options.count; i += 1) {
-      live.add(getItemKeyRef.current(i));
+      live.add(getItemKey(i));
     }
     for (const key of cache.keys()) {
       if (!live.has(key)) cache.delete(key);
     }
-  }, [virtualizer, options.count, options.itemKeyVersion]);
+  }, [virtualizer, options.count, getItemKey]);
 
   const latestRef = useRef(virtualizer);
   useLayoutEffect(() => {
@@ -163,29 +219,9 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       const size = instance.options.measureElement(node, undefined, instance);
       if (instance.itemSizeCache.get(instance.options.getItemKey(index)) !== size) instance.resizeItem(index, size);
     },
-    remeasureMounted: (nodes) => {
-      const instance = latestRef.current;
-      const prevThreshold = instance.options.scrollEndThreshold;
-      const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
-      instance.options.scrollEndThreshold = -1;
-      instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
-      try {
-        instance.measure();
-        for (const node of nodes) {
-          if (!node.isConnected) continue;
-          const index = instance.indexFromElement(node);
-          if (index < 0 || index >= instance.options.count) continue;
-          const size = instance.options.measureElement(node, undefined, instance);
-          instance.resizeItem(index, size);
-        }
-        instance.getMeasurements();
-      } finally {
-        instance.options.scrollEndThreshold = prevThreshold;
-        instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
-      }
-    },
+    remeasureMounted: (nodes) => remeasureMountedInInstance(latestRef.current, nodes),
     getVirtualItems: () => latestRef.current.getVirtualItems(),
-    getMeasurements: () => latestRef.current.getMeasurements(),
+    getMeasurements: () => freshMeasurements(latestRef.current),
     getTotalSize: () => latestRef.current.getTotalSize(),
     getCachedSizeCount: () => latestRef.current.itemSizeCache.size,
     getOffsetForIndex: (index, align) => latestRef.current.getOffsetForIndex(index, align),

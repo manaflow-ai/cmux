@@ -148,7 +148,7 @@ test("cold open while hidden with 0px height clears data-pending-scroll on show 
     viewportHeight = 600;
     await act(async () => {
       dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
-      for (const cb of [...resizeCallbacks]) cb();
+      for (const cb of resizeCallbacks.slice()) cb();
     });
     expect(scroller().hasAttribute("data-pending-scroll")).toBe(false);
     expect(scroller().querySelectorAll(".acpmux-row").length).toBeGreaterThan(0);
@@ -185,7 +185,7 @@ test("cold open where scrollTop clamps to 0 before spacer layout never leaves mo
     // Once spacer layout resolves and ResizeObserver fires, scroller settles at latest and mounts tail rows.
     clampToZero = false;
     await act(async () => {
-      for (const cb of [...resizeCallbacks]) cb();
+      for (const cb of resizeCallbacks.slice()) cb();
     });
     expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewportHeight);
     const mountedAtEnd = [...scroller().querySelectorAll<HTMLElement>(".acpmux-row")];
@@ -317,7 +317,7 @@ test("reader scroll cancels an armed clamp retry so later spacer resizes never t
 
     // Subsequent ResizeObserver firing must NOT teleport scrollTop back to the stale open target.
     await act(async () => {
-      for (const cb of [...resizeCallbacks]) cb();
+      for (const cb of resizeCallbacks.slice()) cb();
     });
     expect(scroller().scrollTop).toBe(300);
   } finally {

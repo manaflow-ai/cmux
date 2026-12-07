@@ -34,6 +34,7 @@ import { turnOpener } from "../conversation/bareReferences";
 import { cssTimeMs } from "../conversation/fold";
 import { installGutterSelect } from "../conversation/gutterSelect";
 import { type NewerReserve, newerReserve } from "../conversation/newerReserve";
+import { keptPrefix } from "../conversation/prefixFlatMap";
 import { endOffscreenMotion } from "../conversation/offscreenMotion";
 import { stopReadingAloud } from "../conversation/readAloud";
 import { RowFrameCache } from "../conversation/rowFrameCache";
@@ -152,6 +153,33 @@ class SizeHolder {
   }
 }
 
+/// Tracks a monotonic structural key version for `useChatVirtualizer` in O(changed suffix) via
+/// `keptPrefix`, so tail-only streamed tokens keep `getItemKey` stable while any mid-list ID swap,
+/// prepend, append, trim, or session switch bumps the version immediately.
+class RowKeyVersionTracker {
+  private sessionId: string | undefined;
+  private prevRows: readonly AcpmuxRow[] = [];
+  private version = 0;
+
+  versionOf(sessionId: string | undefined, rows: readonly AcpmuxRow[]): number {
+    const prev = this.prevRows;
+    let changed = this.sessionId !== sessionId || prev.length !== rows.length;
+    if (!changed && prev !== rows) {
+      const start = keptPrefix(prev, rows);
+      for (let i = start; i < rows.length; i += 1) {
+        if (prev[i]!.id !== rows[i]!.id) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    this.sessionId = sessionId;
+    this.prevRows = rows;
+    if (changed) this.version += 1;
+    return this.version;
+  }
+}
+
 class OlderAskBox {
   private onRetry: (byReader: boolean, up: boolean) => void = NOOP;
   readonly ask = new OlderAsk(
@@ -265,7 +293,7 @@ function createVirtualPlacedLayout(
   };
 }
 
-const EMPTY_PLACED_LAYOUT = createVirtualPlacedLayout(0, [], [], [], 0, 0, 0, 0);
+const EMPTY_PLACED_LAYOUT = createVirtualPlacedLayout(0, [], EMPTY_GAPS, EMPTY_GAPS, 0, 0, 0, 0);
 
 /// Maps TanStack Virtual's sparse/contiguous visible items to merged `{ first, last }` ranges for `drawRowFrames`.
 function rangesOfVirtualItems(items: readonly VirtualItem[]): { first: number; last: number }[] {
@@ -486,8 +514,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     earlier: number | undefined;
     promptCount: number | undefined;
     boxHeight: number;
+    rowWidth: number;
     footRoom: number;
     dragging: boolean;
+    pinTop: number;
   } | null>(null);
   const cancelResizeRestore = useCallback(() => {
     resizingUntilRef.current = 0;
@@ -709,7 +739,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const initialRect = useMemo(() => ({ width: box.width, height: box.height }), [box.width, box.height]);
 
-  const itemKeyVersion = `${sessionId ?? ""}:${rows.length}:${rows[0]?.id ?? ""}:${rows.at(-1)?.id ?? ""}:${rows.length > 1 ? (rows.at(-2)?.id ?? "") : ""}`;
+  const [rowKeyTracker] = useState(() => new RowKeyVersionTracker());
+  const itemKeyVersion = rowKeyTracker.versionOf(sessionId, rows);
 
   const virtualizer = useChatVirtualizer({
     // Keep `count: rows.length` even when `released` is true (hidden tab) so the spacer height
@@ -910,7 +941,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         registry,
       };
       // Only arm the resize settle window on a real post-open resize (never initial 0x0 -> WxH mount).
-      if (!pendingScrollRef.current && (hadPriorBox || widthChanged || lookChanged)) {
+      if (!pendingScrollRef.current && (hadPriorBox || (prev.rowWidth > 0 && widthChanged) || lookChanged)) {
         resizingUntilRef.current = performance.now() + RESIZE_SETTLE_MS;
       }
       if (released || rowWidth <= 0) {
@@ -1193,7 +1224,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       reserveDirtyRef.current = false;
       return;
     }
-    // Fast-path O(1): whole chats with no older/newer reserve skip allocating Float64Array(N) on every streamed token.
+    // Fast-path O(1): whole chats with no older/newer reserve skip allocating Float64Array(N) on every
+    // streamed token while keeping `newerStateRef.total` current for any later jump into older history.
+    const o1BareRowsHeight = Math.max(0, totalSize - contentStart - origin - paddingEnd);
     if (
       !loadsOlder &&
       !canLoadNewer &&
@@ -1202,13 +1235,24 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       reserveRoom.newer === 0
     ) {
       olderStateRef.current = undefined;
-      newerStateRef.current = undefined;
       prevReserveRowsRef.current = undefined;
       prevReserveMetaRef.current = null;
+      newerStateRef.current = newerReserve(newerStateRef.current, {
+        sessionId,
+        height: contentStart + footRoom + o1BareRowsHeight + baseBottomPadding,
+        canLoadNewer: false,
+      });
       reserveDirtyRef.current = false;
       return;
     }
-    // Fast-path O(1): tail-only streamed tokens on a long chat do not alter older/newer reserve bounds.
+    // Fast-path O(1): tail-only streamed tokens on a long chat do not alter `olderRoom` when layout
+    // width, row count, top row, and the older-reserve pin's top are unchanged; still refresh
+    // `newerStateRef.total` in O(1) as the tail grows.
+    const existingPin = olderStateRef.current?.reserve;
+    const pinIdx = existingPin && rows[existingPin.pinIndex]?.id === existingPin.pinId ? existingPin.pinIndex : -1;
+    const pinItem =
+      pinIdx >= 0 && pinIdx < virtualizer.measurementsCache.length ? virtualizer.measurementsCache[pinIdx] : undefined;
+    const pinTop = pinItem ? Math.round((pinItem.start - contentStart - origin - holdOffset) * 10) : -1;
     const meta = {
       sessionId,
       firstId: rows[0]?.id,
@@ -1218,8 +1262,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       earlier: earlier?.length,
       promptCount,
       boxHeight: box.height,
+      rowWidth,
       footRoom,
       dragging: draggingThumbRef.current,
+      pinTop,
     };
     const prevMeta = prevReserveMetaRef.current;
     if (
@@ -1227,6 +1273,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       rows.length > 2 &&
       olderStateRef.current !== undefined &&
       newerStateRef.current !== undefined &&
+      pinTop >= 0 &&
       prevMeta !== null &&
       prevMeta.sessionId === meta.sessionId &&
       prevMeta.firstId === meta.firstId &&
@@ -1236,9 +1283,16 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       prevMeta.earlier === meta.earlier &&
       prevMeta.promptCount === meta.promptCount &&
       prevMeta.boxHeight === meta.boxHeight &&
+      prevMeta.rowWidth === meta.rowWidth &&
       prevMeta.footRoom === meta.footRoom &&
-      prevMeta.dragging === meta.dragging
+      prevMeta.dragging === meta.dragging &&
+      prevMeta.pinTop === meta.pinTop
     ) {
+      newerStateRef.current = newerReserve(newerStateRef.current, {
+        sessionId,
+        height: contentStart + Math.max(olderStateRef.current.room, footRoom) + o1BareRowsHeight + baseBottomPadding,
+        canLoadNewer: false,
+      });
       reserveDirtyRef.current = false;
       return;
     }
@@ -1312,6 +1366,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     estimate.heights,
     estimateGaps,
     contentStart,
+    origin,
+    holdOffset,
+    totalSize,
+    paddingEnd,
+    rowWidth,
     baseBottomPadding,
     reserveRoom.session,
     reserveRoom.older,
@@ -1338,6 +1397,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
     positionedSessionRef.current = sessionId;
     pendingScrollRef.current = false;
+    cancelResizeRestore();
     if (el.clientWidth > 0 && el.clientHeight > 0) {
       lastClientSizeRef.current = { w: el.clientWidth, h: el.clientHeight };
     }
@@ -1423,6 +1483,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     virtualApi,
     writeProgrammaticScrollTop,
     clearClampRetry,
+    cancelResizeRestore,
     onFollowingChange,
     scheduleVisibleReport,
     checkOlder,
