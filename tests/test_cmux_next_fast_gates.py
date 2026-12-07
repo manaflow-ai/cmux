@@ -566,28 +566,56 @@ class WorkflowShape(unittest.TestCase):
         """cmux#75859, 2026-12-07: the landing dispatch (run 47730963766, 01:44Z) waited 16 min for a runner, and at
         02:01Z pr router's callee for the same head took the group fast-gates-75859 and cancelled it ("a higher
         priority waiting request"). GitHub delivered that push's pull_request event 16 min late (02:00:36Z), and on
-        the land tier that run skips the gates, so the merge lost its only verdict. A dispatch keys a group of its
-        own: a newer dispatch still replaces it, and pull request events still replace each other."""
+        the land tier that run skips the gates, so the merge lost its only verdict. A pull request run that skips
+        the gates keys a group of its own. A dispatch and a pull request run that gates still share one group, so
+        two verdicts for one head never post at once (the post job has no freshness check)."""
         sys.path.insert(0, str(ROOT / "tests"))
+        import itertools  # noqa: PLC0415
+
         import cmux_next_expr  # noqa: PLC0415
 
-        group = workflow()["concurrency"]["group"]
+        doc = workflow()
+        group, resolve_if = doc["concurrency"]["group"], doc["jobs"]["resolve"]["if"]
 
-        def dispatch(pr: str) -> str:
-            return cmux_next_expr.evaluate(group, {"github.event_name": "workflow_dispatch", "inputs.pr": pr})
+        def dispatch(pr: str, run_id: str) -> str:
+            return cmux_next_expr.evaluate(group, {"github.event_name": "workflow_dispatch", "inputs.pr": pr,
+                                                   "github.run_id": run_id})
 
-        def pull_request(action: str, sha: str = "a" * 40) -> str:
-            return cmux_next_expr.evaluate(group, {
-                "github.event_name": "pull_request", "github.event.action": action,
-                "github.event.pull_request.number": 75859, "github.event.pull_request.base.ref": "feat-cmux-next",
-                "github.event.pull_request.head.sha": sha, "github.event.pull_request.labels.*.name": []})
+        def pull_request(action: str = "synchronize", run_id: str = "9", **extra) -> dict:
+            return {"github.event_name": "pull_request", "github.event.action": action, "github.run_id": run_id,
+                    "github.repository": "manaflow-ai/cmux",
+                    "github.event.pull_request.number": 75859, "github.event.pull_request.base.ref": "feat-cmux-next",
+                    "github.event.pull_request.head.repo.full_name": "manaflow-ai/cmux",
+                    "github.event.pull_request.head.sha": "a" * 40, "github.event.pull_request.draft": False,
+                    "github.event.pull_request.labels.*.name": [], **extra}
 
-        self.assertEqual(dispatch("75859"), dispatch("75859"), "a newer dispatch replaces the older one")
-        self.assertNotEqual(dispatch("75859"), dispatch("75860"))
-        self.assertEqual(pull_request("synchronize"), pull_request("synchronize", "b" * 40),
-                         "a newer push replaces the older push's run")
-        for action in ("synchronize", "opened", "reopened", "edited"):
-            self.assertNotEqual(pull_request(action), dispatch("75859"), action)
+        self.assertEqual(dispatch("75859", "1"), "fast-gates-75859")
+        self.assertEqual(dispatch("75859", "1"), dispatch("75859", "2"), "a newer dispatch replaces the older one")
+        self.assertNotEqual(dispatch("75859", "1"), dispatch("75860", "1"))
+        # The land tier's run (cmux#75859's): it skips the gates, so it cannot cancel the dispatch.
+        land_tier = pull_request(**{"github.event.pull_request.labels.*.name": ["ready-to-land"]})
+        self.assertFalse(cmux_next_expr.evaluate(resolve_if, land_tier))
+        self.assertNotEqual(cmux_next_expr.evaluate(group, land_tier), dispatch("75859", "1"))
+        # A run that gates (the land tier off): it and the dispatch replace each other, as before.
+        gating = pull_request(**{"vars.CI_LAND_TIER": "0"})
+        self.assertTrue(cmux_next_expr.evaluate(resolve_if, gating))
+        self.assertEqual(cmux_next_expr.evaluate(group, gating), dispatch("75859", "1"))
+        self.assertEqual(cmux_next_expr.evaluate(group, gating),
+                         cmux_next_expr.evaluate(group, {**gating, "github.run_id": "10",
+                                                         "github.event.pull_request.head.sha": "b" * 40}),
+                         "a newer push replaces the older push's gating run")
+        # The group's skip test is resolve's own `if`, on every pull request a push opens or updates.
+        for action, labels, draft, base, fork, land_tier_var, per_pr, one_shot, cheap in itertools.product(
+                ("synchronize", "opened", "reopened"), ([], ["full-ci"], ["ready-to-land"], ["full-ci", "ready-to-land"]),
+                (False, True), ("feat-cmux-next", "main"), (False, True), ("", "0"), ("", "1"), ("", "0"), ("", "0")):
+            context = pull_request(action, **{
+                "github.event.pull_request.labels.*.name": labels, "github.event.pull_request.draft": draft,
+                "github.event.pull_request.base.ref": base,
+                "github.event.pull_request.head.repo.full_name": "someone/cmux" if fork else "manaflow-ai/cmux",
+                "vars.CI_LAND_TIER": land_tier_var, "vars.CI_LAND_FULL_PER_PR": per_pr,
+                "vars.CI_FULL_CI_ONE_SHOT": one_shot, "vars.CI_DRAFT_CHEAP_TIER": cheap})
+            gates = bool(cmux_next_expr.evaluate(resolve_if, context))
+            self.assertEqual("-nogates-" not in cmux_next_expr.evaluate(group, context), gates, context)
 
     def test_permissions_are_minimal(self):
         doc = workflow()

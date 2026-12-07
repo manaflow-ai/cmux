@@ -72,10 +72,11 @@ permissions:
   contents: read
 
 concurrency:
-  # A dispatch (the landing verdict: the head merged with the tip) keys a group of its own: pr router's callee for
-  # the same head cancelled it in the shared group (cmux#75859, run 47730963766: the push's pull_request event came
-  # 16 min late, and on the land tier that run skips the gates). A newer dispatch still replaces an older one.
-  group: fast-gates-${{ github.event.pull_request.number || inputs.pr }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}${{ github.event_name == 'workflow_dispatch' && '-dispatch' || '' }}
+  # A pull request run that skips the gates (resolve's `if`: the land tier, a draft) posts nothing, so it keys a
+  # group of its own and never cancels a run that gates: as pr router's callee in the shared group it cancelled the
+  # landing dispatch (cmux#75859, run 47730963766: the push's pull_request event came 16 min late). A dispatch and a
+  # pull request run that gates still share the group, so two verdicts for one head never post at once.
+  group: fast-gates-${{ github.event.pull_request.number || inputs.pr }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}${{ github.event_name == 'pull_request' && !(!github.event.pull_request.draft && ((contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))) && format('-nogates-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
