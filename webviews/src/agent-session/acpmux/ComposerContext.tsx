@@ -1907,7 +1907,8 @@ function LocationPicker({
   const pathQuery = query.trim();
   const pathPrefix = allowHomePath ? /^(?:\/|~\/)/ : /^\//;
   const typedPath = allowPath && pathPrefix.test(pathQuery) ? pathQuery : undefined;
-  const needsAbsolutePath = allowPath && !allowHomePath && (pathQuery === "~" || pathQuery.startsWith("~/"));
+  const absolutePathOnly = allowPath && !allowHomePath;
+  const homeRelativeQuery = pathQuery === "~" || pathQuery.startsWith("~/");
   const suggestions = shown.map((option) => option.id);
   if (typedPath && !suggestions.includes(typedPath)) suggestions.push(typedPath);
   return (
@@ -1962,7 +1963,7 @@ function LocationPicker({
               ? t("composer.addFolderSearch")
               : t(allowPath ? CONTEXT_LABELS.folderSearch : "composer.environmentSearch")
           }
-          empty={needsAbsolutePath ? t("composer.sshFolderAbsolutePath") : undefined}
+          empty={absolutePathOnly ? (homeRelativeQuery ? t("composer.sshFolderAbsolutePath") : null) : undefined}
           inputClassName="acpmux-location-search block h-8 w-full min-w-60 appearance-none border-0 bg-transparent px-2 font-[inherit] text-fg outline-none placeholder:text-muted"
           listClassName="acpmux-location-folders m-0 list-none border-t-[0.5px] border-edge p-0 pt-1 [&:not([hidden])]:mt-1"
           itemClassName="acpmux-menu-item rounded-lg data-[highlighted]:bg-hover"
