@@ -22,7 +22,7 @@ struct ChiefViewsAgentsCountTests {
 
     /// Terminal agents in the session, whatever its size: the rows the page shows do not grow with the workspaces.
     static let agents = 20
-    static let lanes = 6
+    static let laneCount = 6
     static let tabsPerWorkspace = 2
 
     /// `workspaces` workspaces of one pane of two terminals on `daemon`; the first terminal of ``agents`` workspaces,
@@ -65,7 +65,7 @@ struct ChiefViewsAgentsCountTests {
 
     private static func lanes() -> AgentLaneStore {
         let store = AgentLaneStore()
-        store.lanes = Dictionary(uniqueKeysWithValues: (0..<lanes).map { ("lane-\($0)", lane("lane-\($0)", state: .working)) })
+        store.lanes = Dictionary(uniqueKeysWithValues: (0..<laneCount).map { ("lane-\($0)", lane("lane-\($0)", state: .working)) })
         return store
     }
 
@@ -100,11 +100,11 @@ struct ChiefViewsAgentsCountTests {
         ObservationWork.$current.withValue(work) { feed.start { events.replies.append($0) } }
         defer { feed.stop() }
         try #require(await Self.until {
-            work.byStep["ChiefViewsAgentsFeed.workspaces"] == workspaces && work.byStep["ChiefViewsAgentsFeed.lanes"] == Self.lanes
-        }, "fixture: the feed never read \(workspaces) workspaces and \(Self.lanes) lanes: \(work.byStep)")
+            work.byStep["ChiefViewsAgentsFeed.workspaces"] == workspaces && work.byStep["ChiefViewsAgentsFeed.lanes"] == Self.laneCount
+        }, "fixture: the feed never read \(workspaces) workspaces and \(Self.laneCount) lanes: \(work.byStep)")
         #expect(events.replies.isEmpty, "the first rows are the page's own read, not an event")
         let full = { ChiefViewsPageProvider.reply(ChiefViewsAgent.current(lanes: lanes, workspaces: pairs, machineName: { _ in nil })) }
-        let oldRead = workspaces * Self.tabsPerWorkspace + Self.lanes
+        let oldRead = workspaces * Self.tabsPerWorkspace + Self.laneCount
 
         // 1. A terminal agent in the middle of the session waits on the person.
         let middle = models[Self.agentWorkspaces(workspaces)[Self.agents / 2]]
@@ -139,7 +139,7 @@ struct ChiefViewsAgentsCountTests {
         print("chief views, \(workspaces) workspaces, one lane waits: lanes mapped \(steps["ObservedItems.map"] ?? 0), lane keys read \(steps["ChiefViewsAgentsFeed.laneKeys"] ?? 0), workspaces looked at \(steps["ChiefViewsAgentsFeed.workspace"] ?? 0) (the old read: \(oldRead))")
         #expect(steps["ObservedItems.map"] == 1, "one lane's change mapped \(steps["ObservedItems.map"] ?? 0) items: \(steps)")
         #expect(steps["ChiefViewsAgentsFeed.lane"] == 1 && steps["ChiefViewsAgentsFeed.lanes"] == nil, "\(steps)")
-        #expect((steps["ChiefViewsAgentsFeed.laneKeys"] ?? 0) <= Self.lanes, "\(steps)")
+        #expect((steps["ChiefViewsAgentsFeed.laneKeys"] ?? 0) <= Self.laneCount, "\(steps)")
         #expect(steps["ChiefViewsAgentsFeed.workspace"] == nil && steps["ObservedItems.list"] == nil, "a lane's change read workspaces: \(steps)")
         #expect(events.replies.last == full())
 
