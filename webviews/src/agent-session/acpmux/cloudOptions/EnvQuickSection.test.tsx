@@ -7,7 +7,7 @@ import { UiProvider } from "../../../ui/UiProvider";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { translate } from "../i18n";
 import { EnvQuickSection } from "./EnvQuickSection";
-import { quickEnvironment, readQuickPaste, withPasted } from "./envQuick";
+import { buildQuickPastePatch, quickEnvironment, readQuickPaste, withPasted } from "./envQuick";
 import type { CloudOptionsState } from "./types";
 
 let dom: JSDOM | undefined;
@@ -85,8 +85,24 @@ function host(environments: CloudEnvironment[], { refuse }: { refuse?: string } 
     if (method === "cloud.environment.update") {
       if (refuse) throw Object.assign(new Error(refuse), { code: refuse });
       const id = params.id as string;
-      const patch = params.patch as { env_vars: CloudEnvironment["env_vars"] };
-      const next = { ...store.get(id)!, env_vars: patch.env_vars };
+      const patch = params.patch as {
+        env_vars?: CloudEnvironment["env_vars"];
+        set_secrets?: { name: string; value?: string; hosts?: string[] }[];
+        remove_secrets?: string[];
+      };
+      const prev = store.get(id)!;
+      const removed = new Set(patch.remove_secrets ?? []);
+      const secrets = prev.secrets.filter((s) => !removed.has(s.name));
+      for (const added of patch.set_secrets ?? []) {
+        if (!secrets.some((s) => s.name === added.name)) {
+          secrets.push({
+            name: added.name,
+            updated_at: "2026-12-07T00:00:00Z",
+            ...(added.hosts ? { hosts: added.hosts } : {}),
+          });
+        }
+      }
+      const next = { ...prev, env_vars: patch.env_vars ?? prev.env_vars, secrets };
       store.set(id, next);
       return next;
     }
@@ -99,13 +115,20 @@ async function render(
   call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
   value: CloudOptionsState = {},
   opened: (string | undefined)[] = [],
+  options: { cwd?: string; onChange?: (patch: Partial<CloudOptionsState>) => void } = {},
 ) {
   const container = installDom();
   await act(async () => {
     root = createRoot(container);
     root.render(
       <UiProvider container={container}>
-        <EnvQuickSection value={value} onChange={() => undefined} call={call} onOpenSetup={(id) => opened.push(id)} />
+        <EnvQuickSection
+          value={value}
+          onChange={options.onChange ?? (() => undefined)}
+          cwd={options.cwd}
+          call={call}
+          onOpenSetup={(id) => opened.push(id)}
+        />
       </UiProvider>,
     );
   });
@@ -130,10 +153,14 @@ const field = (container: HTMLElement) => container.querySelector<HTMLInputEleme
 const rowNames = (container: HTMLElement) =>
   [...container.querySelectorAll("[data-envq-row]")].map((row) => row.getAttribute("data-envq-row"));
 
-test("the panel shows the start's environment: its pick, else the team's Default, else the personal one", () => {
+test("the panel shows the start's environment: its pick, else the folder's match, else the team's Default, else the personal one", () => {
   expect(quickEnvironment([personal, team, other], undefined)?.id).toBe("env_team");
   expect(quickEnvironment([personal, other], "auto")?.id).toBe("env_personal");
   expect(quickEnvironment([personal, team, other], "env_other")?.id).toBe("env_other");
+  // A selected folder matches a Cloud environment of the same name when Auto is active.
+  expect(quickEnvironment([personal, team, other], undefined, "/Users/dev/api")?.id).toBe("env_other");
+  // An explicit pick still wins over folder matching.
+  expect(quickEnvironment([personal, team, other], "env_team", "/Users/dev/api")?.id).toBe("env_team");
   // A pick the account no longer has falls back to the Default, as the start does.
   expect(quickEnvironment([personal], "env_gone")?.id).toBe("env_personal");
   expect(quickEnvironment([], undefined)).toBeUndefined();
@@ -148,6 +175,7 @@ test("a paste sorts plain variables from key-shaped and invalid names, and repla
       { name: "NODE_ENV", value: "production" },
       { name: "DATABASE_URL", value: "postgres://new" },
     ],
+    secretPairs: [{ name: "OPENAI_API_KEY", value: "sk-1" }],
     secret: ["OPENAI_API_KEY"],
     invalid: ["BAD.NAME"],
   });
@@ -156,6 +184,11 @@ test("a paste sorts plain variables from key-shaped and invalid names, and repla
     { name: "DATABASE_URL", value: "postgres://new" },
     { name: "NODE_ENV", value: "production" },
   ]);
+  const routed = environment({ secret_routes: true });
+  expect(buildQuickPastePatch(routed, readQuickPaste("OPENAI_API_KEY=sk-1\nCUSTOM_SECRET=xyz\n")!)).toEqual({
+    patch: { set_secrets: [{ name: "OPENAI_API_KEY", value: "sk-1", hosts: ["api.openai.com"] }] },
+    heldSecrets: ["CUSTOM_SECRET"],
+  });
 });
 
 test("values are masked until shown, and a Vault label says where they live", async () => {
@@ -200,13 +233,53 @@ test("a pasted .env saves its plain variables to the environment at once and lis
   expect(field(container).value).toBe("");
 });
 
-test("a key-shaped name is never saved as a plain variable: the panel says to make it a secret", async () => {
+test("a key-shaped name saves directly as a secret (write-only); unknown-host secrets on routed environments point to Projects & Setup", async () => {
   const { calls, call } = host([personal]);
   const container = await render(call);
   await paste(field(container), "GITHUB_TOKEN=ghp_1\n");
-  expect(calls.some((c) => c.method === "cloud.environment.update")).toBe(false);
-  expect(container.querySelector("[data-envq-status='secret']")?.textContent).toContain("GITHUB_TOKEN");
+  expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
+    { id: "env_personal", patch: { set_secrets: [{ name: "GITHUB_TOKEN", value: "ghp_1" }] } },
+  ]);
+  expect(container.querySelector("[data-envq-secret='GITHUB_TOKEN']")).not.toBeNull();
   expect(container.textContent).not.toContain("ghp_1");
+});
+
+test("on a host-routed environment, unknown-host secrets stay out of the save and point to Projects & Setup", async () => {
+  const routed = environment({ secret_routes: true });
+  const { calls, call } = host([routed]);
+  const container = await render(call);
+  await paste(field(container), "CUSTOM_API_KEY=secret_1\n");
+  expect(calls.some((c) => c.method === "cloud.environment.update")).toBe(false);
+  expect(container.querySelector("[data-envq-status='secret']")?.textContent).toContain("CUSTOM_API_KEY");
+  expect(container.textContent).not.toContain("secret_1");
+});
+
+test("targets a folder-matching Cloud environment and selects it on save", async () => {
+  const hq = environment({ id: "env_hq", name: "cmuxterm-hq", is_default: false, env_vars: [] });
+  const { calls, call } = host([personal, hq]);
+  const changes: Partial<CloudOptionsState>[] = [];
+  const container = await render(call, {}, [], {
+    cwd: "/Users/cmux/manaflow/cmuxterm-hq",
+    onChange: (patch) => changes.push(patch),
+  });
+  expect(container.querySelector("[data-envq-environment='env_hq']")).not.toBeNull();
+  await paste(field(container), "APP_ENV=staging\n");
+  expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
+    { id: "env_hq", patch: { env_vars: [{ name: "APP_ENV", value: "staging" }] } },
+  ]);
+  expect(changes).toEqual([{ environment: "env_hq" }]);
+});
+
+test("removing a secret sends remove_secrets and updates the list", async () => {
+  const withSecret = environment({ secrets: [{ name: "STRIPE_KEY", updated_at: "2026-12-01T00:00:00Z" }] });
+  const { calls, call } = host([withSecret]);
+  const container = await render(call);
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-envq-remove-secret='STRIPE_KEY']")!.click());
+  await settleReact();
+  expect(calls.filter((c) => c.method === "cloud.environment.update").map((c) => c.params)).toEqual([
+    { id: "env_personal", patch: { remove_secrets: ["STRIPE_KEY"] } },
+  ]);
+  expect(container.querySelector("[data-envq-secret='STRIPE_KEY']")).toBeNull();
 });
 
 test("typing KEY=value and Return saves it; Return on anything else says what to type", async () => {

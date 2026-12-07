@@ -3,12 +3,19 @@
 // once, as the person's own key press (AgentPaneModel's `cloud.environment` gesture gate). Open Projects & Setup
 // opens Settings on the same environment for everything else (secrets, setup script, network).
 import { useEffect, useId, useState } from "react";
-import type { CloudEnvironment, EnvironmentVariable } from "../../../pages/cloud/environmentModel";
+import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/environmentModel";
 import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
-import { MASKED_VALUE, quickEnvironment, readQuickPaste, withPasted } from "./envQuick";
+import {
+  buildQuickPastePatch,
+  MASKED_VALUE,
+  matchingFolderEnvironment,
+  quickEnvironment,
+  readQuickPaste,
+} from "./envQuick";
+import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
 import type { CloudOptionsSectionProps } from "./types";
 import "./envQuickSection.css";
 
@@ -27,13 +34,39 @@ type Status =
 type Listing = { state: "loading" } | { state: "failed" } | { state: "ready"; environments: CloudEnvironment[] };
 
 export type EnvQuickSectionProps = CloudOptionsSectionProps & {
+  /// The selected local folder (used to target a matching Cloud environment on Auto).
+  cwd?: string;
   /// The host call; the app's by default.
   call?: Call;
   /// Opens Settings > Projects & Setup on the environment shown (its id; none: the page's own pick).
   onOpenSetup?: (environmentId: string | undefined) => void;
 };
 
-export function EnvQuickSection({ value, disabled, call = postNative, onOpenSetup }: EnvQuickSectionProps) {
+function applyPatchFallback(environment: CloudEnvironment, patch: EnvironmentPatch): CloudEnvironment {
+  const envVars = patch.env_vars ?? environment.env_vars;
+  const removed = new Set(patch.remove_secrets ?? []);
+  const secrets = environment.secrets.filter((secret) => !removed.has(secret.name));
+  for (const added of patch.set_secrets ?? []) {
+    if (!secrets.some((secret) => secret.name === added.name)) {
+      secrets.push({
+        name: added.name,
+        updated_at: new Date().toISOString(),
+        ...(added.hosts ? { hosts: added.hosts } : {}),
+        ...(added.header ? { header: added.header } : {}),
+      });
+    }
+  }
+  return { ...environment, env_vars: envVars, secrets };
+}
+
+export function EnvQuickSection({
+  value,
+  onChange,
+  disabled,
+  cwd,
+  call = postNative,
+  onOpenSetup,
+}: EnvQuickSectionProps) {
   const t = useT();
   const fieldId = useId();
   const [listing, setListing] = useState<Listing>({ state: "loading" });
@@ -53,24 +86,28 @@ export function EnvQuickSection({ value, disabled, call = postNative, onOpenSetu
   }, [call]);
 
   const environments = listing.state === "ready" ? listing.environments : [];
-  const environment = quickEnvironment(environments, value.environment);
+  const matchedFolder = matchingFolderEnvironment(environments, cwd);
+  const environment = quickEnvironment(environments, value.environment, cwd);
   const saving = status.kind === "saving";
   const readOnly = disabled || !environment;
 
-  const save = async (next: EnvironmentVariable[]) => {
+  const save = async (patch: EnvironmentPatch) => {
     if (!environment) return;
     setStatus({ kind: "saving" });
     try {
       const reply = (await call("cloud.environment.update", {
         id: environment.id,
-        patch: { env_vars: next },
+        patch,
       })) as CloudEnvironment | undefined;
-      const saved = reply && Array.isArray(reply.env_vars) ? reply : { ...environment, env_vars: next };
+      const saved = reply && Array.isArray(reply.env_vars) ? reply : applyPatchFallback(environment, patch);
       setListing((now) =>
         now.state === "ready"
           ? { state: "ready", environments: now.environments.map((row) => (row.id === saved.id ? saved : row)) }
           : now,
       );
+      if ((!value.environment || value.environment === AUTO_ENVIRONMENT) && matchedFolder?.id === environment.id) {
+        onChange({ environment: environment.id });
+      }
       setStatus({ kind: "saved" });
       return true;
     } catch (error) {
@@ -84,15 +121,21 @@ export function EnvQuickSection({ value, disabled, call = postNative, onOpenSetu
   const add = (text: string): boolean => {
     const paste = readQuickPaste(text);
     if (!paste || !environment) return false;
-    setHeld({ secret: paste.secret, invalid: paste.invalid });
-    if (paste.set.length) void save(withPasted(environment.env_vars, paste.set));
+    const { patch, heldSecrets } = buildQuickPastePatch(environment, paste);
+    setHeld({ secret: heldSecrets, invalid: paste.invalid });
+    if (Object.keys(patch).length > 0) void save(patch);
     else setStatus({ kind: "idle" });
     return true;
   };
 
   const remove = (name: string) => {
     if (!environment) return;
-    void save(environment.env_vars.filter((variable) => variable.name !== name));
+    void save({ env_vars: environment.env_vars.filter((variable) => variable.name !== name) });
+  };
+
+  const removeSecret = (name: string) => {
+    if (!environment) return;
+    void save({ remove_secrets: [name] });
   };
 
   const toggleShown = (name: string) =>
@@ -180,6 +223,20 @@ export function EnvQuickSection({ value, disabled, call = postNative, onOpenSetu
             <li className="cloud-options-envq-row" key={`secret:${secret.name}`} data-envq-secret={secret.name}>
               <span className="cloud-options-envq-key">{secret.name}</span>
               <span className="cloud-options-envq-tag">{t("cloudOptions.env.secret")}</span>
+              {!readOnly && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon
+                  className="cloud-options-envq-action"
+                  aria-label={t("cloudOptions.envQuick.remove", { name: secret.name })}
+                  data-envq-remove-secret={secret.name}
+                  disabled={saving}
+                  onClick={() => removeSecret(secret.name)}
+                >
+                  <Icon name="action.close" size={12} />
+                </Button>
+              )}
             </li>
           ))}
           {environment.env_vars.length === 0 && environment.secrets.length === 0 && (

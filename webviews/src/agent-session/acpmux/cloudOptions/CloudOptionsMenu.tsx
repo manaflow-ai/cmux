@@ -54,6 +54,7 @@ export function CloudOptionsMenu({
   value,
   onChange,
   disabled = false,
+  cwd,
   call = postNative,
 }: CloudOptionsPick & { disabled?: boolean; cwd?: string; call?: Call }) {
   const t = useT();
@@ -213,6 +214,7 @@ export function CloudOptionsMenu({
           >
             <EnvQuickSection
               {...section}
+              cwd={cwd}
               call={call}
               onOpenSetup={(environment) => openSettings("projects", environment)}
             />
