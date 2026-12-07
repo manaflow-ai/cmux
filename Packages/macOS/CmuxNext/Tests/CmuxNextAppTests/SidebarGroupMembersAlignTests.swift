@@ -68,12 +68,11 @@ import Testing
             let looseText = list.convert(loose.title.frame, from: loose).minX
             #expect(memberText == looseText, "\(id.rawValue): title starts at \(memberText), ungrouped at \(looseText)")
         }
-        // The header bar starts at its members' rail, just left of the rows (Lawrence 2026-10-23), its name on their text
-        // column, and keeps `groupEdgePadding` from the list's edge (Lawrence 2026-10-25, b5400e7e342f4: "groups headers and
-        // rails need more left padding"), as the rail does (`SidebarGroupLineLayoutTests`).
+        // The header bar starts on its members' pill edge, the ungrouped rows' too (Lawrence 2026-12-06), its name on
+        // their text column; its rail sits inside that edge (`SidebarGroupLineLayoutTests`).
         let header = try #require(list.rowViews[.group(Self.group)] as? GroupHeaderRowView)
-        #expect(header.frame.minX == max(loose.frame.minX - SidebarStyle.groupRailReach, SidebarStyle.groupEdgePadding),
-                "header starts at \(header.frame.minX), rows at \(loose.frame.minX)")
+        #expect(header.frame.minX == loose.frame.minX && header.frame.maxX == loose.frame.maxX,
+                "header spans \(header.frame.minX)...\(header.frame.maxX), rows \(loose.frame.minX)...\(loose.frame.maxX)")
     }
 
     /// Lawrence 2026-12-06, a selected member's pill about 10 pt right of its "Priority" header's bar: "76203 is not
@@ -116,26 +115,30 @@ import Testing
         }
     }
 
-    /// The members' line stays (the group's mark) but sits in the inset left of the rows: it never pushes them in
-    /// and no row's fill covers it.
-    @Test func theMembersLineRunsBesideTheRowsNotUnderAnIndent() throws {
+    /// The members' line stays (the group's mark) and sits inside the pill edge its rows share with their header: it
+    /// never pushes them in, and it draws over their fills, so no row's fill covers it.
+    @Test func theMembersLineRunsInsideTheRowsEdgeOverTheirFills() throws {
         let (sidebar, window) = Self.sidebar(selected: Self.leadID)
         defer { window.close() }
         let list = sidebar.list
         let lines = SidebarGroupLine.lines(list.displayed.rows, colors: list.groups) { list.frame(for: $0) }
         let line = try #require(lines.first { $0.group == Self.group }, "the open group has no members' line")
         #expect(line.frame.minX >= 0, "the line \(line.frame) runs off the list")
+        let shownView = try #require(list.subviews.first { $0 is GroupLineView && $0.frame.minX == line.frame.minX })
         for id in [Self.leadID, Self.otherID] {
             let member = try Self.row(sidebar, id)
-            #expect(line.frame.maxX <= member.frame.minX, "the line \(line.frame) runs under \(id.rawValue)'s row \(member.frame)")
+            #expect(line.frame.minX == member.frame.minX + SidebarStyle.groupRailOffset(), "the line \(line.frame) left \(id.rawValue)'s edge \(member.frame)")
+            let order = list.subviews
+            #expect(try #require(order.firstIndex { $0 === member }) < #require(order.firstIndex { $0 === shownView }),
+                    "\(id.rawValue)'s fill covers the line")
         }
         if let shown = list.groupLineViews.shown[Self.group] {
             #expect(shown.frame.minX == line.frame.minX, "the drawn line \(shown.frame) is not where its rows put it \(line.frame)")
         }
     }
 
-    /// Lifting the group keeps the line beside its rows on the card: the card reaches over the line, so neither
-    /// the line nor the rows move sideways and no member's fill covers the line.
+    /// Lifting the group keeps the line on its rows on the card: neither the line nor the rows move sideways and no
+    /// member's fill covers the line.
     @Test func aLiftedGroupKeepsItsLineBesideItsRows() throws {
         let (sidebar, window) = Self.sidebar(selected: Self.leadID)
         defer { window.close() }
@@ -149,8 +152,8 @@ import Testing
             if let landing = list.landing { list.finishLand(landing, then: nil) }
         }
         let lift = try #require(list.subviews.first { $0 is DragLiftView })
-        #expect(lift.frame.minX == line.frame.minX - SidebarStyle.groupRailInset,
-                "the card starts at its header's edge \(lift.frame.minX), the line \(SidebarStyle.groupRailInset) pt in at \(line.frame.minX)")
+        #expect(lift.frame.minX == line.frame.minX - SidebarStyle.groupRailOffset(),
+                "the card starts at its header's edge \(lift.frame.minX), the line \(SidebarStyle.groupRailOffset()) pt in at \(line.frame.minX)")
         let block = try #require(Self.descendant(of: lift) { $0 is SidebarLiftBlockView })
         let members = block.subviews.compactMap { $0 as? WorkspaceRowView }
         let lines = block.subviews.filter { !($0 is SidebarRowView) }
@@ -158,7 +161,9 @@ import Testing
         for drawn in lines {
             #expect(drawn.frame.minX >= 0, "the card clips the line at \(drawn.frame)")
             for member in members {
-                #expect(drawn.frame.maxX <= member.frame.minX, "on the card the line \(drawn.frame) runs under \(member.frame)")
+                let order = block.subviews
+                #expect(try #require(order.firstIndex { $0 === member }) < #require(order.firstIndex { $0 === drawn }),
+                        "on the card \(member.frame)'s fill covers the line \(drawn.frame)")
             }
         }
     }

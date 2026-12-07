@@ -16,6 +16,10 @@ final class SidebarGroupLineViews {
     typealias LineMotion = (changes: () -> Void, leaving: [NSView], springs: [(NSView, NSRect)], fades: [(NSView, CGFloat)])
 
     private var views: [GroupID: GroupLineView] = [:]
+    /// The list view every rail goes under (``place(_:in:_:)``): the stuck header's veil, above every row.
+    private weak var ceiling: NSView?
+
+    init(ceiling: NSView? = nil) { self.ceiling = ceiling }
     /// The lines the last `update` showed (a group's fold moves them without a pass over every row).
     private(set) var lines: [SidebarGroupLine] = []
     /// Lines of closed or gone groups while they shrink and fade out.
@@ -45,7 +49,7 @@ final class SidebarGroupLineViews {
             let view = views[line.group] ?? {
                 let view = GroupLineView()
                 view.isBlock = line.isBlock
-                Self.place(view, in: list, decorations)
+                place(view, in: list, decorations)
                 views[line.group] = view
                 Motion.withoutAnimation {
                     view.frame = animated ? starts[line.group] ?? Self.top(of: line.frame) : line.frame
@@ -57,7 +61,7 @@ final class SidebarGroupLineViews {
             }()
             if view.isBlock != line.isBlock {
                 view.isBlock = line.isBlock
-                Self.place(view, in: list, decorations)
+                place(view, in: list, decorations)
             }
             view.rail = line.localRail
             view.color = line.color
@@ -109,7 +113,7 @@ final class SidebarGroupLineViews {
             self.lines.insert(line, at: self.lines.firstIndex { $0.frame.minY > line.frame.minY } ?? self.lines.count) // list order
             let view = GroupLineView()
             view.isBlock = line.isBlock
-            Self.place(view, in: list, decorations)
+            place(view, in: list, decorations)
             views[line.group] = view
             Motion.withoutAnimation {
                 view.frame = line.frame
@@ -142,10 +146,16 @@ final class SidebarGroupLineViews {
         views.values.forEach { $0.clearFoldClip() } // an open's clip (`clipFold`) ends with the last move
     }
 
-    /// A rail sits among the rows, left of their fills. A block goes under every row, below `decorations` (the list's
-    /// lowest view), so the rows' own hover, selection and drop fills draw over it.
-    private static func place(_ view: GroupLineView, in list: NSView, _ decorations: NSView) {
-        list.addSubview(view, positioned: view.isBlock ? .below : .above, relativeTo: decorations)
+    /// A rail runs inside its members' pill edge (`SidebarStyle.groupRailOffset`), so it sits over the rows' fills: under
+    /// ``ceiling`` (the stuck header's veil), which every row view sits under, since a row always goes in right above
+    /// `decorations` (cx-q5jw: no hover or selection fill covers the rail). A block goes under every row, below
+    /// `decorations` (the list's lowest view), so the rows' own hover, selection and drop fills draw over it.
+    private func place(_ view: GroupLineView, in list: NSView, _ decorations: NSView) {
+        if !view.isBlock, let ceiling, ceiling.superview === list {
+            list.addSubview(view, positioned: .below, relativeTo: ceiling)
+        } else {
+            list.addSubview(view, positioned: view.isBlock ? .below : .above, relativeTo: decorations)
+        }
     }
 
     /// A line's zero-height start: its top edge, under the header bar.
