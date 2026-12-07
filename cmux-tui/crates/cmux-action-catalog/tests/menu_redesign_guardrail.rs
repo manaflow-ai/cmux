@@ -41,7 +41,9 @@ fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
         ("pane", 7),
         ("cloudMachine", 11),
         ("agentChat", 4),
-        ("sidebarSection", 6),
+        // sidebarSection: six everyday rows plus Customize Sidebar…, the one row its layout
+        // tweaks became (Wave 0, Cut 4).
+        ("sidebarSection", 7),
         ("terminalSelection", 8),
         ("workspaceGroup", 11),
         ("sidebarBackground", 6),
@@ -218,6 +220,7 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
         "sidebar.section.hide",
         "sidebar.section.closeWorkspaces",
         "sidebar.section.remove",
+        "sidebar.customize",
     ] {
         assert!(section.contains(&kept), "sidebarSection missing {kept}");
     }
