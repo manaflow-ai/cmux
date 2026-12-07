@@ -65,6 +65,12 @@ if "--suite=machine-churn" in sys.argv:
 # build in split-spring.sh has run by then). launch-check above reports it itself, in `check`'s own --json shape.
 if "--suite=pane-bench" not in sys.argv and "--suite=action-budget-bench" not in sys.argv:
     require_gui_session("split-spring")
+# `--suite=session-fixture`: the cached saved sessions of the large-session bench (scripts/perf-bench/session_fixture.py):
+# per --sizes (1500,15000) the fixture from this worker's cache or built headless, installed, the app launched on it,
+# every workspace in the app's model, memory of the app and its daemons, the quit and the old state put back.
+if "--suite=session-fixture" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "perf-bench", "session_fixture.py")
+    os.execv(sys.executable, [sys.executable, suite, "fleet"] + [a for a in sys.argv[1:] if a != "--suite=session-fixture"])
 # `--suite=power-user`: fast seeded window resizes, workspace and tab switches, judged per frame (frame times,
 # blank and flashing panes, layout shift the input did not cause; scripts/perf-bench/power_user_native.py).
 if "--suite=power-user" in sys.argv:

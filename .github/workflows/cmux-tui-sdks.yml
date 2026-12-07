@@ -1568,7 +1568,10 @@ jobs:
               sudo apt-get install -y bubblewrap
             fi
           fi
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+          # Only when the host still restricts them: an owned elastic runner host already
+          # has 0 and gives its runner user no sudo, so an unconditional sudo failed the job.
+          userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           bwrap --unshare-all --ro-bind / / true
