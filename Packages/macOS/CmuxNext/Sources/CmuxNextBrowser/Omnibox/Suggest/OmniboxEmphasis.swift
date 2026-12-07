@@ -22,7 +22,7 @@ public nonisolated struct OmniboxEmphasis {
         guard !row.isWhatYouTyped, !row.input.isEmpty, !text.isEmpty else { return [] }
         switch row.kind {
         case .history, .bookmark, .switchToTab:
-            return matches(of: row.input, in: text)
+            return matches(of: row.input, in: text, addressPrefixes: true)
         case .search:
             return complement(of: matches(of: row.input, in: text), length: (text as NSString).length)
         case .navigate, .keyword, .answer:
@@ -30,21 +30,49 @@ public nonisolated struct OmniboxEmphasis {
         }
     }
 
-    /// Where each word of `input` occurs in `text` at a word's start, merged, in order.
-    static func matches(of input: String, in text: String) -> [NSRange] {
+    /// Where each word of `input` occurs in `text` at a word's start, merged, in order. With `addressPrefixes`, a
+    /// typed address (`github.com/man`) a page row shows only part of (its host, `github.com`) matches its longest
+    /// leading part that does, scheme and `www.` aside, as Chrome bolds the typed prefix of a URL match.
+    static func matches(of input: String, in text: String, addressPrefixes: Bool = false) -> [NSRange] {
         let string = text as NSString
         let words = Set(input.lowercased().split(whereSeparator: \.isWhitespace).map(String.init))
         var found: [NSRange] = []
         for word in words {
-            var from = 0
-            while from < string.length {
-                let range = string.range(of: word, options: .caseInsensitive, range: NSRange(location: from, length: string.length - from))
-                guard range.location != NSNotFound else { break }
-                if startsWord(at: range.location, in: string) { found.append(range) }
-                from = range.location + max(range.length, 1)
+            let hits = occurrences(of: word, in: string)
+            if hits.isEmpty, addressPrefixes, let prefix = addressPrefix(of: word, in: string) {
+                found += occurrences(of: prefix, in: string)
+            } else {
+                found += hits
             }
         }
         return merged(found)
+    }
+
+    /// The ranges where `word` occurs in `string` at a word's start.
+    private static func occurrences(of word: String, in string: NSString) -> [NSRange] {
+        var found: [NSRange] = []
+        var from = 0
+        while from < string.length {
+            let range = string.range(of: word, options: .caseInsensitive, range: NSRange(location: from, length: string.length - from))
+            guard range.location != NSNotFound else { break }
+            if startsWord(at: range.location, in: string) { found.append(range) }
+            from = range.location + max(range.length, 1)
+        }
+        return found
+    }
+
+    /// The longest leading part of an address-like `word` (it holds a `.`, `/` or `:`) found at a word's start in
+    /// `string`, at least three characters, without its scheme and `www.`.
+    private static func addressPrefix(of word: String, in string: NSString) -> String? {
+        guard word.contains(where: { $0 == "." || $0 == "/" || $0 == ":" }) else { return nil }
+        var address = Substring(word)
+        for scheme in ["https://", "http://", "www."] where address.hasPrefix(scheme) { address = address.dropFirst(scheme.count) }
+        var candidate = String(address)
+        while candidate.count >= 3 {
+            if !occurrences(of: candidate, in: string).isEmpty { return candidate }
+            candidate.removeLast()
+        }
+        return nil
     }
 
     /// A word starts at `index`: the text's start, or after a character that is not a letter or digit. Scripts written
