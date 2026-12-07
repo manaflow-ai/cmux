@@ -127,6 +127,7 @@ class Sidebar:
         self.scenarios: dict = {}
         self.blind: list = []
         self.groups: list = []
+        self.ids: dict = {}
         self.made: list = []
 
     # ----- the app
@@ -143,7 +144,23 @@ class Sidebar:
     def setting(self, path, value):
         return self.call("settings.set", {"path": path, "value": value})
 
+    def id(self, ref):
+        """The id a workspace's row has (the daemon's workspace id) for its public id (`ws_…`, what an action answers
+        and takes); anything else (a group id, a row key) as it is."""
+        ref = str(ref)
+        if not ref.startswith("ws_"):
+            return ref
+        if ref not in self.ids:
+            self.ids.update((self.call("debug.sidebar_conformance", {"resolve": [ref]}).get("resolved")) or {})
+        return self.ids.get(ref, ref)
+
     def conformance(self, **params):
+        for key in ("scroll_to",):
+            if key in params:
+                params[key] = self.id(params[key])
+        for key in ("select", "drag"):
+            if isinstance(params.get(key), dict):
+                params[key] = {k: (self.id(v) if k in ("workspace", "key") and v else v) for k, v in params[key].items()}
         reply = self.call("debug.sidebar_conformance", params, timeout=600)
         windows = reply.get("windows") or []
         return reply, (windows[0] if windows else {})
@@ -151,7 +168,7 @@ class Sidebar:
     def rows(self, keys=None, limit=400):
         params = {"rows": True, "check": False, "row_limit": limit}
         if keys is not None:
-            params["keys"] = [str(k) for k in keys]
+            params["keys"] = [self.id(k) for k in keys]
         return self.conformance(**params)[1].get("shown") or []
 
     def row(self, key):
@@ -161,17 +178,19 @@ class Sidebar:
     def check(self, settle=6.0):
         """The diffs that stay: polls until the sidebar equals its rebuild or `settle` seconds passed (a change's row
         patch lands on the next display frame; a held or animating list says `busy`)."""
-        deadline, last = time.monotonic() + settle, {}
+        began, deadline, last, same = time.monotonic(), time.monotonic() + settle, {}, 0
         while True:
             reply, window = self.conformance(limit=12)
-            last = window
             if reply.get("error"):
                 return {"error": str(reply["error"])[:200]}
+            same = same + 1 if window.get("diff_count") == last.get("diff_count") else 0
+            last = window
             if not window.get("diff_count") and not window.get("busy") and not window.get("launching"):
                 break
-            if time.monotonic() >= deadline:
+            # The same diffs three checks in a row, past the first 1.5 s: they are not on their way out.
+            if time.monotonic() >= deadline or (same >= 2 and time.monotonic() - began >= 1.5 and not window.get("busy")):
                 break
-            time.sleep(0.25)
+            time.sleep(0.3)
         out = {"diffs": int(last.get("diff_count") or 0), "levels": last.get("levels") or {}, "rows": last.get("rows"),
                "model_rows": last.get("model_rows"), "views": last.get("views")}
         if last.get("busy"):
@@ -419,6 +438,7 @@ class Sidebar:
         S("auto_archive", "age_back", lambda: self.act("debug.autoArchive.age", focus=True, days=0))
 
         def menu():
+            bench = self.id(self.arm.bench_ws)
             row = self.row(bench)
             frame = (row.get("view") or {}).get("frame")
             if not frame:
@@ -509,7 +529,7 @@ class Sidebar:
     # ----- the real drag
 
     def drag(self, **params):
-        return self.call("debug.sidebar_conformance", {"drag": params})
+        return self.conformance(drag=params)[0]
 
     def run_drag(self, group):
         """Row and group drags through the list's own drag methods: the order after a drop, nothing left lifted or
