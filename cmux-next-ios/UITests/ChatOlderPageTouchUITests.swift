@@ -79,7 +79,7 @@ final class ChatOlderPageTouchUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         var pulls = 0
         var after = 0
-        // Two more once it is in: the one in the air when it landed is among those before.
+        // One more once it is in: the one in the air when it landed is among those before.
         while after < 1, pulls < 40 {
             if older.exists { after += 1 }
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 40)), withVelocity: .slow, thenHoldForDuration: 0.3)
@@ -90,8 +90,9 @@ final class ChatOlderPageTouchUITests: XCTestCase {
         XCTAssertTrue(older.exists, "the older page landed\n\(app.debugDescription)")
         XCTAssertTrue(newest.exists, "the row the reader was on is still on screen after \(pulls) pulls\n\(app.debugDescription)")
         let moved = newest.frame.minY - before.minY
-        // A pull on the longer list scrolls it 40 pt and it stays; two of them at most.
-        XCTAssertTrue(moved >= -2 && moved <= 90, "the reader's row moved \(moved) pt over \(pulls) pulls")
+        // A pull on the longer list scrolls it 40 pt and it stays there: at most every pull did.
+        // The page above is thousands of points; a row thrown by it is far past this.
+        XCTAssertTrue(moved >= -2 && moved <= CGFloat(pulls) * 40 + 10, "the reader's row moved \(moved) pt over \(pulls) pulls")
     }
 
     @MainActor
