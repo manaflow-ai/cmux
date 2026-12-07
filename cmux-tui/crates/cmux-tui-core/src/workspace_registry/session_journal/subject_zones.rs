@@ -28,11 +28,15 @@
 //! A registry of an older build has the index and no zones:
 //!
 //! - Its open by this build ([`settle_subject_zones`]) writes the zones of a
-//!   small table at once and drops the index. For a large one the owner's
-//!   index backfill writes them in the background, a step of sequences at a
-//!   time from a durable cursor, with the index kept and used by reads; the
-//!   next open drops the index (it frees the index's pages, which it has to
-//!   read: not work for a request).
+//!   small table at once and drops the index. For a large one the open
+//!   changes nothing, and the owner's index backfill writes the zones in the
+//!   background, a step of sequences at a time from a durable cursor, with
+//!   the index kept and used by reads. Its last step drops the index:
+//!   dropping it frees each of its pages, which it has to read, so the
+//!   backfill first reads the whole index on a connection of its own (no
+//!   lock; the pages are then in the page cache) and only then drops it
+//!   under the registry lock, one hold for each registry. No start waits
+//!   for it.
 //! - An older build that opens the registry later makes its index again and
 //!   appends subject rows with no zone rows. It also makes the trigger
 //!   [`OLDER_BUILD_TRIGGER`] again, which this build drops at each open: the
@@ -183,12 +187,16 @@ pub(super) fn settle_subject_zones(transaction: &Transaction<'_>) -> anyhow::Res
         }
     }
     if caught_up && legacy_index_exists(transaction)? {
-        // The index's entries stay in the registry as subject rows, so its pages are freed without the
-        // zero pages of `secure_delete=ON` (as a seal's delete of the rows it moved, `segments.rs`).
-        transaction.execute_batch("PRAGMA secure_delete=FAST;")?;
-        let dropped = transaction.execute_batch(&format!("DROP INDEX {LEGACY_INDEX};"));
-        transaction.execute_batch("PRAGMA secure_delete=ON;")?;
-        dropped?;
+        // Only the index of a small table: a large one is dropped by the backfill, which reads it
+        // first, so that no start waits for those reads.
+        let rows = transaction.query_row(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM journal_subject_index LIMIT ?1)",
+            [OPEN_TAIL_ROWS + 1],
+            |row| row.get::<_, i64>(0),
+        )?;
+        if rows <= OPEN_TAIL_ROWS {
+            drop_legacy_index(transaction)?;
+        }
     }
     Ok(())
 }
@@ -293,6 +301,35 @@ pub(crate) enum SubjectZoneBackfillStep {
     Done,
     /// The subject rows after `after` up to `through` have to be read.
     Range { after: i64, through: i64 },
+    /// The zones are whole and an older build's index is still there: read
+    /// it ([`warm_legacy_index`]), then drop it
+    /// ([`WorkspaceRegistry::drop_legacy_subject_index`]).
+    DropIndex,
+}
+
+/// Read every page of the older build's index, on a connection of the
+/// backfill's own (no registry lock), so the drop that follows finds them
+/// in the page cache.
+pub(crate) fn warm_legacy_index(connection: &Connection) -> anyhow::Result<()> {
+    if legacy_index_exists(connection)? {
+        connection.query_row(
+            "SELECT COUNT(*) FROM journal_subject_index
+             INDEXED BY journal_subject_index_by_subject_sequence",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?;
+    }
+    Ok(())
+}
+
+/// Drop the older build's index. Its entries stay in the registry as
+/// subject rows, so its pages are freed without the zero pages of
+/// `secure_delete=ON` (as a seal's delete of the rows it moved, `segments.rs`).
+fn drop_legacy_index(connection: &Connection) -> anyhow::Result<()> {
+    connection.execute_batch("PRAGMA secure_delete=FAST;")?;
+    let dropped = connection.execute_batch(&format!("DROP INDEX IF EXISTS {LEGACY_INDEX};"));
+    connection.execute_batch("PRAGMA secure_delete=ON;")?;
+    Ok(dropped?)
 }
 
 /// The zone rows of the subject rows after `after` up to `through`, read on
@@ -315,17 +352,24 @@ pub(crate) fn subject_zone_rows(
 impl WorkspaceRegistry {
     /// The zone backfill's next step after its cursor. At the end of the
     /// subject rows it marks the zones caught up; an older build's index is
-    /// then dropped by the next open ([`settle_subject_zones`]).
+    /// then the last step.
     pub(crate) fn plan_subject_zone_backfill(&self) -> anyhow::Result<SubjectZoneBackfillStep> {
         let db = self.connection.get();
+        let after_the_zones = |db: &Connection| -> anyhow::Result<SubjectZoneBackfillStep> {
+            Ok(if legacy_index_exists(db)? {
+                SubjectZoneBackfillStep::DropIndex
+            } else {
+                SubjectZoneBackfillStep::Done
+            })
+        };
         if meta_value(&db, CAUGHT_UP_META_KEY)?.is_some() {
-            return Ok(SubjectZoneBackfillStep::Done);
+            return after_the_zones(&db);
         }
         let after = through(&db)?;
         let newest = newest_subject_row(&db)?;
         if after >= newest {
             set_meta(&db, CAUGHT_UP_META_KEY, "1")?;
-            return Ok(SubjectZoneBackfillStep::Done);
+            return after_the_zones(&db);
         }
         Ok(SubjectZoneBackfillStep::Range {
             after,
@@ -355,6 +399,17 @@ impl WorkspaceRegistry {
             set_meta(&tx, THROUGH_META_KEY, &through.to_string())?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Drop the older build's index, once the zones are whole (the caller
+    /// read the index first: [`warm_legacy_index`]). An older build cannot
+    /// have written since this owner's open, which holds the session.
+    pub(crate) fn drop_legacy_subject_index(&self) -> anyhow::Result<()> {
+        let db = self.connection.get();
+        if meta_value(&db, CAUGHT_UP_META_KEY)?.is_some() {
+            drop_legacy_index(&db)?;
+        }
         Ok(())
     }
 

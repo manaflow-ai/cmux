@@ -106,9 +106,17 @@ fn run_backfill(registry: &WorkspaceRegistry) -> usize {
         open_registry_database_read_only(&registry.session_journal_database_path().unwrap())
             .unwrap();
     let mut steps = 0;
-    while let SubjectZoneBackfillStep::Range { after, through } =
-        registry.plan_subject_zone_backfill().unwrap()
-    {
+    loop {
+        let (after, through) = match registry.plan_subject_zone_backfill().unwrap() {
+            SubjectZoneBackfillStep::Done => break,
+            SubjectZoneBackfillStep::Range { after, through } => (after, through),
+            SubjectZoneBackfillStep::DropIndex => {
+                warm_legacy_index(&reader).unwrap();
+                registry.drop_legacy_subject_index().unwrap();
+                steps += 1;
+                continue;
+            }
+        };
         let rows = subject_zone_rows(&reader, after, through).unwrap();
         let mut chunks = rows.chunks(BACKFILL_COMMIT_ROWS).peekable();
         assert!(chunks.peek().is_some());
@@ -181,14 +189,30 @@ fn a_large_registry_of_an_older_build_keeps_its_index_until_the_zones_are_backfi
     assert_reads_match_the_rows(&registry, "before the backfill");
     // Records appended beside the backfill get their zone rows at the append.
     append(&registry, 3_000, 200);
-    assert!(run_backfill(&registry) >= 1);
-    assert!(has_legacy_index(&registry), "the backfill dropped the index on a request's lock");
+    // A stop after the first step: the next start changes nothing and the backfill goes on.
+    let reader =
+        open_registry_database_read_only(&registry.session_journal_database_path().unwrap())
+            .unwrap();
+    if let SubjectZoneBackfillStep::Range { after, through } =
+        registry.plan_subject_zone_backfill().unwrap()
+    {
+        let rows = subject_zone_rows(&reader, after, after + (through - after) / 2).unwrap();
+        registry.commit_subject_zone_backfill(&rows, Some(after + (through - after) / 2)).unwrap();
+    }
+    drop(reader);
+    drop(registry);
+    let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
+    assert!(has_legacy_index(&registry) && !registry.subject_zones_complete_for_test());
+    assert_reads_match_the_rows(&registry, "after a stop in the middle of the backfill");
+    // The backfill's last step drops the index, after it read it.
+    assert!(run_backfill(&registry) >= 2);
+    assert!(!has_legacy_index(&registry), "the backfill left the index");
+    assert!(registry.subject_zones_complete_for_test());
     assert_reads_match_the_rows(&registry, "after the backfill");
     append(&registry, 3_200, 200);
     drop(registry);
-    // The next open drops the index; the reads use the zones.
     let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
-    assert!(!has_legacy_index(&registry), "the open after the backfill kept the index");
+    assert!(!has_legacy_index(&registry));
     assert!(registry.subject_zones_complete_for_test());
     assert_reads_match_the_rows(&registry, "after the index is gone");
     assert_eq!(run_backfill(&registry), 0);
@@ -357,6 +381,17 @@ fn a_large_index_of_an_older_build_is_backfilled_in_short_steps_and_dropped_at_t
     let backfill = started.elapsed();
     let backfill_wal = registry.connection.wal_frame_bytes() - wal_before;
     let zone_rows = number(&registry, "SELECT COUNT(*) FROM journal_subject_zones");
+    assert!(matches!(
+        registry.plan_subject_zone_backfill().unwrap(),
+        SubjectZoneBackfillStep::DropIndex
+    ));
+    let warm = Instant::now();
+    warm_legacy_index(&reader).unwrap();
+    let warm = warm.elapsed();
+    let hold = Instant::now();
+    registry.drop_legacy_subject_index().unwrap();
+    let drop_hold = hold.elapsed();
+    let drop_wal = registry.connection.wal_frame_bytes() - wal_before - backfill_wal;
     drop(reader);
     drop(registry);
 
@@ -372,8 +407,9 @@ fn a_large_index_of_an_older_build_is_backfilled_in_short_steps_and_dropped_at_t
         "subject_zones_large: subject_rows={subject_rows} registry_file_bytes={file_before} \
          open_before_the_backfill={first_open:?} backfill: {steps} steps, {commits} commits in \
          {backfill:?} (registry connection held {held:?} in all, longest hold {longest:?}), \
-         wal_frame_bytes={backfill_wal} zone_rows={zone_rows}; the open that drops the index: \
-         {dropping_open:?}, free_pages_after={free_pages} ({} bytes); reads after: {:?}",
+         wal_frame_bytes={backfill_wal} zone_rows={zone_rows}; the last step: the index read with \
+         no lock in {warm:?}, dropped in one hold of {drop_hold:?}, wal_frame_bytes={drop_wal}; \
+         the open after: {dropping_open:?}, free_pages_after={free_pages} ({} bytes); reads after: {:?}",
         free_pages * page_bytes,
         read.elapsed(),
     );

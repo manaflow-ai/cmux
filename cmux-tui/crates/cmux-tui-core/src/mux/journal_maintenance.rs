@@ -539,7 +539,7 @@ impl Mux {
     /// rows remain.
     pub(super) fn backfill_subject_zones(&self) -> anyhow::Result<bool> {
         use crate::workspace_registry::session_journal::subject_zones::{
-            BACKFILL_COMMIT_ROWS, SubjectZoneBackfillStep, subject_zone_rows,
+            BACKFILL_COMMIT_ROWS, SubjectZoneBackfillStep, subject_zone_rows, warm_legacy_index,
         };
         let started = Instant::now();
         let mut reader = None;
@@ -550,12 +550,12 @@ impl Mux {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .plan_subject_zone_backfill()?;
-            let SubjectZoneBackfillStep::Range { after, through } = step else {
+            if matches!(step, SubjectZoneBackfillStep::Done) {
                 if wrote {
                     self.request_registry_flush();
                 }
                 return Ok(false);
-            };
+            }
             if reader.is_none() {
                 let path = self
                     .workspace_registry
@@ -566,6 +566,16 @@ impl Mux {
                 reader = Some(crate::workspace_registry::open_registry_database_read_only(&path)?);
             }
             let Some(reader) = reader.as_ref() else { continue };
+            let SubjectZoneBackfillStep::Range { after, through } = step else {
+                // The last step: the index's pages are read here, with no lock, and freed under it.
+                warm_legacy_index(reader)?;
+                self.workspace_registry
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .drop_legacy_subject_index()?;
+                self.request_registry_flush();
+                return Ok(false);
+            };
             let rows = subject_zone_rows(reader, after, through)?;
             let mut chunks = rows.chunks(BACKFILL_COMMIT_ROWS).peekable();
             if chunks.peek().is_none() {
