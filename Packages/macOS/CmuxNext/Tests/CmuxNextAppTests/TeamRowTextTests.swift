@@ -21,5 +21,11 @@ struct TeamRowTextTests {
         #expect(planned.subtitle == "Team · Pro plan")
         let bare = TeamRowText(ActiveTeam.Row(id: "t", title: "cmux", kind: .team, active: false), email: nil)
         #expect(bare.subtitle == "Team")
+        let nextPlus = TeamRowText(ActiveTeam.Row(id: "t", title: "cmux", kind: .team, active: false, plan: "cmux_next_plus"), email: nil)
+        #expect(nextPlus.subtitle == "Team · NEXT Plus")
+        let nextMax = TeamRowText(ActiveTeam.Row(id: "t", title: "cmux", kind: .team, active: false, plan: "next_max"), email: nil)
+        #expect(nextMax.subtitle == "Team · NEXT Max")
+        let free = TeamRowText(ActiveTeam.Row(id: "t", title: "cmux", kind: .team, active: false, plan: "free"), email: nil)
+        #expect(free.subtitle == "Team")
     }
 }

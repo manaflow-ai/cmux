@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers"
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { describe, expect, it } from "vitest"
 import worker from "../src/index.ts"
-import { paidPerson, post, token } from "./setup/inference-person.ts"
+import { inDO, paidPerson, post, testEnv, token } from "./setup/inference-person.ts"
+import { storePlan } from "../src/inference/plan.ts"
 
 /**
  * The console's billing page reads one route (plans/cmux-next/paid-plans-DESIGN.md §3):
@@ -55,6 +56,18 @@ describe("GET /v1/billing/summary (paid plans dashboard)", () => {
     expect(v.usage).toMatchObject({ included_usd: expect.any(Number), spent_usd: 0, billed: false })
     expect(v.usage.period_end).toBeGreaterThan(v.usage.period_start)
     expect(v.upgrade.map((p: { id: string }) => p.id)).toEqual(["max"])
+  })
+
+  it("a cmux NEXT Plus person: cmux NEXT Plus plan, Pro and Max offered", async () => {
+    const t = await token("billing-summary-next-plus")
+    const ensured = await post("/v1/ops", t, { op: "user.ensure", params: {}, idempotency_key: crypto.randomUUID(), origin: "cli" })
+    const team = ensured.value.personal_team as string
+    await inDO(testEnv.TEAM_DO.get(testEnv.TEAM_DO.idFromName(team)), async (i) => storePlan(i.ctx.storage.sql, null, Date.now(), "next_plus"))
+    const r = await summary(t, { STRIPE_CREDITS_KEY: "sk_test_fake-credits" })
+    expect(r.status).toBe(200)
+    const v = r.body.value
+    expect(v.plan).toMatchObject({ id: "next_plus", paid: true, name: "cmux NEXT Plus" })
+    expect(v.upgrade.map((p: { id: string }) => p.id)).toEqual(["pro", "max"])
   })
 
   it("no billing webhook: plans listed with no checkout link (a payment could not turn the plan on)", async () => {

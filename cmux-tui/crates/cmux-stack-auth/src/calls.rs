@@ -25,6 +25,8 @@ pub struct CurrentUser {
     pub demonstration_content_enabled: bool,
     /// Stack's cross-device selected team.
     pub selected_team_id: Option<String>,
+    /// The user's paid plan id (`cmuxNextPlan` or `cmuxPlan` in `client_read_only_metadata`).
+    pub plan: Option<String>,
 }
 
 /// One Stack team of the user.
@@ -33,8 +35,42 @@ pub struct Team {
     pub id: String,
     pub display_name: String,
     pub profile_image_url: Option<String>,
-    /// `client_read_only_metadata.cmuxPlan`: 1 to 64 characters, else none.
+    /// `client_read_only_metadata.cmuxNextPlan` or `cmuxPlan`: 1 to 64 characters, else none.
     pub plan: Option<String>,
+}
+
+fn plan_rank(id: &str) -> u8 {
+    match id {
+        "go" | "plus" | "next_plus" => 1,
+        "pro" | "founders" | "team" | "company" | "next_pro" | "next_team" => 2,
+        "max" | "company_max" | "next_max" => 3,
+        _ => 0,
+    }
+}
+
+fn normalized_plan(value: Option<&Value>) -> Option<String> {
+    let raw = value.and_then(Value::as_str)?.trim();
+    if raw.is_empty() || raw.chars().count() > 64 {
+        return None;
+    }
+    let lower = raw.to_lowercase();
+    if let Some(rest) = lower.strip_prefix("cmux_next_") {
+        return Some(format!("next_{rest}"));
+    }
+    Some(lower)
+}
+
+fn plan_from_metadata(value: &Value) -> Option<String> {
+    let metadata = value.get("client_read_only_metadata")?;
+    let next = normalized_plan(metadata.get("cmuxNextPlan"))
+        .filter(|p| !matches!(p.as_str(), "next_intro" | "next_taste"));
+    let classic = normalized_plan(metadata.get("cmuxPlan"));
+    match (next, classic) {
+        (Some(n), Some(c)) => Some(if plan_rank(&n) >= plan_rank(&c) { n } else { c }),
+        (Some(n), None) => Some(n),
+        (None, Some(c)) => Some(c),
+        (None, None) => None,
+    }
 }
 
 impl Team {
@@ -43,12 +79,7 @@ impl Team {
             id: text(value, "id").unwrap_or_default(),
             display_name: text(value, "display_name").unwrap_or_default(),
             profile_image_url: text(value, "profile_image_url"),
-            plan: value
-                .get("client_read_only_metadata")
-                .and_then(|m| m.get("cmuxPlan"))
-                .and_then(Value::as_str)
-                .filter(|plan| !plan.is_empty() && plan.chars().count() <= 64)
-                .map(str::to_owned),
+            plan: plan_from_metadata(value),
         }
     }
 }
@@ -320,6 +351,7 @@ impl StackClient {
                 .and_then(|m| m.get("cmuxReviewDemoContent"))
                 == Some(&Value::Bool(true)),
             selected_team_id: user.get("selected_team").and_then(|t| text(t, "id")),
+            plan: plan_from_metadata(&user),
         }))
     }
 

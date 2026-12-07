@@ -27,6 +27,9 @@ public struct CMUXAuthUser: Codable, Equatable, Sendable {
     /// cached identity. Defaults to `false` for every payload that predates
     /// the flag.
     public let demonstrationContentEnabled: Bool
+    /// The user's paid plan id from `clientReadOnlyMetadata` (`cmuxNextPlan` or
+    /// `cmuxPlan`), nil when no paid plan is set on the user record.
+    public let plan: String?
 
     /// Creates a user value.
     /// - Parameters:
@@ -36,18 +39,21 @@ public struct CMUXAuthUser: Codable, Equatable, Sendable {
     ///   - profileImageURL: The user's profile image URL, if any.
     ///   - demonstrationContentEnabled: Whether the account is server-flagged
     ///     for demonstration content. Defaults to `false`.
+    ///   - plan: The user's plan id from `clientReadOnlyMetadata`, if any.
     public init(
         id: String,
         primaryEmail: String?,
         displayName: String?,
         profileImageURL: String? = nil,
-        demonstrationContentEnabled: Bool = false
+        demonstrationContentEnabled: Bool = false,
+        plan: String? = nil
     ) {
         self.id = id
         self.primaryEmail = primaryEmail
         self.displayName = displayName
         self.profileImageURL = profileImageURL
         self.demonstrationContentEnabled = demonstrationContentEnabled
+        self.plan = plan
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -56,6 +62,7 @@ public struct CMUXAuthUser: Codable, Equatable, Sendable {
         case displayName
         case profileImageURL
         case demonstrationContentEnabled
+        case plan
     }
 
     public init(from decoder: Decoder) throws {
@@ -70,6 +77,13 @@ public struct CMUXAuthUser: Codable, Equatable, Sendable {
             Bool.self,
             forKey: .demonstrationContentEnabled
         ) ?? false
+        self.plan = try container.decodeIfPresent(String.self, forKey: .plan)
+    }
+
+    /// Resolves the user's plan id (`cmuxNextPlan` or `cmuxPlan`) from Stack Auth
+    /// `clientReadOnlyMetadata`.
+    public static func plan(fromClientReadOnlyMetadata metadata: [String: Any]?) -> String? {
+        CMUXAuthPlan.plan(fromClientReadOnlyMetadata: metadata)
     }
 
     /// Resolves the demonstration-content flag from a Stack Auth

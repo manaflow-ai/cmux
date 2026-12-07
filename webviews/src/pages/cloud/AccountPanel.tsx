@@ -12,6 +12,7 @@
 // under the head behind the spend-limit switch (pool.ts), unless the pool panel already shows the pool.
 import { useState } from "react";
 import type { Strings } from "../shared/i18n";
+import { resolvePlanDisplay } from "../shared/planDisplay";
 import { Switch } from "../../ui/Switch";
 import { percent } from "./model";
 import { poolOf, spendLimitEnabled } from "./pool";
@@ -266,7 +267,7 @@ export function AccountPanel({ store, state, strings }: { store: CloudStore; sta
           <h3 className="cloud-subsection-title">{t(L.plan)}</h3>
           <dl className="cloud-fields">
             <dt>{t(L.plan)}</dt>
-            <dd className="cloud-plan-name">{plan.plan_id}</dd>
+            <dd className="cloud-plan-name">{resolvePlanDisplay(plan.plan_id).name}</dd>
           </dl>
           {state.paymentPastDue && <PaymentPastDue store={store} t={t} />}
           <h3 className="cloud-subsection-title">{t(L.usage)}</h3>

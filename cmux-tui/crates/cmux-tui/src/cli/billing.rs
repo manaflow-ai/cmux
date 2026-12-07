@@ -219,15 +219,21 @@ pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
 /// A plan id's name in the CLI's text and the Settings Billing card. NEXT plans use their product
 /// names, the same as the app's `BillingStrings.planName` and web `NEXT_PLAN_NAMES` ("cmux NEXT Pro").
 pub(super) fn plan_name(id: &str) -> String {
-    match id {
+    let trimmed = id.trim().to_lowercase();
+    let canonical =
+        trimmed.strip_prefix("cmux_").filter(|rest| rest.starts_with("next_")).unwrap_or(&trimmed);
+    match canonical {
+        "free" | "none" | "next_free" | "" => "Free".into(),
         "next_plus" => "cmux NEXT Plus".into(),
         "next_pro" => "cmux NEXT Pro".into(),
         "next_max" => "cmux NEXT Max".into(),
+        "next_team" => "cmux NEXT Team".into(),
         "pro" => "Pro".into(),
-        "max" => "Max".into(),
-        "team" => "Team".into(),
+        "max" | "company_max" => "Max".into(),
+        "team" | "company" => "Team".into(),
         "go" | "plus" => "Plus".into(),
-        other => other.to_owned(),
+        "founders" => "Founders".into(),
+        _ => id.to_owned(),
     }
 }
 

@@ -19,13 +19,18 @@ import CmuxNextCompat
     }
 
     /// A plan id as its product name ("pro" is "Pro"): the id the server wrote, capitalized; cmux NEXT's own plans by
-    /// their names ("next_pro" is "NEXT Pro").
+    /// their names ("next_pro" and "cmux_next_pro" are "NEXT Pro").
     static func planName(_ id: String) -> String {
-        switch id {
-        case "next_plus": "NEXT Plus"
-        case "next_pro": "NEXT Pro"
-        case "next_max": "NEXT Max"
-        default: id.prefix(1).uppercased() + id.dropFirst()
+        let normalized = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let canonical = normalized.hasPrefix("cmux_next_") ? String(normalized.dropFirst("cmux_".count)) : normalized
+        switch canonical {
+        case "free", "none", "next_free", "": return "Free"
+        case "next_plus": return "NEXT Plus"
+        case "next_pro": return "NEXT Pro"
+        case "next_max": return "NEXT Max"
+        case "next_team": return "NEXT Team"
+        case "go", "plus": return "Plus"
+        default: return canonical.prefix(1).uppercased() + canonical.dropFirst()
         }
     }
 

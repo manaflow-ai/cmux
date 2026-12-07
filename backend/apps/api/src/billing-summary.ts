@@ -19,10 +19,39 @@ export const BILLING_SUMMARY_PATH = "/v1/billing/summary"
 /** Where a person changes or cancels the subscription and reads invoices. */
 export const MANAGE_URL = "https://cmux.com/dashboard/billing"
 
-/** Display names of every plan id the Worker can see (web billing's ids). */
-const PLAN_NAMES: Readonly<Record<string, string>> = { go: "cmux Go", pro: "cmux Pro", max: "cmux Max", team: "cmux Team", founders: "cmux Founders" }
+/** Display names of every plan id the Worker can see (web billing's and cmux NEXT's ids). */
+const PLAN_NAMES: Readonly<Record<string, string>> = {
+  go: "cmux Plus",
+  plus: "cmux Plus",
+  pro: "cmux Pro",
+  max: "cmux Max",
+  team: "cmux Team",
+  founders: "cmux Founders",
+  next_plus: "cmux NEXT Plus",
+  next_pro: "cmux NEXT Pro",
+  next_max: "cmux NEXT Max",
+  next_team: "cmux NEXT Team"
+}
 /** Upgrade order: a plan offers only the upsell plans after it. */
-const RANK: Readonly<Record<string, number>> = { go: 1, pro: 2, founders: 2, max: 3, team: 3 }
+const RANK: Readonly<Record<string, number>> = {
+  go: 1,
+  plus: 1,
+  next_plus: 1,
+  pro: 2,
+  founders: 2,
+  next_pro: 2,
+  max: 3,
+  next_max: 3,
+  team: 3,
+  next_team: 3
+}
+
+const normalizePlanId = (raw: string | null | undefined): string | null => {
+  if (!raw) return null
+  const trimmed = raw.trim().toLowerCase()
+  if (!trimmed || trimmed === "free" || trimmed === "none" || trimmed === "next_free" || trimmed === "cmux_next_free") return null
+  return trimmed.startsWith("cmux_next_") ? trimmed.slice("cmux_".length) : trimmed
+}
 
 const NO_STORE = { "cache-control": "no-store" }
 const fail = (status: number, code: string, message: string, extra?: Record<string, unknown>) =>
@@ -35,7 +64,11 @@ const planOf = async (env: Env, team: string, user: string, stackUser: string | 
   if (personal && !stack) return null
   const answer = await env.TEAM_DO.get(env.TEAM_DO.idFromName(team)).inferencePlan(team, user, stack).catch(() => ({ ok: false as const }))
   if (!answer.ok) return undefined
-  return answer.paid ? (answer.plan ?? null) : null
+  const classic = answer.paid ? normalizePlanId(answer.plan) : null
+  const nextRaw = normalizePlanId(answer.next_plan)
+  const next = nextRaw && nextRaw !== "next_intro" && nextRaw !== "next_taste" ? nextRaw : null
+  if (next && classic) return (RANK[next] ?? 0) >= (RANK[classic] ?? 0) ? next : classic
+  return next ?? classic
 }
 
 export const handleBillingSummary = async (request: Request, env: Env): Promise<Response> => {

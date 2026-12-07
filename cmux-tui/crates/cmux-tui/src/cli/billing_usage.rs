@@ -158,7 +158,13 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
     let pool = plan.get("pool").filter(|pool| pool.is_object());
     let cap = plan.get("spend_cap").filter(|cap| cap.is_object());
     let minutes = usage.and_then(|usage| usage.get("plan")).filter(|plan| plan.is_object());
-    let plan_id = text(plan.get("plan_id")).unwrap_or_else(|| "free".to_owned());
+    let raw_plan_id = text(plan.get("plan_id")).unwrap_or_else(|| "free".to_owned());
+    let plan_lower = raw_plan_id.trim().to_lowercase();
+    let plan_id = plan_lower
+        .strip_prefix("cmux_")
+        .filter(|rest| rest.starts_with("next_"))
+        .map(str::to_owned)
+        .unwrap_or(plan_lower);
     let mut meters = Vec::new();
 
     // Machine hours: `pool` (cloud.plan.get) and `plan` (cloud.usage.current) report awake
@@ -251,7 +257,7 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
         missing.push("machines");
     }
     Summary {
-        has_plan: !matches!(plan_id.as_str(), "free" | "none" | ""),
+        has_plan: !matches!(plan_id.as_str(), "free" | "none" | "next_free" | ""),
         plan_name: super::super::billing::plan_name(&plan_id),
         plan_id,
         upgrade_plan: text(plan.get("upgrade_plan")),
@@ -373,7 +379,7 @@ pub(super) fn render(summary: &Summary) -> String {
     let mut out = if summary.has_plan {
         format!("Plan: {}\n", summary.plan_name)
     } else {
-        "No plan. Choose one with `cmux billing checkout`.\n".to_owned()
+        "Plan: Free\nChoose a plan with `cmux billing checkout`.\n".to_owned()
     };
     for meter in &summary.meters {
         let used = quantity(meter.unit, meter.used);

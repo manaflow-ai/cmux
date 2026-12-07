@@ -515,6 +515,7 @@ export const PAGES = {
               // (acpmux/InferenceConsentDialog.tsx).
               key.startsWith("inferenceConsent.") ||
               key.startsWith("cloudIncluded.settings.") ||
+              key === "cloudStart.sizeLocked.upgrade" ||
               CONNECT_CARD_KEYS.includes(key),
           ),
       },

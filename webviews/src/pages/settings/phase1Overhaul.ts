@@ -111,7 +111,7 @@ export const PHASE1_CARDS: Readonly<
   computerUse: { lead: ["computerUse"], trail: [], actions: [] },
   models: { lead: ["models"], trail: [], actions: [] },
   mcpServers: { lead: ["mcpServers"], trail: [], actions: [] },
-  accounts: { lead: ["accounts"], trail: [], actions: [] },
+  accounts: { lead: ["accounts", "billing"], trail: [], actions: [] },
   notifications: { lead: [], trail: [], actions: [] },
   keyboard: { lead: [], trail: [], actions: ["keyboard"] },
   mobile: { lead: [], trail: ["mobile"], actions: [] },

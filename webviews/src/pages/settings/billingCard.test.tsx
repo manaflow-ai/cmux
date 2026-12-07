@@ -38,6 +38,9 @@ test("on, mid-period NEXT Pro: accurate meters, Upgrade and Manage Billing actio
   expect(reads(page.provider.log)).toEqual(["cmux.settings.billing.summary"]);
   expect(element.dataset.billingPlan).toBe("next_pro");
   expect(element.querySelector("[data-billing-plan-name]")!.textContent).toBe("cmux NEXT Pro");
+  const badge = element.querySelector<HTMLElement>("[data-billing-plan-badge]")!;
+  expect(badge.textContent).toBe("Pro");
+  expect(badge.dataset.planTier).toBe("pro");
   expect(element.textContent).toContain("This period ends");
   const meters = [...element.querySelectorAll<HTMLElement>("[data-billing-meter]")].map(
     (row) => row.dataset.billingMeter,
@@ -66,13 +69,14 @@ test("on, mid-period NEXT Pro: accurate meters, Upgrade and Manage Billing actio
   page.unmount();
 });
 
-test("no plan: no meters and Choose Plan starts NEXT Plus checkout", async () => {
+test("free plan: shows Free with no meters and Choose Plan starts NEXT Plus checkout", async () => {
   const free = await renderCard(<BillingCard />, {
     setup: (provider) => void (provider.billing = structuredClone(mockBilling.noPlan)),
   });
   const element = card(free.container)!;
-  expect(element.dataset.billingPlan).toBe("none");
-  expect(element.textContent).toContain("No plan");
+  expect(element.dataset.billingPlan).toBe("free");
+  expect(element.querySelector("[data-billing-plan-name]")!.textContent).toBe("Free");
+  expect(element.querySelector("[data-billing-plan-badge]")).toBeNull();
   expect(element.querySelectorAll("[data-billing-meter]").length).toBe(0);
   expect(element.querySelector('[data-billing-action="manage"]')).toBeNull();
   const choose = element.querySelector<HTMLElement>('[data-billing-action="choose-plan"]')!;
@@ -83,6 +87,24 @@ test("no plan: no meters and Choose Plan starts NEXT Plus checkout", async () =>
     { action: "palette.pro.upgrade", args: { plan: "next_plus", source: "settings" } },
   ]);
   free.unmount();
+});
+
+test("cmux_next_plus raw plan id normalizes to cmux NEXT Plus with Plus badge", async () => {
+  const page = await renderCard(<BillingCard />, {
+    setup: (provider) => {
+      const billing = structuredClone(mockBilling.zeroUsage);
+      billing.plan_id = "cmux_next_plus";
+      billing.plan_name = "cmux_next_plus";
+      provider.billing = billing;
+    },
+  });
+  const element = card(page.container)!;
+  expect(element.dataset.billingPlan).toBe("next_plus");
+  expect(element.querySelector("[data-billing-plan-name]")!.textContent).toBe("cmux NEXT Plus");
+  const badge = element.querySelector<HTMLElement>("[data-billing-plan-badge]")!;
+  expect(badge.textContent).toBe("Plus");
+  expect(badge.dataset.planTier).toBe("plus");
+  page.unmount();
 });
 
 test("NEXT Max over a limit: shows spend past plan, Limit reached, and partial-read Retry", async () => {

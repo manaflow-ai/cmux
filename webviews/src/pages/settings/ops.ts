@@ -565,6 +565,12 @@ export type AccountsCmux = {
   error: string | null;
   /** Signed out: what Sign In signs in to ("Signs in to cmux.com"), the line under the buttons. */
   signInBackend?: string | null;
+  /** Signed in: compact subscription badge (`Free`, `Plus`, `Pro`, `Max`, `Team`). */
+  plan?: string | null;
+  /** Signed in: broad plan tier (`free`, `plus`, `pro`, `max`, `team`) for badge styling. */
+  planTier?: "free" | "plus" | "pro" | "max" | "team" | null;
+  /** Signed in: full product plan label (`Free`, `cmux NEXT Plus`, `cmux NEXT Pro`, `cmux NEXT Max`, ...). */
+  planName?: string | null;
 };
 
 /** Inline team name form (New Team, Rename Team); the field starts at `value`. */

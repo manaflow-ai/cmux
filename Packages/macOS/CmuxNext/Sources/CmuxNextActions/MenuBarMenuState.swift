@@ -18,15 +18,19 @@ public nonisolated struct MenuBarMenuState: Sendable, Hashable {
         public var team: String?
         /// The selected team's icon: a person for the person's own team, people for a shared one.
         public var teamSymbol: String
+        /// The signed-in account's plan badge (`Free`, `Plus`, `Pro`, `Max`, `Team`), nil when omitted.
+        public var plan: String?
 
         /// - Parameters:
         ///   - lines: Who is signed in, top to bottom.
         ///   - team: The selected team, nil without one.
         ///   - teamSymbol: The team row's SF Symbol (the account menu's and Switch Active Team's).
-        public init(lines: [String], team: String? = nil, teamSymbol: String = "person.2") {
+        ///   - plan: The account's plan badge label, nil when omitted.
+        public init(lines: [String], team: String? = nil, teamSymbol: String = "person.2", plan: String? = nil) {
             self.lines = lines
             self.team = team
             self.teamSymbol = teamSymbol
+            self.plan = plan
         }
     }
 

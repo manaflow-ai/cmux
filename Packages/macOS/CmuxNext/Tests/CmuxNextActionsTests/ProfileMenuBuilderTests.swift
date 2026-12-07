@@ -63,6 +63,20 @@ struct ProfileMenuBuilderTests {
         #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.currentProfile" })
     }
 
+    @Test func thePersonRowCarriesTheUsersPlanBadge() throws {
+        let registry = ActionRegistry.standard()
+        registry.bind("openSettings") {}
+        let builder = ProfileMenuBuilder(registry: registry)
+
+        let proMenu = builder.make(profile: ProfileMenuProfile(name: "Default"))
+        builder.addAccountRows(to: proMenu, who: ["Sample User", "user@example.com"], plan: "Pro")
+        #expect(proMenu.items.first?.badge?.stringValue == "Pro")
+
+        let freeMenu = builder.make(profile: ProfileMenuProfile(name: "Default"))
+        builder.addAccountRows(to: freeMenu, who: ["Sample User", "user@example.com"], plan: "Free")
+        #expect(freeMenu.items.first?.badge?.stringValue == "Free")
+    }
+
     /// Cloud sits above Settings (PRIORITIES 1.14), a registry row; Accounts… is the last row of the account row's
     /// submenu. A build that does not bind one leaves it out.
     @Test func cloudPrecedesSettingsAndAccountsIsInTheAccountRow() throws {

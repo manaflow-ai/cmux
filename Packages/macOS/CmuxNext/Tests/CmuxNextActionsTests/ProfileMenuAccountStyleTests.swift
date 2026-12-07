@@ -65,6 +65,16 @@ struct ProfileMenuAccountStyleTests {
         #expect(menu.items.first?.identifier?.rawValue == "profileMenu.person")
     }
 
+    @Test func thePersonRowCarriesTheUsersPlanBadgeInAccountStyle() throws {
+        let builder = Self.builder()
+        let maxMenu = builder.makeAccount(who: ["Sample User", "user@example.com"], plan: "Max")
+        #expect(maxMenu.items.first?.badge?.stringValue == "Max")
+
+        let appMenu = builder.make(profile: ProfileMenuProfile(name: "Default"))
+        builder.addAccountRows(to: appMenu, who: ["Sample User", "user@example.com"], accountFirst: true, plan: "Plus")
+        #expect(appMenu.items.first?.badge?.stringValue == "Plus")
+    }
+
     /// A build with no usage to show (no local Chief) leaves Usage out instead of drawing it disabled.
     @Test func usageIsLeftOutWhereTheBuildHasNone() {
         let registry = Self.registry()

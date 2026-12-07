@@ -77,6 +77,9 @@ import Testing
         #expect(PaidPlanUpgrade.plan("max") == "max" && PaidPlanUpgrade.plan("team") == "pro" && PaidPlanUpgrade.plan(nil) == "pro")
         #expect(BillingStrings.planName("next_pro") == "cmux NEXT Pro" && BillingStrings.planName("next_max") == "cmux NEXT Max")
         #expect(PaidPlanUpgrade.plan("next_plus") == "next_plus" && BillingStrings.planName("next_plus") == "cmux NEXT Plus")
+        #expect(BillingStrings.planName("cmux_next_plus") == "cmux NEXT Plus")
+        #expect(BillingStrings.planName("next_team") == "cmux NEXT Team")
+        #expect(BillingStrings.planName("free") == "Free" && BillingStrings.planName("none") == "Free")
     }
 
     @Test func aLiveModeCheckoutOpensWhenLiveCheckoutIsEnabledAndUnknownHostsFallBack() async {

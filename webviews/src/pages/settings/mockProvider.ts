@@ -268,6 +268,9 @@ export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", Acc
     buttons: [cmuxButton("cmux.switchAccount", "Switch Account…"), cmuxButton("cmux.signOut", "Sign Out", true)],
     note: null,
     error: null,
+    plan: "Pro",
+    planTier: "pro",
+    planName: "cmux NEXT Pro",
   },
   signedOut: {
     title: "cmux Account",

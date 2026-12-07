@@ -139,13 +139,22 @@ test("a managed device or a single team shows the menu disabled; signed out show
   signedOut.unmount();
 });
 
-test("cmux's row shows the signed-in account and Sign Out runs cmux.signOut", async () => {
+test("cmux's row shows the signed-in account, its subscription badge, and Sign Out runs cmux.signOut", async () => {
   const page = await renderPage({ path: "/settings/accounts" });
   const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
   expect(row().querySelector(".accounts-status")).toBeNull();
   expect(row().textContent).not.toContain("Signed in");
   expect(row().querySelector(".row-title")?.textContent).toBe("Sam Okafor");
-  expect(row().textContent).toContain("sam@example.com");
+  expect(row().querySelector(".row-help")?.textContent).toBe("sam@example.com");
+  const badge = row().querySelector<HTMLElement>("[data-account-plan]")!;
+  expect(badge.textContent).toBe("Pro");
+  expect(badge.dataset.planTier).toBe("pro");
+  expect(row().textContent).not.toContain("cmux NEXT Pro");
+  // Billing renders on Settings > Accounts alongside the Account card.
+  expect(page.container.querySelector('[data-card="billing"]')).not.toBeNull();
+  expect(page.container.querySelector('[data-card="billing"] [data-billing-plan-name]')?.textContent).toBe(
+    "cmux NEXT Pro",
+  );
   expect(row().querySelector('[data-account-avatar="initials"]')?.textContent).toBe("SO");
   expect(row().hasAttribute("data-signed-out")).toBe(false);
   expect(page.container.querySelector('[data-card="slack-connection"]')).toBeNull();
@@ -154,11 +163,58 @@ test("cmux's row shows the signed-in account and Sign Out runs cmux.signOut", as
   expect(page.provider.accountRuns.at(-1)).toEqual({ action: "cmux.signOut" });
   expect(row().hasAttribute("data-signed-out")).toBe(true);
   expect(row().querySelector(".accounts-status")).toBeNull();
+  expect(row().querySelector("[data-account-plan]")).toBeNull();
   expect(row().querySelector(".row-title")?.textContent).toBe("Not signed in");
   expect(row().querySelector(".row-help")).toBeNull();
   expect(row().querySelector('[data-account-avatar="placeholder"]')).not.toBeNull();
   expect(row().querySelector('[data-account-button="cmux.signIn"]')).not.toBeNull();
   page.unmount();
+});
+
+test("cmux's row shows Free when signed in with no subscription and renders Plus and Max plans", async () => {
+  const free = await renderPage({
+    path: "/settings/accounts",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        cmux: { ...provider.accounts.cmux, plan: undefined, planTier: undefined, planName: undefined },
+      };
+    },
+  });
+  const freeBadge = free.container.querySelector<HTMLElement>('[data-account="cmux"] [data-account-plan]')!;
+  expect(freeBadge.textContent).toBe("Free");
+  expect(freeBadge.dataset.planTier).toBe("free");
+  expect(free.container.querySelector('[data-account="cmux"] .row-help')?.textContent).toBe("sam@example.com");
+  free.unmount();
+
+  const plus = await renderPage({
+    path: "/settings/accounts",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        cmux: { ...provider.accounts.cmux, plan: "Plus", planTier: "plus", planName: "cmux NEXT Plus" },
+      };
+    },
+  });
+  const plusBadge = plus.container.querySelector<HTMLElement>('[data-account="cmux"] [data-account-plan]')!;
+  expect(plusBadge.textContent).toBe("Plus");
+  expect(plusBadge.dataset.planTier).toBe("plus");
+  expect(plus.container.querySelector('[data-account="cmux"] .row-help')?.textContent).toBe("sam@example.com");
+  plus.unmount();
+
+  const max = await renderPage({
+    path: "/settings/accounts",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        cmux: { ...provider.accounts.cmux, plan: "Max", planTier: "max", planName: "cmux NEXT Max" },
+      };
+    },
+  });
+  const maxBadge = max.container.querySelector<HTMLElement>('[data-account="cmux"] [data-account-plan]')!;
+  expect(maxBadge.textContent).toBe("Max");
+  expect(maxBadge.dataset.planTier).toBe("max");
+  max.unmount();
 });
 
 test("cmux's row shows the signed-in user's name and circular profile picture, falling back to initials", async () => {
@@ -258,6 +314,7 @@ test("cmux's row promotes email to title when signed in without a display name",
   const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
   expect(row().hasAttribute("data-signed-out")).toBe(false);
   expect(row().querySelector(".row-title")?.textContent).toBe("austin@manaflow.ai");
+  expect(row().querySelector("[data-account-plan]")?.textContent).toBe("Pro");
   expect(row().querySelector(".row-help")).toBeNull();
   expect(row().querySelector('[data-account-avatar="initials"]')?.textContent).toBe("A");
   page.unmount();

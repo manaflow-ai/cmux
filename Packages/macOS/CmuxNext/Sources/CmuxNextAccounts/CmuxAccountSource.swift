@@ -6,6 +6,7 @@ public protocol CmuxAccountSource: AnyObject {
     var isSignedIn: Bool { get }
     var accountEmail: String? { get }
     var accountName: String? { get }
+    var accountPlanID: String? { get }
     var accountProfileImageURL: String? { get }
     var isSigningIn: Bool { get }
     var signInWaitsInBrowser: Bool { get }
@@ -16,6 +17,7 @@ public protocol CmuxAccountSource: AnyObject {
 }
 
 public extension CmuxAccountSource {
+    var accountPlanID: String? { nil }
     var accountProfileImageURL: String? { nil }
 }
 
@@ -27,7 +29,7 @@ extension CmuxAccountState {
     /// (`CloudRuntimeSelection.developerBackendLabel`: its tag's backend.json, a launch override or the picker's).
     @MainActor
     public init(_ source: some CmuxAccountSource, avatars: AccountAvatarImages = .shared,
-                backend: String? = nil, signInBackend: String? = nil) {
+                backend: String? = nil, signInBackend: String? = nil, planID: String? = nil) {
         let name = source.isSignedIn ? Self.trimmed(source.accountName) : nil
         let email = source.isSignedIn ? Self.trimmed(source.accountEmail) : nil
         let avatar = source.isSignedIn ? avatars.dataURL(for: source.accountProfileImageURL) : nil
@@ -36,7 +38,8 @@ extension CmuxAccountState {
                   label: email ?? name,
                   avatar: avatar,
                   signingIn: source.isSigningIn, waitingForBrowser: source.signInWaitsInBrowser,
-                  failed: source.signInFailed, backend: backend, signInBackend: signInBackend)
+                  failed: source.signInFailed, backend: backend, signInBackend: signInBackend,
+                  planID: source.isSignedIn ? (planID ?? source.accountPlanID) : nil)
     }
 
     private static func trimmed(_ value: String?) -> String? {

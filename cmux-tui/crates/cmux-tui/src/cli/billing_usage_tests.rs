@@ -70,9 +70,21 @@ fn a_stub_account_reads_as_five_meters() {
 fn free_plan_has_no_plan() {
     let summary = summarize(&json!({"plan_id": "free", "limits": {}, "usage": {}}), None, None);
     assert!(!summary.has_plan);
-    assert_eq!(summary.plan_name, "free");
+    assert_eq!(summary.plan_name, "Free");
     assert!(summary.meters.is_empty());
     assert_eq!(summary.missing, ["usage", "machines"]);
+    assert!(render(&summary).starts_with("Plan: Free\n"));
+
+    let next_free =
+        summarize(&json!({"plan_id": "cmux_next_free", "limits": {}, "usage": {}}), None, None);
+    assert!(!next_free.has_plan);
+    assert_eq!(next_free.plan_name, "Free");
+
+    let prefixed_plus =
+        summarize(&json!({"plan_id": "cmux_next_plus", "limits": {}, "usage": {}}), None, None);
+    assert!(prefixed_plus.has_plan);
+    assert_eq!(prefixed_plus.plan_id, "next_plus");
+    assert_eq!(prefixed_plus.plan_name, "cmux NEXT Plus");
 }
 
 #[test]
@@ -119,7 +131,7 @@ fn the_plan_may_come_wrapped() {
 #[test]
 fn render_names_each_meter_and_what_is_missing() {
     let text = render(&summarize(&plan_answer(), None, Some(&awake())));
-    assert!(text.starts_with("Plan: Pro\n"));
+    assert!(text.starts_with("Plan: cmux NEXT Pro\n"));
     assert!(text.contains("Machines running  3 of 5 (2 left)"));
     assert!(text.contains("Memory in use     48 GiB (no limit)"));
     assert!(text.contains("(usage: not read, so its meters are left out)"));

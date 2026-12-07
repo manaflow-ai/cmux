@@ -11,6 +11,8 @@ import { intl } from "../../../ui/intl";
 import { CLOUD_PLANS, isCloudPlanId } from "../../../agent-session/acpmux/cloudPlans";
 import { useT } from "../../../agent-session/acpmux/i18n";
 import { useStore } from "../context";
+import "../paneStrings";
+import { resolvePlanDisplay } from "../../shared/planDisplay";
 import { BillingInference } from "./BillingInference";
 import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
@@ -257,11 +259,18 @@ export function BillingCardView({
   const upgradeLabel = isCloudPlanId(upgradePlan)
     ? p("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[upgradePlan].name })
     : t("settingsPage.billing.upgrade");
+  const planDisplay = resolvePlanDisplay(summary.has_plan ? summary.plan_id : "free");
+  const planTitle = summary.has_plan
+    ? summary.plan_name && summary.plan_name.trim().toLowerCase() !== summary.plan_id.trim().toLowerCase()
+      ? summary.plan_name
+      : planDisplay.name
+    : t("settingsPage.billing.noPlan");
+  const showTierBadge = planDisplay.isPaid && planDisplay.badge.toLowerCase() !== planTitle.toLowerCase();
   return (
     <section
       className="group"
       data-card="billing"
-      data-billing-plan={summary.has_plan ? summary.plan_id : "none"}
+      data-billing-plan={summary.has_plan ? planDisplay.id : "free"}
       aria-labelledby="billing-card-title"
       aria-busy={loading || busy}
     >
@@ -270,9 +279,16 @@ export function BillingCardView({
         <div className="row flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span data-billing-plan-name="">
-                {summary.has_plan ? summary.plan_name : t("settingsPage.billing.noPlan")}
-              </span>
+              <div className="accounts-title-line">
+                <span className="row-title" data-billing-plan-name="">
+                  {planTitle}
+                </span>
+                {showTierBadge && (
+                  <span className="accounts-plan-badge" data-plan-tier={planDisplay.tier} data-billing-plan-badge="">
+                    {planDisplay.badge}
+                  </span>
+                )}
+              </div>
               <p className="row-help m-0">{summary.has_plan ? ends : t("settingsPage.billing.noPlanHelp")}</p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">

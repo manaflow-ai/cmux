@@ -29,7 +29,7 @@ export type MockBillingState =
 export const mockBilling: Record<MockBillingState, BillingSummary> = {
   noPlan: {
     plan_id: "free",
-    plan_name: "free",
+    plan_name: "Free",
     has_plan: false,
     upgrade_plan: "next_plus",
     period_end_ms: null,

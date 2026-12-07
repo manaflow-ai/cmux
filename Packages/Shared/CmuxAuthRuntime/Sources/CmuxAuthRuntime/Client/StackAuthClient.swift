@@ -231,12 +231,14 @@ public struct StackAuthClient: AuthClient {
         let name = await user.displayName
         let profileImageURL = await user.profileImageUrl
         let demonstrationContentEnabled = await user.cmuxDemonstrationContentEnabled
+        let plan = await user.cmuxPlan
         return CMUXAuthUser(
             id: id,
             primaryEmail: email,
             displayName: name,
             profileImageURL: profileImageURL,
-            demonstrationContentEnabled: demonstrationContentEnabled
+            demonstrationContentEnabled: demonstrationContentEnabled,
+            plan: plan
         )
     }
 }
@@ -250,6 +252,13 @@ extension CurrentUser {
         CMUXAuthUser.demonstrationContentEnabled(
             fromClientReadOnlyMetadata: clientReadOnlyMetadata
         )
+    }
+
+    /// Resolves the user's plan id (`cmuxNextPlan` or `cmuxPlan`) inside the
+    /// user actor, so the non-`Sendable` metadata dictionary never crosses an
+    /// isolation boundary.
+    var cmuxPlan: String? {
+        CMUXAuthUser.plan(fromClientReadOnlyMetadata: clientReadOnlyMetadata)
     }
 }
 

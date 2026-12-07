@@ -7,6 +7,7 @@ import { useSettingsSelector, useStore } from "../context";
 import type { SettingsState } from "../store";
 import { Select } from "../editors/Select";
 import type { AccountsButton, AccountsCmux, AccountsTeams } from "../ops";
+import { isPlanTier, resolvePlanDisplay } from "../../shared/planDisplay";
 import { t } from "../strings";
 import { TeamsGroup } from "./AccountsTeams";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
@@ -163,13 +164,16 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
   const store = useStore();
   const name = cmux.name?.trim() || null;
   const detail = cmux.detail?.trim() || null;
-  const signedOut = cmux.statusKind !== "success" && !name && !detail;
+  const signedOut = cmux.statusKind !== "success" && !name && !detail && !cmux.plan;
   const showStatus = cmux.busy && !signedOut;
   const displayTitle = signedOut
     ? cmux.busy
       ? cmux.status || "Signing in…"
       : t("settingsWindow.harnesses.notAuthenticated")
     : name || detail || cmux.title;
+  const resolved = !signedOut ? resolvePlanDisplay(cmux.planName ?? cmux.plan) : null;
+  const planBadge = !signedOut ? (cmux.plan ?? resolved?.badge ?? "Free") : null;
+  const planTier = !signedOut ? (isPlanTier(cmux.planTier) ? cmux.planTier : (resolved?.tier ?? "free")) : null;
   const detailLine = !signedOut && name && detail && detail !== name ? detail : null;
   const noteLine = signedOut && cmux.busy && cmux.note ? t("settingsWindow.models.waiting.browser") : cmux.note;
   const subtitle = detailLine ?? noteLine;
@@ -187,6 +191,16 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
         <div className="row-label">
           <div className="accounts-title-line">
             <span className="row-title">{displayTitle}</span>
+            {planBadge && planTier && (
+              <span
+                className="accounts-plan-badge"
+                data-plan-tier={planTier}
+                data-account-plan=""
+                title={cmux.planName ?? undefined}
+              >
+                {planBadge}
+              </span>
+            )}
             {showStatus && (
               <span
                 className="accounts-status"

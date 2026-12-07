@@ -85,10 +85,15 @@ final class GlassMenuListView: NSView {
         }
         var subtitle: String?
         if #available(macOS 14.4, *) { subtitle = item.subtitle }
+        let badge = item.badge?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         let row = PopupRowView(leading: iconColumn ? icon(item.image) : nil, title: item.title, subtitle: subtitle,
-                               trailing: trailing(item), layout: layout)
+                               trailing: trailing(item, badge: badge), layout: layout)
         row.isEnabled = item.isEnabled
         if look.subtitle == .muted { row.subtitleLabel.ink = .tertiary }
+        if let badge {
+            let label = [item.title, subtitle, badge].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
+            row.setAccessibilityLabel(label)
+        }
         if let identifier = item.identifier { row.setAccessibilityIdentifier(identifier.rawValue) }
         row.setAccessibilityRole(.menuItem)
         return row
@@ -108,11 +113,24 @@ final class GlassMenuListView: NSView {
         return view
     }
 
-    private func trailing(_ item: NSMenuItem) -> NSView? {
-        if item.submenu != nil { return symbol("chevron.right", ink: .tertiary) }
-        if item.state == .on { return symbol("checkmark", ink: .primary) }
-        if item.state == .mixed { return symbol("minus", ink: .primary) }
-        return GlassMenuRow.shortcut(item).map(PopupRowView.shortcut)
+    private func trailing(_ item: NSMenuItem, badge: String?) -> NSView? {
+        let indicator: NSView? = if item.submenu != nil {
+            symbol("chevron.right", ink: .tertiary)
+        } else if item.state == .on {
+            symbol("checkmark", ink: .primary)
+        } else if item.state == .mixed {
+            symbol("minus", ink: .primary)
+        } else {
+            GlassMenuRow.shortcut(item).map(PopupRowView.shortcut)
+        }
+        guard let badge else { return indicator }
+        let chip = GlassMenuBadgeView(text: badge)
+        guard let indicator else { return chip }
+        let stack = NSStackView(views: [chip, indicator])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = Metrics.space2
+        return stack
     }
 
     private func symbol(_ name: String, ink: ThemeInk) -> NSView {
