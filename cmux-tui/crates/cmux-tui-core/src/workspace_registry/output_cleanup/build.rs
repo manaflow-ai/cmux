@@ -895,6 +895,15 @@ fn copy_index_rows(
            AND json_type(subject.value, '$.id') = 'text'",
         range,
     )?;
+    // A registry of a build before the zones has no such table to rebuild.
+    if !table_columns(staging, "main", "journal_subject_zones")?.is_empty() {
+        staging.execute(
+            "INSERT OR IGNORE INTO main.journal_subject_zones(kind, id, zone)
+             SELECT DISTINCT kind, id, sequence / 4096 FROM main.journal_subject_index
+             WHERE sequence BETWEEN ?1 AND ?2",
+            range,
+        )?;
+    }
     let columns = table_columns(staging, "main", "journal_event_index")?;
     if columns.len() != DERIVED_EVENT_COLUMNS.len()
         || !DERIVED_EVENT_COLUMNS.iter().all(|name| columns.iter().any(|c| c == name))

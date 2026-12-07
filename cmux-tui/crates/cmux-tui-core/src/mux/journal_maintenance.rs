@@ -527,7 +527,64 @@ impl Mux {
             .unwrap_or_else(PoisonError::into_inner)
             .continue_legacy_kind_backfill()?;
         let records = self.backfill_sealed_reducer_records()?;
-        Ok(legacy || records)
+        let zones = self.backfill_subject_zones()?;
+        Ok(legacy || records || zones)
+    }
+
+    /// One bounded slice of the subject zone backfill
+    /// (`session_journal::subject_zones`): the zones of the subject rows an
+    /// older build wrote. A step's rows are read on a connection of the
+    /// backfill's own and written a few hundred at a time, each write one
+    /// short hold of the registry lock. The cursor is durable. True while
+    /// rows remain.
+    pub(super) fn backfill_subject_zones(&self) -> anyhow::Result<bool> {
+        use crate::workspace_registry::session_journal::subject_zones::{
+            BACKFILL_COMMIT_ROWS, SubjectZoneBackfillStep, subject_zone_rows,
+        };
+        let started = Instant::now();
+        let mut reader = None;
+        let mut wrote = false;
+        while started.elapsed() < REDUCER_RECORD_BACKFILL_BUDGET {
+            let step = self
+                .workspace_registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .plan_subject_zone_backfill()?;
+            let SubjectZoneBackfillStep::Range { after, through } = step else {
+                if wrote {
+                    self.request_registry_flush();
+                }
+                return Ok(false);
+            };
+            if reader.is_none() {
+                let path = self
+                    .workspace_registry
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .session_journal_database_path()
+                    .context("the subject zone backfill needs a persistent session")?;
+                reader = Some(crate::workspace_registry::open_registry_database_read_only(&path)?);
+            }
+            let Some(reader) = reader.as_ref() else { continue };
+            let rows = subject_zone_rows(reader, after, through)?;
+            let mut chunks = rows.chunks(BACKFILL_COMMIT_ROWS).peekable();
+            if chunks.peek().is_none() {
+                self.workspace_registry
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .commit_subject_zone_backfill(&[], Some(through))?;
+            }
+            while let Some(chunk) = chunks.next() {
+                let last = chunks.peek().is_none();
+                self.workspace_registry
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .commit_subject_zone_backfill(chunk, last.then_some(through))?;
+            }
+            wrote = true;
+        }
+        self.request_registry_flush();
+        Ok(true)
     }
 
     /// One bounded slice of the backfill of kept reducer records

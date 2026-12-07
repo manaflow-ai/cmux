@@ -163,10 +163,15 @@ Successful bounded replay queues its final `stream_end` after every admitted
 record, so completion cannot overtake or discard the replay tail. Overflow and
 cancellation remain destructive. `start` and `cursor` are mutually exclusive.
 
-Each committed subject is also inserted into an append-only
-`(kind, id, sequence)` index in the record transaction. Retained catch-up for
-exact subjects, such as one `agent_tree`, reads only matching sequences. Live
-delivery uses the bounded in-memory fanout and checks each new record once.
+Each committed subject is also inserted, in the record transaction, as an
+append-only `(sequence, kind, id)` row beside the rows of the same record, and
+the subject is noted one time for each run of 4,096 sequences (a zone) in which
+a record names it. Retained catch-up for exact subjects, such as one
+`agent_tree`, reads the subject rows of the zones that name the subject, not
+the whole journal. A commit writes no index entry for each subject it names:
+an index keyed by the subject's random ID put each such entry on a page of its
+own. Live delivery uses the bounded in-memory fanout and checks each new record
+once.
 
 Filters are optional. Filter dimensions are ANDed, entries within one
 dimension are ORed, and filtered records still advance the cursor:
