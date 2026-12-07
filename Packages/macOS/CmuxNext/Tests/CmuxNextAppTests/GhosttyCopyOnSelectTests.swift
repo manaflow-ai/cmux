@@ -3,17 +3,20 @@ import GhosttyNextKit
 import Testing
 @testable import CmuxNextTerminal
 
-/// Copy-on-select is the person's Ghostty setting: cmux NEXT adds no line for it, so it is off unless
-/// their config turns it on, and `copy-on-select = false` turns it off again (classic's bug: cmux#21936).
+/// Copy-on-select is the person's Ghostty setting: cmux NEXT adds no line for it, so Ghostty's macOS
+/// default applies, and `copy-on-select = false` turns it off (classic's bug: cmux#21936). Since
+/// libghostty-vt vt-1.0.2 (upstream a0fe573fe) that default and `true` are `primary`: the private
+/// selection pasteboard that Paste Selection reads, never the system clipboard.
 @MainActor
 @Suite("Ghostty copy-on-select", .serialized)
 struct GhosttyCopyOnSelectTests {
-    @Test func offByDefault() throws {
-        #expect(try resolved("") == "none")
+    @Test func selectionPasteboardByDefault() throws {
+        #expect(try resolved("") == "primary")
     }
 
     @Test func userConfigTurnsItOnAndOff() throws {
-        #expect(try resolved("copy-on-select = true\n") == "clipboard")
+        #expect(try resolved("copy-on-select = true\n") == "primary")
+        #expect(try resolved("copy-on-select = clipboard\n") == "clipboard")
         #expect(try resolved("copy-on-select = false\n") == "none")
         #expect(try resolved("copy-on-select = true\ncopy-on-select = false\n") == "none")
     }
