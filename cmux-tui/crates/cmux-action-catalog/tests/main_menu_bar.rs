@@ -55,8 +55,8 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "browserPrint", "browser.importFromFiles", "openDiffViewer",
             "palette.openDirectoryDiffViewer", "openMarkdownFile", "palette.addHarness",
             "computerUseFocus", "computerUseFocusCallingTerminal", "computerUseStop",
-            "newCloudWorkspace", "newCloudMachine", "window.stash", "bookmark.import",
-            "bookmark.importFromBrowser", "bookmark.export",
+            "newCloudWorkspace", "newCloudMachine", "cloudMove", "cloudBringBack", "window.stash",
+            "bookmark.import", "bookmark.importFromBrowser", "bookmark.export",
         ],
     ),
     (

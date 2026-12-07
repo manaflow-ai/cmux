@@ -1062,6 +1062,10 @@ path = "tests/test_publish_cmux_tui_tree.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_publish_language_packs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_publish_nightly_next_r2.py"
 lane = "linux-guard"
 
