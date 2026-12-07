@@ -11,10 +11,6 @@ name: cmux-next Chromium currency
 # (pr-pipeline.yml), which only warns when the pull request leaves the pin alone.
 
 on:
-  schedule:
-    # Daily 13:00 UTC: catch Chrome stable security releases and the 70-day
-    # Chromium CT log list expiry cliff (CMUX-2529) even without manifest commits.
-    - cron: "0 13 * * *"
   push:
     branches:
       - feat-cmux-next
