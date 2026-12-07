@@ -257,6 +257,100 @@ fn a_stamp_only_change_does_not_rewrite_the_saved_text() {
     let _ = std::fs::remove_file(&text.path);
 }
 
+/// The saved files beside `path` (the copy and anything written next to it), their bytes.
+fn saved_files(path: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let dir = path.parent().expect("a folder");
+    let stem = path.file_stem().and_then(|s| s.to_str()).expect("a name").to_owned();
+    std::fs::read_dir(dir)
+        .expect("the folder")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&stem)))
+        .filter_map(|p| std::fs::read(&p).ok().map(|bytes| (p, bytes)))
+        .collect()
+}
+
+fn remove_saved(path: &std::path::Path) {
+    for (file, _) in saved_files(path) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// The NIGHTLY's daemon rewrote all of its saved copy (79 MB, 9,539 chats) at each timed save
+/// while only a few chats had changed (2026-12-07: 0.35 MB/s of the 0.71 MB/s it wrote). A timed
+/// save now writes the text of the chats that changed and the small metadata, not every chat's
+/// text; a restart reads the newest text back.
+#[test]
+fn a_timed_save_writes_the_chats_that_changed_not_every_chat() {
+    const CHATS: usize = 200;
+    let text = index();
+    let read = |entry: &ChatEntry| {
+        let id = &entry.session_id;
+        let answer = format!("{id} round{} {}", entry.updated_ms, "filler ".repeat(1200));
+        Some(vec![turn("prompt", &answer)])
+    };
+    let chats = |changed: i64| -> Vec<IndexedChat> {
+        (0..CHATS).map(|c| chat(&format!("c{c:03}"), if c == 0 { changed } else { 1 })).collect()
+    };
+    text.update(&chats(1), &read);
+    let (saves, first) = text.saves();
+    assert_eq!(saves, 1, "the first pass saves");
+    for round in 2..=4 {
+        text.make_save_due();
+        text.update(&chats(round), &read);
+    }
+    let (saves, total) = text.saves();
+    assert_eq!(saves, 4, "each changed pass saved");
+    let per_save = (total - first) / 3;
+    println!(
+        "TEXT-SAVE chats={CHATS} first_save_bytes={first} one_chat_changed_save_bytes={per_save}"
+    );
+    assert!(
+        per_save * 10 < first,
+        "a save after one of {CHATS} chats changed wrote {per_save} bytes, the first {first}"
+    );
+    let again = ChatText::new(text.path.clone());
+    again.load();
+    assert_eq!(again.held().0, CHATS, "every chat read back");
+    assert!(again.search(&needle("c000 round4")).contains_key("codex:c000"));
+    assert!(again.search(&needle("c000 round3")).is_empty(), "an older text is not found");
+    assert!(again.search(&needle("c199 round1")).contains_key("codex:c199"));
+    remove_saved(&text.path);
+}
+
+/// A chat gone takes its text off the disk at once: no saved file holds a word of it, also after
+/// earlier saves kept older texts of it.
+#[test]
+fn a_gone_chats_text_leaves_every_saved_file_at_once() {
+    let text = index();
+    let read = |entry: &ChatEntry| {
+        let word = if entry.session_id == "a" { "alphasecretword" } else { "bravo" };
+        Some(vec![turn("x", &format!("{word} {}", entry.updated_ms))])
+    };
+    text.update(&[chat("a", 1), chat("b", 1)], &read);
+    text.make_save_due();
+    text.update(&[chat("a", 2), chat("b", 1)], &read);
+    assert!(
+        saved_files(&text.path)
+            .iter()
+            .any(|(_, bytes)| bytes.windows(15).any(|w| w == b"alphasecretword")),
+        "a's text was saved"
+    );
+    text.update(&[chat("b", 1)], &read);
+    for (file, bytes) in saved_files(&text.path) {
+        assert!(
+            !bytes.windows(15).any(|w| w == b"alphasecretword"),
+            "{} still holds the gone chat's text",
+            file.display()
+        );
+    }
+    let again = ChatText::new(text.path.clone());
+    again.load();
+    assert_eq!(again.held().0, 1);
+    assert_eq!(again.search(&needle("bravo")).len(), 1);
+    remove_saved(&text.path);
+}
+
 #[test]
 fn a_gone_chat_leaves_the_saved_copy_at_once_and_the_first_pass_marks_it_filled() {
     let text = index();

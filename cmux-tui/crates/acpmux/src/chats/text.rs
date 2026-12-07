@@ -1212,6 +1212,12 @@ impl ChatText {
         lock(&self.inner).saves
     }
 
+    /// Makes the next save due now, as if [`SAVE_EVERY`] had passed since the last one.
+    #[cfg(test)]
+    pub(crate) fn make_save_due(&self) {
+        lock(&self.inner).saved_at = None;
+    }
+
     /// How many docs searches have read so far.
     #[cfg(test)]
     pub(crate) fn scanned(&self) -> usize {
