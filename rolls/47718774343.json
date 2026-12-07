@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47718774343",
+  "recorded_at": "2026-12-07T00:05:57Z",
+  "reason": "cmux-tui 4d5c0d4b4880 changes the image's cmux-tui (pinned e6f81baacc86)",
+  "dry_run": false,
+  "cmux_tui": "4d5c0d4b4880eda64e425aff6d03451bdb49cfce",
+  "fixes": [
+    {
+      "sha": "baf1c731f6e9e4a04d91572cbe9cdab889f680ae",
+      "mergedAt": "2026-12-06T13:24:40-08:00",
+      "subject": "cloud.owner.account in Rust (step A of #75634: the Rust half) (#75954)"
+    },
+    {
+      "sha": "eb4aff26bfdedd31761a01a460146b7317f6f6f6",
+      "mergedAt": "2026-12-06T21:20:24Z",
+      "subject": "test(cmux-tui): measure the terminal daemon handoff gap under load (#75581)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T00:05:57Z",
+    "snapshot_id": "sh-212203fc379e48819c9f364e97e6f2ea",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47718774343): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f80abb90378e4e1d24dfff05f17f4378158eded2",
+    "image": "cloud-native-auto-4d5c0d4b-47718774343-1",
+    "revision": "ci-47718774343-1",
+    "at": "2026-12-07T00:05:57Z"
+  },
+  "rolled_back": false
+}
