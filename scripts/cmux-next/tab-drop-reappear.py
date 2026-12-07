@@ -2,7 +2,7 @@
 """Does a dropped tab show back in its old strip before it moves? One drop on a tagged DEBUG build, no real mouse.
 
   CMUX_NEXT_TEST_RESYNC_DELAY_MS=600 <launch the tagged app>      # holds every snapshot 600 ms (DEBUG builds)
-  python3 scripts/cmux-next/tab-drop-reappear.py --socket /tmp/cmux-debug-<tag>.sock
+  python3 scripts/cmux-next/tab-drop-reappear.py --socket SOCKET   (the tagged build's debug socket)
 
 Aziz 2026-12-07: "when a tab moves for any reason it reappears before moving into the new place". The focused
 window needs a pane with two tabs or more. The script drags that pane's last tab to the bottom edge of the shown
