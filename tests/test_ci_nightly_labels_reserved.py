@@ -45,7 +45,7 @@ from test_ci_tui_routes_avoid_nightly_label import LIVE_VARS, _value, route  # n
 import workflow_jobs  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
-RESERVED = ("cmux-gcp-nightly-x64", "cmux-gcp-nightly-jit-x64")
+RESERVED = ("cmux-gcp-nightly-x64", "cmux-gcp-nightly-jit-x64", "cmux-need-secret-nightly")
 PR_EVENTS = ("pull_request", "pull_request_target", "merge_group")
 UPSTREAM = "manaflow-ai"
 FORK = "someone-else"
@@ -83,6 +83,9 @@ NAMED_FILE_EXEMPTIONS: dict[tuple[str, str], str] = {
     # ci.yml's `changes` names the file only as a changed-path case pattern that sets remote_daemon=true; no step
     # runs or reads it, and nightly.yml has no PR or merge-queue trigger.
     ("ci.yml", ".github/workflows/nightly.yml"): "a changed-path pattern in `changes`; nothing runs or reads it",
+    # actionlint's self-hosted label list names every reserved label so the bare ones lint; pr-router.yml's `route`
+    # and `compile-preflight` only list it in their sparse-checkout paths, and no step writes an output from it.
+    ("pr-router.yml", ".github/actionlint.yaml"): "a sparse-checkout path; actionlint's label list, never an output",
 }
 
 

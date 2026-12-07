@@ -63,6 +63,7 @@ actions, including doctor refusal and terminal MCP denial.
 | coordinator-cpu | `chat-open.sh --coordinator-cpu` | Whole-renderer CPU on a 10,000-row chat with twenty ACP children updating at 1 Hz. Saves raw CPU intervals, daemon tick receipts, a JavaScript profile and a macOS sample. |
 | published-idle | `published-idle-power.sh` (pinned prepared PID, then `--import`) | Process CPU energy, wakeups and footprint including descendants; rejects incomplete windows. |
 | bundle | `bundle-size.sh` (DMG on a fleet Mac), an .app tree, or `--compare-zip URL` | Bundle size by component, against other apps. |
+| large-session | `split-spring.sh --config=bench --suite=large-session` → `scripts/cmux-next/large-session-bench.py` (exclusive fleet GUI Mac) | One build on a small session (30 workspaces) and a large one (1,500 workspaces, 100 mock Codex chats): the counted work of each scripted action, stalls, idle cost, sidebar scroll frames and launch, large against small. Verdict from the counts (large at most 2x small + 16); timed rows are a trend. Never blocks: exit 0 unless `--gate`. |
 | launch | `launch-ready.sh` | Dock launch: bounce end, first window, main, first frame, every launch mark. |
 | launch-reboot | `launch-reboot.sh` (`--import` after-phase log) | First launch after a real reboot; bounded bundled reader CPU, wall time and RSS (`arm=preread`). |
 | launch-background | `background-ready.sh` | Show from the background (Cmd-H, windows closed to a menu bar app, quit) against a cold relaunch, and each state's idle cost. |
