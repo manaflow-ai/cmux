@@ -22,7 +22,10 @@ target's check. The target (stated, never a gate): the chrome of every layout ac
 most TARGET_MAIN_MS of main-thread time for the action's own turn, whatever the session's size and whether agents
 stream. Content-ready times are reported apart, with the terminal's own marks (`terminal_ms`) where it is a terminal.
 
-Used by large-session-bench.py (its `stages` phase, quiet and while the mock chats stream). It drives only the app the
+`measure_launch(arm, began)` is the same for the first two minutes after a relaunch on the saved session, while the
+agents reconnect (Aziz's recording of 2026-12-06 23:32: 42% of the first 186 s stalled, layout keys visibly late).
+
+Used by large-session-bench.py (its `stages` phase, quiet and while the mock chats stream; after its relaunch). It drives only the app the
 bench launched, through its control socket.
 """
 
@@ -251,7 +254,28 @@ class Driver:
                     self.row_once("switch_workspace_evicted", lambda: stage("switch_workspace_evicted", "workspace", run="goToWorkspace", workspace=bench))
             self.close_rows()
         go(bench)
+        time.sleep(1)
+        self.chromium()
         return self.rows
+
+    def chromium(self):
+        """Splits and closes in a workspace that holds a Chromium pane (Aziz's recording of 2026-12-06 23:32: Cmd-D,
+        Shift-Cmd-D and Cmd-W beside a chat, browser panes and New Tab pages were visibly slow): a Chromium page to the
+        right of the bench pane, then, from that page's pane, each split and the Cmd-W that closes what it made."""
+        arm, stage = self.arm, self.stage
+        made = arm.act("splitBrowserRight", url=arm.pages.url())
+        time.sleep(2)  # the page loaded: the rows measure the layout beside a live page, not its first load
+        for _ in range(self.rounds):
+            self.row_once("chromium_split_right", lambda: stage("chromium_split_right", "pane_added", key=("d", "command")))
+            self.row_once("chromium_close_split", lambda: stage("chromium_close_split", "tab_removed", key=("w", "command")))
+            self.row_once("chromium_split_down", lambda: stage("chromium_split_down", "pane_added", key=("d", "command", "shift")))
+            self.row_once("chromium_close_split", lambda: stage("chromium_close_split", "tab_removed", key=("w", "command")))
+        self.close_rows()
+        if made.get("error"):
+            for name in ("chromium_split_right", "chromium_split_down", "chromium_close_split"):
+                self.rows.get(name, {})["setup_error"] = str(made["error"])[:200]
+        else:
+            arm.act("closePane")
 
     # A row whose rounds are interleaved with another row's keeps its replies until `close_rows`.
 
@@ -272,6 +296,48 @@ class Driver:
         """The staged close of the workspace Cmd-N just made (the one the window shows), kept as its own row."""
         self.rows.setdefault("_open", {}).setdefault("close_workspace", []).append(
             self.stage("close_workspace", "workspace", run="closeWorkspace", confirm=True))
+
+
+LAUNCH_ROWS = (("launch_split_right", "pane_added", ("d", "command")), ("launch_close_split", "tab_removed", ("w", "command")),
+               ("launch_split_down", "pane_added", ("d", "command", "shift")), ("launch_close_split", "tab_removed", ("w", "command")),
+               ("launch_new_tab", "tab", ("t", "command")), ("launch_close_tab", "tab_removed", ("w", "command")))
+
+
+def timeline(replies: list) -> list:
+    """[seconds since the launch, input wait, turn, chrome] of each round that ran, in order (pure)."""
+    out = []
+    for r in replies:
+        if isinstance(r, dict) and isinstance(r.get("stages_ms"), dict):
+            out.append([r.get("since_launch_s"), r.get("input_wait_ms"), r["stages_ms"].get("commit"), r["stages_ms"].get("chrome")])
+    return out
+
+
+def measure_launch(arm, began: float, seconds: float = 120.0) -> dict:
+    """Layout actions in the first `seconds` after a relaunch on the saved session (`began`: time.monotonic() when the
+    launch started), while the session comes back and its agents reconnect: Cmd-D, Shift-Cmd-D, Cmd-T and the Cmd-W
+    that undoes each, round after round until the window ends. {row: summary + timeline}, or {"error"}."""
+    if not getattr(arm, "bench_ws", None):
+        return {"error": "no bench workspace"}
+    driver = Driver(arm, 1)
+    arm.act("goToWorkspace", workspace=arm.bench_ws)
+    replies: dict = {}
+    misses = 0
+    while time.monotonic() - began < seconds and misses < 6:
+        for name, expect, key in LAUNCH_ROWS:
+            reply = driver.stage(name, expect, key=key)
+            if isinstance(reply, dict):
+                reply["since_launch_s"] = round(time.monotonic() - began, 1)
+            if not isinstance(reply, dict) or reply.get("refused") or reply.get("error") or reply.get("missing"):
+                misses += 1
+            replies.setdefault(name, []).append(reply)
+            time.sleep(0.3)
+    rows = {name: dict(summary(values), timeline=timeline(values)) for name, values in replies.items()}
+    for name, row in rows.items():
+        get = lambda stage, row=row: ((row.get("stages_ms") or {}).get(stage) or {})  # noqa: E731
+        arm.say(f"stages {name}: {row.get('ran')} rounds in the first {seconds:g} s, wait p50 {(row.get('input_wait_ms') or {}).get('p50')} "
+                f"max {(row.get('input_wait_ms') or {}).get('max')} ms, turn p50 {get('commit').get('p50')} max {get('commit').get('max')} ms, "
+                f"chrome p50 {get('chrome').get('p50')} max {get('chrome').get('max')} ms")
+    return rows
 
 
 def measure(arm, rounds: int) -> dict:
