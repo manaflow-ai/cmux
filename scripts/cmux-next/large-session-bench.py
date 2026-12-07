@@ -53,9 +53,12 @@ COUNT_FACTOR, COUNT_SLACK = 2.0, 16.0
 # The sidebar counters that count rows or passes (never time): what "work per action" is read from.
 COUNTERS = ("rebuilds", "section_sets", "list_reloads", "row_patches", "row_configures", "row_maps", "rows_made",
             "rows_walked", "layout_rows", "row_cache_rows", "row_frames", "row_invalidations", "ffi_calls", "row_batch_runs")
-ACTIONS = ("new_workspace", "close_workspace", "new_tab", "close_tab", "new_chat_tab", "close_chat_tab", "split",
+ACTIONS = ("new_workspace", "close_workspace", "new_tab", "close_tab", "new_page_tab", "close_page_tab", "new_chat_tab",
+           "close_chat_tab", "split",
            "close_pane", "switch", "rename", "agent_event", "sidebar_scroll")
 MOCK_NAME = "cmux-mock-codex"
+# Main-task owners the 2026-12-06 session named: their runs are reported per action beside the total.
+WATCHED_OWNERS = ("AgentPaneLinkPlaces", "Control.frames", "SidebarSectionsPass", "daemon.store.drain")
 
 
 def load(name: str):
@@ -83,8 +86,13 @@ def main_task_runs(record: dict) -> dict:
         if isinstance(span, dict) and span.get("name") == "stall.main_task":
             owner = str(span.get("detail") or "?").replace("owner=", "", 1)
             owners[owner] = owners.get(owner, 0) + int(span.get("count") or 0)
-    top = dict(sorted(owners.items(), key=lambda item: -item[1])[:12])
+    top = dict(sorted(owners.items(), key=lambda item: -item[1])[:40])
     return {"total": sum(owners.values()), "owners": top}
+
+
+def watched_runs(owners: dict, rounds: int) -> dict:
+    """Per action, the runs of each of WATCHED_OWNERS among `owners` (pure)."""
+    return {name: round(sum(n for owner, n in owners.items() if name in owner) / max(1, rounds), 2) for name in WATCHED_OWNERS}
 
 
 def ratio(large, small):
@@ -264,7 +272,7 @@ class Arm:
         os.makedirs(self.out, exist_ok=True)
         self.report: dict = {"workspaces_wanted": workspaces, "agents": {"wanted": self.agents}}
         self.seen: dict = {}  # every agent process seen so far in this arm
-        self.app = self.bench = None
+        self.app = self.bench = self.mux_socket = None
 
     def say(self, text):
         print(f"large-session: {self.name}: {text}", flush=True)
@@ -310,6 +318,34 @@ class Arm:
         except ValueError:
             pass
         return {"error": f"cmux {' '.join(args[:4])}: exit {done.returncode}: {(done.stderr or done.stdout).strip()[-400:]}"}
+
+    def daemon_socket(self):
+        """The app daemon's own socket, from the daemon the app names (`debug.daemon`): its `--socket` argument."""
+        import re
+        pid = self.call("debug.daemon", timeout=20).get("pid")
+        if not pid:
+            return None
+        line = subprocess.run(["/bin/ps", "-o", "args=", "-p", str(int(pid))], capture_output=True, text=True, check=False).stdout
+        found = re.search(r"--socket[ =](\S+)", line)
+        return found.group(1) if found else None
+
+    def new_chat_tab(self, workspace, index, tabs):
+        """A new agent chat on the mock Codex as a tab of `workspace`, which is not on screen, with a first prompt:
+        `cmux agents chat new --workspace`, the path a person's script or another agent takes."""
+        folder = os.path.join(self.out, "chat-cwd")
+        os.makedirs(folder, exist_ok=True)
+        args = ["--app-socket", self.bench.socket]
+        if self.mux_socket:
+            args += ["--socket", self.mux_socket]
+        reply = self.cli(*args, "--json", "agents", "chat", "new", "--workspace", workspace, "--harness", "codex",
+                         "--policy", "ask", "--cwd", folder, "--name", f"bench chat {index}", "--", "Say what this folder holds.",
+                         timeout=120)
+        result = reply.get("result") if isinstance(reply.get("result"), dict) else reply
+        if result.get("tab"):
+            tabs.append(str(result["tab"]))
+        if not result.get("chat") or result.get("opened") is not True:
+            return {"error": str(reply.get("error") or result.get("open_error") or reply)[:240]}
+        return result
 
     def launch(self, fresh=True):
         from bench_launch import BenchApp
@@ -433,7 +469,8 @@ class Arm:
         counters = self.call("debug.sidebar_perf", {"reset": False})
         runs = main_task_runs(record)
         row = {"rounds": rounds, "counts": per_action(counters, rounds), "main_task_runs": round(runs["total"] / rounds, 2),
-               "main_task_owners": runs["owners"], "call_ms_p50": pct(times, .5), "call_ms_p95": pct(times, .95),
+               "main_task_owners": runs["owners"], "watched_owner_runs": watched_runs(runs["owners"], rounds),
+               "stall_ms": round(number(hangs.get("total_ms")) or 0, 1), "call_ms_p50": pct(times, .5), "call_ms_p95": pct(times, .95),
                "max_gap_ms": max(number(hangs.get("max_gap_ms")) or 0, number(hangs.get("max_ms")) or 0),
                "stalls": hangs.get("count")}
         if "error" in counters:
@@ -480,8 +517,15 @@ class Arm:
         time.sleep(1)
         rows["new_tab"] = self.one_action("new_tab", lambda _: self.act("newSurface"), rounds)
         rows["close_tab"] = self.one_action("close_tab", lambda _: self.act("closeTab"), rounds)
-        rows["new_chat_tab"] = self.one_action("new_chat_tab", lambda _: self.act("newTab.page"), rounds)
-        rows["close_chat_tab"] = self.one_action("close_chat_tab", lambda _: self.act("closeTab"), rounds)
+        rows["new_page_tab"] = self.one_action("new_page_tab", lambda _: self.act("newTab.page"), rounds)
+        rows["close_page_tab"] = self.one_action("close_page_tab", lambda _: self.act("closeTab"), rounds)
+        if self.report["agents"].get("chats") and far != bench:
+            self.mux_socket, chat_tabs = self.daemon_socket(), []
+            rows["new_chat_tab"] = self.one_action("new_chat_tab", lambda i: self.new_chat_tab(far, i, chat_tabs), rounds)
+            self.note_agents("new_chat_tab")
+            rows["close_chat_tab"] = self.one_action(
+                "close_chat_tab", lambda i: self.act("closeTab", target=chat_tabs[i] if chat_tabs[i].startswith("tab") else f"tab:{chat_tabs[i]}",
+                                                     focus=False) if i < len(chat_tabs) else {"error": "no chat tab to close"}, rounds)
         rows["split"] = self.one_action("split", lambda _: self.act("splitRight"), rounds)
         rows["close_pane"] = self.one_action("close_pane", lambda _: self.act("closePane"), rounds)
         rows["switch"] = self.one_action("switch", lambda i: go(far if i % 2 == 0 else bench), rounds * 2)
