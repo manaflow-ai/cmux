@@ -889,7 +889,7 @@ class Client : public CefClient,
   // last one stays in rb.page until it reports).
   void OnLoadStart(CefRefPtr<CefBrowser> browser,
                    CefRefPtr<CefFrame> frame,
-                   TransitionType) override {
+                   cef_transition_type_t) override {
     if (frame && frame->IsMain()) {
       PageColorBegin(browser->GetIdentifier());
     }
