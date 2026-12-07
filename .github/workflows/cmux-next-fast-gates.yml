@@ -905,6 +905,7 @@ jobs:
       locks: ${{ steps.route.outputs.locks }}
       # The TypeScript workspaces the change reaches (cmux_next_fast_gates.py TS_WORKSPACES), comma-separated.
       ts_workspaces: ${{ steps.route.outputs.ts_workspaces }}
+      ios: ${{ steps.route.outputs.ios }}
     steps:
       - name: Checkout the merge ref
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -942,7 +943,7 @@ jobs:
         timeout-minutes: 1
         run: |
           set -euo pipefail
-          swift=false rust=false locks=false tests="" ts=""
+          swift=false rust=false ios=false locks=false tests="" ts=""
           if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
             changed="$(git diff --no-renames --name-only "$base" HEAD)"
             # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
@@ -963,11 +964,14 @@ jobs:
             fi
             # The TypeScript workspaces no other pull request job typechecks (cmux_next_fast_gates.py ts_route).
             ts="$(python3 -I scripts/ci/cmux_next_fast_gates.py compile-route --changed "$RUNNER_TEMP/changed.txt" | sed -n 's/^ts_workspaces=//p')"
+            # What the iPhone INTERNAL archive compiles (testflight-build.sh's sources): the app, the iOS and shared
+            # packages, the mobile FFI and the cmux-tui crates it links, the generators its plugins run.
+            grep -vE '\.md$' <<<"$changed" | grep -qE '^cmux-next-ios/|^Packages/(iOS|Shared)/|^cmux-tui/(crates/|Cargo\.(toml|lock)$|rust-toolchain\.toml$)|^scripts/cmux-next/gen-|^webviews/src/ui/deviceGlyphKinds\.json$|^scripts/ci/(cmux-next-ios-sim|ios_release_compile_guard)\.sh$' && ios=true
           else
             echo "no merge commit (the head conflicts with its base): nothing to route"
           fi
-          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-}"
-          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; } >> "$GITHUB_OUTPUT"
+          echo "swift=$swift rust=$rust ios=$ios locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-}"
+          { echo "swift=$swift"; echo "rust=$rust"; echo "ios=$ios"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; } >> "$GITHUB_OUTPUT"
 
   # The checks job's whole-tree guards on the merge (scripts/ci/fast_gate_static_checks.py): cmux-next.yml's checks job
   # runs on a feat-cmux-next pull request only with full-ci, so these first ran after the merge (base tier run
@@ -1120,6 +1124,59 @@ jobs:
                 exit 1
               fi
               echo "::warning title=Swift compile::no fleet verdict ($word) at $HEAD_SHA; the landing dispatch reads it again and fails without one" ;;
+          esac
+
+  # The iPhone app's Release compile at the pull request's head, on the build fleet (scripts/ci/ios_release_compile_guard.sh:
+  # cmux-next-ios-sim.sh release-build, the compile the INTERNAL TestFlight archive does). Measured 11-22..11-29: 28 of
+  # the 64 failed INTERNAL runs died on a merged commit that did not compile for the archive, 25-30 min each (runs
+  # 46102799288, 46234731244). A `fail` is red here, so such a head cannot land; no verdict (no client, controller
+  # down, the step did not end in time) is a warning. The same step, keyed by commit, runs on every feat-cmux-next push
+  # (cmux-next-ios-release-compile.yml), and the INTERNAL builder builds only the newest commit that passed it.
+  # vars.CI_FAST_COMPILE_IOS=0 turns this job off.
+  compile-ios:
+    name: compile (iPhone app, Release, build fleet)
+    needs: compile-route
+    if: ${{ !cancelled() && needs.compile-route.outputs.ios == 'true' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_COMPILE_IOS) != '0' }}
+    # The gateway runner: the fleet client needs the controller's tailnet route, which the cmux-runner-pool VMs lack
+    # (fleet_client_fetch.py exit 7), as cmux-next.yml's fleet waiters run (#67294, #67334).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    # A warm release-build is 3-7 min on a simulator Mac; the rest is the fleet queue.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/ios_release_compile_guard.sh
+      - name: Fetch the fleet client
+        id: client
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      - name: The build fleet's Release compile of the iPhone app at the head
+        timeout-minutes: 26
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          word="$(bash scripts/ci/ios_release_compile_guard.sh "$HEAD_SHA" 1500)" || true
+          case "$word" in
+            pass) echo "the build fleet compiled the iPhone app (Release) at $HEAD_SHA" ;;
+            fail)
+              echo "::error title=iPhone Release compile::the iPhone app does not compile in Release at $HEAD_SHA, so the INTERNAL TestFlight archive would fail on it (the step's errors are above). Fix it before it lands: \`cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref $HEAD_SHA --arg release-build\`"
+              echo "- the iPhone app does not compile in Release at \`$HEAD_SHA\` (build fleet)" >> "$GITHUB_STEP_SUMMARY"
+              exit 1 ;;
+            *) echo "::warning title=iPhone Release compile::no fleet verdict at $HEAD_SHA (${word:-none}); the INTERNAL builder still builds only a commit that passed on feat-cmux-next" ;;
           esac
 
   # The build fleet's test-target compile (`swift build --build-tests` on the Linux pool, fleet_compile_result.py
@@ -2400,6 +2457,17 @@ jobs:
     name: head fail-fast after the Rust compile
     needs: compile-rust
     if: ${{ (failure() && needs.compile-rust.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    uses: ./.github/workflows/head-fail-fast.yml
+    with:
+      workflow: cmux-next-fast-gates.yml
+    permissions:
+      actions: write
+      contents: read
+
+  compile-ios-fail-fast:
+    name: head fail-fast after the iPhone Release compile
+    needs: compile-ios
+    if: ${{ (failure() && needs.compile-ios.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/head-fail-fast.yml
     with:
       workflow: cmux-next-fast-gates.yml

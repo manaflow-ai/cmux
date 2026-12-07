@@ -157,10 +157,10 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
         self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "static-checks", "compile-swift",
-                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
+                                           "compile-ios", "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "compile-ts", "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
-                                           "compile-rust-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast", "merged-past-red",
+                                           "compile-rust-fail-fast", "compile-ios-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast", "merged-past-red",
                                            "lane-receipt-audit"])
         self.assertEqual(job(doc)["name"], "fast gates")
         # Linux CI is one persistent pool (hq decisions/junctions.md 2026-11-20): every job names cmux-linux past the
@@ -205,9 +205,10 @@ class WorkflowShape(unittest.TestCase):
                 # job's own budget (--budget-seconds) ends a stalled gate with its reason well inside its 25.
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
+                # compile-ios waits on the build fleet's iPhone Release compile (ios_release_compile_guard.sh, 1500 s).
                 # #69101 sizes compile-rust's compile step by crate count (25 min floor, 60 cap) plus its seed steps.
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 70, "compile-ios-rust": 30,
+                         "compile-rust": 70, "compile-ios-rust": 30, "compile-ios": 30,
                          # compile-ts installs and typechecks up to 14 workspaces, 4 at a time, each bounded at 10 min
                          # (TS_TIMEOUT_S), and again on the base for a red.
                          "compile-ts": 30}.get(key, 15)
