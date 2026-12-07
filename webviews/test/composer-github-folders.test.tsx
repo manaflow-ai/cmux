@@ -764,8 +764,8 @@ test("a Cloud machine's mirror folders and a failed start's folder list no proje
           cwd: "/root/chats/folders/s_7/site",
           turnCount: 4,
         },
-        // A start that failed before any turn, in a real folder of the machine.
-        { id: "4", peer: lease, hostKind: "cloud", cwd: "/home/cmux/work/never", lane: "failed" },
+        // A start whose first prompt went out and failed, in a real folder of the machine.
+        { id: "4", peer: lease, hostKind: "cloud", cwd: "/home/cmux/work/never", lane: "failed", turnCount: 1 },
         // A chat that worked before it failed keeps its folder.
         {
           id: "5",
