@@ -9,9 +9,6 @@ final class AgentLaneCell {
     /// session creation/purge, not every working/input/error transition.
     private(set) var hasLiveSession: Bool
     private(set) var links: AgentLaneLinks?
-    /// ``links`` with the state left out (always `.idle`): a turn that starts or ends leaves it alone, so a reader of
-    /// what ties a session to its folder, its pull requests and its parent is not told of every turn.
-    private(set) var ties: AgentLaneLinks?
     /// The chat key is stable while a turn runs, so history readers can observe it without
     /// subscribing to the lane's working/input transitions.
     private(set) var chat: String?
@@ -20,14 +17,7 @@ final class AgentLaneCell {
         self.lane = lane
         hasLiveSession = lane != nil
         links = lane.map(AgentLaneLinks.init)
-        ties = Self.ties(links)
         chat = lane?.chat
-    }
-
-    private static func ties(_ links: AgentLaneLinks?) -> AgentLaneLinks? {
-        guard var ties = links else { return nil }
-        ties.state = .idle
-        return ties
     }
 
     /// Writes only what changed, so an unchanged lane notifies nobody.
@@ -36,8 +26,6 @@ final class AgentLaneCell {
         if lane != new { lane = new }
         let newLinks = new.map(AgentLaneLinks.init)
         if links != newLinks { links = newLinks }
-        let newTies = Self.ties(newLinks)
-        if ties != newTies { ties = newTies }
         let newChat = new?.chat
         if chat != newChat { chat = newChat }
     }
