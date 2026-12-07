@@ -2,12 +2,24 @@
 import CmuxAgentBrands
 import CmuxMobileArtifacts
 import CmuxMobileDesign
+import struct CmuxMobileModel.AgentHarnessChoice
+import struct CmuxMobileModel.AgentNewChatChoices
 import CmuxMobileRealtime
 import CmuxMobileSupport
 import CmuxMobileTransport
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
+
+/// The composer picker's other agents (``AgentChatStore/harnessChoices``) and what a pick of one
+/// does: before the first message it becomes the chat's agent; in a started chat it opens a new
+/// chat on it (`opensNewChat`).
+struct ChatAgentSwitch {
+    var agents: [AgentHarnessChoice]
+    var opensNewChat: Bool
+    /// The agent's id and the model picked (nil: its own start model).
+    var pick: @MainActor (_ harness: String, _ model: String?) -> Void
+}
 
 /// SPEC 4.3 composer for agent chat: glass card with a text row over a
 /// controls row (`+` menu, model pill, voice mode, send/stop), attachment previews,
@@ -32,6 +44,11 @@ struct ChatComposer: View {
     /// shown over the composer (the draft stays). Empty: none offered.
     var cmuxCommands: [CmuxSlashCommand] = []
     var runCmuxCommand: (@MainActor (CmuxSlashCommand, String) async -> String?)?
+    /// The Mac's other agents in the picker, and what picking one of their models does; nil: the
+    /// picker lists the chat's own agent only.
+    var agentSwitch: ChatAgentSwitch?
+    /// Fork Conversation… in the picker's menu (the tab's destinations); nil: no row.
+    var fork: (@MainActor () -> Void)?
     @State private var showPhotos = false
     private let voice = AgentVoiceLauncher.shared
     @State private var showFiles = false
@@ -163,6 +180,10 @@ struct ChatComposer: View {
             text = trimmed.isEmpty ? draft.text : draft.text + "\n\n" + text
             attachments = draft.attachments + attachments.filter { own in !draft.attachments.contains { $0.id == own.id } }
         }
+        #if DEBUG
+        // The chat scroll bench counts the send button's changes while turns run (the Stop blink).
+        .onChange(of: primaryState, initial: true) { _, state in ChatPerfSignal.event("chat.composerPrimary", "\(state)") }
+        #endif
         // The flip is placed even when the target stays (focused or drafting as the history
         // came), so a later collapse by the person is not taken for the chat opening.
         .onChange(of: collapsible) { _, now in if !collapsedTarget { placedCollapsible = now } }
@@ -271,6 +292,20 @@ struct ChatComposer: View {
             }
             HStack(spacing: 8) {
                 plusMenu
+                // The Thumb palette style (Developer > Command Palette Style): the palette opens
+                // from beside +, where the thumb already is, and draws its field over this one.
+                if let openPalette = CommandPaletteEntry.shared.open {
+                    Button { openPalette() } label: {
+                        Image(systemName: "command")
+                            .font(.system(size: ChatComposerMetrics.plusSize - 1, weight: .regular))
+                            .foregroundStyle(.primary)
+                            .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.cmuxPressFill)
+                    .accessibilityLabel("Command Palette")
+                    .accessibilityIdentifier("agentChat.composer.palette")
+                }
                 if collapsed {
                     // One placeholder: the collapsed capsule reads the same as the field it opens.
                     Text(placeholder)
@@ -327,7 +362,15 @@ struct ChatComposer: View {
     private var placeholder: String {
         // A started chat is named by its title, never by the tab's title, which is the first
         // prompt until the chat is named (issue 51331).
-        placeholderOverride ?? (store.isNewChat ? "Ask \(store.summary.agentName)" : store.replyPlaceholder)
+        // A chat that has not started names the agent its first message starts, once another
+        // agent was picked in its picker.
+        placeholderOverride ?? (store.isNewChat ? "Ask \(switchedAgentName ?? store.summary.agentName)" : store.replyPlaceholder)
+    }
+
+    /// The agent picked in place of the tab's own before the first message, by the Mac's name.
+    private var switchedAgentName: String? {
+        guard let harness = store.newChatHarness, harness != store.summary.harness else { return nil }
+        return store.harnessChoices.first { $0.id == harness }?.name ?? AgentSessionSummary.displayName(harness: harness)
     }
 
     /// Expands the capsule, then focuses the field once it exists.
@@ -429,6 +472,16 @@ struct ChatComposer: View {
             if store.currentModelID != nil || !store.models.isEmpty { modelSubmenu }
             if !store.modes.isEmpty { modeSubmenu }
             if let effort = store.effortOption, !effort.options.isEmpty { effortSubmenu(effort) }
+            // Above the other agents: with the keyboard up the menu is short, and below a list of
+            // three agents Fork Conversation… sat under the fold on an iPhone 16e (2026-12-05).
+            // The agent list scrolls; the action a person reaches for does not.
+            if let fork {
+                Section {
+                    Button("Fork Conversation…", systemImage: "arrow.triangle.branch") { fork() }
+                        .accessibilityIdentifier("agentChat.composer.fork")
+                }
+            }
+            otherAgentsSection
         } label: {
             // Model and effort when they fit; at large text sizes the model alone.
             ViewThatFits(in: .horizontal) {
@@ -531,10 +584,60 @@ struct ChatComposer: View {
         }
     }
 
-    /// ACP `session/set_mode` over the link. The Mac accepts from the phone only the modes that
-    /// still ask before running tools, and the harness's Full access mode when this phone's
-    /// Full-access setting covers it (`ACPMode.phoneChoices`); a refused one comes back as the
-    /// chat's error line.
+    /// The Mac's agents other than the chat's, in its order, as its own picker lists every harness
+    /// (`ComposerPickers.tsx`): each a submenu of its models. One the Mac can't run now (its
+    /// launcher's `unavailable`) shows disabled with the Mac's reason. Before the first message a pick makes it the chat's agent;
+    /// in a started chat it opens a new chat on that agent, as the Mac's `chat.new {harness}`.
+    @ViewBuilder private var otherAgentsSection: some View {
+        if let agentSwitch {
+            let own = store.newChatHarness ?? store.summary.harness
+            let others = agentSwitch.agents.filter { $0.id != own }
+            let title = agentSwitch.opensNewChat ? "New Chat With" : "Other Agents"
+            if !others.isEmpty {
+                Section(title) {
+                    ForEach(others) { agent in otherAgentRow(agent, agentSwitch) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func otherAgentRow(_ agent: AgentHarnessChoice, _ agentSwitch: ChatAgentSwitch) -> some View {
+        let models = AgentNewChatChoices.models(of: agent)
+        if let reason = agent.unavailableReason {
+            // The Mac's words for why its launcher can't run now (acpmux `unavailable`).
+            Button {} label: {
+                Text(agent.name)
+                Text(reason)
+            }
+            .disabled(true)
+            .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
+        } else if models.isEmpty {
+            Button { agentSwitch.pick(agent.id, nil) } label: {
+                Text(agent.name)
+                if agentSwitch.opensNewChat { Text("Opens a new chat") }
+            }
+            .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
+        } else {
+            Menu {
+                ForEach(models) { model in
+                    Button(model.displayName) { agentSwitch.pick(agent.id, model.id) }
+                }
+            } label: {
+                Text(agent.name)
+                // Where a pick goes: a new chat, or the model a chat of it starts on.
+                if agentSwitch.opensNewChat {
+                    Text("Opens a new chat")
+                } else if let start = agent.model(agent.offeredDefaultModel) {
+                    Text(start.displayName)
+                }
+            }
+            .menuOrder(.fixed)
+            .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
+        }
+    }
+
+    /// ACP `session/set_mode` over the link: every mode the agent offers, as the Mac's menu lists
+    /// them. The Mac decides the switch; a refusal it sends comes back as the chat's error line.
     private var modeSubmenu: some View {
         Menu {
             ForEach(store.modes) { mode in
@@ -592,7 +695,8 @@ struct ChatComposer: View {
     }
 
     private var primaryState: PrimaryState {
-        if store.isRunning { return hasContent ? .queue : .stop }
+        // Held through the gap between back-to-back turns: Stop does not come and go with each.
+        if store.isRunningSteady { return hasContent ? .queue : .stop }
         return hasContent ? .send : .empty
     }
 
@@ -1114,7 +1218,6 @@ extension ComposerVoiceStyle {
         }
     }
 }
-#endif
 
 /// What the chat does once the composer sends a prompt (`AgentChatBottomStack` sets it): a reader
 /// scrolled up is brought to the prompt (I57; the Mac's `scrollToBottomOnSend`).
@@ -1125,3 +1228,4 @@ struct ChatPromptSentAction {
 extension EnvironmentValues {
     @Entry var chatPromptSent = ChatPromptSentAction(run: {})
 }
+#endif

@@ -15,8 +15,19 @@ import type { PasteRange } from "../conversation/promptCollapse";
 export type AnnotationSource = { messageId: string; startOffset: number; endOffset: number };
 
 /** Where an annotation made outside the transcript is: a file a viewer shows, with its 1-based
- *  lines. The source's offsets then count in the viewer's text. Absent for a reply's annotation. */
-export type AnnotationWhere = { kind: "file"; path: string; startLine?: number; endLine?: number };
+ *  lines, or lines of one side of a repository's diff. The source's offsets then count in the
+ *  viewer's text. Absent for a reply's annotation. */
+export type AnnotationWhere =
+  | { kind: "file"; path: string; startLine?: number; endLine?: number }
+  | { kind: "diff"; root: string; path: string; side: DiffSide; startLine: number; endLine: number }
+  | BrowserWhere;
+
+/** A browser design mode pick: the page, the picked element's selector, and what the agent reads of
+ *  it (`details`: tag, selectors, styles, HTML). `tab` names the browser tab that drew its pin. */
+export type BrowserWhere = { kind: "browser"; tab: string; url: string; selector: string; details?: string };
+
+/** A diff's side: `deletions` are the old lines, `additions` the new ones (and unchanged context). */
+export type DiffSide = "additions" | "deletions";
 
 export type ResponseAnnotation = {
   id: string;
@@ -27,7 +38,23 @@ export type ResponseAnnotation = {
   source: AnnotationSource;
   /** Set for an annotation made in a viewer. */
   where?: AnnotationWhere;
+  /** A browser pick's crop of its element (base64, no data: prefix): drawn in the chip's list and
+   *  sent after the prompt's text as an image. Never in the block the agent reads. */
+  image?: AnnotationImage;
 };
+
+/** The list's heading over an annotation's words (catalog keys): a browser pick is a page element, not
+ *  selected words. */
+export function annotationHeading(
+  annotation: Pick<ResponseAnnotation, "where">,
+): "annotation.pageElement" | "annotation.selectedText" {
+  return annotation.where?.kind === "browser" ? "annotation.pageElement" : "annotation.selectedText";
+}
+
+export type AnnotationImage = { mimeType: "image/png" | "image/jpeg"; data: string };
+
+/** The largest crop an annotation keeps (base64 characters, about 512 KB of image). */
+export const MAX_ANNOTATION_IMAGE = 700_000;
 
 /** The annotation whose editor is open: `create` just made it (Escape deletes it), `edit` reopened it. */
 export type AnnotationEditing = { id: string; mode: "create" | "edit" };
@@ -124,8 +151,15 @@ export function flushAnnotationDrafts() {
       else record.delete(session);
     }
     dirty.clear();
-    if (record.size) store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(record)));
-    else store?.removeItem(STORAGE_KEY);
+    if (!record.size) store?.removeItem(STORAGE_KEY);
+    else
+      try {
+        store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(record)));
+      } catch {
+        // Full with crops: the words survive a reload, the crops only live for this page.
+        const words = [...record].map(([session, list]) => [session, list.map(({ image: _, ...item }) => item)]);
+        store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(words)));
+      }
   } catch {
     // Storage full or off: the draft still lives for this page.
   }
@@ -271,7 +305,10 @@ export function applyViewerAnnotation(session: string, change: ViewerAnnotationC
 /** The draft's annotations made in viewers, for the host to show in them. */
 export function viewerAnnotations(draft: AnnotationDraft): (ResponseAnnotation & { number: number })[] {
   // Each keeps its number in the whole draft, the one the agent reads, so a viewer's marker shows it.
-  return draft.annotations.flatMap((item, index) => (item.where ? [{ ...item, number: index + 1 }] : []));
+  // A crop stays in the chat: the viewers need the place and the number, not the image.
+  return draft.annotations.flatMap(({ image: _, ...item }, index) =>
+    item.where ? [{ ...item, number: index + 1 }] : [],
+  );
 }
 
 export function openAnnotationEditor(session: string, editing: AnnotationEditing | undefined) {
@@ -318,22 +355,34 @@ export const REQUEST_HEADING = "## My request:";
 export const ANNOTATION_DIRECTIVE = "cmux-annotation";
 
 const INSTRUCTION =
-  "Each item contains text selected from an earlier response, or from a file when it names one (with its lines), and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. " +
+  "Each item contains text selected from an earlier response, or from a file when it names one (with its lines; `side` old means removed lines of the diff, new means the current file), or an element picked on a web page when it names a `page` (its `where.details` describe the element), and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. " +
   `For every annotation you address, include \`:${ANNOTATION_DIRECTIVE}{index="N" id="ID"}\`, where N is its one-based array position and ID is its exact id (omit the id attribute if absent). Do not use unstructured annotation labels.`;
 
 /** The block the agent reads before the person's words; empty for no annotations. */
 export function annotationsBlock(annotations: readonly ResponseAnnotation[]): string {
   if (!annotations.length) return "";
+  // A crop goes as an image after the text (designSelection.ts annotationShots), not in the block.
   const items = annotations.map(({ id, text, annotation, source, where }) =>
-    where
-      ? { id, text, annotation, file: where.path, lines: linesOf(where), source, where }
-      : { id, text, annotation, source },
+    where?.kind === "browser"
+      ? { id, text, annotation, page: where.url, source, where }
+      : where
+        ? {
+            id,
+            text,
+            annotation,
+            file: where.path,
+            lines: linesOf(where),
+            ...(where.kind === "diff" ? { side: where.side === "deletions" ? "old" : "new" } : {}),
+            source,
+            where,
+          }
+        : { id, text, annotation, source },
   );
   return `\n${ANNOTATIONS_HEADING}\n${INSTRUCTION}\n${ANNOTATIONS_OPEN}\n${JSON.stringify(items)}\n${ANNOTATIONS_CLOSE}\n`;
 }
 
 /** A file annotation's lines as the agent reads them: "12" or "12-18"; absent with no lines. */
-function linesOf(where: AnnotationWhere): string | undefined {
+function linesOf(where: Exclude<AnnotationWhere, BrowserWhere>): string | undefined {
   if (!where.startLine) return undefined;
   const end = where.endLine ?? where.startLine;
   return end > where.startLine ? `${where.startLine}-${end}` : String(where.startLine);
@@ -347,7 +396,7 @@ export function withAnnotations(prompt: string, annotations: readonly ResponseAn
 
 function annotationOf(value: unknown): ResponseAnnotation | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { id, text, annotation, source, where } = value as Record<string, unknown>;
+  const { id, text, annotation, source, where, image } = value as Record<string, unknown>;
   if (typeof id !== "string" || typeof text !== "string") return undefined;
   const from = (source ?? {}) as Record<string, unknown>;
   const messageId = typeof from.messageId === "string" ? from.messageId : "";
@@ -359,15 +408,39 @@ function annotationOf(value: unknown): ResponseAnnotation | undefined {
     ...(typeof annotation === "string" && annotation.trim() ? { annotation } : {}),
     source: { messageId, startOffset, endOffset },
     ...whereOf(where),
+    ...imageOf(image),
   };
+}
+
+function imageOf(value: unknown): { image?: AnnotationImage } {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  if (raw.mimeType !== "image/png" && raw.mimeType !== "image/jpeg") return {};
+  if (typeof raw.data !== "string" || !raw.data || raw.data.length > MAX_ANNOTATION_IMAGE) return {};
+  return { image: { mimeType: raw.mimeType, data: raw.data } };
 }
 
 function whereOf(value: unknown): { where?: AnnotationWhere } {
   const raw = (value ?? {}) as Record<string, unknown>;
-  if (raw.kind !== "file" || typeof raw.path !== "string" || !raw.path) return {};
+  if (raw.kind === "browser") {
+    const text = (item: unknown) => (typeof item === "string" && item ? item : undefined);
+    const tab = text(raw.tab),
+      url = text(raw.url),
+      selector = text(raw.selector),
+      details = text(raw.details);
+    if (!tab || !url || !selector) return {};
+    return { where: { kind: "browser", tab, url, selector, ...(details ? { details } : {}) } };
+  }
+  if (typeof raw.path !== "string" || !raw.path) return {};
   const line = (item: unknown) => (Number.isInteger(item) && (item as number) >= 1 ? (item as number) : undefined);
   const startLine = line(raw.startLine);
   const endLine = line(raw.endLine);
+  if (raw.kind === "diff") {
+    const side = raw.side === "deletions" || raw.side === "additions" ? raw.side : undefined;
+    if (typeof raw.root !== "string" || !raw.root || !side || !startLine) return {};
+    const end = Math.max(endLine ?? startLine, startLine);
+    return { where: { kind: "diff", root: raw.root, path: raw.path, side, startLine, endLine: end } };
+  }
+  if (raw.kind !== "file") return {};
   return {
     where: { kind: "file", path: raw.path, ...(startLine ? { startLine } : {}), ...(endLine ? { endLine } : {}) },
   };

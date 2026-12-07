@@ -236,6 +236,7 @@ extension TerminalSurfaceView {
     func releaseFrameOwnership() {
         guard frameOwnership.embedderPresents else { return }
         framePresenter?.cancel(self)
+        flushRevealRedraws()
         applyHeldScale()
         frameOwnership.ahead = nil
         frameOwnership.pendingAhead = nil
@@ -284,6 +285,7 @@ extension TerminalSurfaceView {
     /// fits goes to the PTY owner unless it has it (`updateSurfaceSize`: a key spring's or a drag's size reported its grid
     /// when it went to Ghostty).
     func frameDidLand() {
+        presentation.didCommitFrame(size: bounds.size, scale: resolvedBackingScale, generation: frameOwnership.resizeGeneration)
         copyMode.syncCursor()
         updateSurfaceSize()
         resolveRevealRedraws()

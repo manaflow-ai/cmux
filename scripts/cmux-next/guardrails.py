@@ -2240,6 +2240,27 @@ RULES = (
          line_rule(r"\bGridItem\(.*\)\s*,\s*count:\s*\d|\[\s*GridItem\(\.flexible\b[^\]]*\bGridItem\(\.flexible\b"
                    r"|\bwidth:\s*(375|390|393|402|414|428|430|440)\b", "width-allow:"),
          scope=IOS_SOURCES),
+    Rule("still-renderer", "A view drawn into a picture by SwiftUI's `ImageRenderer` in the iPhone app",
+         "`ImageRenderer` draws only what SwiftUI draws by itself, outside any window and with its own environment: "
+         "a `Menu`'s button (any view UIKit draws for SwiftUI) came out as a yellow square with a red prohibited sign, "
+         "a horizontal `ScrollView` empty, a `containerRelativeFrame` zero wide (a prompt's bubble became a gray bar "
+         "down the card's edge) and a `ShareLink` in the system blue, in every dock still and grid card picture "
+         "(Aziz, 2026-12-04)",
+         "draw it with CmuxTabsKit's `TabsKitStill.image(_:layout:output:scale:opaque:style:)`, which hosts the view "
+         "as a page is (in a window of its own) and draws its layers, and watch it with `TabsKitStillWatch`; give it "
+         "the app's environment it relies on (`cmuxMobileTint()`)",
+         "// still-renderer-allow: <why this picture holds no UIKit-drawn view and needs nothing from the app's environment>",
+         line_rule(r"\bImageRenderer\s*(<[^>]*>)?\s*\(", "still-renderer-allow:"),
+         scope=IOS_SOURCES),
+    Rule("still-spinner", "An indeterminate `ProgressView()` in the iPhone app",
+         "it is UIKit's moving spinner: a tab's frozen preview (the dock's stills, the tab grid's card pictures) "
+         "cannot draw it at rest, and the zoomed-out grid showed each running spinner as a yellow square with a red "
+         "prohibited sign (Aziz, 2026-12-04: a running subagent's dots, the Working row and the system loading icon)",
+         "use `CmuxSpinner` (the app's one spinner family), which draws its frame at rest in a still "
+         "(`cmuxMobileStill()`, `cmuxSpinnerDrawsStill`); a view of your own that moves reads `cmuxMobileDrawsStill`",
+         "// still-spinner-allow: <why this view is never drawn into a tab's preview>",
+         line_rule(r"\bProgressView\s*\(\s*\)", "still-spinner-allow:"),
+         scope=IOS_SOURCES),
     Rule("plus-button", "A + button drawn by hand (the pack's `.actionAdd`, an SF Symbol `plus`, or the bare + path)",
          "every + is the tab bar's New Tab + (Lawrence 2026-11-15: \"make the new tab plus button the standard for all "
          "plus buttons (abstract it into a component)\"): a hand-built one drifts in size, weight, ink and hover "

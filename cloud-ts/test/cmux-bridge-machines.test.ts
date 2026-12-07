@@ -109,14 +109,14 @@ test("a machine's state reads as a stage of cmux's list; a spare and a deleted m
       thread({ id: "t1", cwd: "/home/ubuntu/chats/a", createdAt: 1 }),
       thread({ id: "t2", cwd: "/home/ubuntu/paint", createdAt: 3 }),
       thread({ id: "t3", cwd: "/home/ubuntu/paint", createdAt: 2 }),
-      thread({ id: "t4", cwd: "/home/ubuntu/other", machineId: "m_4" }),
+      thread({ id: "t4", cwd: "/home/ubuntu/other", machineId: "m_4", title: "  Fix the login page  " }),
       thread({ id: "t5", cwd: null }),
     ],
   );
   expect(rows).toEqual([
-    // The folders its chats ran in, newest first, each once.
+    // The folders its chats ran in, newest first, each once; and the title of the chat it ran last, when it has one.
     { id: "m_1", name: "paint", stage: "ready", size: { cpu: 4, memoryMb: 8192, diskMb: 32768 }, folders: ["/home/ubuntu/paint", "/home/ubuntu/chats/a"] },
-    { id: "m_4", name: "big", stage: "paused", size: { cpu: 16, memoryMb: 32768, diskMb: 131072 }, folders: ["/home/ubuntu/other"] },
+    { id: "m_4", name: "big", stage: "paused", size: { cpu: 16, memoryMb: 32768, diskMb: 131072 }, folders: ["/home/ubuntu/other"], last: "Fix the login page" },
   ]);
 });
 
@@ -234,3 +234,20 @@ test("the machine list, its pause, resume and delete, a start on a picked machin
   expect(rowsOf(await ask(first.sessionId, "delete:" + machineId))).toEqual([]);
   b.stop();
 }, 60_000);
+
+test("cloud_prewarm on a backend that makes no standbys answers at once, says nothing wrong and makes no machine", async () => {
+  const b = bridge("prewarm");
+  try {
+    await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const s = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+    const answer = await b.peer.request<{ _meta: Json }>("session/set_config_option", { sessionId: s.sessionId, configId: "cloud_prewarm", value: "sm:claude" });
+    expect(cloud(answer).refusal ?? null).toBeNull();
+    // A value that names nothing is the bridge's defaults, not an error.
+    await b.peer.request("session/set_config_option", { sessionId: s.sessionId, configId: "cloud_prewarm", value: ":" });
+    await Bun.sleep(200);
+    const listed = await b.peer.request<{ _meta: Json }>("session/set_config_option", { sessionId: s.sessionId, configId: "cloud_machines", value: "list" });
+    expect(rowsOf(listed)).toEqual([]);
+  } finally {
+    b.stop();
+  }
+});
