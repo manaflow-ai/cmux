@@ -290,7 +290,7 @@ jobs:
     if: >-
       !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && needs.shots-fleet.outputs.rendered == 'true' &&
       needs.parity-key.outputs.key != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     continue-on-error: true
     timeout-minutes: 20
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
