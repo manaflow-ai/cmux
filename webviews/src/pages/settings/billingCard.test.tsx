@@ -9,7 +9,7 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard } = await import("./testing");
+const { renderCard, renderPage } = await import("./testing");
 const { BillingCard } = await import("./components/BillingCard");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="billing"]');
@@ -264,5 +264,11 @@ test("a plan that is not per seat draws no team rows", async () => {
   await openDetails(element);
   expect(element.querySelector("[data-billing-seats]")).toBeNull();
   expect(element.querySelector("[data-billing-pooled]")).toBeNull();
+  page.unmount();
+});
+
+test("Settings > Accounts mounts the Billing card", async () => {
+  const page = await renderPage({ path: "/settings/accounts" });
+  expect(card(page.container)).not.toBeNull();
   page.unmount();
 });
