@@ -258,7 +258,7 @@ struct AgentPaneMenuLookTests {
         let find = NSMenuItem(title: "Find in Chat…", action: nil, keyEquivalent: "")
         let catalogPoint = NSMenuItem(title: AgentPaneMenuStrings.pointAtElement, action: nil, keyEquivalent: "")
         catalogPoint.identifier = NSUserInterfaceItemIdentifier("cmux.action.agentPane.togglePointerInspector")
-        AgentPaneContextMenu.build(
+        AgentPaneContextMenu.rebuild(
             menu,
             target: nil,
             selection: nil,
