@@ -82,6 +82,8 @@ SEED_LOCK = ".seed.lock"
 # How long a seed waits for another job's seed on the host before going on without the lock (still safe:
 # every write is an atomic rename). Above a cold download of every artifact on a mini (about 2 GB).
 SEED_LOCK_WAIT_SECONDS = 900
+# How many artifacts a seed downloads at once (each its own checksum-keyed partial file, atomic rename).
+SEED_DOWNLOAD_WORKERS = 8
 # A slow GitHub response must end and be retried instead of holding a worker for the full transfer timeout.
 # Keep these aligned with the nightly network helpers: a healthy release asset can be large, but a transfer
 # below 1 KB/s for two minutes is a stalled upstream, not useful progress.
@@ -546,9 +548,16 @@ def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", d
             warn(f"could not list {package}'s binary artifacts: {error}")
     missed = 0
     with seed_lock(store):
-        for url, checksum in sorted(artifacts.items()):
+        # Every missing artifact downloads at once (curl, not SwiftPM, so the parallel-download crash above
+        # does not apply). One after another, a cold store on an office Mac took 33 min for 11 zips at GitHub's
+        # per-connection speed and held the NIGHTLY slot (nightly-next run 47727630581, 2026-12-07).
+        # Leo, 2026-12-06: "bro it's been like 30 minutes ... but still no nightly!"
+        items = sorted(artifacts.items())
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(SEED_DOWNLOAD_WORKERS, len(items)))) as pool:
+            futures = [pool.submit(stored_artifact, url, checksum, store, download) for url, checksum in items]
+        for (url, checksum), future in zip(items, futures):
             try:
-                entry = link_into_cache(stored_artifact(url, checksum, store, download), cache, url)
+                entry = link_into_cache(future.result(), cache, url)
                 say(f"cached {url} ({checksum[:12]}) at {entry}")
             except Exception as error:  # noqa: BLE001 - SwiftPM downloads it as before
                 missed += 1
